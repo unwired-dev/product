@@ -25,6 +25,8 @@
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var field: Draft.Field?
     @FocusState private var subject: Bool
+    /// The address of the recipient that the next Delete on a hardware keyboard removes.
+    @State private var chosen: String?
     /// The fields are being replaced, which does not finish a recipient's entry.
     @State private var moving = false
     @State private var linking: LinkTarget?
@@ -77,12 +79,12 @@
         ComposerPage(
           model: model, catalog: catalog, regular: regular, docked: placement == .dock,
           linking: $linking, pickingPhoto: $pickingPhoto, promptText: $promptText, field: $field,
-          subject: $subject)
+          subject: $subject, chosen: $chosen)
         if regular {
           PinnedFields(
             model: model, catalog: catalog,
             limit: short ? (model.editingBody || linking != nil ? 88 : 132) : nil,
-            field: $field, subject: $subject
+            field: $field, subject: $subject, chosen: $chosen
           )
           .padding(.bottom, placement == .dock ? 0 : 6 * MailScale.ipadList)
           if placement == .dock {
@@ -125,7 +127,9 @@
       .accessibilityAction(.escape) { Task { await model.perform(.close) } }
       .onAppear { focus(model.editor.view) }
       .onChange(of: field) { previous, _ in
-        if let previous, !moving {
+        guard !moving else { return }
+        chosen = nil
+        if let previous {
           model.enter(model.draft[entry: previous], in: previous, finish: true)
         }
       }
@@ -322,7 +326,9 @@
         .modifier(DiscardQuestion(model: model, catalog: catalog))
         SendButton(model: model) {
           // The fields start below the fold, so Send shows which one it waits for.
-          field = model.waitingField
+          guard let waiting = model.waitingField else { return }
+          model.enter(model.draft[entry: waiting], in: waiting, finish: true)
+          field = waiting
         } label: { enabled in
           FilledSymbol(symbol: "arrow.up", enabled: enabled)
             .accessibilityLabel(catalog.text("drafts.send"))
@@ -1190,8 +1196,9 @@
     @Binding var promptText: String
     @FocusState.Binding var field: Draft.Field?
     @FocusState.Binding var subject: Bool
+    @Binding var chosen: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var scroll = ScrollPosition(edge: .top)
+    @State private var scroll = ScrollPosition(idType: Draft.Field.self, edge: .top)
     @State private var height: CGFloat = 0
     /// From the page's top to the screen's bottom or the keyboard.
     @State private var room: CGFloat = 0
@@ -1286,15 +1293,15 @@
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: review?.id)
         if !regular {
           ComposerFields(
-            model: model, catalog: catalog, regular: false, field: $field, subject: $subject
+            model: model, catalog: catalog, regular: false, field: $field, subject: $subject,
+            chosen: $chosen
           )
           .padding(.horizontal, MailSpacing.l).padding(.bottom, field == nil ? 41.3 : 0)
         }
       }
-      .scrollPosition($scroll)
       // The floating buttons leave the recipient entry and Bcc clear.
       .safeAreaPadding(.bottom, regular || field == nil ? 0 : 62)
-      .modifier(FollowEntry(field: field))
+      .modifier(FollowEntry(field: field, scroll: $scroll))
       .onGeometryChange(for: CGFloat.self) {
         $0.size.height
       } action: {
@@ -1340,23 +1347,23 @@
   /// Keeps the recipient entry in view as its row or the keyboard grows.
   private struct FollowEntry: ViewModifier {
     let field: Draft.Field?
+    @Binding var scroll: ScrollPosition
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
-      ScrollViewReader { proxy in
-        content
-          .onChange(of: field) { follow(proxy) }
-          .onScrollGeometryChange(for: [CGFloat].self) {
-            [$0.contentSize.height, $0.visibleRect.height]
-          } action: { _, _ in
-            follow(proxy)
-          }
-      }
+      content
+        .scrollPosition($scroll)
+        .onChange(of: field) { follow() }
+        .onScrollGeometryChange(for: [CGFloat].self) {
+          [$0.contentSize.height, $0.visibleRect.height]
+        } action: { _, _ in
+          follow()
+        }
     }
 
-    private func follow(_ proxy: ScrollViewProxy) {
+    private func follow() {
       guard let field else { return }
-      withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) { proxy.scrollTo(field) }
+      withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) { scroll.scrollTo(id: field) }
     }
   }
 
@@ -1371,6 +1378,8 @@
     let limit: CGFloat?
     @FocusState.Binding var field: Draft.Field?
     @FocusState.Binding var subject: Bool
+    @Binding var chosen: String?
+    @State private var scroll = ScrollPosition(idType: Draft.Field.self)
     @State private var height: CGFloat = 0
 
     var body: some View {
@@ -1379,7 +1388,8 @@
           Attachments(model: model, catalog: catalog, regular: true)
             .padding(.bottom, model.draft.attachments?.isEmpty == false ? 13.8 : 0)
           ComposerFields(
-            model: model, catalog: catalog, regular: true, field: $field, subject: $subject)
+            model: model, catalog: catalog, regular: true, field: $field, subject: $subject,
+            chosen: $chosen)
         }
         .padding(.horizontal, MailSpacing.xxl * MailScale.ipadList)
         .onGeometryChange(for: CGFloat.self) {
@@ -1389,7 +1399,7 @@
         }
       }
       .scrollBounceBehavior(.basedOnSize)
-      .modifier(FollowEntry(field: field))
+      .modifier(FollowEntry(field: field, scroll: $scroll))
       .frame(maxHeight: min(height, limit ?? height))
       .fixedSize(horizontal: false, vertical: limit != nil || height <= 240)
       .layoutPriority(limit != nil || height <= 240 ? 1 : 0)
@@ -1457,6 +1467,7 @@
     let regular: Bool
     @FocusState.Binding var field: Draft.Field?
     @FocusState.Binding var subject: Bool
+    @Binding var chosen: String?
     @Environment(\.colorScheme) private var scheme
     private func label(_ name: String) -> String { catalog.text("drafts." + name) }
 
@@ -1478,7 +1489,8 @@
         ForEach(Draft.Field.allCases, id: \.self) { role in
           if role != .bcc || model.copies {
             Recipients(
-              role: role, model: model, catalog: catalog, regular: regular, field: $field)
+              role: role, model: model, catalog: catalog, regular: regular, field: $field,
+              chosen: $chosen)
           }
         }
         if model.needsRecipient {
@@ -1538,8 +1550,7 @@
     let catalog: InterfaceCatalog
     let regular: Bool
     @FocusState.Binding var field: Draft.Field?
-    /// The recipient that the next Delete on a hardware keyboard removes.
-    @State private var chosen: String?
+    @Binding var chosen: String?
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     private var people: [Draft.Recipient] { model.draft[keyPath: role.recipients] }
@@ -1569,6 +1580,7 @@
               }
               entry(name)
             }
+            .scrollTargetLayout()
             .padding(.vertical, ((regular ? 40.4 : 43) - height) / 2)
             // The frames show no way to Bcc, so it appears while Cc is edited, and for VoiceOver.
             if role == .cc, !model.copies, field == .cc || voiceOver {
@@ -1588,7 +1600,6 @@
       } select: {
         field = role
       }
-      .onChange(of: field) { if field != role { chosen = nil } }
       .onChange(of: model.draft[entry: role]) { chosen = nil }
     }
 

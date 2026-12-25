@@ -1434,20 +1434,23 @@ private let sender = Draft.Sender(
         location: field.offset(from: field.beginningOfDocument, to: range.start),
         length: field.offset(from: range.start, to: range.end))
     }
-    try await Task.sleep(for: .milliseconds(300))
+    try await waitUntil { field(in: host.view) != nil }
     let first = try #require(field(in: host.view))
     #expect(first.becomeFirstResponder())
-    try await Task.sleep(for: .milliseconds(300))
+    // SwiftUI takes the focus up in the next turn of the main queue, which nothing here shows.
+    await Task { @MainActor in }.value
     let start = try #require(first.position(from: first.beginningOfDocument, offset: 2))
     first.selectedTextRange = first.textRange(
       from: start, to: try #require(first.position(from: start, offset: 3)))
+    var last: UITextField? = first
     for size in [UIUserInterfaceSizeClass.compact, .regular] {
       window.frame.size.width = size == .compact ? 390 : 1100
       host.traitOverrides.horizontalSizeClass = size
       host.view.layoutIfNeeded()
-      try await Task.sleep(for: .seconds(1))
-      #expect(selected() == NSRange(location: 2, length: 3))
-      #expect(field(in: host.view) !== first)
+      try await waitUntil {
+        field(in: host.view) !== last && selected() == NSRange(location: 2, length: 3)
+      }
+      last = field(in: host.view)
     }
     #expect(model.draft[entry: .to] == "ann@example" && model.notices[.to] == nil)
   }
