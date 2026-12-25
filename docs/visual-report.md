@@ -38,9 +38,9 @@ Simulator, exports the journey's attachments from its result bundle and writes t
 `artifacts/expo-bootstrap/native-<id>/visual-report/`. It exits 1 when the journey fails or the
 report is incomplete.
 
-In CI, **Expo native visual capture (iPhone)** and **Expo native visual capture (iPad)** run
-`testInboxVisual` in parallel with the interaction journeys and upload the attachments; the
-non-required Ubuntu **Expo visual report (iPhone)** and **Expo visual report (iPad)** jobs
+In nightly and dispatched CI runs, **Expo native visual capture (iPhone)** and
+**Expo native visual capture (iPad)** run `testInboxVisual` in parallel with the interaction
+journeys and upload the attachments; the non-required Ubuntu **Expo visual report (iPhone)** and **Expo visual report (iPad)** jobs
 then run `scripts/visual-report.mjs`, add `report.md` to the job summary and upload the report as
 `expo-visual-report-<iPhone|iPad>-<run>-<attempt>`.
 
@@ -155,8 +155,9 @@ to native components; when it lands, the baselines need a reviewed refresh.
 
 Never replace an expected image because a comparison failed.
 
-- **Native baseline**: when the app's appearance changes deliberately, take the report from
-  the pull request's **Expo visual report** job artifact, have the design review compare the new `actual.png` with the pinned frame, the
+- **Native baseline**: when the app's appearance changes deliberately, dispatch
+  the Mobile workflow on the pull request's branch (`gh workflow run mobile.yml --ref <branch>`), take the report from
+  that run's **Expo visual report** job artifact, have the design review compare the new `actual.png` with the pinned frame, the
   [design tokens](../DESIGN.md) and the product requirements, then copy `actual.png` to
   `apps/mobile/visual/baseline/<capture>.png` and its `baseline-candidate.json` into the
   capture's `baseline`, adding `capturedIn` (the run) and `reviewedIn` (the review). Record
