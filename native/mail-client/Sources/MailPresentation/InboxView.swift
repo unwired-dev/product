@@ -454,8 +454,10 @@ struct MailWindow<Document: View, Settings: View>: View {
                     CommandInput(scene: mobile)
                   } else {
                     VStack(spacing: 0) {
-                      Text(title).font(.headline).foregroundStyle(colors.primary)
-                      Text(subtitle).font(.caption).foregroundStyle(colors.secondary)
+                      Text(title).font(.headline).lineHeight(.multiple(factor: 22 / 17))
+                        .foregroundStyle(colors.primary)
+                      Text(subtitle).font(.caption).lineHeight(.multiple(factor: 16 / 12))
+                        .foregroundStyle(colors.secondary)
                     }
                     .lineLimit(type.isAccessibilitySize ? nil : 1).frame(maxWidth: .infinity)
                     .accessibilityElement(children: .combine)
