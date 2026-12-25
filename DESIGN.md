@@ -344,7 +344,8 @@ styles) so the file stays editable.
   Its 32.2pt-wide buttons have 4.6pt gaps and retain 44pt of vertical touch reach.
   The iPad compose format bar and dock header follow their frames too: their buttons are 36.8pt
   wide with 4.6pt gaps in a card's bar, none in the dock's bar and 9.2pt in its header, and have
-  44pt of vertical touch reach.
+  44pt of vertical touch reach. The dock header's extends up and the format bar's down, which keeps
+  8pt between them.
   In iPad Mailboxes, contiguous list rows have a minimum height of 44pt and share vertical
   edges. The 8pt dead zone applies between independent controls within a row and between
   toolbar controls
@@ -1183,8 +1184,12 @@ decides for what cannot be customized in a provided control:
     and [ADR 0057](docs/adr/0057-present-composing-inside-the-mail-shell.md) keep. iPhone has a
     **Compose actions** menu beside Send, and the card has Expand and Discard Draft, as the dock
     draws them, before Writing tools in the format bar.
-  - Recipients and an iPad format bar that wrap have a 52pt line pitch, so that their touch targets stay 8pt apart. No
-    frame shows a second line.
+  - Recipients and an iPad format bar that wrap have a 52pt line pitch, and so have To, Cc and Bcc when two of them
+    have something to touch, so that their touch targets stay 8pt apart. No frame shows either.
+  - The four marks in iPhone's Format panel, and the lists below them, are 176pt wide for four 44pt touch targets, 3pt
+    more than in 279:19785 and 279:20158.
+  - When a docked keyboard leaves an iPad composer under 460pt, the format bar and a reply's title, From and Send stop
+    at the largest standard text size, not an accessibility size. The fields and the body keep growing.
   - An attachment stays 12pt above the floating buttons, as in 2758:3 and 2758:130. In 58:2328 and
     61:15364 the buttons cover its corner.
   - The buttons of the iPad format bar and dock header keep the frames' width and gaps (3137:797, 75:14829), which are

@@ -1455,6 +1455,54 @@ private let sender = Draft.Sender(
     #expect(model.draft[entry: .to] == "ann@example" && model.notices[.to] == nil)
   }
 
+  /// A docked keyboard leaves an iPad's reply 340pt, where its format bar takes two lines.
+  @Test(arguments: [UIContentSizeCategory.large, .accessibilityExtraExtraExtraLarge])
+  @MainActor func aShortDockFitsItsFieldsBetweenItsBars(
+    _ size: UIContentSizeCategory
+  ) async throws {
+    let repository = DraftRepository(DraftFixture())
+    var draft = sender.response(
+      .replyAll, message: "one", thread: nil, subject: "Plans", headers: [:], received: "Sunday",
+      readable: "When?")
+    draft[entry: .to] = "ann@example"
+    _ = try await repository.create(draft, profile: "personal")
+    let model = ComposerModel(
+      session: try await repository.open(id: draft.id, profile: "personal"), senders: [sender]
+    ) { _ in }
+    defer { model.tearDown() }
+    let host = UIHostingController(
+      rootView: Color.clear.composer(
+        .constant(model), readerWidth: 440, catalog: shippedCatalog(), focus: { _ in },
+        sheetGuard: { _ in EmptyView() }
+      )
+      .ignoresSafeArea())
+    @diagnose(DeprecatedDeclaration, as: ignored)
+    func sceneless() -> UIWindow { UIWindow(frame: CGRect(x: 0, y: 0, width: 440, height: 340)) }
+    let window = sceneless()
+    window.rootViewController = host
+    host.traitOverrides.horizontalSizeClass = .regular
+    host.traitOverrides.preferredContentSizeCategory = size
+    window.makeKeyAndVisible()
+    defer { window.isHidden = true }
+    host.view.layoutIfNeeded()
+    #expect(model.placement(compact: false) == .dock)
+    func field(in view: UIView) -> UITextField? {
+      if let field = view as? UITextField, field.text == "ann@example" { return field }
+      return view.subviews.lazy.compactMap(field(in:)).first
+    }
+    try await waitUntil { field(in: host.view) != nil }
+    let field = try #require(field(in: host.view))
+    #expect(field.becomeFirstResponder())
+    let ancestors = sequence(first: field as UIView, next: \.superview)
+    let fields = try #require(ancestors.first { $0 is UIScrollView })
+    // The bar with From and Send below the fields is 56pt tall.
+    try await waitUntil {
+      host.view.layoutIfNeeded()
+      let frame = fields.convert(fields.bounds, to: window)
+      return frame.height >= 60 && frame.maxY <= 340 - 56
+    }
+  }
+
   @Test @MainActor func formatControlsFollowTheMobileEditorAndItsUndo() async throws {
     let repository = DraftRepository(DraftFixture())
     let draft = sender.message()

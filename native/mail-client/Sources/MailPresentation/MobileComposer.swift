@@ -41,6 +41,10 @@
 
     /// The iPad frames, which draw the Mac composer larger. Otherwise the iPhone ones.
     private var regular: Bool { size == .regular && placement != .sheet }
+    /// The bars of a short composer stop growing, so that its fields and body keep some height.
+    private var barSizes: PartialRangeThrough<DynamicTypeSize> {
+      ...(short ? .xxxLarge : .accessibility5)
+    }
     private func label(_ name: String) -> String { catalog.text("drafts." + name) }
 
     /// Resizing the window replaces the fields. The new one takes the old one's focus and selection.
@@ -70,14 +74,18 @@
           SheetSender(model: model, catalog: catalog)
         } else {
           if placement == .dock {
-            DockHeader(model: model, catalog: catalog)
+            DockHeader(model: model, catalog: catalog).dynamicTypeSize(barSizes)
           } else {
             CardHeader(model: model, catalog: catalog, placement: placement)
             colors.separator.frame(height: 1)
           }
           FormatBar(
             model: model, catalog: catalog, docked: placement == .dock, linking: $linking,
-            pickingPhoto: $pickingPhoto, promptText: $promptText)
+            pickingPhoto: $pickingPhoto, promptText: $promptText
+          )
+          .dynamicTypeSize(barSizes)
+          // Its touch targets reach into the body's top margin.
+          .zIndex(1)
           if placement != .dock { colors.separator.frame(height: 1) }
         }
         ComposerPage(
@@ -96,12 +104,13 @@
             HStack {
               SenderMenu(model: model, catalog: catalog, style: .fitting)
               Spacer()
-              CardSend(model: model, catalog: catalog)
+              CardSend(model: model, catalog: catalog, edge: .bottom)
             }
             .padding(.leading, MailSpacing.xxl * MailScale.ipadList)
             .padding(.trailing, MailSpacing.l * MailScale.ipadList)
             .padding(.top, MailSpacing.s * MailScale.ipadList)
             .padding(.bottom, MailSpacing.m * MailScale.ipadList)
+            .dynamicTypeSize(barSizes)
           }
         }
       }
@@ -429,25 +438,28 @@
           .foregroundStyle(MailColors(scheme: scheme).primary).lineLimit(1)
           .frame(maxWidth: .infinity, alignment: .leading).accessibilityAddTraits(.isHeader)
           .modifier(CloseQuestion(model: model, catalog: catalog))
-        ExpandButton(model: model, catalog: catalog)
-        DiscardButton(model: model, catalog: catalog)
+        ExpandButton(model: model, catalog: catalog, edge: .top)
+        DiscardButton(model: model, catalog: catalog, edge: .top)
       }
       .padding(.leading, 32 * MailScale.ipadList).padding(
         .trailing, MailSpacing.l * MailScale.ipadList
       )
-      .padding(.top, 10 * MailScale.ipadList).padding(.bottom, 2 * MailScale.ipadList)
+      // With the format bar's margin, 8pt from its touch targets.
+      .padding(.top, 10 * MailScale.ipadList).padding(.bottom, 3.3)
     }
   }
 
   private struct ExpandButton: View {
     let model: ComposerModel
     let catalog: InterfaceCatalog
+    var edge = VerticalEdge.bottom
 
     var body: some View {
       BarButton(
         catalog.text(model.expanded ? "drafts.collapse" : "drafts.expand"),
         symbol: model.expanded
-          ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"
+          ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
+        edge: edge
       ) { model.expanded.toggle() }
     }
   }
@@ -455,9 +467,10 @@
   private struct DiscardButton: View {
     let model: ComposerModel
     let catalog: InterfaceCatalog
+    var edge = VerticalEdge.bottom
 
     var body: some View {
-      BarButton(catalog.text("drafts.discardDraft"), symbol: "trash") {
+      BarButton(catalog.text("drafts.discardDraft"), symbol: "trash", edge: edge) {
         model.confirmingDiscard = true
       }
       .modifier(DiscardQuestion(model: model, catalog: catalog))
@@ -505,10 +518,12 @@
   private struct CardSend: View {
     let model: ComposerModel
     let catalog: InterfaceCatalog
+    var edge: VerticalEdge?
 
     var body: some View {
       SendButton(model: model) { enabled in
-        FilledLabel(title: catalog.text("drafts.send"), tone: .primary).opacity(enabled ? 1 : 0.5)
+        FilledLabel(title: catalog.text("drafts.send"), tone: .primary, edge: edge)
+          .opacity(enabled ? 1 : 0.5)
       }
     }
   }
@@ -518,6 +533,7 @@
     enum Tone { case primary, destructive }
     let title: String
     let tone: Tone
+    var edge: VerticalEdge?
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
@@ -529,7 +545,7 @@
           tone == .primary ? colors.accent : colors.quiet,
           in: .rect(cornerRadius: MailRadius.control * MailScale.ipadList)
         )
-        .touchTarget(height: 32.2)
+        .touchTarget(height: 32.2, edge: edge)
     }
   }
 
@@ -615,7 +631,8 @@
       .padding(.trailing, compact ? 10 : MailSpacing.s * scale)
       .frame(minHeight: height)
       .background(colors.commandField, in: .rect(cornerRadius: MailRadius.control * scale))
-      .touchTarget(height: height)
+      // The dock's From is close to the fields above it.
+      .touchTarget(height: height, edge: style == .fitting ? .bottom : nil)
     }
   }
 
@@ -624,6 +641,8 @@
   private struct BarStyle: ButtonStyle {
     var on = false
     var size: CGFloat = 16
+    /// The format bar's targets extend down, away from the header above it.
+    var edge = VerticalEdge.bottom
     @Environment(\.colorScheme) private var scheme
     @Environment(\.isEnabled) private var enabled
 
@@ -637,22 +656,26 @@
         .overlay { if on { shape.strokeBorder(colors.ink, lineWidth: 2) } }
         .opacity(enabled ? 1 : 0.35)
         .contentShape(.hoverEffect, shape).hoverEffect(.highlight, isEnabled: enabled)
-        .touchTarget(height: 32.2)
+        .touchTarget(height: 32.2, edge: edge)
     }
   }
 
   private struct BarButton: View {
     let title, symbol: String
+    let edge: VerticalEdge
     let action: () -> Void
 
-    init(_ title: String, symbol: String, action: @escaping () -> Void) {
+    init(
+      _ title: String, symbol: String, edge: VerticalEdge = .bottom, action: @escaping () -> Void
+    ) {
       self.title = title
       self.symbol = symbol
+      self.edge = edge
       self.action = action
     }
 
     var body: some View {
-      Button(title, systemImage: symbol, action: action).buttonStyle(BarStyle())
+      Button(title, systemImage: symbol, action: action).buttonStyle(BarStyle(edge: edge))
     }
   }
 
@@ -729,6 +752,10 @@
         HStack(spacing: gap) {
           TextStyleMenu(model: model, catalog: catalog)
           separator
+        }
+        .disabled(!editable)
+        // Large text can leave the marks no room beside the menu.
+        HStack(spacing: gap) {
           ForEach(Self.marks, id: \.0) { mark, symbol, size in
             toggle(
               "marks." + mark.rawValue, symbol, size, on: model.format.marks.contains(mark)
@@ -824,7 +851,7 @@
         }
         .font(.subheadline).foregroundStyle(colors.primary)
         .padding(.leading, MailSpacing.s * MailScale.ipadList).padding(.trailing, 6.9)
-        .frame(minHeight: 32.2).touchTarget(height: 32.2)
+        .frame(minHeight: 32.2).touchTarget(height: 32.2, edge: .bottom)
       }
       .buttonStyle(.plain).fixedSize()
       .accessibilityLabel(catalog.text("drafts.textStyle")).accessibilityValue(style)
@@ -893,6 +920,9 @@
       (.strikethrough, "strikethrough", 18),
     ]
 
+    /// Four 44pt touch targets. The list buttons below align with them.
+    private static let marksWidth: CGFloat = 176
+
     private func track() {
       undoes = editor.view.undoManager?.canUndo == true
       redoes = editor.view.undoManager?.canRedo == true
@@ -923,7 +953,7 @@
         .padding(MailSpacing.xs)
         .background(colors.quiet, in: .rect(cornerRadius: MailRadius.mailboxGroup))
         HStack(spacing: MailSpacing.s) {
-          group {
+          group(minWidth: Self.marksWidth) {
             ForEach(Self.marks, id: \.0) { mark, symbol, size in
               choice(label("marks." + mark.rawValue), on: model.format.marks.contains(mark)) {
                 editor.toggle(mark)
@@ -938,7 +968,7 @@
             } content: {
               glyph("</>")
             }
-            choice(catalog.text(model.linkTitle), on: false) {
+            choice(catalog.text(model.linkTitle), on: nil) {
               model.link($linking)
             } content: {
               Image(systemName: "link").font(.system(size: 16))
@@ -947,7 +977,7 @@
           }
         }
         HStack(spacing: MailSpacing.s) {
-          group {
+          group(minWidth: Self.marksWidth) {
             block(.bulleted) { Image(systemName: "list.bullet").font(.system(size: 16)) }
             block(.numbered) { Image(systemName: "list.number").font(.system(size: 16)) }
           }
@@ -984,10 +1014,13 @@
     ) -> some View {
       Button(label(name), systemImage: symbol, action: action)
         .buttonStyle(PanelStyle(on: false, height: 44, width: 44)).font(.system(size: size))
+        .accessibilityShowsLargeContentViewer { Text(label(name)) }
     }
 
-    private func group<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-      HStack(spacing: 0, content: content)
+    private func group<Content: View>(
+      minWidth: CGFloat = 0, @ViewBuilder _ content: () -> Content
+    ) -> some View {
+      HStack(spacing: 0, content: content).frame(minWidth: minWidth)
         .background(
           MailColors(scheme: scheme).quiet, in: .rect(cornerRadius: MailRadius.mailboxGroup))
     }
@@ -1000,13 +1033,16 @@
         action: { editor.toggle(kind) }, content: content)
     }
 
+    /// A format that is on or off, or without `on` a plain action.
     private func choice<Content: View>(
-      _ title: String, on: Bool, height: CGFloat = 44, action: @escaping () -> Void,
+      _ title: String, on: Bool?, height: CGFloat = 44, action: @escaping () -> Void,
       @ViewBuilder content: () -> Content
     ) -> some View {
-      Button(action: action, label: content).buttonStyle(PanelStyle(on: on, height: height))
+      Button(action: action, label: content).buttonStyle(PanelStyle(on: on == true, height: height))
         .accessibilityLabel(title)
-        .accessibilityAddTraits(on ? [.isToggle, .isSelected] : .isToggle)
+        .accessibilityAddTraits(on == nil ? [] : on == true ? [.isToggle, .isSelected] : .isToggle)
+        // The panel's text cannot grow, so touching and holding a control shows it large.
+        .accessibilityShowsLargeContentViewer { Text(title) }
     }
   }
 
@@ -1041,6 +1077,7 @@
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var typeSize
     @FocusState private var focused: Bool
+    @FocusState private var naming: Bool
     @State private var entry: LinkEntry
     static let width = 340 * MailScale.ipadList
     private func label(_ name: String) -> String { catalog.text("drafts.link." + name) }
@@ -1091,6 +1128,14 @@
       .textFieldStyle(.plain).foregroundStyle(colors.primary)
     }
 
+    private var name: some View { input("text", $entry.text).focused($naming) }
+
+    /// A touch beside the text edits the field. VoiceOver reaches the field itself.
+    private func target(_ select: @escaping () -> Void) -> some View {
+      Button(action: select) { Color.clear.contentShape(.rect) }
+        .buttonStyle(.plain).accessibilityHidden(true)
+    }
+
     private var address: some View {
       input("destination", $entry.destination, prompt: label("placeholder")).focused($focused)
         .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -1099,8 +1144,8 @@
     private var popover: some View {
       let colors = MailColors(scheme: scheme)
       return VStack(alignment: .leading, spacing: 11.5) {
-        row("text") { input("text", $entry.text) }
-        row("destination") { address }
+        row("text", edge: .top, select: { naming = true }) { name }
+        row("destination", edge: .bottom, select: { focused = true }) { address }
         hint
         HStack(spacing: MailSpacing.s * MailScale.ipadList) {
           Spacer()
@@ -1124,18 +1169,24 @@
       .frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
     }
 
-    private func row<Content: View>(_ name: String, @ViewBuilder content: () -> Content)
-      -> some View
-    {
+    /// The rows are close together, so each one's touch target extends away from the other.
+    private func row<Content: View>(
+      _ name: String, edge: VerticalEdge, select: @escaping () -> Void,
+      @ViewBuilder content: () -> Content
+    ) -> some View {
       let colors = MailColors(scheme: scheme)
       return HStack(spacing: MailSpacing.s * MailScale.ipadList) {
         Text(label(name)).foregroundStyle(colors.secondary).lineLimit(1)
           .frame(minWidth: 41.4, alignment: .leading).accessibilityHidden(true)
+          .allowsHitTesting(false)
         content().padding(.horizontal, MailSpacing.s * MailScale.ipadList)
           .frame(minHeight: 29.9)
-          .background(
-            colors.quiet, in: .rect(cornerRadius: MailRadius.control * MailScale.ipadList))
+          .background {
+            RoundedRectangle(cornerRadius: MailRadius.control * MailScale.ipadList)
+              .fill(colors.quiet).allowsHitTesting(false)
+          }
       }
+      .background { target(select).padding(edge == .top ? .top : .bottom, 29.9 - 44) }
     }
 
     private var sheet: some View {
@@ -1155,9 +1206,9 @@
             .disabled(entry.target == nil).accessibilityLabel(label("apply"))
           }
           VStack(spacing: 0) {
-            line("text") { input("text", $entry.text) }
+            line("text", select: { naming = true }) { name }
             colors.separator.frame(height: 1).padding(.leading, MailSpacing.l)
-            line("destination") { address }
+            line("destination", select: { focused = true }) { address }
           }
           .background(colors.content, in: group)
           hint.padding(.horizontal, MailSpacing.l)
@@ -1179,15 +1230,16 @@
       .presentationDragIndicator(.visible)
     }
 
-    private func line<Content: View>(_ name: String, @ViewBuilder content: () -> Content)
-      -> some View
-    {
+    private func line<Content: View>(
+      _ name: String, select: @escaping () -> Void, @ViewBuilder content: () -> Content
+    ) -> some View {
       HStack(spacing: MailSpacing.m) {
         Text(label(name)).lineLimit(1).frame(minWidth: 48, alignment: .leading)
-          .accessibilityHidden(true)
+          .accessibilityHidden(true).allowsHitTesting(false)
         content()
       }
       .padding(.horizontal, MailSpacing.l).frame(minHeight: 48)
+      .background { target(select) }
     }
   }
 
@@ -1356,7 +1408,8 @@
           }
         }
       }
-      .frame(minHeight: 60)
+      // Large text can leave a short dock room for only the field with the keyboard.
+      .frame(minHeight: regular && (field != nil || subject) ? 0 : 60)
     }
   }
 
@@ -1418,8 +1471,8 @@
       }
       .scrollBounceBehavior(.basedOnSize)
       .modifier(FollowEntry(field: field, scroll: $scroll))
+      // At most: a short dock gives the fields what its bars leave.
       .frame(maxHeight: min(height, limit ?? height))
-      .fixedSize(horizontal: false, vertical: limit != nil || height <= 240)
       .layoutPriority(limit != nil || height <= 240 ? 1 : 0)
     }
   }
@@ -1488,11 +1541,26 @@
     @FocusState.Binding var subject: Bool
     @Binding var chosen: String?
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     private func label(_ name: String) -> String { catalog.text("drafts." + name) }
+
+    /// The frames show no way to Bcc, so it appears while Cc is edited, and for VoiceOver.
+    private var offersBcc: Bool { !model.copies && (field == .cc || voiceOver) }
+
+    /// Rows with something to touch in two of them keep their touch targets 8pt apart: a 52pt
+    /// pitch, with the rule.
+    private var recipientsHeight: CGFloat {
+      let touched = Draft.Field.allCases.filter {
+        !model.draft[keyPath: $0.recipients].isEmpty || ($0 == .cc && offersBcc)
+      }
+      return touched.count > 1 ? 51 : regular ? 40.4 : 43
+    }
 
     var body: some View {
       VStack(alignment: .leading, spacing: 0) {
-        FieldRow(title: label("subject"), catalog: catalog, regular: regular) {
+        FieldRow(
+          title: label("subject"), catalog: catalog, regular: regular, height: regular ? 40.4 : 43
+        ) {
           TextField(
             label("subject"),
             text: Binding(
@@ -1508,7 +1576,8 @@
         ForEach(Draft.Field.allCases, id: \.self) { role in
           if role != .bcc || model.copies {
             Recipients(
-              role: role, model: model, catalog: catalog, regular: regular, field: $field,
+              role: role, model: model, catalog: catalog, regular: regular,
+              rowHeight: recipientsHeight, offersBcc: role == .cc && offersBcc, field: $field,
               chosen: $chosen)
           }
         }
@@ -1530,6 +1599,7 @@
     let title: String
     let catalog: InterfaceCatalog
     let regular: Bool
+    let height: CGFloat
     @ViewBuilder let content: Content
     /// A tap beside the text edits the field, as a tap in the text does.
     let select: () -> Void
@@ -1549,7 +1619,7 @@
           Text(catalog.text("drafts.fieldLabel", values: ["field": title]))
             .foregroundStyle(colors.secondary).lineLimit(1).minimumScaleFactor(0.8)
             .frame(
-              width: large ? nil : regular ? 73.6 : 80, height: large ? nil : regular ? 40.4 : 43,
+              width: large ? nil : regular ? 73.6 : 80, height: large ? nil : height,
               alignment: .trailing
             )
             .padding(.top, large ? MailSpacing.s : 0).accessibilityHidden(true)
@@ -1570,10 +1640,11 @@
     let model: ComposerModel
     let catalog: InterfaceCatalog
     let regular: Bool
+    let rowHeight: CGFloat
+    let offersBcc: Bool
     @FocusState.Binding var field: Draft.Field?
     @Binding var chosen: String?
     @Environment(\.colorScheme) private var scheme
-    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     private var people: [Draft.Recipient] { model.draft[keyPath: role.recipients] }
     private var height: CGFloat { regular ? 23.6 : 28 }
     private func label(_ name: String) -> String { catalog.text("drafts." + name) }
@@ -1587,7 +1658,7 @@
       let colors = MailColors(scheme: scheme)
       let name = label("fields." + role.rawValue.lowercased())
       let gap = MailSpacing.s * (regular ? MailScale.ipadList : 1)
-      FieldRow(title: name, catalog: catalog, regular: regular) {
+      FieldRow(title: name, catalog: catalog, regular: regular, height: rowHeight) {
         VStack(alignment: .leading, spacing: 0) {
           HStack(spacing: gap) {
             // The entry takes a line of its own only to type in.
@@ -1603,9 +1674,8 @@
               entry(name)
             }
             .scrollTargetLayout()
-            .padding(.vertical, ((regular ? 40.4 : 43) - height) / 2)
-            // The frames show no way to Bcc, so it appears while Cc is edited, and for VoiceOver.
-            if role == .cc, !model.copies, field == .cc || voiceOver {
+            .padding(.vertical, (rowHeight - height) / 2)
+            if offersBcc {
               Button {
                 model.showCopies()
                 field = .bcc
