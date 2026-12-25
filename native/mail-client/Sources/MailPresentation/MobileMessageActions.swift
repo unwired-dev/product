@@ -41,25 +41,31 @@ import Observation
 }
 
 extension InterfaceCatalog {
-  /// Tells an attachment from others with the same name by its size and position among them. A
-  /// menu shows rows that look the same as one row.
-  func detail(of index: Int, in files: [ReceivedAttachment]) -> String? {
-    let named = files.indices.filter { files[$0].name == files[index].name }
-    guard named.count > 1, let position = named.firstIndex(of: index) else { return nil }
-    return text(
-      "attachment.repeated",
-      values: [
-        "size": size(files[index].size),
-        "position": (position + 1).formatted(.number.locale(locale)),
-        "total": named.count.formatted(.number.locale(locale)),
-      ])
+  /// Tells attachments that share a name apart by their size and position among them, `nil` for a
+  /// name of its own. A menu shows rows that look the same as one row.
+  func details(of files: [ReceivedAttachment]) -> [String?] {
+    let named = Dictionary(grouping: files, by: \.name).mapValues(\.count)
+    var positions: [String: Int] = [:]
+    return files.map { file in
+      guard let total = named[file.name], total > 1 else { return nil }
+      let position = positions[file.name, default: 0] + 1
+      positions[file.name] = position
+      return text(
+        "attachment.repeated",
+        values: [
+          "size": size(file.size),
+          "position": position.formatted(.number.locale(locale)),
+          "total": total.formatted(.number.locale(locale)),
+        ])
+    }
   }
 
   private func size(_ bytes: Int) -> String {
     func amount(_ unit: Int) -> [String: String] {
       [
         "size": (Double(bytes) / Double(unit)).formatted(
-          .number.precision(.fractionLength(0...1)).locale(locale))
+          .number.precision(.fractionLength(0...1)).rounded(rule: .toNearestOrAwayFromZero)
+            .locale(locale))
       ]
     }
     if bytes < 1024 { return text("attachment.bytes", count: bytes, values: amount(1)) }
@@ -209,6 +215,7 @@ extension InterfaceCatalog {
       if reader.unsubscribe != nil {
         Button(scene.catalog.text("unsubscribe.action")) { confirm = true }
       }
+      let details = scene.catalog.details(of: reader.attachments)
       ForEach(reader.attachments.enumerated(), id: \.element.locator) { i, attachment in
         Button {
           perform {
@@ -216,7 +223,7 @@ extension InterfaceCatalog {
           }
         } label: {
           Label(attachment.name, systemImage: "square.and.arrow.up")
-          if let detail = scene.catalog.detail(of: i, in: reader.attachments) { Text(detail) }
+          if let detail = details[i] { Text(detail) }
         }.disabled(!attachment.downloadable)
       }
     }

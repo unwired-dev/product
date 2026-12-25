@@ -1393,9 +1393,10 @@ app follows under the issue named:
   Zoom… (#2806) ends the menu with its level
   as the system menu's subtitle, where the #2804 P1 frame draws it trailing; on
   iPhone, More beside the Reply sheet lists only Message Zoom…, since the Reply
-  sheet offers the I1 frame's other actions. In the Swift client both menus also
-  list the message's attachments, which the frames do not draw; those that share a
-  name add their size and position as the subtitle (#4662). The zoom panel is the system
+  sheet offers the I1 frame's other actions. In the Swift client the
+  iPhone Reply sheet and the iPad More menu also list the message's attachments,
+  which the frames do not draw; those that share a name add their size and position
+  as the subtitle (#4662). The zoom panel is the system
   popover. On iPhone it opens above the toolbar, centred on More, where the I2
   frame overlaps the toolbar's trailing end; the popover there also keeps a
   13 pt band at its bottom edge and sits its content about 6 pt higher

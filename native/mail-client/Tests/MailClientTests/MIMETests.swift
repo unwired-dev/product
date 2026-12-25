@@ -506,7 +506,7 @@ private actor Transfer: RemoteImages {
   async throws
 {
   let files = [
-    ("Invoice.pdf", 4096), ("Invoice.pdf", 8704), ("Scan.tiff", 3),
+    ("Invoice.pdf", 1280), ("Invoice.pdf", 8704), ("Scan.tiff", 3),
     ("plan.pdf", 1), ("plan.pdf", 1),
   ]
   let parts = files.enumerated().map { index, file in
@@ -525,14 +525,17 @@ private actor Transfer: RemoteImages {
     + "--b\nContent-Type: text/plain\n\nhi\n" + parts.joined() + "--b--"
   let source = Source(try MIMEInput(message: id, bytes: Data(message.utf8)))
   let reader = try await MessageReader.open(id, from: source, transfer: { Transfer() })
+  let suite = UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { defaults.removePersistentDomain(forName: suite) }
   let catalog = InterfaceCatalog(
     directory: URL(filePath: #filePath).appending(
       path: "../../../../../packages/localization/catalogs.bundle"
-    ).standardized, defaults: try #require(UserDefaults(suiteName: UUID().uuidString)),
-    preferred: { ["en"] })
+    ).standardized, defaults: defaults)
+  catalog.override = "en"
   #expect(
-    reader.attachments.indices.map { catalog.detail(of: $0, in: reader.attachments) }
-      == ["4 KB · 1 of 2", "8.5 KB · 2 of 2", nil, "1 byte · 1 of 2", "1 byte · 2 of 2"])
+    catalog.details(of: reader.attachments)
+      == ["1.3 KB · 1 of 2", "8.5 KB · 2 of 2", nil, "1 byte · 1 of 2", "1 byte · 2 of 2"])
   for (index, file) in files.enumerated() {
     _ = try await reader.exportAttachment(at: index) { _, name in
       #expect(name == file.0)
