@@ -146,21 +146,11 @@ struct ThreadMessageView<Document: View>: View {
   }
 
   private var addressLine: String? {
-    var line = content.recipients.map {
+    let line = content.recipients.map {
       catalog.text(
         compact ? "message.summaryTo" : "message.to",
         values: ["recipients": $0.joined(separator: ", ")])
     }
-    #if os(iOS)
-      if opened, let label = mobile?.mailboxLabel(for: message.id) {
-        line =
-          line.map {
-            catalog.text(
-              compact ? "message.mailboxRecipients" : "message.recipientsMailbox",
-              values: ["recipients": $0, "mailbox": label])
-          } ?? label
-      }
-    #endif
     // iPhone counts the Thread above its first message.
     guard !compact, leads, model.thread.count > 1 else { return line }
     return line.map {
