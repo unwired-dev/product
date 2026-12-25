@@ -36,14 +36,16 @@ extension RegistrationStore {
   // A message another connection moved here, imported byte for byte into a folder ID or well-known
   // name. Graph takes the MIME base64 encoded in one request of at most 4 MB.
   func graphImport(
-    folder: String, message: Data, connection: String, address: String, generation: String
+    folder: String, message: Data, connection: String, address: String, generation: String,
+    permitted: @escaping @MainActor () -> Bool = { true }, gate: RegistrationOperationGate? = nil
   ) async throws -> [String: Any] {
     guard Self.graphID(folder), !message.isEmpty, message.count <= Self.graphMessageLimit,
       let url = URL(string: Self.graphImportFolders + folder + "/importMime")
     else { throw RegistrationError.unavailable }
     return try await graphCall(
       url: url, method: "POST", body: message.base64EncodedData(), contentType: "text/plain",
-      connection: connection, address: address, generation: generation)
+      connection: connection, address: address, generation: generation, permitted: permitted,
+      gate: gate)
   }
 
   // Whether the connection's tokens grant Graph's import. Only a work or school account's
@@ -96,7 +98,8 @@ extension RegistrationStore {
   // state and category names cross from TypeScript.
   func graphModify(
     message: String, read: Bool?, folder: String?, categories: [String]? = nil,
-    connection: String, address: String, generation: String
+    connection: String, address: String, generation: String,
+    permitted: @escaping @MainActor () -> Bool = { true }, gate: RegistrationOperationGate? = nil
   ) async throws -> [String: Any] {
     func valid(_ value: String) -> Bool {
       value.range(of: #"^[\w=-]{1,512}$"#, options: .regularExpression) != nil
@@ -114,7 +117,7 @@ extension RegistrationStore {
     return try await graphCall(
       url: url, method: folder == nil ? "PATCH" : "POST",
       body: try JSONSerialization.data(withJSONObject: body), connection: connection,
-      address: address, generation: generation)
+      address: address, generation: generation, permitted: permitted, gate: gate)
   }
 
   // An Outlook category name: one line of at most 255 characters. Format characters such as the
@@ -465,7 +468,7 @@ extension RegistrationStore {
       throw RegistrationError.unavailable
     }
     try Task.checkCancellation()
-    guard current() else { throw PrivateInboxError.mailboxInvalidated }
+    guard current(), sending || permitted() else { throw PrivateInboxError.mailboxInvalidated }
     // Keep renewed tokens unless the connection changed while they were renewed.
     if identity.credential != credential, var latest = try load(),
       latest.connection(id)?.credential == credential
@@ -482,6 +485,10 @@ extension RegistrationStore {
       guard current() else { throw PrivateInboxError.mailboxInvalidated }
       guard permitted(), deliveryAllowed() else { throw RegistrationError.unavailable }
     }
+    // A provider write releases the gate, so its owner can lose the mailbox until the request starts.
+    let allowed: @MainActor @Sendable () -> Bool = { [self] in
+      current() && permitted() && (!sending || deliveryAllowed())
+    }
     do {
       let request = {
         try await GmailTransport.$progress.withValue(progress) {
@@ -489,10 +496,7 @@ extension RegistrationStore {
             identity, url: url, method: method, body: body, contentType: contentType)
         }
       }
-      if sending {
-        let allowed: @MainActor @Sendable () -> Bool = { [self] in
-          current() && permitted() && deliveryAllowed()
-        }
+      if body != nil {
         (status, data) = try await GmailTransport.$submissionAllowed.withValue(allowed) {
           try await outside(gate, request)
         }
@@ -504,6 +508,8 @@ extension RegistrationStore {
       throw RegistrationError.unavailable
     } catch  where sending {
       throw PrivateInboxError.deliveryUnknown
+    } catch RegistrationError.unavailable where body != nil && !allowed() {
+      throw PrivateInboxError.mailboxInvalidated
     } catch is GmailRequestInterrupted {
       throw RegistrationError.unavailable
     }

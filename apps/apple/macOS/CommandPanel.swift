@@ -346,7 +346,8 @@ struct CommandPanel: View {
           separator
         }
         if rows.isEmpty {
-          Text(catalog.text(gone ? "commands.gone" : "commands.empty")).foregroundStyle(.secondary)
+          Text(catalog.text(gone ? "commands.gone" : "commands.empty"))
+            .foregroundStyle(colors.secondary)
             .padding(8)
         } else {
           ScrollViewReader { proxy in

@@ -149,7 +149,8 @@ public actor DesignICloud: IMAPTransport, GmailHistoryStore, IMAPBodyStore, Mess
         "present": [],
       ])
     // As in ServerMail, one mailbox's search fails while the other is still searched.
-    case .search(_, let text, _) where text.localizedCaseInsensitiveContains("tram"):
+    case .search(_, let text, _, _)
+    where ["tram", "ferry"].contains(where: text.localizedCaseInsensitiveContains):
       throw MailboxFailure.unavailable
     case .search, .sent: return try json(["uidValidity": 1, "uids": [UInt32](), "total": 0])
     case .append:

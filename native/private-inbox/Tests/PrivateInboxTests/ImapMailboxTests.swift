@@ -136,8 +136,8 @@ final class ControlledImapSession: ImapSession, @unchecked Sendable {
   // Messages appended, in order; a Message-ID search counts the appended copies that carry it.
   private var stored: [Data] = []
   func appended() -> [Data] { lock.withLock { stored } }
-  func search(_ folder: String, for criterion: ImapSearchCriterion, newest: Int) async throws
-    -> ImapMatches
+  func search(_ folder: String, for criterion: ImapSearchCriterion, newest: Int, below: UInt32?)
+    async throws -> ImapMatches
   {
     guard case .messageId(let messageId) = criterion else {
       return ImapMatches(uidValidity: 7, uids: [11], total: 2)
@@ -1158,6 +1158,10 @@ extension PrivateInboxTests {
       let matches = try await largeSearch.search("INBOX", for: .text("Controlled"), newest: 50)
       #expect(matches.uids == Array((3_999_999_951...4_000_000_000).reversed()))
       #expect(matches.total == 4_000_000_000)
+      let older = try await largeSearch.search(
+        "INBOX", for: .text("Controlled"), newest: 50, below: matches.uids.last)
+      #expect(older.uids == Array((3_999_999_901...3_999_999_950).reversed()))
+      #expect(older.total == 3_999_999_950)
       #expect(try await largeSearch.envelopes(.uids(matches.uids)).map(\.uid) == [4_000_000_000])
       await largeSearch.close()
     } catch {

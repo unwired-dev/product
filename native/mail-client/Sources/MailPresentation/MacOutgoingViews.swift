@@ -312,8 +312,8 @@
             } label: {
               // A Draft without text still needs somewhere to click.
               VStack(alignment: .leading, spacing: 18) {
-                ForEach(paragraphs.indices, id: \.self) {
-                  FilledText(text: paragraphs[$0], color: colors.primary)
+                ForEach(paragraphs, id: \.self) {
+                  FilledText(text: $0.text, color: colors.primary)
                 }
               }
               .frame(maxWidth: .infinity, minHeight: 22, alignment: .topLeading)
@@ -323,7 +323,7 @@
             .accessibilityHint(catalog.text("outbox.editDraft"))
             .accessibilityLabel(
               paragraphs.isEmpty
-                ? catalog.text("drafts.body") : paragraphs.joined(separator: "\n"))
+                ? catalog.text("drafts.body") : paragraphs.map(\.text).joined(separator: "\n"))
           } else {
             text.textSelection(.enabled)
           }
@@ -334,15 +334,11 @@
       .foregroundStyle(colors.primary)
     }
 
-    // An empty block is a gap between paragraphs, as in the composer.
-    private var paragraphs: [String] {
-      draft.body.map(MacOutgoing.text).split(separator: "").map { $0.joined(separator: "\n") }
-    }
+    private var paragraphs: [MacOutgoing.Paragraph] { MacOutgoing.paragraphs(draft.body) }
 
     private var text: some View {
-      let paragraphs = paragraphs
-      return VStack(alignment: .leading, spacing: 18) {
-        ForEach(paragraphs.indices, id: \.self) { Text(paragraphs[$0]) }
+      VStack(alignment: .leading, spacing: 18) {
+        ForEach(paragraphs, id: \.self) { Text($0.text) }
       }.font(.title3).lineSpacing(4).multilineTextAlignment(.leading)
     }
 

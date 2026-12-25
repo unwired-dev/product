@@ -312,8 +312,17 @@ struct IMAPReader: Sendable {
     }
   }
 
-  func search(_ text: String) async throws -> (
-    rows: [IMAPState.Message], limited: Bool, folders: [IMAPState.Folder]
+  /// The matches of one folder that a search has still to read.
+  struct Unread: Sendable {
+    let folder: String
+    // Where the last page ended. Nil for a folder that no page has reached.
+    var end: (validity: UInt32, uid: UInt32)?
+  }
+
+  /// The newest 50 matches in each of up to 50 folders, or of those `page` names. `skipped` says
+  /// that the server no longer selects one of them.
+  func search(_ text: String, page: [Unread]?) async throws -> (
+    rows: [IMAPState.Message], next: [Unread], skipped: Bool, folders: [IMAPState.Folder]
   ) {
     guard !text.isEmpty, text.count <= 200, text.rangeOfCharacter(from: .controlCharacters) == nil
     else { throw MailboxFailure.invalidated }
@@ -324,29 +333,45 @@ struct IMAPReader: Sendable {
     }
     return try await session { session in
       let live = try await session.listing().folders
-      let folders = live.resolving(transport.imapChoices)
-        .filter { $0.selectable && Set($0.roles).isDisjoint(with: ["junk", "trash"]) }
-        .sorted { $0.priority < $1.priority }
+      let kept = live.resolving(transport.imapChoices)
+        .filter { Set($0.roles).isDisjoint(with: ["junk", "trash"]) }
+      let searched = kept.filter(\.selectable)
+        .sorted { $0.priority < $1.priority }.map { Unread(folder: $0.name) }
+      // A folder can become Junk or Trash between two pages, or stop being selectable.
+      let left = Set(live.map(\.name)).subtracting(searched.map(\.folder))
+      let folders = page?.filter { !left.contains($0.folder) } ?? searched
       var rows = [IMAPState.Message]()
-      var limited = folders.count > 50
-      for folder in folders.prefix(50) {
+      var next = Array(folders.dropFirst(50))
+      let closed = Set(kept.lazy.filter { !$0.selectable }.map(\.name))
+      var skipped = page?.contains { closed.contains($0.folder) } ?? false
+      for unread in folders.prefix(50) {
+        let folder = unread.folder, end = unread.end
         let page: Matches
         do {
-          page = try await session.read(.search(folder.name, text: remainder, fields: query.fields))
-        } catch IMAPFailure.missingFolder { limited = true; continue }
+          page = try await session.read(
+            .search(folder, text: remainder, fields: query.fields, below: end?.uid))
+        } catch IMAPFailure.missingFolder { skipped = true; continue }
         try page.validate(limit: 50)
-        if page.total > page.uids.count { limited = true }
-        guard !page.uids.isEmpty else { continue }
+        // A renumbered folder has lost its place, so only a new search can list it.
+        if let end {
+          guard end.validity == page.uidValidity, page.uids.allSatisfy({ $0 < end.uid }) else {
+            throw MailboxFailure.unavailable
+          }
+        }
+        guard let last = page.uids.min() else { continue }
+        if page.total > page.uids.count {
+          next.append(Unread(folder: folder, end: (page.uidValidity, last)))
+        }
         let envelopes: Envelopes = try await session.read(.envelopes(page.uids))
         guard envelopes.messages.allSatisfy({ page.uids.contains($0.uid) }) else {
           throw MailboxFailure.unavailable
         }
         let matches = try IMAPState.rows(
-          envelopes.messages, folder: folder.name, validity: page.uidValidity,
-          limit: 50, sent: live.retainsRecipients(in: folder.name))
+          envelopes.messages, folder: folder, validity: page.uidValidity,
+          limit: 50, sent: live.retainsRecipients(in: folder))
         rows += matches.filter { !query.attachment || $0.attachment == true }
       }
-      return (rows.sorted { $0.receivedAt > $1.receivedAt }, limited, live)
+      return (rows.sorted { $0.receivedAt > $1.receivedAt }, next, skipped, live)
     }
   }
 

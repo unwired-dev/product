@@ -46,9 +46,9 @@ public struct MailboxProjection: Sendable {
     /// The mailbox revision this row was listed at, so that its open reader follows later commits.
     /// The Inbox's first page lists rows that need none.
     package var readerRevision: Int? { source.searchRevision }
-    let source: MailboxWorker.Row
+    fileprivate(set) var source: MailboxWorker.Row
     /// A mail server's match. Only the saved copy of a message can change.
-    package let found: Bool
+    package fileprivate(set) var found: Bool
     public var categories: Set<SystemCategory> { source.categories }
     /// The folder or label this row was listed from, when its view names one.
     package var folder: String? { source.folder ?? source.imap?.folder }
@@ -101,6 +101,11 @@ public struct MailboxProjection: Sendable {
     public internal(set) var checkedBodies = 0
     public internal(set) var bodyFailure = false
     public internal(set) var server: Server = .offline
+    /// Whether the server can be asked for the matches after those it sent, also when it was asked
+    /// and failed.
+    package internal(set) var hasNextMatches = false
+    /// Whether the search ended early, or left out a folder that the server no longer selects.
+    package internal(set) var cut = false
     public internal(set) var cacheOnly = true
     public internal(set) var paused = false
     public internal(set) var refreshing = false
@@ -343,6 +348,108 @@ extension MailboxProjection {
   package var needsAttention: Bool {
     if case .attention = syncStatus { return true }
     return recoveryUnavailable || coverage.contains(where: \.blocked)
+  }
+
+  func change(_ action: SearchCoordinator.Action, _ row: Row, in view: MailboxSelection)
+    -> GmailAction?
+  {
+    switch action {
+    case .archive: return .archive
+    case .trash: return .trash
+    case .spam: return .spam
+    case .restore: return removed(row).map { .restore(from: $0.rawValue) }
+    case .move(let destination):
+      return .move(to: destination, from: moveSource(row, in: view))
+    case .toggleRead: return row.message.unread ? .read : .unread
+    }
+  }
+
+  /// A label's list moves its message out of that label and keeps the others.
+  func moveSource(_ row: Row, in view: MailboxSelection) -> String {
+    guard case .folder(_, let label) = view, row.message.labels.contains(label) else {
+      return "INBOX"
+    }
+    return label
+  }
+
+  /// This list as a change to one message will leave it, while the device still saves that change.
+  /// `row` is the message when the person chose the change, because the list can lose it meanwhile.
+  /// Spam and Not Spam also change the rest of its Thread, as `spamTargets` does.
+  package func previewing(
+    _ action: SearchCoordinator.Action, of row: Row, in view: MailboxSelection, query: String,
+    open: ID?
+  ) -> Self {
+    let query = SavedQuery(query)
+    guard let change = change(action, row, in: view).map(Pending.Change.init) else { return self }
+    let notSpam = action == .restore && removed(row) == .spam
+    guard action == .spam || notSpam else {
+      return self.row(row.id).map {
+        previewing(action, change, of: $0, in: view, query: query, open: open)
+      } ?? self
+    }
+    return (rows + online + held).filter {
+      guard $0.id.thread == row.id.thread else { return false }
+      // A mail server's match stands for its saved copy, which the change includes.
+      var saved = $0
+      saved.found = false
+      return notSpam ? removed(saved) == .spam && canRestore(saved) : canSpam(saved)
+    }.reduce(self) { $0.previewing(action, change, of: $1, in: view, query: query, open: open) }
+  }
+
+  private func previewing(
+    _ action: SearchCoordinator.Action, _ change: Pending.Change, of row: Row,
+    in view: MailboxSelection, query: SavedQuery, open: ID?
+  ) -> Self {
+    let id = row.id
+    guard let status = coverage.first(where: { $0.scope == id.thread.scope }) else { return self }
+    let unread = action == .toggleRead ? !row.message.unread : row.message.unread
+    func show(_ rows: [Row], while stays: (Row, InboxMessage) -> Bool) -> [Row] {
+      rows.compactMap { row in
+        guard row.id == id else { return row }
+        var row = row, changed = row.message
+        changed.labels =
+          status.graph
+          ? change.graphApplied(to: changed.labels) : change.applied(to: changed.labels)
+        changed.unread = unread
+        // An IMAP move leaves every list until the server names the message's new place.
+        guard action == .toggleRead || (row.source.imap == nil && stays(row, changed)) else {
+          return nil
+        }
+        row.source.message = changed
+        return row
+      }
+    }
+    func listed(_ row: Row, _ changed: InboxMessage) -> Bool {
+      view == .pins || status.folders.contains(where: changed.inView)
+    }
+    var copy = self
+    copy.rows = show(rows, while: listed)
+    // A mail server's match leaves with the place where the search found it.
+    copy.online = show(online) { row, changed in
+      changed.stays(at: row.source.place(in: status), graph: status.graph)
+    }
+    copy.held = show(held, while: listed)
+    // Reading a message ends its match of is:unread, but it stays while open.
+    if action == .toggleRead && !unread && id != open {
+      if query.unreadOnly { copy.rows.removeAll { $0.id == id } }
+      if query.gmailRequiresUnread && !status.graph && row.source.imap == nil {
+        copy.online.removeAll { $0.id == id }
+      }
+    }
+    // The reader closes with its row in the list.
+    let shown = (rows + online).contains { $0.id == id }
+    if shown && !(copy.rows + copy.online).contains(where: { $0.id == id }) {
+      copy.held.removeAll { $0.id == id }
+    }
+    return copy
+  }
+
+  package func removing(_ id: ID) -> Self {
+    var copy = self
+    copy.rows.removeAll { $0.id == id }
+    copy.online.removeAll { $0.id == id }
+    copy.held.removeAll { $0.id == id }
+    return copy
   }
 
   package func canArchive(_ row: Row) -> Bool {

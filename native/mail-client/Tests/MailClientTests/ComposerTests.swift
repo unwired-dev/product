@@ -50,6 +50,49 @@ private let sender = Draft.Sender(
   #expect(body.text == "Invoice")
 }
 
+@Test @MainActor func slashHighlightStaysWithItsCommandWhileRowsFilter() throws {
+  let directory = URL(filePath: #filePath).deletingLastPathComponent()
+    .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
+  let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
+  let catalog = InterfaceCatalog(directory: directory, defaults: defaults, preferred: { ["en"] })
+  func menu(_ typed: String) throws -> SlashMenu {
+    let caret = typed.utf16.count
+    let query = try #require(SlashQuery(Draft.paragraphs(typed), selection: caret..<caret))
+    return try #require(
+      SlashMenu(
+        query, writing: WritingCommand.groups.flatMap(\.self), catalog: catalog, caret: .zero))
+  }
+  func highlighted(_ menu: SlashMenu) -> [String] {
+    menu.rows.filter { $0.id == menu.highlight }.map(\.title)
+  }
+  let all = try menu("/")
+  #expect(Set(all.rows.map(\.id)).count == all.rows.count)
+  #expect(all.highlight == nil && all.choice == all.rows[0].id)
+
+  var headings = try menu("/hea")
+  headings.highlight = headings.rows[1].id
+  #expect(highlighted(headings) == ["Heading 2"])
+  let filtered = try menu("/heading 2")
+  #expect(filtered.rows.count == 1 && filtered.highlight == headings.highlight)
+  #expect(highlighted(filtered) == ["Heading 2"])
+
+  // The same highlight names the same row wherever a filter leaves it.
+  headings = all
+  headings.highlight = try menu("/shorten").highlight
+  #expect(highlighted(headings) == ["Shorten Text"])
+}
+
+#if os(macOS)
+  @Test @MainActor func macPreviewParagraphsKeepTheirIdentityAroundAnEdit() {
+    let before = MacOutgoing.paragraphs(Draft.paragraphs("Hi\n\nThanks\n\nThanks"))
+    #expect(before.map(\.text) == ["Hi", "Thanks", "Thanks"])
+    #expect(Set(before).count == 3)
+    let after = MacOutgoing.paragraphs(Draft.paragraphs("Hi\n\nNew\nline\n\nThanks\n\nThanks"))
+    #expect(after.map(\.text) == ["Hi", "New\nline", "Thanks", "Thanks"])
+    #expect(after.filter(before.contains) == before)
+  }
+#endif
+
 @Test func slashCommandsIgnoreCodeAndNonemptySelections() throws {
   var body = Draft.paragraphs("/  li")
   let query = try #require(SlashQuery(body, selection: 5..<5))

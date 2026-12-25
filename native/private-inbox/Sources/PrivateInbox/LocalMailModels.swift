@@ -211,6 +211,46 @@ public enum LocalMailModels {
     (try? JSONSerialization.jsonObject(with: Data(input.utf8))) as? [String: Any]
   }
 
+  // The model sees line breaks, quotes and backslashes as JSON escapes and sometimes copies them.
+  // Escapes the request's text holds beside the same word, such as C:\new, stay.
+  static func decodingCopiedEscapes(in text: String, from input: String) -> String {
+    // A JSON object, bare or fenced, stays as it is, so the caller still recognizes and rejects it.
+    let object = #/\s*(?:(?:```|~~~)\V*\R)?\s*(\{.*\})[\s`~]*/#.dotMatchesNewlines()
+    if let object = text.wholeMatch(of: object), fields(String(object.1)) != nil { return text }
+    // A quote stands alone: the model can copy its escape beside a decoded, written \n.
+    let escapes = #/\\"|(?:\\[\\nrt])+/#
+    func neighbors(of range: Range<String.Index>, in text: String) -> (String, String) {
+      func isWord(_ character: Character) -> Bool { character.isLetter || character.isNumber }
+      let before = text[..<range.lowerBound].reversed().prefix(while: isWord).reversed()
+      return (String(before), String(text[range.upperBound...].prefix(while: isWord)))
+    }
+    let sources = (fields(input) ?? [:]).values.compactMap { $0 as? String }
+    // An edit can change one neighbor, so a written escape is known by the word on either side.
+    var written: Set<String> = []
+    for source in sources {
+      for match in source.matches(of: escapes) {
+        let (before, after) = neighbors(of: match.range, in: source)
+        written.insert(match.output + after)
+        if !before.isEmpty { written.insert(before + match.output) }
+      }
+    }
+    return text.replacing(escapes) { match in
+      let escape = String(match.output)
+      let decoded = try? JSONDecoder().decode(String.self, from: Data("\"\(escape)\"".utf8))
+      guard let decoded else { return escape }
+      let (before, after) = neighbors(of: match.range, in: text)
+      // The text that the escape stands for, between the same two words, is a copy.
+      if !before.isEmpty, !after.isEmpty,
+        sources.contains(where: { $0.contains(before + decoded + after) })
+      {
+        return decoded
+      }
+      let isWritten =
+        written.contains(escape + after) || (!before.isEmpty && written.contains(before + escape))
+      return isWritten ? escape : decoded
+    }
+  }
+
   // Whether the model says the text cannot be edited without guessing. Guided generation always
   // runs the default guardrails, which reject some ordinary text the plain edit accepts, such as a
   // request to transfer money; a check that cannot answer leaves the edit to proceed as before.
@@ -247,11 +287,12 @@ public enum LocalMailModels {
       }
       try Task.checkCancellation()
       let session = LanguageModelSession(instructions: instructions)
-      let text = try await session.respond(
+      let response = try await session.respond(
         to: input,
         options: GenerationOptions(
           temperature: 0, maximumResponseTokens: operation.maximumResponseTokens)
       ).content
+      let text = decodingCopiedEscapes(in: response, from: input)
       if let source, let written = language(of: text), written != source {
         throw Failure.language
       }

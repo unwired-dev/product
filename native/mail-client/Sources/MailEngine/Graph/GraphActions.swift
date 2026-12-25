@@ -174,14 +174,21 @@ extension GraphReader {
     return terms.joined(separator: " ")
   }
 
-  func search(_ query: String, roles: Roles) async throws -> (rows: [InboxMessage], limited: Bool) {
-    guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return ([], false) }
+  /// About 1,000 matches, from `link` on. `limited` says that Graph ended at that limit without
+  /// another link.
+  func search(_ query: String, roles: Roles, page link: String?) async throws -> (
+    rows: [InboxMessage], next: String?, limited: Bool
+  ) {
+    guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+      return ([], nil, false)
+    }
     let escaped = Self.kql(query).replacing(scalar: "\\", with: "\\\\")
       .replacing(scalar: "\"", with: "\\\"")
     guard let term = "\"\(escaped)\"".addingPercentEncoding(withAllowedCharacters: .alphanumerics)
     else { throw MailboxFailure.unavailable }
     var url =
-      Self.root + "messages?$search=\(term)&$select=\(Self.addressed),parentFolderId&$top=50"
+      link ?? Self.root
+      + "messages?$search=\(term)&$select=\(Self.addressed),parentFolderId&$top=50"
     var rows = [String: InboxMessage]()
     var visited = Set<String>()
     for _ in 0..<200 {
@@ -195,7 +202,10 @@ extension GraphReader {
         rows[item.id] = try item.row(roles[parent] ?? parent)
       }
       guard let next = page.next, rows.count < 1000 else {
-        return (Array(rows.values.sorted(by: InboxMessage.newer).prefix(1000)), rows.count >= 1000)
+        return (
+          rows.values.sorted(by: InboxMessage.newer), page.next,
+          page.next == nil && rows.count >= 1000
+        )
       }
       url = next
     }

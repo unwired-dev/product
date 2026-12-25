@@ -191,9 +191,9 @@
           ($0.uid, $0.flags)
         })
     }
-    func search(_ folder: String, for criterion: ImapSearchCriterion, newest: Int) async throws
-      -> ImapMatches
-    {
+    func search(
+      _ folder: String, for criterion: ImapSearchCriterion, newest: Int, below: UInt32?
+    ) async throws -> ImapMatches {
       _ = try SyntheticImap.messages(folder)
       return ImapMatches(uidValidity: SyntheticImap.uidValidity, uids: [], total: 0)
     }

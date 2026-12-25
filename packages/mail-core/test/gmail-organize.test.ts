@@ -675,6 +675,37 @@ describe('organizing Gmail mail', () => {
     });
   });
 
+  it('announces a refused read that the person also asked for in the Swift client', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    gmail.deliver({ subject: 'Unread' });
+    const swift = createInboxStore(gmail.native);
+    await swift.load();
+    const [id = ''] = ready(swift.getSnapshot()).messages.map((row) => row.id);
+    gmail.failModify({ code: 'unavailable' });
+    await swift.readOpened(message(swift, id));
+    // The Swift client saves this in place of `quiet` when the person then chooses Mark as Read.
+    const opened = await gmail.native.openMailbox();
+    await gmail.native.commitMailbox(
+      opened,
+      opened.revision,
+      required(opened.document, 'a saved mailbox').replace(
+        '"quiet":true',
+        '"claimed":true',
+      ),
+    );
+
+    const maintained = createInboxStore(gmail.native);
+    gmail.failModify({ status: 400 });
+    await maintained.load();
+    expect(gmail.modifies).toHaveLength(2);
+    expect(message(maintained, id).unread).toBe(true);
+    expect(ready(maintained.getSnapshot())).toMatchObject({
+      pending: 0,
+      notice: { kind: 'rejected' },
+    });
+  });
+
   it('reconciles refused, repeated and interrupted changes in order without losing later ones', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail({ messages: 3 });
