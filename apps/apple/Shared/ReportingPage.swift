@@ -128,19 +128,20 @@
         title,
         isOn: Binding(
           get: { reporting.state?.enabled == true }, set: { reporting.setEnabled($0) }))
+      let available = reporting.state?.deletion.outstanding == false
       return HStack {
+        Text(title).opacity(available ? 1 : 0.45).accessibilityHidden(true)
+        Spacer()
         #if os(iOS)
-          choice.tint(colors.accent)
+          choice.labelsHidden().tint(colors.accent)
         #else
-          Text(title).accessibilityHidden(true)
-          Spacer()
           // The Light switch brightens its tint against the card.
           choice.labelsHidden().toggleStyle(.switch)
             .tint(scheme == .light ? colors.accent.mix(with: .black, by: 0.125) : colors.accent)
         #endif
       }
       .frame(minHeight: shareHeight)
-      .disabled(reporting.state?.deletion.outstanding != false)
+      .disabled(!available)
     }
 
     private func delete(available: Bool) -> some View {
@@ -176,6 +177,7 @@
         Text(text(key))
           #if os(iOS)
             .font((regular ? Font.footnote : .subheadline).weight(.semibold))
+            .frame(minHeight: regular ? nil : 20)
           #else
             .font(.subheadline.weight(.semibold)).frame(height: 24, alignment: .bottom)
           #endif
