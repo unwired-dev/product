@@ -6,6 +6,10 @@
 
   /// The last onboarding step: the account's first Recovery Key, confirmed before the Inbox opens.
   struct RecoveryKeyStep: View {
+    #if PILOT_TESTING
+      static let sample = "K4QF-7M2X-PL9D-W3RT-8NVA-6YCE-Q2HB-5TZK-M8RV-3NWD-J7XC-L4PE-9GFA"
+    #endif
+
     let key: String
     let catalog: InterfaceCatalog
     let window: () -> UIWindow?
@@ -65,7 +69,9 @@
       // The surface is dark in both appearances, so the status bar and keyboard are too.
       .preferredColorScheme(.dark)
       .onChange(of: phase) { if phase != .active { confirmation.entry = "" } }
-      .sheet(isPresented: $reporting) { installationPrivacy }
+      .sheet(isPresented: $reporting) {
+        InstallationPrivacy(catalog: catalog, regular: regular)
+      }
     }
 
     /// The Inbox and its Settings wait for this step, but the reporting choice must not.
@@ -76,25 +82,6 @@
         Text(catalog.text("settings.destinations.privacy")).font(bodyFont)
           .frame(maxWidth: .infinity, minHeight: 44).contentShape(.rect)
       }.buttonStyle(.plain)
-    }
-
-    private var installationPrivacy: some View {
-      let title = catalog.text("settings.destinations.privacy")
-      return NavigationStack {
-        ScrollView {
-          ReportingPage(catalog: catalog, regular: regular).font(bodyFont).padding(16)
-        }
-        .background(AccountColors().content.ignoresSafeArea())
-        .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-          ToolbarItem(placement: .principal) { MobileAccountTitle(title) }
-          ToolbarItem(placement: .topBarLeading) {
-            Button(catalog.text("onboarding.back"), systemImage: "chevron.left") {
-              reporting = false
-            }
-          }
-        }
-      }.foregroundStyle(AccountColors().primary).tint(AccountColors().ink)
     }
 
     @ViewBuilder private var heading: some View {
@@ -184,7 +171,10 @@
         defer { saving = false }
         do {
           let saved = try await saveRecoveryKey(contents, named: text("fileName")) {
-            try await saveToFiles($0, from: window())
+            // First mailbox setup shows this step over other pages.
+            var front = window()?.rootViewController
+            while let next = front?.presentedViewController { front = next }
+            return try await saveToFiles($0, from: front)
           }
           if saved { show(.saved) }
         } catch { show(.saveFailed) }
@@ -258,6 +248,32 @@
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: UILabel, context: Context) -> CGSize? {
       uiView.sizeThatFits(
         CGSize(width: proposal.width ?? .infinity, height: .greatestFiniteMagnitude))
+    }
+  }
+
+  /// Privacy & Data over a setup step that has no page to push it from.
+  struct InstallationPrivacy: View {
+    let catalog: InterfaceCatalog
+    let regular: Bool
+    @Environment(\.dismiss) private var dismiss
+    private let colors = AccountColors()
+
+    var body: some View {
+      let title = catalog.text("settings.destinations.privacy")
+      NavigationStack {
+        ScrollView {
+          ReportingPage(catalog: catalog, regular: regular)
+            .font(regular ? .subheadline : .body).padding(16)
+        }
+        .background(colors.content.ignoresSafeArea())
+        .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+          ToolbarItem(placement: .principal) { MobileAccountTitle(title) }
+          ToolbarItem(placement: .topBarLeading) {
+            Button(catalog.text("onboarding.back"), systemImage: "chevron.left") { dismiss() }
+          }
+        }
+      }.foregroundStyle(colors.primary).tint(colors.ink)
     }
   }
 

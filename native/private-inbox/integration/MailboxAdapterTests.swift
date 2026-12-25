@@ -784,7 +784,7 @@ extension PrivateInboxTests {
   defer { fixture.cleanup() }
   let imap = ControlledImap()
   let smtp = ControlledSmtp()
-  let (store, _, session) = fixture.device(imap: imap, smtp: smtp)
+  let (store, adapter, session) = fixture.device(imap: imap, smtp: smtp)
   guard case .account(let signedIn) = try await session.signIn(.google) else {
     Issue.record("Missing account")
     return
@@ -852,6 +852,16 @@ extension PrivateInboxTests {
       == SmtpAccount(host: "smtp.mail.me.com", port: 587, startTLS: true, username: address))
   #expect(smtp.logins().last?.1 == "synthetic")
   #expect(saved.smtpCredential == nil)
+
+  // A mailbox that only receives has no sender, but keeps its address while it waits for sign-in.
+  var older = try store.saved()
+  older.connections[0].smtp = nil
+  older.connections[0].authorizationNeeded = true
+  try store.save(older)
+  let connection = try #require(MailboxScope.Connection.ID(rawValue: saved.id))
+  let access = try #require(adapter.drafts(account: account) as? any DeliveryOperations)
+  #expect(try access.sender(connection) == nil)
+  #expect(try adapter.mailboxAddress(connection) == address)
 }
 
 @Test @MainActor func encryptedIMAPRepairAndSMTPFiling() async throws {
