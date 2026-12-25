@@ -1237,8 +1237,8 @@ decides for what cannot be customized in a provided control:
   a failed or unknown message offers the Mac's Edit, Try Again and Delete, where the iPhone frames
   ([Outbox](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=134-91564)) draw Edit alone
   and Check Again with Edit. The reasons use the Mac's words, and a message shows only the address it
-  is sent from, because a Draft stores no name. The system's navigation bar places iPhone's title 2pt
-  and its subtitle 4pt higher than the frames. iPad's text follows the iPad type entry above, so each
+  is sent from, because a Draft stores no name. iPhone's title follows the Swift Inbox title entry
+  above. iPad's text follows the iPad type entry above, so each
   action is 2–3pt narrower than in the [frame](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=98-58112)
   and Delete starts 5pt earlier. The reader has no message toolbar, which acts on
   received threads.
