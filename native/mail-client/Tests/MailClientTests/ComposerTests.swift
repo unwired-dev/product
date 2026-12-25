@@ -1352,6 +1352,51 @@ private let sender = Draft.Sender(
     let sheet = ComposerModel(session: next, senders: [sender], compact: true) { _ in }
     #expect(sheet.placement(compact: false) == .sheet)
   }
+
+  @Test @MainActor func formatControlsFollowTheMobileEditorAndItsUndo() async throws {
+    let repository = DraftRepository(DraftFixture())
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    let model = ComposerModel(
+      session: try await repository.open(id: draft.id, profile: "personal"), senders: [sender]
+    ) { _ in }
+    defer { model.tearDown() }
+    let (editor, view) = (model.editor, model.editor.view)
+    editor.mount()
+    // The keyboard asks the delegate before it inserts, which `insertText` alone does not.
+    func type(_ text: String) {
+      let range = NSValue(range: view.selectedRange)
+      if editor.textView(view, shouldChangeTextInRanges: [range], replacementText: text) {
+        view.insertText(text)
+      }
+    }
+    type("Plans ")
+    editor.toggle(.bold)
+    #expect(model.format.marks == [.bold])
+    type("now")
+    #expect(model.draft.body[0].spans?.map(\.text) == ["Plans ", "now"])
+    #expect(model.draft.body[0].spans?.last?.marks == [.bold])
+    type("\n")
+    editor.choose(.bulleted)
+    type("First")
+    type("\n")
+    #expect(model.draft.body.map(\.kind) == [.paragraph, .bulleted, .bulleted])
+    // Return in an empty item ends the list without adding a line.
+    type("\n")
+    #expect(model.draft.body.map(\.kind) == [.paragraph, .bulleted, .paragraph])
+    view.selectedRange = NSRange(location: 0, length: 5)
+    let plain = model.draft.body
+    let undo = try #require(view.undoManager)
+    undo.removeAllActions()
+    editor.toggle(.italic)
+    #expect(model.format.marks == [.italic] && model.draft.body != plain)
+    undo.undo()
+    #expect(model.draft.body == plain)
+    let link = try #require(model.format.link)
+    editor.link(link, of: plain, text: "Plan", to: "https://example.org/")
+    #expect(view.text == "Plan now\nFirst\n")
+    #expect(model.draft.body[0].spans?.first?.link == "https://example.org/")
+  }
 #endif
 
 @MainActor private func shippedCatalog() -> InterfaceCatalog {

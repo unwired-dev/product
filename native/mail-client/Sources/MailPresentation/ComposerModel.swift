@@ -108,15 +108,12 @@ import UniformTypeIdentifiers
   }
 
   func title(in placement: Placement, catalog: InterfaceCatalog) -> String {
-    let newMessage = catalog.text("drafts.newMessage")
     #if os(macOS)
-      guard placement != .window, let response = draft.response else { return newMessage }
-      return catalog.text("message." + response.kind.rawValue)
+      let response = placement == .window ? nil : draft.response
     #else
-      if let response = draft.response { return catalog.text("message." + response.kind.rawValue) }
-      if placement == .card || placement == .full { return newMessage }
-      return placement == .window || draft.subject.isEmpty ? newMessage : draft.subject
+      let response = draft.response
     #endif
+    return catalog.text(response.map { "message." + $0.kind.rawValue } ?? "drafts.newMessage")
   }
 
   public var sheet: Bool { opening == .sheet }

@@ -224,15 +224,17 @@ transport and known native exit gaps.
   or Bcc is shown or holds a recipient or text, both stay shown for that Draft.
   Text still being typed in a recipient field is saved with the Draft, so an
   interruption or relaunch restores it in that field.
-- The Swift iPhone and iPad composer ([#4608](https://github.com/unwired-dev/product/issues/4608))
-  always shows To and Cc. **Bcc** appears at the end of the Cc row while Cc is edited, and always
-  for VoiceOver. A recipient is a filled token with the name, or the address when there is none.
-  Tapping it removes the recipient, which VoiceOver says in its hint. Delete in an empty field
-  chooses the last recipient, and Delete again removes it. On a regular-width iPad the files and
-  fields stay at the bottom while the body scrolls, and scroll on their own when a docked keyboard
-  leaves little height. An iPad format bar too narrow for its controls continues on a second line.
-  Add files and the iPad bar offer Attach File, Attach Photo and Insert Template, but no inline
-  images yet ([#4635](https://github.com/unwired-dev/product/issues/4635)).
+- The Swift iPhone and iPad composer
+  ([#4608](https://github.com/unwired-dev/product/issues/4608)) titles a new message **New
+  Message**, not by its subject, and always shows To and Cc. **Bcc** appears at the end of
+  the Cc row while Cc is edited, and always for VoiceOver. A recipient is a filled token
+  with the name, or the address when there is none. Tapping it removes the recipient, which
+  VoiceOver says in its hint. On a hardware keyboard, Delete in an empty field chooses the
+  last recipient, and Delete again removes it. On a regular-width iPad the files and fields
+  stay at the bottom while the body scrolls, and scroll on their own when a docked keyboard
+  leaves little height. An iPad format bar too narrow for its controls continues on a second
+  line. Add files and the iPad bar offer Attach File, Attach Photo and Insert Template, but
+  no inline images yet ([#4635](https://github.com/unwired-dev/product/issues/4635)).
 - On the Mac, typing in To, Cc or Bcc opens **Recipient Suggestions** above the
   field: up to three recent correspondents whose address, name or a word of the
   name starts with the unfinished entry, newest first. They come only from the
