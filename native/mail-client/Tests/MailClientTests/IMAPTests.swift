@@ -126,7 +126,7 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
     return gate.continuation
   }
   func interruptRefresh() { failRefresh = true }
-  func reset() { validity += 1 }
+  func reset(to value: Int? = nil) { validity = value ?? validity + 1 }
   func resetArchive() { archiveValidity += 1 }
   func useCopy() { mode = "UIDPLUS" }
   func moves(_ enabled: Bool) { mode = enabled ? "MOVE" : "IDLE" }

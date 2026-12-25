@@ -531,17 +531,31 @@
             var reply = saved(8, "Archive", at: 8, "8")
             reply.left = left
             return try IMAPState.History.segment([reply], files: &files)
-          }, checking: nil),
+          }, checking: 0),
       ]
-      let base = await imap.read()
-      _ = try await imap.commit(
-        document: state.encoded(over: base.document), expectedRevision: base.revision,
-        segments: files, keep: state.names)
-      let upgraded = try SearchCoordinator(
-        account: imap.scope.account, profile: "personal",
-        workers: [MailboxWorker(mailbox: imap, profile: "personal")])
-      #expect(try await companions(of: "1.1.INBOX", in: upgraded).count == 2)
-      await upgraded.close()
+      func expectNoReturn() async throws {
+        let base = await imap.read()
+        _ = try await imap.commit(
+          document: state.encoded(over: base.document), expectedRevision: base.revision,
+          segments: files, keep: state.names)
+        let upgraded = try SearchCoordinator(
+          account: imap.scope.account, profile: "personal",
+          workers: [MailboxWorker(mailbox: imap, profile: "personal")])
+        #expect(try await companions(of: "1.1.INBOX", in: upgraded).count == 2)
+        await upgraded.close()
+      }
+      try await expectNoReturn()
+      await imap.reset(to: 1)
+      // An expunge check drops one segment at a time, here the marked copy first.
+      files = try await IMAPReader(transport: imap).backfill(
+        &state, folder: "Archive", store: imap
+      ).files
+      #expect(state.pass("Archive")?.segments.count == 1)
+      try await expectNoReturn()
+      // The next refresh marks the copy that is left.
+      files = try await state.reviseHistory("Archive", validity: 1, changes: [:], store: imap)
+      #expect(files.count == 1 && state.pass("Archive")?.departed == nil)
+      try await expectNoReturn()
     }
 
     @Test(.hangLimit) @MainActor func theThreadLoadsAroundTheOpenMessageAndFollowsTheMailbox()

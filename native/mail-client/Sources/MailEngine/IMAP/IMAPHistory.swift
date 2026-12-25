@@ -18,8 +18,9 @@ extension IMAPState {
     var next: UInt32?
     var complete, addressed: Bool?
     var bodies: [String]?
-    // Departures confirmed while an encrypted segment could not be read. Any segment can hold
-    // another copy, so these and `missed` stay until every one is read.
+    // Departures confirmed while an encrypted segment could not be read, or by an expunge check of
+    // one segment. Any segment can hold another copy, so these and `missed` stay until every one
+    // is read.
     var departed: [UInt32]?
     // Its other changes, oldest first.
     var missed: [Missed]?
@@ -223,6 +224,10 @@ extension IMAPReader {
       let kept = known.filter { present.contains($0.uid) }
       let removed = known.filter { !present.contains($0.uid) }
       let removedIDs = Set(removed.map(\.id))
+      if !removed.isEmpty {
+        history.departed = Set(history.departed ?? [])
+          .union(removed.map(\.uid).filter { $0 < history.top }).sorted()
+      }
       state.identify(removed)
       // The window can lag behind history. Retire the same UIDs in both in this commit.
       if !removedIDs.isEmpty,
