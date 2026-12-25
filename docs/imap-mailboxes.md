@@ -879,8 +879,9 @@ sequence number during a read of header fields, the fields may belong to either:
 envelope read then repeats without them, and the preflight leaves its messages on
 demand. No read receives a
 streamed section except the envelope read's References, Content-Type and List-Id
-fields and the preflight's header fields, at most 256 KiB per reply across its sections
-and per named message in all. SwiftMail
+fields and the preflight's header fields, at most 256 KiB for each named message, counted
+over the whole read. The preflight also holds each reply to 256 KiB across its sections.
+SwiftMail
 checks each reply and each section's declared size before keeping it; a server that
 sends more fails the read as too large and loses that connection, without waiting for
 a command timeout. A synchronization that fails this way reports the failure and
