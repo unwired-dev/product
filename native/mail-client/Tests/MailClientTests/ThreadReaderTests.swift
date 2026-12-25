@@ -136,6 +136,20 @@
         })
     }
 
+    private func companions(in state: IMAPState, segments: [String: String] = [:]) async throws
+      -> [String]
+    {
+      let imap = IMAPFixture()
+      _ = try await imap.commit(
+        document: state.encoded(over: nil), expectedRevision: imap.read().revision,
+        segments: segments, keep: Set(segments.keys))
+      let window = try SearchCoordinator(
+        account: imap.scope.account, profile: "personal",
+        workers: [MailboxWorker(mailbox: imap, profile: "personal")])
+      defer { Task { await window.close() } }
+      return try await companions(of: "1.1.INBOX", in: window)
+    }
+
     // A server's \All and \Flagged can also list what is in Spam and Trash.
     @Test(arguments: ["all", "flagged"])
     func aVirtualIMAPFolderDoesNotBringBackSpamOrTrash(role: String) async throws {
@@ -152,20 +166,11 @@
         // The last two were archived, and are nowhere else.
         ("Virtual", role, virtual + [saved(8, "Virtual", at: 8, "8")]),
       ]
-      func found(_ state: IMAPState) async throws -> [String] {
-        let imap = IMAPFixture()
-        _ = try await imap.commit(
-          document: state.encoded(over: nil), expectedRevision: imap.read().revision)
-        let window = try SearchCoordinator(
-          account: imap.scope.account, profile: "personal",
-          workers: [MailboxWorker(mailbox: imap, profile: "personal")])
-        defer { Task { await window.close() } }
-        return try await companions(of: "1.1.INBOX", in: window)
-      }
       let archived = ["1.7.Virtual", "1.6.Virtual"]
-      #expect(try await found(state(of: boxes)) == ["1.2.INBOX"] + archived + ["1.1.Sent"])
+      #expect(try await companions(in: state(of: boxes)) == ["1.2.INBOX"] + archived + ["1.1.Sent"])
       // Until all of Spam and Trash is saved, what only the virtual folder lists could be there.
-      #expect(try await found(state(of: boxes, whole: false)) == ["1.2.INBOX", "1.1.Sent"])
+      #expect(
+        try await companions(in: state(of: boxes, whole: false)) == ["1.2.INBOX", "1.1.Sent"])
 
       // A message on its way to Trash is not there yet.
       var leaving = state(of: boxes)
@@ -175,47 +180,133 @@
           message: boxes[0].messages[1], attempts: 0,
           owner: MailboxOwner(IMAPFixture().scope, profile: "personal"))
       ]
-      #expect(try await found(leaving) == archived + ["1.1.Sent"])
-      // It has arrived, and Trash was not read since. Undo then returns it to an Inbox not read yet.
-      let trashed = try #require(leaving.pending?.first)
-      leaving.finish(.init(item: trashed, absent: false, moved: .init(uidValidity: 1, uid: 9)))
-      #expect(leaving.pending?.isEmpty == true)
-      #expect(try await found(leaving) == archived + ["1.1.Sent"])
-      let undone = IMAPState.Intent(
-        id: UUID().uuidString, action: .init(kind: .restore, destination: "INBOX"),
-        message: saved(9, "Trash", at: 8, "8"), attempts: 0, owner: trashed.owner)
-      leaving.pending = [undone]
-      leaving.finish(.init(item: undone, absent: false, moved: nil))
-      #expect(try await found(leaving) == ["1.8.Virtual"] + archived + ["1.1.Sent"])
+      #expect(try await companions(in: leaving) == archived + ["1.1.Sent"])
 
       // Its copy says nothing about a folder that LIST leaves out.
       var unlisted = state(of: boxes)
       unlisted.folders.removeAll { $0.name == "Trash" }
-      await #expect(throws: MailboxFailure.unavailable) { try await found(unlisted) }
+      await #expect(throws: MailboxFailure.unavailable) { try await companions(in: unlisted) }
       // Junk's own copy names another Thread, but could be in Trash all the same.
       unlisted = state(of: boxes)
       unlisted.folders.removeAll { $0.name == "Junk" }
-      await #expect(throws: MailboxFailure.unavailable) { try await found(unlisted) }
+      await #expect(throws: MailboxFailure.unavailable) { try await companions(in: unlisted) }
       // A draft is one wherever it is, though the virtual folder does not mark its copy.
       unlisted = state(of: boxes)
       unlisted.folders.removeAll { $0.name == "Drafts" }
-      #expect(try await found(unlisted) == ["1.2.INBOX"] + archived + ["1.1.Sent"])
+      #expect(try await companions(in: unlisted) == ["1.2.INBOX"] + archived + ["1.1.Sent"])
     }
 
-    @Test func twoMessagesOfOneSecondInOneFolderBothCount() async throws {
-      let imap = IMAPFixture()
-      var sent = [saved(1, "Sent", at: 2, "2"), saved(2, "Sent", at: 2, "3")]
-      sent[1].messageID = nil
-      let state = state(of: [
-        ("INBOX", nil, [saved(1, "INBOX", at: 1, "1")]), ("Sent", "sent", sent),
+    @Test func aMessageMovedToTrashStaysOutOfItsThreadUntilUndone() async throws {
+      // Two messages of one second, and a Trash that was empty when it was last read.
+      let first = saved(2, "INBOX", at: 8, "8"), second = saved(3, "INBOX", at: 8, "9")
+      var state = state(of: [
+        ("INBOX", nil, [saved(1, "INBOX", at: 1, "1"), first, second]), ("Trash", "trash", []),
+        ("All", "all", [saved(8, "All", at: 8, "8"), saved(9, "All", at: 8, "9")]),
       ])
-      _ = try await imap.commit(
-        document: state.encoded(over: nil), expectedRevision: imap.read().revision)
-      let window = try SearchCoordinator(
-        account: imap.scope.account, profile: "personal",
-        workers: [MailboxWorker(mailbox: imap, profile: "personal")])
-      #expect(try await Set(companions(of: "1.1.INBOX", in: window)) == ["1.1.Sent", "1.2.Sent"])
-      await window.close()
+      state.capabilities = .init(moves: true, idle: false)
+      let owner = MailboxOwner(IMAPFixture().scope, profile: "personal")
+      func trash(_ message: IMAPState.Message, as uid: UInt32) -> UUID {
+        let id = UUID()
+        let item = IMAPState.Intent(
+          id: id.uuidString, action: .init(kind: .trash, destination: "Trash"), message: message,
+          attempts: 0, owner: owner)
+        state.pending = [item]
+        state.finish(.init(item: item, absent: false, moved: .init(uidValidity: 1, uid: uid)))
+        return id
+      }
+      _ = trash(first, as: 8)
+      let move = trash(second, as: 9)
+      #expect(try await companions(in: state) == [])
+      // LIST then leaves out Trash, which still holds both.
+      var unlisted = state
+      unlisted.folders.removeAll { $0.name == "Trash" }
+      #expect(try await companions(in: unlisted) == [])
+
+      let undo = try state.undo(
+        move, original: second.row, owner: owner, spam: false, notSpam: false)
+      let item = try #require(state.pending?.first { $0.id == undo?.uuidString })
+      state.finish(.init(item: item, absent: false, moved: nil))
+      #expect(try await companions(in: state) == ["1.9.All"])
+    }
+
+    @Test func aVirtualCopyWaitsForAllOfTrash() async throws {
+      var state = state(of: [
+        ("INBOX", nil, [saved(1, "INBOX", at: 1, "1")]), ("Trash", "trash", []),
+        ("All", "all", [saved(8, "All", at: 8, "8")]),
+      ])
+      func trash(newest uid: UInt32, below: UInt32 = 5) {
+        state.mailboxes[1].cache = .init(
+          uidValidity: 1, uidNext: 9, messages: [saved(uid, "Trash", at: 2, "2")], whole: nil,
+          synchronizedAt: nil)
+        state.history = [
+          .init(
+            folder: "Trash", uidValidity: 1, top: 5, above: 5, below: below, total: 0,
+            complete: true)
+        ]
+      }
+      trash(newest: 5)
+      #expect(try await companions(in: state) == ["1.8.All"])
+      // Between history and the window, Trash can hold messages that nothing saved has.
+      trash(newest: 7)
+      #expect(try await companions(in: state) == [])
+      // Nor is history done while it downloads what arrived since.
+      trash(newest: 9)
+      state.history?[0].top = 9
+      state.history?[0].below = 7
+      #expect(try await companions(in: state) == [])
+    }
+
+    @Test func aDraftInTheInboxKeepsItsVirtualCopyOut() async throws {
+      var draft = saved(2, "INBOX", at: 8, "8")
+      draft.draft = true
+      let boxes: [Box] = [
+        ("INBOX", nil, [saved(1, "INBOX", at: 1, "1"), draft]),
+        ("All", "all", [saved(8, "All", at: 8, "8")]),
+      ]
+      #expect(try await companions(in: state(of: boxes)) == [])
+    }
+
+    @Test func messagesOfOneSecondWithTheirOwnIDsAllCount() async throws {
+      // One folder never holds a copy, so a missing Message-ID there means another message.
+      var sent = [saved(1, "Sent", at: 1, "2"), saved(2, "Sent", at: 1, "3")]
+      sent[1].messageID = nil
+      var unnamed = saved(1, "INBOX", at: 2, "1")
+      let whole = try JSONEncoder().encode([unnamed])
+      unnamed.messageID = nil
+      #expect(
+        try await Set(
+          companions(
+            in: state(of: [("INBOX", nil, [saved(1, "INBOX", at: 2, "1")]), ("Sent", "sent", sent)])
+          )
+        ) == ["1.1.Sent", "1.2.Sent"])
+      // History alone can know the open message's Message-ID.
+      var state = state(of: [
+        ("INBOX", nil, [unnamed]), ("Sent", "sent", [saved(3, "Sent", at: 2, "4")]),
+      ])
+      state.history = [
+        .init(
+          folder: "INBOX", uidValidity: 1, top: 9, above: 1, below: 1, total: 1,
+          segments: [.init(name: "inbox", count: 1, newest: nil)], complete: true)
+      ]
+      #expect(
+        try await companions(in: state, segments: ["inbox": String(decoding: whole, as: UTF8.self)])
+          == ["1.3.Sent"])
+    }
+
+    @Test func aMoveToAnotherConnectionHidesOnlyItsOwnVirtualCopy() async throws {
+      let leaving = saved(2, "INBOX", at: 8, "8")
+      var state = state(of: [
+        ("INBOX", nil, [saved(1, "INBOX", at: 1, "1"), leaving]), ("Trash", "trash", []),
+        ("All", "all", [saved(8, "All", at: 8, "8"), saved(9, "All", at: 8, "9")]),
+      ])
+      state.transfers = [
+        Transfer(
+          id: UUID(), owner: MailboxOwner(IMAPFixture().scope, profile: "personal"),
+          message: leaving.row,
+          destination: .init(
+            account: "a", profile: "personal", folder: "INBOX", connection: "other", epoch: nil))
+      ]
+      #expect(try await companions(in: state) == ["1.9.All"])
     }
 
     @Test func anIMAPThreadCountsCopiesInSeveralFoldersOnce() async throws {

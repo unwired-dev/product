@@ -71,6 +71,11 @@ struct IMAPState: Codable, Sendable {
       // An older window may lack the ID, and history can be temporarily unreadable.
       var messageID: String?
     }
+    struct Arrival: Codable {
+      // The message in the folder it left, and its ID here if the server said so.
+      let message: Message
+      let id: String?
+    }
 
     let uidValidity: UInt32
     let uidNext: UInt64
@@ -78,8 +83,8 @@ struct IMAPState: Codable, Sendable {
     let whole: Bool?
     let synchronizedAt: String?
     var departures: [Departure]?
-    // Messages this device moved here since the folder was last read, as they were before.
-    var arrivals: [Message]?
+    // Messages this device moved here since the folder was last read.
+    var arrivals: [Arrival]?
 
     // The Inbox can lose a UID before history downloads it, or after history prunes it.
     // Keep only its identity, bounded like the window and scoped to this UIDVALIDITY.

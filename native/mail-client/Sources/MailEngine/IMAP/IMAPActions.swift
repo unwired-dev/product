@@ -142,8 +142,10 @@ extension IMAPState {
     let item = settlement.item
     let id = item.message.id
     if settlement.departed { partialCopies?.removeAll { $0.from.utf8.elementsEqual(id.utf8) } }
-    if settlement.departed, !settlement.absent, let folder = item.action.destination {
-      let target = settlement.moved.map { "\($0.uidValidity).\($0.uid).\(folder)" }
+    let target = settlement.moved.flatMap { copy in
+      item.action.destination.map { "\(copy.uidValidity).\(copy.uid).\($0)" }
+    }
+    if settlement.departed, !settlement.absent, item.action.destination != nil {
       relocations = (relocations ?? []) + [.init(from: id, to: target)]
     }
     for i in mailboxes.indices {
@@ -151,12 +153,10 @@ extension IMAPState {
         mailboxes[i].cache.remember([item.message])
       }
       if settlement.departed {
-        let name = mailboxes[i].name.utf8
-        if name.elementsEqual(item.message.folder.utf8) {
-          mailboxes[i].cache.arrivals?.removeAll(where: item.message.repeats)
-        }
-        if let folder = item.action.destination, name.elementsEqual(folder.utf8) {
-          mailboxes[i].cache.arrivals = (mailboxes[i].cache.arrivals ?? []) + [item.message]
+        mailboxes[i].cache.arrivals?.removeAll { $0.id == id }
+        if item.action.destination?.utf8.elementsEqual(mailboxes[i].name.utf8) == true {
+          mailboxes[i].cache.arrivals =
+            (mailboxes[i].cache.arrivals ?? []) + [.init(message: item.message, id: target)]
         }
       }
       guard let j = mailboxes[i].cache.messages.firstIndex(where: { $0.id == id }) else { continue }

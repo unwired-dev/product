@@ -154,6 +154,10 @@ public struct MailboxProjection: Sendable {
   /// A message opened outside the list, as from a notification, from any saved folder.
   package internal(set) var held = [Row]()
   public internal(set) var coverage = [Coverage]()
+  // What an IMAP scan by conversation read but does not list: every draft, and the messages
+  // moving away, by ID.
+  var drafts = [IMAPState.Message]()
+  var moving = [String: IMAPState.Message]()
   // Sidebars count these mailboxes, and the Mac keeps their recovery available, without widening
   // the list or sync counts.
   package internal(set) var otherConnections = [Coverage]()
