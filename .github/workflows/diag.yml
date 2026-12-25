@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [boot]
+        variant: [broad, narrow, none]
     defaults:
       run:
         shell: zsh -e -o pipefail {0}
@@ -30,8 +30,8 @@ jobs:
         run: |
           mkdir -p diag/out
           nohup zsh diag/sample.zsh > /dev/null 2>&1 &
-          nohup zsh diag/${{ matrix.variant }}.zsh > diag/out/run.log 2>&1 &
-      - run: sleep 60; tail -3 diag/out/cycles.log || true
+          nohup zsh diag/boot.zsh ${{ matrix.variant }} > diag/out/run.log 2>&1 &
+      - run: '[[ -e diag/out/done ]] || sleep 60; tail -3 diag/out/cycles.log || true'
         continue-on-error: true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         continue-on-error: true
@@ -40,7 +40,7 @@ jobs:
           name: diag-${{ matrix.variant }}-${{ github.run_attempt }}-01
           path: diag/out/**
           retention-days: 3
-      - run: sleep 60; tail -3 diag/out/cycles.log || true
+      - run: '[[ -e diag/out/done ]] || sleep 60; tail -3 diag/out/cycles.log || true'
         continue-on-error: true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         continue-on-error: true
@@ -49,7 +49,7 @@ jobs:
           name: diag-${{ matrix.variant }}-${{ github.run_attempt }}-02
           path: diag/out/**
           retention-days: 3
-      - run: sleep 60; tail -3 diag/out/cycles.log || true
+      - run: '[[ -e diag/out/done ]] || sleep 60; tail -3 diag/out/cycles.log || true'
         continue-on-error: true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         continue-on-error: true
@@ -58,7 +58,7 @@ jobs:
           name: diag-${{ matrix.variant }}-${{ github.run_attempt }}-03
           path: diag/out/**
           retention-days: 3
-      - run: sleep 60; tail -3 diag/out/cycles.log || true
+      - run: '[[ -e diag/out/done ]] || sleep 60; tail -3 diag/out/cycles.log || true'
         continue-on-error: true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         continue-on-error: true
@@ -67,7 +67,7 @@ jobs:
           name: diag-${{ matrix.variant }}-${{ github.run_attempt }}-04
           path: diag/out/**
           retention-days: 3
-      - run: sleep 60; tail -3 diag/out/cycles.log || true
+      - run: '[[ -e diag/out/done ]] || sleep 60; tail -3 diag/out/cycles.log || true'
         continue-on-error: true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         continue-on-error: true
@@ -76,7 +76,7 @@ jobs:
           name: diag-${{ matrix.variant }}-${{ github.run_attempt }}-05
           path: diag/out/**
           retention-days: 3
-      - run: sleep 60; tail -3 diag/out/cycles.log || true
+      - run: '[[ -e diag/out/done ]] || sleep 60; tail -3 diag/out/cycles.log || true'
         continue-on-error: true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         continue-on-error: true
@@ -85,7 +85,7 @@ jobs:
           name: diag-${{ matrix.variant }}-${{ github.run_attempt }}-06
           path: diag/out/**
           retention-days: 3
-      - run: sleep 60; tail -3 diag/out/cycles.log || true
+      - run: '[[ -e diag/out/done ]] || sleep 60; tail -3 diag/out/cycles.log || true'
         continue-on-error: true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         continue-on-error: true
@@ -94,7 +94,7 @@ jobs:
           name: diag-${{ matrix.variant }}-${{ github.run_attempt }}-07
           path: diag/out/**
           retention-days: 3
-      - run: sleep 60; tail -3 diag/out/cycles.log || true
+      - run: '[[ -e diag/out/done ]] || sleep 60; tail -3 diag/out/cycles.log || true'
         continue-on-error: true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         continue-on-error: true
@@ -103,7 +103,7 @@ jobs:
           name: diag-${{ matrix.variant }}-${{ github.run_attempt }}-08
           path: diag/out/**
           retention-days: 3
-      - run: sleep 60; tail -3 diag/out/cycles.log || true
+      - run: '[[ -e diag/out/done ]] || sleep 60; tail -3 diag/out/cycles.log || true'
         continue-on-error: true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         continue-on-error: true
@@ -112,7 +112,7 @@ jobs:
           name: diag-${{ matrix.variant }}-${{ github.run_attempt }}-09
           path: diag/out/**
           retention-days: 3
-      - run: sleep 60; tail -3 diag/out/cycles.log || true
+      - run: '[[ -e diag/out/done ]] || sleep 60; tail -3 diag/out/cycles.log || true'
         continue-on-error: true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         continue-on-error: true
@@ -121,7 +121,7 @@ jobs:
           name: diag-${{ matrix.variant }}-${{ github.run_attempt }}-10
           path: diag/out/**
           retention-days: 3
-      - run: sleep 60; tail -3 diag/out/cycles.log || true
+      - run: '[[ -e diag/out/done ]] || sleep 60; tail -3 diag/out/cycles.log || true'
         continue-on-error: true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         continue-on-error: true
@@ -130,7 +130,7 @@ jobs:
           name: diag-${{ matrix.variant }}-${{ github.run_attempt }}-11
           path: diag/out/**
           retention-days: 3
-      - run: sleep 60; tail -3 diag/out/cycles.log || true
+      - run: '[[ -e diag/out/done ]] || sleep 60; tail -3 diag/out/cycles.log || true'
         continue-on-error: true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         continue-on-error: true
@@ -139,7 +139,7 @@ jobs:
           name: diag-${{ matrix.variant }}-${{ github.run_attempt }}-12
           path: diag/out/**
           retention-days: 3
-      - run: sleep 60; tail -3 diag/out/cycles.log || true
+      - run: '[[ -e diag/out/done ]] || sleep 60; tail -3 diag/out/cycles.log || true'
         continue-on-error: true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         continue-on-error: true
@@ -148,7 +148,7 @@ jobs:
           name: diag-${{ matrix.variant }}-${{ github.run_attempt }}-13
           path: diag/out/**
           retention-days: 3
-      - run: sleep 60; tail -3 diag/out/cycles.log || true
+      - run: '[[ -e diag/out/done ]] || sleep 60; tail -3 diag/out/cycles.log || true'
         continue-on-error: true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         continue-on-error: true
@@ -157,7 +157,7 @@ jobs:
           name: diag-${{ matrix.variant }}-${{ github.run_attempt }}-14
           path: diag/out/**
           retention-days: 3
-      - run: sleep 60; tail -3 diag/out/cycles.log || true
+      - run: '[[ -e diag/out/done ]] || sleep 60; tail -3 diag/out/cycles.log || true'
         continue-on-error: true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         continue-on-error: true
@@ -166,7 +166,7 @@ jobs:
           name: diag-${{ matrix.variant }}-${{ github.run_attempt }}-15
           path: diag/out/**
           retention-days: 3
-      - run: sleep 60; tail -3 diag/out/cycles.log || true
+      - run: '[[ -e diag/out/done ]] || sleep 60; tail -3 diag/out/cycles.log || true'
         continue-on-error: true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         continue-on-error: true
@@ -175,7 +175,7 @@ jobs:
           name: diag-${{ matrix.variant }}-${{ github.run_attempt }}-16
           path: diag/out/**
           retention-days: 3
-      - run: sleep 60; tail -3 diag/out/cycles.log || true
+      - run: '[[ -e diag/out/done ]] || sleep 60; tail -3 diag/out/cycles.log || true'
         continue-on-error: true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         continue-on-error: true
@@ -184,7 +184,7 @@ jobs:
           name: diag-${{ matrix.variant }}-${{ github.run_attempt }}-17
           path: diag/out/**
           retention-days: 3
-      - run: sleep 60; tail -3 diag/out/cycles.log || true
+      - run: '[[ -e diag/out/done ]] || sleep 60; tail -3 diag/out/cycles.log || true'
         continue-on-error: true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         continue-on-error: true

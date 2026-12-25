@@ -1,28 +1,29 @@
+# usage: boot.zsh none|narrow|broad  — boot one idle simulator, optionally unload jobs, record cost.
 set -x
-out=${0:A:h}/out; mkdir -p $out
-{ sysctl hw machdep.cpu.brand_string vm.swapusage; df -h; mdutil -as; system_profiler SPHardwareDataType; xcrun simctl list devices; } > $out/host.log 2>&1 || true
-
-
-cycle() {
-  local name=$1 t=$SECONDS
-  id=$(xcrun simctl create "Diag $name" com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro com.apple.CoreSimulator.SimRuntime.iOS-27-0) &&
-    xcrun simctl boot $id && xcrun simctl bootstatus $id -b > $out/bootstatus-$name.log 2>&1 || {
-    print "$(date -u +%H:%M:%S) $name setup failed after $(( SECONDS - t ))s" >> $out/cycles.log
-    [[ -z "$id" ]] || xcrun simctl delete $id
-    return 1
-  }
-  print "$(date -u +%H:%M:%S) $name booted $(( SECONDS - t ))s" >> $out/cycles.log
-  for i in {1..12}; do
-    t=$SECONDS
-    xcrun simctl spawn $id launchctl print system > $out/launchd-$name.log 2>&1 || true
-    print "$(date -u +%H:%M:%S) $name spawn-$i $(( SECONDS - t ))s load $(sysctl -n vm.loadavg)" >> $out/cycles.log
-    sleep 15
-  done
-  xcrun simctl spawn $id log show --last 5m --style compact 2>/dev/null | awk '{print $4}' | sed 's/\[.*//' | sort | uniq -c | sort -rn | head -40 > $out/logs-$name.log || true
-  t=$SECONDS; xcrun simctl shutdown $id; xcrun simctl delete $id
-  print "$(date -u +%H:%M:%S) $name deleted $(( SECONDS - t ))s" >> $out/cycles.log
-}
-cycle first || failed=1
-cycle second || failed=1
-cat $out/cycles.log
-exit ${failed:-0}
+variant=$1 here=${0:A:h} out=${0:A:h}/out; mkdir -p $out
+note() { print "$(date -u +%H:%M:%S) $variant $* load $(sysctl -n vm.loadavg)" >> $out/cycles.log; }
+fail() { note "setup failed: $1"; exit 1; }
+t=$SECONDS
+id=$(xcrun simctl create "Diag" com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro com.apple.CoreSimulator.SimRuntime.iOS-27-0) || fail create
+root=$(xcrun simctl list runtimes -j | jq -r '.runtimes[]|select(.identifier=="com.apple.CoreSimulator.SimRuntime.iOS-27-0")|.runtimeRoot')
+xcrun simctl boot $id || fail boot
+note "boot returned $(( SECONDS - t ))s"
+if [[ $variant != none ]]; then
+  jobs=(${(f)"$(<$here/$variant.txt)"})
+  xcrun simctl spawn $id launchctl unload -w "$root"$^jobs > $out/unload.log 2>&1
+  note "unload exit $? $(( SECONDS - t ))s"
+fi
+xcrun simctl bootstatus $id -b > $out/bootstatus.log 2>&1 || fail bootstatus
+note "bootstatus $(( SECONDS - t ))s"
+openssl req -x509 -newkey rsa:2048 -nodes -keyout $out/../k.pem -out $out/../c.pem -days 1 -subj /CN=probe 2>/dev/null
+k=$SECONDS; xcrun simctl keychain $id add-root-cert $out/../c.pem || fail keychain
+note "keychain $(( SECONDS - k ))s"
+sim=$(pgrep -f "launchd_sim .*/Devices/$id/")
+for i in {1..16}; do
+  k=$SECONDS; xcrun simctl spawn $id /usr/bin/true > /dev/null 2>&1
+  ps -A -o ppid=,time=,comm= | awk -v l=$sim '$1==l{n=$0; sub(/.*\//,"",n); split($2,a,":"); print a[1]*60+a[2], n}' | sort -rn > $out/sim-procs.txt
+  note "spawn $(( SECONDS - k ))s simprocs $(wc -l < $out/sim-procs.txt) cpu $(awk '{s+=$1}END{print int(s)}' $out/sim-procs.txt)s"
+  sleep 20
+done
+k=$SECONDS; xcrun simctl shutdown $id; xcrun simctl delete $id; note "disposed $(( SECONDS - k ))s"
+touch $out/done

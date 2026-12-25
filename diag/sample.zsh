@@ -1,7 +1,7 @@
 #!/bin/zsh
 # Sample host load every 15 s until killed.
 out=${0:A:h}/out; mkdir -p $out
-while true; do
+while [[ ! -e $out/done ]]; do
   {
     print "=== $(date -u +%H:%M:%S) load $(sysctl -n vm.loadavg) pressure $(sysctl -n kern.memorystatus_vm_pressure_level) swap $(sysctl -n vm.swapusage) procs $(ps ax | wc -l)"
     vm_stat | grep -E 'free|active|wired|compressor|Pageouts|Swapouts|Swapins|Pageins'
