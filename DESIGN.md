@@ -1186,6 +1186,9 @@ decides for what cannot be customized in a provided control:
     draws them, before Writing tools in the format bar.
   - Recipients and an iPad format bar that wrap have a 52pt line pitch, and so have To, Cc and Bcc when two of them
     have something to touch, so that their touch targets stay 8pt apart. No frame shows either.
+  - Two spacings follow the frames instead of the 8pt dead zone. Undo, Redo and Close in iPhone's Format panel are 44pt
+    with 4pt gaps (279:19785, 279:20158). iPad's Subject, To and Cc rows have a 41.4pt pitch (3137:797, 75:14829), so a
+    recipient's 44pt touch target reaches 1.3pt into the rows beside it while no other row has a recipient.
   - The four marks in iPhone's Format panel, and the lists below them, are 176pt wide for four 44pt touch targets, 3pt
     more than in 279:19785 and 279:20158.
   - When a docked keyboard leaves an iPad composer under 460pt, the format bar and a reply's title, From and Send stop
