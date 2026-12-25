@@ -357,7 +357,7 @@ struct InboxFilter: Equatable {
         showsMailboxes = false
       } else {
         // The Outbox returns to its place, without a result that the search opened.
-        if outgoing?.folder == .outbox { inbox.select(nil) }
+        if outgoing?.folder == .outbox { inbox.closeReader() }
         query = ""
         searchAll = false
       }
@@ -1073,7 +1073,7 @@ struct InboxFilter: Equatable {
     case .drafts: draftList = true
     case .draft(let id, let refused): open(id: id, refused: refused)
     case .outbox:
-      inbox.select(nil)
+      inbox.closeReader()
       applyFilter(InboxFilter(unread: false))
       // A message still being restored must not open over the Outbox.
       restored = nil

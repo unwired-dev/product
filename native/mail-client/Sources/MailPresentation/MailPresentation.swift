@@ -514,6 +514,13 @@ import Observation
     leaving?.stepped = false
   }
 
+  /// Closes the reader for a page that covers the list. A failed save no longer opens its message
+  /// again, because commands would then act on mail that nobody sees.
+  func closeReader() {
+    leaving?.returns = false
+    select(nil)
+  }
+
   /// A listed message, then the other rows, nearest first and the one below before the one above.
   private func nearest(to id: MailboxProjection.ID) -> [MailboxProjection.ID]? {
     guard let ids = snapshot.map({ ($0.rows + $0.online).map(\.id) }),
