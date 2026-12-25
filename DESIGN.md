@@ -1184,7 +1184,11 @@ decides for what cannot be customized in a provided control:
   [#2867](https://github.com/unwired-dev/product/issues/2867) will take the row out of the frames.
 - **Swift account pages:** the first mailbox is a sheet over an empty, inactive Inbox on
   iPad, which draws only the controls the Swift Inbox has: no Snoozed, Edit, List/Chat
-  View Toggle or reader Snooze, and 44pt sidebar rows. Add a Mailbox from Settings fills the
+  View Toggle or reader Snooze, 44pt sidebar rows, and Hide Sidebar where the Inbox frames
+  (70:10332, 70:10711) draw it. A Mail Profile without an Icon shows its first letter. The system draws
+  the sheet's dim, rim and shadow: the shadow is broader and fainter than the frames' (75:15681,
+  75:18875). It also draws iPhone's Back, which is centred at y84 for the frames' y88
+  (60:2905, 61:14441), with a larger chevron and its own glass. Add a Mailbox from Settings fills the
   window, where the frames draw the same sheet. The IMAP form adds an incoming Username row, and its iPad
   fields are 36pt high in 44pt rows, so that each is a 44pt target. The footers of the
   page that waits for approval use `text/secondary`, which has more contrast than the

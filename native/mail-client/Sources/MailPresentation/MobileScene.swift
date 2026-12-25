@@ -538,7 +538,8 @@ struct InboxFilter: Equatable {
   }
 
   /// The providers, by Profile, of the mailboxes that wait for sign-in. They have no connection.
-  public var signedOut: [String: [String]] = [:]
+  /// Nil when they could not be read, so rows name the address.
+  public var signedOut: [String: [String]]? = [:]
 
   /// The mailbox a row names in a view of several: its provider, or its address when another
   /// mailbox shares that provider.
@@ -550,7 +551,8 @@ struct InboxFilter: Equatable {
     let provider = mailbox.providerName(catalog)
     let shared =
       mailboxes.count { $0.providerName(catalog) == provider } > 1
-      || signedOut[mailbox.profile]?.contains(mailbox.providerLabel ?? provider) == true
+      || signedOut.map { $0[mailbox.profile]?.contains(mailbox.providerLabel ?? provider) == true }
+        ?? true
     return shared ? mailbox.address : provider
   }
   var failure = false

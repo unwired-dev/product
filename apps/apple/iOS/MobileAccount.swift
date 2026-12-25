@@ -2136,8 +2136,15 @@
             .toolbar {
               if first {
                 ToolbarItem(placement: .topBarLeading) {
-                  Button(text("onboarding.back"), systemImage: "chevron.left") {
-                    signingOut = true
+                  Group {
+                    // A narrow iPad window keeps the sheet.
+                    if UIDevice.current.userInterfaceIdiom == .pad {
+                      Button(text("common.cancel")) { signingOut = true }
+                    } else {
+                      Button(text("onboarding.back"), systemImage: "chevron.left") {
+                        signingOut = true
+                      }
+                    }
                   }.modifier(signOutDialog)
                 }
               }
@@ -2551,6 +2558,7 @@
     // The system's form width without one.
     var width: CGFloat?
     let height: CGFloat
+    @Environment(\.colorScheme) private var scheme
     private let colors = AccountColors()
 
     func body(content: Content) -> some View {
@@ -2558,11 +2566,13 @@
         // A scroll view has no ideal height, so the fitted sheet takes the form's.
         .frame(idealWidth: width, idealHeight: height)
         .presentationSizing(.form.fitted(horizontal: width != nil, vertical: true))
+        .presentationCornerRadius(regular ? 25.3 : nil)
         .presentationBackground {
           if regular {
             // The frame's glass shows the dimmed page through it. The sheet's own glass does not.
+            // In Dark the frame's last fill is opaque.
             Color.clear.glassEffect(.regular.tint(colors.glassTint), in: .rect)
-              .overlay(colors.sheetGlassShade)
+              .overlay(scheme == .dark ? colors.panel : colors.sheetGlassShade)
           } else {
             colors.content
           }

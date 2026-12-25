@@ -1134,7 +1134,6 @@ struct MailWindow<Document: View, Settings: View>: View {
     #if os(iOS)
       let dense = listSettings?.choice == .density(.compact)
       let previewLines = type.isAccessibilitySize && !dense ? 2 : 1
-      let rowHeight: CGFloat = dense ? 60 : (scale > 1 && !selected && separator ? 69 : 68)
     #else
       let dense = false
       let previewLines = listSettings?.previewLines ?? 1
@@ -1155,6 +1154,12 @@ struct MailWindow<Document: View, Settings: View>: View {
       }
       // The line that names the mailbox makes its row taller.
       let compactHeight: CGFloat = (dense ? 82 : 97) + (mailbox == nil ? 0 : 22)
+      let rowHeight: CGFloat =
+        (dense ? 60 : (scale > 1 && !selected && separator ? 69 : 68))
+        + (mailbox == nil ? 0 : 15.5)
+      let lineSpacing: CGFloat = compact ? 2 : (mailbox == nil ? 2 : 1) * scale
+      // iPhone's frame leaves more room between the separator and the row below it.
+      let separatorInset: CGFloat = compact && mailbox != nil ? 2.5 : 0
       let pinned = mobile?.pins.state(row) == true
     #else
       strongSender = message.unread
@@ -1164,6 +1169,8 @@ struct MailWindow<Document: View, Settings: View>: View {
       if let stamp { label = catalog.rowLabel(label, adding: stamp.spoken) }
       let pinned = desktop?.isPinned(row) == true
       let compactHeight: CGFloat = 0
+      let lineSpacing: CGFloat = 1
+      let separatorInset: CGFloat = 0
     #endif
     if message.attachment == true {
       label = catalog.rowLabel(label, adding: catalog.text("inbox.attachment"))
@@ -1182,7 +1189,7 @@ struct MailWindow<Document: View, Settings: View>: View {
         Circle().fill(selected ? colors.accentOnFill : colors.unread)
           .frame(width: dot, height: dot)
           .padding(.top, compact ? 7 : 4 * scale).opacity(message.unread ? 1 : 0)
-        VStack(alignment: .leading, spacing: scale > 1 ? 2 * scale : compact ? 2 : 1) {
+        VStack(alignment: .leading, spacing: lineSpacing) {
           HStack {
             resultText(message.sender)
               .font(text.body)
@@ -1244,7 +1251,7 @@ struct MailWindow<Document: View, Settings: View>: View {
         in: RoundedRectangle(cornerRadius: MailRadius.row * scale)
       )
       .overlay(alignment: .bottom) {
-        if separator && !selected { colors.rule.frame(height: 1) }
+        if separator && !selected { colors.rule.frame(height: 1).padding(.bottom, separatorInset) }
       }
       .contentShape(Rectangle())
     }

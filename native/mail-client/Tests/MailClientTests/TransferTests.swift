@@ -355,6 +355,10 @@ func mobileInboxMovesIntoAnotherConnectionAndUndoes() async throws {
   // Another Gmail mailbox that waits for sign-in still makes the provider ambiguous.
   scene.signedOut = ["personal": ["Gmail"]]
   #expect(scene.rowMailbox(for: id) == scene.connection.address)
+  scene.signedOut = ["personal": ["iCloud"], "work": ["Gmail"]]
+  #expect(scene.rowMailbox(for: id) == "Gmail")
+  scene.signedOut = nil
+  #expect(scene.rowMailbox(for: id) == scene.connection.address)
 }
 
 // A renumbered destination folder cannot prove the lost APPEND's outcome: the move stops for the

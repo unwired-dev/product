@@ -26,7 +26,7 @@
           list.frame(width: wide ? 340 * scale : min(391, bounds.size.width * 0.47))
           colors.rule.frame(width: 1).ignoresSafeArea(edges: .bottom)
           Text(catalog.text("message.empty")).font(.body).foregroundStyle(colors.secondary)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(maxWidth: .infinity, maxHeight: .infinity).ignoresSafeArea(edges: .bottom)
             .overlay(alignment: .topTrailing) { toolbar }
         }
       }
