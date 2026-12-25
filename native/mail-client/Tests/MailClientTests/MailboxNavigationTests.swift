@@ -716,6 +716,10 @@
       mobile.inbox.select(nil)
       #expect(mobile.inbox.takeStep(in: Array(rows[...1])) == ids[1])
       #expect(mobile.inbox.takeStep(in: rows) == nil)
+      // The row above is nearer once the one below left too, as with a Thread moved to Spam.
+      mobile.inbox.step(to: ids[1])
+      mobile.inbox.select(nil)
+      #expect(mobile.inbox.takeStep(in: [rows[0], rows[3]]) == ids[0])
       // Mail that joined the list after the step counts too, while the stepped message is listed.
       mobile.inbox.select(ids[0])
       mobile.step(to: \.next)

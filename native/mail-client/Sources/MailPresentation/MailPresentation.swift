@@ -25,7 +25,7 @@ import Observation
     didSet { if selection != oldValue { messageZoom = nil } }
   }
   var messageZoom: MessageZoom?
-  /// The message that Previous or Next opened last, then the rows below and above it when it was
+  /// The message that Previous or Next opened last, then the other rows, nearest first, when it was
   /// last listed, until the list returns to one of them. Opening another message ends it.
   var stepped: [MailboxProjection.ID] = []
   var transfer: (@Sendable () -> any RemoteImages)?
@@ -487,12 +487,13 @@ import Observation
     leaving?.stepped = false
   }
 
-  /// A listed message, then the rows below it and those above it.
+  /// A listed message, then the other rows, nearest first and the one below before the one above.
   private func nearest(to id: MailboxProjection.ID) -> [MailboxProjection.ID]? {
     guard let ids = snapshot.map({ ($0.rows + $0.online).map(\.id) }),
       let index = ids.firstIndex(of: id)
     else { return nil }
-    return ids[index...] + ids[..<index].reversed()
+    func distance(_ other: Int) -> Int { 2 * abs(other - index) + (other < index ? 1 : 0) }
+    return ids.indices.sorted { distance($0) < distance($1) }.map { ids[$0] }
   }
 
   /// The row that the list returns to after Previous or Next, once the reader closed. While it is
