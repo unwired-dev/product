@@ -76,6 +76,7 @@ struct ThreadMessageView<Document: View>: View {
       model.approach(message, near: $0)
     }
     .onChange(of: message.fallback) { model.followFallback(of: message) }
+    .onChange(of: model.remoteImages(for: message)) { model.follow($1) }
   }
 
   private func content(of message: ThreadMessage) -> some View {
@@ -206,6 +207,7 @@ struct ThreadMessageView<Document: View>: View {
         return screen.minY...screen.maxY
       } action: {
         viewport.visible = $0
+        model.scrolled(message)
       }
   }
 

@@ -189,10 +189,11 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   func duringRead(_ action: @Sendable @escaping () async -> Void) { onceRead = action }
 
   private func stored() throws(MailboxFailure) -> MailboxDocument {
+    // Locked storage says so even to a read that was cancelled meanwhile.
+    guard !locked else { throw .locked }
     if Task.isCancelled { throw .cancelled }
     mailboxReads += 1
     guard !deviceRemoved else { throw .deviceRevoked }
-    guard !locked else { throw .locked }
     if let superseded { self.superseded = nil; return superseded }
     return MailboxDocument(
       revision: .init(scope: scope, number: revision), document: document, cacheOnly: cacheOnly)

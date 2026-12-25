@@ -109,6 +109,8 @@
             cache: .init(
               uidValidity: 1, uidNext: 9, messages: $0.messages, whole: true, synchronizedAt: nil))
         })
+      // An older Spam choice can name a folder that the server has marked as Trash since.
+      state.folders[5].roles.append("junk")
       _ = try await imap.commit(
         document: String(decoding: JSONEncoder().encode(state), as: UTF8.self),
         expectedRevision: imap.read().revision)
@@ -120,6 +122,8 @@
       #expect(["1.2.Archive", "1.1.Sent"].contains(found.last))
       let trash = MailboxSelection.folder(connection: imap.scope.connection.id, name: "Trash")
       #expect(try await companions(of: "1.1.Trash", from: trash, in: window) == ["1.2.Trash"])
+      let both = MailboxSelection.folder(connection: imap.scope.connection.id, name: "Deleted")
+      #expect(try await companions(of: "1.1.Deleted", from: both, in: window).isEmpty)
       let drafts = MailboxSelection.folder(connection: imap.scope.connection.id, name: "Drafts")
       #expect(try await companions(of: "1.1.Drafts", from: drafts, in: window).isEmpty)
       await window.close()
@@ -235,18 +239,30 @@
     }
 
     // The read of another message can be the first to find that the mailbox is locked.
-    // So can the check whether a commit overtook that read.
-    @Test(.hangLimit, arguments: [false, true]) @MainActor
-    func aLockFoundByAnotherMessageWithdrawsTheThread(overtaken: Bool) async throws {
+    // So can the check whether a commit overtook that read, or a read that ends as its message
+    // scrolls away.
+    enum LockedRead: CaseIterable { case body, overtaken, scrolledAway }
+    @Test(.hangLimit, arguments: LockedRead.allCases) @MainActor
+    func aLockFoundByAnotherMessageWithdrawsTheThread(read: LockedRead) async throws {
       let gmail = Gmail(count: 2)
-      let (model, _, observing) = try await reader(of: gmail, opening: "2")
+      let (model, _, observing) = try await reader(
+        of: gmail, opening: "2", transfer: ImageServer(image: Data()))
       defer { observing.cancel() }
-      await gmail.lock(true)
-      if overtaken {
+      let other = model.thread[1]
+      switch read {
+      case .body:
+        await gmail.lock(true)
+        model.approach(other, near: true)
+      case .overtaken:
+        await gmail.lock(true)
         let window = try #require(model.window)
-        #expect(await !window.refreshIfSuperseded(model.thread[1].row))
-      } else {
-        model.approach(model.thread[1], near: true)
+        #expect(await !window.refreshIfSuperseded(other.row))
+      case .scrolledAway:
+        await gmail.beforeRead {
+          await model.approach(other, near: false)
+          await gmail.lock(true)
+        }
+        model.approach(other, near: true)
       }
       try await waitUntil { model.snapshot?.coverage.first?.failure == .locked }
       #expect(model.thread.isEmpty && model.open == nil && model.selection == nil)
@@ -276,9 +292,16 @@
       #expect(shown(older) == [])
 
       // Away from the screen a message returns its images, and those that waited take their room.
+      // They wait longer while they could move the text at the top of the screen.
+      older.viewport.resize(to: 700, moving: 0, below: 0)
+      older.viewport.visible = 100...600
       model.approach(newer, near: false)
-      #expect(newer.body == nil)
-      try await waitUntil { shown(older) == [0] }
+      #expect(newer.body == nil && shown(older) == [])
+      model.scrolled(older)
+      #expect(shown(older) == [])
+      older.viewport.visible = 0...500
+      model.scrolled(older)
+      #expect(shown(older) == [0])
       model.approach(newer, near: true)
       try await waitUntil { newer.body != nil }
       #expect(shown(newer) == [])
@@ -287,12 +310,17 @@
       try await waitUntil { shown(newer) == [0] }
     }
 
+    // The probes stand in for documents that are gone, so only the reader can follow the choice.
     @Test(.hangLimit) @MainActor func remoteImagesReturnTheirRoomWithTheirPermission()
       async throws
     {
+      let name = UUID().uuidString
+      let defaults = try #require(UserDefaults(suiteName: name))
+      defer { defaults.removePersistentDomain(forName: name) }
+      let settings = RemoteContentSettings(defaults: defaults)
       let gmail = Gmail(count: 2), png = try largeImage()
       let (model, _, observing) = try await reader(
-        of: gmail, opening: "2", transfer: ImageServer(image: png)
+        of: gmail, opening: "2", transfer: ImageServer(image: png), settings: settings
       ) {
         try await save("1", images: 2, of: png, in: gmail)
         try await save("2", images: 0, remote: 1, of: png, in: gmail)
@@ -302,10 +330,60 @@
       await reader.configure(device: .always)
       await reader.visibleImages([0])
       #expect(try await reader.remoteImage(at: 0) != nil)
-      model.approach(older, near: true)
+      let window = try show(model, in: Probes())
+      defer { window.close() }
       try await waitUntil { older.body?.rich?.inlineImages.count == 1 }
-      await reader.configure(device: .never)
+      settings.choose(.never)
       try await waitUntil { older.body?.rich?.inlineImages.count == 2 }
+    }
+
+    // Beyond what is kept away from the screen, showing images again asks again.
+    @Test(.hangLimit) @MainActor func imagesGivenUpNeedANewPermission() async throws {
+      let gmail = Gmail(count: 3)
+      let server = ImageServer(image: try largeImage(side: 2100, noise: true))
+      let (model, _, observing) = try await reader(of: gmail, opening: "2", transfer: server) {
+        for id in ["1", "2", "3"] {
+          try await save(id, images: 0, remote: id == "2" ? 0 : 3, of: Data(), in: gmail)
+        }
+      }
+      defer { observing.cancel() }
+      func read(_ message: ThreadMessage) async throws {
+        model.approach(message, near: true)
+        try await waitUntil { message.presentation != nil }
+        let reader = try #require(message.presentation)
+        model.loadImages(for: reader)
+        await reader.configure(device: .always)
+        await reader.visibleImages([0, 1, 2])
+        for index in 0..<3 { #expect(try await reader.remoteImage(at: index) != nil) }
+        model.approach(message, near: false)
+      }
+      let newer = model.thread[0], older = model.thread[2]
+      try await read(older)
+      #expect(older.imageConsent != nil)
+      try await read(newer)
+      #expect(older.imageConsent == nil && newer.imageConsent != nil)
+    }
+
+    @Test(.hangLimit) func messagesShareTwelveTransfers() async throws {
+      let server = SlowServer()
+      let html = (0..<6).map { "<img src='https://images.example/\($0)'>" }.joined()
+      try await withThrowingTaskGroup { group in
+        for _ in 0..<3 {
+          let reader = MessageReader(
+            body: readerBody(html: "<p>Lisbon</p>" + html, text: nil), sender: nil,
+            transfer: { server }, validate: {})
+          await reader.configure(device: .always)
+          await reader.visibleImages(Set(0..<6))
+          for index in 0..<6 { group.addTask { _ = try await reader.remoteImage(at: index) } }
+        }
+        try await waitUntil { await server.active == 12 }
+        // No event says that the others stay behind.
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(await server.active == 12)
+        await server.answer()
+        try await group.waitForAll()
+      }
+      #expect(await server.requests == 18)
     }
 
     // A message gives up its reader away from the screen, but not what its opening transferred.
@@ -344,16 +422,7 @@
       let (model, worker, observing) = try await reader(of: gmail, opening: "3")
       defer { observing.cancel() }
       let probes = Probes()
-      let window = NSWindow(
-        contentRect: CGRect(x: 0, y: 0, width: 600, height: 500), styleMask: .borderless,
-        backing: .buffered, defer: false)
-      window.isReleasedWhenClosed = false
-      window.contentView = NSHostingView(
-        rootView: Reader(
-          render: { rich, _ in ProbeDocument(name: rich.document, probes: probes) }, model: model,
-          message: try #require(model.selected?.message), open: try #require(model.open),
-          compact: false, narrow: false, catalog: .init()))
-      window.orderFrontRegardless()
+      let window = try show(model, in: probes)
       defer { window.close() }
       func probe(_ id: String) -> ProbeDocument.View? {
         probes.views.last { $0.name.contains("Body \(id).") && $0.window != nil }
@@ -375,11 +444,28 @@
       try await waitUntil { top("3").map { abs($0 - before) < 1 } == true }
     }
 
-    private func largeImage(side: Int = 4096) throws -> Data {
+    @MainActor private func show(_ model: InboxModel, in probes: Probes) throws -> NSWindow {
+      let window = NSWindow(
+        contentRect: CGRect(x: 0, y: 0, width: 600, height: 500), styleMask: .borderless,
+        backing: .buffered, defer: false)
+      window.isReleasedWhenClosed = false
+      window.contentView = NSHostingView(
+        rootView: Reader(
+          render: { rich, _ in ProbeDocument(name: rich.document, probes: probes) }, model: model,
+          message: try #require(model.selected?.message), open: try #require(model.open),
+          compact: false, narrow: false, catalog: .init()))
+      window.orderFrontRegardless()
+      return window
+    }
+
+    private func largeImage(side: Int = 4096, noise: Bool = false) throws -> Data {
       let context = try #require(
         CGContext(
           data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
           space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+      if noise, let pixels = context.data {
+        arc4random_buf(pixels, context.bytesPerRow * side)
+      }
       let image = NSBitmapImageRep(cgImage: try #require(context.makeImage()))
       return try #require(image.representation(using: .png, properties: [:]))
     }
@@ -414,6 +500,7 @@
     /// Opens a message of a Thread that holds every message of the mailbox.
     @MainActor private func reader(
       of gmail: Gmail, opening id: String, transfer: ImageServer? = nil,
+      settings: RemoteContentSettings? = nil,
       prepare: (() async throws -> Void)? = nil
     ) async throws -> (InboxModel, MailboxWorker, Task<Void, Never>) {
       await gmail.groupThreads()
@@ -430,8 +517,9 @@
       let count = try await worker.read().1.messages.count
       let model = InboxModel(
         workers: [worker],
-        remoteContent: RemoteContentSettings(
-          defaults: try #require(UserDefaults(suiteName: UUID().uuidString))))
+        remoteContent: try settings
+          ?? RemoteContentSettings(
+            defaults: #require(UserDefaults(suiteName: UUID().uuidString))))
       if let transfer { model.transfer = { transfer } }
       let observing = Task { await model.observe(profile: "personal") }
       try await waitUntil { model.snapshot != nil }
@@ -448,6 +536,23 @@
     func image(_ url: URL) -> Data? {
       requests += 1
       return image
+    }
+  }
+
+  /// Answers nothing until told to.
+  private actor SlowServer: RemoteImages {
+    private(set) var requests = 0, active = 0
+    private var waiting: [CheckedContinuation<Void, Never>]? = []
+    func image(_ url: URL) async -> Data? {
+      requests += 1
+      active += 1
+      if waiting != nil { await withCheckedContinuation { waiting?.append($0) } }
+      active -= 1
+      return nil
+    }
+    func answer() {
+      waiting?.forEach { $0.resume() }
+      waiting = nil
     }
   }
 

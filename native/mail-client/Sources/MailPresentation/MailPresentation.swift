@@ -662,19 +662,30 @@ import Observation
   /// the images of a long Thread do not add up. Its remote images stay near at hand, as far as those
   /// of the messages around it leave room, because one opening can only transfer so much.
   private func rest(_ message: ThreadMessage) {
-    guard
+    guard message.reading != nil,
       message.body == nil || message.holdsImages
-        || remoteImages(for: message)?.authorized == true,
-      let place = thread.firstIndex(where: { $0 === message })
+        || remoteImages(for: message)?.authorized == true
     else { return }
+    let returns = message.holdsImages
     message.close()
+    if returns { offerImages() }
+    guard message.remote.bytes > 0, let place = thread.firstIndex(where: { $0 === message })
+    else { return }
     var kept = 0
     for (_, other) in thread.enumerated().sorted(by: { abs($0.0 - place) < abs($1.0 - place) })
-    where !other.near && other !== open {
+    where !other.near && other !== open && other.remote.bytes > 0 {
       kept += other.remote.bytes
-      if kept > RemoteImageAllowance.keptLimit { other.remote.forget() }
+      guard kept > RemoteImageAllowance.keptLimit else { continue }
+      // Showing these again would tell their sender again, which needs a new permission.
+      other.remote.forget()
+      other.imageConsent = nil
     }
-    offerImages()
+  }
+
+  /// Images withdrawn from a message return their room, even if its document is not there to say so.
+  func follow(_ images: RemoteImageAccess?) {
+    guard let images, !images.authorized else { return }
+    Task { if images.current() { await images.reader.configure(device: nil) } }
   }
 
   /// Plain text shows no images. Its document shows them again, as far as they still fit.
@@ -689,11 +700,18 @@ import Observation
     }
   }
 
+  /// Once nothing above the screen's top belongs to the message, its images can no longer move the
+  /// text being read.
+  func scrolled(_ message: ThreadMessage) {
+    if message.waits, !message.crossesTop { offerImages() }
+  }
+
   /// Images that did not fit take the room that other messages returned.
   private func offerImages() {
     let shown = thread.filter { $0.near || $0 === open }
     for message in shown where message.heldBack && !message.fallback {
-      message.admit(within: images)
+      message.waits = message.crossesTop
+      if !message.waits { message.admit(within: images) }
     }
     Task {
       for message in shown where await message.presentation?.takeHeldBack() == true {
@@ -1105,6 +1123,12 @@ import Observation
   @ObservationIgnored private var budget: SharedImageBudget?
   /// The remote images of this opening of the message.
   @ObservationIgnored fileprivate let remote = RemoteImageAllowance()
+  /// Whether images that may now fit wait until the message no longer crosses the screen's top.
+  @ObservationIgnored fileprivate var waits = false
+  fileprivate var crossesTop: Bool {
+    let top = viewport.visible.lowerBound
+    return top > 0 && top < viewport.height ?? 0
+  }
   /// Tells documents that show different images apart.
   private(set) var admissions = 0
 
@@ -1149,6 +1173,8 @@ import Observation
   /// Keeps the message's place in the Thread, but nothing of its body.
   fileprivate func close() {
     reading?.cancel()
+    reading = nil
+    waits = false
     hide()
     if let presentation { Task { await presentation.close() } }
     presentation = nil

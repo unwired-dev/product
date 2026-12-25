@@ -100,15 +100,20 @@ extension MailboxWorker {
     }
     let folder = opened.source.imap?.folder
     if let folder, status.draftFolders.contains(folder) { return [] }
-    let side = saved.removed(opened)
-    if side == nil { try await requireRoles(of: saved, thread: thread, in: inbox) }
+    // A folder with both roles is neither Spam nor Trash to `removed`, but still stands apart.
+    func apart(_ row: MailboxProjection.Row) -> Bool {
+      guard let folder = row.source.imap?.folder else { return saved.removed(row) != nil }
+      return folder != "INBOX" && status.protectedFolders.contains(folder)
+    }
+    let side = saved.removed(opened), alone = apart(opened)
+    if !alone { try await requireRoles(of: saved, thread: thread, in: inbox) }
     // The saved scan can know the opened message's Message-ID from history alone.
     let enriched = saved.rows.first { $0.id == opened.id }
     var copies: Set = [opened.source.copy, enriched?.source.copy]
     return saved.rows.sorted(by: MailboxProjection.Row.newer).filter { row in
-      row.id != opened.id && saved.removed(row) == side
+      row.id != opened.id && apart(row) == alone && saved.removed(row) == side
         // A server can have several Trash or Spam folders.
-        && (side == nil || row.source.imap?.folder == folder)
+        && (!alone || row.source.imap?.folder == folder)
         && row.source.imap.map { status.draftFolders.contains($0.folder) } != true
         && !(status.graph && row.message.isLegacySentDraft)
         && (row.source.copy.map { copies.insert($0).inserted } ?? true)

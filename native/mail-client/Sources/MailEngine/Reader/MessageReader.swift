@@ -53,6 +53,8 @@ public actor MessageReader {
   public enum Policy: String, Codable, Sendable { case never, ask, always }
   private let makeTransfer: @Sendable () -> any RemoteImages
   private var allowance = RemoteImageAllowance()
+  /// Twelve transfers at a time for all the messages of the device's account.
+  private static let transfers = WaitLine(slots: 12)
   private var policy = Policy.never
   private var consent = false
   private var nearby: Set<Int> = []
@@ -397,12 +399,12 @@ public actor MessageReader {
       displayed.insert(index)
       return image
     }
-    guard pending.count < 6, pending[key] == nil,
-      let transport = allowance.attempt(key, making: makeTransfer)
-    else { return nil }
-    let task = Task {
-      try Task.checkCancellation()
-      return try await transport.image(url)
+    guard pending.count < 6, pending[key] == nil else { return nil }
+    // Scrolling away or losing permission cancels a transfer that still waits for its turn.
+    let task = Task { [allowance, makeTransfer] () -> Data? in
+      try await Self.transfers.run {
+        try await allowance.attempt(key, making: makeTransfer)?.image(url)
+      }
     }
     pending[key] = task
     defer { pending[key] = nil }

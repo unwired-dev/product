@@ -561,8 +561,9 @@ public actor SearchCoordinator {
     } catch MailboxFailure.deviceRevoked {
       throw await revoke()
     } catch MailboxFailure.locked {
+      // The lock concerns the whole window, also when nobody waits for this message any more.
+      if request == token, !closed { observer?.yield(.locked(row.id.thread.scope)) }
       try check(token)
-      observer?.yield(.locked(row.id.thread.scope))
       throw MailboxFailure.locked
     }
   }

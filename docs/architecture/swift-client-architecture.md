@@ -1335,7 +1335,7 @@ reads the other messages from every saved folder and page of the same connection
 and Profile, by the provider's Thread identity and never by subject. A message
 opened outside Spam and Trash leaves out the Thread's messages there, and one
 opened from Spam or Trash shows only that folder's, even when an IMAP server has
-several for one role. Drafts stay out, as does everything in an IMAP Drafts folder,
+several for one role or gives one folder both. Drafts stay out, as does everything in an IMAP Drafts folder,
 and copies of one IMAP message in several folders count once. An IMAP folder missing
 from the server's last folder list has no known role, so mail of the Thread saved only
 there makes the Thread unreadable rather than shorter. Nothing is asked of the server.
@@ -1361,7 +1361,10 @@ the open one gives up its body once it is more than one screen away, keeps its h
 and reads the body again when it comes near. A body still being read there stops. Its
 `RemoteImageAllowance` lasts as long as the Thread stays open: the transfers it made
 count toward the message's limit, and up to 20 MiB of the images of messages away from the
-screen, nearest first, are kept so that scrolling back transfers nothing again.
+screen, nearest first, are kept so that scrolling back transfers nothing again. A message
+whose images are given up asks again before it loads them. All messages share twelve
+transfers at a time. An inline image that finds room waits while its message crosses the top
+of the screen, because it would move the text being read.
 
 Each formatted body has its own isolated web view, which exists only within that
 one-screen margin and takes its document's whole height, so only the reader scrolls
