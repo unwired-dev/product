@@ -27,8 +27,13 @@
       /// A background window can miss a runtime that goes away and returns. It still loads again.
       private(set) var replacements = 0
       let scenes = MobileScenes()
-      /// The first Recovery Key, which the person confirms before the Inbox opens.
-      private(set) var recoveryKey: String?
+      /// The first Recovery Key until the person confirms it or another device replaces it.
+      private(set) var firstRecoveryKey: String?
+      /// The key to confirm before the Inbox opens.
+      var recoveryKey: String? {
+        guard case .account(let current) = state, !current.mailboxes.isEmpty else { return nil }
+        return firstRecoveryKey
+      }
       struct Sending: Equatable {
         let values: [String: Draft.Sender]
         let aliasProfiles: Set<String>
@@ -57,7 +62,7 @@
 
       func lock() {
         access = .locked
-        recoveryKey = nil
+        firstRecoveryKey = nil
         sending = nil
       }
 
@@ -95,10 +100,10 @@
           }
         }
         if access == .locked { lock(); return }
-        if case .account(let current) = state, !current.mailboxes.isEmpty {
-          recoveryKey = try? session.adapter?.firstRecoveryKey(account: current.account)
+        if case .account(let current) = state {
+          firstRecoveryKey = try? session.adapter?.firstRecoveryKey(account: current.account)
         } else {
-          recoveryKey = nil
+          firstRecoveryKey = nil
         }
         let listed =
           if case .account(let current) = state {

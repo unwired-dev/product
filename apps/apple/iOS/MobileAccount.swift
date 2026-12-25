@@ -518,6 +518,7 @@
     private struct UnconfirmedKey: Identifiable {
       let id = UUID()
       let key: String
+      var checking = false
     }
     private enum Provider: String, Identifiable {
       case gmail, icloud, microsoft, other
@@ -616,6 +617,9 @@
         confirmRemoval = false
         removalEntry = ""
       }
+      #if REGISTRATION
+        .onChange(of: session.mobile.firstRecoveryKey) { dropReplacedKey() }
+      #endif
       .onChange(of: state) { before, now in
         guard !sameAccount(before, now) else { return }
         failed = false
@@ -940,7 +944,7 @@
         isPresented: $signingOut, title: text("accountRemoval.signOut"),
         action: text("accountRemoval.signOut"), message: text("accountRemoval.signOutConfirm")
       ) {
-        do { unconfirmedKey = try firstRecoveryKey().map(UnconfirmedKey.init) } catch {
+        do { unconfirmedKey = try firstRecoveryKey().map { UnconfirmedKey(key: $0) } } catch {
           failed = true; return
         }
         if unconfirmedKey == nil { perform { try await $0.signOut() } }
@@ -958,6 +962,13 @@
       #endif
     }
 
+    // Another device can replace the key while the step shows it. A successful check also ends the
+    // key, and then its own step signs out.
+    private func dropReplacedKey() {
+      guard let step = unconfirmedKey, !step.checking else { return }
+      do { if try firstRecoveryKey() != step.key { unconfirmedKey = nil } } catch {}
+    }
+
     private var window: UIWindow? {
       #if REGISTRATION
         anchor.window
@@ -971,8 +982,17 @@
       RecoveryKeyStep(key: step.key, catalog: catalog, window: { window }) { command in
         #if REGISTRATION
           guard let window else { throw SessionFailure.unavailable }
-          _ = try await session.perform(in: window) {
-            try await $0.synchronize(command, for: account.account)
+          unconfirmedKey?.checking = true
+          do {
+            _ = try await session.perform(in: window) {
+              try await $0.synchronize(command, for: account.account)
+            }
+          } catch {
+            if unconfirmedKey?.id == step.id {
+              unconfirmedKey?.checking = false
+              dropReplacedKey()
+            }
+            throw error
           }
         #endif
         // Cancel, or another account, ends the sign-out while the key is checked.
@@ -2555,8 +2575,8 @@
 
   private struct FormPresentation: ViewModifier {
     let regular: Bool
-    // The system's form width without one.
-    var width: CGFloat?
+    // The iPad sheet that adds the first mailbox. Other forms keep the system's width and corners.
+    var setup = false
     let height: CGFloat
     @Environment(\.colorScheme) private var scheme
     private let colors = AccountColors()
@@ -2564,15 +2584,15 @@
     func body(content: Content) -> some View {
       content
         // A scroll view has no ideal height, so the fitted sheet takes the form's.
-        .frame(idealWidth: width, idealHeight: height)
-        .presentationSizing(.form.fitted(horizontal: width != nil, vertical: true))
-        .presentationCornerRadius(regular ? 25.3 : nil)
+        .frame(idealWidth: setup ? 575 : nil, idealHeight: height)
+        .presentationSizing(.form.fitted(horizontal: setup, vertical: true))
+        .presentationCornerRadius(setup ? 25.3 : nil)
         .presentationBackground {
           if regular {
             // The frame's glass shows the dimmed page through it. The sheet's own glass does not.
-            // In Dark the frame's last fill is opaque.
+            // In Dark the setup frame's last fill is opaque.
             Color.clear.glassEffect(.regular.tint(colors.glassTint), in: .rect)
-              .overlay(scheme == .dark ? colors.panel : colors.sheetGlassShade)
+              .overlay(setup && scheme == .dark ? colors.panel : colors.sheetGlassShade)
           } else {
             colors.content
           }
@@ -2594,7 +2614,7 @@
         }
       }
       .scrollBounceBehavior(.basedOnSize)
-      .modifier(FormPresentation(regular: true, width: 575, height: height))
+      .modifier(FormPresentation(regular: true, setup: true, height: height))
     }
   }
 
