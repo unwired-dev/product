@@ -875,7 +875,10 @@ a server may add the flags of any message that another client changes. A UID-ran
 receives at most 200 in all. A read by UID keeps one reply for each message it asked
 for, and an envelope read drops every reply that holds only flags, so a history page
 never holds a message it did not request
-([#4691](https://github.com/unwired-dev/product/issues/4691)). No read receives a
+([#4691](https://github.com/unwired-dev/product/issues/4691)). When two messages had one
+sequence number during a read of header fields, the fields may belong to either: the
+envelope read then repeats without them, and the preflight leaves its messages on
+demand. No read receives a
 streamed section except the envelope read's References, Content-Type and List-Id
 fields and the preflight's header fields, at most 256 KiB per reply across its sections
 and per named message in all. SwiftMail

@@ -252,13 +252,26 @@ protocol ImapProvider: Sendable {
 
     // The replies to a FETCH, one per message by ascending UID: only those for `uids` when it named
     // them. A server may add the flags of any message another client changes (#4691). A message with
-    // two replies keeps the full one with the latest flags, and with the header fields, which
-    // SwiftMail gives to the first.
-    static func replies(_ infos: [MessageInfo], to uids: [UInt32]? = nil) -> [MessageInfo] {
+    // two replies keeps the full one with the latest flags.
+    //
+    // `fields`: the read asked for header fields. SwiftMail gives them to the first reply with their
+    // sequence number, which may name no UID. When replies with one number name two messages, their
+    // owner is unknown and the read is refused.
+    static func replies(
+      _ infos: [MessageInfo], to uids: [UInt32]? = nil, fields: Bool = false
+    ) throws -> [MessageInfo] {
       let named = uids.map(Set.init)
+      let numbered = Dictionary(grouping: infos, by: \.sequenceNumber.value)
+      if fields, numbered.values.contains(where: { Set($0.compactMap(\.uid?.value)).count > 1 }) {
+        throw ImapFailure.tooLarge
+      }
       var found: [UInt32: MessageInfo] = [:]
-      for info in infos {
+      for var info in infos {
         guard let uid = info.uid?.value, named?.contains(uid) != false else { continue }
+        if fields, let first = numbered[info.sequenceNumber.value]?.first {
+          info.references = first.references
+          info.additionalHeaderFields = first.additionalHeaderFields
+        }
         guard let other = found[uid] else {
           found[uid] = info
           continue
@@ -279,9 +292,10 @@ protocol ImapProvider: Sendable {
 
     // Reads the envelopes `fetch` names, which are those of `uids` when it names UIDs, with each
     // message's References, Content-Type and List-Id fields, whose literals the read may send within
-    // the MIME header budget for each message it names. Past it, or past the session's literal limit, SwiftMail drops the read and its connection
-    // and logs in again for the next command: the examined folder is examined again and its envelopes
-    // read without those fields, so one message's field cannot stall its folder.
+    // the MIME header budget for each message it names. Past it, or past the session's literal limit,
+    // SwiftMail drops the read and its connection and logs in again for the next command: the
+    // examined folder is examined again and its envelopes read without those fields, so one message's
+    // field cannot stall its folder. So are they when a field's owner is unknown.
     static func envelopes(
       _ server: IMAPServer, examined: (folder: String, uidValidity: UInt32)?,
       uids: [UInt32]? = nil,
@@ -290,9 +304,10 @@ protocol ImapProvider: Sendable {
     ) async throws -> [ImapEnvelope] {
       let infos: [MessageInfo]
       do {
-        infos = try await fetch(["References", "Content-Type", "List-Id"]) {
-          limits($0, bytes: UInt64($0 * RegistrationStore.imapHeaderLimit))
-        }
+        infos = try replies(
+          try await fetch(["References", "Content-Type", "List-Id"]) {
+            limits($0, bytes: UInt64($0 * RegistrationStore.imapHeaderLimit))
+          }, to: uids, fields: true)
       } catch
         where failure(error) as? ImapFailure == .tooLarge
         || String(reflecting: Swift.type(of: error)).hasSuffix("IMAPDecoderError")
@@ -302,10 +317,10 @@ protocol ImapProvider: Sendable {
           try await examine(server, folder: examined.folder).uidValidity.value
             == examined.uidValidity
         else { throw ImapFailure.changed }
-        return replies(try await fetch(nil) { limits($0) }, to: uids).filter(isFull)
+        return try replies(try await fetch(nil) { limits($0) }, to: uids).filter(isFull)
           .compactMap { envelope($0, fields: false) }
       }
-      return replies(infos, to: uids).filter(isFull).compactMap { envelope($0, fields: true) }
+      return infos.filter(isFull).compactMap { envelope($0, fields: true) }
     }
 
     func verify(_ account: ImapAccount, password: String) async throws {
@@ -344,7 +359,7 @@ protocol ImapProvider: Sendable {
         let present =
           request.known.isEmpty
           ? []
-          : Self.replies(
+          : try Self.replies(
             try await server.fetchMessageInfosBulk(
               using: known, options: .uidFlagsOnly, limits: Self.limits(known.count)),
             to: request.known
@@ -408,7 +423,7 @@ protocol ImapProvider: Sendable {
         let selection = try await Self.examine(server, folder: folder)
         guard selection.uidValidity.value == uidValidity else { throw ImapFailure.changed }
         guard
-          let info = Self.replies(
+          let info = try Self.replies(
             try await server.fetchMessageInfosBulk(
               using: UIDSet(UID(uid)), options: [.size], limits: Self.limits(1)), to: [uid]
           ).first
@@ -462,7 +477,7 @@ protocol ImapProvider: Sendable {
         } catch  where String(reflecting: Swift.type(of: error)).hasSuffix("IMAPDecoderError") {
           throw ImapFailure.tooLarge
         }
-        return Self.replies(infos, to: uids).compactMap { info in
+        return try Self.replies(infos, to: uids, fields: true).compactMap { info in
           info.uid.map { uid in
             ImapHeaders(
               uid: uid.value,

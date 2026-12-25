@@ -231,10 +231,11 @@ enum ImapStoredFlag: String, Sendable {
             return try await server.fetchMessageInfosBulk(
               using: named, options: .slim, headerFields: fields, limits: limits(named.count))
           case .from(let uid):
-            let arrivals = try await server.fetchMessageInfos(
-              uidRange: UID(uid)..., options: .slim, headerFields: fields, limits: limits(200))
-            guard arrivals.count <= 200 else { throw ImapFailure.tooLarge }
-            return arrivals
+            // Names no count of messages, so 200 replies are its limit, unsolicited ones included.
+            let most = FetchReceiveLimits(
+              maximumReplies: 200, maximumPayloadBytes: limits(200).maximumPayloadBytes)
+            return try await server.fetchMessageInfos(
+              uidRange: UID(uid)..., options: .slim, headerFields: fields, limits: most)
           case .newest(let count, let total):
             return try await server.fetchMessageInfos(
               sequenceRange: SequenceNumber(max(1, total - count + 1))...SequenceNumber(total),

@@ -52,6 +52,14 @@ const decodeSegment = Schema.decodeUnknownSync(
   ),
 );
 
+// A native history page with its messages, whose other fields pass through unread.
+const decodePage = Schema.decodeUnknownSync(
+  Schema.StructWithRest(
+    Schema.Struct({ messages: Schema.Array(Schema.Unknown) }),
+    [Schema.Record(Schema.String, Schema.Unknown)],
+  ),
+);
+
 const savedMessages = (imap: Imap, folder: string) =>
   [...imap.segments.values()].flatMap((segment) =>
     decodeSegment(segment).filter((message) => message.folder === folder),
@@ -459,13 +467,13 @@ describe('imap historical metadata backfill', () => {
     const imap = createImap();
     const uids = fill(imap, 'INBOX', 501);
     const read = imap.native.imapHistory;
-    vi.spyOn(imap.native, 'imapHistory').mockImplementation(
+    vi.spyOn(imap.native, 'imapHistory').mockImplementationOnce(
       async (mailbox, request) => {
-        const page = await read(mailbox, request);
-        const oldest = await read(mailbox, { ...request, below: uids[1] });
-        return request.below === undefined
-          ? { ...page, messages: [...page.messages, ...oldest.messages] }
-          : page;
+        const page = decodePage(await read(mailbox, request));
+        const oldest = decodePage(
+          await read(mailbox, { ...request, below: uids[1] }),
+        );
+        return { ...page, messages: [...page.messages, ...oldest.messages] };
       },
     );
     const inbox = createImapInbox(imap.native);

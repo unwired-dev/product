@@ -951,6 +951,11 @@ extension PrivateInboxTests {
       _ = try await provider.headers(
         account, password: hostedImapPassword, folder: "INBOX", uidValidity: 7, uids: [12])
     }
+    // Header fields that may belong to another message are refused, so none is read as having none.
+    await #expect(throws: ImapFailure.tooLarge) {
+      _ = try await provider.headers(
+        account, password: hostedImapPassword, folder: "INBOX", uidValidity: 7, uids: [18])
+    }
     // Two header literals within their bound that together exceed one reply's budget: the
     // second declaration is refused before its bytes, which the server never sends.
     await #expect(throws: ImapFailure.tooLarge) {
