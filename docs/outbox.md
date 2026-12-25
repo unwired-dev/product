@@ -382,8 +382,8 @@ On iPhone and iPad the same model gives each message the same actions and questi
 its words. An iPad message opens in the reader, as on the Mac, and only Undo is in its
 row. When the Outbox cannot be read, the list says so and offers **Try Again**, and its
 sidebar or Mailboxes row stays with a warning in place of the count. When the last
-message leaves during a search, the search stays open and All Inboxes is behind it. The
-Swift clients do not yet show the notice for a send that needs attention
+message leaves during a search, the search stays open and All Inboxes opens when it ends.
+The Swift clients do not yet show the notice for a send that needs attention
 ([#2600](https://github.com/unwired-dev/product/issues/2600)).
 
 ## Verification
