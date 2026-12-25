@@ -580,7 +580,7 @@ const unsolicited = (uid) => {
 // A change to the last requested message after its own reply. A FETCH by sequence number may leave out
 // its UID. A UID FETCH may then renumber the messages, so its last flags are the next message's.
 const changedSince = (command, held) => {
-  const change = 'RFC822.SIZE 10 FLAGS (\\Seen)';
+  const change = String.raw`RFC822.SIZE 10 FLAGS (\Seen)`;
   return command.startsWith('UID ')
     ? `* ${held.length} FETCH (UID ${held.at(-1)} ${change})\r\n* 1 EXPUNGE\r\n* ${held.length} FETCH (FLAGS (\\Deleted))\r\n`
     : `* ${held.length} FETCH (${change})\r\n`;

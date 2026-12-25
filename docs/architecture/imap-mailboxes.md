@@ -162,8 +162,8 @@ including unsolicited and repeated responses, before returning, so every metadat
 FETCH passes SwiftMail 1.18's per-call `FetchReceiveLimits`
 ([#1187](https://github.com/unwired-dev/product/issues/1187)): one reply per
 named message and 100 unsolicited ones (200 in all for `UID n:*`), and no declared
-streamed-section bytes, except 256 KiB per named message for the preflight's header
-fields, 5 MiB at 20 UIDs.
+streamed-section bytes, except 256 KiB per named message for the header fields of the
+envelope read and the preflight, 5 MiB for a preflight of 20 UIDs.
 SwiftMail checks both before keeping a reply or reading a section, closes the
 connection, and the adapter maps `FetchReceiveLimitExceededError` to `too-large`.
 The parser's body limit (256 KiB for the preflight) also counts every section of
