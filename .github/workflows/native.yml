@@ -94,6 +94,10 @@ jobs:
           scripts/archive-inventory.test.mjs
           scripts/native-licence-inventory.test.mjs
           scripts/third-party-notices.test.mjs
+      # Runs here because Native storage checks is the longest job. Its skip rules cover this one's.
+      - name: Check storage runner failure handling
+        if: ${{ !cancelled() && needs.changes.outputs.skip-storage != 'true' }}
+        run: node --test scripts/private-inbox-runner.test.mjs scripts/imap-fixture.test.mjs scripts/native-build-lock.test.mjs
       - name: Verify native reporting persistence and transport contracts
         if: ${{ !cancelled() }}
         timeout-minutes: 25
@@ -231,8 +235,6 @@ jobs:
           gem install xcodeproj --version 1.28.1 --no-document --install-dir "$RUNNER_TEMP/native-gems"
           echo "GEM_PATH=$RUNNER_TEMP/native-gems:$(ruby -e 'puts Gem.path.join(":")')" >> "$GITHUB_ENV"
           echo "RUBY=$(command -v ruby)" >> "$GITHUB_ENV"
-      - name: Check storage runner failure handling
-        run: node --test scripts/private-inbox-runner.test.mjs scripts/imap-fixture.test.mjs scripts/native-build-lock.test.mjs
       - name: Verify native encryption and credential removal
         # The runner caps verification at 50 minutes. Leave time for cleanup here
         # and for evidence upload before the 75-minute job deadline (#4540).
