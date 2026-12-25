@@ -253,7 +253,8 @@ for attempt in 1 2; do
   fi
   tail -60 "$log" >&2
   tail -10 "$UNWIRED_STORAGE_PROBE/progress.log" >&2
-  if (( result == 124 && ! failed )); then
+  # A test can still start while the watchdog captures the stall.
+  if (( result == 124 && ! failed )) && retryable_session; then
     print -u2 'No storage test ran in this attempt: Xcode never started the session. Rerun the job.'
   fi
   exit 1
