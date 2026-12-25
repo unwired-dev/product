@@ -11,7 +11,7 @@ Use the [glossary](../GLOSSARY.md) for terms and product rules.
 - [Architecture and Swift migration](architecture/README.md) · [Legacy host removal](legacy-host-removal.md) · [Decision records](adr/README.md) · [Agent workflow](../AGENTS.md)
 - [Testing policy](agents/testing.md) · [Swift](agents/swift.md) and [SwiftUI conventions](agents/swiftui.md) · [Mock Mail Sessions](mock-mail-sessions.md) · [Native journeys](native-journeys.md) · [Visual reports](visual-report.md)
 - [Release checks](agents/native-validation.md#required-release-checks) · [Qualification evidence](qualification/expo-react-native-client.md) · [Gmail test accounts](gmail-provider-test-tenant.md)
-- [TestFlight](testflight.md) · [Convex deployments](convex-deploy.md) · [Telemetry](telemetry.md)
+- [TestFlight](testflight.md) · [Swift client rollout](swift-rollout.md) · [Convex deployments](convex-deploy.md) · [Telemetry](telemetry.md)
 
 ## Feature guides
 
