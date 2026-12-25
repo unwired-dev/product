@@ -25,7 +25,7 @@
     }
 
     @Test func aGmailThreadKeepsToItsSideAndItsConnection() async throws {
-      let work = Gmail(count: 0), home = Gmail(count: 0)
+      let work = Gmail(count: 1), home = Gmail(count: 1)
       let state = InboxState(
         messages: [
           message("1", at: 1, ["INBOX"]), message("5", at: 5, ["INBOX"]),
@@ -134,6 +134,7 @@
       try await waitUntil { ids() == ["3", "2", "1"] }
       #expect(model.open === open && model.thread[1] === open && open.body != nil)
       #expect(model.thread[0].body == nil && model.thread[2].body == nil)
+      try await waitUntil { await gmail.state("2") == ["INBOX", "Label_2"] }
 
       // A body loads as its message comes near the screen. One that fails can be tried again.
       let newer = model.thread[0], older = model.thread[2]
@@ -146,7 +147,6 @@
       try await waitUntil { newer.body != nil && !newer.failed }
 
       // Only the opened message was read, and each later change reaches the Thread in place.
-      try await waitUntil { await gmail.state("2") == ["INBOX", "Label_2"] }
       #expect(await gmail.requests == 1)
       await gmail.change(["4"], to: ["INBOX"], event: "messagesAdded")
       try await worker.refresh()

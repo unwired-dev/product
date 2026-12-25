@@ -281,7 +281,7 @@ struct Reader<Document: View>: View {
 
 /// Keeps the message a person reads in place while the messages above it change.
 @Observable private final class ReadingPlace {
-  static let content = "thread"
+  nonisolated static let content = "thread"
   var position = ScrollPosition()
   /// Leaves room below a short Thread to scroll as far down as the message in place needs.
   private(set) var floor: CGFloat = 0

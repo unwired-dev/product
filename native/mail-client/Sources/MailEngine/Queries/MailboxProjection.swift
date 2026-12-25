@@ -279,6 +279,7 @@ extension MailboxProjection {
 
   init(inbox: MailboxWorker.Snapshot, profile: String) {
     coverage = [inbox.coverage]
+    coverage[0].revision = inbox.revision.number
     rows = inbox.rows.map { Row($0, scope: inbox.revision.scope, profile: profile) }
   }
 

@@ -613,7 +613,13 @@ import Observation
         read = followed
         let rows = try? await window.companions(of: row)
         guard !Task.isCancelled else { return }
-        if let rows { show(rows, around: open) }
+        if let rows {
+          show(rows, around: open)
+        } else if followed == read {
+          // The next list, also one of the same revision, tries again.
+          followed = nil
+          break
+        }
       }
       if !Task.isCancelled { self?.following = nil }
     }
