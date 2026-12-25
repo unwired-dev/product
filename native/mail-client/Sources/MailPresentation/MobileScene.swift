@@ -853,6 +853,9 @@ struct InboxFilter: Equatable {
     var older: MailboxProjection.Page?
   }
 
+  /// The message that Previous or Next opened last, until the list shows its row.
+  var stepped: MailboxProjection.ID?
+
   /// Opening a message can end its own place in a filtered list, so the whole list's order finds its
   /// neighbors. A message held outside the list has none.
   var readerNeighbors: ReaderNeighbors {

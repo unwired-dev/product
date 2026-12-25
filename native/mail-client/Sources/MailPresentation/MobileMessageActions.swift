@@ -90,7 +90,10 @@ import Observation
     ) -> some View {
       Button(scene.catalog.text(key), systemImage: symbol) {
         // The list can change between drawing the button and its tap.
-        if let id = scene.readerNeighbors[keyPath: neighbor] { scene.inbox.select(id) }
+        if let id = scene.readerNeighbors[keyPath: neighbor] {
+          scene.stepped = id
+          scene.inbox.select(id)
+        }
       }
       .disabled(neighbors[keyPath: neighbor] == nil)
     }

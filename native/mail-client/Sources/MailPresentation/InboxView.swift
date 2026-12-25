@@ -922,9 +922,11 @@ struct MailWindow<Document: View, Settings: View>: View {
           .overlay(alignment: searchAlignment) { if !compact { searchState(search) } }
           #if os(iOS)
             .contentMargins(.bottom, mobile?.listEnd ?? 0, for: .scrollContent)
-            // Previous and Next leave the list at the message that Back returns from.
-            .onChange(of: model.selection) {
-              if compact, let id = model.selection { proxy.scrollTo(id) }
+            // The reader covers the list, which sees this only when Back returns to it. The center
+            // keeps the row clear of the floating bar.
+            .onChange(of: mobile?.stepped) {
+              if let id = mobile?.stepped { proxy.scrollTo(id, anchor: .center) }
+              mobile?.stepped = nil
             }
           #endif
           #if os(macOS)
