@@ -926,10 +926,10 @@ struct MailWindow<Document: View, Settings: View>: View {
           .overlay(alignment: searchAlignment) { if !compact { searchState(search) } }
           #if os(iOS)
             .contentMargins(.bottom, mobile?.listEnd ?? 0, for: .scrollContent)
-            // The compact reader covers the list, which sees this only when Back returns to it. A
-            // wide iPhone's list is new and sees it at once. The center keeps the row clear of the
+            // A list that the compact reader covers does not scroll, so it waits for Back. A wide
+            // iPhone's list is new and scrolls at once. The center keeps the row clear of the
             // floating bar.
-            .onChange(of: model.stepped, initial: true) {
+            .onChange(of: compact && model.selection != nil ? [] : model.stepped, initial: true) {
               if let id = model.takeStep(in: rows + snapshot.online) {
                 proxy.scrollTo(id, anchor: .center)
               }

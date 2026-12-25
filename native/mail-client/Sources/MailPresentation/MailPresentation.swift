@@ -27,7 +27,7 @@ import Observation
   var messageZoom: MessageZoom?
   /// The message that Previous or Next opened last, then the rows below and above it in case it
   /// leaves the list, until the list returns to one of them. Opening another message ends it.
-  private(set) var stepped: [MailboxProjection.ID] = []
+  var stepped: [MailboxProjection.ID] = []
   var transfer: (@Sendable () -> any RemoteImages)?
   let remoteContent: RemoteContentSettings
   // Permission belongs to this opening of the message and ends when the device chooses Never.
@@ -473,10 +473,11 @@ import Observation
     select(ids.first)
   }
 
-  /// The row that the list returns to after Previous or Next, once.
+  /// The row that the list returns to after Previous or Next, once the reader closed. While it is
+  /// open, a wide list beside it shows the row too.
   func takeStep(in rows: [MailboxProjection.Row]) -> MailboxProjection.ID? {
     let listed = Set(rows.map(\.id))
-    defer { stepped = [] }
+    defer { if selection == nil { stepped = [] } }
     return stepped.first(where: listed.contains)
   }
 

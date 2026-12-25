@@ -815,6 +815,7 @@ struct InboxFilter: Equatable {
       let row = snapshot.rows.first {
         requested.thread ? $0.id.thread.thread == requested.id : $0.id.message == requested.id
       }
+      inbox.stepped = []
       inbox.select(row?.id)
       failure = false
       guard row == nil else { return }

@@ -709,8 +709,10 @@
       #expect(mobile.inbox.selection == ids[3])
       #expect(mobile.readerNeighbors.next == nil && mobile.readerNeighbors.previous == ids[0])
 
-      // Back returns to the row that a step opened last, or to the nearest one still listed, once.
+      // A wide list shows the stepped row beside the reader. Back returns to it, or to the nearest
+      // one still listed, once.
       let rows = try #require(mobile.inbox.snapshot).rows
+      #expect(mobile.inbox.takeStep(in: rows) == ids[3])
       mobile.inbox.select(nil)
       #expect(mobile.inbox.takeStep(in: Array(rows[...1])) == ids[1])
       #expect(mobile.inbox.takeStep(in: rows) == nil)
