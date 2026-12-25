@@ -3,10 +3,14 @@
 # Run after apps/apple/create-project.rb, which copies the lockfile, under the native build lock.
 set -euo pipefail
 cd "${0:A:h}/../native/mail-client"
-derived=$(mktemp -d "${TMPDIR:-/tmp}/ios-package-tests.XXXXXX")
-trap 'rm -rf -- "$derived"' EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+# CI names a fixed directory, because the compilation cache misses when the path changes.
+derived=${UNWIRED_IOS_TESTS_DERIVED_DATA:-}
+if [[ -z $derived ]]; then
+  derived=$(mktemp -d "${TMPDIR:-/tmp}/ios-package-tests.XXXXXX")
+  trap 'rm -rf -- "$derived"' EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+fi
 xcodebuild build-for-testing -quiet -scheme MailClient-Package \
   -destination 'generic/platform=iOS Simulator' -derivedDataPath "$derived" \
   -clonedSourcePackagesDirPath "${UNWIRED_SWIFT_SOURCE_PACKAGES:-$derived/SourcePackages}" \

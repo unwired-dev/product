@@ -86,7 +86,10 @@ test('skips only the builds that a pull request cannot affect', (t) => {
   assert.deepEqual(skip(code), outputs('skip-storage'));
   assert.deepEqual(skip(nested, { BASE_SHA: code }), outputs('skip-storage'));
   assert.deepEqual(skip(code, { DRAFT: 'true' }), all);
-  assert.deepEqual(skip(docs, { GITHUB_EVENT_NAME: 'push' }), outputs());
+  assert.deepEqual(
+    skip(docs, { GITHUB_EVENT_NAME: 'push' }),
+    outputs('skip-expo'),
+  );
   // The workflow runs every job when detection fails.
   assert.equal(skip('0'.repeat(40)), 'failed: 128');
 
@@ -207,12 +210,12 @@ test('skips only the builds that a pull request cannot affect', (t) => {
     outputs('skip-storage'),
     'changeset-release/main with nested version key in package.json runs macOS jobs',
   );
-  // A push to main never skips, even if release env vars were set.
-  assert.deepEqual(
-    skip(manifestBase, {
-      ...releaseEnv,
-      GITHUB_EVENT_NAME: 'push',
-    }),
-    outputs(),
-  );
+  // A push to main leaves the Expo jobs to the nightly run, which never skips, even if release env
+  // vars were set.
+  for (const [event, ...skipped] of [['push', 'skip-expo'], ['schedule']]) {
+    assert.deepEqual(
+      skip(manifestBase, { ...releaseEnv, GITHUB_EVENT_NAME: event }),
+      outputs(...skipped),
+    );
+  }
 });
