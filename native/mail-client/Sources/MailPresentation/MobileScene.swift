@@ -429,7 +429,7 @@ struct InboxFilter: Equatable {
     guard composer == nil else { return }
     inbox.change(.restore, id, removed: role) { [weak self] in
       guard let self else { return }
-      announceRestore(catalog)
+      announceChange("restore", catalog)
       if compact, inbox.selection == id { inbox.select(nil) }
     }
   }

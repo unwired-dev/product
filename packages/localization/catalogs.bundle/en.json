@@ -92,7 +92,9 @@
       "spam": "Moved to Spam",
       "restore": "Moved to Inbox",
       "move": "Moved",
-      "toggleRead": "Read Status Changed"
+      "toggleRead": "Read Status Changed",
+      "star": "Starred",
+      "unstar": "Star Removed"
     },
     "spokenRow": "{{sender}}, {{subject}}",
     "spokenRow_unread": "Unread, {{sender}}, {{subject}}",

@@ -669,7 +669,9 @@ form accessories, keyboards, status bar).
   ([#845](https://github.com/unwired-dev/product/issues/845)), shows its outcome as a toast with Undo
   until the next outcome. On Mac every move does, never in the list, with Undo
   where it can be reversed (#2814). Move to Inbox from Trash has no Undo: in the
-  Swift clients its toast leaves after 6 seconds on Mac, and iPhone and iPad show none. Window preferences follow the
+  Swift clients its toast leaves after 6 seconds on Mac, and iPhone and iPad show none.
+  Star and Remove Star follow the same rule in the Swift clients: the Mac's toast says
+  Starred or Star Removed, and iPhone and iPad only announce it. Window preferences follow the
   [delivery requirements](docs/product/messages-and-delivery.md#authored-content-and-delivery-attempts).
   [Outbox rows](docs/outbox.md#sending) show waiting, refusal and unknown-outcome
   states with recovery controls after the toast ends. On iPhone the reason shows

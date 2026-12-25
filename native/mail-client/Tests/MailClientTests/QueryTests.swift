@@ -1868,6 +1868,20 @@ func closingDuringPeerOpenStillRevokesOtherWindows() async throws {
   await window.close()
 }
 
+@MainActor private func openSpam(_ messages: [String], on gmail: Gmail) async throws -> (
+  InboxModel, Task<Void, Never>
+) {
+  let worker = await gmail.worker()
+  try await worker.refresh()
+  await gmail.change(messages, to: ["SPAM"], event: "labelsAdded")
+  try await open(.spam, on: worker)
+  try await worker.refresh()
+  let model = InboxModel(workers: [worker])
+  let observing = Task { await model.observe(profile: "personal", view: .unified(.spam)) }
+  try await waitFor { model.snapshot?.rows.count == messages.count }
+  return (model, observing)
+}
+
 private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async throws {
   let inbox = try await worker.open(profile: "personal")
   _ = try await worker.folder(role.rawValue, in: inbox)
@@ -2412,6 +2426,19 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
     try await waitFor { model.snapshot?.rows.first?.savedBody == true }
     #expect(model.selection == nil && model.loadedQuery == "subject:Styled")
     await other.close()
+  }
+
+  @Test(.hangLimit) @MainActor func microsoftMailOffersNoStar() async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let model = InboxModel(workers: [worker])
+    let observing = Task { await model.observe(profile: "personal") }
+    defer { observing.cancel() }
+    try await waitFor { model.snapshot?.rows.isEmpty == false }
+    let row = try #require(model.snapshot?.rows.first)
+    #expect(model.canMarkRead(row) && !model.canStar(row))
   }
 
   @Test func graphSpamSkipsLegacySentDraftAndRefusesLiveDraft() async throws {
@@ -3463,13 +3490,63 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
     try await waitUntil { await gmail.state("1") == ["INBOX"] }
     try await waitFor {
       !inbox.model.saving && inbox.model.snapshot?.rows.isEmpty == true
-        && inbox.model.confirmsRestore && inbox.allows(.undo) == (role == .spam)
+        && inbox.model.confirmsChange && inbox.allows(.undo) == (role == .spam)
     }
     #expect(inbox.model.lastChange == .restore)
     guard role == .spam else { return }
     inbox.run(.undo)
     try await waitUntil { await gmail.state("1") == ["SPAM"] }
     try await waitFor { inbox.model.snapshot?.rows.count == 1 && !inbox.allows(.undo) }
+  }
+
+  @Test(.hangLimit) @MainActor func anEarlierRestoreDoesNotConfirmARefusedStar() async throws {
+    let gmail = Gmail(count: 2)
+    let (model, observing) = try await openSpam(["1", "2"], on: gmail)
+    defer { observing.cancel() }
+    let rows = try #require(model.snapshot?.rows.map(\.id))
+    let check = Gate()
+    defer { check.open() }
+    // The first read after the save is over checks the Undo.
+    await gmail.duringCommit {
+      await gmail.beforeRead {
+        guard await !model.saving else { return }
+        await gmail.beforeRead(nil)
+        try? await check.hold()
+      }
+    }
+    model.change(.restore, rows[0], removed: .spam)
+    await check.entered()
+    #expect(!model.saving && model.confirmsChange)
+    await gmail.duringWrite {
+      await gmail.duringWrite { await gmail.failWrite(GmailReply(status: 400, body: "")) }
+    }
+    model.change(.star(true), rows[1])
+    try await waitFor { model.notices.refusedStars.map(\.message.id) == [rows[1].message] }
+    check.open()
+    // The fixed sleep only gives the restore time to say more.
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(model.lastChange == .star(true) && !model.confirmsChange)
+  }
+
+  // Its follow-up closes the reader, which can show another opening by then.
+  @Test(.hangLimit) @MainActor func aRestoreFollowsUpOnlyOnTheListThatAsked() async throws {
+    let gmail = Gmail(count: 1)
+    let (model, observing) = try await openSpam(["1"], on: gmail)
+    let id = try #require(model.snapshot?.rows.first?.id)
+    let save = Gate()
+    defer { save.open() }
+    await gmail.duringCommit { try? await save.hold() }
+    var followed = false
+    model.change(.restore, id, removed: .spam) { followed = true }
+    await save.entered()
+    observing.cancel()
+    let next = Task { await model.observe(profile: "personal", query: "is:unread") }
+    defer { next.cancel() }
+    try await waitFor { model.loadedQuery == "is:unread" }
+    save.open()
+    // The change is sent once its follow-up has had its turn.
+    try await waitUntil { await gmail.state("1") == ["INBOX"] }
+    #expect(model.lastChange == .restore && !followed && !model.confirmsChange)
   }
 
   @Test(.hangLimit) @MainActor func macRefusedRestoreIsNotConfirmed() async throws {
@@ -3489,9 +3566,9 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
     await gmail.failWrite(GmailReply(status: 400, body: ""))
     inbox.run(.restore)
     try await waitFor { inbox.model.actionFailed && inbox.model.snapshot?.rows.count == 1 }
-    #expect(!inbox.model.saving && !inbox.model.confirmsRestore)
+    #expect(!inbox.model.saving && !inbox.model.confirmsChange)
     await inbox.model.synchronize([home])
-    #expect(!inbox.model.actionFailed && !inbox.model.confirmsRestore)
+    #expect(!inbox.model.actionFailed && !inbox.model.confirmsChange)
 
     // A refusal that arrives during Refresh stays reported until the next one.
     await gmail.failWrites(1)
@@ -3507,6 +3584,99 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
     try await waitFor { inbox.model.actionFailed && inbox.model.snapshot?.rows.count == 1 }
     await inbox.model.synchronize([online])
     #expect(!inbox.model.actionFailed)
+  }
+
+  @Test(.hangLimit) @MainActor func macReportsARefusedStarAfterTheInboxIsLeft() async throws {
+    let gmail = Gmail(count: 1)
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    let home = InboxConnection(address: "home@example.org", worker: worker) {}
+    let inbox = try #require(MacInbox(profile: "personal", connections: [home]))
+    let watch = Task { await inbox.observe() }
+    defer { watch.cancel() }
+    try await waitFor { inbox.model.snapshot?.rows.count == 1 }
+    #expect(!inbox.allows(.star))
+    inbox.run(.nextMessage)
+    #expect(inbox.allows(.star) && !inbox.starred)
+    let write = Gate()
+    defer { write.open() }
+    await gmail.duringWrite { try? await write.hold() }
+    inbox.run(.star)
+    await write.entered()
+    #expect(inbox.starred)
+    try await waitFor { inbox.showsToast && !inbox.allows(.undo) }
+    inbox.go(.unified(.trash))
+    await gmail.failWrite(GmailReply(status: 400, body: ""))
+    write.open()
+    try await waitFor { inbox.model.notices.refusedStars.map(\.message.id) == ["1"] }
+    #expect(await !gmail.state("1").contains("STARRED"))
+    // Its subject goes with its mailbox.
+    inbox.model.notices.keep([])
+    #expect(inbox.model.notices.refusedStars.isEmpty)
+  }
+
+  @Test(.hangLimit) @MainActor func macReportsARefusedStarInItsProfileAfterASwitch() async throws {
+    let gmail = Gmail(count: 1)
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    let home = InboxConnection(address: "home@example.org", worker: worker) {}
+    let work = InboxConnection(
+      address: "work@example.org", worker: await Gmail(count: 1, profile: "work").worker()
+    ) {}
+    let notices = MacNotices()
+    notices.keep([home, work])
+    let write = Gate()
+    defer { write.open() }
+    do {
+      let inbox = try #require(MacInbox(profile: "personal", connections: [home]))
+      inbox.share(notices)
+      let watch = Task { await inbox.observe() }
+      defer { watch.cancel() }
+      try await waitFor { inbox.model.snapshot?.rows.count == 1 }
+      inbox.run(.nextMessage)
+      await gmail.duringWrite { try? await write.hold() }
+      inbox.run(.star)
+      await write.entered()
+      try await waitFor { inbox.showsToast }
+    }
+    let other = try #require(MacInbox(profile: "work", connections: [work]))
+    other.share(notices)
+    await gmail.failWrite(GmailReply(status: 400, body: ""))
+    write.open()
+    let inbox = try #require(MacInbox(profile: "personal", connections: [home]))
+    inbox.share(notices)
+    try await waitFor { inbox.model.notices.refusedStars.map(\.message.id) == ["1"] }
+    #expect(other.model.notices.refusedStars.isEmpty)
+    // Its subject goes with its mailbox.
+    notices.keep([work])
+    #expect(inbox.model.notices.refusedStars.isEmpty)
+  }
+
+  @Test @MainActor func macKeepsRefusalsWhileTheRuntimeIsReplacedButNotForAnotherAccount()
+    async throws
+  {
+    let home = InboxConnection(
+      address: "home@example.org", worker: await Gmail(count: 1).worker()
+    ) {}
+    let next = InboxConnection(
+      address: "next@example.org", worker: await Gmail(count: 1, account: "next").worker()
+    ) {}
+    let notices = MacNotices()
+    notices.keep([home])
+    let inbox = try #require(MacInbox(profile: "personal", connections: [home]))
+    inbox.share(notices)
+    // A failed Pin names no mailbox.
+    inbox.model.notices.reject(nil)
+    // Another device removed a mailbox, so the runtime is gone until its replacement opens.
+    notices.keep(nil)
+    notices.keep([home])
+    let replaced = try #require(MacInbox(profile: "personal", connections: [home]))
+    replaced.share(notices)
+    #expect(replaced.model.actionFailed)
+    notices.keep([next])
+    let other = try #require(MacInbox(profile: "personal", connections: [next]))
+    other.share(notices)
+    #expect(!other.model.actionFailed)
   }
 
   @Test(.hangLimit) @MainActor func macShowsAndCopiesTheExactSource() async throws {

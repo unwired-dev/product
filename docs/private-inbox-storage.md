@@ -826,7 +826,10 @@ own services (push, widgets, search, suggestions) kept a hosted runner with
 Right after boot the runner therefore unloads the services listed in
 [unused-simulator-jobs.txt](../native/private-inbox/integration/unused-simulator-jobs.txt).
 Remove a service from that list when a test needs it. `simctl boot --disabledJob`
-does not stop them.
+does not stop them. The unload can overlap the boot, so the list must not hold a
+service that the boot needs. `com.apple.nanoregistryd` is one: when a fast Mac
+unloads it too early, the boot can stay at "Waiting on BackBoard" until the setup
+limit ([#4700](https://github.com/unwired-dev/product/issues/4700)).
 
 Simulator setup and Xcode test session startup each have a 12-minute limit.
 If Xcode stalls before the test run starts, the same single retry applies.
