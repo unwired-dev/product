@@ -80,7 +80,8 @@ Keychain still holds. A refused save shows as a failed request, also after a res
 that could not be written before. If neither can be written, collection stays closed only in
 the current process. A file
 restored without its Keychain credential shows missing deletion access and never completes.
-A file that cannot be read or is damaged keeps reporting unavailable and requests nothing.
+A file that cannot be read, is damaged or names another installation than one that opted in
+keeps reporting unavailable and requests nothing.
 An installation that
 never opted in does not send a capability for revoke, delete or status. Its deletion
 completes locally using durable `everEnabled` authority, without inferring report absence

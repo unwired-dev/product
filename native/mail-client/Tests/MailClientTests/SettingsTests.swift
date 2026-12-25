@@ -779,7 +779,10 @@ private final class Receiver: URLProtocol, @unchecked Sendable {
     await unreadable.flush()
     #expect(unreadable.state == nil && !device.collector.active && device.data == saved)
   }
-  for damaged in [Data([0xFF]), Data("6f1c1f0e-6f0f".utf8)] {
+  // The last is another installation's valid identifier.
+  for damaged in [
+    Data([0xFF]), Data("6f1c1f0e-6f0f".utf8), Data("6f1c1f0e-6f0f-4a57-9a53-0d6c3f3f9b11".utf8),
+  ] {
     try damaged.write(to: request)
     await expectClosed()
   }

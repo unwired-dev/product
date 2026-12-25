@@ -128,6 +128,9 @@ private final class ReportingHTTPDelegate: NSObject, URLSessionTaskDelegate, @un
         // A restore without the Keychain item leaves no credential for the requested deletion.
         document.deletion = "missing"
         recovered = true
+      } else {
+        // Another installation's request, or a damaged one, must not leave collection open.
+        throw ReportingError.unavailable
       }
     }
     let pendingDeletion = ["pending", "offline", "failed"].contains(document.deletion)
