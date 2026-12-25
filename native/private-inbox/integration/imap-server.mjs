@@ -671,7 +671,7 @@ const answerFetch = (socket, session, { tag, command }) => {
       .filter((uid) => [2, 3, 7, 11].includes(uid));
     assert.ok(held.length <= 2, `History fetch is unbounded: ${command}`);
     socket.write(
-      `${unsolicited(held[0])}${held.map((uid, index) => `* ${index + 1} FETCH (${metadataFields(command, uid).join(' ')})\r\n`).join('')}* ${held.length} FETCH (UID ${held.at(-1)} FLAGS (\\Seen))\r\n${tag} OK Completed\r\n`,
+      `${unsolicited(held[0])}${held.map((uid, index) => `* ${index + 1} FETCH (${metadataFields(command, uid).join(' ')})\r\n`).join('')}* ${held.length} FETCH (UID ${held.at(-1)} RFC822.SIZE 10 FLAGS (\\Seen))\r\n${tag} OK Completed\r\n`,
     );
   } else if (command.startsWith('UID FETCH 14 ')) {
     // Answers one named message with unsolicited replies for others, without end.

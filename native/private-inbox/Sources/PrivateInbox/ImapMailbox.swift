@@ -252,7 +252,7 @@ protocol ImapProvider: Sendable {
 
     // The replies to a FETCH, one per message by ascending UID: only those for `uids` when it named
     // them. A server may add the flags of any message another client changes (#4691). A message with
-    // two replies keeps the full one with the latest flags.
+    // two replies keeps the one that holds more of its envelope, with the latest flags.
     //
     // `fields`: the read asked for header fields. SwiftMail gives them to the first reply with their
     // sequence number, which may name no UID. When replies with one number name two messages, their
@@ -276,7 +276,7 @@ protocol ImapProvider: Sendable {
           found[uid] = info
           continue
         }
-        var (full, partial) = isFull(info) ? (info, other) : (other, info)
+        var (full, partial) = detail(info) > detail(other) ? (info, other) : (other, info)
         full.flags = info.flags
         full.references = full.references ?? partial.references
         full.additionalHeaderFields = full.additionalHeaderFields ?? partial.additionalHeaderFields
@@ -285,9 +285,13 @@ protocol ImapProvider: Sendable {
       return found.sorted { $0.key < $1.key }.map(\.value)
     }
 
-    // Whether a reply holds what an envelope read asks for, which an unsolicited one never does.
-    private static func isFull(_ info: MessageInfo) -> Bool {
-      info.size != nil || info.internalDate != nil
+    // How much a reply holds of what an envelope read asks for. An unsolicited one holds flags and at
+    // most a size.
+    private static func detail(_ info: MessageInfo) -> Int {
+      [
+        info.size != nil, info.internalDate != nil, info.date != nil, info.messageId != nil,
+        info.subject != nil, !info.fromAddresses.isEmpty,
+      ].count { $0 }
     }
 
     // Reads the envelopes `fetch` names, which are those of `uids` when it names UIDs, with each
@@ -317,10 +321,10 @@ protocol ImapProvider: Sendable {
           try await examine(server, folder: examined.folder).uidValidity.value
             == examined.uidValidity
         else { throw ImapFailure.changed }
-        return try replies(try await fetch(nil) { limits($0) }, to: uids).filter(isFull)
+        return try replies(try await fetch(nil) { limits($0) }, to: uids).filter { detail($0) > 1 }
           .compactMap { envelope($0, fields: false) }
       }
-      return infos.filter(isFull).compactMap { envelope($0, fields: true) }
+      return infos.filter { detail($0) > 1 }.compactMap { envelope($0, fields: true) }
     }
 
     func verify(_ account: ImapAccount, password: String) async throws {

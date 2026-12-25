@@ -873,7 +873,7 @@ preflight) receives at most one FETCH reply per message it names and 100 more, b
 a server may add the flags of any message that another client changes. A UID-range read
 receives at most 200 in all. A read by UID and a read of the newest messages keep one
 reply for each message they asked for, and an envelope read drops every reply that
-holds only flags, so a history page never holds a message it did not request
+holds only flags or a size, so a history page never holds a message it did not request
 ([#4691](https://github.com/unwired-dev/product/issues/4691)). When two messages had one
 sequence number during a read of header fields, the fields may belong to either: the
 envelope read then repeats without them, and the preflight leaves its messages on
