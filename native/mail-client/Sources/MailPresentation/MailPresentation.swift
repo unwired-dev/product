@@ -599,7 +599,12 @@ import Observation
     message.failed = false
     message.outdated = false
     message.reading?.cancel()
+    message.turn = .reading
     message.reading = Task { [weak self] in
+      defer {
+        if !Task.isCancelled { message.turn = nil }
+        self?.readNext()
+      }
       do {
         if let transfer = self?.transfer {
           let result =
@@ -651,14 +656,39 @@ import Observation
   }
 
   /// Reads a message's body once it comes near the screen, again if it rested meanwhile.
-  func approach(_ message: ThreadMessage, near: Bool) {
-    message.near = near
-    guard message !== open else { return }
-    if !near {
-      rest(message)
-    } else if message.outdated || message.body == nil && !message.failed {
-      load(message)
+  func approach(_ message: ThreadMessage, to distance: ThreadMessage.Distance) {
+    let near = distance != .away
+    if message.near != near { message.near = near }
+    message.visible = distance == .visible
+    if message !== open {
+      if !near {
+        if message.turn == .waiting { message.turn = nil }
+        rest(message)
+      } else if message.turn == nil, message.needsReading {
+        message.turn = .waiting
+      }
     }
+    readNext()
+  }
+
+  /// The bodies on the screen are read first, all at once. Those near it follow one at a time,
+  /// nearest first, and give way again when another body comes on the screen.
+  private func readNext() {
+    if thread.contains(where: { $0.visible && $0.turn != nil && $0.body == nil }) {
+      for message in thread where message.turn == .reading && !message.visible && message !== open {
+        message.reading?.cancel()
+        message.turn = .waiting
+        message.outdated = message.body != nil
+      }
+    }
+    for message in thread where message.turn == .waiting && message.visible { load(message) }
+    guard !thread.contains(where: { $0.turn == .reading }) else { return }
+    let shown = thread.indices.filter { thread[$0].visible || thread[$0] === open }
+    let next = thread.indices.filter { thread[$0].turn == .waiting }.min { a, b in
+      func distance(_ index: Int) -> Int { shown.map { abs($0 - index) }.min() ?? 0 }
+      return distance(a) < distance(b)
+    }
+    if let next { load(thread[next]) }
   }
 
   /// Away from the screen, a message stops reading its body. One with images gives it up, so that
@@ -767,7 +797,9 @@ import Observation
       // A body read already never changes, but its actions belong to one mailbox revision. Away
       // from the screen they wait until the message comes near again.
       if message.presentation != nil { message.outdated = true }
-      if message.near, message.outdated || message.body == nil && !message.failed { load(message) }
+      if message.near, message.needsReading {
+        if message.turn == .reading { load(message) } else { message.turn = .waiting }
+      }
       return message
     }
     let place = selected.flatMap { row in
@@ -779,6 +811,7 @@ import Observation
     gone.forEach { $0.close() }
     thread = next
     if !gone.isEmpty { offerImages() }
+    readNext()
   }
 
   /// The open message, once its opening marks nothing more. A list that replaces this one passes
@@ -1114,12 +1147,17 @@ import Observation
   fileprivate(set) var readings = 0
   // Permission belongs to this opening of the message and ends when the device chooses Never.
   fileprivate(set) var imageConsent: Int?
+  nonisolated enum Distance { case visible, near, away }
   /// Whether the message is on the screen or within one screen of it.
   fileprivate(set) var near = false
+  @ObservationIgnored fileprivate var visible = false
   /// Whether the reader shows the plain text, because the document could not be shown.
   var fallback = false
   let viewport = DocumentViewport()
   @ObservationIgnored fileprivate var reading: Task<Void, Never>?
+  /// Whether the body is being read, or waits for the bodies on the screen.
+  @ObservationIgnored fileprivate var turn: Turn?
+  fileprivate enum Turn { case waiting, reading }
   // The body with every inline image, and what the images shown reserved.
   @ObservationIgnored private var full: ReaderBody?
   @ObservationIgnored private var reserved = [Int: ReaderImage]()
@@ -1142,6 +1180,7 @@ import Observation
     self.row = row
   }
 
+  fileprivate var needsReading: Bool { outdated || body == nil && !failed }
   fileprivate var holdsImages: Bool { full?.rich?.inlineImages.isEmpty == false }
   fileprivate var heldBack: Bool {
     full?.rich?.inlineImages.count != body?.rich?.inlineImages.count
@@ -1179,6 +1218,7 @@ import Observation
   fileprivate func close() {
     reading?.cancel()
     reading = nil
+    turn = nil
     waits = false
     outdated = false
     hide()

@@ -69,11 +69,14 @@ struct ThreadMessageView<Document: View>: View {
         }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
-    .onGeometryChange(for: Bool.self) { proxy in
-      guard let screen = proxy.bounds(of: .scrollView(axis: .vertical)) else { return false }
-      return screen.minY - screen.height < proxy.size.height && screen.maxY + screen.height > 0
+    .onGeometryChange(for: ThreadMessage.Distance.self) { proxy in
+      guard let screen = proxy.bounds(of: .scrollView(axis: .vertical)) else { return .away }
+      func reaches(_ margin: CGFloat) -> Bool {
+        screen.minY - margin < proxy.size.height && screen.maxY + margin > 0
+      }
+      return reaches(0) ? .visible : reaches(screen.height) ? .near : .away
     } action: {
-      model.approach(message, near: $0)
+      model.approach(message, to: $0)
     }
     .onChange(of: message.fallback) { model.followFallback(of: message) }
     .onChange(of: model.remoteImages(for: message)) { model.follow($1) }

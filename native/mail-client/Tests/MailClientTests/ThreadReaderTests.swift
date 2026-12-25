@@ -213,7 +213,7 @@
       // A body loads as its message comes near the screen. One that fails can be tried again.
       let newer = model.thread[0], older = model.thread[2]
       await gmail.failRequests(.unavailable)
-      model.approach(newer, near: true)
+      model.approach(newer, to: .near)
       try await waitUntil { newer.failed }
       #expect(open.body != nil && !model.readerFailed && older.body == nil)
       await gmail.failRequests(nil)
@@ -230,7 +230,7 @@
       let reads = await gmail.checkedBodyReads
 
       // Opening the open message again keeps the Thread that its views show.
-      model.approach(open, near: true)
+      model.approach(open, to: .near)
       model.select(open.id)
       #expect(model.open === open && open.near && model.thread[1] === newer)
       try await waitUntil { await gmail.checkedBodyReads == reads + 1 }
@@ -270,19 +270,19 @@
       switch read {
       case .body:
         await gmail.lock(true)
-        model.approach(other, near: true)
+        model.approach(other, to: .near)
       case .overtaken:
         await gmail.lock(true)
         let window = try #require(model.window)
         #expect(await !window.refreshIfSuperseded(other.row))
       case .scrolledAway:
         await gmail.beforeRead {
-          await model.approach(other, near: false)
+          await model.approach(other, to: .away)
           await gmail.lock(true)
         }
-        model.approach(other, near: true)
+        model.approach(other, to: .near)
       case .image:
-        model.approach(other, near: true)
+        model.approach(other, to: .near)
         try await waitUntil { other.presentation != nil }
         let reader = try #require(other.presentation)
         await gmail.lock(true)
@@ -311,12 +311,12 @@
         message.body?.rich?.inlineImages.keys.sorted()
       }
       #expect(shown(open) == [0])
-      model.approach(newer, near: true)
+      model.approach(newer, to: .near)
       try await waitUntil { newer.body != nil }
       #expect(shown(newer) == [0])
       let document = try #require(newer.body?.rich?.document)
       #expect(document.contains("alt=\"image0\"") && document.contains(">image1</body>"))
-      model.approach(older, near: true)
+      model.approach(older, to: .near)
       try await waitUntil { older.body != nil }
       #expect(shown(older) == [])
 
@@ -324,14 +324,14 @@
       // They wait longer while they could move the text at the top of the screen.
       older.viewport.resize(to: 700, moving: 0, below: 0)
       older.viewport.visible = 100...600
-      model.approach(newer, near: false)
+      model.approach(newer, to: .away)
       #expect(newer.body == nil && shown(older) == [])
       model.scrolled(older)
       #expect(shown(older) == [])
       older.viewport.visible = 0...500
       model.scrolled(older)
       #expect(shown(older) == [0])
-      model.approach(newer, near: true)
+      model.approach(newer, to: .near)
       try await waitUntil { newer.body != nil }
       #expect(shown(newer) == [])
       older.fallback = true
@@ -377,14 +377,14 @@
       }
       defer { observing.cancel() }
       func read(_ message: ThreadMessage) async throws {
-        model.approach(message, near: true)
+        model.approach(message, to: .near)
         try await waitUntil { message.presentation != nil }
         let reader = try #require(message.presentation)
         model.loadImages(for: reader)
         await reader.configure(device: .always)
         await reader.visibleImages([0, 1, 2])
         for index in 0..<3 { #expect(try await reader.remoteImage(at: index) != nil) }
-        model.approach(message, near: false)
+        model.approach(message, to: .away)
       }
       let newer = model.thread[0], older = model.thread[2]
       try await read(older)
@@ -446,6 +446,51 @@
       #expect(await server.requests == 12)
     }
 
+    // Bodies near the screen are read one at a time and give way to one that comes on it.
+    @Test(.hangLimit) @MainActor func bodiesOnTheScreenAreReadFirst() async throws {
+      let gmail = Gmail(count: 5)
+      let (model, _, observing) = try await reader(of: gmail, opening: "3") {
+        for id in ["1", "2", "3", "4", "5"] {
+          try await gmail.cache(
+            Self.body(id), id: id, protectedIDs: [], revision: gmail.read().revision)
+        }
+      }
+      defer { observing.cancel() }
+      let skipped = model.thread[0], visible = model.thread[1]
+      let next = model.thread[3], last = model.thread[4]
+      let reads = await gmail.checkedBodyReads, prefetch = Gate()
+      await gmail.beforeBody { try await prefetch.hold() }
+      model.approach(last, to: .near)
+      await prefetch.entered()
+      model.approach(next, to: .near)
+      model.approach(skipped, to: .near)
+      model.approach(skipped, to: .away)
+      // Nothing marks a read that does not start.
+      try await Task.sleep(for: .milliseconds(100))
+      #expect(await gmail.checkedBodyReads == reads + 1)
+
+      // The first read stays held, so its body can only come from a new one.
+      model.approach(visible, to: .visible)
+      try await waitUntil { visible.body != nil && next.body != nil && last.body != nil }
+      #expect(await gmail.checkedBodyReads == reads + 4)
+      #expect(skipped.body == nil && !skipped.failed)
+    }
+
+    // The messages hold images, so nothing may keep them once the reader closes.
+    @Test(.hangLimit) @MainActor func aClosedReaderLetsItsMessagesGo() async throws {
+      let gmail = Gmail(count: 3)
+      let (model, _, observing) = try await reader(of: gmail, opening: "2")
+      defer { observing.cancel() }
+      weak let open = model.open
+      weak let other = model.thread[0]
+      var place: ReadingPlace? = ReadingPlace()
+      place?.follow(model.thread[...])
+      #expect(open?.viewport.hold != nil)
+      model.select(nil)
+      place = nil
+      try await waitUntil { open == nil && other == nil }
+    }
+
     // The actions of a message away from the screen follow the mailbox once it comes near again.
     @Test(.hangLimit) @MainActor func aCommitReadsOnlyTheMessagesNearTheScreen() async throws {
       let gmail = Gmail(count: 3)
@@ -454,15 +499,15 @@
       defer { observing.cancel() }
       let near = model.thread[0], away = model.thread[2]
       for message in [near, away] {
-        model.approach(message, near: true)
+        model.approach(message, to: .near)
         try await waitUntil { message.readings == 1 }
       }
-      model.approach(away, near: false)
+      model.approach(away, to: .away)
       await gmail.change(["4"], to: ["INBOX"], event: "messagesAdded")
       try await worker.refresh()
       try await waitUntil { model.thread.count == 4 && near.readings == 2 }
       #expect(away.body != nil && away.readings == 1)
-      model.approach(away, near: true)
+      model.approach(away, to: .near)
       try await waitUntil { away.readings == 2 }
     }
 
@@ -477,7 +522,7 @@
       defer { observing.cancel() }
       let message = model.thread[1]
       func open() async throws -> MessageReader {
-        model.approach(message, near: true)
+        model.approach(message, to: .near)
         try await waitUntil { message.presentation != nil }
         let reader = try #require(message.presentation)
         await reader.configure(device: .always)
@@ -487,7 +532,7 @@
       let first = try await open()
       for index in 0..<20 { #expect(try await first.remoteImage(at: index) != nil) }
       model.loadImages(for: first)
-      model.approach(message, near: false)
+      model.approach(message, to: .away)
       #expect(message.presentation == nil)
       let second = try await open()
       #expect(second !== first)

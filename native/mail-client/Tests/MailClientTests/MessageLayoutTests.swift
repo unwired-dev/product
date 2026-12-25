@@ -46,6 +46,21 @@
     }
   }
 
+  // Images load within one screen, so their host must know a smaller screen at once.
+  @Test @MainActor func aDocumentLearnsEachNewScreenHeight() {
+    let viewport = DocumentViewport()
+    var told = [ClosedRange<CGFloat>]()
+    viewport.visible = 0...800
+    viewport.moved = { told.append($0) }
+    viewport.visible = 100...900
+    #expect(told.isEmpty)
+    viewport.visible = 100...780
+    viewport.visible = 200...880
+    #expect(told == [100...780])
+    viewport.visible = 270...950
+    #expect(told == [100...780, 270...950])
+  }
+
   @Test(.hangLimit) @MainActor
   func messageTakesItsWholeHeightWithoutItsLastMargin() async throws {
     let page = try await Page("<p>Lisbon</p><div>Tram 28<p>Pack light</p></div>")

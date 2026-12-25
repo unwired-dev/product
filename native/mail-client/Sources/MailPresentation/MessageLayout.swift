@@ -10,9 +10,11 @@ import WebKit
   /// The part of the document on screen, in its own coordinates. It can lie outside the document.
   @ObservationIgnored public internal(set) var visible: ClosedRange<CGFloat> = 0...0 {
     didSet {
-      let step = max(1, (visible.upperBound - visible.lowerBound) / 4)
+      // A new screen height changes how far around it images may load, so it is told at once.
+      let height = visible.upperBound - visible.lowerBound, step = max(1, height / 4)
       guard
-        abs(visible.lowerBound - reported.lowerBound) >= step
+        abs(height - (reported.upperBound - reported.lowerBound)) > 0.01
+          || abs(visible.lowerBound - reported.lowerBound) >= step
           || abs(visible.upperBound - reported.upperBound) >= step
       else { return }
       reported = visible
@@ -20,8 +22,11 @@ import WebKit
     }
   }
   @ObservationIgnored private var reported: ClosedRange<CGFloat> = 0...0
-  /// Tells the web view's host after each quarter of a page.
-  @ObservationIgnored public var moved: ((ClosedRange<CGFloat>) -> Void)?
+  /// Tells the web view's host after each quarter of a page, and after each new screen height.
+  @ObservationIgnored public var moved: ((ClosedRange<CGFloat>) -> Void)? {
+    // A new host starts from the visible part.
+    didSet { reported = visible }
+  }
   /// Moves the reader with what it shows, by the distance that text moved inside the document.
   @ObservationIgnored var hold: ((CGFloat) -> Void)?
 

@@ -90,9 +90,6 @@ struct Reader<Document: View>: View {
               place.moved(thread.id, to: $0)
             }
             .padding(.bottom, gap(leads: leads))
-            .onAppear {
-              thread.viewport.hold = { [place, id = thread.id] in place.hold($0, in: id) }
-            }
           }
           if shown.count < model.thread.count { earlier }
         }
@@ -373,6 +370,10 @@ struct Reader<Document: View>: View {
   func follow(_ next: ArraySlice<ThreadMessage>) {
     let previous = thread.map(\.id), kept = Set(next.map(\.id))
     thread = next
+    // The message must not keep its Thread, which holds images, after the reader closes.
+    for message in next {
+      message.viewport.hold = { [weak self, id = message.id] in self?.hold($0, in: id) }
+    }
     tops = tops.filter { kept.contains($0.key) }
     guard let anchor, !kept.contains(anchor), let index = previous.firstIndex(of: anchor)
     else { return }
