@@ -795,8 +795,15 @@
       #expect(!scene.failure)
     }
 
+    // The lookup shows the list for a moment, which stays where it is after an earlier step.
+    inbox.select(listed.first?.id)
+    scene.step(to: \.next)
+    #expect(inbox.selection == listed[1].id)
     // Focusing Search does not go through the route handler.
-    try await supersede("1") { scene.searching = true }
+    try await supersede("1") {
+      #expect(inbox.selection == nil && inbox.takeStep(in: listed) == nil)
+      scene.searching = true
+    }
     #expect(inbox.selection == nil)
     try await supersede("1") { scene.navigate(.inbox) }
     #expect(inbox.selection == nil)

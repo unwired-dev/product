@@ -1109,6 +1109,11 @@ decides for what cannot be customized in a provided control:
 - **Swift Mac list divider:** the split view draws the line between the list and the
   reader. In Dark it is `#3D3D3D`, where the frames show `#353535`
   ([#4411](https://github.com/unwired-dev/product/issues/4411)).
+- **Swift iPad list divider:** the split view draws this line too, 1pt wide at x678.5 from the
+  top of the screen, where the frames (70:10332, 70:10711) draw it at x678 from y32, below the
+  status bar. It is `#E7E7E8` in Light and `#2A2A2C` in Dark, where
+  the frames show `#E5E5E5` and `#353535`. SwiftUI offers no color for it
+  ([#4657](https://github.com/unwired-dev/product/issues/4657)).
 - **Search scope control:** the iPhone search frames draw it 36pt high. The
   Swift client uses the system's segmented control, which is 32pt high, in a
   44pt row. Its right edge follows the result rows at x386, where the frames
@@ -1181,7 +1186,8 @@ decides for what cannot be customized in a provided control:
   frames draw 35pt in 50pt rows, and its counts at the second, 30pt for the frames' 27pt.
 - **iPhone Settings Row symbols:** the frames resize each row's symbol instance
   into the same 22.5 × 16.3pt box, stretching it wider and shorter than its
-  artwork (`at` 19 × 19.5pt, `bell` 18 × 19pt). The app keeps the symbols'
+  artwork (`at` 19 × 19.5pt, `bell` 18 × 19pt), so Reading's `text.book.closed`
+  looks like an open book. The app keeps the symbols'
   natural proportions, as #2088 requires: at 15pt their ink matches the frames'
   16pt height, and runs up to about 5pt narrower
   ([#2783](https://github.com/unwired-dev/product/issues/2783)). Mailboxes'
@@ -1401,7 +1407,10 @@ app follows under the issue named:
   Zoom… (#2806) ends the menu with its level
   as the system menu's subtitle, where the #2804 P1 frame draws it trailing; on
   iPhone, More beside the Reply sheet lists only Message Zoom…, since the Reply
-  sheet offers the I1 frame's other actions. Its zoom panel is the system
+  sheet offers the I1 frame's other actions. In the Swift client the
+  iPhone Reply sheet and the iPad More menu also list the message's attachments,
+  which the frames do not draw; those that share a name add their size and position
+  as the subtitle (#4662). The zoom panel is the system
   popover. On iPhone it opens above the toolbar, centred on More, where the I2
   frame overlaps the toolbar's trailing end; the popover there also keeps a
   13 pt band at its bottom edge and sits its content about 6 pt higher
@@ -1450,7 +1459,8 @@ app follows under the issue named:
   draws their chevrons at the bar's symbol size, weight and tint (`#0F0F0F`
   Light, `#FFFFFF` Dark, where the frames draw label at 85%) and draws its own
   Liquid Glass, with a capsule about 100pt wide where the frames draw 88pt
-  (#3926).
+  (#3926). The Swift client's glass draws the chevrons' `text/primary` tint as
+  about `#323232` in Light and `#E5E5E5` in Dark, as in its reader toolbar.
 - **Slash Command Menu:** iPad and iPhone show its Basic Blocks (#2656) and
   the Insert group's Attach File… and Insert Image… (#2668), then the writing
   tools that apply, with the format bar's symbols (#2687), among them Translate
