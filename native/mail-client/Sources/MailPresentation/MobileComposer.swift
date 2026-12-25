@@ -24,6 +24,9 @@
     @Environment(\.horizontalSizeClass) private var size
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var field: Draft.Field?
+    @FocusState private var subject: Bool
+    /// The fields are being replaced, which does not finish a recipient's entry.
+    @State private var moving = false
     @State private var linking: LinkTarget?
     @State private var pickingPhoto = false
     @State private var photo: PhotosPickerItem?
@@ -35,6 +38,23 @@
     /// The iPad frames, which draw the Mac composer larger. Otherwise the iPhone ones.
     private var regular: Bool { size == .regular && placement != .sheet }
     private func label(_ name: String) -> String { catalog.text("drafts." + name) }
+
+    /// Resizing the window replaces the fields. The new one takes the old one's focus and selection.
+    private func keepField() {
+      let (field, subject) = (field, subject)
+      guard field != nil || subject else { return }
+      let window = model.editor.view.window
+      let range = window?.editedField?.selectedRange
+      moving = true
+      Task {
+        self.field = field
+        self.subject = subject
+        // The field takes the focus, and selects its end, in the next update.
+        await Task.yield()
+        window?.editedField?.selectedRange = range
+        moving = false
+      }
+    }
 
     var body: some View {
       let colors = MailColors(scheme: scheme)
@@ -56,12 +76,13 @@
         }
         ComposerPage(
           model: model, catalog: catalog, regular: regular, docked: placement == .dock,
-          linking: $linking, pickingPhoto: $pickingPhoto, promptText: $promptText, field: $field)
+          linking: $linking, pickingPhoto: $pickingPhoto, promptText: $promptText, field: $field,
+          subject: $subject)
         if regular {
           PinnedFields(
             model: model, catalog: catalog,
             limit: short ? (model.editingBody || linking != nil ? 88 : 132) : nil,
-            field: $field
+            field: $field, subject: $subject
           )
           .padding(.bottom, placement == .dock ? 0 : 6 * MailScale.ipadList)
           if placement == .dock {
@@ -104,11 +125,14 @@
       .accessibilityAction(.escape) { Task { await model.perform(.close) } }
       .onAppear { focus(model.editor.view) }
       .onChange(of: field) { previous, _ in
-        if let previous {
+        if let previous, !moving {
           model.enter(model.draft[entry: previous], in: previous, finish: true)
         }
       }
-      .onChange(of: regular) { if regular { model.editor.showFormat(false) } }
+      .onChange(of: regular) {
+        if regular { model.editor.showFormat(false) }
+        keepField()
+      }
       .fileImporter(isPresented: $model.picking, allowedContentTypes: [.data]) { result in
         Task { await model.imported(result) }
       }
@@ -127,6 +151,33 @@
             return (photo.name, bytes)
           }
         }
+      }
+    }
+  }
+
+  private extension UIView {
+    /// The text field with the keyboard.
+    var editedField: UITextField? {
+      if let field = self as? UITextField, field.isFirstResponder { return field }
+      return subviews.lazy.compactMap(\.editedField).first
+    }
+  }
+
+  private extension UITextField {
+    var selectedRange: NSRange? {
+      get {
+        selectedTextRange.map {
+          NSRange(
+            location: offset(from: beginningOfDocument, to: $0.start),
+            length: offset(from: $0.start, to: $0.end))
+        }
+      }
+      set {
+        guard let newValue,
+          let start = position(from: beginningOfDocument, offset: newValue.location),
+          let end = position(from: start, offset: newValue.length)
+        else { return }
+        selectedTextRange = textRange(from: start, to: end)
       }
     }
   }
@@ -618,15 +669,6 @@
       format.link?.destination == "" ? "drafts.link.add" : "drafts.link.edit"
     }
     var offersTemplates: Bool { !templates.isEmpty || shelf?.unavailable == true }
-
-    /// The field that Send waits for, if one can answer it.
-    var waitingField: Draft.Field? {
-      switch sendProblem {
-      case .missing: .to
-      case .recipient: Draft.Field.allCases.first { !draft[entry: $0].isEmpty }
-      default: nil
-      }
-    }
   }
 
   private struct TemplateItems: View {
@@ -1147,6 +1189,7 @@
     @Binding var pickingPhoto: Bool
     @Binding var promptText: String
     @FocusState.Binding var field: Draft.Field?
+    @FocusState.Binding var subject: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var scroll = ScrollPosition(edge: .top)
     @State private var height: CGFloat = 0
@@ -1242,8 +1285,10 @@
         .frame(minHeight: regular ? nil : height, alignment: .top)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: review?.id)
         if !regular {
-          ComposerFields(model: model, catalog: catalog, regular: false, field: $field)
-            .padding(.horizontal, MailSpacing.l).padding(.bottom, field == nil ? 41.3 : 0)
+          ComposerFields(
+            model: model, catalog: catalog, regular: false, field: $field, subject: $subject
+          )
+          .padding(.horizontal, MailSpacing.l).padding(.bottom, field == nil ? 41.3 : 0)
         }
       }
       .scrollPosition($scroll)
@@ -1325,6 +1370,7 @@
     /// The height to scroll in, which leaves the body some lines.
     let limit: CGFloat?
     @FocusState.Binding var field: Draft.Field?
+    @FocusState.Binding var subject: Bool
     @State private var height: CGFloat = 0
 
     var body: some View {
@@ -1332,7 +1378,8 @@
         VStack(alignment: .leading, spacing: 0) {
           Attachments(model: model, catalog: catalog, regular: true)
             .padding(.bottom, model.draft.attachments?.isEmpty == false ? 13.8 : 0)
-          ComposerFields(model: model, catalog: catalog, regular: true, field: $field)
+          ComposerFields(
+            model: model, catalog: catalog, regular: true, field: $field, subject: $subject)
         }
         .padding(.horizontal, MailSpacing.xxl * MailScale.ipadList)
         .onGeometryChange(for: CGFloat.self) {
@@ -1409,7 +1456,7 @@
     let catalog: InterfaceCatalog
     let regular: Bool
     @FocusState.Binding var field: Draft.Field?
-    @FocusState private var subject: Bool
+    @FocusState.Binding var subject: Bool
     @Environment(\.colorScheme) private var scheme
     private func label(_ name: String) -> String { catalog.text("drafts." + name) }
 

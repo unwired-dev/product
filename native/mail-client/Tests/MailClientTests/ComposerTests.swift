@@ -844,6 +844,9 @@ private let sender = Draft.Sender(
     }
     model.enter("bad@", in: .bcc)
     #expect(model.sendProblem == .recipient)
+    model.enter("a@example.com", in: .to)
+    #expect(model.waitingField == .bcc)
+    model.enter("", in: .to)
     model.enter("josé@example.org", in: .bcc)
     #expect(model.sendProblem == .address)
     model.enter("a@example.org", in: .bcc)
@@ -1394,6 +1397,59 @@ private let sender = Draft.Sender(
     let next = try await repository.open(id: draft.id, profile: "personal")
     let sheet = ComposerModel(session: next, senders: [sender], compact: true) { _ in }
     #expect(sheet.placement(compact: false) == .sheet)
+  }
+
+  @Test(arguments: ["Quarterly plans", "ann@example"])
+  @MainActor func resizingTheComposerKeepsItsFieldAndSelection(_ text: String) async throws {
+    let repository = DraftRepository(DraftFixture())
+    var draft = sender.message()
+    draft.subject = "Quarterly plans"
+    draft[entry: .to] = "ann@example"
+    _ = try await repository.create(draft, profile: "personal")
+    let model = ComposerModel(
+      session: try await repository.open(id: draft.id, profile: "personal"), senders: [sender]
+    ) { _ in }
+    defer { model.tearDown() }
+    let host = UIHostingController(
+      rootView: Color.clear.composer(
+        .constant(model), readerWidth: 480, catalog: shippedCatalog(), focus: { _ in },
+        sheetGuard: { _ in EmptyView() }))
+    @diagnose(DeprecatedDeclaration, as: ignored)
+    func sceneless() -> UIWindow { UIWindow(frame: CGRect(x: 0, y: 0, width: 1100, height: 900)) }
+    let window = sceneless()
+    window.rootViewController = host
+    host.traitOverrides.horizontalSizeClass = .regular
+    window.makeKeyAndVisible()
+    defer { window.isHidden = true }
+    host.view.layoutIfNeeded()
+    func field(in view: UIView) -> UITextField? {
+      if let field = view as? UITextField, field.text == text { return field }
+      return view.subviews.lazy.compactMap(field(in:)).first
+    }
+    func selected() -> NSRange? {
+      guard let field = field(in: host.view), field.isFirstResponder,
+        let range = field.selectedTextRange
+      else { return nil }
+      return NSRange(
+        location: field.offset(from: field.beginningOfDocument, to: range.start),
+        length: field.offset(from: range.start, to: range.end))
+    }
+    try await Task.sleep(for: .milliseconds(300))
+    let first = try #require(field(in: host.view))
+    #expect(first.becomeFirstResponder())
+    try await Task.sleep(for: .milliseconds(300))
+    let start = try #require(first.position(from: first.beginningOfDocument, offset: 2))
+    first.selectedTextRange = first.textRange(
+      from: start, to: try #require(first.position(from: start, offset: 3)))
+    for size in [UIUserInterfaceSizeClass.compact, .regular] {
+      window.frame.size.width = size == .compact ? 390 : 1100
+      host.traitOverrides.horizontalSizeClass = size
+      host.view.layoutIfNeeded()
+      try await Task.sleep(for: .seconds(1))
+      #expect(selected() == NSRange(location: 2, length: 3))
+      #expect(field(in: host.view) !== first)
+    }
+    #expect(model.draft[entry: .to] == "ann@example" && model.notices[.to] == nil)
   }
 
   @Test @MainActor func formatControlsFollowTheMobileEditorAndItsUndo() async throws {

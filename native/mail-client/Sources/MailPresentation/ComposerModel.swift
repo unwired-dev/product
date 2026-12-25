@@ -187,6 +187,18 @@ import UniformTypeIdentifiers
     return value.body.supportsNativeEditing ? nil : .editor
   }
 
+  /// The field that Send waits for, if one can answer it.
+  var waitingField: Draft.Field? {
+    switch sendProblem {
+    case .missing: return .to
+    case .recipient:
+      var value = draft
+      try? value.finishEntries()
+      return Draft.Field.allCases.first { !value[entry: $0].isEmpty }
+    default: return nil
+    }
+  }
+
   public init(
     session: DraftSession, senders: [Draft.Sender], templates: [Draft.Template] = [],
     assistance: AssistanceSettings? = nil, compact: Bool = false, window: Bool = false,
