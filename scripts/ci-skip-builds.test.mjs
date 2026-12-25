@@ -86,7 +86,7 @@ test('skips only the builds that a pull request cannot affect', (t) => {
   assert.deepEqual(skip(code), outputs('skip-storage'));
   assert.deepEqual(skip(nested, { BASE_SHA: code }), outputs('skip-storage'));
   assert.deepEqual(skip(code, { DRAFT: 'true' }), all);
-  assert.deepEqual(skip(docs, { GITHUB_EVENT_NAME: 'push' }), outputs());
+  assert.deepEqual(skip(docs, { GITHUB_EVENT_NAME: 'schedule' }), outputs());
   // The workflow runs every job when detection fails.
   assert.equal(skip('0'.repeat(40)), 'failed: 128');
 
@@ -207,12 +207,72 @@ test('skips only the builds that a pull request cannot affect', (t) => {
     outputs('skip-storage'),
     'changeset-release/main with nested version key in package.json runs macOS jobs',
   );
-  // A push to main never skips, even if release env vars were set.
+  // A scheduled run on main never skips, even if release env vars were set.
   assert.deepEqual(
     skip(manifestBase, {
       ...releaseEnv,
-      GITHUB_EVENT_NAME: 'push',
+      GITHUB_EVENT_NAME: 'schedule',
     }),
     outputs(),
   );
+
+  // A push repeats no Swift job that passed on the merged pull request with the same files.
+  const bin = path.join(cwd, 'bin');
+  mkdirSync(bin);
+  writeFileSync(
+    path.join(bin, 'gh'),
+    `#!/usr/bin/env bash
+for argument; do
+  case $argument in
+    */pulls) response=$PULLS ;;
+    */git/commits/head) response=$HEAD_COMMIT ;;
+    */check-runs*) response=$CHECK_RUNS ;;
+  esac
+done
+[[ -n $response ]] && jq -r "\${@: -1}" <<<"$response"
+`,
+    { mode: 0o755 },
+  );
+  const check = (name, conclusion = 'success', id = 15368) => ({
+    name,
+    conclusion,
+    app: { id },
+  });
+  const push = ({
+    tree = git('rev-parse', `${code}^{tree}`),
+    merged = code,
+    checks = [],
+    ...env
+  } = {}) =>
+    skip(code, {
+      GITHUB_EVENT_NAME: 'push',
+      GITHUB_REPOSITORY: 'unwired-dev/product',
+      GITHUB_SHA: code,
+      PATH: `${bin}:${process.env.PATH}`,
+      PULLS: JSON.stringify([
+        {
+          merge_commit_sha: merged,
+          base: { ref: 'main' },
+          head: { sha: 'head' },
+        },
+      ]),
+      HEAD_COMMIT: JSON.stringify({ tree: { sha: tree } }),
+      CHECK_RUNS: JSON.stringify({ check_runs: checks }),
+      ...env,
+    });
+  const checks = [
+    check('Swift client', 'skipped'),
+    check('Swift client'),
+    check('Native storage checks', 'cancelled'),
+    check('Native storage checks', 'success', 1),
+  ];
+  assert.deepEqual(push({ checks }), outputs('skip-expo', 'skip-client'));
+  for (const untested of [
+    { tree: 'other' },
+    { merged: base },
+    { PULLS: '[]' },
+    { CHECK_RUNS: '' },
+  ]) {
+    assert.deepEqual(push({ checks, ...untested }), outputs('skip-expo'));
+  }
 });

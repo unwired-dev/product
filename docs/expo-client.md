@@ -387,9 +387,10 @@ runs types and tests for mobile, core, contracts and the retained Convex backend
 plus the Effect import-policy tests. Formatting skips `AGENTS.md` files, whose
 managed blocks agent tools rewrite, and the generated Icon Composer `icon.json`.
 The Mobile workflow checks Expo compatibility and the production bundle.
-Its native jobs also build the Release app once and run the iPhone and iPad
-interaction journeys in parallel `Expo native E2E` jobs on pull requests ready
-for review and pushes to `main`.
+Its native jobs also build the Release app on pull requests ready for review that
+affect this host. Every night, and when dispatched for a branch, they build it from
+that branch and run the iPhone and iPad interaction journeys in parallel
+`Expo native E2E` jobs.
 Legacy Swift CI and manual qualification jobs are disabled by maintainer decision.
 
 A focused native XCTest journey is also available through the
@@ -444,22 +445,27 @@ which dominates the duration, is not paid serially:
   generation lint, prebuilds and caches `InboxProbe` on cache miss, generates the
   iOS project with the test-only `open-read-relaunch` scenario, installs Pods,
   builds an ad-hoc signed arm64 simulator Release app with packaged JavaScript
-  (reusing cached CocoaPods, SwiftPM checkouts and DerivedData), and uploads it
+  (reusing cached CocoaPods, SwiftPM checkouts and compiled sources), and uploads it
   as a tar archive (`expo-native-app-<run id>`).
 - `Expo native E2E (iPhone)`, `Expo native E2E (iPad)`, `Expo native visual capture (iPhone)`
-  and `Expo native visual capture (iPad)` start in parallel when the build
-  finishes. Each downloads that app, restores the cached `InboxProbe` build and
+  and `Expo native visual capture (iPad)` start in parallel when a nightly or
+  dispatched build finishes. Each downloads that app, restores the cached `InboxProbe` build and
   runs its journey (`testSelectAndReplaceMessage` or `testInboxVisual`) on its own
   simulator via `test-native.zsh`; the visual capture jobs upload the screenshots
   for Ubuntu comparison. These jobs need no JavaScript installation.
 
 The [Native workflow](../.github/workflows/native.yml) holds the checks that outlive
-this host and installs the workspace without either legacy app. `Swift client` runs the
-Darwin-only distribution contracts, package tests, Release archive checks and native
-error reporting tests (reusing cached SwiftPM checkouts, `.build` directories and
-archive DerivedData). `Native storage checks` runs the storage runner contracts and the
+this host and installs the workspace without either legacy app. `Swift package tests` runs
+the package tests and native error reporting tests, reusing cached `.build` directories.
+`Swift archives` runs the Darwin-only distribution contracts, the iPhone and iPad test
+compile and the Release archive checks. The required `Swift client` check passes when both
+do. `Native storage checks` runs the storage runner contracts and the
 [private storage checks](private-inbox-storage.md#verification) without installing
 workspace JavaScript packages.
+
+The `xcodebuild` jobs reuse Xcode's compilation cache, enabled by
+[`compilation-cache.xcconfig`](../scripts/compilation-cache.xcconfig). It matches file
+contents and paths, so give each build a fixed DerivedData path. A random one never hits.
 
 No signing credentials, provider accounts or running Metro server are required.
 

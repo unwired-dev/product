@@ -30,6 +30,7 @@ jobs:
           persist-credentials: false
       - id: changes
         env:
+          GH_TOKEN: ${{ github.token }}
           DRAFT: ${{ github.event.pull_request.draft }}
           HEAD_REF: ${{ github.head_ref }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
@@ -37,18 +38,75 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: bash scripts/ci-skip-builds.sh >> "$GITHUB_OUTPUT"
 
-  client:
-    name: Swift client
+  # Two parallel jobs halve the longest required check; Swift client reports both.
+  client-tests:
+    name: Swift package tests
     needs: changes
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.action != 'closed') && needs.changes.outputs.skip-client != 'true' }}
     runs-on: xcode-27
-    timeout-minutes: 60
+    timeout-minutes: 45
     defaults:
       run:
         shell: zsh -e -o pipefail {0}
     env:
       CI: '1'
       DEVELOPER_DIR: ${{ vars.APPLE_DEVELOPER_DIR || '/Applications/Xcode_27.0.app/Contents/Developer' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Cache Swift test builds
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            native/mail-client/.build
+            native/private-inbox/.build
+          key: swift-test-build-v1-${{ runner.os }}-xcode27-${{ hashFiles('native/private-inbox/Package.resolved') }}
+          restore-keys: |
+            swift-test-build-v1-${{ runner.os }}-xcode27-
+      # The fallback hosts stay out, so these checks cannot start to need them.
+      - name: Install dependencies without the legacy hosts
+        run: >-
+          pnpm install --frozen-lockfile --strict-peer-dependencies
+          --filter '!@private-email/mobile' --filter '!@private-email/macos'
+      - name: Test the Swift client packages and Archive replay
+        run: |
+          xcodebuild -version
+          cp native/private-inbox/Package.resolved native/mail-client/
+          swift test --package-path native/mail-client --force-resolved-versions \
+            --cache-path "$HOME/Library/Caches/org.swift.swiftpm"
+      - name: Verify native reporting persistence and transport contracts
+        if: ${{ !cancelled() }}
+        timeout-minutes: 25
+        run: zsh scripts/test-reporting.zsh
+      - name: Upload native reporting test evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: error-reporting-native-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/error-reporting/*.log
+          if-no-files-found: warn
+          retention-days: 7
+
+  client-archives:
+    name: Swift archives
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.action != 'closed') && needs.changes.outputs.skip-client != 'true' }}
+    runs-on: xcode-27
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: zsh -e -o pipefail {0}
+    env:
+      CI: '1'
+      DEVELOPER_DIR: ${{ vars.APPLE_DEVELOPER_DIR || '/Applications/Xcode_27.0.app/Contents/Developer' }}
+      XCODE_XCCONFIG_FILE: ${{ github.workspace }}/scripts/compilation-cache.xcconfig
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -68,22 +126,13 @@ jobs:
           key: swift-packages-v1-${{ runner.os }}-xcode27-${{ hashFiles('native/private-inbox/Package.resolved') }}
           restore-keys: |
             swift-packages-v1-${{ runner.os }}-xcode27-
-      - name: Cache Swift test builds
+      - name: Cache compiled sources
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            native/mail-client/.build
-            native/private-inbox/.build
-          key: swift-test-build-v1-${{ runner.os }}-xcode27-${{ hashFiles('native/private-inbox/Package.resolved') }}
+          path: ~/Library/Caches/unwired-compilation-cache
+          key: compilation-archives-v1-${{ runner.os }}-xcode27-${{ hashFiles('native/private-inbox/Package.resolved') }}
           restore-keys: |
-            swift-test-build-v1-${{ runner.os }}-xcode27-
-      - name: Cache pilot archive DerivedData
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/Library/Caches/unwired-pilot-archives/DerivedData
-          key: swift-pilot-archives-v1-${{ runner.os }}-xcode27-${{ hashFiles('native/private-inbox/Package.resolved') }}
-          restore-keys: |
-            swift-pilot-archives-v1-${{ runner.os }}-xcode27-
+            compilation-archives-v1-${{ runner.os }}-xcode27-
       - name: Check native toolchain
         run: |
           xcodebuild -version
@@ -105,35 +154,36 @@ jobs:
           scripts/archive-inventory.test.mjs
           scripts/native-licence-inventory.test.mjs
           scripts/third-party-notices.test.mjs
-      - name: Check Swift pilot dependencies, direct imports and Archive replay
+      - name: Check Swift pilot dependencies and direct imports
         run: |
           ruby apps/apple/create-project.rb
           ruby apps/apple/check-graph.rb
-          swift test --package-path native/mail-client --force-resolved-versions \
-            --cache-path "$HOME/Library/Caches/org.swift.swiftpm"
       # Compile only: `swift test` covers these tests on macOS, and simulators can stall the runner.
       - name: Compile the Swift client tests for iPhone and iPad
         run: |
+          UNWIRED_IOS_TESTS_DERIVED_DATA="$RUNNER_TEMP/ios-package-tests" \
           UNWIRED_SWIFT_SOURCE_PACKAGES="$HOME/Library/Caches/unwired-swift-packages" \
           zsh scripts/build-ios-package-tests.zsh
       - name: Check both pilot Release archives for test fixtures
         run: |
-          UNWIRED_PILOT_ARCHIVE_DERIVED_DATA="$HOME/Library/Caches/unwired-pilot-archives/DerivedData" \
+          UNWIRED_PILOT_ARCHIVE_DERIVED_DATA="$RUNNER_TEMP/pilot-archives" \
           UNWIRED_SWIFT_SOURCE_PACKAGES="$HOME/Library/Caches/unwired-swift-packages" \
           ruby apps/apple/check-archives.rb
-      # These steps share this job because each separate job waits for its own macOS runner.
-      - name: Verify native reporting persistence and transport contracts
-        if: ${{ !cancelled() }}
-        timeout-minutes: 25
-        run: zsh scripts/test-reporting.zsh
-      - name: Upload native reporting test evidence
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: error-reporting-native-${{ github.run_id }}-${{ github.run_attempt }}
-          path: artifacts/error-reporting/*.log
-          if-no-files-found: warn
-          retention-days: 7
+
+  client:
+    name: Swift client
+    needs: [changes, client-tests, client-archives]
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.action != 'closed') && needs.changes.outputs.skip-client != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require both Swift client jobs to pass
+        env:
+          TESTS: ${{ needs.client-tests.result }}
+          ARCHIVES: ${{ needs.client-archives.result }}
+        run: |
+          echo "client-tests=$TESTS client-archives=$ARCHIVES"
+          [[ "$TESTS" == success && "$ARCHIVES" == success ]]
 
   storage:
     name: Native storage checks
@@ -147,6 +197,7 @@ jobs:
     env:
       CI: '1'
       DEVELOPER_DIR: ${{ vars.APPLE_DEVELOPER_DIR || '/Applications/Xcode_27.0.app/Contents/Developer' }}
+      XCODE_XCCONFIG_FILE: ${{ github.workspace }}/scripts/compilation-cache.xcconfig
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -154,6 +205,22 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: 24
+      - name: Cache SwiftPM checkouts
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/Library/Caches/org.swift.swiftpm
+            ~/Library/Caches/unwired-swift-packages
+          key: swift-packages-v1-${{ runner.os }}-xcode27-${{ hashFiles('native/private-inbox/Package.resolved') }}
+          restore-keys: |
+            swift-packages-v1-${{ runner.os }}-xcode27-
+      - name: Cache compiled sources
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/Library/Caches/unwired-compilation-cache
+          key: compilation-storage-v1-${{ runner.os }}-xcode27-${{ hashFiles('native/private-inbox/Package.resolved') }}
+          restore-keys: |
+            compilation-storage-v1-${{ runner.os }}-xcode27-
       - name: Check native toolchain
         run: |
           xcodebuild -version
@@ -168,7 +235,10 @@ jobs:
         # The runner caps verification at 50 minutes. Leave time for cleanup here
         # and for evidence upload before the 75-minute job deadline (#4540).
         timeout-minutes: 60
-        run: zsh native/private-inbox/integration/test.zsh ios
+        # A fixed evidence directory keeps the build path stable, so the compilation cache hits.
+        run: |
+          mkdir -p artifacts/private-inbox/integration.ci
+          zsh native/private-inbox/integration/test.zsh ios artifacts/private-inbox/integration.ci
       - name: Upload native test evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

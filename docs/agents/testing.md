@@ -125,8 +125,14 @@ the Native, Mobile and Mac jobs, and GitHub accepts the skipped required `Expo m
 check. [`ci-skip-builds.sh`](../../scripts/ci-skip-builds.sh) also skips macOS jobs
 that read none of the changed paths, as well as manifest-only `changeset-release/main`
 version-bump pull requests. Closed pull requests cancel queued and in-progress runs.
-TypeScript and Fallow still run, and pushes to `main` run every job. Track
-unavailable native and protected checks in
+TypeScript and Fallow still run.
+
+A push to `main` skips each Swift job that passed on the merged pull request when that
+head has exactly the pushed files. The Expo build, journeys and visual captures run every
+night instead of on pushes. Pull requests that affect the Expo host still build it. To run
+its journeys on a branch, use `gh workflow run mobile.yml --ref <branch>`.
+
+Track unavailable native and protected checks in
 [platform qualification](../qualification/expo-react-native-client.md); they
 remain required before release.
 

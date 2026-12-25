@@ -5,12 +5,17 @@ on:
     types: [opened, reopened, synchronize, ready_for_review, closed]
   push:
     branches: [main]
+  # The Expo journeys run nightly, or on demand for any branch, because they hold up to four of
+  # the five macOS runners that the required Swift checks also wait for.
+  schedule:
+    - cron: '23 3 * * *'
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: mobile-${{ github.event.pull_request.number || github.ref }}
+  group: mobile-${{ github.event.pull_request.number || format('{0}-{1}', github.event_name, github.ref) }}
   cancel-in-progress: true
 
 jobs:
@@ -30,6 +35,7 @@ jobs:
           persist-credentials: false
       - id: changes
         env:
+          GH_TOKEN: ${{ github.token }}
           DRAFT: ${{ github.event.pull_request.draft }}
           HEAD_REF: ${{ github.head_ref }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
@@ -80,6 +86,7 @@ jobs:
       # The visual report records the app's revision from its Info.plist (#1061).
       UNWIRED_COMMIT: ${{ github.sha }}
       DEVELOPER_DIR: ${{ vars.APPLE_DEVELOPER_DIR || '/Applications/Xcode_27.0.app/Contents/Developer' }}
+      XCODE_XCCONFIG_FILE: ${{ github.workspace }}/scripts/compilation-cache.xcconfig
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -106,14 +113,13 @@ jobs:
           key: swift-packages-v1-${{ runner.os }}-xcode27-${{ hashFiles('native/private-inbox/Package.resolved') }}
           restore-keys: |
             swift-packages-v1-${{ runner.os }}-xcode27-
-      - name: Cache Expo native DerivedData
+      - name: Cache compiled sources
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/Library/Caches/unwired-expo-build/DerivedData
-          key: expo-native-build-v1-${{ runner.os }}-xcode27-${{ hashFiles('native/private-inbox/Package.resolved', 'pnpm-lock.yaml') }}
+          path: ~/Library/Caches/unwired-compilation-cache
+          key: compilation-expo-v1-${{ runner.os }}-xcode27-${{ hashFiles('native/private-inbox/Package.resolved', 'pnpm-lock.yaml') }}
           restore-keys: |
-            expo-native-build-v1-${{ runner.os }}-xcode27-${{ hashFiles('native/private-inbox/Package.resolved') }}-
-            expo-native-build-v1-${{ runner.os }}-xcode27-
+            compilation-expo-v1-${{ runner.os }}-xcode27-
       # The runner keys its probe cache by `xcodebuild -version`; key the restored cache the same way.
       - name: Fingerprint Xcode
         id: xcode
@@ -227,6 +233,7 @@ jobs:
   native-e2e:
     name: Expo native ${{ matrix.journey.label }} (${{ matrix.device.name }})
     needs: native-build
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: xcode-27
     timeout-minutes: 45
     strategy:

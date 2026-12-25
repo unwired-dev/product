@@ -4,7 +4,9 @@
 # which no build reads. The others also cover paths that one group of macOS jobs never reads,
 # because few macOS runners are available. List a path only when nothing those jobs build or run
 # reads it; an unlisted path runs them. Version-bump pull requests (`changeset-release/main`) skip
-# macOS jobs when they change only manifests, changelogs and changesets. Pushes run everything.
+# macOS jobs when they change only manifests, changelogs and changesets. A push skips the Swift
+# jobs that passed on the merged pull request, if its head has exactly the pushed files, and leaves
+# the Expo native jobs to the nightly run. Schedules and dispatches run everything.
 # A failure prints nothing, so the dependent jobs run.
 set -euo pipefail
 
@@ -62,6 +64,20 @@ if [[ $GITHUB_EVENT_NAME == pull_request && $DRAFT != true && ${HEAD_REF:-} == c
   fi
 fi
 
+# Prints the GitHub Actions jobs that passed on the pull request this push merged. Prints nothing
+# unless its head and the pushed commit have the same tree.
+merged_checks() {
+  local repo=repos/$GITHUB_REPOSITORY head tree
+  head=$(gh api "$repo/commits/$GITHUB_SHA/pulls" \
+    --jq 'map(select(.merge_commit_sha == env.GITHUB_SHA and .base.ref == "main"))[0].head.sha // empty') || return 1
+  [[ -n $head ]] || return 0
+  tree=$(gh api "$repo/git/commits/$head" --jq .tree.sha) || return 1
+  [[ $tree == "$(git rev-parse "$GITHUB_SHA^{tree}")" ]] || return 0
+  # 15368 is the GitHub Actions app, the source the main ruleset requires.
+  gh api --paginate "$repo/commits/$head/check-runs?filter=all&per_page=100" \
+    --jq '.check_runs[] | select(.app.id == 15368 and .conclusion == "success").name'
+}
+
 skip_mac() {
   local name=$1
   shift
@@ -89,6 +105,14 @@ for workflow in auto-merge ci convex macos release stale-claims testflight; do
 done
 
 skip skip
+if [[ $GITHUB_EVENT_NAME == push ]]; then
+  passed=$(merged_checks) || passed=
+  echo 'skip-expo=true'
+  for job in 'skip-client=Swift client' 'skip-storage=Native storage checks'; do
+    echo "${job%%=*}=$(grep -Fxq "${job#*=}" <<<"$passed" && echo true || echo false)"
+  done
+  exit
+fi
 skip_mac skip-expo "${unread[@]}" ':!.github/workflows/native.yml' ':!apps/apple' ':!native/mail-client' \
   ':!native/private-inbox/Tests' ':!native/private-inbox/integration' ':(exclude,glob)packages/*/test/**'
 # RetirementTests reads both legacy hosts, so only the backend and non-macOS configs are unread here.
