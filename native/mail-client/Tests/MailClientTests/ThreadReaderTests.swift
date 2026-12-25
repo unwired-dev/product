@@ -86,20 +86,25 @@
       let unmarked = message("4", at: 4, ["ARCHIVE"])
       var draft = unmarked
       draft.draft = true
+      // The history also knows that this one has left the folder.
+      let stale = message("6", at: 6, ["ARCHIVE"])
+      var gone = stale
+      gone.draft = true
+      gone.left = true
       // The Sent window knows this one, and its history does not.
       let addressed = message("5", at: 5, ["SENT"], recipients: ["Mara"])
       var sent = addressed
       sent.draft = true
-      func segment(_ row: InboxMessage) throws -> String {
-        String(decoding: try JSONEncoder().encode([row]), as: UTF8.self)
+      func segment(_ rows: InboxMessage...) throws -> String {
+        String(decoding: try JSONEncoder().encode(rows), as: UTF8.self)
       }
-      func history(_ name: String) -> GmailHistory {
-        GmailHistory(current: .init(segments: [.init(name: name, count: 1)], complete: true))
+      func history(_ name: String, count: Int) -> GmailHistory {
+        GmailHistory(current: .init(segments: [.init(name: name, count: count)], complete: true))
       }
       let state = InboxState(
         messages: [message("1", at: 1, ["INBOX"])], checkpoint: .init(kind: "graph-listing"),
         views: [
-          .init(label: "ARCHIVE", messages: [unmarked]),
+          .init(label: "ARCHIVE", messages: [unmarked, stale]),
           .init(
             label: "SENT",
             messages: [
@@ -109,12 +114,12 @@
             ]),
         ],
         graphHistory: .init(folders: [
-          .init(folder: "ARCHIVE", history: history("archive")),
-          .init(folder: "SENT", history: history("sent")),
+          .init(folder: "ARCHIVE", history: history("archive", count: 2)),
+          .init(folder: "SENT", history: history("sent", count: 1)),
         ]))
       _ = try await outlook.commit(
         document: state.encoded(over: nil), expectedRevision: outlook.read().revision,
-        segments: ["archive": segment(draft), "sent": segment(addressed)],
+        segments: ["archive": segment(draft, gone), "sent": segment(addressed)],
         keep: ["archive", "sent"])
       let window = try SearchCoordinator(
         account: outlook.scope.account, profile: "personal",
