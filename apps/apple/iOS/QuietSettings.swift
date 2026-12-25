@@ -114,8 +114,8 @@
             }
           }
           if sample {
-            Divider()
             SampleNotification(allowed: allowed, regular: regular)
+              .overlay(alignment: .top) { AccountColors().separator.frame(height: 1) }
           }
         }
       }
