@@ -238,7 +238,7 @@
         state.history = [
           .init(
             folder: "Trash", uidValidity: 1, top: 5, above: 5, below: below, total: 0,
-            complete: true)
+            next: 5, complete: true)
         ]
       }
       trash(newest: 5)
@@ -249,11 +249,21 @@
       // Nor is history done while it downloads what arrived since.
       trash(newest: 9)
       state.history?[0].top = 9
+      state.history?[0].next = 9
       state.history?[0].below = 7
       #expect(try await companions(in: state) == [])
       // It can know of mail that came after a window with all of Trash.
       state.mailboxes[1].cache = .init(
         uidValidity: 1, uidNext: 5, messages: [], whole: true, synchronizedAt: nil)
+      #expect(try await companions(in: state) == [])
+
+      // History alone can hold all of Trash, unless a check of it has seen newer mail.
+      state.mailboxes.remove(at: 1)
+      state.history?[0].below = 5
+      #expect(try await companions(in: state) == ["1.8.All"])
+      state.history?[0].next = 10
+      #expect(try await companions(in: state) == [])
+      state.history?[0].next = nil
       #expect(try await companions(in: state) == [])
     }
 
@@ -265,6 +275,17 @@
         ("All", "all", [saved(8, "All", at: 8, "8")]),
       ]
       #expect(try await companions(in: state(of: boxes)) == [])
+
+      // An older app could save the flag in history alone.
+      var state = state(of: boxes)
+      state.mailboxes[0].cache.messages[1].draft = nil
+      state.history = [
+        .init(
+          folder: "INBOX", uidValidity: 1, top: 9, above: 1, below: 1, total: 1,
+          segments: [.init(name: "inbox", count: 1, newest: nil)], complete: true)
+      ]
+      let history = String(decoding: try JSONEncoder().encode([draft]), as: UTF8.self)
+      #expect(try await companions(in: state, segments: ["inbox": history]) == [])
     }
 
     @Test func messagesOfOneSecondWithTheirOwnIDsAllCount() async throws {
@@ -309,22 +330,32 @@
       ]
       #expect(try await companions(in: state) == ["1.9.All"])
 
-      // Its Trash change names it without the Message-ID that only history knows.
-      var left = leaving, unnamed = leaving
-      left.left = true
+      // Its Trash change names it without the Message-ID that only history knows, and history then
+      // drops it.
+      var unnamed = leaving
       unnamed.messageID = nil
       state.transfers = nil
       state.mailboxes[0].cache.messages.removeAll { $0.id == leaving.id }
-      state.mailboxes[1].cache.arrivals = [.init(message: unnamed, id: "1.9.Trash")]
       state.history = [
         .init(
           folder: "INBOX", uidValidity: 1, top: 9, above: 1, below: 1, total: 1,
           segments: [.init(name: "inbox", count: 1, newest: nil)], complete: true)
       ]
-      let history = try JSONEncoder().encode([left])
-      #expect(
-        try await companions(
-          in: state, segments: ["inbox": String(decoding: history, as: UTF8.self)]) == ["1.9.All"])
+      let store = IMAPFixture()
+      _ = try await store.commit(
+        document: "", expectedRevision: store.read().revision,
+        segments: ["inbox": String(decoding: JSONEncoder().encode([leaving]), as: UTF8.self)],
+        keep: ["inbox"])
+      let item = IMAPState.Intent(
+        id: UUID().uuidString, action: .init(kind: .trash, destination: "Trash"), message: unnamed,
+        attempts: 0, owner: nil)
+      let settlement = IMAPState.Settlement(
+        item: item, absent: false, moved: .init(uidValidity: 1, uid: 9))
+      state.pending = [item]
+      state.finish(settlement)
+      _ = try await state.settleHistory(settlement, store: store)
+      state.history = nil
+      #expect(try await companions(in: state) == ["1.9.All"])
     }
 
     @Test func anIMAPThreadCountsCopiesInSeveralFoldersOnce() async throws {

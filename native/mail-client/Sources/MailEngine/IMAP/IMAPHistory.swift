@@ -14,6 +14,8 @@ extension IMAPState {
     var total: Int
     var segments: [Segment] = []
     var checking: Int?
+    // The folder's UIDNEXT when it was last read. `top` follows only once a check has ended.
+    var next: UInt32?
     var complete, addressed: Bool?
     var bodies: [String]?
     // Departures confirmed while an encrypted segment could not be read.
@@ -104,6 +106,12 @@ extension IMAPState {
             relocations?.contains(where: { $0.from == rows[row].id }) != true
           {
             departures.append(rows[row])
+          }
+          for index in (arrivals ?? []).indices
+          where arrivals?[index].message.id == rows[row].id
+            && arrivals?[index].message.messageID == nil
+          {
+            arrivals?[index].message.messageID = rows[row].messageID
           }
           rows[row].left = true
           rows[row].recipients = []
@@ -230,6 +238,7 @@ extension IMAPReader {
       history.below = max(history.above, page.below)
     }
     history.total = page.total
+    history.next = page.uidNext
     var settled = false
     if history.checking == nil && history.below == history.above {
       if page.uidNext > history.top {
@@ -241,6 +250,7 @@ extension IMAPReader {
       } else {
         history.complete = true
         settled = true
+        state.arrivals?.removeAll { $0.folder.utf8.elementsEqual(folder.utf8) }
       }
     }
     state.history = (state.history ?? []) + [history]

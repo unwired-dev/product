@@ -148,16 +148,16 @@ extension IMAPState {
     if settlement.departed, !settlement.absent, item.action.destination != nil {
       relocations = (relocations ?? []) + [.init(from: id, to: target)]
     }
+    if settlement.departed {
+      arrivals?.removeAll { $0.id == id }
+      if let folder = item.action.destination {
+        arrivals =
+          (arrivals ?? []) + [.init(folder: folder, message: item.message, id: target)]
+      }
+    }
     for i in mailboxes.indices {
       if settlement.absent && mailboxes[i].name == "INBOX" {
         mailboxes[i].cache.remember([item.message])
-      }
-      if settlement.departed {
-        mailboxes[i].cache.arrivals?.removeAll { $0.id == id }
-        if item.action.destination?.utf8.elementsEqual(mailboxes[i].name.utf8) == true {
-          mailboxes[i].cache.arrivals =
-            (mailboxes[i].cache.arrivals ?? []) + [.init(message: item.message, id: target)]
-        }
       }
       guard let j = mailboxes[i].cache.messages.firstIndex(where: { $0.id == id }) else { continue }
       if settlement.departed {

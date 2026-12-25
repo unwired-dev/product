@@ -266,6 +266,12 @@ struct IMAPReader: Sendable {
         cache.departures = previous.departures
         cache.remember(departures)
       }
+      state.arrivals?.removeAll { $0.folder.utf8.elementsEqual(folder.utf8) }
+      // The window can be evicted before history has downloaded what it lists.
+      for i in (state.history ?? []).indices
+      where state.history?[i].folder.utf8.elementsEqual(folder.utf8) == true {
+        state.history?[i].next = UInt32(clamping: next)
+      }
       state.mailboxes.insert(
         .init(name: folder, cache: cache),
         at: folder == "INBOX" || state.mailboxes.first?.name != "INBOX" ? 0 : 1)

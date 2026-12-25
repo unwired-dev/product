@@ -872,6 +872,11 @@ func imapRepeatsARefusedReadThePersonAskedFor(unreadSince: Bool, restarting: Boo
     try #require(try await worker.backfillStep())
   }
   #expect(try await state().cache("INBOX")?.messages.first?.draft == true)
+  // The window tells history of newer mail, in case it is evicted first.
+  await store.reportNext(9)
+  try await worker.refresh(allowBackfill: { false })
+  let next = try await state().cache("INBOX")?.uidNext
+  #expect(try await state().pass("INBOX")?.next.map(UInt64.init) == next)
   // A LIST with a name that cannot be read may have left out any folder.
   await store.skipShared()
   try await worker.refresh(allowBackfill: { false })
@@ -1012,6 +1017,36 @@ func idleRefreshesReminderPreferencesBeforeReconciliation() async throws {
   let rebuilt = try IMAPState.decode(await store.read().document)
   #expect(rebuilt.names.subtracting(state.names).count == 1)
   #expect(state.names.subtracting(rebuilt.names) == [missing])
+}
+
+@Test func imapHistoryRecordsNewerMailWhileItChecks() async throws {
+  let store = IMAPFixture()
+  try await MailboxWorker(mailbox: store, profile: "personal").refresh()
+  let base = await store.read()
+  var state = try IMAPState.decode(base.document)
+  let i = try #require(state.history?.firstIndex { $0.folder == "INBOX" })
+  let row = try #require(state.cache("INBOX")?.messages.first)
+  var files = [String: String]()
+  state.history?[i].segments.append(try IMAPState.History.segment([row], files: &files))
+  state.history?[i].checking = 0
+  state.history?[i].top = 2
+  state.history?[i].next = 2
+  state.mailboxes.removeAll { $0.name == "INBOX" }
+  state.arrivals = [.init(folder: "INBOX", message: row, id: nil)]
+  _ = try await store.commit(
+    document: state.encoded(over: base.document), expectedRevision: base.revision,
+    segments: files, keep: state.names)
+  func current() async throws -> IMAPState { try IMAPState.decode(await store.read().document) }
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  // One segment is still to be checked, so what came since is known but not downloaded.
+  _ = try await worker.backfillStep()
+  let checking = try await current()
+  #expect(checking.pass("INBOX")?.top == 2 && checking.pass("INBOX")?.next == 4)
+  #expect(!checking.holdsAll("INBOX") && checking.arrivals?.count == 1)
+  while try await !current().holdsAll("INBOX") {
+    try #require(try await worker.backfillStep())
+  }
+  #expect(try await current().arrivals?.isEmpty != false)
 }
 
 @Test(arguments: [true, false]) func imapRejectedDeletionPublishesBeforeDrainingTheTail(reset: Bool)

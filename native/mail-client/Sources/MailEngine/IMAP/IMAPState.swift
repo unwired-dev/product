@@ -71,11 +71,6 @@ struct IMAPState: Codable, Sendable {
       // An older window may lack the ID, and history can be temporarily unreadable.
       var messageID: String?
     }
-    struct Arrival: Codable {
-      // The message in the folder it left, and its ID here if the server said so.
-      let message: Message
-      let id: String?
-    }
 
     let uidValidity: UInt32
     let uidNext: UInt64
@@ -83,8 +78,6 @@ struct IMAPState: Codable, Sendable {
     let whole: Bool?
     let synchronizedAt: String?
     var departures: [Departure]?
-    // Messages this device moved here since the folder was last read.
-    var arrivals: [Arrival]?
 
     // The Inbox can lose a UID before history downloads it, or after history prunes it.
     // Keep only its identity, bounded like the window and scoped to this UIDVALIDITY.
@@ -116,6 +109,12 @@ struct IMAPState: Codable, Sendable {
   struct Mailbox: Codable { let name: String; var cache: Cache }
   struct Capabilities: Codable { let moves, idle: Bool }
   struct Relocation: Codable { let from: String; let to: String? }
+  // A message this device moved to a folder: as it was before, and its new ID if the server said so.
+  struct Arrival: Codable {
+    let folder: String
+    var message: Message
+    let id: String?
+  }
   var version = 1
   var folders = [Folder]()
   // Whether the last LIST named every folder. Nil before one said so.
@@ -125,6 +124,8 @@ struct IMAPState: Codable, Sendable {
   var pending: [Intent]?
   var partialCopies: [PartialCopy]?
   var relocations: [Relocation]?
+  // Those of a folder leave once its window or its whole history has been read again.
+  var arrivals: [Arrival]?
   var history: [History]?
   // Moves of this connection's messages into another connection (cross-provider Move).
   var transfers: [Transfer]?
@@ -161,7 +162,8 @@ struct IMAPState: Codable, Sendable {
     {
       for (key, value) in old
       where values[key] == nil
-        && !["pending", "partialCopies", "history", "relocations", "transfers"].contains(key)
+        && !["pending", "partialCopies", "history", "relocations", "arrivals", "transfers"]
+          .contains(key)
       {
         values[key] = value
       }

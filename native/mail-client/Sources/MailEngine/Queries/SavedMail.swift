@@ -61,11 +61,14 @@ extension IMAPState {
   /// History keeps `complete` while it downloads what arrived since, and the window need not reach
   /// back to where history ends.
   func holdsAll(_ folder: String) -> Bool {
-    guard let cache = cache(folder) else { return false }
-    let pass = pass(folder)
-    if cache.whole == true && pass.map({ $0.top <= cache.uidNext }) != false { return true }
+    let cache = cache(folder), pass = pass(folder)
+    // An older app did not save what history last saw.
+    if let pass, pass.next == nil { return false }
+    let newest = max(cache?.uidNext ?? 0, UInt64(max(pass?.top ?? 0, pass?.next ?? 0)))
+    if let cache, cache.whole == true, cache.uidNext == newest { return true }
     guard let pass, pass.complete == true, pass.below == pass.above else { return false }
-    return cache.uidNext <= pass.top || cache.messages.contains { $0.uid <= pass.top }
+    return newest <= pass.top
+      || cache?.uidNext == newest && cache?.messages.contains { $0.uid <= pass.top } == true
   }
 
   /// The messages moving into these folders, or moved there since they were last read. A move to
@@ -73,7 +76,7 @@ extension IMAPState {
   func moving(into folders: [String]) -> [Message] {
     (pending ?? []).filter { $0.action.destination.map(folders.contains) == true }.map(\.message)
       + (transfers ?? []).compactMap { Self.message($0.message) }
-      + folders.flatMap { cache($0)?.arrivals ?? [] }.map(\.message)
+      + (arrivals ?? []).filter { folders.contains($0.folder) }.map(\.message)
   }
 
   func pass(_ folder: String) -> History? {
@@ -144,9 +147,11 @@ extension MailboxWorker {
     }
     // The saved scan can know the opened message's Message-ID from history alone.
     let enriched = saved.rows.first { $0.id == opened.id } ?? opened
+    let drafts = Set(saved.drafts.map(\.id))
     var shown = [enriched.source.imap].compactMap(\.self)
     return saved.rows.sorted(by: MailboxProjection.Row.newer).filter { row in
-      guard row.id != opened.id, apart(row) == alone, saved.removed(row) == side,
+      guard row.id != opened.id, !drafts.contains(row.message.id), apart(row) == alone,
+        saved.removed(row) == side,
         // A server can have several Trash or Spam folders.
         alone ? row.source.imap?.folder == folder : belongs(row),
         row.source.imap.map({ status.draftFolders.contains($0.folder) }) != true,
@@ -239,9 +244,9 @@ extension MailboxWorker {
       if message.left == true && message.folder == "INBOX" && message.id == match?.id {
         departed = message.messageID
       }
-      guard byConversation else { return }
+      guard byConversation, message.left != true else { return }
       result.moving[message.id] = message
-      if message.draft == true && message.left != true { result.drafts.append(message) }
+      if message.draft == true { result.drafts.append(message) }
     }
     if let match {
       candidates = matching(
@@ -362,6 +367,10 @@ extension MailboxWorker {
         for var row in cache?.messages ?? [] {
           // A pre-upgrade window can lack the Message-ID that history has since learned.
           if row.messageID == nil { row.messageID = saved[row.id]?.messageID }
+          // An older app could save a window that missed the draft flag its history has.
+          if row.draft != true, let older = saved[row.id], older.draft == true, older.left != true {
+            hidden?(older)
+          }
           saved[row.id] = row
         }
         for original in saved.values {

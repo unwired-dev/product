@@ -1348,9 +1348,9 @@ saved only there makes the Thread unreadable rather than shorter.
 A server's `\All` and `\Flagged` folders can repeat what is in Spam, Trash or Drafts. A
 message found only there counts when the last folder list was complete, all mail of Spam,
 Trash and Drafts is saved, up to the newest known, and no saved draft and nothing in those
-folders, or on its way to them, is the same message, under any Thread. The saved window of a
-folder keeps what this device moved into it until the folder is read again, so a failed read
-does not bring that message back.
+folders, or on its way to them, is the same message, under any Thread. The mailbox
+keeps what this device moved into a folder until that folder's window or whole history is read
+again, so a failed read does not bring that message back.
 
 A Gmail or Microsoft message whose Archive still waits to be sent stays in the Thread. One moved
 between IMAP folders returns once its new folder is saved. Nothing is asked of the server.
