@@ -160,6 +160,16 @@ extension AppleSession: NotificationOperations {
     }
   }
 
+  /// Shows how new mail notifies, with this device's sound. A new sample replaces the last one.
+  public static func postSample(title: String, body: String) async throws {
+    let content = UNMutableNotificationContent()
+    content.title = title
+    content.body = body
+    content.sound = await newMailSound()
+    try await UNUserNotificationCenter.current().add(
+      UNNotificationRequest(identifier: "sample", content: content, trigger: nil))
+  }
+
   private static func newMailSound() async -> UNNotificationSound? {
     guard let name = UserDefaults.standard.string(forKey: "dev.unwired.notification-sound") else {
       return .default

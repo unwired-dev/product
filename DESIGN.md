@@ -377,7 +377,11 @@ content.
   keep a deeper shadow so they read as floating: 8pt down
   with 24pt blur at 16% black in Light; in Dark, 18pt down with 48pt blur at 45%,
   and 8pt down with 24pt blur at 40% under the Mac's glass menu panels, such as
-  the Command Palette.
+  the Command Palette. The iPad Command Palette's command list draws the Mac's
+  shadow 1.15 times larger, 9.2pt down with 27.6pt blur; its Move picker keeps
+  the Mac's size, and a compact window draws the iPhone's. In the Swift palettes, a
+  SwiftUI shadow `radius` of 3/8 of the frame's blur draws the same fall-off;
+  half of it spreads too far.
   A toast keeps the glass material's own shadow.
 - Content rows are transparent so the list surface and edge effects show
   through. Never stack glass on glass.
@@ -951,6 +955,21 @@ form accessories, keyboards, status bar).
   ([iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3558-7092),
   [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3558-19608),
   [#4378](https://github.com/unwired-dev/product/issues/4378)).
+- **Sample notification on iPhone and iPad:** Preview Sample Notification ends
+  Profile Interruptions. Its button shows a system notification banner, whose
+  content follows the Lock Screen choice, and no in-app confirmation. While
+  notifications are not allowed, the button is disabled and the row says Allow
+  notifications to preview
+  ([iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3308-16411),
+  [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3308-29813),
+  [#4658](https://github.com/unwired-dev/product/issues/4658)).
+- **Settings rows without a page or a choice:** a connected mailbox in Email
+  Accounts has no chevron, because it opens no page. In Privacy & Data,
+  Attachment Downloads shows When Opened as plain text, because
+  [ADR 0030](docs/adr/attachments.md#adr-0030-gate-incoming-attachment-downloads-in-message-presentation)
+  allows only downloads the person asks for. The row above it says Tracking Pixels,
+  not Known Tracking Pixels, because Mail blocks images by their size, not from
+  a list ([#4658](https://github.com/unwired-dev/product/issues/4658)).
 - **Account setup on Mac** uses the shared sign-in explanation. Signing in starts
   encrypted sync setup. A new account creates a Recovery Key, and an existing
   account may need device approval. Recovery Key instructions and confirmation
@@ -1042,6 +1061,11 @@ decides for what cannot be customized in a provided control:
   [iPhone N1](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3244-2934)
   and [iPad N1](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3247-6348).
   Dates and times follow the device’s region and clock preference.
+- **Sample notification banner on iPhone and iPad:** the system draws the banner
+  in the [iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3308-16411)
+  and [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3308-29813)
+  frames: its place, size, glass, app icon, type and motion. The app sets only the
+  title, the body and the sound.
 - **iPad Settings height:** frames whose Settings sidebar lists more rows than
   the screen holds are drawn 912pt tall, or 880pt for Storage & Export, to show
   the whole list. On the device the sidebar scrolls.
@@ -1129,6 +1153,10 @@ decides for what cannot be customized in a provided control:
 - **System glass on iPhone and iPad:** toasts, toolbar buttons, the composer's Close,
   the list's Refresh, menus and popovers, such as Message Zoom, keep the system's own
   glass, which Dark draws lighter than the frames' `surface/panel`. Glass the app draws itself takes `material/glass-tint`.
+- **Swift Command Palette glass on Mac and iPad:** in Dark, over the same #1E1E1E reader, the
+  frames (112:29563, 113:32785) draw the panel #1A1A1A. The system glass makes it #1D1D1D on the
+  Mac and #171717 on iPad. In Light, the Mac's is #FAFAFA for #F8F8F8. The panel's 1pt rim is the
+  system glass's too.
 - **Swift reader toolbar on iPhone and iPad:** the system sets its place, the space between its
   buttons and the size of their symbols; `font`, `imageScale` and extra safe area change none of
   them. On iPad (70:10332, 70:10711) its centre is at y54, where the frames draw it at y68. Its

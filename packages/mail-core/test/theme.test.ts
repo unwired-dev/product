@@ -85,8 +85,6 @@ const codeOnly = new Set([
   'cardShadow',
   'dockShadow',
   'toastShadow',
-  'macPaletteShadow',
-  'ipadPaletteShadow',
   'iphonePaletteShadow',
   'sheetGlassShade',
   // Graphite is `brand/monogram`.

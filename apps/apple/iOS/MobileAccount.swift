@@ -2837,7 +2837,7 @@
           }
           QuietGroups(
             account: account.account, profile: profile, profiles: profiles, regular: regular,
-            allowed: allowed, failed: $failed
+            allowed: permission.map { _ in allowed }, failed: $failed
           ).id(profiles.map(\.id))
           #if REGISTRATION
             accountGroup(text("notifications.perMailbox"), regular: regular) {
