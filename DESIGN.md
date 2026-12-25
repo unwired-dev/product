@@ -979,7 +979,11 @@ form accessories, keyboards, status bar).
 - **First mailbox on iPhone and iPad:** Back
   ([iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=60-2905)) and Cancel
   ([iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=75-15681)) ask for
-  confirmation, then sign out of this device and return to Sign In. Sign In Again shows
+  confirmation, then sign out of this device and return to Sign In. A new account's
+  Recovery Key must be confirmed before sign-out, so its approved step
+  ([iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=60-2970),
+  [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=76-24235))
+  comes between the two, with a Cancel that returns to setup. Sign In Again shows
   only after setup was interrupted or the account could not be verified
   ([owner decision](https://github.com/unwired-dev/product/issues/4656#issuecomment-8069687246)).
 - **Account setup forms on iPhone and iPad:** iCloud Mail opens the IMAP form with

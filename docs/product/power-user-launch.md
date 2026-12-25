@@ -71,7 +71,8 @@ silently starts Gmail authorization or creates a connected Inbox. Without any
 verified Mailbox Connection, remaining in setup does not expose a mail Inbox.
 On iPad the setup sheet covers an empty, inactive Inbox, which is only a backdrop.
 Leaving setup with Back on iPhone or Cancel on iPad asks for confirmation, then
-signs out of this device.
+signs out of this device. A new account first shows its Recovery Key, which must be
+confirmed before sign-out.
 Once the selected provider's connection is verified and other setup requirements
 are complete, open that mailbox's Inbox. Additional connections follow the same
 provider choice and preserve existing connections on cancellation or failure.

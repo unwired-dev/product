@@ -221,8 +221,7 @@
       @State private var unavailable = MobileWindow.mode == "unavailable"
       @State private var offer: MobileMailbox?
       @State private var recoveryKey =
-        MobileWindow.mode == "recovery"
-        ? "K4QF-7M2X-PL9D-W3RT-8NVA-6YCE-Q2HB-5TZK-M8RV-3NWD-J7XC-L4PE-9GFA" : nil
+        MobileWindow.mode == "recovery" ? RecoveryKeyStep.sample : nil
 
       private struct OfflineImages: RemoteImages {
         func image(_ url: URL) async throws(MailboxFailure) -> Data? { nil }

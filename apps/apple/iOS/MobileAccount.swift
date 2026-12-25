@@ -512,6 +512,8 @@
     @State private var busy = false
     @State private var failed = false
     @State private var signingOut = false
+    // The new account's Recovery Key, which must be confirmed before this device signs out.
+    @State private var unconfirmedKey: String?
     private enum Provider: String, Identifiable {
       case gmail, icloud, microsoft, other
       var id: Self { self }
@@ -559,10 +561,11 @@
 
     var body: some View {
       Group {
-        if regular, case .account(let account) = state, !account.pendingDevice,
-          account.mailboxes.isEmpty
+        if UIDevice.current.userInterfaceIdiom == .pad, case .account(let account) = state,
+          !account.pendingDevice, account.mailboxes.isEmpty
         {
-          // One sheet at a time: a mail server's form takes the place of the providers.
+          // One sheet at a time: a mail server's form takes the place of the providers. A narrow
+          // window keeps the sheet, and with it what the form holds.
           SetupBackdrop(profile: profileName(account), catalog: catalog)
             .sheet(
               item: Binding(
@@ -572,8 +575,10 @@
               Group {
                 if let provider = step.provider {
                   imapSheet(provider)
-                } else {
+                } else if regular {
                   connect(account).interactiveDismissDisabled()
+                } else {
+                  NavigationStack { connect(account) }.interactiveDismissDisabled()
                 }
               }.modifier(status)
             }
@@ -612,6 +617,7 @@
         recovery = ""
         emptyRecovery = false
         signingOut = false
+        unconfirmedKey = nil
         deleting = false
         trusted = nil
         rosterFailure = nil
@@ -928,7 +934,47 @@
       RemovalDialog(
         isPresented: $signingOut, title: text("accountRemoval.signOut"),
         action: text("accountRemoval.signOut"), message: text("accountRemoval.signOutConfirm")
-      ) { perform { try await $0.signOut() } }
+      ) {
+        unconfirmedKey = firstRecoveryKey
+        if unconfirmedKey == nil { perform { try await $0.signOut() } }
+      }
+    }
+
+    // Setup asks for it after the first mailbox, so leaving before that asks for it here.
+    private var firstRecoveryKey: String? {
+      guard case .account(let account) = state, !account.pendingDevice, account.mailboxes.isEmpty
+      else { return nil }
+      #if REGISTRATION
+        return try? session.adapter?.firstRecoveryKey(account: account.account)
+      #else
+        return RecoveryKeyStep.sample
+      #endif
+    }
+
+    private var window: UIWindow? {
+      #if REGISTRATION
+        anchor.window
+      #else
+        nil
+      #endif
+    }
+
+    private func recoveryKeyStep(_ key: String, _ account: AccountSession) -> some View {
+      RecoveryKeyStep(key: key, catalog: catalog, window: { window }) { command in
+        #if REGISTRATION
+          guard let window else { throw SessionFailure.unavailable }
+          _ = try await session.perform(in: window) {
+            try await $0.synchronize(command, for: account.account)
+          }
+        #endif
+        unconfirmedKey = nil
+        perform { try await $0.signOut() }
+      }
+      .overlay(alignment: .topLeading) {
+        Button(text("common.cancel")) { unconfirmedKey = nil }
+          .buttonStyle(.glass).controlSize(.large).environment(\.colorScheme, .dark)
+          .padding(.horizontal, 16).padding(.top, 4)
+      }
     }
 
     private var deletionDialog: RemovalDialog {
@@ -2087,6 +2133,12 @@
               }
             }
         }
+      }
+      .fullScreenCover(
+        isPresented: Binding(
+          get: { unconfirmedKey != nil }, set: { if !$0 { unconfirmedKey = nil } })
+      ) {
+        if let unconfirmedKey { recoveryKeyStep(unconfirmedKey, account) }
       }
     }
 
