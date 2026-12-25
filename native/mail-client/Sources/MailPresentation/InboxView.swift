@@ -187,6 +187,8 @@ struct ChangeLabel: View {
       Label(catalog.text("inbox.changed.restore"), systemImage: "tray.and.arrow.down")
     case .move: Label(catalog.text("inbox.changed.move"), systemImage: "folder")
     case .toggleRead: Label(catalog.text("inbox.changed.toggleRead"), systemImage: "envelope")
+    // It has no Undo, so no toast shows it.
+    case .star: EmptyView()
     }
   }
 }

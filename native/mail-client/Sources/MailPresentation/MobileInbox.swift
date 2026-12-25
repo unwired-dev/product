@@ -734,6 +734,16 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
               action: { scene.setPin(row, pinned: !pinned) },
               keywords: scene.catalog.text("commands.keywords." + action)))
         }
+        if current, let target, let row = inbox.selected, inbox.canStar(row) {
+          let starred = row.message.starred
+          let action = starred ? "unstar" : "star"
+          rows.append(
+            Command(
+              group: group, title: text("gmailActions.label." + action),
+              symbol: starred ? "star.slash" : "star", shortcut: nil,
+              action: { inbox.change(.star(!starred), target) },
+              keywords: text("commands.keywords." + action)))
+        }
         if current, let target, !inbox.readOnly, let row = inbox.selected, inbox.canMarkRead(row) {
           let unread = row.message.unread
           add(

@@ -180,6 +180,35 @@ import Testing
     #expect(try !row("1", in: model).message.unread && model.unread == 2)
   }
 
+  @Test func theStarShowsAtOnceAndGoesBackIfRefused() async throws {
+    let (model, observing) = try await open()
+    defer { observing.cancel() }
+    let id = try row("1", in: model).id
+    model.select(id)
+    #expect(try model.canStar(row("1", in: model)))
+    for starred in [true, false] {
+      let save = await holdSave()
+      defer { save.open() }
+      model.change(.star(starred), id)
+      #expect(model.selected?.message.starred == starred && ids(model) == ["3", "2", "1"])
+      await save.entered()
+      save.open()
+      try await waitUntil {
+        await gmail.state("1").contains("STARRED") == starred && !model.saving
+      }
+      #expect(model.selected?.message.starred == starred && !model.actionFailed)
+    }
+    let write = await holdWrite()
+    defer { write.open() }
+    model.change(.star(true), id)
+    await write.entered()
+    #expect(model.selected?.message.starred == true)
+    await gmail.failWrite(GmailReply(status: 400, body: ""))
+    write.open()
+    try await waitUntil { model.selected?.message.starred == false && model.snapshot?.pending == 0 }
+    #expect(await !gmail.state("1").contains("STARRED"))
+  }
+
   // Spam and Not Spam change the whole Thread, so none of it stays behind until the save.
   @Test func savingShowsSpamForTheWholeThread() async throws {
     await gmail.groupThreads()

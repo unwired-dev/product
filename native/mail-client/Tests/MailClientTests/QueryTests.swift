@@ -2414,6 +2414,19 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
     await other.close()
   }
 
+  @Test(.hangLimit) @MainActor func microsoftMailOffersNoStar() async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let model = InboxModel(workers: [worker])
+    let observing = Task { await model.observe(profile: "personal") }
+    defer { observing.cancel() }
+    try await waitFor { model.snapshot?.rows.isEmpty == false }
+    let row = try #require(model.snapshot?.rows.first)
+    #expect(model.canMarkRead(row) && !model.canStar(row))
+  }
+
   @Test func graphSpamSkipsLegacySentDraftAndRefusesLiveDraft() async throws {
     let store = try Outlook(junk: true)
     let worker = MailboxWorker(mailbox: store, profile: "personal")

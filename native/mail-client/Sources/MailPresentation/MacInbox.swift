@@ -163,7 +163,7 @@
     public enum Command: String, CaseIterable {
       case newMessage, search, refresh, nextMessage, previousMessage, allInboxes, goToArchive,
         archive, delete, undo, print
-      case reply, replyAll, forward, toggleRead, drafts, pin, spam, restore, moveTo, exportPDF
+      case reply, replyAll, forward, toggleRead, drafts, pin, star, spam, restore, moveTo, exportPDF
       case messageZoom, zoomIn, zoomOut, actualSize, showOriginal
     }
 
@@ -265,6 +265,11 @@
     }
     public func toggleRead(_ id: MailboxProjection.ID, unread: Bool) {
       model.change(.toggleRead, id, unread: unread)
+    }
+    /// The provider's star, which only the Command Palette offers.
+    public var starred: Bool { selectedMessage?.starred == true }
+    public func star(_ id: MailboxProjection.ID, _ starred: Bool) {
+      model.change(.star(starred), id)
     }
     public var pinned: Bool { model.selected.map(isPinned) ?? false }
     func isPinned(_ row: MailboxProjection.Row) -> Bool { pins?.contains(row.pin) == true }
@@ -633,6 +638,7 @@
       case .toggleRead: model.selected.map(model.canMarkRead) == true
       case .moveTo: canMoveToArchive || (!model.saving && !destinations.isEmpty)
       case .pin: !pinning && pins != nil && selectedID != nil
+      case .star: model.selected.map(model.canStar) == true
       case .spam: model.selected.map(model.canSpam) == true
       case .restore: model.selected.map(model.canRestore) == true
       case .messageZoom: zoomable
@@ -668,6 +674,7 @@
       case .moveTo: moveTo()
       case .drafts: outgoing?.folder = .drafts
       case .pin: togglePin()
+      case .star: if let selectedID { star(selectedID, !starred) }
       case .spam: if let selectedID { model.change(.spam, selectedID) }
       case .restore:
         if let selectedID, let removed { restore(selectedID, from: removed) }

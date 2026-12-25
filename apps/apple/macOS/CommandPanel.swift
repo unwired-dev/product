@@ -29,6 +29,7 @@ struct CommandPanel: View {
     "native.archive": "archivebox", "native.delete": "trash", "commands.move": "folder",
     "message.markRead": "envelope.open", "message.markUnread": "envelope.badge",
     "contextMenu.pin": "pin", "contextMenu.unpin": "pin.slash",
+    "gmailActions.label.star": "star", "gmailActions.label.unstar": "star.slash",
     "native.zoomIn": "plus.magnifyingglass", "native.zoomOut": "minus.magnifyingglass",
     "native.actualSize": "1.magnifyingglass", "native.newMessage": "square.and.pencil",
     "commands.search": "magnifyingglass", "native.allInboxes": "tray.2", "drafts.heading": "doc",
@@ -188,6 +189,10 @@ struct CommandPanel: View {
       command(
         .pin, inbox.pinned ? "contextMenu.unpin" : "contextMenu.pin", "⇧L",
         inbox.pinned ? "unpin" : "pin")
+      let star = inbox.starred ? "unstar" : "star"
+      command(
+        .star, "gmailActions.label." + star, "", star,
+        run: target.map { id in { inbox.star(id, star == "star") } })
       // The frames' full list leaves these out, so only typing finds them.
       if !search.isEmpty {
         command(.spam, "contextMenu.spam", "", "spam")

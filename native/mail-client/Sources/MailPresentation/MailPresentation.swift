@@ -304,6 +304,10 @@ import Observation
       } == true
   }
 
+  func canStar(_ row: MailboxProjection.Row) -> Bool {
+    canMarkRead(row) && snapshot?.takesStar(row) == true
+  }
+
   func canArchive(_ row: MailboxProjection.Row) -> Bool {
     canChange && snapshot?.canArchive(row) == true
   }
@@ -761,10 +765,16 @@ import Observation
     if canChange, let offered, let row = snapshot?.row(id), snapshot?.removed(row) != offered {
       return actionRefused()
     }
-    guard canChange, let row = snapshot?.row(id),
-      action != .toggleRead || canMarkRead(row), action != .spam || canSpam(row),
-      action != .restore || canRestore(row)
-    else { return }
+    guard canChange, let row = snapshot?.row(id) else { return }
+    let offers =
+      switch action {
+      case .toggleRead: canMarkRead(row)
+      case .star: canStar(row)
+      case .spam: canSpam(row)
+      case .restore: canRestore(row)
+      case .archive, .trash, .move: true
+      }
+    guard offers else { return }
     let report: @Sendable () -> Void = { [weak notices] in
       Task { @MainActor in notices?.reject(id.thread.scope) }
     }
