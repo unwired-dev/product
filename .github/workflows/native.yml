@@ -37,7 +37,9 @@ jobs:
           DRAFT: ${{ github.event.pull_request.draft }}
           HEAD_REF: ${{ github.head_ref }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          # Not the pull request's base: a stacked pull request reports the same required checks for
+          # its head as one that targets main, so both must reach the same decision.
+          BASE_SHA: origin/main
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: bash scripts/ci-skip-builds.sh >> "$GITHUB_OUTPUT"
 
