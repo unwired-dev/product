@@ -714,8 +714,14 @@ private final class Receiver: URLProtocol, @unchecked Sendable {
   #expect(!device.collector.active)
   reporting.setEnabled(true)
   #expect(reporting.state?.enabled == false)
-  await reporting.flush()
-  #expect(reporting.state?.deletion == .complete)
+  let restarted = ReportingSettings(device.open())
+  restarted.refresh()
+  #expect(restarted.state?.enabled == false && restarted.state?.deletion == .failed)
+  await restarted.flush()
+  #expect(restarted.state?.deletion == .complete)
+  let finished = ReportingSettings(device.open())
+  finished.refresh()
+  #expect(finished.state?.deletion == .complete)
 }
 
 @Test(.hangLimit) @MainActor func withdrawalCancelsAndPurgesBeforeReopening()

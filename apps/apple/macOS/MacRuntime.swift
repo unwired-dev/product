@@ -162,6 +162,7 @@ import Observation
   #if REGISTRATION
     private(set) var registration = MacRegistration.opening
     /// Settings then offers only what needs no Product Account.
+    var settingUp: Bool { if case .setup = registration { true } else { false } }
     var signedOut: Bool {
       switch registration {
       case .setup(.signedOut), .setup(.interrupted): true

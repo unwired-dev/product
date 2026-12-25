@@ -271,7 +271,7 @@ extension UnwiredMac: NSMenuItemValidation {
   func validateMenuItem(_ item: NSMenuItem) -> Bool {
     #if REGISTRATION
       if MacRuntime.shared.mail == nil {
-        if item.action == #selector(showSettings) { return MacRuntime.shared.signedOut }
+        if item.action == #selector(showSettings) { return MacRuntime.shared.settingUp }
         if let command = item.representedObject as? String, command != "showInbox" { return false }
       }
     #endif

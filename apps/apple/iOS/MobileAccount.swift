@@ -674,7 +674,7 @@
         // Welcome is dark in both appearances, so its status bar is too.
         .preferredColorScheme(signingIn || reporting ? nil : .dark)
         .navigationDestination(isPresented: $signingIn) { pushed(signIn) }
-        .navigationDestination(isPresented: $reporting) { signedOutPrivacy }
+        .navigationDestination(isPresented: $reporting) { installationPrivacy(signedOut: true) }
       case .removing(let removal, let acknowledged):
         if acknowledged || removal == .revoked {
           MobileRetry(title: text("registration.setupFailed"), symbol: "lock", retry: retry)
@@ -692,10 +692,10 @@
           }
         }
       case .account(let account):
-        if account.pendingDevice {
-          pending(account)
-        } else if account.mailboxes.isEmpty {
-          connect(account)
+        if account.pendingDevice || account.mailboxes.isEmpty {
+          Group {
+            if account.pendingDevice { pending(account) } else { connect(account) }
+          }.navigationDestination(isPresented: $reporting) { installationPrivacy(signedOut: false) }
         } else {
           settings(account).onAppear {
             if scene?.showSendingIdentities == true {
@@ -779,8 +779,9 @@
               maxWidth: regular ? 393 : .infinity,
               minHeight: regular ? 0 : max(0, proxy.size.height - 75), alignment: .leading
             )
-            .padding(.horizontal, 16).padding(.top, regular ? 16 : 36).padding(
-              .bottom, regular ? 24 : 39
+            // The iPad's Back floats over the first 60pt; the bottom matches to keep the centre.
+            .padding(.horizontal, 16).padding(.top, regular ? 76 : 36).padding(
+              .bottom, regular ? 84 : 39
             )
             .frame(maxWidth: .infinity, minHeight: proxy.size.height)
           }.padding(.leading, regular ? 9 : 0)
@@ -795,21 +796,33 @@
         .toolbarVisibility(regular ? .hidden : .automatic, for: .navigationBar)
     }
 
-    /// Privacy & Data without a Product Account.
-    @ViewBuilder private var signedOutPrivacy: some View {
+    /// Setup has no Settings yet, but this installation's reporting choice needs none.
+    private var setupPrivacy: some View {
+      Button {
+        reporting = true
+      } label: {
+        Text(Page.privacy.title).foregroundStyle(colors.ink)
+          .frame(minHeight: 44).contentShape(.rect)
+      }.buttonStyle(.plain)
+    }
+
+    /// Privacy & Data before Settings has a Product Account's pages.
+    @ViewBuilder private func installationPrivacy(signedOut: Bool) -> some View {
       let title = Page.privacy.title
       if regular {
         columns {
-          back(text("errorReporting.backToWelcome")) { reporting = false }
+          back(text(signedOut ? "errorReporting.backToWelcome" : "onboarding.back")) {
+            reporting = false
+          }
           destination(.privacy, selected: true).font(bodyFont)
             .accessibilityElement(children: .combine).accessibilityAddTraits(.isSelected)
         } detail: {
           Text(title).font(.headline).foregroundStyle(colors.primary)
             .accessibilityAddTraits(.isHeader).frame(minHeight: 44)
-          reportingPage(signedOut: true)
+          reportingPage(signedOut: signedOut)
         }.toolbarVisibility(.hidden, for: .navigationBar)
       } else {
-        reportingPage(signedOut: true)
+        reportingPage(signedOut: signedOut)
           .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
           .toolbar { ToolbarItem(placement: .principal) { MobileAccountTitle(title) } }
       }
@@ -967,6 +980,7 @@
             .lineHeight(.multiple(factor: regular ? 18 / 15 : 16 / 13))
             .padding(regular ? 14 : 12).background(colors.quiet, in: .rect(cornerRadius: 10))
           removal(plain: regular).font(bodyFont)
+          setupPrivacy.font(bodyFont)
         }
         .frame(maxWidth: regular ? 420 : .infinity, alignment: .leading)
         .padding(.horizontal, 24).padding(.top, regular ? 65 : 64).padding(.bottom, 32)
@@ -2128,6 +2142,7 @@
                 )
                 .frame(minHeight: 44).contentShape(.rect)
               }
+              setupPrivacy
               signOut
             }
           }

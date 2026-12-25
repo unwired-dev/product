@@ -1109,6 +1109,10 @@ decides for what cannot be customized in a provided control:
 - **iPad Sign In Back:** the frames (76:19125, 76:19158) draw no way back. The app adds the
   Settings pages' 44pt glass Back at the top of the sign-in column, because Welcome holds the
   error reporting choice.
+- **Privacy & Data during account setup:** the iPhone and iPad device approval and first mailbox
+  screens add a plain Privacy & Data link beside Sign Out, which their frames do not draw. An
+  updated device can wait there with the legacy app's error reporting on. On the Mac, Settings
+  opens to the same page.
 - **Error Reporting reinstall note:** Off and On also say that a reinstall removes the ability to
   delete earlier reports, below the delete explanation. The frames show that text only with
   Missing deletion access, but the [reporting guarantee](docs/telemetry.md#approved-error-reporting-slice)

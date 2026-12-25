@@ -46,7 +46,9 @@
           color: ink.opacity(regular ? 0.78 : 0.8)
         ).padding(.top, regular ? 23 : 14)
         VStack(alignment: .leading, spacing: regular ? 16.1 : 14) {
-          point("lock.fill", regular ? "assistance" : "assistancePhone")
+          point(
+            "lock.fill",
+            UIDevice.current.userInterfaceIdiom == .phone ? "assistancePhone" : "assistance")
           point("tray.2", "mailProfiles")
           point("arrow.clockwise", "privateSync")
         }.padding(.top, regular ? 41.4 : 38)

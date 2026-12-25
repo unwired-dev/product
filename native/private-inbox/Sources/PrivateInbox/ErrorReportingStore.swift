@@ -57,6 +57,7 @@ private final class ReportingHTTPDelegate: NSObject, URLSessionTaskDelegate, @un
   private var blocked = false
   private var unreadable = false
   private var revokingGeneration: Int?
+  private var unsavedDeletion = false
 
   init(
     persistence: ReportingPersistence, directory: URL, base: URL?, available: Bool,
@@ -80,6 +81,7 @@ private final class ReportingHTTPDelegate: NSObject, URLSessionTaskDelegate, @un
   deinit { session.finishTasksAndInvalidate() }
 
   private var marker: URL { directory.appending(path: "withdrawn") }
+  private var deletionMarker: URL { directory.appending(path: "deletion-requested") }
   var cache: URL { directory.appending(path: "collector", directoryHint: .isDirectory) }
 
   private func fresh() throws -> State {
@@ -290,6 +292,22 @@ private final class ReportingHTTPDelegate: NSObject, URLSessionTaskDelegate, @un
       try purgeCache()
     }
     return true
+  }
+
+  /// A deletion request that the saved state does not hold yet, also after a restart.
+  fileprivate var hasUnsavedDeletion: Bool {
+    unsavedDeletion || FileManager.default.fileExists(atPath: deletionMarker.path)
+  }
+
+  fileprivate func requestDeletion(generation: Int) throws {
+    unsavedDeletion = true
+    try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    try? Data().write(to: deletionMarker, options: .atomic)
+    guard
+      try save(generation: generation, document: ReportingDocument(deletion: "pending").encoded())
+    else { throw ReportingError.stale }
+    unsavedDeletion = false
+    try? FileManager.default.removeItem(at: deletionMarker)
   }
 
   private func synchronizeCollector(_ value: State) throws {
@@ -527,6 +545,8 @@ private final class ReportingHTTPDelegate: NSObject, URLSessionTaskDelegate, @un
       let enabled = snapshot["enabled"] as? Bool
     else { throw ReportingError.unavailable }
     let document = try ReportingDocument.decode(snapshot["document"] as? String, now: store.now())
+    let outstanding = ["pending", "offline", "failed"].contains(document.deletion)
+    if store.hasUnsavedDeletion && !outstanding { return (false, generation, "failed") }
     return (enabled, generation, document.deletion)
   }
 
@@ -538,18 +558,18 @@ private final class ReportingHTTPDelegate: NSObject, URLSessionTaskDelegate, @un
   }
 
   public func beginDeletion(generation: Int) throws {
-    do {
-      guard
-        try store.save(
-          generation: generation, document: ReportingDocument(deletion: "pending").encoded())
-      else { throw ReportingError.stale }
-    } catch {
+    do { try store.requestDeletion(generation: generation) } catch {
       try store.disableForAccountRemoval()
       throw error
     }
   }
 
   public func delete(generation: Int) async throws {
+    var generation = generation
+    if store.hasUnsavedDeletion {
+      try beginDeletion(generation: generation)
+      generation = try state().generation
+    }
     var phase: String
     do {
       let result = try await store.request(operation: "delete", body: "{}", generation: generation)

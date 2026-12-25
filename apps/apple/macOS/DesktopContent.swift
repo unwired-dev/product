@@ -443,7 +443,14 @@ private struct DesktopSettings: View {
       [("appearance", "paintbrush"), ("language", "translate"), ("privacy", "hand.raised")]
     ),
   ]
-  /// Without a Product Account, Settings offers only the error reporting choice.
+  /// Until setup ends, Settings offers only the error reporting choice.
+  private var settingUp: Bool {
+    #if REGISTRATION
+      MacRuntime.shared.settingUp
+    #else
+      false
+    #endif
+  }
   private var signedOut: Bool {
     #if REGISTRATION
       MacRuntime.shared.signedOut
@@ -451,7 +458,7 @@ private struct DesktopSettings: View {
       false
     #endif
   }
-  private var destination: String { signedOut ? "privacy" : selection }
+  private var destination: String { settingUp ? "privacy" : selection }
   private var colors: MailColors { MailColors(scheme: scheme) }
 
   private var writingOrAppearance: Bool {
@@ -676,7 +683,7 @@ private struct DesktopSettings: View {
   }
 
   @ViewBuilder private var groups: some View {
-    if signedOut || selection == "reporting" {
+    if settingUp || selection == "reporting" {
       ReportingPage(catalog: catalog, regular: true, signedOut: signedOut)
     } else if selection == "privacy" {
       ReportingGroup(catalog: catalog, regular: true) { host.showSettingsSection("reporting") }
@@ -747,14 +754,14 @@ private struct DesktopSettings: View {
     }
   }
 
-  private var welcome: some View {
+  private var leaveSetup: some View {
     Button {
       #if REGISTRATION
         UnwiredMac.shared.showInbox().welcomed = false
       #endif
       host.window.close()
     } label: {
-      Text(catalog.text("errorReporting.backToWelcome"))
+      Text(catalog.text(signedOut ? "errorReporting.backToWelcome" : "onboarding.back"))
         .frame(maxWidth: .infinity, minHeight: 28)
         .background(colors.quiet, in: .rect(cornerRadius: 6)).contentShape(.rect)
     }.buttonStyle(.plain)
@@ -764,8 +771,8 @@ private struct DesktopSettings: View {
     NavigationSplitView {
       ScrollView {
         VStack(spacing: 0) {
-          if signedOut {
-            welcome
+          if settingUp {
+            leaveSetup
             row("privacy", "hand.raised")
           } else {
             HStack(spacing: 5) {

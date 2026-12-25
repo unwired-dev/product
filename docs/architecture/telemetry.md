@@ -72,7 +72,9 @@ Account cleanup requires successful native consent persistence or a fresh
 wildcard marker write; an older marker is insufficient. If both fail, the
 throwing callback stops account-record, session and purge mutations while
 collection stays blocked in the current process. Cleanup does not wait for the
-receiver; restart retries withdrawal until acknowledgement. An installation that
+receiver; restart retries withdrawal until acknowledgement. The Swift client marks a
+deletion request in a second file until the Keychain holds it, so a refused save
+shows as a failed request, also after a restart, and the next try saves it. An installation that
 never opted in does not send a capability for revoke, delete or status. Its deletion
 completes locally using durable `everEnabled` authority, without inferring report absence
 from an empty queue. An installation that previously opted in retains remote
