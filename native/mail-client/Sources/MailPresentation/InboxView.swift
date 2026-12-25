@@ -1221,7 +1221,8 @@ struct MailWindow<Document: View, Settings: View>: View {
             if let mailbox {
               Text(mailbox).font(.footnote)
                 .foregroundStyle(selected ? colors.accentOnFill : colors.secondary)
-                .truncationMode(.middle).frame(minHeight: compact ? 20 : 19)
+                .truncationMode(.middle).frame(minHeight: compact ? 18 : 16)
+                .padding(.top, compact ? 2 : 3)
             }
           #else
             if previewLines > 0 { preview }
