@@ -99,6 +99,10 @@ struct SlashMenu {
   }
 
   struct SlashPanel: View {
+    /// Identifies a row's button to scroll to. The id from `ForEach` also names the row's
+    /// separator and heading, so scrolling to it can leave the button out of view.
+    private nonisolated struct Target: Hashable { let row: SlashMenu.Row.ID }
+
     let model: ComposerModel
     let catalog: InterfaceCatalog
     let menu: SlashMenu
@@ -174,27 +178,34 @@ struct SlashMenu {
             .background(selected ? colors.accent : .clear, in: .rect(cornerRadius: 14))
             .accessibilityLabel(row.announcement(catalog))
             .accessibilityAddTraits(selected ? .isSelected : [])
-            .id(row.id)
+            .id(Target(row: row.id))
           }
-        }.scrollTargetLayout().padding(8)
+        }.scrollTargetLayout().padding(.horizontal, 8)
           .onGeometryChange(for: CGFloat.self) {
-            $0.size.height
+            $0.size.height + 16
           } action: {
             contentHeight = $0
           }
       }
+      .contentMargins(.vertical, 8, for: .scrollContent)
       .scrollPosition($position)
       // Follows the highlight's place, which a filter can change while the row stays the same.
-      .onChange(of: menu.rows.firstIndex { $0.id == menu.highlight }) {
-        if let id = menu.highlight, id != menu.rows[0].id {
-          position.scrollTo(id: id)
-        } else {
-          position.scrollTo(edge: .top)
-        }
+      .onChange(of: menu.rows.firstIndex { $0.id == menu.highlight }) { showHighlight() }
+      .onChange(of: height) {
+        // The keyboard and rotation resize the menu.
+        if menu.highlight != nil { showHighlight() }
       }
       .frame(width: width, height: height)
       .glassEffect(.regular.tint(colors.glassTint), in: .rect(cornerRadius: 24))
       .offset(x: x, y: flip ? top - height : bottom + gap)
+    }
+
+    private func showHighlight() {
+      if let id = menu.highlight, id != menu.rows[0].id {
+        position.scrollTo(id: Target(row: id))
+      } else {
+        position.scrollTo(edge: .top)
+      }
     }
   }
 #endif

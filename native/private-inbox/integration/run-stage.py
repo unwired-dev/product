@@ -1,5 +1,6 @@
 """Bound one storage probe command, including the wait before XCTest starts."""
 
+import contextlib
 import os
 import re
 import signal
@@ -64,6 +65,33 @@ def interrupt(signum, frame):
     raise SystemExit(128 + signum)
 
 
+def capture_stall(event):
+    with contextlib.suppress(OSError):
+        event += f", load {os.getloadavg()[0]:.0f} on {os.cpu_count()} CPUs"
+    record(event)
+    prefix = probe / f"stall-{stage}-{int(time.time())}"
+    # Other runs on this Mac have their own StorageHost. Ours is in this run's
+    # simulator, or in its probe directory on macOS.
+    device = re.search(r",id=([\w-]+)", " ".join(command))
+    host = f"{device[1] if device else probe.name}/.*/StorageHost( |$)"
+    # The first sample of top has no CPU use to compare with.
+    capture = """top -l 2 -s 1 -o cpu -n 40 |
+  awk '/^Processes:/ { sample++ } sample == 2' > "$1-top.log" &
+for pid in $(pgrep -f "$2"); do sample $pid 3 -file "$1-$pid.log"; done
+wait"""
+    try:
+        return subprocess.Popen(
+            ["/bin/zsh", "-fc", capture, "capture", str(prefix), host],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    except OSError as error:
+        record(f"stall capture failed: {type(error).__name__}")
+        return None
+
+
 def run():
     start = time.monotonic()
     deadline = start + budget
@@ -73,7 +101,8 @@ def run():
     record("started")
     process = subprocess.Popen(command, start_new_session=True)
     started = False
-    polled = start
+    capture = None
+    polled = active = start
     try:
         if log:
             # Only the exec child consumes the credential pipe.
@@ -86,7 +115,19 @@ def run():
             polled = now
             result = process.poll()
             if log:
+                position = log.tell()
                 started = read_progress(started, result is not None)
+                if log.tell() != position:
+                    active = now
+                elif (
+                    started
+                    and result is None
+                    and now - active >= quiet
+                    and (capture is None or capture.poll() is not None)
+                ):
+                    # Before the 120-second test allowance ends the stalled test.
+                    active = float("inf")
+                    capture = capture_stall(f"no test output for {quiet} seconds")
             if result is not None:
                 record(f"exited {result}")
                 return 0 if result == 0 else 1
@@ -94,15 +135,26 @@ def run():
                 record("deadline exceeded")
                 return 1
             if log and not started and now - start >= startup:
-                record("test session startup timed out before first test")
+                capture = capture_stall(
+                    "test session startup timed out before first test"
+                )
                 return 124
             try:
                 process.wait(timeout=min(1, deadline - now))
             except subprocess.TimeoutExpired:
                 pass
     finally:
-        if process.returncode is None:
-            stop_group(process)
+        try:
+            if process.returncode is None:
+                stop_group(process)
+            if capture:
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    capture.wait(timeout=30)
+        finally:
+            if capture and capture.poll() is None:
+                with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+                    os.killpg(capture.pid, signal.SIGKILL)
+                    capture.wait(timeout=5)
 
 
 def read_progress(started, finished):
@@ -129,6 +181,7 @@ stage, seconds, startup_seconds, *command = sys.argv[1:]
 probe = Path(os.environ["UNWIRED_STORAGE_PROBE"])
 budget = int(seconds)
 startup = int(startup_seconds)
+quiet = int(os.environ.get("UNWIRED_STORAGE_QUIET_SECONDS", 60))
 log = None
 if stage.startswith("test-"):
     log = (probe / f"{stage}.log").open(encoding="utf-8", errors="replace")

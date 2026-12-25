@@ -1887,6 +1887,7 @@
       "toInline": "Show Inline",
       "toInlineLabel": "Show {{name}} inline at the cursor",
       "pastedImage": "Pasted image",
+      "photo": "Photo",
       "checking": "Checking attachments",
       "status": {
         "checking": "Checking…",
