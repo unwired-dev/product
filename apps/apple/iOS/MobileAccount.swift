@@ -1253,6 +1253,7 @@
     private func back(_ label: String, action: @escaping () -> Void) -> some View {
       Button(action: action) {
         Image(systemName: "chevron.left").frame(width: 44, height: 44)
+          .foregroundStyle(colors.primary)
       }.accessibilityLabel(label).buttonStyle(.plain).glassEffect(
         .regular.tint(colors.glassTint), in: Circle())
     }
