@@ -101,7 +101,18 @@
           if item.id != rows.first?.id {
             colors.separator.frame(height: 1).padding(.horizontal, MailSpacing.l)
           }
-          row(item.symbol, item.title, item: item) { scene.navigate(.list(item.destination)) }
+          row(
+            item.symbol, item.title, count: item.count, failed: item.failure != nil,
+            label: item.label, value: item.value(scene.catalog), separated: true
+          ) { scene.navigate(.list(item.destination)) }
+          if item.destination == .unified(.sent), let outbox = scene.outgoing, outbox.offersOutbox {
+            colors.separator.frame(height: 1).padding(.horizontal, MailSpacing.l)
+            row(
+              "tray.and.arrow.up", scene.catalog.text("outbox.heading"),
+              count: outbox.entries.count, failed: outbox.failed, value: outbox.spokenSummary,
+              separated: true
+            ) { scene.navigate(.outbox) }
+          }
         }
       }
     }
@@ -112,7 +123,9 @@
     }
 
     private func row(
-      _ symbol: String, _ title: String, item: SidebarRow? = nil, action: @escaping () -> Void
+      _ symbol: String, _ title: String, count: Int = 0, failed: Bool = false,
+      label: String? = nil, value: String = "", separated: Bool = false,
+      action: @escaping () -> Void
     ) -> some View {
       Button(action: action) {
         HStack(spacing: MailSpacing.m) {
@@ -121,10 +134,8 @@
           Text(title).lineLimit(type.isAccessibilitySize ? nil : 1)
           Spacer(minLength: 0)
           HStack(spacing: MailSpacing.s) {
-            if let item {
-              SidebarCount(row: item, catalog: scene.catalog, colors: colors)
-                .foregroundStyle(colors.mailboxCount)
-            }
+            SidebarCount(count: count, failed: failed, catalog: scene.catalog, colors: colors)
+              .foregroundStyle(colors.mailboxCount)
             Image(systemName: "chevron.right").fontWeight(.semibold)
               .foregroundStyle(colors.mailboxChevron)
               .accessibilityHidden(true)
@@ -132,12 +143,12 @@
         }
         .padding(.horizontal, MailSpacing.l)
         // The rows' separators are part of their 52pt.
-        .frame(maxWidth: .infinity, minHeight: item == nil ? 52 : 51, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: separated ? 51 : 52, alignment: .leading)
         .contentShape(Rectangle())
       }
       .buttonStyle(.plain)
-      .accessibilityLabel(item?.label ?? title)
-      .accessibilityValue(item?.value(scene.catalog) ?? "")
+      .accessibilityLabel(label ?? title)
+      .accessibilityValue(value)
     }
   }
 
@@ -154,8 +165,21 @@
         SidebarList(
           mailboxes: scene.mailboxes, connections: scene.profileMailboxes,
           collapsed: $scene.collapsed, catalog: scene.catalog, scale: MailScale.ipadList,
-          shows: { scene.destination == $0 }, open: { scene.navigate(.list($0)) },
-          profile: { ProfileSwitcher(scene: scene) }, outbox: {}
+          shows: { scene.outgoing?.folder != .outbox && scene.destination == $0 },
+          open: { scene.navigate(.list($0)) },
+          profile: { ProfileSwitcher(scene: scene) },
+          outbox: {
+            if let outbox = scene.outgoing, outbox.offersOutbox {
+              let active = outbox.folder == .outbox
+              SidebarAction(
+                symbol: "tray.and.arrow.up", title: "outbox.heading", catalog: scene.catalog,
+                active: active,
+                // The list's own subtitle counts the messages while it shows.
+                count: active ? 0 : outbox.entries.count, failed: outbox.failed,
+                value: outbox.spokenSummary
+              ) { scene.navigate(.outbox) }
+            }
+          }
         )
         .contentMargins(.top, 6, for: .scrollContent)
         .safeAreaBar(edge: .top, spacing: 0) {
@@ -176,7 +200,6 @@
       .dynamicTypeSize(...DynamicTypeSize.accessibility3)
       .foregroundStyle(colors.primary)
     }
-
   }
 
   /// The panel's margin and the rows' inset in it.
@@ -209,28 +232,50 @@
       let colors = MailColors(scheme: scheme)
       VStack(alignment: .leading, spacing: 0) {
         colors.separator.frame(height: 1).padding(.top, MailSpacing.xs).padding(.bottom, 3)
-        action("doc", "drafts.heading", colors, run: drafts)
-        if let settings { action("gearshape", "settings.title", colors, run: settings) }
+        SidebarAction(symbol: "doc", title: "drafts.heading", catalog: catalog, action: drafts)
+        if let settings {
+          SidebarAction(
+            symbol: "gearshape", title: "settings.title", catalog: catalog, action: settings)
+        }
       }
       .font(MailType.ipadList.body)
       .padding(.horizontal, sidebarInset)
     }
+  }
 
-    private func action(
-      _ symbol: String, _ title: String, _ colors: MailColors, run: @escaping () -> Void
-    ) -> some View {
-      Button(action: run) {
+  /// A sidebar row that opens no mailbox: Outbox, Drafts or Settings.
+  private struct SidebarAction: View {
+    let symbol, title: String
+    let catalog: InterfaceCatalog
+    var active = false
+    var count = 0
+    var failed = false
+    var value = ""
+    let action: () -> Void
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+      let colors = MailColors(scheme: scheme)
+      Button(action: action) {
         HStack(spacing: MailSpacing.s * MailScale.ipadList) {
           SidebarSymbol(name: symbol, scale: MailScale.ipadList)
             .foregroundStyle(colors.ink)
-          Text(catalog.text(title))
+          Text(catalog.text(title)).fontWeight(active ? .semibold : .regular)
+          Spacer(minLength: 0)
+          SidebarCount(count: count, failed: failed, catalog: catalog, colors: colors)
+            .foregroundStyle(colors.secondary)
         }
         .padding(.horizontal, MailSpacing.s * MailScale.ipadList)
         .padding(.vertical, MailSpacing.xs)
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .background(
+          active ? colors.selection : .clear,
+          in: .rect(cornerRadius: MailRadius.control * MailScale.ipadList)
+        )
         .contentShape(Rectangle())
       }
       .buttonStyle(.plain)
+      .accessibilityValue(value).accessibilityAddTraits(active ? .isSelected : [])
     }
   }
 

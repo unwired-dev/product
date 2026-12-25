@@ -13,10 +13,10 @@
     private var runtime: RefreshCoordinator?
     var reminders = [Draft.ID: DraftReminder]()
     var opened = [Draft](), refused = [Draft](), reasons = [any Error](),
-      questions = [MacOutgoing.Question]()
+      questions = [Outgoing.Question]()
     var confirms = true
 
-    func outgoing() throws -> MacOutgoing {
+    func outgoing() throws -> Outgoing {
       let runtime = RefreshCoordinator(
         outbox: vault.reopen(), workers: [], hold: { _ in false },
         release: {}, route: { _ in nil }, reconcile: { _ in },
@@ -27,7 +27,7 @@
       let catalog = InterfaceCatalog(
         directory: source, defaults: try #require(UserDefaults(suiteName: suite)))
       catalog.override = "en"
-      let outgoing = MacOutgoing(profile: "personal", runtime: runtime, catalog: catalog) {
+      let outgoing = Outgoing(profile: "personal", runtime: runtime, catalog: catalog) {
         self.opened.append($0)
       }
       outgoing.openRefused = {
@@ -42,13 +42,13 @@
     }
 
     /// A second window over the same account.
-    func another(_ outgoing: MacOutgoing) -> MacOutgoing {
-      MacOutgoing(
+    func another(_ outgoing: Outgoing) -> Outgoing {
+      Outgoing(
         profile: "personal", runtime: runtime!, catalog: outgoing.catalog, open: { _ in })
     }
 
     /// Sends one message into `answer` and shows the Outbox.
-    func outbox(_ answer: Submission) async throws -> (MacOutgoing, OutboxEntry) {
+    func outbox(_ answer: Submission) async throws -> (Outgoing, OutboxEntry) {
       vault.answer = answer
       vault.time = try await vault.admit().sendAt + 1
       let entry = try #require(try await vault.run())
@@ -139,8 +139,8 @@
   }
 
   // #4492: Drafts and the Outbox stand in for the reader, so its message waits unread.
-  @Test(.hangLimit, arguments: [nil, MacOutgoing.Folder.drafts, .outbox])
-  @MainActor func coveredReaderRestartsItsWait(_ folder: MacOutgoing.Folder?) async throws {
+  @Test(.hangLimit, arguments: [nil, Outgoing.Folder.drafts, .outbox])
+  @MainActor func coveredReaderRestartsItsWait(_ folder: Outgoing.Folder?) async throws {
     let window = Window()
     defer { window.close() }
     let gmail = Gmail(count: 2)

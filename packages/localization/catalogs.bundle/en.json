@@ -1981,6 +1981,7 @@
     "notReturned": "Couldn’t return “{{subject}}” to Drafts.",
     "notReturnedShort": "Couldn’t return the message to Drafts.",
     "notDeleted": "Couldn’t delete “{{subject}}”.",
+    "listFailed": "Your Outbox didn’t open. Its messages have been kept. Choose Try Again to open it again.",
     "notSent": "Couldn’t send this message",
     "editDraft": "Edit Draft",
     "delete": "Delete",
