@@ -76,13 +76,15 @@ private struct ComposerHost<Guard: View>: ViewModifier {
         let placement = model.placement(compact: compact)
         let dock = placement == .dock
         let card = placement == .card
+        // The whole window, which continues under the toolbar.
+        let window = area.size.height + area.top
         #if os(macOS)
-          // 70% of the whole window, which continues under the toolbar.
-          let window = area.size.height + area.top
-          let dockHeight = min(area.size.height, min(720, max(420, window * 0.7)))
+          let (least, share) = (420.0, 0.7)
         #else
-          let dockHeight = min(720, area.size.height * 2 / 3)
+          // A docked keyboard leaves less, which the fields still need.
+          let (least, share) = (340.0, 0.68)
         #endif
+        let dockHeight = min(area.size.height, min(720, max(least, window * share)))
         ZStack {
           if card { colors.scrim.ignoresSafeArea().allowsHitTesting(false) }
           form(model, placement: placement)
@@ -103,11 +105,13 @@ private struct ComposerHost<Guard: View>: ViewModifier {
               }
             #endif
             .shadow(color: colors.cardShadow.opacity(card ? 1 : 0), radius: 80.5, y: 25.3)
+            .overlay(alignment: .top) {
+              colors.rule.frame(height: dock ? 1 : 0)
+            }
             #if os(macOS)
-              .overlay(alignment: .top) {
-                colors.rule.frame(height: dock ? 1 : 0)
-              }
               .shadow(color: colors.dockShadow.opacity(dock ? 1 : 0), radius: 5, y: -2)
+            #else
+              .shadow(color: colors.dockShadow.opacity(dock ? 1 : 0), radius: 9.2, y: -6.9)
             #endif
             .padding(.top, card ? 30 : 0).padding(.bottom, card ? 36 : 0)
             .frame(
@@ -115,7 +119,9 @@ private struct ComposerHost<Guard: View>: ViewModifier {
             )
         }
         #if os(iOS)
-          .ignoresSafeArea(.container, edges: card ? .bottom : [])
+          // Below the expanded composer, only its background reaches the window's edge.
+          .ignoresSafeArea(.container, edges: card || dock ? .bottom : [])
+          .background(card || dock ? .clear : colors.content)
         #else
           // The window's title bar holds the composer's header.
           .ignoresSafeArea(.container, edges: placement == .window ? .top : [])

@@ -56,7 +56,8 @@
           linking: $linking, pickingPhoto: $pickingPhoto, field: $field)
         if regular {
           PinnedFields(
-            model: model, catalog: catalog, limit: short ? (model.editingBody ? 88 : 132) : nil,
+            model: model, catalog: catalog,
+            limit: short ? (model.editingBody || linking != nil ? 88 : 132) : nil,
             field: $field
           )
           .padding(.bottom, placement == .dock ? 0 : 6 * MailScale.ipadList)
@@ -610,6 +611,8 @@
     @Environment(\.colorScheme) private var scheme
     @State private var promptText = ""
     private func label(_ name: String) -> String { catalog.text("drafts." + name) }
+    /// The dock's frames leave no gaps, so that the bar fits one line.
+    private var gap: CGFloat { docked ? 0 : 4.6 }
 
     /// The frames fit each symbol to an 18.4pt box.
     private static let marks: [(Draft.Span.Mark, String, CGFloat)] = [
@@ -623,8 +626,8 @@
     var body: some View {
       let editable = model.draft.body.supportsNativeEditing
       // The reader beside a narrow window's list can leave the dock two lines.
-      FlowLayout(spacing: 4.6, lineSpacing: 4.6, lastWidth: 0) {
-        HStack(spacing: 4.6) {
+      FlowLayout(spacing: gap, lineSpacing: 4.6, lastWidth: 0) {
+        HStack(spacing: gap) {
           TextStyleMenu(model: model, catalog: catalog)
           separator
           ForEach(Self.marks, id: \.0) { mark, symbol, size in
@@ -635,7 +638,7 @@
           separator
         }
         .disabled(!editable)
-        HStack(spacing: 4.6) {
+        HStack(spacing: gap) {
           ForEach(Self.lists, id: \.0) { kind, symbol in
             toggle("blocks." + kind.rawValue, symbol, 16, on: model.format.kind == kind) {
               model.editor.toggle(kind)
@@ -645,7 +648,7 @@
             .buttonStyle(BarStyle(size: 14.72)).disabled(model.format.link == nil)
         }
         .disabled(!editable)
-        HStack(spacing: 4.6) {
+        HStack(spacing: gap) {
           if model.offersWriting {
             WritingTools(model: model, catalog: catalog, promptText: $promptText, regular: true)
               .buttonStyle(BarStyle())
@@ -1013,7 +1016,9 @@
       }
       .font(.subheadline).foregroundStyle(colors.primary)
       .padding(14 * MailScale.ipadList).frame(width: 340 * MailScale.ipadList)
-      .background { ArrowlessPopover(above: false) }
+      .background { ArrowlessPopover(above: false, gap: 0) }
+      // The hidden arrow leaves its safe area.
+      .ignoresSafeArea(.container)
     }
 
     private func row<Content: View>(_ name: String, @ViewBuilder content: () -> Content)
@@ -1067,7 +1072,7 @@
         .padding(.horizontal, MailSpacing.l).padding(.top, 29).padding(.bottom, MailSpacing.l)
       }
       .scrollBounceBehavior(.basedOnSize)
-      .presentationDetents(typeSize.isAccessibilitySize ? [.medium, .large] : [.height(312)])
+      .presentationDetents(typeSize.isAccessibilitySize ? [.medium, .large] : [.height(327)])
       .presentationDragIndicator(.visible)
     }
 
@@ -1097,9 +1102,13 @@
     @State private var promptText = ""
     @State private var scroll = ScrollPosition(edge: .top)
     @State private var height: CGFloat = 0
+    /// From the page's top to the screen's bottom or the keyboard.
+    @State private var room: CGFloat = 0
     @State private var filesHeight: CGFloat = 0
     /// From an attachment to the bottom of iPhone's page: 12pt, the pill and its margin.
     private static let pill: CGFloat = 74
+    /// The Format panel and its margin.
+    private static let panel: CGFloat = 256
 
     private var review: AssistanceSession.Review? {
       model.review.flatMap { $0.phase == .prompt ? nil : $0 }
@@ -1124,6 +1133,15 @@
         || !draft.body.supportsNativeEditing
       if extras { return 100 }
       return max(44, height - top - (regular ? MailSpacing.m : filesHeight + Self.pill))
+    }
+
+    /// Keeps iPhone's recipient entry above the keyboard when its row or the keyboard grows. The
+    /// recipient fields end the page.
+    private func follow() {
+      guard !regular, field != nil else { return }
+      withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
+        scroll.scrollTo(edge: .bottom)
+      }
     }
 
     var body: some View {
@@ -1169,7 +1187,9 @@
               } action: {
                 filesHeight = $0
               }
-            Color.clear.frame(height: Self.pill)
+            // The panel is shorter than the keyboard. The fields stay below it all the same.
+            Color.clear.frame(
+              height: Self.pill + (model.formatting ? max(0, room - Self.panel - height) : 0))
           }
         }
         .frame(minHeight: regular ? nil : height, alignment: .top)
@@ -1186,6 +1206,16 @@
         // The Format panel takes the keyboard's place, so the page keeps its length.
         if !model.formatting { height = $0 }
       }
+      .onGeometryChange(for: CGFloat.self) {
+        $0.size.height + $0.safeAreaInsets.bottom
+      } action: {
+        room = $0
+      }
+      .onChange(of: field) { follow() }
+      .onChange(of: height) { follow() }
+      .onChange(of: Draft.Field.allCases.map { model.draft[keyPath: $0.recipients].count }) {
+        follow()
+      }
       .onChange(of: model.review?.phase == .prompt) {
         if model.review?.phase != .prompt { promptText = "" }
       }
@@ -1194,7 +1224,7 @@
         review.announce(catalog)
         if review.phase != .dropped { scroll.scrollTo(edge: .top) }
       }
-      .contentMargins(.bottom, !regular && model.formatting ? 256 : 0, for: .scrollContent)
+      .contentMargins(.bottom, !regular && model.formatting ? Self.panel : 0, for: .scrollContent)
       .overlay(alignment: .bottomTrailing) {
         if !regular, model.slash == nil, !model.formatting,
           review == nil || (review?.phase == .applied && model.editingBody)
@@ -1341,7 +1371,8 @@
         if model.needsRecipient {
           Text(label("recipient.required")).font(.footnote)
             .foregroundStyle(MailColors(scheme: scheme).secondary)
-            .padding(.leading, regular ? 82.8 : 90).padding(.bottom, MailSpacing.s)
+            // Clear of iPhone's floating buttons.
+            .padding(.leading, regular ? 82.8 : 90).padding(.bottom, regular ? MailSpacing.s : 33)
         }
       }
       .textFieldStyle(.plain).font(regular ? .subheadline : .body)
@@ -1414,7 +1445,9 @@
       FieldRow(title: name, catalog: catalog, regular: regular) {
         VStack(alignment: .leading, spacing: 0) {
           HStack(spacing: gap) {
-            FlowLayout(spacing: gap, lineSpacing: gap, lastWidth: 120) {
+            // The entry takes a line of its own only to type in.
+            let typing = field == role || !model.draft[entry: role].isEmpty
+            FlowLayout(spacing: gap, lineSpacing: gap, lastWidth: typing ? 120 : 1) {
               ForEach(people, id: \.address) { person in
                 RecipientToken(
                   person: person, field: name, catalog: catalog, regular: regular,

@@ -1179,8 +1179,16 @@ decides for what cannot be customized in a provided control:
     61:15364 the buttons cover its corner.
   - Every recipient is a token, as in the reply frames (77:18554, 77:18945). The New Message frames
     (3137:797, 3137:1835) draw the only recipient as plain text.
-  - A reply docks under the reader, as Compose presentation says, so it takes only its fields from
-    the reply frames, which draw it as a card. **Show Quoted Text** holds the quoted message.
+  - A reply docks under the reader, as in 75:14829 and 75:18023. The other reply frames (77:18554,
+    77:18945) draw it as a card. **Show Quoted Text** holds the quoted message.
+  - The files keep their place above the fields when iPhone's page scrolls. In 1720:21812 and
+    1720:21908 the space between the text and the files is gone.
+  - Add files is the system's menu, placed by the system. It has no Insert Image or Paste Image yet
+    ([#4635](https://github.com/unwired-dev/product/issues/4635)), calls Photo Library **Attach
+    Photo**, as the iPad bar does, and lists the templates in a submenu.
+  - The iPad Link Editor is a system popover with the system's glass and corners, wider than the
+    16pt of 100:55505 and 100:55988. A link in the text is underlined on iPad too. The hint also
+    names phone links, and the card keeps its Command Input.
   - The Subject field has no on-device suggestion yet
     ([#3934](https://github.com/unwired-dev/product/issues/3934)).
 - **iPhone Settings Row symbols:** the frames resize each row's symbol instance
