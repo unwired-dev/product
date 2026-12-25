@@ -88,9 +88,8 @@ public nonisolated struct MailColors {
   var smallGlassShadow: Color { .black.opacity(scheme == .light ? 0.08 : 0.3) }
   /// Below a sidebar's inset panel.
   var largeGlassShadow: Color { .black.opacity(scheme == .light ? 0.08 : 0.3) }
-  /// Below the Mac Command Palette, and the iPad Move picker drawn like it.
-  public var macPaletteShadow: Color { .black.opacity(scheme == .light ? 0.06 : 0.3) }
-  var ipadPaletteShadow: Color { .black.opacity(0.12) }
+  /// Below the Mac and iPad Command Palette.
+  var macMenuGlassShadow: Color { .black.opacity(scheme == .light ? 0.16 : 0.4) }
   var iphonePaletteShadow: Color { .black.opacity(0.18) }
   /// Over an iPad setup sheet's glass, which is lighter than the frame's in Light.
   public var sheetGlassShade: Color { .black.opacity(scheme == .light ? 0.055 : 0) }

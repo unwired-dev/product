@@ -373,7 +373,8 @@ content.
   keep a deeper shadow so they read as floating: 8pt down
   with 24pt blur at 16% black in Light; in Dark, 18pt down with 48pt blur at 45%,
   and 8pt down with 24pt blur at 40% under the Mac's glass menu panels, such as
-  the Command Palette.
+  the Command Palette. The iPad Command Palette draws the Mac's shadow
+  1.15 times larger: 9.2pt down with 27.6pt blur.
   A toast keeps the glass material's own shadow.
 - Content rows are transparent so the list surface and edge effects show
   through. Never stack glass on glass.
@@ -1116,6 +1117,9 @@ decides for what cannot be customized in a provided control:
 - **System glass on iPhone and iPad:** toasts, toolbar buttons, the composer's Close,
   the list's Refresh, menus and popovers, such as Message Zoom, keep the system's own
   glass, which Dark draws lighter than the frames' `surface/panel`. Glass the app draws itself takes `material/glass-tint`.
+- **Swift Command Palette glass on Mac and iPad:** in Dark, over the same #1E1E1E reader, the
+  frames (112:29563, 113:32785) draw the panel #1A1A1A. The system glass makes it #1D1D1D on the
+  Mac and #171717 on iPad. In Light, the Mac's is #FAFAFA for #F8F8F8. The shadow is the frames'.
 - **Swift reader toolbar on iPhone and iPad:** the system sets its place, the space between its
   buttons and the size of their symbols; `font`, `imageScale` and extra safe area change none of
   them. On iPad (70:10332, 70:10711) its centre is at y54, where the frames draw it at y68. Its

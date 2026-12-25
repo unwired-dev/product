@@ -1175,13 +1175,12 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
                   colors.panel.opacity(scheme == .light ? 0.6 : 0.9),
                   in: .rect(cornerRadius: MailRadius.menu)
                 )
-                .glassEffect(in: .rect(cornerRadius: MailRadius.menu))
-                .shadow(color: colors.macPaletteShadow, radius: 8, y: 6)
+                .paletteGlass(cornerRadius: MailRadius.menu)
             } else {
               panel(rows)
                 .frame(width: width, height: min(limit, available))
-                .glassEffect(.regular.tint(colors.glassTint), in: .rect(cornerRadius: 14))
-                .shadow(color: colors.ipadPaletteShadow, radius: 12, y: 6)
+                .paletteGlass(
+                  .regular.tint(colors.glassTint), cornerRadius: 14, scale: MailScale.ipadList)
             }
           }.offset(x: x, y: y - inset)
         }

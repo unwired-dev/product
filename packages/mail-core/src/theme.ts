@@ -143,7 +143,8 @@ export const palette = {
     smallGlassShadow: '0px 2px 8px rgba(0, 0, 0, 0.08)',
     largeGlassShadow: '0px 4px 16px rgba(0, 0, 0, 0.08)',
     menuGlassShadow: '0px 8px 24px rgba(0, 0, 0, 0.16)',
-    // The Mac frames' glass menu panels, such as the Command Palette.
+    // The Mac frames' glass menu panels, such as the Command Palette. The Swift iPad palette draws it
+    // 1.15 times larger.
     macMenuGlassShadow: '0px 8px 24px rgba(0, 0, 0, 0.16)',
     scrimTouch: 'rgba(0, 0, 0, 0.22)',
     // The Mac frames' backdrop behind alerts and sheets, which AppKit draws itself.
@@ -156,9 +157,7 @@ export const palette = {
     dockShadow: '0px -2px 5px rgba(0, 0, 0, 0.08)',
     // The Mac toast's glass keeps the material's own shadow, as the frames draw it.
     toastShadow: '0px 2px 8px rgba(0, 0, 0, 0.08)',
-    // The Swift client's Command Palette on each platform; the iPad Move picker uses the Mac's.
-    macPaletteShadow: '0px 6px 16px rgba(0, 0, 0, 0.06)',
-    ipadPaletteShadow: '0px 6px 24px rgba(0, 0, 0, 0.12)',
+    // The Swift iPhone Command Palette.
     iphonePaletteShadow: '0px 10px 30px rgba(0, 0, 0, 0.18)',
     // The Swift iPad setup sheet's shade over its glass, which is lighter than the frame's in Light.
     sheetGlassShade: 'rgba(0, 0, 0, 0.055)',
@@ -243,8 +242,6 @@ export const palette = {
     // Above the top edge of the Mac composer docked over the reader.
     dockShadow: '0px -2px 5px rgba(0, 0, 0, 0.08)',
     toastShadow: '0px 18px 48px rgba(0, 0, 0, 0.45)',
-    macPaletteShadow: '0px 6px 16px rgba(0, 0, 0, 0.3)',
-    ipadPaletteShadow: '0px 6px 24px rgba(0, 0, 0, 0.12)',
     iphonePaletteShadow: '0px 10px 30px rgba(0, 0, 0, 0.18)',
     sheetGlassShade: 'rgba(0, 0, 0, 0)',
   },
