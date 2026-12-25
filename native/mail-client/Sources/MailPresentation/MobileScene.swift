@@ -551,6 +551,25 @@ struct InboxFilter: Equatable {
     else { return nil }
     return catalog.text("inbox.inMailbox", values: ["mailbox": mailbox.address])
   }
+
+  /// The providers, by Profile, of the mailboxes that wait for sign-in. They have no connection.
+  /// Nil when they could not be read, so rows name the address.
+  public var signedOut: [String: [String]]? = [:]
+
+  /// The mailbox a row names in a view of several: its provider, or its address when another
+  /// mailbox shares that provider.
+  func rowMailbox(for id: MailboxProjection.ID) -> String? {
+    let mailboxes = profileMailboxes
+    guard combined,
+      let mailbox = mailboxes.first(where: { $0.worker.scope == id.thread.scope })
+    else { return nil }
+    let provider = mailbox.providerName(catalog)
+    let shared =
+      mailboxes.count { $0.providerName(catalog) == provider } > 1
+      || signedOut.map { $0[mailbox.profile]?.contains(mailbox.providerLabel ?? provider) == true }
+        ?? true
+    return shared ? mailbox.address : provider
+  }
   var failure = false
   /// Forward refused, because the files of the original message are not known.
   var forwardRefused = false

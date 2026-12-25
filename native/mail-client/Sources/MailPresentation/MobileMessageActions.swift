@@ -380,7 +380,7 @@ extension InterfaceCatalog {
 
     private func saveCopy(_ file: URL) async throws -> Bool {
       guard scene.inbox.presentation === reader else { throw CancellationError() }
-      return try await saveToFiles(file, from: anchor.window)
+      return try await saveToFiles(file, from: anchor.window?.rootViewController)
     }
 
     private func printPage(_ page: String) async throws -> Bool {
@@ -424,9 +424,11 @@ extension InterfaceCatalog {
   }
 
   /// Shows the system's Save to Files picker. Returns whether the person saved a copy.
-  @MainActor public func saveToFiles(_ file: URL, from window: UIWindow?) async throws -> Bool {
+  @MainActor public func saveToFiles(
+    _ file: URL, from controller: UIViewController?
+  ) async throws -> Bool {
     guard UIApplication.shared.isProtectedDataAvailable,
-      let controller = window?.rootViewController, controller.presentedViewController == nil
+      let controller, controller.presentedViewController == nil
     else { throw CancellationError() }
     return await withCheckedContinuation { result in
       let picker = SavePicker(forExporting: [file], asCopy: true)

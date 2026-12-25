@@ -28,8 +28,13 @@
       /// A background window can miss a runtime that goes away and returns. It still loads again.
       private(set) var replacements = 0
       let scenes = MobileScenes()
-      /// The first Recovery Key, which the person confirms before the Inbox opens.
-      private(set) var recoveryKey: String?
+      /// The first Recovery Key until the person confirms it or another device replaces it.
+      private(set) var firstRecoveryKey: String?
+      /// The key to confirm before the Inbox opens.
+      var recoveryKey: String? {
+        guard case .account(let current) = state, !current.mailboxes.isEmpty else { return nil }
+        return firstRecoveryKey
+      }
       struct Sending: Equatable {
         let values: [String: Draft.Sender]
         let aliasProfiles: Set<String>
@@ -45,6 +50,8 @@
         }
       }
       private(set) var sending: Sending?
+      /// Nil when unknown. See `MobileScene.signedOut`.
+      private(set) var signedOut: [String: [String]]?
       /// The account's Profiles besides the Default Profile. Syncing a new name redraws Settings.
       private(set) var profiles = [ProfileDetails]()
       /// Kept while the device is locked, because an export continues after it.
@@ -56,7 +63,7 @@
 
       func lock() {
         access = .locked
-        recoveryKey = nil
+        firstRecoveryKey = nil
         sending = nil
       }
 
@@ -94,10 +101,10 @@
           }
         }
         if access == .locked { lock(); return }
-        if case .account(let current) = state, !current.mailboxes.isEmpty {
-          recoveryKey = try? session.adapter?.firstRecoveryKey(account: current.account)
+        if case .account(let current) = state {
+          firstRecoveryKey = try? session.adapter?.firstRecoveryKey(account: current.account)
         } else {
-          recoveryKey = nil
+          firstRecoveryKey = nil
         }
         let listed =
           if case .account(let current) = state {
@@ -109,6 +116,7 @@
         {
           runtime = refresh
           sending = session.adapter.flatMap { try? Sending($0, account: current.account) }
+          signedOut = try? session.signedOutProviders(current)
           if let pins { Task { await pins.reconnect() } }
         } else {
           runtime = nil
@@ -222,8 +230,7 @@
       @State private var unavailable = MobileWindow.mode == "unavailable"
       @State private var offer: MobileMailbox?
       @State private var recoveryKey =
-        MobileWindow.mode == "recovery"
-        ? "K4QF-7M2X-PL9D-W3RT-8NVA-6YCE-Q2HB-5TZK-M8RV-3NWD-J7XC-L4PE-9GFA" : nil
+        MobileWindow.mode == "recovery" ? RecoveryKeyStep.sample : nil
 
       private struct OfflineImages: RemoteImages {
         func image(_ url: URL) async throws(MailboxFailure) -> Data? { nil }
@@ -364,6 +371,7 @@
             sending?.values ?? [:], revisions: sending?.revisions,
             aliasProfiles: sending?.aliasProfiles ?? [])
         }
+        .onChange(of: installation.signedOut) { scene?.signedOut = installation.signedOut }
         .onChange(of: installation.ready) { route() }
         .alert(catalog.text("notifications.changeFailed"), isPresented: $notificationFailed) {
           Button(catalog.text("common.ok")) {}
@@ -517,6 +525,7 @@
           next.authorize = authorize
           next.updateDefaults(
             sending.values, revisions: sending.revisions, aliasProfiles: sending.aliasProfiles)
+          next.signedOut = installation.signedOut
           installation.scenes.insert(next)
           scene = next
         } catch {

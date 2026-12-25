@@ -455,7 +455,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
     }
   }
 
-  private struct KeyCap: View {
+  struct KeyCap: View {
     let title: String
     @Environment(\.colorScheme) private var scheme
 
