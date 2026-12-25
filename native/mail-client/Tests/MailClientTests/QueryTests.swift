@@ -182,7 +182,12 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
     try #require(!list.actionFailed)
     let snapshot = try #require(list.snapshot)
     #expect(snapshot.rows.first { $0.id == id }?.message.unread == unread)
-    #expect(try await store.read().revision.number == snapshot.coverage.first?.revision)
+    // The provider's reply saves again, and the list follows it.
+    try await waitUntil {
+      let saved = try await store.read().revision.number
+      return list.snapshot?.pending == 0 && list.snapshot?.coverage.first?.revision == saved
+    }
+    #expect(list.snapshot?.rows.first { $0.id == id }?.message.unread == unread)
   }
 }
 
