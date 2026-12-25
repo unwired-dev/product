@@ -298,7 +298,7 @@ struct Reader<Document: View>: View {
         #endif
     }
     .buttonStyle(.plain)
-    .frame(maxWidth: .infinity).padding(.top, 14).padding(.bottom, 13)
+    .frame(maxWidth: .infinity).padding(.top, 14).padding(.bottom, 22)
     .overlay(alignment: .top) {
       colors.separator.frame(height: 1).padding(.horizontal, -16)
     }
