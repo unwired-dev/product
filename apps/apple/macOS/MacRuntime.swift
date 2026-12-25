@@ -200,6 +200,7 @@ import Observation
           // AppKit can restore several old Inbox windows. Only one may enter setup or
           // inherit the newly connected account.
           for host in UnwiredMac.shared.inboxes.dropFirst() { host.window.close() }
+          // The vault ends the session, which leads here, before it asks the server.
           if case .removing = state {
             for host in UnwiredMac.shared.windows where host.kind == .settings {
               host.window.close()

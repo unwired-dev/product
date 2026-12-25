@@ -106,9 +106,6 @@
         guard deletion.outstanding || deletion == .complete else { return }
         AccessibilityNotification.Announcement(text(deletion.rawValue + "Title")).post()
       }
-      .onChange(of: reporting.refused) {
-        if reporting.refused { AccessibilityNotification.Announcement(shareNote).post() }
-      }
       // Another window can change the choice under an open confirmation.
       .onChange(of: reporting.state?.generation) { confirming = nil }
       .alert(
@@ -146,7 +143,12 @@
       let choice = Toggle(
         title,
         isOn: Binding(
-          get: { reporting.state?.enabled == true }, set: { reporting.setEnabled($0) }))
+          get: { reporting.state?.enabled == true },
+          set: {
+            reporting.setEnabled($0)
+            // Every refused attempt says so, also one after another.
+            if reporting.refused { AccessibilityNotification.Announcement(shareNote).post() }
+          }))
       let available = reporting.state?.deletion.outstanding == false
       return HStack {
         Text(title).opacity(available ? 1 : 0.45).accessibilityHidden(true)
