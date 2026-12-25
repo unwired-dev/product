@@ -1049,6 +1049,11 @@ decides for what cannot be customized in a provided control:
   [iPhone N1](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3244-2934)
   and [iPad N1](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3247-6348).
   Dates and times follow the device’s region and clock preference.
+- **Sample notification banner on iPhone and iPad:** the system draws the banner
+  in the [iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3308-16411)
+  and [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3308-29813)
+  frames: its place, size, glass, app icon, type and motion. The app sets only the
+  title, the body and the sound.
 - **iPad Settings height:** frames whose Settings sidebar lists more rows than
   the screen holds are drawn 912pt tall, or 880pt for Storage & Export, to show
   the whole list. On the device the sidebar scrolls.
