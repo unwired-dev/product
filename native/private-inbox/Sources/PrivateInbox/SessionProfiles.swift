@@ -299,6 +299,11 @@ extension SessionVault {
     return try store.ownership(of: mailbox, saved: saved).profile
   }
 
+  /// The receiving address, also of a mailbox that waits for sign-in or cannot send.
+  public func mailboxAddress(_ connection: String) throws -> String? {
+    try store.saved().connection(connection)?.receipt.address
+  }
+
   /// Throws while an older client on another Trusted Device keeps Profiles unpublished.
   public func requireProfileSupport() async throws {
     struct Fence: Decodable { let fenced: Bool }

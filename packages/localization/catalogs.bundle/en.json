@@ -28,6 +28,7 @@
     "subtitleLabel": "{{scope}} · {{status}}",
     "emptyDetail": "New messages in {{scope}} will appear here.",
     "noMailboxes": "No Mailboxes",
+    "noMailboxesYet": "No mailboxes yet",
     "noMailboxesDetail": "Move a mailbox into {{profile}} from its current Profile.",
     "today": "Today",
     "yesterday": "Yesterday",
@@ -91,7 +92,9 @@
       "spam": "Moved to Spam",
       "restore": "Moved to Inbox",
       "move": "Moved",
-      "toggleRead": "Read Status Changed"
+      "toggleRead": "Read Status Changed",
+      "star": "Starred",
+      "unstar": "Star Removed"
     },
     "spokenRow": "{{sender}}, {{subject}}",
     "spokenRow_unread": "Unread, {{sender}}, {{subject}}",

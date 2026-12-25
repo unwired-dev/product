@@ -393,6 +393,18 @@
       func providerName(_ mailbox: SessionMailbox?, address: String) -> String {
         catalog.text(Self.providerKey(mailbox, address: address))
       }
+
+      /// The providers of each Profile's mailboxes that wait for sign-in and have no worker.
+      func signedOutProviders(_ current: AccountSession) throws -> [String: [String]] {
+        guard let adapter else { throw SessionFailure.unavailable }
+        var providers: [String: [String]] = [:]
+        for mailbox in current.mailboxes where mailbox.access == .authorizationRequired {
+          guard let profile = try adapter.assignedProfile(mailbox.id) else { continue }
+          let address = try adapter.mailboxAddress(mailbox.id) ?? ""
+          providers[profile, default: []].append(providerName(mailbox, address: address))
+        }
+        return providers
+      }
     }
 
     final class AccountStorage: MailStorage {

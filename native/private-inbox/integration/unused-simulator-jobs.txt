@@ -187,7 +187,6 @@ com.apple.modelmanagerd
 com.apple.musicd
 com.apple.nanobackupd
 com.apple.nanoprefsyncd
-com.apple.nanoregistryd
 com.apple.nanoregistrylaunchd
 com.apple.nanotimekitcompaniond
 com.apple.naturallanguaged

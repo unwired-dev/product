@@ -189,6 +189,8 @@ setup_simulator() {
   # The simulator's own services can hold a hosted runner at a load of 500 without
   # any test running. Unload them first: until then every command here takes minutes.
   # simctl boot --disabledJob does not stop them (#4580).
+  # Keep com.apple.nanoregistryd off the list: CoreSimulatorBridge queries it during
+  # boot, and unloading it too early can stop the boot from finishing (#4700).
   simulator spawn "$owned_device" launchctl unload -w \
     "$runtime/System/Library/LaunchDaemons/"${^unused_jobs}.plist || return 1
   simulator bootstatus "$owned_device" -b || return 1
