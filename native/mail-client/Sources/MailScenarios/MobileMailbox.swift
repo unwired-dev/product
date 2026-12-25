@@ -224,6 +224,7 @@ public enum MobileMailbox: String, Sendable {
     let document = try json([
       "version": 1, "messages": rows, "labels": labels, "views": views,
       "checkpoint": ["kind": "current", "historyId": "1"],
+      "synchronizedAt": now.ISO8601Format(.init(includingFractionalSeconds: true)),
     ])
     return (document, bodies, unread)
   }
