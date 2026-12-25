@@ -16,14 +16,6 @@ const outputs = (...skipped) =>
     ]),
   );
 
-let checkId = 0;
-const check = (name, conclusion = 'success', id = 15_368) => ({
-  id: (checkId += 1),
-  name,
-  conclusion,
-  app: { id },
-});
-
 test('skips only the builds that a pull request cannot affect', (t) => {
   mkdirSync(path.join(root, 'scratchpad'), { recursive: true });
   const cwd = mkdtempSync(path.join(root, 'scratchpad/ci-skip-builds-'));
@@ -94,7 +86,10 @@ test('skips only the builds that a pull request cannot affect', (t) => {
   assert.deepEqual(skip(code), outputs('skip-storage'));
   assert.deepEqual(skip(nested, { BASE_SHA: code }), outputs('skip-storage'));
   assert.deepEqual(skip(code, { DRAFT: 'true' }), all);
-  assert.deepEqual(skip(docs, { GITHUB_EVENT_NAME: 'schedule' }), outputs());
+  assert.deepEqual(
+    skip(docs, { GITHUB_EVENT_NAME: 'push' }),
+    outputs('skip-expo'),
+  );
   // The workflow runs every job when detection fails.
   assert.equal(skip('0'.repeat(40)), 'failed: 128');
 
@@ -215,86 +210,12 @@ test('skips only the builds that a pull request cannot affect', (t) => {
     outputs('skip-storage'),
     'changeset-release/main with nested version key in package.json runs macOS jobs',
   );
-  // A scheduled run on main never skips, even if release env vars were set.
-  assert.deepEqual(
-    skip(manifestBase, {
-      ...releaseEnv,
-      GITHUB_EVENT_NAME: 'schedule',
-    }),
-    outputs(),
-  );
-
-  // A push repeats no Swift job that passed on the merged pull request with the same files.
-  const bin = path.join(cwd, 'bin');
-  mkdirSync(bin);
-  writeFileSync(
-    path.join(bin, 'gh'),
-    `#!/usr/bin/env bash
-for argument; do
-  case $argument in
-    */commits/head/pulls) response=$HEAD_PULLS ;;
-    */pulls) response=$PULLS ;;
-    */git/commits/head) response=$HEAD_COMMIT ;;
-    */check-runs*) response=$CHECK_RUNS ;;
-  esac
-done
-[[ -n $response ]] && jq -r "\${@: -1}" <<<"$response"
-`,
-    { mode: 0o755 },
-  );
-  const push = ({
-    tree = git('rev-parse', `${code}^{tree}`),
-    merged = code,
-    checks = [],
-    ...env
-  } = {}) =>
-    skip(code, {
-      GITHUB_EVENT_NAME: 'push',
-      GITHUB_REPOSITORY: 'unwired-dev/product',
-      GITHUB_SHA: code,
-      GH_TOKEN: 'token',
-      PATH: `${bin}:${process.env.PATH}`,
-      PULLS: JSON.stringify([
-        {
-          merge_commit_sha: merged,
-          base: { ref: 'main' },
-          head: { sha: 'head' },
-        },
-      ]),
-      HEAD_PULLS: JSON.stringify([
-        { head: { sha: 'head' } },
-        { head: { sha: 'child' } },
-      ]),
-      HEAD_COMMIT: JSON.stringify({ tree: { sha: tree } }),
-      CHECK_RUNS: JSON.stringify({ check_runs: checks }),
-      ...env,
-    });
-  const checks = [
-    check('Swift client', 'failure'),
-    check('Swift client'),
-    check('Swift client', 'skipped'),
-    check('Native storage checks', 'cancelled'),
-    check('Native storage checks', 'success', 1),
-  ];
-  assert.deepEqual(push({ checks }), outputs('skip-expo', 'skip-client'));
-  for (const untested of [
-    { tree: 'other' },
-    { merged: base },
-    { PULLS: '[]' },
-    { CHECK_RUNS: '' },
-    { GH_TOKEN: '' },
-    // Another pull request with this head could have tested a merge into another branch.
-    {
-      HEAD_PULLS: JSON.stringify([
-        { head: { sha: 'head' } },
-        { head: { sha: 'head' } },
-      ]),
-    },
-    // Only the latest run counts, whatever order GitHub lists them in.
-    { checks: [check('Swift client', 'failure'), ...checks] },
-    { checks: [...checks, check('Swift client', 'cancelled')] },
-    { checks: [...checks, check('Swift client', null)] },
-  ]) {
-    assert.deepEqual(push({ checks, ...untested }), outputs('skip-expo'));
+  // A push to main leaves the Expo jobs to the nightly run, which never skips, even if release env
+  // vars were set.
+  for (const [event, ...skipped] of [['push', 'skip-expo'], ['schedule']]) {
+    assert.deepEqual(
+      skip(manifestBase, { ...releaseEnv, GITHUB_EVENT_NAME: event }),
+      outputs(...skipped),
+    );
   }
 });

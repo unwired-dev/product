@@ -127,8 +127,7 @@ that read none of the changed paths, as well as manifest-only `changeset-release
 version-bump pull requests. Closed pull requests cancel queued and in-progress runs.
 TypeScript and Fallow still run.
 
-A push to `main` skips each Swift job that passed on the merged pull request when that
-head has exactly the pushed files. The Expo build, journeys and visual captures run every
+Pushes to `main` run every Swift job. The Expo build, journeys and visual captures run every
 night instead of on pushes. Pull requests that affect the Expo host still build it. To run
 its journeys on a branch, use `gh workflow run mobile.yml --ref <branch>`.
 
