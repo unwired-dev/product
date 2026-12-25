@@ -51,8 +51,8 @@ Then, on the device:
 
 1. Close every open composer and check that its last edit is in the saved Draft.
 2. Open every Mail Profile and wait until its Outbox is empty. The Outbox lists only the selected
-   Profile, but delivery covers the whole account. Do not switch with a pending or uncertain
-   message, or with a Profile that you cannot open.
+   Profile, but delivery covers the whole account. The legacy apps hide the Outbox row when it is
+   empty. Do not switch with a pending or uncertain message, or with a Profile that you cannot open.
 3. Record the Draft count of each Mail Profile.
 4. In the legacy app, turn error reporting off and finish any **Delete My Error Reports** request.
    The Swift client can do neither, but it keeps sending reports where reporting is on.
@@ -117,9 +117,16 @@ on a signal. Only the owner restarts, reverses or expands.
    removing it deletes local Drafts and the Outbox.
 2. Install no other build on any device, and check that automatic updates are still off.
 3. Run `gh workflow disable testflight.yml` to stop the nightly. Runs that already exist continue, also
-   queued ones. List them with `gh run list --workflow testflight.yml` and
-   `gh run list --workflow release.yml`. Cancel every TestFlight run that has not finished and every
-   Release run that can still upload, then list again to check that none is left.
+   queued ones. List every unfinished run, cancel each TestFlight run and each Release run that can
+   still upload, then list again to check that none is left:
+
+   ```sh
+   for workflow in testflight.yml release.yml; do
+     gh run list --workflow $workflow --limit 500 --json databaseId,status,workflowName \
+       --jq '.[] | select(.status != "completed")'
+   done
+   ```
+
 4. Record the build number, host, time and signal on #4294. Leave out mail content and addresses.
 
 ## Reverse or repair
