@@ -145,12 +145,10 @@ extension IMAPState {
     let target = settlement.moved.flatMap { copy in
       item.action.destination.map { "\(copy.uidValidity).\(copy.uid).\($0)" }
     }
-    if settlement.departed, !settlement.absent, item.action.destination != nil {
-      relocations = (relocations ?? []) + [.init(from: id, to: target)]
-    }
     if settlement.departed {
       arrivals?.removeAll { $0.id == id }
-      if let folder = item.action.destination {
+      if !settlement.absent, let folder = item.action.destination {
+        relocations = (relocations ?? []) + [.init(from: id, to: target)]
         var message = item.message
         // Only Sent keeps these.
         message.recipients = nil
