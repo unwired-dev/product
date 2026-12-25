@@ -119,6 +119,9 @@ extension AppleSession: PrivateSyncOperations {
   public func assignedProfile(_ connection: MailboxScope.Connection.ID) throws -> String? {
     try read { try vault.assignedProfile(connection.rawValue) }
   }
+  public func mailboxAddress(_ connection: MailboxScope.Connection.ID) throws -> String? {
+    try read { try vault.mailboxAddress(connection.rawValue) }
+  }
   public func assign(_ connection: MailboxScope.Connection.ID, to profile: String) async throws
     -> Bool
   {

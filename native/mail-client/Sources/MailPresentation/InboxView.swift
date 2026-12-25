@@ -1134,7 +1134,6 @@ struct MailWindow<Document: View, Settings: View>: View {
     #if os(iOS)
       let dense = listSettings?.choice == .density(.compact)
       let previewLines = type.isAccessibilitySize && !dense ? 2 : 1
-      let rowHeight: CGFloat = dense ? 60 : (scale > 1 && !selected && separator ? 69 : 68)
     #else
       let dense = false
       let previewLines = listSettings?.previewLines ?? 1
@@ -1148,8 +1147,19 @@ struct MailWindow<Document: View, Settings: View>: View {
       let stamp = mobile == nil ? nil : message.received.map { catalog.rowDate($0, now: today) }
       let time = stamp?.visible ?? message.time
       if let stamp { label = catalog.rowLabel(label, adding: stamp.spoken) }
-      let mailbox = mobile?.mailboxLabel(for: row.id)
-      if let mailbox { label = catalog.rowLabel(label, adding: mailbox) }
+      let mailbox = mobile?.rowMailbox(for: row.id)
+      if let mailbox {
+        label = catalog.rowLabel(
+          label, adding: catalog.text("inbox.inMailbox", values: ["mailbox": mailbox]))
+      }
+      // The line that names the mailbox makes its row taller.
+      let compactHeight: CGFloat = (dense ? 82 : 97) + (mailbox == nil ? 0 : 22)
+      let rowHeight: CGFloat =
+        (dense ? 60 : (scale > 1 && !selected && separator ? 69 : 68))
+        + (mailbox == nil ? 0 : 15.5)
+      let lineSpacing: CGFloat = compact ? 2 : (mailbox == nil ? 2 : 1) * scale
+      // iPhone's frame leaves more room between the separator and the row below it.
+      let separatorInset: CGFloat = compact && mailbox != nil ? 2.5 : 0
       let pinned = mobile?.pins.state(row) == true
     #else
       strongSender = message.unread
@@ -1158,6 +1168,9 @@ struct MailWindow<Document: View, Settings: View>: View {
       let time = stamp?.visible ?? message.listTime(catalog)
       if let stamp { label = catalog.rowLabel(label, adding: stamp.spoken) }
       let pinned = desktop?.isPinned(row) == true
+      let compactHeight: CGFloat = 0
+      let lineSpacing: CGFloat = 1
+      let separatorInset: CGFloat = 0
     #endif
     if message.attachment == true {
       label = catalog.rowLabel(label, adding: catalog.text("inbox.attachment"))
@@ -1176,7 +1189,7 @@ struct MailWindow<Document: View, Settings: View>: View {
         Circle().fill(selected ? colors.accentOnFill : colors.unread)
           .frame(width: dot, height: dot)
           .padding(.top, compact ? 7 : 4 * scale).opacity(message.unread ? 1 : 0)
-        VStack(alignment: .leading, spacing: scale > 1 ? 2 * scale : compact ? 2 : 1) {
+        VStack(alignment: .leading, spacing: lineSpacing) {
           HStack {
             resultText(message.sender)
               .font(text.body)
@@ -1211,19 +1224,12 @@ struct MailWindow<Document: View, Settings: View>: View {
           .frame(minHeight: compact ? 20 : nil)
           .lineLimit(previewLines)
           #if os(iOS)
+            preview
             if let mailbox {
-              let layout =
-                type.isAccessibilitySize
-                ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
-              layout {
-                preview.frame(maxWidth: .infinity, alignment: .leading)
-                Text(mailbox).font(.footnote).foregroundStyle(
-                  selected ? colors.accentOnFill : colors.secondary
-                )
-                .truncationMode(.middle).layoutPriority(1)
-              }
-            } else {
-              preview
+              Text(mailbox).font(.footnote)
+                .foregroundStyle(selected ? colors.accentOnFill : colors.secondary)
+                .truncationMode(.middle).frame(minHeight: compact ? 18 : 16)
+                .padding(.top, compact ? 2 : 3)
             }
           #else
             if previewLines > 0 { preview }
@@ -1239,13 +1245,13 @@ struct MailWindow<Document: View, Settings: View>: View {
       .padding(
         .vertical, compact ? (dense ? MailSpacing.s : MailSpacing.m) : (dense ? 4 : 7) * scale
       )
-      .frame(minHeight: compact ? (dense ? 82 : 97) : rowHeight * scale)
+      .frame(minHeight: compact ? compactHeight : rowHeight * scale)
       .background(
         selected ? colors.accent : .clear,
         in: RoundedRectangle(cornerRadius: MailRadius.row * scale)
       )
       .overlay(alignment: .bottom) {
-        if separator && !selected { colors.rule.frame(height: 1) }
+        if separator && !selected { colors.rule.frame(height: 1).padding(.bottom, separatorInset) }
       }
       .contentShape(Rectangle())
     }
