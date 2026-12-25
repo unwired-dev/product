@@ -541,8 +541,10 @@ extension MailboxWorker {
         if let other = candidates[message.id]?.message, place(other) > place(message) { continue }
         var message = message
         if unsent.contains(message.id) { message.draft = true }
+        // A pending change can take it out of the folder, which would then not let its body be read.
         candidates[message.id] = Row(
-          window: window, message: message, folder: folder,
+          window: window, message: message,
+          folder: folder.flatMap { message.inView($0) ? $0 : nil },
           searchRevision: coverage.revision)
       }
     }

@@ -23,8 +23,14 @@
     private func companions(
       of id: String, from view: MailboxSelection = .inboxes, in window: SearchCoordinator
     ) async throws -> [String] {
+      try await rows(of: id, from: view, in: window).map(\.message.id)
+    }
+
+    private func rows(
+      of id: String, from view: MailboxSelection = .inboxes, in window: SearchCoordinator
+    ) async throws -> [MailboxProjection.Row] {
       let row = try #require(try await window.project(view).rows.first { $0.message.id == id })
-      return try await window.companions(of: row).map(\.message.id)
+      return try await window.companions(of: row)
     }
 
     @Test func aGmailThreadKeepsToItsSideAndItsConnection() async throws {
@@ -162,11 +168,17 @@
         views: order.map { .init(label: $0, messages: views[$0]!) })
       _ = try await outlook.commit(
         document: state.encoded(over: nil), expectedRevision: outlook.read().revision)
+      try await outlook.cache(
+        Self.body("6"), id: "6", protectedIDs: [], revision: outlook.read().revision)
       let window = try SearchCoordinator(
         account: outlook.scope.account, profile: "personal",
         workers: [MailboxWorker(mailbox: outlook, profile: "personal")])
       #expect(try await companions(of: "1", in: window) == ["3"])
-      #expect(try await companions(of: "7", from: .unified(.trash), in: window) == ["6", "5"])
+      let trashed = try await rows(of: "7", from: .unified(.trash), in: window)
+      #expect(trashed.map(\.message.id) == ["6", "5"])
+      // Its folder no longer lists the message on its way to Trash, but its body can be read.
+      let body = try await window.reader(#require(trashed.first))
+      #expect(body.plainText.contains("Body 6."))
       await window.close()
     }
 
