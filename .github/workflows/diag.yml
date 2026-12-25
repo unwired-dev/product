@@ -5,18 +5,18 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: storage-diagnostics
+  group: storage-diagnostics-seed
   cancel-in-progress: true
 jobs:
   probe:
-    name: suite (${{ matrix.variant }}, ${{ matrix.round }})
+    name: seed (${{ matrix.variant }}, ${{ matrix.round }})
     runs-on: xcode-27
-    timeout-minutes: 60
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
-        round: [1, 2]
-        variant: [medium, broad]
+        round: [1]
+        variant: [learn, flag]
     defaults:
       run:
         shell: zsh -e -o pipefail {0}
@@ -34,8 +34,8 @@ jobs:
         run: |
           mkdir -p diag/out
           nohup zsh diag/sample.zsh > /dev/null 2>&1 &
-          nohup zsh diag/suite.zsh ${{ matrix.variant }} > diag/out/run.log 2>&1 &
-      - run: '[[ -e diag/out/done ]] || sleep 100; tail -3 artifacts/private-inbox/*/progress.log || true'
+          nohup zsh diag/seed.zsh ${{ matrix.variant }} > diag/out/run.log 2>&1 &
+      - run: '[[ -e diag/out/done ]] || sleep 45; tail -3 diag/out/cycles.log || true'
         continue-on-error: true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         continue-on-error: true
@@ -46,7 +46,7 @@ jobs:
             diag/out/**
             artifacts/private-inbox/*/*.log
           retention-days: 3
-      - run: '[[ -e diag/out/done ]] || sleep 100; tail -3 artifacts/private-inbox/*/progress.log || true'
+      - run: '[[ -e diag/out/done ]] || sleep 45; tail -3 diag/out/cycles.log || true'
         continue-on-error: true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         continue-on-error: true
@@ -57,7 +57,7 @@ jobs:
             diag/out/**
             artifacts/private-inbox/*/*.log
           retention-days: 3
-      - run: '[[ -e diag/out/done ]] || sleep 100; tail -3 artifacts/private-inbox/*/progress.log || true'
+      - run: '[[ -e diag/out/done ]] || sleep 45; tail -3 diag/out/cycles.log || true'
         continue-on-error: true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         continue-on-error: true
@@ -68,7 +68,7 @@ jobs:
             diag/out/**
             artifacts/private-inbox/*/*.log
           retention-days: 3
-      - run: '[[ -e diag/out/done ]] || sleep 100; tail -3 artifacts/private-inbox/*/progress.log || true'
+      - run: '[[ -e diag/out/done ]] || sleep 45; tail -3 diag/out/cycles.log || true'
         continue-on-error: true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         continue-on-error: true
@@ -79,7 +79,7 @@ jobs:
             diag/out/**
             artifacts/private-inbox/*/*.log
           retention-days: 3
-      - run: '[[ -e diag/out/done ]] || sleep 100; tail -3 artifacts/private-inbox/*/progress.log || true'
+      - run: '[[ -e diag/out/done ]] || sleep 45; tail -3 diag/out/cycles.log || true'
         continue-on-error: true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         continue-on-error: true
@@ -90,7 +90,7 @@ jobs:
             diag/out/**
             artifacts/private-inbox/*/*.log
           retention-days: 3
-      - run: '[[ -e diag/out/done ]] || sleep 100; tail -3 artifacts/private-inbox/*/progress.log || true'
+      - run: '[[ -e diag/out/done ]] || sleep 45; tail -3 diag/out/cycles.log || true'
         continue-on-error: true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         continue-on-error: true
@@ -101,7 +101,7 @@ jobs:
             diag/out/**
             artifacts/private-inbox/*/*.log
           retention-days: 3
-      - run: '[[ -e diag/out/done ]] || sleep 100; tail -3 artifacts/private-inbox/*/progress.log || true'
+      - run: '[[ -e diag/out/done ]] || sleep 45; tail -3 diag/out/cycles.log || true'
         continue-on-error: true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         continue-on-error: true
@@ -112,7 +112,7 @@ jobs:
             diag/out/**
             artifacts/private-inbox/*/*.log
           retention-days: 3
-      - run: '[[ -e diag/out/done ]] || sleep 100; tail -3 artifacts/private-inbox/*/progress.log || true'
+      - run: '[[ -e diag/out/done ]] || sleep 45; tail -3 diag/out/cycles.log || true'
         continue-on-error: true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         continue-on-error: true
@@ -123,7 +123,7 @@ jobs:
             diag/out/**
             artifacts/private-inbox/*/*.log
           retention-days: 3
-      - run: '[[ -e diag/out/done ]] || sleep 100; tail -3 artifacts/private-inbox/*/progress.log || true'
+      - run: '[[ -e diag/out/done ]] || sleep 45; tail -3 diag/out/cycles.log || true'
         continue-on-error: true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         continue-on-error: true
@@ -134,7 +134,7 @@ jobs:
             diag/out/**
             artifacts/private-inbox/*/*.log
           retention-days: 3
-      - run: '[[ -e diag/out/done ]] || sleep 100; tail -3 artifacts/private-inbox/*/progress.log || true'
+      - run: '[[ -e diag/out/done ]] || sleep 45; tail -3 diag/out/cycles.log || true'
         continue-on-error: true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         continue-on-error: true
@@ -145,7 +145,7 @@ jobs:
             diag/out/**
             artifacts/private-inbox/*/*.log
           retention-days: 3
-      - run: '[[ -e diag/out/done ]] || sleep 100; tail -3 artifacts/private-inbox/*/progress.log || true'
+      - run: '[[ -e diag/out/done ]] || sleep 45; tail -3 diag/out/cycles.log || true'
         continue-on-error: true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         continue-on-error: true
@@ -156,7 +156,7 @@ jobs:
             diag/out/**
             artifacts/private-inbox/*/*.log
           retention-days: 3
-      - run: '[[ -e diag/out/done ]] || sleep 100; tail -3 artifacts/private-inbox/*/progress.log || true'
+      - run: '[[ -e diag/out/done ]] || sleep 45; tail -3 diag/out/cycles.log || true'
         continue-on-error: true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         continue-on-error: true
@@ -167,7 +167,7 @@ jobs:
             diag/out/**
             artifacts/private-inbox/*/*.log
           retention-days: 3
-      - run: '[[ -e diag/out/done ]] || sleep 100; tail -3 artifacts/private-inbox/*/progress.log || true'
+      - run: '[[ -e diag/out/done ]] || sleep 45; tail -3 diag/out/cycles.log || true'
         continue-on-error: true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         continue-on-error: true
@@ -178,7 +178,7 @@ jobs:
             diag/out/**
             artifacts/private-inbox/*/*.log
           retention-days: 3
-      - run: '[[ -e diag/out/done ]] || sleep 100; tail -3 artifacts/private-inbox/*/progress.log || true'
+      - run: '[[ -e diag/out/done ]] || sleep 45; tail -3 diag/out/cycles.log || true'
         continue-on-error: true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         continue-on-error: true
@@ -189,7 +189,7 @@ jobs:
             diag/out/**
             artifacts/private-inbox/*/*.log
           retention-days: 3
-      - run: '[[ -e diag/out/done ]] || sleep 100; tail -3 artifacts/private-inbox/*/progress.log || true'
+      - run: '[[ -e diag/out/done ]] || sleep 45; tail -3 diag/out/cycles.log || true'
         continue-on-error: true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         continue-on-error: true
@@ -200,7 +200,7 @@ jobs:
             diag/out/**
             artifacts/private-inbox/*/*.log
           retention-days: 3
-      - run: '[[ -e diag/out/done ]] || sleep 100; tail -3 artifacts/private-inbox/*/progress.log || true'
+      - run: '[[ -e diag/out/done ]] || sleep 45; tail -3 diag/out/cycles.log || true'
         continue-on-error: true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         continue-on-error: true
@@ -211,7 +211,7 @@ jobs:
             diag/out/**
             artifacts/private-inbox/*/*.log
           retention-days: 3
-      - run: '[[ -e diag/out/done ]] || sleep 100; tail -3 artifacts/private-inbox/*/progress.log || true'
+      - run: '[[ -e diag/out/done ]] || sleep 45; tail -3 diag/out/cycles.log || true'
         continue-on-error: true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         continue-on-error: true
@@ -222,7 +222,7 @@ jobs:
             diag/out/**
             artifacts/private-inbox/*/*.log
           retention-days: 3
-      - run: '[[ -e diag/out/done ]] || sleep 100; tail -3 artifacts/private-inbox/*/progress.log || true'
+      - run: '[[ -e diag/out/done ]] || sleep 45; tail -3 diag/out/cycles.log || true'
         continue-on-error: true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         continue-on-error: true
