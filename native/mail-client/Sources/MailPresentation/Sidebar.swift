@@ -323,8 +323,11 @@ struct SidebarList<Profile: View, Outbox: View>: View {
           .foregroundStyle(colors.ink)
         Text(row.title).fontWeight(active ? .semibold : .regular).lineLimit(lines)
         Spacer(minLength: 0)
-        SidebarCount(row: row, catalog: catalog, colors: colors).foregroundStyle(colors.secondary)
-          .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+        SidebarCount(
+          count: row.count, failed: row.failure != nil, catalog: catalog, colors: colors
+        )
+        .foregroundStyle(colors.secondary)
+        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
       }
       .padding(.horizontal, MailSpacing.s * scale).padding(.vertical, rim)
       .frame(maxWidth: .infinity, minHeight: touch ? 44 : 28, alignment: .leading)
@@ -355,16 +358,17 @@ struct SidebarSymbol: View {
 
 /// A row's unread mail, or the mark of a folder whose last read failed.
 struct SidebarCount: View {
-  let row: SidebarRow
+  let count: Int
+  let failed: Bool
   let catalog: InterfaceCatalog
   let colors: MailColors
 
   var body: some View {
-    if row.failure != nil {
+    if failed {
       Image(systemName: "exclamationmark.triangle").foregroundStyle(colors.warning)
         .accessibilityHidden(true)
-    } else if row.count > 0 {
-      Text(row.count.formatted(.number.locale(catalog.locale))).accessibilityHidden(true)
+    } else if count > 0 {
+      Text(count.formatted(.number.locale(catalog.locale))).accessibilityHidden(true)
     }
   }
 }

@@ -1671,7 +1671,7 @@ independently of the selected message. The sidebar opens saved Drafts and
 the Profile’s pending Outbox entries, whose row follows Sent while a message is
 in it. Undo returns the message to Drafts
 before opening the editor. The [Draft](../drafts.md#drafts-in-the-swift-mac-client)
-and [Outbox](../outbox.md#outbox-in-the-swift-mac-client) guides describe their lists
+and [Outbox](../outbox.md#outbox-in-the-swift-clients) guides describe their lists
 and readers. On launch the key Inbox offers Restore or Discard
 for unsaved changes in its Profile. New Message stores an empty Draft before its
 first edit, so Discard removes that Draft with the record in one commit, unless
@@ -1956,7 +1956,7 @@ offers New Message.
 [MobileMailboxes](../../native/mail-client/Sources/MailPresentation/MobileMailboxes.swift)
 lists the same [destinations](../../native/mail-client/Sources/MailPresentation/Sidebar.swift)
 as the Mac sidebar, except Saved Searches, which
-[#847](https://github.com/unwired-dev/product/issues/847) owns, and the Outbox. On iPhone it is
+[#847](https://github.com/unwired-dev/product/issues/847) owns. On iPhone it is
 the page before each list, with Drafts as its last row and Settings in its header. On iPad it
 is the sidebar. Where three columns do not fit, Show Sidebar puts it in the list's place, and
 choosing a mailbox or rotating brings the list back. The Profile Switcher lists the Profiles
@@ -1965,6 +1965,16 @@ it does not list, so their counts and failed folders stay current
 ([#4476](https://github.com/unwired-dev/product/issues/4476)). Opening a Unified Mailbox reads
 each Gmail or Microsoft mailbox's view from its provider, as opening a label does. Microsoft's
 All Mail shows saved mail only, because it spans every folder.
+
+The Outbox row follows Sent while the active Profile has an outgoing message or its Outbox could
+not be read ([#4688](https://github.com/unwired-dev/product/issues/4688)). Every window's `MobileScene`
+and `MacInbox` use the same [Outgoing](../../native/mail-client/Sources/MailPresentation/Outgoing.swift)
+model, which decides what each message offers, asks before an action that could lose or repeat a
+message, and reloads after `RefreshCoordinator.outgoingChanged`. Only the
+[views](../../native/mail-client/Sources/MailPresentation/MobileOutgoingViews.swift) differ. The
+window's saved place keeps the Outbox, so a relaunch reopens it, or All Inboxes once it is empty. Run
+the synthetic app with `create-project.rb --testing --mobile-fixtures=outbox` for a failed, an unknown
+and a waiting message. Its provider answers by the recipient's domain and sends nothing.
 
 The All Inboxes command opens the current Profile’s visible Inboxes.
 Filters offers Include Mail From when more than one mailbox is visible.

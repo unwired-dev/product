@@ -4,7 +4,7 @@
   import MailEngine
   import SwiftUI
 
-  extension MacOutgoing {
+  extension Outgoing {
     private func item(
       _ target: Folder, _ label: String, _ symbol: String, _ count: Int, colors: MailColors
     )
@@ -43,9 +43,9 @@
         }
     }
 
-    /// Follows Sent while the Profile has a message in it.
+    /// Follows Sent while the Profile has a message in it, or while that is unknown.
     @ViewBuilder func outboxRow(colors: MailColors) -> some View {
-      if !entries.isEmpty {
+      if offersOutbox {
         // The list's own subtitle counts the messages while it shows.
         item(
           .outbox, "outbox.heading", "tray.and.arrow.up", folder == .outbox ? 0 : entries.count,
@@ -89,7 +89,7 @@
   }
 
   private struct MacOutgoingList: View {
-    let model: MacOutgoing
+    let model: Outgoing
     let colors: MailColors
     @FocusState private var focused: Bool
     private var catalog: InterfaceCatalog { model.catalog }
@@ -99,7 +99,9 @@
         Text(model.summary).font(.subheadline).foregroundStyle(colors.secondary)
           .padding(.horizontal, 14).padding(.bottom, 9)
         if model.failed {
-          Text(catalog.text("drafts.listFailed")).padding()
+          Text(
+            catalog.text(model.folder == .drafts ? "drafts.listFailed" : "outbox.listFailed")
+          ).padding()
           Button(catalog.text("outbox.tryAgain")) { Task { await model.reload() } }.padding()
         } else if model.folder == .drafts && model.drafts.isEmpty {
           ContentUnavailableView(
@@ -268,13 +270,13 @@
           Text(model.line(reminder))
         }
       } else {
-        Text(draft.body.map(MacOutgoing.text).joined(separator: " ").replacing("\n", with: " "))
+        Text(draft.body.map(Outgoing.text).joined(separator: " ").replacing("\n", with: " "))
       }
     }
   }
 
   private struct MacOutgoingReader: View {
-    let model: MacOutgoing
+    let model: Outgoing
     let draft: Draft
     let entry: OutboxEntry?
     let colors: MailColors
@@ -334,7 +336,7 @@
       .foregroundStyle(colors.primary)
     }
 
-    private var paragraphs: [MacOutgoing.Paragraph] { MacOutgoing.paragraphs(draft.body) }
+    private var paragraphs: [Outgoing.Paragraph] { Outgoing.paragraphs(draft.body) }
 
     private var text: some View {
       VStack(alignment: .leading, spacing: 18) {
@@ -381,7 +383,7 @@
     }
 
     private func button(
-      _ label: String, _ action: MacOutgoing.Action, _ entry: OutboxEntry,
+      _ label: String, _ action: Outgoing.Action, _ entry: OutboxEntry,
       _ tone: MacFilledStyle.Tone
     ) -> some View {
       Button(catalog.text(label)) { Task { await model.perform(action, on: entry) } }

@@ -22,6 +22,7 @@
           pins = nil
           replacements += 1
           scenes.retire(for: runtime?.drafts)
+          runtime?.outgoingChanged = { [scenes] in scenes.outgoingChanged() }
         }
       }
       /// A background window can miss a runtime that goes away and returns. It still loads again.
@@ -240,6 +241,9 @@
       private static let store = ScenarioDrafts()
       private static let drafts = DraftRepository(store)
       private static let pins = MobilePins()
+      private static let scenes = MobileScenes()
+      /// Sends the `outbox` fixture's messages. The other fixtures cannot send.
+      private static var runtime: RefreshCoordinator?
 
       init(settings: Bool = false) { self.settings = settings || Self.mode == "settings" }
 
@@ -270,7 +274,20 @@
               try? await worker.reconnect()
             })
         }
-        _ = try await drafts.create(store.leaseDraft(tablet: tablet), profile: "personal")
+        if mode == "outbox" {
+          store.senders = result.flatMap(\.workers).map(\.scope)
+          for draft in try await store.outbox() {
+            let saved = try await drafts.create(draft, profile: "personal")
+            _ = try await drafts.outbox().admit(saved, profile: "personal")
+          }
+          runtime = RefreshCoordinator(
+            outbox: try drafts.outbox(), workers: result.flatMap(\.workers),
+            hold: { _ in false }, release: {}, route: { _ in nil }, reconcile: { _ in })
+          runtime?.outgoingChanged = { scenes.outgoingChanged() }
+          _ = await runtime?.resumeDelivery(foreground: true)
+        } else {
+          _ = try await drafts.create(store.leaseDraft(tablet: tablet), profile: "personal")
+        }
         return result
       }
     #endif
@@ -521,10 +538,12 @@
             let mailboxes = try await pilotConnections()
             guard !mailboxes.isEmpty else { throw MailboxFailure.unavailable }
             let offline: @Sendable () -> any RemoteImages = { OfflineImages() }
-            scene = MobileScene(
-              connections: mailboxes, drafts: Self.drafts, outbox: nil, catalog: catalog,
-              writing: sampleWriting, pins: Self.pins, settings: true, savePDF: saveMessagePDF,
-              transfer: Self.mode == nil ? nil : offline)
+            let next = MobileScene(
+              connections: mailboxes, drafts: Self.drafts, outbox: Self.runtime?.outbox,
+              catalog: catalog, writing: sampleWriting, pins: Self.pins, settings: true,
+              savePDF: saveMessagePDF, transfer: Self.mode == nil ? nil : offline)
+            Self.scenes.insert(next)
+            scene = next
             if settings { scene?.account = true }
             if Self.mode == "offer" { offer = .gmail }
           } catch { unavailable = true }

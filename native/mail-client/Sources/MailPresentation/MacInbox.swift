@@ -191,7 +191,7 @@
 
     public let profile: String
     let connections: [InboxConnection]
-    public let outgoing: MacOutgoing?
+    public let outgoing: Outgoing?
     let catalog: InterfaceCatalog
     private let senders: MacSenders
     private(set) var destination: Destination
@@ -415,7 +415,7 @@
 
     public init?(
       profile: String, connections: [InboxConnection],
-      senders: MacSenders? = nil, outgoing: MacOutgoing? = nil, restoring place: MacPlace? = nil
+      senders: MacSenders? = nil, outgoing: Outgoing? = nil, restoring place: MacPlace? = nil
     ) {
       let account = connections.first?.workers.first?.scope.account
       guard !profile.isEmpty, outgoing == nil || outgoing?.profile == profile,

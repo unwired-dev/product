@@ -3,7 +3,7 @@ import CryptoKit
 import Foundation
 import MailDomain
 
-/// The synthetic Inbox has no registration, provider submission or access to personal files.
+/// The synthetic Inbox has no registration, real submission or access to personal files.
 @MainActor public final class ScenarioDrafts: DraftOperations {
   public init() {}
   public let accountID = "pilot-archive-v1"
@@ -11,7 +11,9 @@ import MailDomain
   private var revision = 0
   private var journals = [Draft.ID: DraftJournal]()
 
-  private var lease: (id: String, digest: String, data: Data)?
+  /// The mailboxes that can send. None can until a fixture has an Outbox.
+  public var senders = [MailboxScope]()
+  private var files = [String: (digest: String, data: Data)]()
 
   /// A one-page synthetic PDF. Keep the fixture size without committing a binary or accessing Files.
   public func leaseDraft(tablet: Bool) throws -> Draft {
@@ -24,12 +26,10 @@ import MailDomain
     context.endPDFPage()
     context.closePDF()
     let bytes = output as Data
-    let digest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
     var file = DraftAsset(name: "Smlouva_Vinohrady_v3_podpis.pdf", type: "application/pdf")
     file.size = bytes.count
-    file.digest = digest
+    file.digest = keep(bytes, as: file.id)
     file.state = .complete
-    lease = (file.id, digest, bytes)
     var draft = Draft(
       connection: .init(stringLiteral: MobileMailbox.gmail.rawValue),
       from: MobileMailbox.gmail.address, updatedAt: Date.now.timeIntervalSince1970 * 1000)
@@ -88,12 +88,15 @@ import MailDomain
     throw DraftFailure.unavailable
   }
   public func pickedBytes(_ url: URL) async throws -> Data { throw DraftFailure.unavailable }
-  public func store(id: String, bytes: Data) async throws -> String {
-    throw DraftFailure.unavailable
+  public func store(id: String, bytes: Data) async throws -> String { keep(bytes, as: id) }
+  private func keep(_ data: Data, as id: String) -> String {
+    let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    files[id] = (digest, data)
+    return digest
   }
   public func bytes(id: String, digest: String) async throws -> Data {
-    guard let lease, lease.id == id, lease.digest == digest else { throw DraftFailure.missingAsset }
-    return lease.data
+    guard let file = files[id], file.digest == digest else { throw DraftFailure.missingAsset }
+    return file.data
   }
   public func download(id: String, digest: String, size: Int) async throws -> Data {
     throw DraftFailure.missingAsset

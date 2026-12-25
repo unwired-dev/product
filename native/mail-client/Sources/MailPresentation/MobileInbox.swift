@@ -222,6 +222,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
             MobileSyncStatus(scene: scene, compact: size == .compact).zIndex(1)
             // Above the search bar's background fade, which reaches up behind it.
             ChangeToast(model: scene.inbox, catalog: scene.catalog, mobile: scene).zIndex(1)
+            OutboxRefusal(model: scene.shownOutbox, compact: size == .compact).zIndex(1)
             searchBar
               .onGeometryChange(for: CGFloat.self) {
                 $0.size.height
@@ -290,6 +291,9 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         .task(id: phase == .active && !scene.account ? scene.connection.profileBookmark : nil) {
           if phase == .active && !scene.account { await scene.refreshSenders() }
         }
+        .task(id: phase == .active) {
+          if phase == .active { await scene.outgoing?.reload() }
+        }
         .task(id: phase == .active ? scene.connection.profileBookmark : nil) {
           if phase == .active { await scene.pins.reconnect() }
         }
@@ -333,6 +337,21 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
             secondaryButton: .destructive(Text(scene.catalog.text("drafts.recover.discard"))) {
               scene.answerRecovery(id: offer.id, profile: offer.profile, restore: false)
             })
+        }
+        .alert(
+          scene.question?.title ?? "",
+          // Only its buttons close it, so each answer arrives once.
+          isPresented: Binding(get: { scene.question != nil }, set: { _ in }),
+          presenting: scene.question
+        ) { question in
+          Button(question.action, role: question.destructive ? .destructive : nil) {
+            scene.answerQuestion(true)
+          }
+          Button(scene.catalog.text("common.cancel"), role: .cancel) {
+            scene.answerQuestion(false)
+          }
+        } message: {
+          Text($0.detail)
         }
         .alert(scene.catalog.text("message.openFailed"), isPresented: $scene.failure) {
           Button(scene.catalog.text("common.ok")) {}

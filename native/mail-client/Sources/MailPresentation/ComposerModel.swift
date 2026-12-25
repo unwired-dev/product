@@ -117,17 +117,18 @@ import UniformTypeIdentifiers
   }
 
   public var sheet: Bool { opening == .sheet }
+
+  /// Says why Try Again could not send the Draft that this composer opened.
+  public func explainRefusedSend(_ reason: any Error) {
+    problem = sendProblem ?? (reason as? DeliveryFailure == .sentFolder ? .sentFolder : .send)
+  }
+
   #if os(macOS)
     public func importForwardedFiles(_ assets: [DraftAsset], from reader: MessageReader) async {
       guard draft.response?.kind == .forward else { return }
       for (index, asset) in assets.enumerated() {
         await importForwardedFile(asset) { try await reader.attachmentBytes(at: index) }
       }
-    }
-
-    /// Says why Try Again could not send the Draft that this composer opened.
-    public func explainRefusedSend(_ reason: any Error) {
-      problem = sendProblem ?? (reason as? DeliveryFailure == .sentFolder ? .sentFolder : .send)
     }
 
     public var commands: (() -> Void)?
