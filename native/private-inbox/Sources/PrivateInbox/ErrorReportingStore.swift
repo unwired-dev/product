@@ -143,13 +143,12 @@ private final class ReportingHTTPDelegate: NSObject, URLSessionTaskDelegate, @un
       value.document = try document.encoded()
       value.native = []
       do { try persist(value) } catch {
-        guard recovered, stored != nil else { throw error }
+        // An unsaved "missing" would let an opt-in remove the only record of the request.
+        guard recovered, pendingDeletion else { throw error }
         // The request file keeps the deletion until a later save succeeds. Each try writes it again,
         // in case the first write also failed.
-        if pendingDeletion {
-          document.deletion = "failed"
-          keepRequest(value.installationId)
-        }
+        document.deletion = "failed"
+        keepRequest(value.installationId)
         value.document = try document.encoded()
       }
       if hasMarker { try? Data(String(value.generation).utf8).write(to: marker, options: .atomic) }

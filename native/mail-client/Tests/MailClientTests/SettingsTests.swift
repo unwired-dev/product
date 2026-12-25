@@ -852,6 +852,26 @@ private final class Receiver: URLProtocol, @unchecked Sendable {
   #expect(restarted.state?.enabled == true && restarted.state?.deletion == .idle)
 }
 
+@Test(.hangLimit) @MainActor func aRestoredRequestStaysUntilItsStateIsSaved() async throws {
+  let device = ReportingDevice()
+  let reporting = ReportingSettings(device.open())
+  reporting.refresh()
+  await reporting.deleteReports(observed: try #require(reporting.state))
+  let finished = try #require(reporting.state)
+  #expect(finished.deletion == .complete)
+  let request = device.directory.appending(path: "deletion-requested")
+  try Data("6f1c1f0e-6f0f-4a57-9a53-0d6c3f3f9b11".utf8).write(to: request)
+  device.refusals = .max
+  let refused = device.open()
+  #expect(throws: (any Error).self) { try refused.state() }
+  #expect(throws: (any Error).self) { try refused.setEnabled(true, observed: finished) }
+  #expect(FileManager.default.fileExists(atPath: request.path))
+  device.refusals = 0
+  let restarted = ReportingSettings(device.open())
+  restarted.refresh()
+  #expect(restarted.state?.deletion == .missing)
+}
+
 @Test(.hangLimit) @MainActor func aLateConfirmationSparesTheNextInstallationsReports()
   async throws
 {

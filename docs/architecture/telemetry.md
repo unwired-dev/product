@@ -80,7 +80,8 @@ installation and the Keychain does not hold the request yet, loading also clears
 reports and advances the generation. A refused save shows as a failed request, also after a restart, and each try writes a file
 that could not be written before. If neither can be written, collection stays closed only in
 the current process. A file
-restored without its Keychain credential shows missing deletion access and never completes.
+restored without its Keychain credential shows missing deletion access and never completes;
+until the Keychain saves that, reporting is unavailable and the file stays.
 A file that cannot be read, is damaged or names another installation than one that opted in
 keeps reporting unavailable, requests nothing and leaves the saved state unchanged. A
 confirmation left open while another window changes the choice closes and requests nothing,
