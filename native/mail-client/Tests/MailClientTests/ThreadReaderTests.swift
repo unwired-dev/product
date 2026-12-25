@@ -86,9 +86,16 @@
       let unmarked = message("4", at: 4, ["ARCHIVE"])
       var draft = unmarked
       draft.draft = true
-      let segment = String(decoding: try JSONEncoder().encode([draft]), as: UTF8.self)
-      let history = GmailHistory(
-        current: .init(segments: [.init(name: "archive", count: 1)], complete: true))
+      // The Sent window knows this one, and its history does not.
+      let addressed = message("5", at: 5, ["SENT"], recipients: ["Mara"])
+      var sent = addressed
+      sent.draft = true
+      func segment(_ row: InboxMessage) throws -> String {
+        String(decoding: try JSONEncoder().encode([row]), as: UTF8.self)
+      }
+      func history(_ name: String) -> GmailHistory {
+        GmailHistory(current: .init(segments: [.init(name: name, count: 1)], complete: true))
+      }
       let state = InboxState(
         messages: [message("1", at: 1, ["INBOX"])], checkpoint: .init(kind: "graph-listing"),
         views: [
@@ -98,12 +105,17 @@
             messages: [
               message("2", at: 2, ["SENT"], recipients: ["Mara"]),
               // An older app saved a draft in Sent this way.
-              message("3", at: 3, ["SENT"], recipients: []),
+              message("3", at: 3, ["SENT"], recipients: []), sent,
             ]),
-        ], graphHistory: .init(folders: [.init(folder: "ARCHIVE", history: history)]))
+        ],
+        graphHistory: .init(folders: [
+          .init(folder: "ARCHIVE", history: history("archive")),
+          .init(folder: "SENT", history: history("sent")),
+        ]))
       _ = try await outlook.commit(
         document: state.encoded(over: nil), expectedRevision: outlook.read().revision,
-        segments: ["archive": segment], keep: ["archive"])
+        segments: ["archive": segment(draft), "sent": segment(addressed)],
+        keep: ["archive", "sent"])
       let window = try SearchCoordinator(
         account: outlook.scope.account, profile: "personal",
         workers: [MailboxWorker(mailbox: outlook, profile: "personal")])
@@ -112,30 +124,44 @@
     }
 
     // A draft keeps its ID when it moves or is sent, and one folder can be from before that.
-    @Test(arguments: [["ARCHIVE", "SENT", "INBOX"], ["INBOX", "SENT", "ARCHIVE"]])
+    @Test(arguments: [
+      ["ARCHIVE", "SENT", "TRASH"], ["ARCHIVE", "TRASH", "SENT"], ["SENT", "ARCHIVE", "TRASH"],
+      ["SENT", "TRASH", "ARCHIVE"], ["TRASH", "ARCHIVE", "SENT"], ["TRASH", "SENT", "ARCHIVE"],
+    ])
     func aMicrosoftDraftCountsOnceItIsInSent(order: [String]) async throws {
       let outlook = try Outlook()
       defer { Task { await outlook.close() } }
-      func draft(_ id: String, at second: Int) -> InboxMessage {
-        var draft = message(id, at: second, ["ARCHIVE"])
-        draft.draft = true
-        return draft
-      }
-      let rows = [
-        "ARCHIVE": [draft("2", at: 2), draft("3", at: 3)],
-        "SENT": [message("3", at: 3, ["SENT"], recipients: ["Mara"])],
-        // This window is from before the app asked for drafts.
-        "INBOX": [message("1", at: 1, ["INBOX"]), message("2", at: 2, ["INBOX"])],
+      let views = [
+        "ARCHIVE": [2, 3, 5, 6].map { second in
+          var draft = message("\(second)", at: second, ["ARCHIVE"])
+          draft.draft = true
+          return draft
+        },
+        "SENT": [
+          message("3", at: 3, ["SENT"], recipients: ["Mara"]),
+          // An older app saved a draft in Sent this way.
+          message("4", at: 4, ["SENT"], recipients: []),
+          message("5", at: 5, ["SENT"], recipients: ["Mara"]),
+          message("6", at: 6, ["SENT"], recipients: ["Mara"]),
+        ],
+        "TRASH": [message("5", at: 5, ["TRASH"]), message("7", at: 7, ["TRASH"])],
       ]
       let state = InboxState(
-        messages: rows["INBOX"]!, checkpoint: .init(kind: "graph-listing"),
-        views: order.map { .init(label: $0, messages: rows[$0]!) })
+        // The Inbox window is from before the app asked for drafts.
+        messages: [1, 2, 4].map { message("\($0)", at: $0, ["INBOX"]) },
+        pending: [
+          .init(
+            id: UUID(), owner: MailboxOwner(outlook.scope, profile: "personal"),
+            message: views["SENT"]![3], action: .init(.trash))
+        ], checkpoint: .init(kind: "graph-listing"),
+        views: order.map { .init(label: $0, messages: views[$0]!) })
       _ = try await outlook.commit(
         document: state.encoded(over: nil), expectedRevision: outlook.read().revision)
       let window = try SearchCoordinator(
         account: outlook.scope.account, profile: "personal",
         workers: [MailboxWorker(mailbox: outlook, profile: "personal")])
       #expect(try await companions(of: "1", in: window) == ["3"])
+      #expect(try await companions(of: "7", from: .unified(.trash), in: window) == ["6", "5"])
       await window.close()
     }
 

@@ -146,7 +146,6 @@ extension MailboxWorker {
         // A server can have several Trash or Spam folders.
         && (!alone || row.source.imap?.folder == folder)
         && row.source.imap.map({ status.draftFolders.contains($0.folder) }) != true
-        && !(status.graph && row.message.isLegacySentDraft)
     }
     // A message found only there counts once it is known to be nowhere the Thread leaves out.
     var elsewhere: [IMAPState.Message]? = []
@@ -451,27 +450,23 @@ extension MailboxWorker {
         if message.inView("SPAM") { return failed.contains("SPAM") ? 1 : 3 }
         return 0
       }
-      func include(_ message: InboxMessage, folder: String?) {
+      // A Microsoft draft keeps its ID when it moves, and one of its folders can be from before the
+      // app asked for drafts. It also keeps it when it is sent, as Sent then shows.
+      var found = [(message: InboxMessage, folder: String?, draft: Bool)]()
+      var unsent = Set<String>(), sent = Set<String>(), draftsInSent = Set<String>()
+      func include(_ saved: InboxMessage, folder: String?) {
+        let message = state.project(saved)
         guard message.left != true, !state.moving(message.id),
           allFolders || folders.contains(where: message.inView)
         else {
           return
         }
-        var message = message
-        if let other = candidates[message.id]?.message {
-          // A Microsoft draft keeps its ID when it moves, and one of the two folders can be from
-          // before the app asked for drafts. It also keeps it when it is sent, as Sent then shows.
-          let draft = message.draft == true || other.draft == true
-          if place(other) > place(message) {
-            if draft { candidates[message.id]?.message.draft = true }
-            return
-          }
-          if draft && other.draft != true && other.inView("SENT") { return }
-          if draft && !message.inView("SENT") { message.draft = true }
+        let draft = saved.draft == true || state.isGraph && saved.isLegacySentDraft
+        if draft { unsent.insert(saved.id) }
+        if saved.inView("SENT") {
+          if draft { draftsInSent.insert(saved.id) } else { sent.insert(saved.id) }
         }
-        candidates[message.id] = Row(
-          window: window, message: message, folder: folder,
-          searchRevision: coverage.revision)
+        found.append((message, folder, draft))
       }
       var changed = [String: [String: GmailHistory.Change]]()
       // Older apps saved rows without asking whether they are drafts, which only history knows.
@@ -517,7 +512,7 @@ extension MailboxWorker {
           changed[key] = Dictionary(
             history.changes.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
           if folder != nil { drafts[key] = Set(saved.values.filter(\.isDraft).map(\.id)) }
-          for row in saved.values { include(state.project(row), folder: folder) }
+          for row in saved.values { include(row, folder: folder) }
         }
       }
       // A folder delta may reach the history before its cached window.
@@ -527,7 +522,7 @@ extension MailboxWorker {
         let overlaid = changed[key]
         for row in rows {
           if let change = overlaid?[row.id] {
-            if let updated = change.message { include(state.project(updated), folder: folder) }
+            if let updated = change.message { include(updated, folder: folder) }
           } else {
             var row = row
             if drafts[folder]?.contains(row.id) == true { row.draft = true }
@@ -536,10 +531,20 @@ extension MailboxWorker {
         }
       }
       for saved in state.views ?? [] where !state.isGraph || folders.contains(saved.label) {
-        includeCached(saved.messages.map(state.project), folder: saved.label)
+        includeCached(saved.messages, folder: saved.label)
       }
       // A message that a pending change takes out of the Inbox is still saved mail.
       includeCached(allFolders ? state.projectedWindow : state.projected, folder: "INBOX")
+      sent.subtract(draftsInSent)
+      unsent.subtract(sent)
+      for (message, folder, draft) in found where !draft || !sent.contains(message.id) {
+        if let other = candidates[message.id]?.message, state.isGraph, place(other) > place(message) { continue }
+        var message = message
+        if unsent.contains(message.id) { message.draft = true }
+        candidates[message.id] = Row(
+          window: window, message: message, folder: folder,
+          searchRevision: coverage.revision)
+      }
     }
     return candidates
   }
