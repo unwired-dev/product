@@ -151,8 +151,11 @@ extension IMAPState {
     if settlement.departed {
       arrivals?.removeAll { $0.id == id }
       if let folder = item.action.destination {
-        arrivals =
-          (arrivals ?? []) + [.init(folder: folder, message: item.message, id: target)]
+        var message = item.message
+        // Only Sent keeps these.
+        message.recipients = nil
+        message.sentAt = nil
+        arrivals = (arrivals ?? []) + [.init(folder: folder, message: message, id: target)]
       }
     }
     for i in mailboxes.indices {

@@ -107,12 +107,7 @@ extension IMAPState {
           {
             departures.append(rows[row])
           }
-          for index in (arrivals ?? []).indices
-          where arrivals?[index].message.id == rows[row].id
-            && arrivals?[index].message.messageID == nil
-          {
-            arrivals?[index].message.messageID = rows[row].messageID
-          }
+          identify([rows[row]])
           rows[row].left = true
           rows[row].recipients = []
         case .draft: rows[row].draft = true
@@ -194,6 +189,7 @@ extension IMAPReader {
       let kept = known.filter { present.contains($0.uid) }
       let removed = known.filter { !present.contains($0.uid) }
       let removedIDs = Set(removed.map(\.id))
+      state.identify(removed)
       // The window can lag behind history. Retire the same UIDs in both in this commit.
       if !removedIDs.isEmpty,
         let box = state.mailboxes.firstIndex(where: {

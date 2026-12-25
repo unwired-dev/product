@@ -111,6 +111,29 @@
       await window.close()
     }
 
+    // Trash was read after the move, but the folder the reply left could not be.
+    @Test(arguments: [["ARCHIVE", "TRASH"], ["TRASH", "ARCHIVE"]])
+    func aMicrosoftReplyInTrashStaysThere(order: [String]) async throws {
+      let outlook = try Outlook()
+      defer { Task { await outlook.close() } }
+      let state = InboxState(
+        messages: [message("1", at: 1, ["INBOX"])], checkpoint: .init(kind: "graph-listing"),
+        views: order.map { folder in
+          .init(
+            label: folder,
+            messages: [message("2", at: 2, [folder])]
+              + (folder == "TRASH" ? [message("3", at: 3, [folder])] : []))
+        })
+      _ = try await outlook.commit(
+        document: state.encoded(over: nil), expectedRevision: outlook.read().revision)
+      let window = try SearchCoordinator(
+        account: outlook.scope.account, profile: "personal",
+        workers: [MailboxWorker(mailbox: outlook, profile: "personal")])
+      #expect(try await companions(of: "1", in: window) == [])
+      #expect(try await companions(of: "3", from: .unified(.trash), in: window) == ["2"])
+      await window.close()
+    }
+
     private typealias Box = (name: String, role: String?, messages: [IMAPState.Message])
 
     private func saved(_ uid: UInt32, _ folder: String, at second: Int, _ messageID: String)
@@ -194,7 +217,10 @@
 
     @Test func aMessageMovedToTrashStaysOutOfItsThreadUntilUndone() async throws {
       // Two messages of one second, and a Trash that was empty when it was last read.
-      let first = saved(2, "INBOX", at: 8, "8"), second = saved(3, "INBOX", at: 8, "9")
+      var first = saved(2, "INBOX", at: 8, "8")
+      first.recipients = ["mara@example.org"]
+      first.sentAt = first.receivedAt
+      let second = saved(3, "INBOX", at: 8, "9")
       var state = state(of: [
         ("INBOX", nil, [saved(1, "INBOX", at: 1, "1"), first, second]), ("Trash", "trash", []),
         ("All", "all", [saved(8, "All", at: 8, "8"), saved(9, "All", at: 8, "9")]),
@@ -213,6 +239,12 @@
       _ = trash(first, as: 8)
       let move = trash(second, as: 9)
       #expect(try await companions(in: state) == [])
+      // Only Sent keeps recipients.
+      #expect(
+        state.arrivals?.count == 2
+          && state.arrivals?.allSatisfy { $0.message.recipients == nil && $0.message.sentAt == nil }
+            == true
+      )
       // LIST then leaves out Trash, which still holds both.
       var unlisted = state
       unlisted.listsAll = false
@@ -286,6 +318,9 @@
       ]
       let history = String(decoding: try JSONEncoder().encode([draft]), as: UTF8.self)
       #expect(try await companions(in: state, segments: ["inbox": history]) == [])
+      // A window read since then knows better.
+      state.mailboxes[0].cache.flagsRead = true
+      #expect(try await !companions(in: state, segments: ["inbox": history]).isEmpty)
     }
 
     @Test func messagesOfOneSecondWithTheirOwnIDsAllCount() async throws {
@@ -353,7 +388,12 @@
         item: item, absent: false, moved: .init(uidValidity: 1, uid: 9))
       state.pending = [item]
       state.finish(settlement)
+      // History cannot be read at first, and tells who left once it can.
+      await store.interruptSegment()
       _ = try await state.settleHistory(settlement, store: store)
+      let history = String(decoding: try JSONEncoder().encode([leaving]), as: UTF8.self)
+      #expect(try await companions(in: state, segments: ["inbox": history]) == ["1.9.All"])
+      _ = try await state.reviseHistory("INBOX", validity: 1, changes: [:], store: store)
       state.history = nil
       #expect(try await companions(in: state) == ["1.9.All"])
     }

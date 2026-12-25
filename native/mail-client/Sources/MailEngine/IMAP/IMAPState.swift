@@ -78,6 +78,9 @@ struct IMAPState: Codable, Sendable {
     let whole: Bool?
     let synchronizedAt: String?
     var departures: [Departure]?
+    // Whether each row's flags were read from the server, and history was told of them. Nil from an
+    // older app, whose window could miss a draft flag.
+    var flagsRead: Bool?
 
     // The Inbox can lose a UID before history downloads it, or after history prunes it.
     // Keep only its identity, bounded like the window and scoped to this UIDVALIDITY.
@@ -173,6 +176,18 @@ struct IMAPState: Codable, Sendable {
 
   func cache(_ folder: String) -> Cache? {
     mailboxes.first { $0.name.utf8.elementsEqual(folder.utf8) }?.cache
+  }
+
+  // An older window can lack the Message-ID of what this device moved. History then knows it, until
+  // it drops the row.
+  mutating func identify(_ departed: [Message]) {
+    arrivals = arrivals?.map { arrival in
+      var arrival = arrival
+      arrival.message.messageID =
+        arrival.message.messageID
+        ?? departed.first { $0.id == arrival.message.id }?.messageID
+      return arrival
+    }
   }
 
   func snapshot() -> InboxState {

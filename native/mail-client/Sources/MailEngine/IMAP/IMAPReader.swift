@@ -169,6 +169,7 @@ struct IMAPReader: Sendable {
         idle: capabilities.contains("IDLE"))
       var budget = 1 << 24
       state.mailboxes.removeAll { !listing.retains($0.name, budget: &budget) }
+      state.arrivals?.removeAll { !listing.retains($0.folder, budget: &budget) }
       let listed = Set(listing.folders.map { Data($0.name.utf8) })
       func lostRecipients(_ name: String) -> Bool {
         listed.contains(Data(name.utf8)) && original.folders.retainsRecipients(in: name)
@@ -239,7 +240,9 @@ struct IMAPReader: Sendable {
             departures.append(old)
             changes[old.uid] = .departed; continue
           }
-          if row.draft != old.draft || row.unread != old.unread || row.flagged != old.flagged {
+          if previous.flagsRead != true || row.draft != old.draft || row.unread != old.unread
+            || row.flagged != old.flagged
+          {
             changes[old.uid] = .flags(row)
           }
         }
@@ -262,6 +265,7 @@ struct IMAPReader: Sendable {
         uidValidity: selected.uidValidity, uidNext: next,
         messages: messages, whole: whole ? true : nil,
         synchronizedAt: max(started, priorTime ?? started))
+      cache.flagsRead = true
       if folder == "INBOX", let previous, previous.uidValidity == selected.uidValidity {
         cache.departures = previous.departures
         cache.remember(departures)

@@ -1350,7 +1350,9 @@ message found only there counts when the last folder list was complete, all mail
 Trash and Drafts is saved, up to the newest known, and no saved draft and nothing in those
 folders, or on its way to them, is the same message, under any Thread. The mailbox
 keeps what this device moved into a folder until that folder's window or whole history is read
-again, so a failed read does not bring that message back.
+again, or the folder is gone, so a failed read does not bring that message back. It keeps no
+recipients. A Microsoft message saved both in Trash or Spam and in another folder, because
+one of them could not be read, counts as in Trash or Spam.
 
 A Gmail or Microsoft message whose Archive still waits to be sent stays in the Thread. One moved
 between IMAP folders returns once its new folder is saved. Nothing is asked of the server.

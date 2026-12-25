@@ -244,9 +244,9 @@ extension MailboxWorker {
       if message.left == true && message.folder == "INBOX" && message.id == match?.id {
         departed = message.messageID
       }
-      guard byConversation, message.left != true else { return }
+      guard byConversation else { return }
       result.moving[message.id] = message
-      if message.draft == true { result.drafts.append(message) }
+      if message.draft == true && message.left != true { result.drafts.append(message) }
     }
     if let match {
       candidates = matching(
@@ -368,7 +368,9 @@ extension MailboxWorker {
           // A pre-upgrade window can lack the Message-ID that history has since learned.
           if row.messageID == nil { row.messageID = saved[row.id]?.messageID }
           // An older app could save a window that missed the draft flag its history has.
-          if row.draft != true, let older = saved[row.id], older.draft == true, older.left != true {
+          if cache?.flagsRead != true, row.draft != true, let older = saved[row.id],
+            older.draft == true, older.left != true
+          {
             hidden?(older)
           }
           saved[row.id] = row
@@ -388,6 +390,13 @@ extension MailboxWorker {
         guard message.left != true, !state.moving(message.id),
           allFolders || folders.contains(where: message.inView)
         else {
+          return
+        }
+        // A Microsoft folder that could not be read may still list what has moved to Trash or Spam.
+        if state.isGraph, let other = candidates[message.id]?.message,
+          other.inView("TRASH") || other.inView("SPAM"),
+          !message.inView("TRASH"), !message.inView("SPAM")
+        {
           return
         }
         candidates[message.id] = Row(

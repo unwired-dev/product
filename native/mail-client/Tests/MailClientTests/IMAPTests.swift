@@ -883,6 +883,40 @@ func imapRepeatsARefusedReadThePersonAskedFor(unreadSince: Bool, restarting: Boo
   #expect(try await state().listsAll == false)
 }
 
+@Test func imapWindowTellsHistoryOnceOfAClearedDraftFlag() async throws {
+  let store = IMAPFixture()
+  await store.setFlags(["\\Draft"])
+  try await MailboxWorker(mailbox: store, profile: "personal").refresh()
+  func state() async throws -> IMAPState { try IMAPState.decode(await store.read().document) }
+  func names() async throws -> [String]? { try await state().pass("INBOX")?.segments.map(\.name) }
+  func draft() async throws -> Bool {
+    try await state().pass("INBOX")?.page(0, from: store).first?.draft == true
+  }
+  #expect(try await draft())
+  // An older app saved the flag in history alone.
+  let base = await store.read()
+  var older = try IMAPState.decode(base.document)
+  let box = try #require(older.mailboxes.firstIndex { $0.name == "INBOX" })
+  older.mailboxes[box].cache.messages[0].draft = nil
+  older.mailboxes[box].cache.flagsRead = nil
+  let row = older.mailboxes[box].cache.messages[0]
+  older.arrivals = [.init(folder: "Saved", message: row, id: nil)]
+  _ = try await store.commit(
+    document: older.encoded(over: base.document), expectedRevision: base.revision,
+    segments: [:], keep: older.names)
+  await store.setFlags([])
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  #expect(try await !draft())
+  let told = try await names()
+  #expect(try await state().arrivals?.count == 1)
+  // Nothing more is written, and a folder that is gone takes along what moved there.
+  await store.removeArchive()
+  try await worker.refresh(allowBackfill: { false })
+  #expect(try await names() == told)
+  #expect(try await state().arrivals?.isEmpty == true)
+}
+
 @Test func imapCombinedSentAndAllOmitsRecipients() async throws {
   let store = IMAPFixture()
   let worker = MailboxWorker(mailbox: store, profile: "personal")
@@ -1032,7 +1066,10 @@ func idleRefreshesReminderPreferencesBeforeReconciliation() async throws {
   state.history?[i].top = 2
   state.history?[i].next = 2
   state.mailboxes.removeAll { $0.name == "INBOX" }
-  state.arrivals = [.init(folder: "INBOX", message: row, id: nil)]
+  // An older window could not name this moved message, which the check is about to drop.
+  var unnamed = row
+  unnamed.messageID = nil
+  state.arrivals = [.init(folder: "INBOX", message: unnamed, id: nil)]
   _ = try await store.commit(
     document: state.encoded(over: base.document), expectedRevision: base.revision,
     segments: files, keep: state.names)
@@ -1043,6 +1080,7 @@ func idleRefreshesReminderPreferencesBeforeReconciliation() async throws {
   let checking = try await current()
   #expect(checking.pass("INBOX")?.top == 2 && checking.pass("INBOX")?.next == 4)
   #expect(!checking.holdsAll("INBOX") && checking.arrivals?.count == 1)
+  #expect(row.messageID != nil && checking.arrivals?.first?.message.messageID == row.messageID)
   while try await !current().holdsAll("INBOX") {
     try #require(try await worker.backfillStep())
   }
