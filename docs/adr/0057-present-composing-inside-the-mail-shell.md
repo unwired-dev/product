@@ -4,6 +4,16 @@ status: accepted
 
 # Present composing inside the mail shell
 
+## Swift iPad field placement amendment, 2026-12-25
+
+On regular-width iPad the Swift composer keeps attachments, Subject, To, Cc and Bcc
+at the bottom of the composer while the body scrolls above them, as the approved
+frames show (owner decision of 25 December 2026,
+[#4608](https://github.com/unwired-dev/product/issues/4608)). When they need more height
+than there is, as above a docked keyboard, they scroll in an area of their own. This
+supersedes, there only, the single outer content scroll view of the platform control
+placement amendment below. Compact layouts keep that scroll view.
+
 ## iPad placement amendment, 2026-11-13
 
 Follow the approved iPad frames rather than the Mac overlay geometry. On

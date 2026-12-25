@@ -196,7 +196,8 @@ transport and known native exit gaps.
   too narrow for its controls, such as a 360pt overlay's, continues on a second line.
   These platform control rows stay fixed. Save status, errors and confirmations
   scroll with the body, assets and fields in one outer scroll view; stacked
-  feedback can scroll away in a short overlay or above the keyboard.
+  feedback can scroll away in a short overlay or above the keyboard. The Swift iPad
+  composer keeps its files and fields at the bottom instead, as described below.
 - **From** is a pop-up that always shows the sending mailbox and lists every
   mailbox in the Draft's
   [Mail Profile](private-inbox-storage.md#mail-profiles) that can send; a Draft never

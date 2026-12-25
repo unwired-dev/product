@@ -1188,7 +1188,7 @@ decides for what cannot be customized in a provided control:
     [the composer requirements](docs/product/messages-and-delivery.md#prototype-composer-presentation)
     and [ADR 0057](docs/adr/0057-present-composing-inside-the-mail-shell.md) keep. iPhone has a
     **Compose actions** menu beside Send, and the card has Expand and Discard Draft, as the dock
-    draws them, before Writing tools in the format bar.
+    draws them, before Writing tools in the format bar. The owner accepted this look on 25 December 2026.
   - Recipients and an iPad format bar that wrap have a 52pt line pitch, and so have To, Cc and Bcc when two of them
     have something to touch, so that their touch targets stay 8pt apart. No frame shows either.
   - Two spacings follow the frames instead of the 8pt dead zone. Undo, Redo and Close in iPhone's Format panel are 44pt
@@ -1201,11 +1201,13 @@ decides for what cannot be customized in a provided control:
   - An attachment stays 12pt above the floating buttons, as in 2758:3 and 2758:130. In 58:2328 and
     61:15364 the buttons cover its corner.
   - The buttons of the iPad format bar and dock header keep the frames' width and gaps (3137:797, 75:14829), which are
-    smaller than the 44pt targets and 8pt dead zones of 2806:213516.
+    smaller than the 44pt targets and 8pt dead zones of 2806:213516. The owner accepted these and the two
+    spacings above on 25 December 2026.
   - Every recipient is a token, as in the reply frames (77:18554, 77:18945). The New Message frames
     (3137:797, 3137:1835) draw the only recipient as plain text.
   - A reply docks under the reader, as in 75:14829 and 75:18023. The other reply frames (77:18554,
-    77:18945) draw it as a card. **Show Quoted Text** holds the quoted message.
+    77:18945) draw it as a card. A new reply starts empty, where the frames show typed text, and
+    **Show Quoted Text** holds the quoted message (accepted by the owner on 25 December 2026).
   - The files keep their place above the fields when iPhone's page scrolls. In 1720:21812 and
     1720:21908 the space between the text and the files is gone.
   - Add files is the system's menu, placed by the system. It has no Insert Image or Paste Image yet
