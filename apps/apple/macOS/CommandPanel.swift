@@ -378,8 +378,7 @@ struct CommandPanel: View {
       }
       .padding(6)
       .background(colors.panel.opacity(scheme == .light ? 0.6 : 0.9), in: .rect(cornerRadius: 12))
-      .glassEffect(in: .rect(cornerRadius: 12))
-      .shadow(color: colors.macPaletteShadow, radius: 8, y: 6)
+      .paletteGlass(cornerRadius: 12)
     }
     .font(.system(size: 13, weight: .regular)).buttonStyle(.plain)
     .foregroundStyle(colors.primary)

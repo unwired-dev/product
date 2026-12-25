@@ -1245,7 +1245,8 @@ example’s approval code and the empty Recovery Key field. Recovery shows the
 design example’s first Recovery Key; enter `9GFA` to open the Inbox. These builds do
 not contact an identity provider, request notification permission or submit
 enrollment or removal commands. Use the registration configuration for live
-account operations.
+account operations. Without the permission, **Preview** in the pilot's
+Notifications ends in its failure alert.
 
 For the [approved mobile retry and notification states](https://github.com/unwired-dev/product/issues/4290#issuecomment-7805982824),
 use `unavailable` to open Inbox Unavailable and retry into the local Inbox.
