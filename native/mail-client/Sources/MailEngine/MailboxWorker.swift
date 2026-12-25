@@ -390,7 +390,8 @@ public actor MailboxWorker {
         if folder.removal == "trash" { result.removedFolders[folder.name] = .trash }
         if folder.removal == "junk" { result.removedFolders[folder.name] = .spam }
       }
-      result.draftFolders = Set(folders.filter { $0.roles.contains("drafts") }.map(\.name))
+      result.draftFolders = Set(
+        folders.filter { $0.name != "INBOX" && $0.roles.contains("drafts") }.map(\.name))
       result.protectedFolders = Set(
         folders.filter {
           $0.roles.contains("trash") || $0.roles.contains("junk") || $0.roles.contains("drafts")

@@ -1353,7 +1353,8 @@ folders, or on its way to them, is the same message, under any Thread. The mailb
 keeps what this device moved into a folder until that folder's window or whole history is read
 again, or the folder is gone, so a failed read does not bring that message back. It keeps no
 recipients. A Gmail or Microsoft message saved both in Trash or Spam and elsewhere, because
-one of them was not read since it moved, counts as in Trash or Spam. When a search opens a
+one of them was not read since it moved, counts as in Trash or Spam. A Microsoft message that
+one saved folder has as a draft stays out in all of them, until Sent has it. When a search opens a
 message of an IMAP folder that the server has made anew, what was saved of the old one stays out.
 
 A Gmail or Microsoft message whose Archive still waits to be sent stays in the Thread. One moved

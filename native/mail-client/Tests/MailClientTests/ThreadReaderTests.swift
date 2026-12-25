@@ -111,6 +111,34 @@
       await window.close()
     }
 
+    // A draft keeps its ID when it moves or is sent, and one folder can be from before that.
+    @Test(arguments: [["ARCHIVE", "SENT", "INBOX"], ["INBOX", "SENT", "ARCHIVE"]])
+    func aMicrosoftDraftCountsOnceItIsInSent(order: [String]) async throws {
+      let outlook = try Outlook()
+      defer { Task { await outlook.close() } }
+      func draft(_ id: String, at second: Int) -> InboxMessage {
+        var draft = message(id, at: second, ["ARCHIVE"])
+        draft.draft = true
+        return draft
+      }
+      let rows = [
+        "ARCHIVE": [draft("2", at: 2), draft("3", at: 3)],
+        "SENT": [message("3", at: 3, ["SENT"], recipients: ["Mara"])],
+        // This window is from before the app asked for drafts.
+        "INBOX": [message("1", at: 1, ["INBOX"]), message("2", at: 2, ["INBOX"])],
+      ]
+      let state = InboxState(
+        messages: rows["INBOX"]!, checkpoint: .init(kind: "graph-listing"),
+        views: order.map { .init(label: $0, messages: rows[$0]!) })
+      _ = try await outlook.commit(
+        document: state.encoded(over: nil), expectedRevision: outlook.read().revision)
+      let window = try SearchCoordinator(
+        account: outlook.scope.account, profile: "personal",
+        workers: [MailboxWorker(mailbox: outlook, profile: "personal")])
+      #expect(try await companions(of: "1", in: window) == ["3"])
+      await window.close()
+    }
+
     // Trash was read after the move, but the folder the reply left could not be.
     @Test(arguments: [["ARCHIVE", "TRASH"], ["TRASH", "ARCHIVE"]])
     func aMicrosoftReplyInTrashStaysThere(order: [String]) async throws {
@@ -119,9 +147,12 @@
       let state = InboxState(
         messages: [message("1", at: 1, ["INBOX"])], checkpoint: .init(kind: "graph-listing"),
         views: order.map { folder in
-          .init(
+          // Only the Archive window knows that this one is a draft.
+          var draft = message("4", at: 4, [folder])
+          draft.draft = folder == "ARCHIVE" ? true : nil
+          return .init(
             label: folder,
-            messages: [message("2", at: 2, [folder])]
+            messages: [message("2", at: 2, [folder]), draft]
               + (folder == "TRASH" ? [message("3", at: 3, [folder])] : []))
         })
       _ = try await outlook.commit(
@@ -234,7 +265,12 @@
         ("Virtual", role, virtual + [saved(8, "Virtual", at: 8, "8")]),
       ]
       let archived = ["1.7.Virtual", "1.6.Virtual"]
-      #expect(try await companions(in: state(of: boxes)) == ["1.2.INBOX"] + archived + ["1.1.Sent"])
+      let whole = ["1.2.INBOX"] + archived + ["1.1.Sent"]
+      #expect(try await companions(in: state(of: boxes)) == whole)
+      // The Inbox stays the Inbox, whatever role the server gives it.
+      var odd = boxes
+      odd[0].role = "drafts"
+      #expect(try await companions(in: state(of: odd)) == whole)
       // Until all of Spam and Trash is saved, what only the virtual folder lists could be there.
       #expect(
         try await companions(in: state(of: boxes, whole: false)) == ["1.2.INBOX", "1.1.Sent"])
@@ -481,6 +517,20 @@
             ("INBOX", nil, [open]), ("Trash", "trash", [saved(1, "Trash", at: 6, "5")]),
             ("Virtual", role, [saved(3, "Virtual", at: 5, "5")]), ("Starred", "flagged", [second]),
           ])) == [])
+      // Nor does a copy that names the message return at another time than the one in Trash.
+      var trashed = saved(1, "Trash", at: 5, "5")
+      trashed.messageID = nil
+      // This one has the time of that copy alone.
+      var late = saved(1, "Marked", at: 6, "5")
+      late.messageID = nil
+      #expect(
+        try await companions(
+          in: state(of: [
+            ("INBOX", nil, [open]), ("Trash", "trash", [trashed]),
+            ("Virtual", role, [saved(3, "Virtual", at: 5, "5")]),
+            ("Starred", "flagged", [saved(1, "Starred", at: 6, "5")]),
+            ("Marked", "flagged", [late]),
+          ])) == [])
       // Without that name, either row can be the one in Trash.
       var nameless = saved(3, "Virtual", at: 5, "5")
       nameless.messageID = nil
@@ -506,6 +556,32 @@
       state.listsAll = false
       state.folders.removeLast()
       #expect(try await companions(in: state) == ["1.1.Sent"])
+      // It can name its copy of the reply, so its other row of that time is another message.
+      var naming = state
+      naming.mailboxes[3].cache.messages = [
+        saved(3, "Filed", at: 2, "2"), filed[times.firstIndex(of: 2)!],
+      ]
+      naming.mailboxes[0].cache.messages[0] = saved(1, "INBOX", at: 3, "1")
+      await #expect(throws: MailboxFailure.unavailable) { try await companions(in: naming) }
+      // Another such row there would be a message that no listed folder has.
+      var third = saved(3, "Filed", at: 1, "")
+      third.messageID = nil
+      state.mailboxes[3].cache.messages.append(third)
+      await #expect(throws: MailboxFailure.unavailable) { try await companions(in: state) }
+    }
+
+    @Test func messagesOfTwoSendersWithOneIDBothCount() async throws {
+      let forged = IMAPState.Message(
+        id: "1.1.Archive", folder: "Archive", uidValidity: 1, uid: 1, sender: "Eve",
+        address: "eve@example.org", subject: "Lisbon", preview: "",
+        receivedAt: "2026-12-01T10:00:03.000Z", unread: false, messageID: "<2@example.org>",
+        thread: "<1@example.org>")
+      #expect(
+        try await companions(
+          in: state(of: [
+            ("INBOX", nil, [saved(1, "INBOX", at: 1, "1")]), ("Archive", nil, [forged]),
+            ("Sent", "sent", [saved(1, "Sent", at: 2, "2")]),
+          ])) == ["1.1.Archive", "1.1.Sent"])
     }
 
     @Test func messagesOfOneSecondWithTheirOwnIDsAllCount() async throws {

@@ -149,29 +149,42 @@ extension MailboxWorker {
         && !(status.graph && row.message.isLegacySentDraft)
     }
     // A message found only there counts once it is known to be nowhere the Thread leaves out.
-    var elsewhere: [IMAPState.Message]? = [], named = [IMAPState.Message]()
+    var elsewhere: [IMAPState.Message]? = []
     if !alone {
       let listed = saved.rows.filter { !virtual($0) }.compactMap(\.source.imap)
       try await requireRoles(of: saved, thread: thread, listed: listed, in: inbox)
       if saved.rows.contains(where: virtual) {
-        let hidden = saved.rows.filter { !virtual($0) && $0.id != opened.id && !shows($0) }
+        var copies = saved.rows.compactMap(\.source.imap)
+        // Only these can be copies, out of all of Trash.
+        let subjects = Set(copies.map { [$0.address, $0.subject] })
         elsewhere = try await leftOut(of: saved, in: inbox).map {
-          $0 + saved.drafts + hidden.compactMap(\.source.imap)
+          ($0 + saved.drafts).filter { subjects.contains([$0.address, $0.subject]) }
         }
-        // Another folder can have the time of a copy that lacks the Message-ID.
-        named = saved.rows.compactMap(\.source.imap).filter {
-          elsewhere?.contains(where: $0.names) == true
+        // What a Message-ID ties to that mail counts as it, and can have the time of a copy that
+        // lacks one.
+        copies.removeAll { $0.messageID == nil }
+        while let left = elsewhere {
+          let same = copies.filter { copy in
+            left.contains {
+              status.virtualFolders.contains(copy.folder) ? copy.repeats($0) : copy.names($0)
+            }
+          }
+          if same.isEmpty { break }
+          elsewhere = left + same
+          let ids = Set(same.map(\.id))
+          copies.removeAll { ids.contains($0.id) }
         }
       }
     }
     func belongs(_ row: MailboxProjection.Row) -> Bool {
       guard !alone, virtual(row), let copy = row.source.imap else { return true }
-      return elsewhere.map { $0 + named }?.contains { left in
+      guard let elsewhere else { return false }
+      return !elsewhere.contains { left in
         // Its folder can list that message as another row, by its Message-ID.
         copy.repeats(left)
           && (copy.messageID != nil
-            || !named.contains { $0.folder == copy.folder && $0.names(left) })
-      } == false
+            || !elsewhere.contains { $0.folder == copy.folder && $0.names(left) })
+      }
     }
     let rows = saved.rows.sorted(by: MailboxProjection.Row.newer).filter {
       $0.id != opened.id && shows($0) && belongs($0)
@@ -199,12 +212,22 @@ extension MailboxWorker {
       return Set(kept).filter { !known.contains(Data($0.utf8)) }.sorted()
     }
     let unlisted = rows.filter { $0.message.thread?.rawValue == thread && !$0.message.isDraft }
-    let known = Set(listed.map(\.id))
-    guard
-      IMAPState.Message.grouped(listed + unlisted.compactMap(\.imap)).allSatisfy({
-        $0.contains { known.contains($0.id) }
-      })
-    else { throw MailboxFailure.unavailable }
+    guard !unlisted.isEmpty else { return }
+    // Without a Message-ID, which listed rows are one message is a guess that must not decide here.
+    let messages =
+      IMAPState.Message.grouped(listed.filter { $0.messageID != nil })
+      + listed.filter { $0.messageID == nil }.map { [$0] }
+    for rows in Dictionary(grouping: unlisted.compactMap(\.imap), by: \.folder).values {
+      let open = messages.filter { message in
+        !rows.contains { message.contains(where: $0.names) }
+      }
+      let others = rows.filter { row in
+        !messages.contains { $0.contains(where: row.names) }
+      }
+      guard IMAPState.Message.matched(others, to: open).count == others.count else {
+        throw MailboxFailure.unavailable
+      }
+    }
   }
 
   /// The mail that a virtual folder can repeat, but the Thread leaves out: all of Spam, Trash and
@@ -434,7 +457,18 @@ extension MailboxWorker {
         else {
           return
         }
-        if let other = candidates[message.id]?.message, place(other) > place(message) { return }
+        var message = message
+        if let other = candidates[message.id]?.message {
+          // A Microsoft draft keeps its ID when it moves, and one of the two folders can be from
+          // before the app asked for drafts. It also keeps it when it is sent, as Sent then shows.
+          let draft = message.draft == true || other.draft == true
+          if place(other) > place(message) {
+            if draft { candidates[message.id]?.message.draft = true }
+            return
+          }
+          if draft && other.draft != true && other.inView("SENT") { return }
+          if draft && !message.inView("SENT") { message.draft = true }
+        }
         candidates[message.id] = Row(
           window: window, message: message, folder: folder,
           searchRevision: coverage.revision)
