@@ -182,7 +182,12 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
     try #require(!list.actionFailed)
     let snapshot = try #require(list.snapshot)
     #expect(snapshot.rows.first { $0.id == id }?.message.unread == unread)
-    #expect(try await store.read().revision.number == snapshot.coverage.first?.revision)
+    // The provider's reply saves again, and the list follows it.
+    try await waitUntil {
+      let saved = try await store.read().revision.number
+      return list.snapshot?.pending == 0 && list.snapshot?.coverage.first?.revision == saved
+    }
+    #expect(list.snapshot?.rows.first { $0.id == id }?.message.unread == unread)
   }
 }
 
@@ -2556,6 +2561,8 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
     let inbox = try await worker.open(profile: "personal")
     let capped = try await worker.providerSearch("Synthetic message", in: inbox)
     #expect(capped.rows.count == 1000 && capped.limited)
+    // Microsoft ends there, so there is no next page to offer.
+    #expect(try await worker.find("Synthetic message", in: inbox).next == nil)
     let below = try await worker.providerSearch("Itinerary", in: inbox)
     #expect(below.rows.count == 1 && !below.limited)
     await worker.close(inbox)

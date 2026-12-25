@@ -45,8 +45,9 @@ public enum IMAPRequest: Sendable {
   case open, capabilities, list
   case examine(String), select(String)
   case newest(count: Int, total: Int), from(UInt32), envelopes([UInt32]), flags([UInt32])
-  case search(String, text: String, fields: [(key: String, value: String)]), sent(
-    String, messageID: String)
+  // The newest matches, of those with a lower UID than `below`.
+  case search(String, text: String, fields: [(key: String, value: String)], below: UInt32?)
+  case sent(String, messageID: String)
   case idle(String, seconds: Int)
   case mark(UInt32, flag: Flag, set: Bool)
   case move(UInt32, to: String, intent: String), copy(UInt32, to: String, intent: String), expunge(

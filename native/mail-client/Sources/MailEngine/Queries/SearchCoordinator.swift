@@ -32,8 +32,10 @@ public actor SearchCoordinator {
     case observePeers
     case peer(MailboxProjection.Coverage, openFailed: Bool = false)
     case older(MailboxProjection.Page)
-    case answered(MailboxScope, UUID, Result<MailboxWorker.Found, MailboxFailure>)
-    case searchAgain
+    // The failure is that of a later page, after those found.
+    case answered(
+      MailboxScope, UUID, Result<(MailboxWorker.Found, MailboxFailure?), MailboxFailure>)
+    case searchAgain, searchMore
     case pins
   }
 
@@ -52,6 +54,8 @@ public actor SearchCoordinator {
     var view: MailboxProjection.Coverage?
     // Whether `found` answers the latest request, and not the one before it.
     var current = false
+    // The request for the next page while it is sent, or its failure. `found` keeps its place.
+    var page: MailboxProjection.Server?
   }
 
   // How a live search waits for typing to pause. Tests end the pause themselves.
@@ -212,6 +216,7 @@ public actor SearchCoordinator {
     answer.stale = false
     answer.current = false
     answer.server = .searching
+    answer.page = nil
     answer.view = status
     answers[scope] = answer
     group.addTask {
@@ -223,11 +228,26 @@ public actor SearchCoordinator {
   /// A request already sent runs to completion. A closed search discards its answer.
   private func send(_ query: String, to source: Source, id: UUID) {
     let scope = source.worker.scope
-    guard answers[scope]?.id == id else { return }
+    guard let answer = answers[scope], answer.id == id else { return }
+    let earlier = answer.page == nil ? nil : answer.found
+    // A server asked again sends as many pages as it had, so that their matches stay.
+    let pages = earlier == nil ? answer.found?.pages ?? 1 : 1
     Task {
-      let result: Result<MailboxWorker.Found, MailboxFailure>
+      let result: Result<(MailboxWorker.Found, MailboxFailure?), MailboxFailure>
       do {
-        result = .success(try await source.worker.find(query, in: source.inbox))
+        var found = try await source.worker.find(query, after: earlier, in: source.inbox)
+        var failure: MailboxFailure?
+        // A newer search for this mailbox reads its own pages.
+        while failure == nil, found.pages < pages, found.next != nil, answers[scope]?.id == id {
+          do {
+            found.append(try await source.worker.find(query, after: found, in: source.inbox))
+          } catch let error as MailboxFailure where [.deviceRevoked, .locked].contains(error) {
+            throw error
+          } catch {
+            failure = error as? MailboxFailure ?? .unavailable
+          }
+        }
+        result = .success((found, failure))
       } catch MailboxFailure.deviceRevoked {
         // This also closes the account's other windows, even when this search has ended.
         _ = await revoke()
@@ -244,6 +264,7 @@ public actor SearchCoordinator {
   private func fail(_ scope: MailboxScope, _ reason: MailboxFailure) {
     answers[scope]?.found = nil
     answers[scope]?.rows = []
+    answers[scope]?.page = nil
     answers[scope]?.server = .failed(reason)
   }
 
@@ -942,6 +963,9 @@ extension SearchCoordinator {
   /// Asks the mail servers whose search failed. The other answers stay.
   package func searchAgain() { observer?.yield(.searchAgain) }
 
+  /// Asks each mail server that has more matches for its next page.
+  package func searchMore() { observer?.yield(.searchMore) }
+
   /// The page belongs to this subscription. Repeated callbacks from the same
   /// list end cannot advance the window twice.
   package func showOlder(_ page: MailboxProjection.Page) { observer?.yield(.older(page)) }
@@ -1120,26 +1144,57 @@ extension SearchCoordinator {
         case .answered(let scope, let id, let result):
           guard var answer = answers[scope], answer.id == id else { continue }
           switch result {
-          case .success(var found):
+          case .success((var found, let failure)):
             reload = []
+            if answer.page != nil, var earlier = answer.found {
+              earlier.append(found)
+              found = earlier
+              answer.page = nil
+              // Lists the answer again, with the new matches.
+              answer.bodiesChanged = true
+            } else {
+              answer.current = true
+              answer.page = failure.map(MailboxProjection.Server.failed)
+              answer.revision = -1
+            }
             found.keepPlaces(&places[scope, default: [:]], in: answer.view)
             answer.found = found
-            answer.current = true
-            answer.revision = -1
             answers[scope] = answer
           case .failure(let reason):
-            fail(scope, reason)
+            // A locked mailbox keeps nothing, even when it can be read again by now.
+            if answer.page != nil, reason != .locked {
+              answers[scope]?.page = .failed(reason)
+            } else {
+              fail(scope, reason)
+            }
             reload = [scope]
           }
         case .searchAgain:
           for (scope, answer) in answers {
+            if case .failed = answer.page {
+              // Its matches stay until the server has answered from the start.
+              answers[scope]?.stale = true
+              continue
+            }
             switch answer.server {
             case .failed: break
             case .limited
-            where !(current.rows + current.online).contains { $0.id.thread.scope == scope }: break
+            where answer.found?.next == nil
+              && !(current.rows + current.online).contains { $0.id.thread.scope == scope }:
+              break
             default: continue
             }
             answers[scope] = Answer(stale: true)
+          }
+          reload = []
+        case .searchMore:
+          for (scope, answer) in answers
+          where answer.current && answer.found?.next != nil && answer.page != .searching {
+            guard let source = sources[scope] else { continue }
+            let id = UUID()
+            answers[scope]?.id = id
+            answers[scope]?.page = .searching
+            send(query, to: source, id: id)
           }
           reload = []
         case .older(let page):
@@ -1219,7 +1274,11 @@ extension SearchCoordinator {
           for index in next.coverage.indices {
             let scope = next.coverage[index].scope
             let answer = answers[scope]
-            if let answer { next.coverage[index].server = answer.server }
+            if let answer {
+              next.coverage[index].server = answer.page ?? answer.server
+              next.coverage[index].hasNextMatches = answer.current && answer.found?.next != nil
+              next.coverage[index].cut = answer.current && answer.found?.cut == true
+            }
             let unreadOnly =
               filter?.gmailRequiresUnread == true && sources[scope]?.worker.provider == "gmail"
             let rows = (answer?.rows ?? []).map {

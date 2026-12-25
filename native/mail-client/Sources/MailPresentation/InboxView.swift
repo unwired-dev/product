@@ -907,6 +907,7 @@ struct MailWindow<Document: View, Settings: View>: View {
                 ServerResults(
                   status: search, query: shownQuery, catalog: catalog, colors: colors,
                   compact: compact, scale: scale,
+                  more: { Task { await model.searchMore() } },
                   retry: { Task { await model.searchAgain(connections) } }
                 ) {
                   ForEach(snapshot.online) { messageRow($0, separator: true) }

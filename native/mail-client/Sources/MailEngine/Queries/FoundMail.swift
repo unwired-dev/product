@@ -18,27 +18,53 @@ extension MailboxWorker {
     private var imap = [(match: IMAPState.Message, saved: IMAPState.Message?)]()
     private var folders = [IMAPState.Folder]()
     private var places = [String: String?]()
-    let limited: Bool
+    /// Where the server's next page starts.
+    enum Next: Sendable { case link(String), folders([IMAPReader.Unread]) }
+    private(set) var next: Next?
+    /// The links that led to the pages here.
+    private(set) var links = Set<String>()
+    private(set) var pages = 1
+    /// The server ended the search without its last matches, or left a folder out.
+    private(set) var cut: Bool
+    /// Whether the server has more matches than it sent.
+    var limited: Bool { next != nil || cut }
     /// The last commit this answer follows.
     var revision: MailboxRevision
 
     init(
-      _ rows: [InboxMessage], saved state: InboxState, limited: Bool, revision: MailboxRevision
+      _ rows: [InboxMessage], saved state: InboxState, next: String?, cut: Bool,
+      revision: MailboxRevision
     ) {
       let saved = state.saved(Set(rows.map(\.id)))
       matches = rows.map { .init(message: $0, place: state.place(of: $0), saved: saved[$0.id]) }
-      self.limited = limited
+      self.next = next.map(Next.link)
+      self.cut = cut
       self.revision = revision
     }
 
     init(
       imap rows: [IMAPState.Message], folders: [IMAPState.Folder], saved state: IMAPState,
-      limited: Bool, revision: MailboxRevision
+      next: [IMAPReader.Unread], cut: Bool, revision: MailboxRevision
     ) {
       imap = rows.map { ($0, state.saved($0)) }
       self.folders = folders
-      self.limited = limited
+      self.next = next.isEmpty ? nil : .folders(next)
+      self.cut = cut
       self.revision = revision
+    }
+
+    /// Adds the server's next page. Mail that arrives between two pages can shift a match onto
+    /// both.
+    mutating func append(_ page: Found) {
+      let known = Set(matches.map(\.message.id) + imap.map(\.match.id))
+      matches += page.matches.filter { !known.contains($0.message.id) }
+      imap += page.imap.filter { !known.contains($0.match.id) }
+      folders = page.folders
+      if case .link(let link) = next { links.insert(link) }
+      next = page.next
+      pages += 1
+      cut = cut || page.cut
+      if page.revision.number < revision.number { revision = page.revision }
     }
 
     /// A match stays bound to the place where the search first found it, in saved mail or in an
