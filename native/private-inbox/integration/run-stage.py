@@ -66,7 +66,9 @@ def interrupt(signum, frame):
 
 
 def capture_stall(event):
-    record(f"{event}, load {os.getloadavg()[0]:.0f} on {os.cpu_count()} CPUs")
+    with contextlib.suppress(OSError):
+        event += f", load {os.getloadavg()[0]:.0f} on {os.cpu_count()} CPUs"
+    record(event)
     prefix = probe / f"stall-{stage}-{int(time.time())}"
     # Other runs on this Mac have their own StorageHost. Ours is in this run's
     # simulator, or in its probe directory on macOS.
