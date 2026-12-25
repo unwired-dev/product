@@ -160,10 +160,13 @@ gh run list --workflow testflight.yml --limit 3
 gh workflow disable testflight.yml
 ```
 
-Disabling the workflow again at once keeps the nightly from uploading Swift over the reversal, and
-the listed run continues. A run from `main` also deploys the current `main` backend, whatever the
-commit, so check first that the legacy build works with it. An iOS upload reaches both iPhone and
-iPad. Connect the device only to install the build over the Swift one, without deleting the app, then repeat the
+Disabling the workflow again keeps later nightlies from uploading Swift over the reversal. A nightly
+that started before the last line continues. List the unfinished runs as in [Stop](#stop), cancel
+every run except the reversal, and list again to check that only it is left.
+
+A run from `main` also deploys the current `main` backend, whatever the commit, so check first that
+the legacy build works with it. An iOS upload reaches both iPhone and iPad. Connect the device only
+to install the build over the Swift one, without deleting the app, then repeat the
 [daily check](#daily-check). Only the owner enables the workflow again.
 
 ## Keep during the rollout
