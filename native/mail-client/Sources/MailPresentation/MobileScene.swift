@@ -231,7 +231,9 @@ struct InboxFilter: Equatable {
   var collapsed = Set<String>()
   /// Mailboxes takes the list's place: iPhone's first page, and the sidebar of an iPad window that
   /// is too narrow for three columns.
-  var showsMailboxes = false
+  var showsMailboxes = false {
+    didSet { if showsMailboxes { inbox.forgetStep() } }
+  }
   private(set) var inbox: InboxModel
   /// The selection always names one of `connections`, which a scene never changes.
   var connection: InboxConnection {
@@ -815,6 +817,7 @@ struct InboxFilter: Equatable {
       let row = snapshot.rows.first {
         requested.thread ? $0.id.thread.thread == requested.id : $0.id.message == requested.id
       }
+      inbox.forgetStep()
       inbox.select(row?.id)
       failure = false
       guard row == nil else { return }
@@ -831,6 +834,13 @@ struct InboxFilter: Equatable {
     }
   }
 
+  /// When the Inbox that iPad's heading names was last up to date: its oldest shown mailbox. Only
+  /// the Inbox saves that time, and Sync Status speaks for a mailbox that is not up to date.
+  var updatedAt: Date? {
+    guard destination.isInbox, inbox.syncStatus == .idle else { return nil }
+    return inbox.syncRows(connections).updated
+  }
+
   var showsCurrentResults: Bool {
     inbox.loadedQuery == query
       && (!searching || !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -838,10 +848,36 @@ struct InboxFilter: Equatable {
 
   func visibleRows(_ rows: [MailboxProjection.Row], now: Date) -> [MailboxProjection.Row] {
     guard showsCurrentResults else { return [] }
-    guard filtering && !searching else { return rows }
-    return rows.filter {
-      !filter.excluded.contains($0.id.thread.scope) && filter.includes($0.message, now: now)
-    }
+    return rows.filter { shows($0, now: now) }
+  }
+
+  private func shows(_ row: MailboxProjection.Row, now: Date) -> Bool {
+    guard filtering && !searching else { return true }
+    return !filter.excluded.contains(row.id.thread.scope) && filter.includes(row.message, now: now)
+  }
+
+  /// The messages that the list shows above and below the open one, and the older mail to load while
+  /// none is below, because the reader covers the end of the list, which loads it otherwise.
+  struct ReaderNeighbors {
+    var previous, next: MailboxProjection.ID?
+    var older: MailboxProjection.Page?
+  }
+
+  /// Opening a message can end its own place in a filtered list, so the whole list's order finds its
+  /// neighbors. A message held outside the list has none.
+  var readerNeighbors: ReaderNeighbors {
+    guard !composing, showsCurrentResults, let snapshot = inbox.snapshot else { return .init() }
+    let rows = snapshot.rows + snapshot.online
+    guard let index = rows.firstIndex(where: { $0.id == inbox.selection }) else { return .init() }
+    let now = Date.now
+    let next = rows[(index + 1)...].first { shows($0, now: now) }?.id
+    return ReaderNeighbors(
+      previous: rows[..<index].last { shows($0, now: now) }?.id, next: next,
+      older: next == nil && !searching ? snapshot.nextPage : nil)
+  }
+
+  func step(to neighbor: KeyPath<ReaderNeighbors, MailboxProjection.ID?>) {
+    if let id = readerNeighbors[keyPath: neighbor] { inbox.step(to: id) }
   }
 
   func applyFilter(_ value: InboxFilter) {

@@ -5,6 +5,7 @@
   @testable import MailPresentation
   import MailScenarios
   import SwiftUI
+  import Synchronization
   import Testing
 
   /// Reads the inbox again on each change, as the app's window does.
@@ -31,6 +32,47 @@
         },
         drafts: DraftRepository(DraftFixture()), outbox: nil, catalog: InterfaceCatalog(),
         preferences: preferences)
+    }
+
+    @Test func inboxHeadingNamesItsOldestUpdate() async throws {
+      let store = Gmail(count: 1)
+      let time = Mutex<Int64>(1_797_242_410_000)
+      let workers = [
+        MailboxWorker(mailbox: store, profile: "personal", now: { time.withLock { $0 } }),
+        MailboxWorker(
+          mailbox: Gmail(count: 1), profile: "personal", now: { 1_797_242_420_000 }),
+      ]
+      let mobile = scene(workers)
+      mobile.navigate(.list(.allInboxes))
+      let watch = Task { await mobile.observe() }
+      defer { watch.cancel() }
+      try await workers[0].refresh(allowBackfill: { false })
+      try await waitUntil {
+        mobile.inbox.snapshot?.coverage.contains { $0.synchronizedAt != nil } == true
+      }
+      #expect(mobile.updatedAt == nil)
+      try await workers[1].refresh(allowBackfill: { false })
+      try await waitUntil { mobile.updatedAt != nil }
+      #expect(mobile.updatedAt == Date(timeIntervalSince1970: 1_797_242_410))
+      // A failed refresh keeps the saved time but not the claim of being up to date.
+      await store.failRequests(.unavailable)
+      try? await workers[0].refresh(allowBackfill: { false })
+      try await waitUntil { mobile.inbox.syncStatus == .attention(count: 1) }
+      #expect(mobile.updatedAt == nil)
+      #expect(mobile.inbox.snapshot?.coverage.allSatisfy { $0.synchronizedAt != nil } == true)
+      await store.failRequests(nil)
+      time.withLock { $0 = 1_797_242_430_000 }
+      // Its next refresh leaves the other mailbox as the oldest.
+      try await workers[0].refresh(allowBackfill: { false })
+      try await waitUntil { mobile.updatedAt == Date(timeIntervalSince1970: 1_797_242_420) }
+      mobile.navigate(.list(.mailbox(workers[0].scope, folder: "Label_2")))
+      let label = Task { await mobile.observe() }
+      defer { label.cancel() }
+      try await waitUntil {
+        mobile.inbox.syncStatus == .idle
+          && mobile.inbox.syncRows(mobile.connections).updated != nil
+      }
+      #expect(mobile.updatedAt == nil)
     }
 
     @Test func sidebarFollowsMailboxesTheWindowDoesNotList() async throws {
@@ -678,6 +720,101 @@
       // The reader's actions check the message against the mailbox as it is now.
       try await waitUntil { (try? await mobile.inbox.presentation?.requireCurrent()) != nil }
       #expect(mobile.inbox.body != nil && !mobile.inbox.readerFailed)
+    }
+
+    @Test func readerStepsFollowTheFilteredList() async throws {
+      let store = Gmail(count: 4)
+      let worker = await store.worker()
+      try await worker.refresh(allowBackfill: { false })
+      let mobile = scene([worker])
+      mobile.navigate(.list(.allInboxes))
+      let watch = Task { await mobile.observe() }
+      defer { watch.cancel() }
+      try await waitUntil { mobile.inbox.snapshot?.rows.count == 4 }
+      #expect(mobile.readerNeighbors.next == nil && mobile.readerNeighbors.previous == nil)
+      let ids = try #require(mobile.inbox.snapshot).rows.map(\.id)
+      mobile.inbox.select(ids[0])
+      #expect(mobile.readerNeighbors.previous == nil && mobile.readerNeighbors.next == ids[1])
+
+      // Reading the open message and the one below takes both out of the Unread list.
+      mobile.applyFilter(InboxFilter())
+      mobile.inbox.select(ids[1])
+      for id in ids[1...2] {
+        await store.change([id.message], to: ["INBOX"], event: "labelsRemoved")
+      }
+      try await worker.refresh(allowBackfill: { false })
+      try await waitUntil {
+        mobile.inbox.snapshot?.rows.filter { !$0.message.unread }.count == 2
+      }
+      #expect(mobile.readerNeighbors.previous == ids[0] && mobile.readerNeighbors.next == ids[3])
+      mobile.step(to: \.next)
+      #expect(mobile.inbox.selection == ids[3])
+      #expect(mobile.readerNeighbors.next == nil && mobile.readerNeighbors.previous == ids[0])
+
+      // A wide list shows the stepped row beside the reader. Back returns to it, or to the nearest
+      // one still listed, once.
+      let rows = try #require(mobile.inbox.snapshot).rows
+      #expect(mobile.inbox.takeStep(in: rows) == ids[3])
+      mobile.inbox.select(nil)
+      #expect(mobile.inbox.takeStep(in: Array(rows[...1])) == ids[1])
+      #expect(mobile.inbox.takeStep(in: rows) == nil)
+      // The row above is nearer once the one below left too, as with a Thread moved to Spam.
+      mobile.inbox.step(to: ids[1])
+      mobile.inbox.select(nil)
+      #expect(mobile.inbox.takeStep(in: [rows[0], rows[3]]) == ids[0])
+      // Mail that joined the list after the step counts too, while the stepped message is listed.
+      mobile.inbox.select(ids[0])
+      mobile.step(to: \.next)
+      await store.change(["5"], to: ["INBOX", "UNREAD"], event: "messagesAdded")
+      try await worker.refresh(allowBackfill: { false })
+      try await waitUntil { mobile.inbox.snapshot?.rows.count == 5 }
+      let joined = try #require(mobile.inbox.snapshot).rows.filter { !ids.contains($0.id) }
+      mobile.inbox.select(nil)
+      #expect(joined.count == 1 && mobile.inbox.takeStep(in: joined) == joined.first?.id)
+      // Opening another message, as a notification does, ends that.
+      mobile.inbox.select(ids[0])
+      mobile.step(to: \.next)
+      mobile.inbox.select(ids[2])
+      mobile.inbox.select(nil)
+      #expect(mobile.inbox.takeStep(in: rows) == nil)
+      // So does another list, as at the end of a Search.
+      mobile.inbox.select(ids[0])
+      mobile.step(to: \.next)
+      #expect(mobile.inbox.selection == ids[3])
+      watch.cancel()
+      await watch.value
+      #expect(mobile.inbox.takeStep(in: rows) == nil)
+    }
+
+    @Test func theLastMessageLoadsOlderMailBehindTheReader() async throws {
+      let store = Gmail(count: 310)
+      let worker = await store.worker()
+      try await worker.refresh()
+      let mobile = scene([worker])
+      mobile.navigate(.list(.allInboxes))
+      let watch = Task { await mobile.observe() }
+      defer { watch.cancel() }
+      try await waitUntil { mobile.inbox.snapshot?.nextPage != nil }
+      let rows = try #require(mobile.inbox.snapshot).rows
+      mobile.inbox.select(rows.first?.id)
+      #expect(mobile.readerNeighbors.older == nil)
+      // A message held outside the list has no neighbors and loads nothing.
+      let listed = Set(rows.map(\.id.message))
+      let held = try #require((1...310).map(String.init).first { !listed.contains($0) })
+      #expect(
+        await mobile.inbox.reveal(
+          held, thread: false, in: store.scope, since: mobile.inbox.selections))
+      #expect(mobile.inbox.selected?.id.message == held && mobile.inbox.snapshot?.nextPage != nil)
+      #expect(mobile.readerNeighbors.older == nil && mobile.readerNeighbors.previous == nil)
+      mobile.inbox.select(rows.last?.id)
+      #expect(mobile.readerNeighbors.older != nil)
+      // The first pages can hold only listed mail, so the reader asks for each in turn.
+      while let page = mobile.readerNeighbors.older {
+        await mobile.inbox.showOlder(page)
+        try await waitUntil { mobile.readerNeighbors.older != page }
+      }
+      let next = try #require(mobile.readerNeighbors.next)
+      #expect(!rows.contains { $0.id == next })
     }
 
     @Test func aRemovedLabelLeavesTheOpenMessageUnread() async throws {

@@ -232,7 +232,9 @@
                 ForEach(mailboxes, id: \.worker.scope) { mailbox in
                   let scope = mailbox.worker.scope
                   let included = !draft.excluded.contains(scope)
-                  if scope != mailboxes.first?.worker.scope { Divider() }
+                  if scope != mailboxes.first?.worker.scope {
+                    colors.separator.frame(height: 1)
+                  }
                   Button {
                     if included {
                       draft.excluded.insert(scope)

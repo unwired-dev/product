@@ -98,6 +98,10 @@ public enum MobileMailbox: String, Sendable {
         "receivedAt": date.ISO8601Format(), "unread": !read,
         "labels": read ? ["INBOX"] : ["INBOX", "UNREAD"],
       ])
+      // The iPad frames show attachments on these messages.
+      if tablet, ["lease", "apartments", "roadmap"].contains(id) {
+        rows[rows.count - 1]["attachment"] = true
+      }
       var paragraphs = ana ? PilotTrace.paragraphs : [text]
       let newsletter = sample == .reading && example == .notes
       if newsletter {
@@ -224,6 +228,7 @@ public enum MobileMailbox: String, Sendable {
     let document = try json([
       "version": 1, "messages": rows, "labels": labels, "views": views,
       "checkpoint": ["kind": "current", "historyId": "1"],
+      "synchronizedAt": now.ISO8601Format(.init(includingFractionalSeconds: true)),
     ])
     return (document, bodies, unread)
   }
