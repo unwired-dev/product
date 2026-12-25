@@ -20,7 +20,7 @@
       view = WKWebView(
         frame: CGRect(x: 0, y: 0, width: 340, height: 1), configuration: configuration)
       layout.attach(to: view, in: viewport)
-      viewport.hold = { [unowned self] in moved += $0 }
+      viewport.hold = { [weak self] in self?.moved += $0 }
       view.loadHTMLString(rich.document, baseURL: nil)
       let view = view
       try await waitUntil { !view.isLoading }

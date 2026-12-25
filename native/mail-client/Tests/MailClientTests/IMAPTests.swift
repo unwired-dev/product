@@ -891,10 +891,9 @@ func imapRepeatsARefusedReadThePersonAskedFor(unreadSince: Bool, restarting: Boo
   func names() async throws -> [String]? { try await state().pass("INBOX")?.segments.map(\.name) }
   func draft() async throws -> Bool {
     let pass = try #require(try await state().pass("INBOX"))
-    for page in pass.segments.indices {
-      if try await pass.page(page, from: store).contains(where: { $0.draft == true }) {
-        return true
-      }
+    for page in pass.segments.indices
+    where try await pass.page(page, from: store).contains(where: { $0.draft == true }) {
+      return true
     }
     return false
   }
