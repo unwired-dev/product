@@ -137,11 +137,13 @@
 
     public init() {}
 
-    /// Forgets the mailboxes that a replaced runtime no longer has, and everything at sign-out or
-    /// for another account, because a refusal need not name a mailbox.
-    public func keep(_ connections: [InboxConnection]) {
+    /// Forgets the mailboxes that a replaced runtime no longer has, and everything for another
+    /// account, because a refusal need not name a mailbox. While the account's runtime is
+    /// unavailable there are no connections to compare, so everything stays.
+    public func keep(_ connections: [InboxConnection]?) {
+      guard let connections else { return }
       let current = connections.first?.worker.scope.account
-      if current == nil || current != account { profiles = [:] }
+      if current != account { profiles = [:] }
       account = current
       for notices in profiles.values { notices.keep(connections) }
     }

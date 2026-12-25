@@ -3652,9 +3652,9 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
     #expect(inbox.model.notices.refusedStars.isEmpty)
   }
 
-  @Test(arguments: [true, false]) @MainActor func macForgetsRefusalsOfAnotherAccount(
-    signedOut: Bool
-  ) async throws {
+  @Test @MainActor func macKeepsRefusalsWhileTheRuntimeIsReplacedButNotForAnotherAccount()
+    async throws
+  {
     let home = InboxConnection(
       address: "home@example.org", worker: await Gmail(count: 1).worker()
     ) {}
@@ -3667,11 +3667,12 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
     inbox.share(notices)
     // A failed Pin names no mailbox.
     inbox.model.notices.reject(nil)
+    // Another device removed a mailbox, so the runtime is gone until its replacement opens.
+    notices.keep(nil)
     notices.keep([home])
     let replaced = try #require(MacInbox(profile: "personal", connections: [home]))
     replaced.share(notices)
     #expect(replaced.model.actionFailed)
-    if signedOut { notices.keep([]) }
     notices.keep([next])
     let other = try #require(MacInbox(profile: "personal", connections: [next]))
     other.share(notices)

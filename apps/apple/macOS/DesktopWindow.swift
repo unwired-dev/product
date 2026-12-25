@@ -12,7 +12,7 @@ import SwiftUI
   let window: NSWindow
   private(set) var inbox: MacInbox?
   private(set) var mail: MacMail?
-  @ObservationIgnored private let notices = MacNotices()
+  @ObservationIgnored private var notices = MacNotices()
   private var app: UnwiredMac { .shared }
   private var catalog: InterfaceCatalog { app.catalog }
   private weak var origin: DesktopWindow?
@@ -132,7 +132,7 @@ import SwiftUI
   func connect(_ current: MacMail?) {
     guard !closed, mail !== current else { return }
     inbox?.keepFailures()
-    notices.keep(current?.connections ?? [])
+    notices.keep(current?.connections)
     if mail != nil {
       pendingMessage = false
       composer?.tearDown()
@@ -152,6 +152,12 @@ import SwiftUI
     let restored = place.flatMap { current.profiles[$0.profile] == nil ? nil : $0.profile }
     select(restored ?? current.startupProfile, place: place)
     preservingPlace = place != nil && restored == nil
+  }
+
+  /// The next person to sign in must not see what this one's providers refused.
+  func signedOut() {
+    connect(nil)
+    notices = MacNotices()
   }
 
   func select(_ id: String, place: MacPlace? = nil) {
