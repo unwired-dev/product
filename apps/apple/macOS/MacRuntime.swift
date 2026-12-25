@@ -196,6 +196,7 @@ import Observation
           case .signedOut, .interrupted, .removing:
             unsaved = []
             drafts = nil
+            for host in UnwiredMac.shared.inboxes { host.signedOut() }
           }
           // AppKit can restore several old Inbox windows. Only one may enter setup or
           // inherit the newly connected account.

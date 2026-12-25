@@ -165,12 +165,53 @@ extension InterfaceCatalog {
   }
 #endif
 
-/// iPhone and iPad show no toast for Move to Inbox from Trash, and the reader it closes takes
-/// VoiceOver's focus along.
-@MainActor func announceRestore(_ catalog: InterfaceCatalog) {
-  var text = AttributedString(catalog.text("inbox.changed.restore"))
+/// iPhone and iPad show no toast for a change without Undo: Move to Inbox from Trash, whose reader
+/// closes with VoiceOver's focus, and the star, which nothing on screen shows.
+@MainActor func announceChange(_ change: String, _ catalog: InterfaceCatalog) {
+  var text = AttributedString(catalog.text("inbox.changed." + change))
   text.accessibilitySpeechAnnouncementPriority = .high
   AccessibilityNotification.Announcement(text).post()
+}
+
+/// Names a star change that its provider refused, over the reader or whatever else is open. The next
+/// refusal follows once the person has read this one.
+struct StarRefusal: ViewModifier {
+  let notices: InboxModel.Notices
+  let connections: [InboxConnection]
+  let catalog: InterfaceCatalog
+  var active = true
+  @State private var shown: UUID?
+
+  func body(content: Content) -> some View {
+    // A reply can still arrive for a mailbox that was removed meanwhile. Its mail stays unnamed.
+    let waiting =
+      active
+      ? notices.refusedStars.filter { star in connections.contains { $0.id == star.scope } } : []
+    let current = waiting.first { $0.id == shown }
+    content
+      .alert(
+        current.map(text) ?? "",
+        isPresented: Binding(
+          get: { current != nil },
+          set: { if !$0 { notices.refusedStars.removeAll { $0.id == shown } } })
+      ) {
+        Button(catalog.text("common.ok")) {}
+      }
+      .onChange(of: current == nil ? waiting.first?.id : nil, initial: true) { _, next in
+        if let next { shown = next }
+      }
+  }
+
+  private func text(_ refused: InboxModel.Notices.RefusedStar) -> String {
+    let connection = connections.first { $0.id == refused.scope }
+    let subject = refused.message.subject
+    return catalog.text(
+      refused.starred ? "gmailActions.rejected_star" : "gmailActions.rejected_unstar",
+      values: [
+        "provider": connection?.providerName(catalog) ?? "",
+        "subject": subject.isEmpty ? catalog.text("notifications.noSubject") : subject,
+      ])
+  }
 }
 
 /// What the toast says the last change did.
@@ -187,6 +228,8 @@ struct ChangeLabel: View {
       Label(catalog.text("inbox.changed.restore"), systemImage: "tray.and.arrow.down")
     case .move: Label(catalog.text("inbox.changed.move"), systemImage: "folder")
     case .toggleRead: Label(catalog.text("inbox.changed.toggleRead"), systemImage: "envelope")
+    case .star(true): Label(catalog.text("inbox.changed.star"), systemImage: "star")
+    case .star(false): Label(catalog.text("inbox.changed.unstar"), systemImage: "star.slash")
     }
   }
 }
@@ -454,8 +497,10 @@ struct MailWindow<Document: View, Settings: View>: View {
                     CommandInput(scene: mobile)
                   } else {
                     VStack(spacing: 0) {
-                      Text(title).font(.headline).foregroundStyle(colors.primary)
-                      Text(subtitle).font(.caption).foregroundStyle(colors.secondary)
+                      Text(title).font(.headline).lineHeight(.multiple(factor: 22 / 17))
+                        .foregroundStyle(colors.primary)
+                      Text(subtitle).font(.caption).lineHeight(.multiple(factor: 16 / 12))
+                        .foregroundStyle(colors.secondary)
                     }
                     .lineLimit(type.isAccessibilitySize ? nil : 1).frame(maxWidth: .infinity)
                     .accessibilityElement(children: .combine)
@@ -923,6 +968,8 @@ struct MailWindow<Document: View, Settings: View>: View {
                     #if os(macOS)
                       // The frames leave 4pt more above each later day than above the first.
                       .padding(.top, index == 0 ? 0 : MailSpacing.xs)
+                    #else
+                      .padding(.top, compact ? 0 : 5 * scale)
                     #endif
                 }
                 messageRow(row, separator: marks.separator).id(row.id)

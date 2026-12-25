@@ -414,7 +414,7 @@ struct InboxFilter: Equatable {
     guard composer == nil else { return }
     inbox.change(.restore, id, removed: role) { [weak self] in
       guard let self else { return }
-      announceRestore(catalog)
+      announceChange("restore", catalog)
       if compact, inbox.selection == id { inbox.select(nil) }
     }
   }
@@ -528,13 +528,6 @@ struct InboxFilter: Equatable {
       }
       composer?.senders = senders
     }
-  }
-
-  func mailboxLabel(for id: MailboxProjection.ID) -> String? {
-    guard combined,
-      let mailbox = profileMailboxes.first(where: { $0.worker.scope == id.thread.scope })
-    else { return nil }
-    return catalog.text("inbox.inMailbox", values: ["mailbox": mailbox.address])
   }
 
   /// The providers, by Profile, of the mailboxes that wait for sign-in. They have no connection.

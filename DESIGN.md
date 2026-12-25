@@ -669,7 +669,9 @@ form accessories, keyboards, status bar).
   ([#845](https://github.com/unwired-dev/product/issues/845)), shows its outcome as a toast with Undo
   until the next outcome. On Mac every move does, never in the list, with Undo
   where it can be reversed (#2814). Move to Inbox from Trash has no Undo: in the
-  Swift clients its toast leaves after 6 seconds on Mac, and iPhone and iPad show none. Window preferences follow the
+  Swift clients its toast leaves after 6 seconds on Mac, and iPhone and iPad show none.
+  Star and Remove Star follow the same rule in the Swift clients: the Mac's toast says
+  Starred or Star Removed, and iPhone and iPad only announce it. Window preferences follow the
   [delivery requirements](docs/product/messages-and-delivery.md#authored-content-and-delivery-attempts).
   [Outbox rows](docs/outbox.md#sending) show waiting, refusal and unknown-outcome
   states with recovery controls after the toast ends. On iPhone the reason shows
@@ -1194,6 +1196,9 @@ decides for what cannot be customized in a provided control:
   frames (112:29563, 113:32785) draw the panel #1A1A1A. The system glass makes it #1D1D1D on the
   Mac and #171717 on iPad. In Light, the Mac's is #FAFAFA for #F8F8F8. The panel's 1pt rim is the
   system glass's too.
+- **Swift Inbox title on iPhone:** the system's navigation bar centres the title and its subtitle
+  at y84, level with its own buttons, where the frames (39:36, 41:1028) centre them at y87. Both
+  lines sit 3pt higher than the frames ([#4695](https://github.com/unwired-dev/product/issues/4695)).
 - **Swift reader toolbar on iPhone and iPad:** the system sets its place, the space between its
   buttons and the size of their symbols; `font`, `imageScale` and extra safe area change none of
   them. On iPad (70:10332, 70:10711) its centre is at y54, where the frames draw it at y68. Its

@@ -521,6 +521,10 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
       ) {
         Button(scene.catalog.text("common.ok")) {}
       }
+      .modifier(
+        StarRefusal(
+          notices: scene.inbox.notices, connections: scene.connections, catalog: scene.catalog,
+          active: scene.presentsSettingsCover == cover))
     }
 
     func commandsOverlay(_ scene: MobileScene, sheet: Bool) -> some View {
@@ -733,6 +737,20 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
               symbol: pinned ? "pin.slash" : "pin", shortcut: "⇧L",
               action: { scene.setPin(row, pinned: !pinned) },
               keywords: scene.catalog.text("commands.keywords." + action)))
+        }
+        if current, let target, let row = inbox.selected, inbox.canStar(row) {
+          let starred = row.message.starred
+          let action = starred ? "unstar" : "star"
+          rows.append(
+            Command(
+              group: group, title: text("gmailActions.label." + action),
+              symbol: starred ? "star.slash" : "star", shortcut: nil,
+              action: {
+                inbox.change(.star(!starred), target) { [catalog = scene.catalog] in
+                  announceChange(action, catalog)
+                }
+              },
+              keywords: text("commands.keywords." + action)))
         }
         if current, let target, !inbox.readOnly, let row = inbox.selected, inbox.canMarkRead(row) {
           let unread = row.message.unread
@@ -995,8 +1013,10 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
               } label: {
                 HStack(spacing: compact ? MailSpacing.m : 10) {
                   // The picker's folder symbols are a step smaller than the commands', as drawn.
+                  // On iPad the frames draw the star smaller than the other commands too.
+                  let star = row.symbol.hasPrefix("star")
                   let symbolFont: Font =
-                    moving ? .subheadline : (compact ? .body : .subheadline)
+                    moving ? .subheadline : (compact ? .body : star ? .footnote : .subheadline)
                   Group {
                     Image(systemName: row.symbol).font(symbolFont)
                       .imageScale(

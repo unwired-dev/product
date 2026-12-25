@@ -92,7 +92,9 @@
       "spam": "Moved to Spam",
       "restore": "Moved to Inbox",
       "move": "Moved",
-      "toggleRead": "Read Status Changed"
+      "toggleRead": "Read Status Changed",
+      "star": "Starred",
+      "unstar": "Star Removed"
     },
     "spokenRow": "{{sender}}, {{subject}}",
     "spokenRow_unread": "Unread, {{sender}}, {{subject}}",
@@ -222,8 +224,6 @@
     "respondFailed": "The reply or forward didn’t open. Choose Reply or Forward again.",
     "forwardFailed": "Couldn’t forward this message",
     "forwardFailedDetail": "Its attachments couldn’t be checked. Open the message again when you’re online, then choose Forward.",
-    "recipientsMailbox": "{{recipients}} · {{mailbox}}",
-    "mailboxRecipients": "{{mailbox}}\n{{recipients}}",
     "openFailed": "Couldn’t open mail",
     "actionFailed": "Couldn’t complete the action"
   },

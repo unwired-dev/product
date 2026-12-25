@@ -392,20 +392,11 @@ struct Reader<Document: View>: View {
   }
 
   private var addressLine: String? {
-    let recipients = message.recipients.map {
+    message.recipients.map {
       catalog.text(
         compact ? "message.summaryTo" : "message.to",
         values: ["recipients": $0.joined(separator: ", ")])
     }
-    #if os(iOS)
-      if let id = model.selection, let label = mobile?.mailboxLabel(for: id) {
-        guard let recipients else { return label }
-        return catalog.text(
-          compact ? "message.mailboxRecipients" : "message.recipientsMailbox",
-          values: ["recipients": recipients, "mailbox": label])
-      }
-    #endif
-    return recipients
   }
 
   #if os(iOS)
