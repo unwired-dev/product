@@ -22,7 +22,9 @@ and loses its account data, keys and mailbox access. The person's other devices
 and their Gmail mail are unaffected. Pressing **Sign Out of This Device** again
 unregisters this Trusted Device and its push routes, or drops this Pending
 Device, then removes the account from this device. Save and confirm any Recovery Key shown before signing out;
-an unconfirmed key keeps its backup screen and prevents sign-out. A Pending
+an unconfirmed key keeps its backup screen and prevents sign-out. The Swift iPhone and iPad
+app asks for the first key after the first mailbox, so signing out before that shows the key
+to confirm and then signs out; **Cancel** there returns to mailbox setup. A Pending
 Device has no account keys to confirm and can sign out from its enrollment gate. The screen
 returns to Welcome (**Your mail, on your devices.**). Google
 renews its Product Sign-In silently for this. Sign in with Apple cannot, so an

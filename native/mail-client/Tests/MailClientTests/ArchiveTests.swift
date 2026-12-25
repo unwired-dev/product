@@ -657,6 +657,8 @@
     results.select(rows.last?.id)
     #expect(scene.newMessageSender?.connection == "a")
     #expect(scene.mailboxLabel(for: try #require(results.selection)) == "In a@example.org")
+    // Both mailboxes are Gmail, so a row names the address.
+    #expect(scene.rowMailbox(for: try #require(results.selection)) == "a@example.org")
     try await waitUntil { results.body != nil || results.readerFailed }
     try #require(scene.canRespond)
     scene.respond(.reply)
