@@ -3,8 +3,11 @@ import Foundation
 // The v1 wire model in mail-core's draft-model.ts and semantic-document.ts.
 // Incomplete imports are durable placeholders. A complete descriptor is never proof of local bytes.
 public struct DraftAsset: Codable, Equatable, Sendable {
+  /// The largest file that a Draft takes, in bytes.
+  package static let limit = 25 * 1024 * 1024
   public enum State: String, Codable, Sendable { case importing, cancelled, failed, complete }
-  public let id, name, type: String
+  public let id: String
+  public var name, type: String
   public var state: State
   public var size: Int?
   public var digest, reason: String?
@@ -21,7 +24,7 @@ public struct DraftAsset: Codable, Equatable, Sendable {
     guard !name.isEmpty, id.wholeMatch(of: #/[0-9a-z]{8,64}/#) != nil else { return false }
     if state == .complete {
       return reason == nil && notDownloaded == nil
-        && size.map { (0...25 * 1024 * 1024).contains($0) } == true
+        && size.map { (0...Self.limit).contains($0) } == true
         && digest?.wholeMatch(of: #/[0-9a-f]{64}/#) != nil
     }
     guard size == nil, digest == nil else { return false }
@@ -183,5 +186,5 @@ public struct Draft: Codable, Equatable, Sendable {
 }
 
 public enum DraftFailure: Error, Equatable {
-  case invalid, stale, unavailable, missingAsset, busy
+  case invalid, stale, unavailable, missingAsset, tooLarge, busy
 }

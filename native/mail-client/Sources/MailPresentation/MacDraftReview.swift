@@ -22,7 +22,7 @@
           }
           .font(.caption).fontWeight(.medium).foregroundStyle(colors.onDevice)
           content
-          MacFlow(spacing: MailSpacing.s, lineSpacing: MailSpacing.s) {
+          FlowLayout(spacing: MailSpacing.s, lineSpacing: MailSpacing.s) {
             ForEach(model.actions(for: review)) { action in
               Button(catalog.text(action.key)) { model.respond(to: review, with: action.id) }
                 .buttonStyle(MacFilledStyle(tone: action.primary ? .primary : .secondary))
