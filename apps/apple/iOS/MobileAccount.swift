@@ -623,9 +623,9 @@
         }
       }
       .onChange(of: state, initial: true) {
-        // An interrupted sign-in continues where it stopped, and a sign-out returns to Sign In.
+        // An interrupted sign-in continues where it stopped.
         switch state {
-        case .interrupted, .signedOut(.signOut): signingIn = true
+        case .interrupted: signingIn = true
         case .signedOut: break
         default: signingIn = false
         }
@@ -2414,6 +2414,8 @@
             {
               firstMailbox(store.scope)
             }
+            // A sign-out returns to Sign In. The state read again below no longer names it.
+            if result == .signedOut(.signOut) { signingIn = true }
             // `retry` closes Settings, and with it the form that shows a refusal.
             // A second attempt compares against this state before restoration finishes.
             if settled?(.success(result)) ?? true {
