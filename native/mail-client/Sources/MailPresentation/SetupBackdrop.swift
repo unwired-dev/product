@@ -54,7 +54,7 @@
     private var list: some View {
       VStack(alignment: .leading, spacing: 1) {
         HStack(spacing: 10) {
-          Image(systemName: "command").font(.footnote)
+          Image(systemName: "command").font(.footnote).accessibilityHidden(true)
           Text(catalog.text("commands.open")).lineLimit(1)
           Spacer(minLength: 0)
           KeyCap(catalog.text("commands.shortcut"))
@@ -81,7 +81,9 @@
       return HStack(spacing: MailSpacing.m) {
         ForEach(groups, id: \.self) { group in
           HStack(spacing: 0) {
-            ForEach(group, id: \.self) { Image(systemName: $0).frame(width: 40) }
+            ForEach(group, id: \.self) {
+              Image(systemName: $0).frame(width: 40).accessibilityHidden(true)
+            }
           }
           .foregroundStyle(colors.primary.opacity(0.35))
           .frame(height: 44).glassEffect(.regular.tint(colors.glassTint))
@@ -92,7 +94,7 @@
 
     private var search: some View {
       HStack(spacing: MailSpacing.s) {
-        Image(systemName: "magnifyingglass")
+        Image(systemName: "magnifyingglass").accessibilityHidden(true)
         Text(catalog.text("search.placeholder"))
         Spacer(minLength: 0)
       }
@@ -103,7 +105,7 @@
       .overlay(alignment: .trailing) {
         Image(systemName: "square.and.pencil").foregroundStyle(colors.ink)
           .frame(width: 46, height: 46)
-          .glassEffect(.regular.tint(colors.glassTint), in: Circle())
+          .glassEffect(.regular.tint(colors.glassTint), in: Circle()).accessibilityHidden(true)
       }
       .padding(.horizontal, MailSpacing.l)
       .padding(.bottom, -MailSpacing.xs)
