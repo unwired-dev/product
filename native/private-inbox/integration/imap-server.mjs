@@ -570,6 +570,62 @@ const bodyReplies = new Map([
   ],
 ]);
 
+// Replies no command asked for, as another client's change sends them: UID 3's flags with its size
+// and, before its own reply, a requested message's flags, once without its UID.
+const unsolicited = (uid) => {
+  operations.add('fetch-unsolicited');
+  return `* 9 FETCH (UID 3 RFC822.SIZE 10 FLAGS (\\Seen))\r\n* 1 FETCH (FLAGS (\\Flagged))\r\n* 1 FETCH (UID ${uid} FLAGS (\\Flagged))\r\n`;
+};
+
+// A change to the last requested message after its own reply. A FETCH by sequence number may leave out
+// its UID. A UID FETCH may then renumber the messages, so its last flags are the next message's.
+const changedSince = (command, held) => {
+  const change = String.raw`RFC822.SIZE 10 FLAGS (\Seen)`;
+  return command.startsWith('UID ')
+    ? `* ${held.length} FETCH (UID ${held.at(-1)} ${change})\r\n* 1 EXPUNGE\r\n* ${held.length} FETCH (FLAGS (\\Deleted))\r\n`
+    : `* ${held.length} FETCH (${change})\r\n`;
+};
+
+// Answers prefetch's preflight, a FETCH of MIME header fields.
+const answerPreflight = (socket, session, { tag, command, section }) => {
+  // Prefetch's preflight names only MIME header fields: no body, size or structure.
+  operations.add('mime-headers');
+  assert.doesNotMatch(command, /ENVELOPE|RFC822|BODYSTRUCTURE|BODY\.PEEK\[\]/u);
+  if (command.startsWith('UID FETCH 12 ')) {
+    // A header literal declared beyond its bound, with no bytes: the native parser must
+    // refuse before buffering them; a timeout is a regression.
+    operations.add('oversized-headers');
+    socket.write(`* 1 FETCH (UID 12 BODY[${section}] {${256 * 1024 + 1}}\r\n`);
+    return;
+  }
+  if (command.startsWith('UID FETCH 14 ')) {
+    // One message's fields split across two literals, each within its bound, that together
+    // exceed the reply's budget: the client must refuse the second declaration before its
+    // bytes, which never come.
+    operations.add('headers-split');
+    const half = 128 * 1024 + 1;
+    socket.write(
+      `* 1 FETCH (UID 14 BODY[${section}] {${half}}\r\n${'a'.repeat(half)} BODY[${section}] {${half}}\r\n`,
+    );
+    return;
+  }
+  if (command.startsWith('UID FETCH 18 ')) {
+    // Another message had this sequence number earlier in the read, so SwiftMail cannot tell whose
+    // fields these are.
+    operations.add('headers-renumbered');
+    const fields = 'Content-Type: multipart/mixed; boundary=b\r\n\r\n';
+    socket.write(
+      `* 1 FETCH (UID 3 FLAGS (\\Seen))\r\n* 1 FETCH (UID 18 BODY[${section}] {${fields.length}}\r\n${fields})\r\n${tag} OK Read\r\n`,
+    );
+    return;
+  }
+  assert.match(command, /^UID FETCH 11 /u);
+  const fields = 'Content-Type: text/plain;\r\n charset=utf-8\r\n\r\n';
+  socket.write(
+    `${session.user === 'history' ? unsolicited(11) : ''}* 1 FETCH (UID 11 BODY[${section}] {${fields.length}}\r\n${fields})\r\n${tag} OK Read\r\n`,
+  );
+};
+
 // Answers a FETCH: prefetch's MIME header fields, a message body, or metadata.
 // fallow-ignore-next-line complexity -- Exercised by the hosted native TLS test; the static JS test graph cannot see its real SwiftMail callers.
 const answerFetch = (socket, session, { tag, command }) => {
@@ -583,37 +639,7 @@ const answerFetch = (socket, session, { tag, command }) => {
       command,
     )?.groups?.fields;
   if (section !== undefined) {
-    // Prefetch's preflight names only MIME header fields: no body, size or structure.
-    operations.add('mime-headers');
-    assert.doesNotMatch(
-      command,
-      /ENVELOPE|RFC822|BODYSTRUCTURE|BODY\.PEEK\[\]/u,
-    );
-    if (command.startsWith('UID FETCH 12 ')) {
-      // A header literal declared beyond its bound, with no bytes: the native parser must
-      // refuse before buffering them; a timeout is a regression.
-      operations.add('oversized-headers');
-      socket.write(
-        `* 1 FETCH (UID 12 BODY[${section}] {${256 * 1024 + 1}}\r\n`,
-      );
-      return;
-    }
-    if (command.startsWith('UID FETCH 14 ')) {
-      // One message's fields split across two literals, each within its bound, that together
-      // exceed the reply's budget: the client must refuse the second declaration before its
-      // bytes, which never come.
-      operations.add('headers-split');
-      const half = 128 * 1024 + 1;
-      socket.write(
-        `* 1 FETCH (UID 14 BODY[${section}] {${half}}\r\n${'a'.repeat(half)} BODY[${section}] {${half}}\r\n`,
-      );
-      return;
-    }
-    assert.match(command, /^UID FETCH 11 /u);
-    const fields = 'Content-Type: text/plain;\r\n charset=utf-8\r\n\r\n';
-    socket.write(
-      `* 1 FETCH (UID 11 BODY[${section}] {${fields.length}}\r\n${fields})\r\n${tag} OK Read\r\n`,
-    );
+    answerPreflight(socket, session, { tag, command, section });
   } else if (command.includes('BODY.PEEK[]')) {
     operations.add('body');
     const reply = bodyReplies.get(session.user);
@@ -641,9 +667,10 @@ const answerFetch = (socket, session, { tag, command }) => {
       socket.write(`)\r\n${tag} OK Read\r\n`);
     }
   } else if (session.user === 'history') {
-    // One reply per named UID, so the page carries only the window's newest messages.
+    // One reply per named UID after unsolicited ones, so the page carries only the window's newest
+    // messages. A FETCH by sequence number names both messages.
     const uids =
-      /^UID FETCH (?<set>[\d,:]+) /u.exec(command)?.groups?.set ?? '';
+      /^UID FETCH (?<set>[\d,:]+) /u.exec(command)?.groups?.set ?? '7,11';
     operations.add(
       command.includes('ENVELOPE') ? 'history-fetch' : 'history-known',
     );
@@ -653,7 +680,7 @@ const answerFetch = (socket, session, { tag, command }) => {
       .filter((uid) => [2, 3, 7, 11].includes(uid));
     assert.ok(held.length <= 2, `History fetch is unbounded: ${command}`);
     socket.write(
-      `${held.map((uid, index) => `* ${index + 1} FETCH (${metadataFields(command, uid).join(' ')})\r\n`).join('')}${tag} OK Completed\r\n`,
+      `${unsolicited(held[0])}${held.map((uid, index) => `* ${index + 1} FETCH (${metadataFields(command, uid).join(' ')})\r\n`).join('')}${changedSince(command, held)}${tag} OK Completed\r\n`,
     );
   } else if (command.startsWith('UID FETCH 14 ')) {
     // Answers one named message with unsolicited replies for others, without end.
@@ -859,9 +886,11 @@ process.on('SIGTERM', () => {
       'examine',
       'expunge',
       'fetch-flood',
+      'fetch-unsolicited',
       'flags-or-size',
       'folder-flood',
       'gone',
+      'headers-renumbered',
       'headers-split',
       'held-closed',
       'history-fetch',

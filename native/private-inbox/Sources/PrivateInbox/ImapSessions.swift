@@ -221,20 +221,36 @@ enum ImapStoredFlag: String, Sendable {
 
     func envelopes(_ read: ImapEnvelopeRead) async throws -> [ImapEnvelope] {
       try await run { server in
-        try await SwiftMailImap.envelopes(server, examined: examined.withLock { $0 }) {
-          fields, limits in
+        let named: [UInt32]? = if case .uids(let uids) = read { uids } else { nil }
+        return try await SwiftMailImap.envelopes(
+          server, examined: examined.withLock { $0 }, uids: named
+        ) { fields, limits in
           switch read {
           case .uids(let uids):
             let named = UIDSet(uids.map(UID.init))
             return try await server.fetchMessageInfosBulk(
               using: named, options: .slim, headerFields: fields, limits: limits(named.count))
           case .from(let uid):
+            // Names no count of messages, so 200 replies are its limit, unsolicited ones included.
+            let most = FetchReceiveLimits(
+              maximumReplies: 200, maximumPayloadBytes: limits(200).maximumPayloadBytes)
             return try await server.fetchMessageInfos(
-              uidRange: UID(uid)..., options: .slim, headerFields: fields, limits: limits(200))
+              uidRange: UID(uid)..., options: .slim, headerFields: fields, limits: most)
           case .newest(let count, let total):
-            return try await server.fetchMessageInfos(
-              sequenceRange: SequenceNumber(max(1, total - count + 1))...SequenceNumber(total),
-              options: .slim, headerFields: fields, limits: limits(min(count, total)))
+            let named = SequenceNumber(max(1, total - count + 1))...SequenceNumber(total)
+            let newest = try await server.fetchMessageInfos(
+              sequenceRange: named, options: .slim, headerFields: fields,
+              limits: limits(min(count, total))
+            ).filter { named.contains($0.sequenceNumber) }
+            // A server cannot renumber messages during this read (RFC 3501, 7.4.1), so a flag change
+            // without a UID is for the message that has its number.
+            return newest.map { info in
+              var info = info
+              info.uid =
+                info.uid
+                ?? newest.first { $0.sequenceNumber == info.sequenceNumber && $0.uid != nil }?.uid
+              return info
+            }
           }
         }
       }
@@ -247,7 +263,9 @@ enum ImapStoredFlag: String, Sendable {
           using: named, options: .uidFlagsOnly, limits: SwiftMailImap.limits(named.count))
         var flags: [UInt32: [String]] = [:]
         for info in present {
-          if let uid = info.uid?.value { flags[uid] = info.flags.map(SwiftMailImap.flag) }
+          if let uid = info.uid?.value, uids.contains(uid) {
+            flags[uid] = info.flags.map(SwiftMailImap.flag)
+          }
         }
         return flags
       }
