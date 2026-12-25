@@ -149,7 +149,7 @@ extension MailboxWorker {
         && !(status.graph && row.message.isLegacySentDraft)
     }
     // A message found only there counts once it is known to be nowhere the Thread leaves out.
-    var elsewhere: [IMAPState.Message]? = []
+    var elsewhere: [IMAPState.Message]? = [], named = [IMAPState.Message]()
     if !alone {
       let listed = saved.rows.filter { !virtual($0) }.compactMap(\.source.imap)
       try await requireRoles(of: saved, thread: thread, listed: listed, in: inbox)
@@ -158,17 +158,19 @@ extension MailboxWorker {
         elsewhere = try await leftOut(of: saved, in: inbox).map {
           $0 + saved.drafts + hidden.compactMap(\.source.imap)
         }
+        // Another folder can have the time of a copy that lacks the Message-ID.
+        named = saved.rows.compactMap(\.source.imap).filter {
+          elsewhere?.contains(where: $0.names) == true
+        }
       }
     }
     func belongs(_ row: MailboxProjection.Row) -> Bool {
       guard !alone, virtual(row), let copy = row.source.imap else { return true }
-      return elsewhere?.contains { left in
+      return elsewhere.map { $0 + named }?.contains { left in
         // Its folder can list that message as another row, by its Message-ID.
         copy.repeats(left)
-          && (copy.messageID != nil || left.messageID == nil
-            || !saved.rows.contains {
-              $0.source.imap?.folder == copy.folder && $0.source.imap?.messageID == left.messageID
-            })
+          && (copy.messageID != nil
+            || !named.contains { $0.folder == copy.folder && $0.names(left) })
       } == false
     }
     let rows = saved.rows.sorted(by: MailboxProjection.Row.newer).filter {

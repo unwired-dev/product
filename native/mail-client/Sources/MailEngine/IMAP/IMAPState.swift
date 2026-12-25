@@ -42,7 +42,7 @@ struct IMAPState: Codable, Sendable {
         && id.utf8.elementsEqual("\(uidValidity).\(uid).\(folder)".utf8)
     }
 
-    /// Whether this is a server's copy of the same message. An older window can lack the
+    /// Whether this is a server's copy of the same message. The React Native app saved no
     /// Message-ID. The time then tells copies in two folders apart from two messages in one.
     func repeats(_ other: Self) -> Bool {
       if id == other.id { return true }
@@ -53,19 +53,48 @@ struct IMAPState: Codable, Sendable {
       return messageID == known
     }
 
-    /// The rows of each message together. A row that lacks its Message-ID joins one message at
-    /// most, and none that its own folder holds, so those with one are matched first.
+    /// Whether both name the same Message-ID, which a server can also give to another message.
+    func names(_ other: Self) -> Bool {
+      messageID != nil && messageID == other.messageID && repeats(other)
+    }
+
+    /// The rows of each message together, first by Message-ID. A folder never holds a copy of its
+    /// own mail, so of its rows without one, each message takes one, and as many as can be are
+    /// placed.
     static func grouped(_ rows: [Self]) -> [[Self]] {
       var groups = [[Self]]()
-      for row in rows.filter({ $0.messageID != nil }) + rows.filter({ $0.messageID == nil }) {
-        if let index = groups.firstIndex(where: { group in
-          group.contains(where: row.repeats)
-            && (row.messageID != nil || group.allSatisfy { $0.folder != row.folder })
-        }) {
+      for row in rows where row.messageID != nil {
+        if let index = groups.firstIndex(where: { $0.contains(where: row.names) }) {
           groups[index].append(row)
         } else {
           groups.append([row])
         }
+      }
+      let unnamed = Dictionary(grouping: rows.filter { $0.messageID == nil }, by: \.folder)
+      for (folder, rows) in unnamed.sorted(by: { $0.key < $1.key }) {
+        let choices = rows.map { row in
+          groups.indices.filter { index in
+            groups[index].contains(where: row.repeats)
+              && !groups[index].contains { $0.folder == folder }
+          }
+        }
+        var taken = [Int: Int]()
+        // A row can take a message whose row has another choice.
+        func place(_ row: Int, _ tried: inout Set<Int>) -> Bool {
+          for index in choices[row] where tried.insert(index).inserted {
+            if let other = taken[index], !place(other, &tried) { continue }
+            taken[index] = row
+            return true
+          }
+          return false
+        }
+        for row in rows.indices {
+          var tried = Set<Int>()
+          _ = place(row, &tried)
+        }
+        for (index, row) in taken { groups[index].append(rows[row]) }
+        let placed = Set(taken.values)
+        groups += rows.indices.filter { !placed.contains($0) }.map { [rows[$0]] }
       }
       return groups
     }

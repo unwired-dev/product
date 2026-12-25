@@ -435,6 +435,11 @@
       let found = try await companions(in: state(of: boxes))
       // The folder that holds a message stands for its copy in \All.
       #expect(found.count == 2 && found.contains("1.1.Sent"))
+      // The folder already names its copy of the message that another folder has too.
+      filed[0].messageID = "<4@example.org>"
+      let named: [Box] = [boxes[0], boxes[1], ("Archive", nil, filed)]
+      let kept = try await companions(in: state(of: named))
+      #expect(kept.count == 2 && kept.contains("1.2.Archive"))
     }
 
     @Test(arguments: ["all", "flagged"])
@@ -461,10 +466,46 @@
           ]))
       }
       #expect(try await found(beside: saved(3, "Virtual", at: 5, "5")) == ["1.2.Virtual"])
+      // Another message can have the same Message-ID, which says nothing of the row beside it.
+      let forged = IMAPState.Message(
+        id: "1.3.Virtual", folder: "Virtual", uidValidity: 1, uid: 3, sender: "Eve",
+        address: "eve@example.org", subject: "Lisbon", preview: "", receivedAt: open.receivedAt,
+        unread: false, messageID: "<5@example.org>", thread: open.thread)
+      #expect(try await found(beside: forged) == ["1.3.Virtual"])
+      // A second such folder can lack the Message-ID, and have the time of the first.
+      var second = saved(1, "Starred", at: 5, "5")
+      second.messageID = nil
+      #expect(
+        try await companions(
+          in: state(of: [
+            ("INBOX", nil, [open]), ("Trash", "trash", [saved(1, "Trash", at: 6, "5")]),
+            ("Virtual", role, [saved(3, "Virtual", at: 5, "5")]), ("Starred", "flagged", [second]),
+          ])) == [])
       // Without that name, either row can be the one in Trash.
       var nameless = saved(3, "Virtual", at: 5, "5")
       nameless.messageID = nil
       #expect(try await found(beside: nameless) == [])
+    }
+
+    // Only one of two rows can be the older copy of the open message, whichever comes first.
+    @Test(arguments: [[1, 2], [2, 1]]) func rowsWithoutAnIDFindOneMessageEach(times: [Int])
+      async throws
+    {
+      let filed = times.enumerated().map { index, second in
+        var row = saved(UInt32(index + 1), "Filed", at: second, "")
+        row.messageID = nil
+        return row
+      }
+      var state = state(of: [
+        ("INBOX", nil, [saved(1, "INBOX", at: 2, "1")]),
+        ("Archive", nil, [saved(1, "Archive", at: 1, "1")]),
+        ("Sent", "sent", [saved(1, "Sent", at: 2, "2")]), ("Filed", nil, filed),
+      ])
+      #expect(try await companions(in: state) == ["1.1.Sent"])
+      // The same holds for a folder that LIST leaves out.
+      state.listsAll = false
+      state.folders.removeLast()
+      #expect(try await companions(in: state) == ["1.1.Sent"])
     }
 
     @Test func messagesOfOneSecondWithTheirOwnIDsAllCount() async throws {
