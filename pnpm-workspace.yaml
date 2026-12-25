@@ -5,8 +5,8 @@ packages:
   - 'apps/macos'
 
 overrides:
-  baseline-browser-mapping: 2.11.43
-  electron-to-chromium: 1.5.504
+  baseline-browser-mapping: 2.11.46
+  electron-to-chromium: 1.5.515
 
 catalog:
   '@csstools/css-parser-algorithms': 4.0.3
