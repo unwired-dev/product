@@ -70,20 +70,19 @@ import UniformTypeIdentifiers
   #if os(iOS)
     var slash: SlashMenu?
     var editingBody = false
-    // Nil is a caret. A nonempty range can contain only whitespace.
-    var selectedText: Bool?
-  #else
-    /// What the body's selection holds, for the format bar.
-    struct BodyFormat: Equatable {
-      var marks = Set<Draft.Span.Mark>()
-      var kind = Draft.Block.Kind.paragraph
-      var link: DraftLink?
-      /// Nil is a caret. A nonempty range can contain only whitespace.
-      var text: Bool?
-    }
-    var format = BodyFormat()
-    var selectedText: Bool? { format.text }
+    /// The Format panel, which takes the keyboard's place on iPhone.
+    var formatting = false
   #endif
+  /// What the body's selection holds, for the format controls.
+  struct BodyFormat: Equatable {
+    var marks = Set<Draft.Span.Mark>()
+    var kind = Draft.Block.Kind.paragraph
+    var link: DraftLink?
+    /// Nil is a caret. A nonempty range can contain only whitespace.
+    var text: Bool?
+  }
+  var format = BodyFormat()
+  var selectedText: Bool? { format.text }
   public private(set) var closed = false
   public private(set) var busy = false
   public private(set) var question = false
@@ -109,15 +108,12 @@ import UniformTypeIdentifiers
   }
 
   func title(in placement: Placement, catalog: InterfaceCatalog) -> String {
-    let newMessage = catalog.text("drafts.newMessage")
     #if os(macOS)
-      guard placement != .window, let response = draft.response else { return newMessage }
-      return catalog.text("message." + response.kind.rawValue)
+      let response = placement == .window ? nil : draft.response
     #else
-      if let response = draft.response { return catalog.text("message." + response.kind.rawValue) }
-      if placement == .card || placement == .full { return newMessage }
-      return placement == .window || draft.subject.isEmpty ? newMessage : draft.subject
+      let response = draft.response
     #endif
+    return catalog.text(response.map { "message." + $0.kind.rawValue } ?? "drafts.newMessage")
   }
 
   public var sheet: Bool { opening == .sheet }
@@ -189,6 +185,18 @@ import UniformTypeIdentifiers
       return .attachment
     }
     return value.body.supportsNativeEditing ? nil : .editor
+  }
+
+  /// The field that Send waits for, if one can answer it.
+  var waitingField: Draft.Field? {
+    switch sendProblem {
+    case .missing: return .to
+    case .recipient:
+      var value = draft
+      try? value.finishEntries()
+      return Draft.Field.allCases.first { !value[entry: $0].isEmpty }
+    default: return nil
+    }
   }
 
   public init(
@@ -438,6 +446,12 @@ import UniformTypeIdentifiers
   }
 
   func attach(_ asset: DraftAsset, read: () async throws -> Data) async {
+    await attach(asset) { (nil, try await read()) }
+  }
+
+  /// The photo library names a photo only once it has read it, so `asset` stands in for it.
+  func attach(_ asset: DraftAsset, load: () async throws -> (name: String?, bytes: Data)) async {
+    var asset = asset
     guard !busy, !detached, !closed, !question, reading.insert(asset.id).inserted else { return }
     defer { reading.remove(asset.id) }
     if !draft.assets.contains(asset) { edit { $0.attachments = ($0.attachments ?? []) + [asset] } }
@@ -445,16 +459,24 @@ import UniformTypeIdentifiers
     do {
       try await session.checkpoint()
       guard !detached, draft.assets.contains(asset) else { return }
-      let bytes = try await read()
-      guard !detached, !Task.isCancelled, draft.assets.contains(asset),
-        bytes.count <= 25 * 1024 * 1024
-      else { throw DraftFailure.invalid }
+      let (name, bytes) = try await load()
+      guard !detached, !Task.isCancelled, draft.assets.contains(asset) else {
+        throw DraftFailure.invalid
+      }
+      guard bytes.count <= DraftAsset.limit else { throw DraftFailure.tooLarge }
+      if let name, let index = draft.attachments?.firstIndex(of: asset) {
+        let named = Self.asset(URL(filePath: name))
+        asset.name = named.name
+        asset.type = named.type
+        edit { $0.attachments?[index] = asset }
+      }
       try await session.complete(asset, bytes: bytes)
     } catch {
       guard draft.attachments?.contains(asset) == true else { return }
       edit { draft in
         if let index = draft.attachments?.firstIndex(of: asset) {
           draft.attachments?[index].state = .failed
+          if error as? DraftFailure == .tooLarge { draft.attachments?[index].reason = "too-large" }
         }
       }
       problem = .attachment

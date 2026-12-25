@@ -497,6 +497,49 @@ private let sender = Draft.Sender(
     model.tearDown()
   }
 
+  @Test @MainActor func aPhotoStaysVisibleWhileItLoadsAndWhenItFails() async throws {
+    let model = try await openComposer(DraftFixture())
+    model.enter("guest@example.org", in: .to, finish: true)
+    let photo = ComposerModel.asset(URL(filePath: "/Photo.heic"))
+    await model.attach(photo) {
+      #expect(model.draft.attachments == [photo] && model.sendProblem == .attachment)
+      return (name: "IMG_1.jpeg", bytes: Data([1]))
+    }
+    let added = try #require(model.draft.attachments?.first)
+    #expect(added.name == "IMG_1.jpeg" && added.type == "image/jpeg" && added.state == .complete)
+    #expect(model.sendProblem == nil)
+    let failed = ComposerModel.asset(URL(filePath: "/Photo.heic"))
+    await model.attach(failed) { () -> (name: String?, bytes: Data) in
+      throw DraftFailure.unavailable
+    }
+    let kept = try #require(model.draft.attachments?.last)
+    #expect(kept.id == failed.id && kept.state == .failed && model.sendProblem == .attachment)
+    model.remove(kept)
+    #expect(model.sendProblem == nil)
+    let large = ComposerModel.asset(URL(filePath: "/Photo.heic"))
+    await model.attach(large) { () -> (name: String?, bytes: Data) in throw DraftFailure.tooLarge }
+    let refused = try #require(model.draft.attachments?.last)
+    #expect(refused.id == large.id && refused.reason == "too-large")
+    #expect(shippedCatalog().detail(refused).contains("too large"))
+  }
+
+  @Test(arguments: [true, false]) @MainActor
+  func aRemovedPhotoLetsTheComposerClose(whileLoading: Bool) async throws {
+    let vault = DraftFixture()
+    let model = try await openComposer(vault)
+    let photo = ComposerModel.asset(URL(filePath: "/Photo.heic"))
+    func discard() async {
+      if let listed = model.draft.attachments?.first { model.remove(listed) }
+      await model.perform(.discard)
+    }
+    if !whileLoading { vault.beforeStore = discard }
+    await model.attach(photo) {
+      if whileLoading { await discard() }
+      return (name: "IMG_2.jpeg", bytes: Data([2]))
+    }
+    #expect(model.closed && model.problem == nil && model.draft.attachments == nil)
+  }
+
   @Test @MainActor func formatBarFollowsTheEditorAndItsUndo() async throws {
     let model = try await openComposer(DraftFixture())
     let (editor, view) = (model.editor, model.editor.view)
@@ -801,6 +844,9 @@ private let sender = Draft.Sender(
     }
     model.enter("bad@", in: .bcc)
     #expect(model.sendProblem == .recipient)
+    model.enter("a@example.com", in: .to)
+    #expect(model.waitingField == .bcc)
+    model.enter("", in: .to)
     model.enter("josé@example.org", in: .bcc)
     #expect(model.sendProblem == .address)
     model.enter("a@example.org", in: .bcc)
@@ -1351,6 +1397,155 @@ private let sender = Draft.Sender(
     let next = try await repository.open(id: draft.id, profile: "personal")
     let sheet = ComposerModel(session: next, senders: [sender], compact: true) { _ in }
     #expect(sheet.placement(compact: false) == .sheet)
+  }
+
+  @Test(arguments: ["Quarterly plans", "ann@example"])
+  @MainActor func resizingTheComposerKeepsItsFieldAndSelection(_ text: String) async throws {
+    let repository = DraftRepository(DraftFixture())
+    var draft = sender.message()
+    draft.subject = "Quarterly plans"
+    draft[entry: .to] = "ann@example"
+    _ = try await repository.create(draft, profile: "personal")
+    let model = ComposerModel(
+      session: try await repository.open(id: draft.id, profile: "personal"), senders: [sender]
+    ) { _ in }
+    defer { model.tearDown() }
+    let host = UIHostingController(
+      rootView: Color.clear.composer(
+        .constant(model), readerWidth: 480, catalog: shippedCatalog(), focus: { _ in },
+        sheetGuard: { _ in EmptyView() }))
+    @diagnose(DeprecatedDeclaration, as: ignored)
+    func sceneless() -> UIWindow { UIWindow(frame: CGRect(x: 0, y: 0, width: 1100, height: 900)) }
+    let window = sceneless()
+    window.rootViewController = host
+    host.traitOverrides.horizontalSizeClass = .regular
+    window.makeKeyAndVisible()
+    defer { window.isHidden = true }
+    host.view.layoutIfNeeded()
+    func field(in view: UIView) -> UITextField? {
+      if let field = view as? UITextField, field.text == text { return field }
+      return view.subviews.lazy.compactMap(field(in:)).first
+    }
+    func selected() -> NSRange? {
+      guard let field = field(in: host.view), field.isFirstResponder,
+        let range = field.selectedTextRange
+      else { return nil }
+      return NSRange(
+        location: field.offset(from: field.beginningOfDocument, to: range.start),
+        length: field.offset(from: range.start, to: range.end))
+    }
+    try await waitUntil { field(in: host.view) != nil }
+    let first = try #require(field(in: host.view))
+    #expect(first.becomeFirstResponder())
+    // SwiftUI takes the focus up in the next turn of the main queue, which nothing here shows.
+    await Task { @MainActor in }.value
+    let start = try #require(first.position(from: first.beginningOfDocument, offset: 2))
+    first.selectedTextRange = first.textRange(
+      from: start, to: try #require(first.position(from: start, offset: 3)))
+    var last: UITextField? = first
+    for size in [UIUserInterfaceSizeClass.compact, .regular] {
+      window.frame.size.width = size == .compact ? 390 : 1100
+      host.traitOverrides.horizontalSizeClass = size
+      host.view.layoutIfNeeded()
+      try await waitUntil {
+        field(in: host.view) !== last && selected() == NSRange(location: 2, length: 3)
+      }
+      last = field(in: host.view)
+    }
+    #expect(model.draft[entry: .to] == "ann@example" && model.notices[.to] == nil)
+  }
+
+  /// A docked keyboard leaves an iPad's reply 340pt, where its format bar takes two lines.
+  @Test(arguments: [UIContentSizeCategory.large, .accessibilityExtraExtraExtraLarge])
+  @MainActor func aShortDockFitsItsFieldsBetweenItsBars(
+    _ size: UIContentSizeCategory
+  ) async throws {
+    let repository = DraftRepository(DraftFixture())
+    var draft = sender.response(
+      .replyAll, message: "one", thread: nil, subject: "Plans", headers: [:], received: "Sunday",
+      readable: "When?")
+    draft[entry: .to] = "ann@example"
+    _ = try await repository.create(draft, profile: "personal")
+    let model = ComposerModel(
+      session: try await repository.open(id: draft.id, profile: "personal"), senders: [sender]
+    ) { _ in }
+    defer { model.tearDown() }
+    let host = UIHostingController(
+      rootView: Color.clear.composer(
+        .constant(model), readerWidth: 440, catalog: shippedCatalog(), focus: { _ in },
+        sheetGuard: { _ in EmptyView() }
+      )
+      .ignoresSafeArea())
+    @diagnose(DeprecatedDeclaration, as: ignored)
+    func sceneless() -> UIWindow { UIWindow(frame: CGRect(x: 0, y: 0, width: 440, height: 340)) }
+    let window = sceneless()
+    window.rootViewController = host
+    host.traitOverrides.horizontalSizeClass = .regular
+    host.traitOverrides.preferredContentSizeCategory = size
+    window.makeKeyAndVisible()
+    defer { window.isHidden = true }
+    host.view.layoutIfNeeded()
+    #expect(model.placement(compact: false) == .dock)
+    func field(in view: UIView) -> UITextField? {
+      if let field = view as? UITextField, field.text == "ann@example" { return field }
+      return view.subviews.lazy.compactMap(field(in:)).first
+    }
+    try await waitUntil { field(in: host.view) != nil }
+    let field = try #require(field(in: host.view))
+    #expect(field.becomeFirstResponder())
+    let ancestors = sequence(first: field as UIView, next: \.superview)
+    let fields = try #require(ancestors.first { $0 is UIScrollView })
+    // The bar with From and Send below the fields is 56pt tall.
+    try await waitUntil {
+      host.view.layoutIfNeeded()
+      let frame = fields.convert(fields.bounds, to: window)
+      return frame.height >= 60 && frame.maxY <= 340 - 56
+    }
+  }
+
+  @Test @MainActor func formatControlsFollowTheMobileEditorAndItsUndo() async throws {
+    let repository = DraftRepository(DraftFixture())
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    let model = ComposerModel(
+      session: try await repository.open(id: draft.id, profile: "personal"), senders: [sender]
+    ) { _ in }
+    defer { model.tearDown() }
+    let (editor, view) = (model.editor, model.editor.view)
+    editor.mount()
+    // The keyboard asks the delegate before it inserts, which `insertText` alone does not.
+    func type(_ text: String) {
+      let range = NSValue(range: view.selectedRange)
+      if editor.textView(view, shouldChangeTextInRanges: [range], replacementText: text) {
+        view.insertText(text)
+      }
+    }
+    type("Plans ")
+    editor.toggle(.bold)
+    #expect(model.format.marks == [.bold])
+    type("now")
+    #expect(model.draft.body[0].spans?.map(\.text) == ["Plans ", "now"])
+    #expect(model.draft.body[0].spans?.last?.marks == [.bold])
+    type("\n")
+    editor.choose(.bulleted)
+    type("First")
+    type("\n")
+    #expect(model.draft.body.map(\.kind) == [.paragraph, .bulleted, .bulleted])
+    // Return in an empty item ends the list without adding a line.
+    type("\n")
+    #expect(model.draft.body.map(\.kind) == [.paragraph, .bulleted, .paragraph])
+    view.selectedRange = NSRange(location: 0, length: 5)
+    let plain = model.draft.body
+    let undo = try #require(view.undoManager)
+    undo.removeAllActions()
+    editor.toggle(.italic)
+    #expect(model.format.marks == [.italic] && model.draft.body != plain)
+    undo.undo()
+    #expect(model.draft.body == plain)
+    let link = try #require(model.format.link)
+    editor.link(link, of: plain, text: "Plan", to: "https://example.org/")
+    #expect(view.text == "Plan now\nFirst\n")
+    #expect(model.draft.body[0].spans?.first?.link == "https://example.org/")
   }
 #endif
 

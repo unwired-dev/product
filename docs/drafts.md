@@ -196,7 +196,8 @@ transport and known native exit gaps.
   too narrow for its controls, such as a 360pt overlay's, continues on a second line.
   These platform control rows stay fixed. Save status, errors and confirmations
   scroll with the body, assets and fields in one outer scroll view; stacked
-  feedback can scroll away in a short overlay or above the keyboard.
+  feedback can scroll away in a short overlay or above the keyboard. The Swift iPad
+  composer keeps its files and fields at the bottom instead, as described below.
 - **From** is a pop-up that always shows the sending mailbox and lists every
   mailbox in the Draft's
   [Mail Profile](private-inbox-storage.md#mail-profiles) that can send; a Draft never
@@ -218,12 +219,28 @@ transport and known native exit gaps.
   the Authorization Needed banner under From with **Sign In…** (at the
   accessibility text sizes it scrolls with the Draft, and a docked reply's From
   leaves Send for a row of its own beneath the header, as the iPad card's does
-  ([#2882](https://github.com/unwired-dev/product/issues/2882))), and the other
+  ([#2882](https://github.com/unwired-dev/product/issues/2882)); in the Swift composer a
+  docked reply's From stays beside Send, below the fields), and the other
   reasons the Outbox finds before Send show among the composer's notices. An address
   already in To, Cc or Bcc is not added again and shows **Already added**. Once Cc
   or Bcc is shown or holds a recipient or text, both stay shown for that Draft.
   Text still being typed in a recipient field is saved with the Draft, so an
   interruption or relaunch restores it in that field.
+- The Swift iPhone and iPad composer
+  ([#4608](https://github.com/unwired-dev/product/issues/4608)) titles a new message **New
+  Message**, not by its subject, and always shows To and Cc. **Bcc** appears at the end of
+  the Cc row while Cc is edited, and always for VoiceOver. A recipient is a filled token
+  with the name, or the address when there is none. Tapping it removes the recipient, which
+  VoiceOver says in its hint. On a hardware keyboard, Delete in an empty field chooses the
+  last recipient, and Delete again removes it. On a regular-width iPad the files and fields
+  stay at the bottom while the body scrolls, and scroll on their own when a docked keyboard
+  leaves little height. iPhone's **Compose actions** menu beside Send holds Discard; on iPad,
+  the format bar of a card or an expanded composer holds Expand or Collapse and Discard. A photo
+  is listed at once, as **Photo** with its file extension until the library has read it, and can be removed meanwhile;
+  one that cannot be read stays listed as not added. An iPad format bar too narrow for its
+  controls continues on a second line. Add files and the iPad bar offer Attach File, Attach
+  Photo and the templates (**Insert Template…** in Add files, **Templates** in the bar), but no inline images yet
+  ([#4635](https://github.com/unwired-dev/product/issues/4635)).
 - On the Mac, typing in To, Cc or Bcc opens **Recipient Suggestions** above the
   field: up to three recent correspondents whose address, name or a word of the
   name starts with the unfinished entry, newest first. They come only from the
@@ -409,8 +426,9 @@ which the removal leaves where the `/` was. Choosing a writing tool removes the
 slash query the same way and then runs as the format bar's item does: Generate a
 Draft… opens its prompt, a text tool rewrites the whole authored body, and
 Translate to… opens the Draft translation panel on it. With an iPad hardware
-keyboard, Up and Down Arrow move the highlight through every section and Escape
-or Command-period closes the menu. Insert Template… is a later slice
+keyboard, Up and Down Arrow move the highlight through every section, the menu
+scrolls to keep it in view, and Escape or Command-period closes the menu.
+Insert Template… is a later slice
 ([#2117](https://github.com/unwired-dev/product/issues/2117)).
 
 On the Mac, the same `/` opens the menu
@@ -837,7 +855,8 @@ saves as Mail does:
 On iPhone and iPad editing leaves the stored Draft unchanged and no save status is shown, as in
 Mail: the Draft is stored only on **Save Draft** or **Send**. **Close** removes an
 empty Draft and closes an unchanged one at once; otherwise **Delete Draft** and
-**Save Draft** open over **Close** and grow out of it, and a tap outside them keeps editing; VoiceOver
+**Save Draft** open over **Close** and grow out of it (a docked Swift reply has no **Close**, so they
+open from its title), and a tap outside them keeps editing; VoiceOver
 keeps to the question, and offers the area outside it as **Keep Editing**.
 **Save Draft** first turns any address still being typed into a recipient; text that
 is not a valid address keeps the composer open until it is corrected or removed. It

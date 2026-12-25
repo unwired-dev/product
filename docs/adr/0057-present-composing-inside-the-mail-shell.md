@@ -4,6 +4,24 @@ status: accepted
 
 # Present composing inside the mail shell
 
+## Swift iPhone and iPad control placement amendment, 2026-12-25
+
+On regular-width iPad the Swift composer keeps attachments, Subject, To, Cc and Bcc
+at the bottom of the composer while the body scrolls above them, as the approved
+frames show (owner decision of 25 December 2026,
+[#4608](https://github.com/unwired-dev/product/issues/4608)). When they need more height
+than there is, as above a docked keyboard, they scroll in an area of their own. This
+supersedes, there only, the single outer content scroll view of the platform control
+placement amendment below. Compact layouts keep that scroll view.
+
+The approved frames also place these regular-width controls differently from that
+amendment. The card and the expanded composer have Close, the title, From and Send in the
+header, with From in a row beneath it only at the accessibility text sizes, and Expand or
+Collapse and Discard in the format bar. A docked reply has From and Send in a fixed row
+below its fields, Expand and Discard in its header, and no Close button.
+
+The compact header centers its title, as the approved iPhone frames do.
+
 ## iPad placement amendment, 2026-11-13
 
 Follow the approved iPad frames rather than the Mac overlay geometry. On

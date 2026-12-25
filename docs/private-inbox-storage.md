@@ -815,6 +815,19 @@ tests wait them out. A run that recorded a freeze on its
 first attempt gets the same single retry. The first attempt's failures stay in
 the job output, `test-1.log` and `result-1.xcresult`.
 
+Sometimes the Mac is held up without a recorded Simulator freeze: `progress.log`
+says `host did not run`. Then the run gets the same retry only if every failed
+test case first failed at its time limit. Any other failure stays final.
+
+The iOS 27 Simulator causes much of that overload itself. Booted and idle, its
+own services (push, widgets, search, suggestions) kept a hosted runner with
+3 cores and 7 GB at a load of 300 to 600 for over half an hour, and one
+`simctl spawn` took 30 minutes ([#4580](https://github.com/unwired-dev/product/issues/4580)).
+Right after boot the runner therefore unloads the services listed in
+[unused-simulator-jobs.txt](../native/private-inbox/integration/unused-simulator-jobs.txt).
+Remove a service from that list when a test needs it. `simctl boot --disabledJob`
+does not stop them.
+
 Simulator setup and Xcode test session startup each have a 12-minute limit.
 If Xcode stalls before the test run starts, the same single retry applies.
 The startup timer stops when tests begin. Xcode still enforces the 120-second
@@ -837,8 +850,11 @@ bundles from `artifacts/private-inbox/` even on failure. Check `progress.log`
 for UTC stage times and the last test name, then inspect the matching
 `test-N.log` and `result-N.xcresult`. To place a stall, compare three records:
 `StorageHost did not run` in `progress.log` means the Simulator froze,
-`host did not run` means the Mac itself was held up, and `imap/server.log`
-dates when each fixture connection was accepted, secured, logged in and closed. If Xcode never finished writing a
+`host did not run` means the Mac itself was held up (`no test output` and
+`test session startup timed out` add the load at that moment), and `imap/server.log`
+dates when each fixture connection was accepted, secured, logged in and closed. After 60 seconds without test output, or when no test starts in time,
+`stall-test-N-*.log` holds, if the Mac could still record them, the busiest processes and a thread sample of this
+run's test host. If Xcode never finished writing a
 bundle, its `Staging` directory may still contain session diagnostics. Run all three hosts for [Swift Gmail qualification](architecture/swift-client-architecture.md#gmail-beta-qualification).
 
 The existing mobile XCTest journey now marks a message read, terminates the app,

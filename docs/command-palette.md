@@ -198,7 +198,8 @@ results never appear in the palette. The vocabulary lives in the
   header, the composer's top bar and the Account page's title row, and at the
   top of a reader, Thread or composer that is loading, cannot open its storage
   or has no message or Draft to show, so one is on screen in every size class
-  (a composer sheet's loading or failed state shows none). The
+  (a composer sheet's loading or failed state shows none). A docked reply in the Swift client has
+  none of its own, as its frames show; the Inbox heading keeps its input. The
   [regular-width composer card](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3137-794)
   places Commands between New Message and From, with Close first and Send
   last. The 200 × 32.2pt input shows the command symbol and Commands without
