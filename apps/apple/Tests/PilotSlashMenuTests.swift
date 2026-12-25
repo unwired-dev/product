@@ -41,14 +41,16 @@ final class PilotSlashMenuTests: XCTestCase {
 
     func rotate(_ orientation: UIDeviceOrientation) {
       let height = menu.frame.height
-      XCUIDevice.shared.orientation = orientation
-      // The keyboard follows the rotation and resizes the menu again.
-      var frame = CGRect.null
-      for _ in 0..<10 where menu.frame != frame {
-        frame = menu.frame
-        Thread.sleep(forTimeInterval: 1)
+      let keyboard = app.keyboards.firstMatch
+      // The keyboard returns after the rotation, and the menu ends above it.
+      func settled() -> Bool {
+        keyboard.exists && menu.frame.height != height
+          && menu.frame.maxY <= keyboard.frame.minY
       }
-      XCTAssertNotEqual(menu.frame.height, height, "The rotation did not resize the menu")
+      XCUIDevice.shared.orientation = orientation
+      let deadline = Date.now + 20
+      while !settled(), Date.now < deadline { RunLoop.current.run(until: .now + 0.1) }
+      XCTAssertTrue(settled(), "The menu at \(menu.frame) did not resize for the rotation")
     }
 
     let labels = [
