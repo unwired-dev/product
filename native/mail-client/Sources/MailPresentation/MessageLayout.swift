@@ -10,6 +10,7 @@ import WebKit
   /// The part of the document on screen, in its own coordinates. It can lie outside the document.
   @ObservationIgnored public internal(set) var visible: ClosedRange<CGFloat> = 0...0 {
     didSet {
+      moving = 0
       // A new screen height changes how far around it images may load, so it is told at once.
       let height = visible.upperBound - visible.lowerBound, step = max(1, height / 4)
       guard
@@ -22,6 +23,10 @@ import WebKit
     }
   }
   @ObservationIgnored private var reported: ClosedRange<CGFloat> = 0...0
+  /// How far the text has moved since then. The reader follows only with its next layout.
+  @ObservationIgnored private var moving: CGFloat = 0
+  /// Where the text that the screen shows is now.
+  var reading: ClosedRange<CGFloat> { visible.lowerBound + moving...visible.upperBound + moving }
   /// Tells the web view's host after each quarter of a page, and after each new screen height.
   @ObservationIgnored public var moved: ((ClosedRange<CGFloat>) -> Void)? {
     // A new host starts from the visible part.
@@ -33,7 +38,9 @@ import WebKit
   /// The text at the top of the screen moved by `distance`.
   func resize(to height: CGFloat, moving distance: CGFloat) {
     if self.height != height { self.height = height }
-    if distance != 0 { hold?(distance) }
+    guard distance != 0 else { return }
+    moving += distance
+    hold?(distance)
   }
 }
 
@@ -63,7 +70,7 @@ public final class MessageLayout: NSObject, WKScriptMessageHandlerWithReply {
   /// Lays the document out, and again whenever its width or an image changes. A new scale keeps the
   /// text at the top of the screen in place.
   public func apply(scale: CGFloat, fitWide: Bool) async throws {
-    let top = viewport?.visible.lowerBound ?? 0
+    let top = viewport?.reading.lowerBound ?? 0
     let measured = try await view?.callAsyncJavaScript(
       """
       const root = document.documentElement, body = document.body;
@@ -141,19 +148,27 @@ public final class MessageLayout: NSObject, WKScriptMessageHandlerWithReply {
       };
       // Changes an element and keeps the text at the top of the screen in place. Between two lines
       // that is the next one, unless the element is on the screen itself.
-      globalThis.arrange = async (element, change) => {
-        const [top, end] = element ? await webkit.messageHandlers[name].postMessage([]) : [0, 0];
+      const arrange = async (element, change) => {
+        const [top, end] = await webkit.messageHandlers[name].postMessage([]);
         const place = (box) => box.getBoundingClientRect();
-        const bottom = element && place(element).bottom, above = element && bottom <= top;
+        const bottom = place(element).bottom, above = bottom <= top;
         let mark = top > 0 ? find(top + 1, 1).mark : undefined;
         for (let y = top + 9; above && !mark && y < end; y += 8) mark = find(y, 8).mark;
         const before = mark && place(mark).top;
-        change?.();
+        change();
         if (!root.clientWidth) return;
         layout(0);
         report(mark ? place(mark).top - before : above ? place(element).bottom - bottom : 0);
       };
-      window.onresize = () => arrange();
+      // Each change starts from where the one before it left the text.
+      let turn = Promise.resolve();
+      globalThis.arrange = (element, change) => {
+        if (element) return turn = turn.catch(() => {}).then(() => arrange(element, change));
+        if (!root.clientWidth) return;
+        layout(0);
+        report(0);
+      };
+      window.onresize = () => globalThis.arrange();
       return !root.clientWidth || report(layout(top));
       """, arguments: ["scale": scale, "fit": fitWide, "top": top, "name": Self.handler],
       contentWorld: .defaultClient)
@@ -161,14 +176,15 @@ public final class MessageLayout: NSObject, WKScriptMessageHandlerWithReply {
   }
 
   public func userContentController(
-    _ controller: WKUserContentController, didReceive message: WKScriptMessage
-  ) async -> (Any?, String?) {
+    _ controller: WKUserContentController, didReceive message: WKScriptMessage,
+    replyHandler: @escaping @MainActor (Any?, String?) -> Void
+  ) {
     if let layout = message.body as? [Double], layout.count == 2 {
       viewport?.resize(to: layout[0].rounded(.up), moving: layout[1])
     }
-    // An arrangement asks which part is on the screen just before it changes anything.
-    let visible = viewport?.visible ?? 0...0
-    return ([visible.lowerBound, visible.upperBound], nil)
+    // An arrangement asks where the text is just before it changes anything.
+    let reading = viewport?.reading ?? 0...0
+    replyHandler([reading.lowerBound, reading.upperBound], nil)
   }
 
   private enum LayoutError: Error { case invalid }

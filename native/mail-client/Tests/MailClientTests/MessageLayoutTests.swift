@@ -211,6 +211,26 @@
     #expect(page.moved == held)
   }
 
+  // Images can finish together, before the reader has followed the first.
+  @Test(.hangLimit) @MainActor func messageKeepsItsPlaceWhenSeveralImagesGrow() async throws {
+    let page = try await Page((1...100).map { "<p>Lisbon stop \($0)</p>" }.joined())
+    try await page.apply(scale: 1, fitWide: true)
+    page.show(at: 200)
+    let grown =
+      try await page.run(
+        """
+        const mark = document.querySelectorAll('p')[20];
+        const top = mark.getBoundingClientRect().top;
+        await Promise.all([0, 1, 2].map((index) => {
+          const slot = document.querySelectorAll('p')[index];
+          return arrange(slot, () => { slot.style.height = '300px'; });
+        }));
+        return mark.getBoundingClientRect().top - top;
+        """) as? Double
+    let distance = try #require(grown)
+    #expect(distance > 700 && abs(page.moved - distance) <= 2)
+  }
+
   // An image can take room that its row already has, or move the text beside it.
   @Test(.hangLimit) @MainActor func messageKeepsItsPlaceWhenAnImageInATableGrows() async throws {
     let page = try await Page("<p>Lisbon</p>")

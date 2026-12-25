@@ -397,11 +397,6 @@ public actor MailboxWorker {
         }.map(\.name))
       result.virtualFolders = Set(
         folders.filter { $0.roles.contains("all") || $0.roles.contains("flagged") }.map(\.name))
-      result.knowsProtected = folders.allSatisfy {
-        !$0.selectable || !result.protectedFolders.contains($0.name)
-          || state.imap?.pass($0.name)?.complete == true
-          || state.imap?.cache($0.name)?.whole == true
-      }
     }
     result.measure(state)
     return result

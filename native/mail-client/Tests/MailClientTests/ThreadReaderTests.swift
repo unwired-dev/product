@@ -57,6 +57,28 @@
       await window.close()
     }
 
+    // Offline, only the Inbox window can hold a message that the person archived or deleted.
+    @Test func aPendingChangeKeepsAMessageOnItsSideOfTheThread() async throws {
+      let gmail = Gmail(count: 1)
+      let state = InboxState(
+        messages: (1...3).map { message("\($0)", at: $0, ["INBOX"]) },
+        checkpoint: .init(historyId: "1"))
+      _ = try await gmail.commit(
+        document: state.encoded(over: nil), expectedRevision: gmail.read().revision)
+      let worker = await gmail.worker()
+      let inbox = try await worker.open(profile: "personal")
+      var updates = inbox.snapshots.makeAsyncIterator()
+      let rows = try #require(await updates.next()).rows
+      for (id, action) in [("2", GmailAction.archive), ("3", .trash)] {
+        let row = try #require(rows.first { $0.message.id == id })
+        try await worker.organize(action, row, in: inbox)
+      }
+      let window = try SearchCoordinator(
+        account: gmail.scope.account, profile: "personal", workers: [worker])
+      #expect(try await companions(of: "1", in: window) == ["2"])
+      await window.close()
+    }
+
     @Test func aMicrosoftThreadLeavesOutDraftsSavedAsSent() async throws {
       let outlook = try Outlook()
       defer { Task { await outlook.close() } }
@@ -117,14 +139,18 @@
     // A server's \All and \Flagged can also list what is in Spam and Trash.
     @Test(arguments: ["all", "flagged"])
     func aVirtualIMAPFolderDoesNotBringBackSpamOrTrash(role: String) async throws {
+      // A folder can name another Thread for its copy, or no Message-ID, and flag a draft alone.
+      var draft = saved(1, "Drafts", at: 3, "3"), junk = saved(1, "Junk", at: 4, "4")
+      draft.draft = true
+      junk.thread = "<4@example.org>"
+      var virtual = (1...7).map { saved(UInt32($0), "Virtual", at: $0, "\($0)") }
+      for index in [1, 4, 6] { virtual[index].messageID = nil }
       let boxes: [Box] = [
-        ("INBOX", nil, [saved(1, "INBOX", at: 1, "1")]),
-        ("Sent", "sent", [saved(1, "Sent", at: 2, "2")]),
-        ("Drafts", "drafts", [saved(1, "Drafts", at: 3, "3")]),
-        ("Junk", "junk", [saved(1, "Junk", at: 4, "4")]),
-        ("Trash", "trash", [saved(1, "Trash", at: 5, "5")]),
-        // The last one was archived, and is nowhere else.
-        ("Virtual", role, (1...6).map { saved(UInt32($0), "Virtual", at: $0, "\($0)") }),
+        ("INBOX", nil, [saved(1, "INBOX", at: 1, "1"), saved(2, "INBOX", at: 8, "8")]),
+        ("Sent", "sent", [saved(1, "Sent", at: 2, "2")]), ("Drafts", "drafts", [draft]),
+        ("Junk", "junk", [junk]), ("Trash", "trash", [saved(1, "Trash", at: 5, "5")]),
+        // The last two were archived, and are nowhere else.
+        ("Virtual", role, virtual + [saved(8, "Virtual", at: 8, "8")]),
       ]
       func found(_ state: IMAPState) async throws -> [String] {
         let imap = IMAPFixture()
@@ -136,13 +162,19 @@
         defer { Task { await window.close() } }
         return try await companions(of: "1.1.INBOX", in: window)
       }
-      let all = try await found(state(of: boxes))
-      #expect(all.count == 2 && all.first == "1.6.Virtual")
-      #expect(["1.2.Virtual", "1.1.Sent"].contains(all.last))
-
+      let archived = ["1.7.Virtual", "1.6.Virtual"]
+      #expect(try await found(state(of: boxes)) == ["1.2.INBOX"] + archived + ["1.1.Sent"])
       // Until all of Spam and Trash is saved, what only the virtual folder lists could be there.
-      let some = try await found(state(of: boxes, whole: false))
-      #expect(some.count == 1 && ["1.2.Virtual", "1.1.Sent"].contains(some.first))
+      #expect(try await found(state(of: boxes, whole: false)) == ["1.2.INBOX", "1.1.Sent"])
+
+      // A message on its way to Trash is not there yet.
+      var leaving = state(of: boxes)
+      leaving.pending = [
+        .init(
+          id: UUID().uuidString, action: .init(kind: .trash, destination: "Trash"),
+          message: boxes[0].messages[1], attempts: 0)
+      ]
+      #expect(try await found(leaving) == archived + ["1.1.Sent"])
 
       // Its copy says nothing about a folder that LIST leaves out.
       var unlisted = state(of: boxes)

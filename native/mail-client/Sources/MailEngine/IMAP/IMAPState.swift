@@ -42,6 +42,14 @@ struct IMAPState: Codable, Sendable {
         && id.utf8.elementsEqual("\(uidValidity).\(uid).\(folder)".utf8)
     }
 
+    /// Whether this is a server's copy of the same message in another folder. An older window can
+    /// lack the Message-ID.
+    func repeats(_ other: Self) -> Bool {
+      address == other.address && subject == other.subject
+        && (messageID == nil || other.messageID == nil
+          ? receivedAt == other.receivedAt : messageID == other.messageID)
+    }
+
     var row: InboxMessage {
       var labels = [folder == "INBOX" ? folder : "imap:" + folder]
       if unread { labels.append("UNREAD") }

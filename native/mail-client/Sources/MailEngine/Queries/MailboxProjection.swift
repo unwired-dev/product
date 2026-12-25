@@ -16,11 +16,6 @@ public enum MailboxSelection: Sendable, Equatable {
 extension MailboxWorker.Row {
   // The maintained Pins record identifies IMAP by UIDVALIDITY, UID and folder.
   var pinKey: String { (imap == nil ? message.thread?.rawValue : nil) ?? message.id }
-
-  /// What an IMAP server's copies of one message in different folders share.
-  var copy: [String]? {
-    imap?.messageID.map { [$0, message.address, message.subject] }
-  }
 }
 
 public struct MailboxProjection: Sendable {
@@ -147,8 +142,6 @@ public struct MailboxProjection: Sendable {
     var draftFolders = Set<String>()
     // IMAP folders that list the mail of the others again, also of Spam and Trash.
     var virtualFolders = Set<String>()
-    // Whether everything in IMAP's Spam, Trash and Drafts folders was saved once.
-    var knowsProtected = false
     var graph = false
     // Whether this read missed saved mail. A failed synchronization alone misses none.
     var partial = false

@@ -289,7 +289,8 @@ struct InboxState: Codable, Sendable {
     }
   }
 
-  var projected: [InboxMessage] {
+  /// The Inbox window with its pending changes, also those that take a message out of the Inbox.
+  var changed: [InboxMessage] {
     var rows = Dictionary(uniqueKeysWithValues: messages.map { ($0.id, $0) })
     for item in (pending ?? []).reversed()
     where item.action.kind == .restore && rows[item.message.id] == nil {
@@ -302,7 +303,11 @@ struct InboxState: Codable, Sendable {
     }
     // A message moving to another connection leaves at once, as a same-connection move does.
     for item in transfers ?? [] { rows[item.message.id] = nil }
-    let sorted = rows.values.filter { $0.inView("INBOX") }.sorted(by: InboxMessage.newer)
+    return Array(rows.values)
+  }
+
+  var projected: [InboxMessage] {
+    let sorted = changed.filter { $0.inView("INBOX") }.sorted(by: InboxMessage.newer)
     return Array(sorted.prefix(max(200, messages.count)))
   }
 }
