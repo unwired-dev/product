@@ -853,9 +853,6 @@ struct InboxFilter: Equatable {
     var older: MailboxProjection.Page?
   }
 
-  /// The message that Previous or Next opened last, until the list shows its row.
-  var stepped: MailboxProjection.ID?
-
   /// Opening a message can end its own place in a filtered list, so the whole list's order finds its
   /// neighbors. A message held outside the list has none.
   var readerNeighbors: ReaderNeighbors {
@@ -867,6 +864,13 @@ struct InboxFilter: Equatable {
     return ReaderNeighbors(
       previous: rows[..<index].last { shows($0, now: now) }?.id, next: next,
       older: next == nil && !searching ? snapshot.nextPage : nil)
+  }
+
+  func step(to neighbor: KeyPath<ReaderNeighbors, MailboxProjection.ID?>) {
+    guard let id = readerNeighbors[keyPath: neighbor], let snapshot = inbox.snapshot else { return }
+    let ids = (snapshot.rows + snapshot.online).map(\.id)
+    guard let index = ids.firstIndex(of: id) else { return }
+    inbox.step(to: ids[index...] + ids[..<index].reversed())
   }
 
   func applyFilter(_ value: InboxFilter) {

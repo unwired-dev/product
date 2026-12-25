@@ -705,8 +705,21 @@
         mobile.inbox.snapshot?.rows.filter { !$0.message.unread }.count == 2
       }
       #expect(mobile.readerNeighbors.previous == ids[0] && mobile.readerNeighbors.next == ids[3])
-      mobile.inbox.select(ids[3])
+      mobile.step(to: \.next)
+      #expect(mobile.inbox.selection == ids[3])
       #expect(mobile.readerNeighbors.next == nil && mobile.readerNeighbors.previous == ids[0])
+
+      // Back returns to the row that a step opened last, or to the nearest one still listed, once.
+      let rows = try #require(mobile.inbox.snapshot).rows
+      mobile.inbox.select(nil)
+      #expect(mobile.inbox.takeStep(in: Array(rows[...1])) == ids[1])
+      #expect(mobile.inbox.takeStep(in: rows) == nil)
+      // Opening another message, as a notification does, ends that.
+      mobile.inbox.select(ids[0])
+      mobile.step(to: \.next)
+      mobile.inbox.select(ids[2])
+      mobile.inbox.select(nil)
+      #expect(mobile.inbox.takeStep(in: rows) == nil)
     }
 
     @Test func theLastMessageLoadsOlderMailBehindTheReader() async throws {

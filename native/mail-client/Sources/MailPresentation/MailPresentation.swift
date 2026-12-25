@@ -25,6 +25,9 @@ import Observation
     didSet { if selection != oldValue { messageZoom = nil } }
   }
   var messageZoom: MessageZoom?
+  /// The message that Previous or Next opened last, then the rows below and above it in case it
+  /// leaves the list, until the list returns to one of them. Opening another message ends it.
+  private(set) var stepped: [MailboxProjection.ID] = []
   var transfer: (@Sendable () -> any RemoteImages)?
   let remoteContent: RemoteContentSettings
   // Permission belongs to this opening of the message and ends when the device chooses Never.
@@ -465,8 +468,21 @@ import Observation
   /// Counts selections, including clearing one, so a pending reveal yields to newer navigation.
   @ObservationIgnored private(set) var selections = 0
 
+  func step(to ids: [MailboxProjection.ID]) {
+    stepped = ids
+    select(ids.first)
+  }
+
+  /// The row that the list returns to after Previous or Next, once.
+  func takeStep(in rows: [MailboxProjection.Row]) -> MailboxProjection.ID? {
+    let listed = Set(rows.map(\.id))
+    defer { stepped = [] }
+    return stepped.first(where: listed.contains)
+  }
+
   func select(_ id: MailboxProjection.ID?) {
     selections += 1
+    if let id, id != stepped.first { stepped = [] }
     if id != nil { leaving?.returns = false }
     // A held message may since have joined the list. Releasing a message not held does nothing.
     if let window, let previous = selection, previous != id, previous != leaving?.id {
