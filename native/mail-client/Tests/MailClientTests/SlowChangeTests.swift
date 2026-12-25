@@ -180,6 +180,106 @@ import Testing
     #expect(try !row("1", in: model).message.unread && model.unread == 2)
   }
 
+  @Test func theStarShowsAtOnceAndGoesBackIfRefused() async throws {
+    let (model, observing) = try await open()
+    defer { observing.cancel() }
+    let id = try row("1", in: model).id
+    model.select(id)
+    #expect(try model.canStar(row("1", in: model)))
+    for starred in [true, false] {
+      let save = await holdSave()
+      defer { save.open() }
+      model.change(.star(starred), id)
+      #expect(model.selected?.message.starred == starred && ids(model) == ["3", "2", "1"])
+      await save.entered()
+      save.open()
+      try await waitUntil {
+        await gmail.state("1").contains("STARRED") == starred && !model.saving
+      }
+      #expect(model.selected?.message.starred == starred && !model.actionFailed)
+      #expect(model.confirmsChange && !model.offersUndo && model.lastChange == .star(starred))
+    }
+    let write = await holdWrite()
+    defer { write.open() }
+    model.change(.star(true), id)
+    await write.entered()
+    #expect(model.selected?.message.starred == true)
+    // The refusal names its message and leaves the outcome of a later change alone, also of the same
+    // message.
+    model.change(.star(false), id)
+    try await waitUntil { !model.saving && model.confirmsChange }
+    await gmail.failWrite(GmailReply(status: 400, body: ""))
+    write.open()
+    try await waitUntil { !model.notices.refusedStars.isEmpty && model.snapshot?.pending == 0 }
+    #expect(model.confirmsChange && !model.actionFailed)
+    #expect(model.selected?.message.starred == false)
+    // Another refusal joins the one that nobody has read yet.
+    let next = await holdWrite()
+    defer { next.open() }
+    model.change(.star(true), try row("2", in: model).id)
+    await next.entered()
+    try await waitUntil { model.confirmsChange }
+    await gmail.failWrite(GmailReply(status: 400, body: ""))
+    next.open()
+    try await waitUntil { model.notices.refusedStars.count == 2 }
+    let refused = model.notices.refusedStars
+    #expect(refused.map(\.message.id) == ["1", "2"] && refused.allSatisfy(\.starred))
+    #expect(refused.allSatisfy { $0.scope == id.thread.scope } && !model.confirmsChange)
+    for message in ["1", "2"] { #expect(await !gmail.state(message).contains("STARRED")) }
+  }
+
+  // Another change's reply can still be on its way, and its delivery then also sends the star.
+  // A search reads the saved mail again before the outcome shows.
+  @Test func aStarRefusedBeforeItsOutcomeShowsIsNotConfirmed() async throws {
+    let (model, observing) = try await open(query: "is:unread")
+    defer { observing.cancel() }
+    let write = await holdWrite(), reading = Gate()
+    defer { write.open(); reading.open() }
+    model.change(.star(true), try row("2", in: model).id)
+    await write.entered()
+    try await waitUntil { model.confirmsChange }
+    await gmail.duringCommit { [gmail] in
+      await gmail.duringRead { try? await reading.hold() }
+    }
+    var announced = false
+    model.change(.star(true), try row("1", in: model).id) { announced = true }
+    await reading.entered()
+    await gmail.duringWrite { [gmail] in
+      await gmail.failWrite(GmailReply(status: 400, body: ""))
+    }
+    write.open()
+    try await waitUntil { model.notices.refusedStars.map(\.message.id) == ["1"] }
+    #expect(model.saving)
+    reading.open()
+    try await waitUntil { !model.saving && model.snapshot?.pending == 0 }
+    #expect(!announced && !model.confirmsChange && !model.actionFailed)
+  }
+
+  @Test(arguments: [false, true])
+  func aSearchDuringTheSaveStillConfirmsTheStar(replacing: Bool) async throws {
+    let worker = await gmail.worker()
+    var (model, observing) = try await open(worker)
+    let save = await holdSave()
+    defer { save.open() }
+    var announced = false
+    model.change(.star(true), try row("1", in: model).id) { announced = true }
+    await save.entered()
+    observing.cancel()
+    if replacing {
+      let previous = model
+      model = InboxModel(workers: [worker])
+      model.keepUndo(of: previous)
+    }
+    let shown = model
+    observing = Task { await shown.observe(profile: "personal", query: "is:unread") }
+    defer { observing.cancel() }
+    try await waitUntil { shown.loadedQuery == "is:unread" }
+    save.open()
+    try await waitUntil { announced && model.confirmsChange }
+    #expect(model.lastChange == .star(true))
+    try await waitUntil { await gmail.state("1").contains("STARRED") }
+  }
+
   // Spam and Not Spam change the whole Thread, so none of it stays behind until the save.
   @Test func savingShowsSpamForTheWholeThread() async throws {
     await gmail.groupThreads()

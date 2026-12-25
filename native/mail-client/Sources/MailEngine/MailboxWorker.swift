@@ -905,8 +905,10 @@ public actor MailboxWorker {
         }
       }
     }
+    // No list shows the star, so a refusal would otherwise go unseen.
     let origin =
-      reported ? SpamOrigin(subscription: inbox.id, report: reportSpamFailure) : nil
+      reported || change.kind == .star || change.kind == .unstar
+      ? SpamOrigin(subscription: inbox.id, report: reportSpamFailure) : nil
     if let origin {
       for id in queued { spamOrigins[id] = origin }
     }

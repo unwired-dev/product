@@ -535,8 +535,17 @@ public actor SearchCoordinator {
   }
 
   /// `restore` moves mail out of Trash or Spam into the Inbox. From Spam it is Not Spam.
+  /// `star` sets or removes the provider's star, whatever the message has now.
   public enum Action: Sendable, Equatable {
-    case archive, trash, spam, restore, toggleRead, move(String)
+    case archive, trash, spam, restore, toggleRead, star(Bool), move(String)
+
+    /// Whether the change leaves the message in its place.
+    var stays: Bool {
+      switch self {
+      case .toggleRead, .star: true
+      default: false
+      }
+    }
   }
   public struct Outcome: Sendable {
     public internal(set) var changed = 0
@@ -557,6 +566,7 @@ public actor SearchCoordinator {
     else { return nil }
     switch action {
     case .archive, .toggleRead: break
+    case .star: guard selected.allSatisfy(current.takesStar) else { return nil }
     case .trash: return selected.allSatisfy(current.canTrash) ? (change, selected) : nil
     case .spam: return selected.allSatisfy(current.canSpam) ? (change, selected) : nil
     case .restore:
@@ -793,7 +803,7 @@ public actor SearchCoordinator {
         if error == nil { outcome.saved.append(worker) }
       }
     }
-    if action != .toggleRead && outcome.changed > 0 { selected.map(\.id).forEach(release) }
+    if !action.stays && outcome.changed > 0 { selected.map(\.id).forEach(release) }
     if receipts.values.reduce(0, { $0 + $1.undo.count }) != outcome.changed { receipts = [:] }
     await latest.finish(latestChange, receipts)
     outcome.hasUndo = !receipts.isEmpty

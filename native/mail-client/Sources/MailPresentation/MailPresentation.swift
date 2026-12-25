@@ -50,6 +50,15 @@ import Observation
     var rejected = Set<MailboxScope?>()
     /// Tells a new refusal from the one its mailbox already reports.
     private(set) var reports = 0
+    /// The star changes that a provider refused. An alert names them, because no list shows them.
+    var refusedStars = [RefusedStar]()
+
+    struct RefusedStar: Identifiable {
+      let id = UUID()
+      let starred: Bool
+      let message: InboxMessage
+      let scope: MailboxScope
+    }
 
     func reject(_ scope: MailboxScope?) {
       rejected.insert(scope)
@@ -60,14 +69,20 @@ import Observation
     func keep(_ connections: [InboxConnection]) {
       let scopes = connections.flatMap(\.workers).map(\.scope)
       rejected = rejected.filter { $0.map(scopes.contains) != false }
+      refusedStars.removeAll { !scopes.contains($0.scope) }
     }
   }
   var notices = Notices()
+
+  /// One change that a person asked for. Its refusal can arrive before or after its outcome shows.
+  @Observable final class Command { var refused = false }
 
   /// The last change and whether Undo reverses it. An edited search keeps them.
   @Observable final class LastChange {
     fileprivate(set) var action = SearchCoordinator.Action.archive
     fileprivate(set) var undoable = false
+    fileprivate var confirmation: Command?
+    @ObservationIgnored private var expiry: Task<Void, Never>?
     @ObservationIgnored let undo = WindowUndo()
     // The list on screen, also when an edited search replaced the model that made the change.
     @ObservationIgnored fileprivate weak var window: SearchCoordinator?
@@ -91,6 +106,15 @@ import Observation
     @ObservationIgnored fileprivate var finished: (() -> Void)?
 
     @ObservationIgnored private var checks = 0
+
+    fileprivate func confirm(_ command: Command) {
+      confirmation = command
+      expiry?.cancel()
+      expiry = Task { [weak self] in
+        try? await Task.sleep(for: .seconds(6))
+        if !Task.isCancelled { self?.confirmation = nil }
+      }
+    }
 
     /// A check that a later one overtakes can have read the mailbox before the latest change. One
     /// that the next letter of a search cancels says nothing about Undo.
@@ -177,9 +201,9 @@ import Observation
       }
     }
   #endif
-  private var restoration: UUID?
-  /// Whether to say that mail left Trash or Spam. Without an Undo, the toast leaves on its own.
-  var confirmsRestore: Bool { restoration != nil && !failed }
+  /// Whether to say that mail left Trash or Spam, or that its star changed. Without an Undo, the
+  /// toast leaves on its own.
+  var confirmsChange: Bool { last.confirmation?.refused == false && !failed }
   func actionRefused() { failures.insert(nil) }
   private let comparison: Bool
   var readOnly: Bool { comparison || snapshot?.cacheOnly != false }
@@ -302,6 +326,10 @@ import Observation
       && snapshot?.coverage.contains {
         $0.scope == row.id.thread.scope && !$0.cacheOnly && $0.failure == nil
       } == true
+  }
+
+  func canStar(_ row: MailboxProjection.Row) -> Bool {
+    canMarkRead(row) && snapshot?.takesStar(row) == true
   }
 
   func canArchive(_ row: MailboxProjection.Row) -> Bool {
@@ -427,7 +455,6 @@ import Observation
     snapshot = nil
     starting = nil
     loadedQuery = nil
-    restoration = nil
     failures = []
   }
 
@@ -697,8 +724,8 @@ import Observation
   }
 
   func acknowledgeFailure(except kept: (MailboxScope?) -> Bool = { _ in false }) {
-    // A refused restore stays unconfirmed once its failure is gone.
-    if !confirmsRestore { restoration = nil }
+    // A refused change stays unconfirmed once its failure is gone.
+    if !confirmsChange { last.confirmation = nil }
     notices.rejected = notices.rejected.filter(kept)
     failures = failures.filter(kept)
   }
@@ -761,12 +788,27 @@ import Observation
     if canChange, let offered, let row = snapshot?.row(id), snapshot?.removed(row) != offered {
       return actionRefused()
     }
-    guard canChange, let row = snapshot?.row(id),
-      action != .toggleRead || canMarkRead(row), action != .spam || canSpam(row),
-      action != .restore || canRestore(row)
-    else { return }
+    guard canChange, let row = snapshot?.row(id) else { return }
+    let offers =
+      switch action {
+      case .toggleRead: canMarkRead(row)
+      case .star: canStar(row)
+      case .spam: canSpam(row)
+      case .restore: canRestore(row)
+      case .archive, .trash, .move: true
+      }
+    guard offers else { return }
+    let command = Command()
     let report: @Sendable () -> Void = { [weak notices] in
-      Task { @MainActor in notices?.reject(id.thread.scope) }
+      Task { @MainActor in
+        command.refused = true
+        guard case .star(let starred) = action else {
+          notices?.reject(id.thread.scope)
+          return
+        }
+        notices?.refusedStars.append(
+          .init(starred: starred, message: row.message, scope: id.thread.scope))
+      }
     }
     let removed = offered ?? snapshot?.removed(row)
     let view = opened ?? .inboxes
@@ -779,7 +821,7 @@ import Observation
           ? $0
           : $0.previewing(
             action, of: row, in: view, query: self?.loadedQuery ?? "", open: self?.selection)
-      }, then: then
+      }, command: command, then: then
     ) { window in
       try await window.apply(
         action, to: row, removed: removed, unread: unread, reportSpamFailure: report)
@@ -811,18 +853,10 @@ import Observation
     apply { try await $0.undo() }
   }
 
-  private func confirmRestore() {
-    let id = UUID()
-    restoration = id
-    Task {
-      try? await Task.sleep(for: .seconds(6))
-      if restoration == id { restoration = nil }
-    }
-  }
-
   private func apply(
     _ action: SearchCoordinator.Action? = nil, to id: MailboxProjection.ID? = nil,
-    preview: ((MailboxProjection) -> MailboxProjection)? = nil, then: (() -> Void)? = nil,
+    preview: ((MailboxProjection) -> MailboxProjection)? = nil, command: Command = Command(),
+    then: (() -> Void)? = nil,
     change: @escaping (SearchCoordinator) async throws -> SearchCoordinator.Outcome
   ) {
     guard let window, !last.changing else { return }
@@ -832,7 +866,7 @@ import Observation
     // A search meanwhile moves this list's failures to the scene's notices.
     let reported = failures.union(notices.rejected), reports = notices.reports
     func acknowledge() {
-      restoration = nil
+      last.confirmation = nil
       failures.subtract(reported)
       if notices.reports == reports { notices.rejected.subtract(reported) }
     }
@@ -876,14 +910,17 @@ import Observation
       }
       report(outcome.failures.keys.map(Optional.some), from: window)
       // Undo still belongs to the last change that went through.
-      let applied = outcome.changed > 0 ? action : nil
-      if let applied { last.action = applied }
+      if outcome.changed > 0, let action {
+        last.action = action
+        // Before the next command can start. No list shows the star, so a search does not end it.
+        let star = if case .star = action { true } else { false }
+        if !command.refused, star || self.window === window {
+          if star || action == .restore { last.confirm(command) }
+          then?()
+        }
+      }
       last.changing = false
       await last.check()
-      if let applied, self.window === window {
-        if applied == .restore { confirmRestore() }
-        then?()
-      }
       // Only this waits for the provider. Another command can run meanwhile.
       report(reached(await window.send(outcome)), from: window)
       if self.window === window { await refresh(window, sending: false) }

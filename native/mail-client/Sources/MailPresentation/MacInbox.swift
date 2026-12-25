@@ -129,6 +129,26 @@
     }
   }
 
+  /// What providers refused in each Profile. A window keeps it while it shows another Profile and
+  /// when a mailbox's attempt replaces the runtime.
+  @MainActor public final class MacNotices {
+    fileprivate var profiles = [String: InboxModel.Notices]()
+    private var account: MailboxScope.Account?
+
+    public init() {}
+
+    /// Forgets the mailboxes that a replaced runtime no longer has, and everything for another
+    /// account, because a refusal need not name a mailbox. While the account's runtime is
+    /// unavailable there are no connections to compare, so everything stays.
+    public func keep(_ connections: [InboxConnection]?) {
+      guard let connections else { return }
+      let current = connections.first?.worker.scope.account
+      if current != account { profiles = [:] }
+      account = current
+      for notices in profiles.values { notices.keep(connections) }
+    }
+  }
+
   /// Encoded only in the account's encrypted window-places document.
   public struct MacPlace: Codable, Equatable {
     struct View: Codable, Equatable {
@@ -163,7 +183,7 @@
     public enum Command: String, CaseIterable {
       case newMessage, search, refresh, nextMessage, previousMessage, allInboxes, goToArchive,
         archive, delete, undo, print
-      case reply, replyAll, forward, toggleRead, drafts, pin, spam, restore, moveTo, exportPDF
+      case reply, replyAll, forward, toggleRead, drafts, pin, star, spam, restore, moveTo, exportPDF
       case messageZoom, zoomIn, zoomOut, actualSize, showOriginal
     }
 
@@ -225,7 +245,7 @@
 
     /// The last change with any Undo it has, which Edit ▸ Undo (⌘Z) also runs.
     var showsToast: Bool {
-      (model.offersUndo || model.confirmsRestore) && outgoing?.folder == nil
+      (model.offersUndo || model.confirmsChange) && outgoing?.folder == nil
     }
     @ViewBuilder public func changeToast(colors: MailColors) -> some View {
       if showsToast {
@@ -261,10 +281,17 @@
     }
     /// The message and the role are those the person was offered, which can change under an open menu.
     public func restore(_ id: MailboxProjection.ID, from role: MailboxSelection.Role) {
-      model.change(.restore, id, removed: role) { [catalog] in announceRestore(catalog) }
+      model.change(.restore, id, removed: role) { [catalog] in announceChange("restore", catalog) }
     }
     public func toggleRead(_ id: MailboxProjection.ID, unread: Bool) {
       model.change(.toggleRead, id, unread: unread)
+    }
+    /// The provider's star, which only the Command Palette offers.
+    public var starred: Bool { selectedMessage?.starred == true }
+    public func star(_ id: MailboxProjection.ID, _ starred: Bool) {
+      model.change(.star(starred), id) { [catalog] in
+        announceChange(starred ? "star" : "unstar", catalog)
+      }
     }
     public var pinned: Bool { model.selected.map(isPinned) ?? false }
     func isPinned(_ row: MailboxProjection.Row) -> Bool { pins?.contains(row.pin) == true }
@@ -571,12 +598,14 @@
       model.keepUndo(of: previous)
     }
 
-    /// A refused action stays reported when a mailbox's attempt replaces the runtime.
-    public func keepNotices(of previous: MacInbox) {
-      previous.model.keepFailures()
-      model.notices = previous.model.notices
-      model.notices.keep(connections)
+    /// Continues the refusals that `notices` holds for this Profile.
+    public func share(_ notices: MacNotices) {
+      model.notices = notices.profiles[profile, default: model.notices]
+      notices.profiles[profile] = model.notices
     }
+
+    /// Lets the window's notices outlive this inbox with the failures it reports.
+    public func keepFailures() { model.keepFailures() }
 
     private func reload(keepingPending: Bool = false) {
       if !keepingPending { pending = nil }
@@ -633,6 +662,7 @@
       case .toggleRead: model.selected.map(model.canMarkRead) == true
       case .moveTo: canMoveToArchive || (!model.saving && !destinations.isEmpty)
       case .pin: !pinning && pins != nil && selectedID != nil
+      case .star: model.selected.map(model.canStar) == true
       case .spam: model.selected.map(model.canSpam) == true
       case .restore: model.selected.map(model.canRestore) == true
       case .messageZoom: zoomable
@@ -668,6 +698,7 @@
       case .moveTo: moveTo()
       case .drafts: outgoing?.folder = .drafts
       case .pin: togglePin()
+      case .star: if let selectedID { star(selectedID, !starred) }
       case .spam: if let selectedID { model.change(.spam, selectedID) }
       case .restore:
         if let selectedID, let removed { restore(selectedID, from: removed) }
@@ -713,6 +744,8 @@
         render: render
       )
       .onChange(of: place) { if self.place != nil { self.invalidatePlace() } }
+      .modifier(
+        StarRefusal(notices: model.notices, connections: connections, catalog: catalog))
     }
 
     @ViewBuilder func emptyInbox(colors: MailColors) -> some View {

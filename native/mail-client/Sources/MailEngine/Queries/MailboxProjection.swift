@@ -361,6 +361,7 @@ extension MailboxProjection {
     case .move(let destination):
       return .move(to: destination, from: moveSource(row, in: view))
     case .toggleRead: return row.message.unread ? .read : .unread
+    case .star(let starred): return starred ? .star : .unstar
     }
   }
 
@@ -412,7 +413,7 @@ extension MailboxProjection {
           ? change.graphApplied(to: changed.labels) : change.applied(to: changed.labels)
         changed.unread = unread
         // An IMAP move leaves every list until the server names the message's new place.
-        guard action == .toggleRead || (row.source.imap == nil && stays(row, changed)) else {
+        guard action.stays || (row.source.imap == nil && stays(row, changed)) else {
           return nil
         }
         row.source.message = changed
@@ -450,6 +451,11 @@ extension MailboxProjection {
     copy.online.removeAll { $0.id == id }
     copy.held.removeAll { $0.id == id }
     return copy
+  }
+
+  /// Whether the message's provider has a star. Microsoft has none.
+  package func takesStar(_ row: Row) -> Bool {
+    coverage.contains { $0.scope == row.id.thread.scope && !$0.graph }
   }
 
   package func canArchive(_ row: Row) -> Bool {
