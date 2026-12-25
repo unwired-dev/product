@@ -1037,11 +1037,12 @@ private func gmailDestination(account: String) async throws -> (Gmail, MailboxWo
 }
 
 #if os(macOS)
-  // The picker's folders are withdrawn with the row's other commands, and return with them.
+  // The picker's folders are withdrawn with the row's other commands, and return with them. The
+  // open message is older than the listed Inbox. A search would close it with its unreadable
+  // mailbox.
   @Test(.hangLimit) @MainActor func aWithdrawnRowOffersNoOtherConnection() async throws {
     let account = UUID().uuidString
-    let gmail = Gmail(count: 2, account: account)
-    await gmail.find([])
+    let gmail = Gmail(count: 310, account: account)
     await gmail.change(["1"], to: ["INBOX"], event: "labelsRemoved")
     let source = await gmail.worker()
     try await source.refresh()
@@ -1054,7 +1055,6 @@ private func gmailDestination(account: String) async throws -> (Gmail, MailboxWo
           InboxConnection(address: "pat@gmail.com", worker: source) {},
           InboxConnection(address: "pat@icloud.com", worker: target) {},
         ]))
-    mac.search("is:unread")
     let observing = Task { await mac.observe() }
     defer { observing.cancel() }
     let model = mac.model
@@ -1066,7 +1066,7 @@ private func gmailDestination(account: String) async throws -> (Gmail, MailboxWo
     #expect(!mac.moveTargets(for: id).isEmpty)
     let inbox = try await source.open(profile: "personal")
     var updates = inbox.snapshots.makeAsyncIterator()
-    let other = try #require(await updates.next()?.rows.first { $0.message.id == "2" })
+    let other = try #require(await updates.next()?.rows.first { $0.message.id == "310" })
     await gmail.duringCommit { [gmail] in await gmail.failReads(true) }
     try await source.organize(.star, other, in: inbox)
     try await waitUntil { model.selected?.found == true }
