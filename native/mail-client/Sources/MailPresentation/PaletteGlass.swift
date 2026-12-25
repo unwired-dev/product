@@ -21,7 +21,8 @@ private struct PaletteGlass: ViewModifier {
       .glassEffect(glass, in: shape)
       // The glass's own shadow is lighter below a short panel, so only its 1pt rim stays (#4667).
       .clipShape(shape.inset(by: -1))
+      // A radius of 3/8 of the frame's 24pt blur draws its fall-off.
       .shadow(
-        color: MailColors(scheme: scheme).macMenuGlassShadow, radius: 12 * scale, y: 8 * scale)
+        color: MailColors(scheme: scheme).macMenuGlassShadow, radius: 9 * scale, y: 8 * scale)
   }
 }

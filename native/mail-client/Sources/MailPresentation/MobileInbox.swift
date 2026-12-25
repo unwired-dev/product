@@ -1129,7 +1129,8 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
             .background {
               UnevenRoundedRectangle(bottomLeadingRadius: 32, bottomTrailingRadius: 32)
                 .fill(colors.content).ignoresSafeArea(edges: .top)
-                .shadow(color: colors.iphonePaletteShadow, radius: 15, y: 10)
+                // A radius of 3/8 of the frame's 30pt blur draws its fall-off.
+                .shadow(color: colors.iphonePaletteShadow, radius: 11.25, y: 10)
             }
         } else {
           let width = min(460, max(0, size.width - 16))
