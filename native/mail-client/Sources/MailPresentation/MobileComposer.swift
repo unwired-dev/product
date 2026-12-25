@@ -1017,8 +1017,8 @@
       .font(.subheadline).foregroundStyle(colors.primary)
       .padding(14 * MailScale.ipadList).frame(width: 340 * MailScale.ipadList)
       .background { ArrowlessPopover(above: false, gap: 0) }
-      // The hidden arrow leaves its safe area.
-      .ignoresSafeArea(.container)
+      // The system still takes the hidden arrow's height from the content, which would center it.
+      .frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
     }
 
     private func row<Content: View>(_ name: String, @ViewBuilder content: () -> Content)
