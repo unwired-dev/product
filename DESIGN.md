@@ -1105,8 +1105,9 @@ decides for what cannot be customized in a provided control:
 - **Swift Mac list divider:** the split view draws the line between the list and the
   reader. In Dark it is `#3D3D3D`, where the frames show `#353535`
   ([#4411](https://github.com/unwired-dev/product/issues/4411)).
-- **Swift iPad list divider:** the split view draws this line too, 1pt wide at x678.5, where the
-  frames (70:10332, 70:10711) draw it at x678. It is `#E7E7E8` in Light and `#2A2A2C` in Dark, where
+- **Swift iPad list divider:** the split view draws this line too, 1pt wide at x678.5 from the
+  top of the screen, where the frames (70:10332, 70:10711) draw it at x678 from y32, below the
+  status bar. It is `#E7E7E8` in Light and `#2A2A2C` in Dark, where
   the frames show `#E5E5E5` and `#353535`. SwiftUI offers no color for it
   ([#4657](https://github.com/unwired-dev/product/issues/4657)).
 - **Search scope control:** the iPhone search frames draw it 36pt high. The

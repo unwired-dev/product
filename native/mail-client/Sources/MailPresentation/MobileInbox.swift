@@ -1028,7 +1028,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
                       .trailing, row.opensPicker ? 0 : MailSpacing.xs)
                   }
                   if row.opensPicker, row.action != nil {
-                    Image(systemName: "chevron.forward").font(compact ? .subheadline : .footnote)
+                    Image(systemName: "chevron.forward").font(compact ? .caption : .footnote)
                       .foregroundStyle(selected ? colors.accentOnFill : colors.secondary)
                       .frame(width: compact ? 26 : 22).padding(.trailing, MailSpacing.xs)
                       .accessibilityHidden(true)

@@ -298,9 +298,11 @@ struct MailWindow<Document: View, Settings: View>: View {
   private var text: MailType { scale == 1 ? .standard : .ipadList }
   #if os(iOS)
     private var pinFont: Font { .caption2 }
+    private var pinScale: Image.Scale { compact ? .medium : .small }
     private var clipFont: Font { compact ? .footnote : .caption2 }
   #else
     private let pinFont = Font.system(size: 8)
+    private let pinScale = Image.Scale.medium
     private let clipFont = Font.system(size: 9)
   #endif
   /// The selection always names one of `connections`, which a window never changes.
@@ -1154,7 +1156,7 @@ struct MailWindow<Document: View, Settings: View>: View {
             HStack(spacing: 5) {
               // The frames draw the Pin in the warning colour and the paperclip beside the time.
               if pinned {
-                Image(systemName: "pin.fill").font(pinFont)
+                Image(systemName: "pin.fill").font(pinFont).imageScale(pinScale)
                   .foregroundStyle(selected ? colors.accentOnFill : colors.warning)
                   .accessibilityHidden(true)
               }
