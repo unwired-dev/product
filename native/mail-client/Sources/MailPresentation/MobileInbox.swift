@@ -741,7 +741,11 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
             Command(
               group: group, title: text("gmailActions.label." + action),
               symbol: starred ? "star.slash" : "star", shortcut: nil,
-              action: { inbox.change(.star(!starred), target) },
+              action: {
+                inbox.change(.star(!starred), target) { [catalog = scene.catalog] in
+                  announceChange(action, catalog)
+                }
+              },
               keywords: text("commands.keywords." + action)))
         }
         if current, let target, !inbox.readOnly, let row = inbox.selected, inbox.canMarkRead(row) {

@@ -197,6 +197,7 @@ import Testing
         await gmail.state("1").contains("STARRED") == starred && !model.saving
       }
       #expect(model.selected?.message.starred == starred && !model.actionFailed)
+      #expect(model.confirmsChange && !model.offersUndo && model.lastChange == .star(starred))
     }
     let write = await holdWrite()
     defer { write.open() }
@@ -205,7 +206,8 @@ import Testing
     #expect(model.selected?.message.starred == true)
     await gmail.failWrite(GmailReply(status: 400, body: ""))
     write.open()
-    try await waitUntil { model.selected?.message.starred == false && model.snapshot?.pending == 0 }
+    try await waitUntil { model.selected?.message.starred == false && model.actionFailed }
+    #expect(!model.confirmsChange)
     #expect(await !gmail.state("1").contains("STARRED"))
   }
 

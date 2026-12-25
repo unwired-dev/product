@@ -177,9 +177,10 @@ import Observation
       }
     }
   #endif
-  private var restoration: UUID?
-  /// Whether to say that mail left Trash or Spam. Without an Undo, the toast leaves on its own.
-  var confirmsRestore: Bool { restoration != nil && !failed }
+  private var confirmation: UUID?
+  /// Whether to say that mail left Trash or Spam, or that its star changed. Without an Undo, the
+  /// toast leaves on its own.
+  var confirmsChange: Bool { confirmation != nil && !failed }
   func actionRefused() { failures.insert(nil) }
   private let comparison: Bool
   var readOnly: Bool { comparison || snapshot?.cacheOnly != false }
@@ -431,7 +432,7 @@ import Observation
     snapshot = nil
     starting = nil
     loadedQuery = nil
-    restoration = nil
+    confirmation = nil
     failures = []
   }
 
@@ -701,8 +702,8 @@ import Observation
   }
 
   func acknowledgeFailure(except kept: (MailboxScope?) -> Bool = { _ in false }) {
-    // A refused restore stays unconfirmed once its failure is gone.
-    if !confirmsRestore { restoration = nil }
+    // A refused change stays unconfirmed once its failure is gone.
+    if !confirmsChange { confirmation = nil }
     notices.rejected = notices.rejected.filter(kept)
     failures = failures.filter(kept)
   }
@@ -821,12 +822,12 @@ import Observation
     apply { try await $0.undo() }
   }
 
-  private func confirmRestore() {
+  private func confirmChange() {
     let id = UUID()
-    restoration = id
+    confirmation = id
     Task {
       try? await Task.sleep(for: .seconds(6))
-      if restoration == id { restoration = nil }
+      if confirmation == id { confirmation = nil }
     }
   }
 
@@ -842,7 +843,7 @@ import Observation
     // A search meanwhile moves this list's failures to the scene's notices.
     let reported = failures.union(notices.rejected), reports = notices.reports
     func acknowledge() {
-      restoration = nil
+      confirmation = nil
       failures.subtract(reported)
       if notices.reports == reports { notices.rejected.subtract(reported) }
     }
@@ -891,7 +892,10 @@ import Observation
       last.changing = false
       await last.check()
       if let applied, self.window === window {
-        if applied == .restore { confirmRestore() }
+        switch applied {
+        case .restore, .star: confirmChange()
+        default: break
+        }
         then?()
       }
       // Only this waits for the provider. Another command can run meanwhile.

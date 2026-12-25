@@ -165,10 +165,10 @@ extension InterfaceCatalog {
   }
 #endif
 
-/// iPhone and iPad show no toast for Move to Inbox from Trash, and the reader it closes takes
-/// VoiceOver's focus along.
-@MainActor func announceRestore(_ catalog: InterfaceCatalog) {
-  var text = AttributedString(catalog.text("inbox.changed.restore"))
+/// iPhone and iPad show no toast for a change without Undo: Move to Inbox from Trash, whose reader
+/// closes with VoiceOver's focus, and the star, which nothing on screen shows.
+@MainActor func announceChange(_ change: String, _ catalog: InterfaceCatalog) {
+  var text = AttributedString(catalog.text("inbox.changed." + change))
   text.accessibilitySpeechAnnouncementPriority = .high
   AccessibilityNotification.Announcement(text).post()
 }
@@ -187,8 +187,8 @@ struct ChangeLabel: View {
       Label(catalog.text("inbox.changed.restore"), systemImage: "tray.and.arrow.down")
     case .move: Label(catalog.text("inbox.changed.move"), systemImage: "folder")
     case .toggleRead: Label(catalog.text("inbox.changed.toggleRead"), systemImage: "envelope")
-    // It has no Undo, so no toast shows it.
-    case .star: EmptyView()
+    case .star(true): Label(catalog.text("inbox.changed.star"), systemImage: "star")
+    case .star(false): Label(catalog.text("inbox.changed.unstar"), systemImage: "star.slash")
     }
   }
 }

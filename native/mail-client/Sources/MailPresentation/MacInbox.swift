@@ -225,7 +225,7 @@
 
     /// The last change with any Undo it has, which Edit ▸ Undo (⌘Z) also runs.
     var showsToast: Bool {
-      (model.offersUndo || model.confirmsRestore) && outgoing?.folder == nil
+      (model.offersUndo || model.confirmsChange) && outgoing?.folder == nil
     }
     @ViewBuilder public func changeToast(colors: MailColors) -> some View {
       if showsToast {
@@ -261,7 +261,7 @@
     }
     /// The message and the role are those the person was offered, which can change under an open menu.
     public func restore(_ id: MailboxProjection.ID, from role: MailboxSelection.Role) {
-      model.change(.restore, id, removed: role) { [catalog] in announceRestore(catalog) }
+      model.change(.restore, id, removed: role) { [catalog] in announceChange("restore", catalog) }
     }
     public func toggleRead(_ id: MailboxProjection.ID, unread: Bool) {
       model.change(.toggleRead, id, unread: unread)
@@ -269,7 +269,9 @@
     /// The provider's star, which only the Command Palette offers.
     public var starred: Bool { selectedMessage?.starred == true }
     public func star(_ id: MailboxProjection.ID, _ starred: Bool) {
-      model.change(.star(starred), id)
+      model.change(.star(starred), id) { [catalog] in
+        announceChange(starred ? "star" : "unstar", catalog)
+      }
     }
     public var pinned: Bool { model.selected.map(isPinned) ?? false }
     func isPinned(_ row: MailboxProjection.Row) -> Bool { pins?.contains(row.pin) == true }

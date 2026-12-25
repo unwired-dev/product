@@ -3476,7 +3476,7 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
     try await waitUntil { await gmail.state("1") == ["INBOX"] }
     try await waitFor {
       !inbox.model.saving && inbox.model.snapshot?.rows.isEmpty == true
-        && inbox.model.confirmsRestore && inbox.allows(.undo) == (role == .spam)
+        && inbox.model.confirmsChange && inbox.allows(.undo) == (role == .spam)
     }
     #expect(inbox.model.lastChange == .restore)
     guard role == .spam else { return }
@@ -3502,9 +3502,9 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
     await gmail.failWrite(GmailReply(status: 400, body: ""))
     inbox.run(.restore)
     try await waitFor { inbox.model.actionFailed && inbox.model.snapshot?.rows.count == 1 }
-    #expect(!inbox.model.saving && !inbox.model.confirmsRestore)
+    #expect(!inbox.model.saving && !inbox.model.confirmsChange)
     await inbox.model.synchronize([home])
-    #expect(!inbox.model.actionFailed && !inbox.model.confirmsRestore)
+    #expect(!inbox.model.actionFailed && !inbox.model.confirmsChange)
 
     // A refusal that arrives during Refresh stays reported until the next one.
     await gmail.failWrites(1)
@@ -3520,6 +3520,33 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
     try await waitFor { inbox.model.actionFailed && inbox.model.snapshot?.rows.count == 1 }
     await inbox.model.synchronize([online])
     #expect(!inbox.model.actionFailed)
+  }
+
+  @Test(.hangLimit) @MainActor func macReportsARefusedStarAfterTheInboxIsLeft() async throws {
+    let gmail = Gmail(count: 1)
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    let home = InboxConnection(address: "home@example.org", worker: worker) {}
+    let inbox = try #require(MacInbox(profile: "personal", connections: [home]))
+    let watch = Task { await inbox.observe() }
+    defer { watch.cancel() }
+    try await waitFor { inbox.model.snapshot?.rows.count == 1 }
+    #expect(!inbox.allows(.star))
+    inbox.run(.nextMessage)
+    #expect(inbox.allows(.star) && !inbox.starred)
+    let write = Gate()
+    defer { write.open() }
+    await gmail.duringWrite { try? await write.hold() }
+    inbox.run(.star)
+    await write.entered()
+    #expect(inbox.starred)
+    try await waitFor { inbox.showsToast && !inbox.allows(.undo) }
+    inbox.go(.unified(.trash))
+    #expect(!inbox.model.actionFailed)
+    await gmail.failWrite(GmailReply(status: 400, body: ""))
+    write.open()
+    try await waitFor { inbox.model.actionFailed }
+    #expect(await !gmail.state("1").contains("STARRED"))
   }
 
   @Test(.hangLimit) @MainActor func macShowsAndCopiesTheExactSource() async throws {
