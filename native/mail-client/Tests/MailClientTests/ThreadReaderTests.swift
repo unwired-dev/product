@@ -520,15 +520,18 @@
       let segment = try IMAPState.History.segment(
         state.mailboxes[inbox].cache.messages, files: &files)
       state.mailboxes[inbox].cache.messages[0].messageID = nil
-      var left = saved(8, "Archive", at: 8, "8")
-      left.left = true
       state.history = [
         .init(
           folder: "INBOX", uidValidity: 1, top: 1, above: 1, below: 1, total: 1,
           segments: [segment], checking: nil),
         .init(
           folder: "Archive", uidValidity: 1, top: 9, above: 1, below: 1, total: 1,
-          segments: [try IMAPState.History.segment([left], files: &files)], checking: nil),
+          // The React Native app could save a UID twice, and mark only one copy as gone.
+          segments: try [true, false].map { left in
+            var reply = saved(8, "Archive", at: 8, "8")
+            reply.left = left
+            return try IMAPState.History.segment([reply], files: &files)
+          }, checking: nil),
       ]
       let base = await imap.read()
       _ = try await imap.commit(

@@ -368,7 +368,10 @@ extension MailboxWorker {
             try Task.checkCancellation()
             do {
               guard let store else { throw MailboxFailure.unavailable }
-              for row in try await pass.page(index, from: store) { saved[row.id] = row }
+              // An unrequested FETCH could save a UID in two segments of the React Native app. One
+              // that left its folder never returns, whichever copy says so.
+              for row in try await pass.page(index, from: store)
+              where saved[row.id]?.left != true { saved[row.id] = row }
             } catch MailboxFailure.unavailable, is DecodingError {
               coverage.missed(folder)
             }

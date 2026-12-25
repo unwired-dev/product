@@ -18,7 +18,8 @@ extension IMAPState {
     var next: UInt32?
     var complete, addressed: Bool?
     var bodies: [String]?
-    // Departures confirmed while an encrypted segment could not be read.
+    // Departures confirmed while an encrypted segment could not be read. Any segment can hold
+    // another copy, so these and `missed` stay until every one is read.
     var departed: [UInt32]?
     // Its other changes, oldest first.
     var missed: [Missed]?
@@ -35,6 +36,12 @@ extension IMAPState {
     }
 
     func page(_ index: Int, from store: any GmailHistoryStore) async throws -> [Message] {
+      corrected(try await read(index, from: store))
+    }
+
+    fileprivate func read(_ index: Int, from store: any GmailHistoryStore) async throws
+      -> [Message]
+    {
       guard segments.indices.contains(index) else { return [] }
       let segment = segments[index]
       let text = try await store.segment(segment.name)
@@ -44,6 +51,10 @@ extension IMAPState {
           $0.valid && $0.uidValidity == uidValidity && $0.folder.utf8.elementsEqual(folder.utf8)
         })
       else { throw MailboxFailure.unavailable }
+      return messages
+    }
+
+    fileprivate func corrected(_ messages: [Message]) -> [Message] {
       let gone = Set(departed ?? [])
       let missed = Dictionary(grouping: missed ?? [], by: \.uid)
       return messages.map { row in
@@ -117,17 +128,16 @@ extension IMAPState {
     var skipped = false
     var departures = [Message]()
     for page in pass.segments.indices {
-      if remaining.isEmpty { break }
-      var rows: [Message]
-      do { rows = try await pass.page(page, from: store) } catch MailboxFailure.unavailable,
+      let saved: [Message]
+      do { saved = try await pass.read(page, from: store) } catch MailboxFailure.unavailable,
         is DecodingError
       {
         skipped = true
         continue
       }
-      let before = remaining.count
+      var rows = pass.corrected(saved)
       for row in rows.indices {
-        guard let changes = remaining.removeValue(forKey: rows[row].uid) else { continue }
+        guard let changes = remaining[rows[row].uid] else { continue }
         if changes.contains(.departed) {
           // History may know the Message-ID that a pre-upgrade window lacked.
           // Record it at confirmation, before this row becomes a tombstone.
@@ -140,7 +150,7 @@ extension IMAPState {
         }
         for change in changes { change.apply(to: &rows[row]) }
       }
-      if remaining.count < before { pass.segments[page] = try History.segment(rows, files: &files) }
+      if rows != saved { pass.segments[page] = try History.segment(rows, files: &files) }
     }
     if !departures.isEmpty, let box = mailboxes.firstIndex(where: { $0.name == "INBOX" }) {
       mailboxes[box].cache.remember(departures)

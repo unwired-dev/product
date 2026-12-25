@@ -890,7 +890,13 @@ func imapRepeatsARefusedReadThePersonAskedFor(unreadSince: Bool, restarting: Boo
   func state() async throws -> IMAPState { try IMAPState.decode(await store.read().document) }
   func names() async throws -> [String]? { try await state().pass("INBOX")?.segments.map(\.name) }
   func draft() async throws -> Bool {
-    try await state().pass("INBOX")?.page(0, from: store).contains { $0.draft == true } == true
+    let pass = try #require(try await state().pass("INBOX"))
+    for page in pass.segments.indices {
+      if try await pass.page(page, from: store).contains(where: { $0.draft == true }) {
+        return true
+      }
+    }
+    return false
   }
   #expect(try await draft())
   // An older app saved the flag in history alone.
@@ -915,14 +921,18 @@ func imapRepeatsARefusedReadThePersonAskedFor(unreadSince: Bool, restarting: Boo
     draft.draft = true
     return draft
   }
-  older.history?[pass].segments = [try IMAPState.History.segment(drafts, files: &files)]
+  // The React Native app could save a UID twice.
+  older.history?[pass].segments = try [drafts, [drafts[1]]].map {
+    try IMAPState.History.segment($0, files: &files)
+  }
   await store.reportNext(500)
   _ = try await store.commit(
     document: older.encoded(over: base.document), expectedRevision: base.revision,
     segments: files, keep: older.names)
   await store.setFlags([])
   let worker = MailboxWorker(mailbox: store, profile: "personal")
-  // History that cannot be read is told later, also once its window is gone.
+  // History that cannot be read is told later, also once its window is gone. The page that can
+  // be read does not settle what the other one missed.
   await store.interruptSegment()
   try await worker.refresh(allowBackfill: { false })
   #expect(try await state().pass("INBOX")?.missed?.count == 2)
