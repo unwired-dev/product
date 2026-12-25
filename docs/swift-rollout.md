@@ -50,9 +50,14 @@ to a newer Swift build only by hand, and only after the checks below pass at tha
 Then, on the device:
 
 1. Close every open composer and check that its last edit is in the saved Draft.
-2. Wait until the Outbox is empty. Do not switch with a pending or uncertain message.
+2. Open every Mail Profile and wait until its Outbox is empty. The Outbox lists only the selected
+   Profile, but delivery covers the whole account. Do not switch with a pending or uncertain
+   message, or with a Profile that you cannot open.
 3. Record the Draft count of each Mail Profile.
-4. Quit the app, then install the new build over it.
+4. In the legacy app, turn error reporting off and finish any **Delete My Error Reports** request.
+   The Swift client can do neither, but it keeps sending reports where reporting is on.
+   A device that already runs Swift with reporting on waits until Swift has these controls.
+5. Quit the app, then install the new build over it.
 
 ## Stages
 
@@ -79,15 +84,14 @@ last-consumer audit (#4300) and equivalent recovery coverage.
 
 ### Daily check
 
-The Swift client has no control that turns error reporting on. It reports errors only where reporting
-was already on in the legacy client, so do not rely on reports. On each day of a stage, on each
-device in it:
+Error reporting is off on every device in a stage, so nothing reports a problem by itself. On each
+day of a stage, on each device in it:
 
 - Write down every message you send, and include one to an address you control. Check that each is
   in the provider's Sent folder once, with its recipients and attachments, and that the
   controlled address received one copy. A sent message leaves the Outbox, so the Outbox cannot
   prove this.
-- Look for pending or uncertain messages in the Outbox. Do not send an uncertain one again.
+- Look for pending or uncertain messages in the Outbox of every Mail Profile. Do not send an uncertain one again.
 - Compare the Draft count of each Mail Profile with the last recorded one. Open the newest Draft.
 - Open one message from each connected mailbox offline.
 - Note any mail, address or name shown under the wrong account or Mail Profile.
@@ -112,9 +116,10 @@ on a signal. Only the owner restarts, reverses or expands.
 1. Quit the app on every device in a stage and take those devices offline. Keep the app installed:
    removing it deletes local Drafts and the Outbox.
 2. Install no other build on any device, and check that automatic updates are still off.
-3. Run `gh workflow disable testflight.yml` to stop the nightly. It does not stop a run that has
-   started, so list those with `gh run list --workflow testflight.yml` and
-   `gh run list --workflow release.yml`, and cancel any that is uploading.
+3. Run `gh workflow disable testflight.yml` to stop the nightly. Runs that already exist continue, also
+   queued ones. List them with `gh run list --workflow testflight.yml` and
+   `gh run list --workflow release.yml`. Cancel every TestFlight run that has not finished and every
+   Release run that can still upload, then list again to check that none is left.
 4. Record the build number, host, time and signal on #4294. Leave out mail content and addresses.
 
 ## Reverse or repair
@@ -131,8 +136,8 @@ repair in Swift.
 - The device uses the original storage. With separate storage, a legacy build would hide the newer
   Drafts and could send old queued mail.
 - The stored data is not damaged, and the transition covers everything that is in it.
-- Open composers are saved, and the app's Outbox shows no pending or uncertain message. If that
-  cannot be seen, treat it as not true.
+- Open composers are saved, and the Outbox of every Mail Profile shows no pending or uncertain message.
+  If that cannot be seen, treat it as not true.
 
 Never restore a backup of the store or resend an uncertain message by hand.
 
