@@ -82,7 +82,7 @@ private struct ComposerHost<Guard: View>: ViewModifier {
           let (least, share) = (420.0, 0.7)
         #else
           // A docked keyboard leaves less, which the fields still need.
-          let (least, share) = (340.0, 0.68)
+          let (least, share) = (340.0, 0.677)
         #endif
         let dockHeight = min(area.size.height, min(720, max(least, window * share)))
         ZStack {
