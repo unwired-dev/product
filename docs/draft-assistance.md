@@ -316,7 +316,14 @@ the quoted message. Generation uses temperature 0 and at most 1,500 response tok
 `@private-email/mail-core/assistance` decodes every result with Schema (up to
 12,000 characters) and fails closed on anything else. Results containing image
 placeholder characters are rejected, keeping the Draft unchanged rather than
-applying text the editor would drop. A result that is a JSON object, bare or in a Markdown code fence, such as the
+applying text the editor would drop. The model sees line breaks, tabs, quotes and
+backslashes as JSON escapes and sometimes copies them into its text. The binding decodes
+a copied `\n`, `\r`, `\t`, `\"` or `\\` in every result except a JSON object
+([#4650](https://github.com/unwired-dev/product/issues/4650)). It keeps an escape
+that the request's own text contains with the same word before or after it, so a path such as
+`C:\new` stays as written, unless that text has the decoded characters between the same
+two words. The model itself can still drop such text from an edit.
+A result that is a JSON object, bare or in a Markdown code fence, such as the
 model's answer wrapped in a field, is rejected the same way, as a summary is. A text tool that may ask for clarification
 rejects with `needs-clarification` and carries no text; the core reads that code
 as a clarification only for `rewrite`, `expand`, `shorten`, `friendly` and
@@ -357,6 +364,8 @@ allow-listed native code or decode path, never Draft or generated text.
   trailing link punctuation including `!`, and hidden, scheme-less and
   `mailto:` link destinations, including address substrings, path slashes and
   mail links with query fields.
+- `native/private-inbox/Tests/PrivateInboxTests/LocalMailModelsTests.swift` checks that
+  copied JSON escapes become text and that a path, a written `\n` and a JSON object stay.
 - The composer tests in `apps/mobile/test/composer.test.tsx` and
   `apps/macos/test/composer.test.tsx` rewrite the whole body and a selection,
   check the Writing tools groups, symbols and per-tool requests, panels and Replace,

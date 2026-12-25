@@ -334,8 +334,9 @@
       (selection: MailboxProjection.ID, targets: [SearchCoordinator.MoveTarget])?
 
     public func moveTargets(for selection: MailboxProjection.ID) -> [SearchCoordinator.MoveTarget] {
+      // A row withdrawn since they loaded cannot move.
       moveTargets?.selection == selection && selectedID == selection
-        ? moveTargets?.targets ?? [] : []
+        && model.selected?.found == false ? moveTargets?.targets ?? [] : []
     }
 
     public func loadMoveTargets(for selection: MailboxProjection.ID) async {
@@ -643,8 +644,7 @@
       case .nextMessage: adjacent(1) != nil
       case .previousMessage: adjacent(-1) != nil
       case .archive: model.canArchive
-      case .delete:
-        !model.saving && model.selected.map { model.snapshot?.canTrash($0) == true } == true
+      case .delete: model.selected.map(model.canTrash) == true
       case .undo: model.canUndo
       case .print, .exportPDF: model.selected != nil && model.body != nil
       case .showOriginal: original != nil

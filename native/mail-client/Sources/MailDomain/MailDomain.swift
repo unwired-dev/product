@@ -82,7 +82,7 @@ public protocol GmailHistoryStore: MailboxStore {
 }
 
 public enum GmailRequest: Sendable {
-  case profile, labels, search(String)
+  case profile, labels, search(String, pageToken: String?)
   case history(after: String)
   case list(label: String?, pageToken: String?)
   case metadata(GmailMessageID)

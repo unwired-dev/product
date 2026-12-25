@@ -236,6 +236,22 @@
       }.joined(separator: "\n")
     }
 
+    struct Paragraph: Hashable {
+      let text: String
+      /// Tells apart paragraphs with the same text.
+      let copy: Int
+    }
+
+    /// An empty block is a gap between paragraphs, as in the composer.
+    static func paragraphs(_ body: [Draft.Block]) -> [Paragraph] {
+      var copies = [String: Int]()
+      return body.map(text).split(separator: "").map {
+        let text = $0.joined(separator: "\n")
+        copies[text, default: 0] += 1
+        return Paragraph(text: text, copy: copies[text, default: 0])
+      }
+    }
+
     var summary: String {
       if folder == .drafts {
         let count = catalog.text("drafts.count", count: drafts.count)

@@ -537,8 +537,10 @@ the Inbox and eight recent folder windows of up to 200 envelopes each.
 [History](../../native/mail-client/Sources/MailEngine/IMAP/IMAPHistory.swift)
 commits up to 500 rows with each cursor and checks saved UIDs for expunges.
 A UIDVALIDITY change retires that folder’s old windows and history. Online
-search takes at most 50 matches in each of 50 selectable folders outside
-Junk and Trash. Use the connection’s saved folder choices only for roles
+search reads pages of at most 50 matches in each of 50 selectable folders outside
+Junk and Trash. The next page takes the folders left out first, then the older
+matches of the folders already read, by UID. A folder whose UIDVALIDITY changed
+between two pages fails that page. Use the connection’s saved folder choices only for roles
 the server leaves unassigned. A combined Sent and All Mail folder never
 supplies recipient history. Search uses its live folder listing through
 projection, even when the cached roles differ. Check `searchLimited` before presenting a complete result.
@@ -643,7 +645,13 @@ reading only through a saved copy. Show **No Results** only when `SearchStatus.n
 nothing saved matches, every server has answered that nothing does, and every mailbox has listed its
 mail once (`Coverage.listed`). Until that first listing arrives the search reads as Searching, and
 when it fails the mailbox offers Try Again, also while other servers have still to answer. `searchAgain` asks the servers that failed, and each one
-with more matches to send while none of that mailbox's mail is shown. `observe`
+that ended its answer early without a next page while none of that mailbox's mail is shown.
+`searchMore`, behind **More from Mail Servers**, asks each server with another page for it, one
+request at a time per mailbox. The new matches join that server's answer, and a failed page keeps the
+answer and its place, so `searchMore` asks for that page again while `searchAgain` starts from the
+first page. A server that is asked again for another reason sends as many pages as it had, and one of
+them that fails leaves those before it
+([#4574](https://github.com/unwired-dev/product/issues/4574)). `observe`
 asks a server again when its answer can have missed a change: the mailbox replaced its expired
 history, folded its saved changes, or changed before its first page of history downloaded. The
 search reads as Searching until that server answers. An IMAP match that another client removes
@@ -667,7 +675,7 @@ that locks withdraws its saved, online and open mail in the same update. IMAP an
 `is:unread` as search text, so their read matches stay. This was not checked against a live server.
 Gmail sends the original query as the existing messages.list
 [`q` parameter](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/list)
-and marks a continuation after the first 50 results as limited. Opening an
+and keeps the continuation after each 50 results for the next page. Opening an
 uncached Gmail arrival or search result requests the [full message](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/get)
 and any separately stored [text part](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages.attachments/get).
 Windows opening the same Gmail result share the request and cache write.
@@ -675,7 +683,7 @@ Only messages retained in a cached view can enter the encrypted body cache.
 Gmail and Graph writes protect the [recent Inbox working set](../../packages/mail-core/src/message-body.ts)
 from eviction.
 See [bounded message reads](#bounded-message-reads) for attachment and offline behavior.
-Graph reports the 1,000-result ceiling as limited. Pins list saved mail only.
+Graph reports the 1,000-result ceiling as limited, without a next page. Pins list saved mail only.
 
 [MailCollections](../../native/mail-client/Sources/MailEngine/Queries/MailCollections.swift)
 opens the maintained [Saved Searches](../../packages/mail-core/src/saved-searches.ts)
@@ -694,10 +702,27 @@ a search opens a new coordinator, so the window keeps its latest Undo in one
 [WindowUndo](../../native/mail-client/Sources/MailEngine/Queries/WindowUndo.swift)
 and passes it to each of them. Give another window, mailbox or Profile its own.
 A search cannot make a change until the one before it is saved, or the older one
-could replace the newer one's Undo. Reconnect the affected workers to dispatch
-queued changes and report failures for each connection. Undo reconnects those the
-current list leaves out, as after a search of every mailbox. An Undo given before
-a search replaced the list still runs, and the scene's notices report its failure.
+could replace the newer one's Undo. An Undo given before a search replaced the list
+still runs, and the scene's notices report its failure.
+
+A change has two waits, and only the first holds back the next command:
+
+1. **Saving on this device.** The list shows the change at once through
+   `MailboxProjection.previewing`, over whatever the mailbox publishes meanwhile.
+   Every entry point withdraws its commands. After 300 ms the list says
+   **Saving the change on this device…**. A failed save returns the message, reopens the
+   reader that closed with it unless the person opened another message, and reports the
+   failure. Nothing has reached the provider.
+2. **Sending it.** Once the window shows the saved list, Undo and the other
+   commands return. `SearchCoordinator.send` then reconnects the mailboxes
+   that saved the change, and reports their failures. A later change or Undo queues
+   behind it. Undo takes an IMAP move, or a Gmail or Microsoft Spam or Move to Inbox, that
+   was never attempted out of the queue, and the rest is still sent. The reply can replace the list a command was given on: the mailbox
+   refuses that command as `invalidated` or `conflict`, and the coordinator runs it again
+   on the new list if the message still offers it, also when that list no longer shows the
+   message or a search has closed the list. A refusal returns only its own message.
+   A move to another connection is the exception: it cannot queue behind the message's
+   own unsent change, so its first wait also covers sending that change.
 
 #### Saved history and sync status
 
@@ -1194,10 +1219,11 @@ series, one meeting in a series, and an update that names no one meeting.
 The Move variant gives Personal the Mac design's Gmail mailbox, with Receipts
 and Travel, and its in-memory iCloud mailbox. Open Ana’s Lisbon message and
 choose Move to… in Commands to see both mailboxes' folders.
-Every Gmail fixture, on Mac too, answers a server search after six seconds. Only `timetable` finds
-a message there, which no fixture saves, so other words without a saved match end in No Results.
-The exception is `tram` in the Move variant's All Inboxes: the iCloud mailbox fails that search, so the
-list names the failure and offers Try Again.
+Every Gmail fixture, on Mac too, answers a server search after six seconds. Only `timetable` and
+`ferry` find messages there, which no fixture saves: one, and another behind More from Mail Servers.
+Other words without a saved match end in No Results. The exception is the Move variant's All Inboxes,
+where the iCloud mailbox fails a search for `tram` or `ferry`, so the list names the failure and offers
+Try Again.
 No variant supplies registration, provider
 delivery or access to personal files.
 
@@ -1351,12 +1377,21 @@ validate the message, it keeps the selection and offers **Try Again** in place
 of the stale body and actions.
 The automatic read carries the shared document's `quiet` flag, so a refusal is not
 announced and the window keeps its latest Undo. A change the person makes while
-the read is saved and sent waits for it, so the read's commits cannot make that
-change stale. After 2 seconds counts only time with the app active, and returning
-starts it again. While Drafts or the Outbox cover the Mac reader, `MacInbox` sets the model's
+the read is saved waits for it, but not for the provider's reply. If the provider
+then refuses the read, a Mark as Read chosen meanwhile has the mailbox send it once more,
+unless a later change already sets the read state. The queued read saves that choice as
+`claimed` in place of `quiet`, so it also survives a restart. That keeps the Undo of a
+later change, and a second refusal is reported unless the app restarted meanwhile. Both
+count towards the read's five attempts. A read
+refused on its fifth attempt is reported at once and not sent again. The
+TypeScript client drops `claimed`, so there the read is an ordinary Mark as Read, whose
+first refusal is announced.
+After 2 seconds counts only time with the app active, and returning starts it again.
+While Drafts or the Outbox cover the Mac reader, `MacInbox` sets the model's
 `readerCovered`: the list stays observed, but the opening waits and starts over, its delay included,
 when the reader is back. An opening ends once it marks or sees the message read, in any
-window. Selecting the open message again keeps it, so Mark as Unread stands.
+window. Selecting the open message again keeps it, so Mark as Unread stands. A message
+that returns because its change could not be saved is not opened again, so it stays as it is.
 The interactive synthetic pilot follows the choice in Reading for the rest
 of the session. On iPhone and iPad, open Settings from Mailboxes or
 command palette. Design, fixture and performance mailboxes keep their seeded

@@ -353,7 +353,9 @@ Servers** and **Try Again** are system buttons
 
 - **Results.** They appear under **From mail servers**, after the saved results, which stay
   as they were. Each mailbox returns 20 results per page, newest first across
-  mailboxes, and **More from Mail Servers** asks every mailbox with another page for it.
+  mailboxes, and **More from Mail Servers** asks every mailbox with another page for it. The Swift
+  client asks for 50 results per page
+  ([#4574](https://github.com/unwired-dev/product/issues/4574)).
   When a complete search finds no matches below saved results, the list shows **Mail servers
   found no mail matching “…”**; when no saved mail matches either, **No Results** alone says so,
   as the frames draw it. On iPhone and iPad the heading appears only above mail server rows, a mailbox it could
@@ -395,6 +397,7 @@ Servers** and **Try Again** are system buttons
   results stay: no connection, a refused grant, which also offers **Allow Gmail
   access** as a reader would, or another failure. **Try Again** asks every
   mailbox afresh; a failed next page keeps its place, so **More from Mail Servers** retries it.
+  In the Swift client **Try Again** asks only the mailboxes that failed, from their first page.
   A mailbox whose first page failed has no next page, so its failure stays through
   **More from Mail Servers** until **Try Again** or a new search asks it again.
 - **Stale requests.** An answer belongs to the query and the mailboxes' Inboxes it
@@ -1020,7 +1023,11 @@ do nothing while a menu is open
 ([#3986](https://github.com/unwired-dev/product/issues/3986)).
 
 A change shows at once with **Saving the change on this device…** until local
-storage confirms it; on the Mac a move shows only its toast. It then becomes a durable **Pending Provider Action** before
+storage confirms it; on the Mac a move shows only its toast. The Swift clients say
+**Saving** only when that takes longer than 300 ms, so the list does not jump at every
+change. They say it for a move on the Mac too, whose toast waits for the save. They
+accept the next change or **Undo** without waiting for the provider's reply. The change
+then becomes a durable **Pending Provider Action** before
 Gmail is asked. A current Gmail request may finish before the local save completes;
 **Saving** remains visible until the change is durable. Gmail's answer replaces
 the pending change. Changes are
