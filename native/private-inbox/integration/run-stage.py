@@ -102,7 +102,6 @@ def run():
     process = subprocess.Popen(command, start_new_session=True)
     started = False
     capture = None
-    grace = 0
     polled = active = start
     try:
         if log:
@@ -139,7 +138,6 @@ def run():
                 capture = capture_stall(
                     "test session startup timed out before first test"
                 )
-                grace = 30
                 return 124
             try:
                 process.wait(timeout=min(1, deadline - now))
@@ -151,7 +149,7 @@ def run():
                 stop_group(process)
             if capture:
                 with contextlib.suppress(subprocess.TimeoutExpired):
-                    capture.wait(timeout=grace)
+                    capture.wait(timeout=30)
         finally:
             if capture and capture.poll() is None:
                 with contextlib.suppress(OSError, subprocess.TimeoutExpired):
