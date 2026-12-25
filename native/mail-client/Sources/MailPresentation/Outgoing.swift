@@ -34,14 +34,17 @@ import SwiftUI
   var outboxEmptied: (() -> Void)?
   /// Whether a search covers the Outbox, which keeps its place until the search ends.
   var covered = false {
-    didSet { if oldValue && !covered && settled && !failed { leaveEmptyOutbox() } }
+    didSet { if !covered && emptied { leaveOutbox() } }
   }
+  /// Whether its last message left meanwhile. A message that comes later does not bring it back.
+  private(set) var emptied = false
   /// Told whether a folder now stands in for the reader.
   var coversReader: ((Bool) -> Void)?
   var folder: Folder? {
     didSet {
       guard folder != oldValue else { return }
       selection = nil
+      emptied = false
       coversReader?(folder != nil)
     }
   }
@@ -115,7 +118,9 @@ import SwiftUI
       notificationsOff = !allowed
       entries = pending
       if let refused, !pending.contains(refused.entry) { self.refused = nil }
-      leaveEmptyOutbox()
+      if pending.isEmpty && folder == .outbox && !outbox.retrying {
+        if covered { emptied = true } else { leaveOutbox() }
+      }
       failed = false
       settled = true
     } catch {
@@ -132,8 +137,8 @@ import SwiftUI
     }
   }
 
-  private func leaveEmptyOutbox() {
-    guard entries.isEmpty, folder == .outbox, !covered, !outbox.retrying else { return }
+  private func leaveOutbox() {
+    emptied = false
     // The window leaves its view first, so the reader it had does not come back meanwhile.
     outboxEmptied?()
     folder = nil

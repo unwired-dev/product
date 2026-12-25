@@ -156,8 +156,32 @@ func theMobileOutboxAsksBeforeItRepeatsAnUncertainMessage(_ action: Outgoing.Act
   scene.answerQuestion(true)
   await performing.value
   #expect(scene.searching && !outgoing.offersOutbox && scene.destination == mailbox)
+  #expect(scene.place?.view == nil && scene.place?.unifiedProfile != nil)
+
+  // A message that another window sends meanwhile does not bring the Outbox back.
+  _ = try await windows.vault.admit()
+  await outgoing.reload()
+  #expect(outgoing.offersOutbox)
   scene.searching = false
   #expect(scene.shownOutbox == nil && scene.destination == .allInboxes)
+}
+
+@Test(.hangLimit) @MainActor func anOutboxThatEmptiedBeforeItOpensGivesWayToAllInboxes()
+  async throws
+{
+  let windows = OutboxWindows()
+  try await windows.send(into: .tooLarge)
+  let (scene, outgoing) = try await windows.open()
+  let entry = try #require(outgoing.entries.first)
+  let performing = Task { await outgoing.perform(.delete, on: entry) }
+  try await waitUntil { scene.question != nil }
+  scene.answerQuestion(true)
+  await performing.value
+  #expect(!outgoing.offersOutbox && scene.destination != .allInboxes)
+  // An open composer can hold the choice until its message is gone.
+  scene.navigate(.outbox)
+  try await waitUntil { scene.shownOutbox == nil }
+  #expect(scene.destination == .allInboxes)
 }
 
 @Test(.hangLimit) @MainActor func aRefusedTryAgainReachesOtherWindowsAfterItsOwnCloses()

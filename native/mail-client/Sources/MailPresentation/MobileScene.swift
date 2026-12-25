@@ -723,7 +723,7 @@ struct InboxFilter: Equatable {
     return Place(
       mailbox: owner.bookmark(),
       unifiedProfile: outbox || destination.scope == nil ? connection.profileBookmark : nil,
-      view: outbox ? "OUTBOX" : view ?? restoredFolder,
+      view: outbox ? (outgoing?.emptied == true ? nil : "OUTBOX") : view ?? restoredFolder,
       reader: open.map { owner.bookmark($0.message) } ?? restored,
       pages: open == nil
         ? restoredPages : inbox.snapshot?.coverage.map(\.revealed).max() ?? 0)
@@ -741,11 +741,7 @@ struct InboxFilter: Equatable {
       switchTo(
         place.view == "PINS" ? .pins : role.map { .unified($0) } ?? .allInboxes,
         in: target.worker.scope)
-      if place.view == "OUTBOX", let outgoing {
-        outgoing.folder = .outbox
-        // Its last message may have left meanwhile.
-        Task { await outgoing.reload() }
-      }
+      if place.view == "OUTBOX" { showOutbox() }
       if owner == nil { return }
     } else if let named {
       switchTo(.mailbox(named.worker.scope, folder: nil))
@@ -756,6 +752,13 @@ struct InboxFilter: Equatable {
     restored = place.reader
     restoredPages = place.reader == nil ? 0 : place.pages
     reopened = true
+  }
+
+  private func showOutbox() {
+    guard let outgoing else { return }
+    outgoing.folder = .outbox
+    // Its last message may have left since the row was chosen or the place was saved.
+    Task { await outgoing.reload() }
   }
 
   /// What the list reads. A new value starts the read again.
@@ -1058,7 +1061,7 @@ struct InboxFilter: Equatable {
       restoredPages = 0
       searching = false
       showsMailboxes = false
-      outgoing?.folder = .outbox
+      showOutbox()
     case .incoming(let destination): handle(destination)
     }
   }
