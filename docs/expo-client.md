@@ -492,11 +492,10 @@ artifact is retained.
 
 The `Expo native E2E (iPhone)` and `Expo native E2E (iPad)` checks cover the mock
 Inbox. They do not qualify the separate native Mac host or real provider
-integration. Repository branch protection must select both journey checks,
-`Expo native build` and `Native storage checks` separately if they should
-block merging. A failed build skips the journey jobs, and GitHub accepts skipped
-required checks, so requiring only the journeys would not enforce a successful
-build.
+integration. Repository branch protection must select `Expo native build` and
+`Native storage checks` separately if they should block merging. GitHub accepts
+skipped required checks and pull requests skip the journeys, so requiring the
+journeys enforces nothing until the `native-e2e` job runs on pull requests again.
 
 ## Appearance
 

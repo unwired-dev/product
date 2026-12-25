@@ -16,7 +16,9 @@ const outputs = (...skipped) =>
     ]),
   );
 
+let checkId = 0;
 const check = (name, conclusion = 'success', id = 15_368) => ({
+  id: (checkId += 1),
   name,
   conclusion,
   app: { id },
@@ -249,6 +251,7 @@ done
       GITHUB_EVENT_NAME: 'push',
       GITHUB_REPOSITORY: 'unwired-dev/product',
       GITHUB_SHA: code,
+      GH_TOKEN: 'token',
       PATH: `${bin}:${process.env.PATH}`,
       PULLS: JSON.stringify([
         {
@@ -262,8 +265,9 @@ done
       ...env,
     });
   const checks = [
-    check('Swift client', 'skipped'),
+    check('Swift client', 'failure'),
     check('Swift client'),
+    check('Swift client', 'skipped'),
     check('Native storage checks', 'cancelled'),
     check('Native storage checks', 'success', 1),
   ];
@@ -273,6 +277,11 @@ done
     { merged: base },
     { PULLS: '[]' },
     { CHECK_RUNS: '' },
+    { GH_TOKEN: '' },
+    // Only the latest run counts, whatever order GitHub lists them in.
+    { checks: [check('Swift client', 'failure'), ...checks] },
+    { checks: [...checks, check('Swift client', 'cancelled')] },
+    { checks: [...checks, check('Swift client', null)] },
   ]) {
     assert.deepEqual(push({ checks, ...untested }), outputs('skip-expo'));
   }

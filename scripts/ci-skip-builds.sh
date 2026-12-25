@@ -64,8 +64,8 @@ if [[ $GITHUB_EVENT_NAME == pull_request && $DRAFT != true && ${HEAD_REF:-} == c
   fi
 fi
 
-# Prints the GitHub Actions jobs that passed on the pull request this push merged. Prints nothing
-# unless its head and the pushed commit have the same tree.
+# Prints the GitHub Actions jobs whose latest run passed on the pull request this push merged.
+# Prints nothing unless its head and the pushed commit have the same tree.
 merged_checks() {
   local repo=repos/$GITHUB_REPOSITORY head tree
   head=$(gh api "$repo/commits/$GITHUB_SHA/pulls" \
@@ -73,9 +73,11 @@ merged_checks() {
   [[ -n $head ]] || return 0
   tree=$(gh api "$repo/git/commits/$head" --jq .tree.sha) || return 1
   [[ $tree == "$(git rev-parse "$GITHUB_SHA^{tree}")" ]] || return 0
-  # 15368 is the GitHub Actions app, the source the main ruleset requires.
+  # 15368 is the GitHub Actions app, the source the main ruleset requires. Closing the pull request
+  # adds skipped runs, which say nothing about the files. A larger ID is a later run.
   gh api --paginate "$repo/commits/$head/check-runs?filter=all&per_page=100" \
-    --jq '.check_runs[] | select(.app.id == 15368 and .conclusion == "success").name'
+    --jq '.check_runs[] | select(.app.id == 15368 and .conclusion != "skipped") | [.id, .name, .conclusion // "pending"] | @tsv' |
+    sort -n | awk -F '\t' '{ latest[$2] = $3 } END { for (name in latest) if (latest[name] == "success") print name }'
 }
 
 skip_mac() {
@@ -106,7 +108,8 @@ done
 
 skip skip
 if [[ $GITHUB_EVENT_NAME == push ]]; then
-  passed=$(merged_checks) || passed=
+  passed=
+  [[ -z ${GH_TOKEN:-} ]] || passed=$(merged_checks) || passed=
   echo 'skip-expo=true'
   for job in 'skip-client=Swift client' 'skip-storage=Native storage checks'; do
     echo "${job%%=*}=$(grep -Fxq "${job#*=}" <<<"$passed" && echo true || echo false)"

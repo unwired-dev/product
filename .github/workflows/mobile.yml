@@ -35,7 +35,6 @@ jobs:
           persist-credentials: false
       - id: changes
         env:
-          GH_TOKEN: ${{ github.token }}
           DRAFT: ${{ github.event.pull_request.draft }}
           HEAD_REF: ${{ github.head_ref }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
