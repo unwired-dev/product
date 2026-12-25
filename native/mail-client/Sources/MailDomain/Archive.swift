@@ -70,6 +70,8 @@ public struct InboxMessage: Codable, Equatable, Sendable {
   }
 
   public var thread: ProviderThread.ID? { .init(rawValue: threadId) }
+  /// The provider's star, or IMAP's `\Flagged`. Unwired's own Pins are separate.
+  public var starred: Bool { labels.contains("STARRED") }
 
   package func identifies(_ other: InboxMessage) -> Bool {
     id == other.id && threadId == other.threadId && receivedAt == other.receivedAt
