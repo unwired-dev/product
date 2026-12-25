@@ -418,6 +418,7 @@ import Observation
     settled = settledReader
     leaving = nil
     window = nil
+    stepped = []
     select(nil)
     published = nil
     preview = nil

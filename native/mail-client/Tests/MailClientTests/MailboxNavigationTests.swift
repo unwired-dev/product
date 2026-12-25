@@ -722,6 +722,13 @@
       mobile.inbox.select(ids[2])
       mobile.inbox.select(nil)
       #expect(mobile.inbox.takeStep(in: rows) == nil)
+      // So does another list, as at the end of a Search.
+      mobile.inbox.select(ids[0])
+      mobile.step(to: \.next)
+      #expect(mobile.inbox.selection == ids[3])
+      watch.cancel()
+      await watch.value
+      #expect(mobile.inbox.takeStep(in: rows) == nil)
     }
 
     @Test func theLastMessageLoadsOlderMailBehindTheReader() async throws {
