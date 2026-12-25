@@ -1,0 +1,154 @@
+import MailDomain
+import Testing
+
+@testable import MailEngine
+@testable import MailPresentation
+
+/// The Outbox of iPhone's and iPad's windows over one synthetic account.
+@MainActor private struct OutboxWindows {
+  let vault = DeliveryFixture()
+  let scenes = MobileScenes()
+
+  /// A window over the app's one `outbox`. Without it, the app starts again.
+  func open(_ outbox: OutboxProcessor? = nil, at place: MobileScene.Place? = nil) async throws
+    -> (MobileScene, Outgoing)
+  {
+    let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
+    let outbox = outbox ?? vault.reopen()
+    let scene = MobileScene(
+      connections: [InboxConnection(address: "from@example.org", worker: worker) {}],
+      drafts: outbox.repository, outbox: outbox, catalog: InterfaceCatalog())
+    scenes.insert(scene)
+    if let place { scene.restore(place) }
+    let outgoing = try #require(scene.outgoing)
+    await outgoing.reload()
+    return (scene, outgoing)
+  }
+
+  /// Sends one message, whose Undo time ends before the provider answers.
+  func send(into answer: Submission) async throws {
+    vault.answer = answer
+    vault.time = try await vault.admit().sendAt + 1
+    _ = try await vault.run()
+  }
+}
+
+@Test(.hangLimit) @MainActor func aSendThatFailsAfterUndoWaitsInTheMobileOutbox() async throws {
+  let windows = OutboxWindows()
+  let (empty, none) = try await windows.open()
+  #expect(!none.offersOutbox)
+  empty.retire()
+
+  try await windows.send(into: .tooLarge)
+  let (scene, outgoing) = try await windows.open()
+  let entry = try #require(outgoing.entries.first)
+  #expect(outgoing.offersOutbox && entry.state == .failed && entry.problem == .tooLarge)
+  #expect(outgoing.actions(entry) == [.edit, .retry, .delete])
+  #expect(scene.shownOutbox == nil)
+  scene.navigate(.outbox)
+  #expect(scene.shownOutbox === outgoing)
+
+  // A search lists matching mail instead, and the Outbox returns after it.
+  scene.navigate(.search)
+  #expect(scene.shownOutbox == nil)
+  scene.searching = false
+  #expect(scene.shownOutbox === outgoing)
+
+  // The app starts again where it was.
+  let place = try #require(scene.place)
+  scene.retire()
+  let (reopened, listed) = try await windows.open(at: place)
+  #expect(reopened.shownOutbox === listed && listed.entries == [entry])
+
+  await listed.perform(.edit, on: entry)
+  try await waitUntil { reopened.composer != nil }
+  #expect(reopened.composer?.draft.to == entry.draft.to)
+  // The Outbox leaves with its last message.
+  try await waitUntil { !listed.offersOutbox }
+  #expect(reopened.shownOutbox == nil)
+  #expect(reopened.destination == .allInboxes)
+}
+
+@Test(.hangLimit, arguments: [Outgoing.Action.edit, .retry, .delete]) @MainActor
+func theMobileOutboxAsksBeforeItRepeatsAnUncertainMessage(_ action: Outgoing.Action) async throws {
+  let windows = OutboxWindows()
+  try await windows.send(into: .unknown)
+  let (scene, outgoing) = try await windows.open()
+  scene.navigate(.outbox)
+  let entry = try #require(outgoing.entries.first)
+  #expect(entry.state == .unknown)
+
+  func perform(answering answer: Bool) async throws {
+    let performing = Task { await outgoing.perform(action, on: entry) }
+    try await waitUntil { scene.question != nil }
+    #expect(scene.question?.destructive == (action == .delete))
+    scene.answerQuestion(answer)
+    await performing.value
+    #expect(scene.question == nil)
+  }
+
+  try await perform(answering: false)
+  #expect(outgoing.entries == [entry] && windows.vault.submissions.count == 1)
+  try await perform(answering: true)
+  #expect(!outgoing.entries.contains(entry) && windows.vault.submissions.count == 1)
+  switch action {
+  case .edit: try await waitUntil { scene.composer?.draft.to == entry.draft.to }
+  // The new attempt has its own Undo time.
+  case .retry: #expect(outgoing.entries.map(\.state) == [.waiting])
+  case .delete: #expect(!outgoing.offersOutbox && scene.composer == nil)
+  }
+}
+
+@Test(.hangLimit) @MainActor func aClosedWindowAnswersNoToItsOutboxQuestion() async throws {
+  let windows = OutboxWindows()
+  try await windows.send(into: .unknown)
+  let (scene, outgoing) = try await windows.open()
+  let entry = try #require(outgoing.entries.first)
+  let performing = Task { await outgoing.perform(.retry, on: entry) }
+  try await waitUntil { scene.question != nil }
+  scene.retire()
+  await performing.value
+  #expect(try await windows.vault.reopen().list(profile: "personal") == [entry])
+}
+
+@Test(.hangLimit) @MainActor func anUnreadableMobileOutboxIsNotEmpty() async throws {
+  let windows = OutboxWindows()
+  try await windows.send(into: .tooLarge)
+  let (scene, outgoing) = try await windows.open()
+  scene.navigate(.outbox)
+  windows.vault.profileFailure = .unavailable
+  await outgoing.reload()
+  #expect(outgoing.failed && outgoing.offersOutbox && scene.shownOutbox === outgoing)
+  #expect(outgoing.summary.isEmpty)
+  windows.vault.profileFailure = nil
+  await outgoing.reload()
+  #expect(!outgoing.failed && outgoing.entries.count == 1 && scene.shownOutbox === outgoing)
+}
+
+@Test(.hangLimit) @MainActor func aRefusedMobileTryAgainOpensTheDraftWithTheReason() async throws {
+  let windows = OutboxWindows()
+  try await windows.send(into: .tooLarge)
+  let (scene, outgoing) = try await windows.open()
+  scene.navigate(.outbox)
+  let entry = try #require(outgoing.entries.first)
+  windows.vault.access = .authorizationRequired
+  await outgoing.perform(.retry, on: entry)
+  try await waitUntil { scene.composer != nil }
+  #expect(scene.composer?.draft.to == entry.draft.to && scene.composer?.problem != nil)
+  #expect(windows.vault.submissions.count == 1)
+}
+
+@Test(.hangLimit) @MainActor func everyMobileWindowFollowsTheOutbox() async throws {
+  let windows = OutboxWindows()
+  try await windows.send(into: .tooLarge)
+  let (first, changed) = try await windows.open()
+  let (second, other) = try await windows.open(first.outbox)
+  let entry = try #require(other.entries.first)
+  let performing = Task { await changed.perform(.delete, on: entry) }
+  try await waitUntil { first.question != nil }
+  first.answerQuestion(true)
+  await performing.value
+  windows.scenes.outgoingChanged()
+  try await waitUntil { !other.offersOutbox }
+  withExtendedLifetime(second) {}
+}

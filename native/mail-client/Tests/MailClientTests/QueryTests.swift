@@ -2928,7 +2928,7 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
     defer { runtime.retire() }
     let account = Offline(draft.connection, account: vault.accountID).scope.account
     #expect(runtime.matches(account: account, scopes: []))
-    let outgoing = MacOutgoing(profile: "personal", runtime: runtime, catalog: InterfaceCatalog()) {
+    let outgoing = Outgoing(profile: "personal", runtime: runtime, catalog: InterfaceCatalog()) {
       _ in
     }
     #expect(MacInbox(profile: "work", connections: [], outgoing: outgoing) == nil)
@@ -2957,7 +2957,7 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
           ? due.mapValues { .init(due: Date(timeIntervalSince1970: $0), zone: .gmt) } : [:]
       })
     defer { runtime.retire() }
-    let outgoing = MacOutgoing(profile: "personal", runtime: runtime, catalog: InterfaceCatalog()) {
+    let outgoing = Outgoing(profile: "personal", runtime: runtime, catalog: InterfaceCatalog()) {
       _ in
     }
     let draft = try vault.draft()
@@ -2989,7 +2989,7 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
       outbox: vault.reopen(), workers: [], hold: { _ in false },
       release: {}, route: { _ in nil }, reconcile: { _ in })
     defer { runtime.retire() }
-    let outgoing = MacOutgoing(profile: "personal", runtime: runtime, catalog: InterfaceCatalog()) {
+    let outgoing = Outgoing(profile: "personal", runtime: runtime, catalog: InterfaceCatalog()) {
       _ in
     }
     let drafts = runtime.drafts
@@ -3110,7 +3110,7 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
       outbox: vault.reopen(), workers: [], hold: { _ in false },
       release: {}, route: { _ in nil }, reconcile: { _ in })
     defer { runtime.retire() }
-    let outgoing = MacOutgoing(profile: "personal", runtime: runtime, catalog: InterfaceCatalog()) {
+    let outgoing = Outgoing(profile: "personal", runtime: runtime, catalog: InterfaceCatalog()) {
       _ in
     }
     let home = InboxConnection(address: "home@example.org", worker: Offline("home").worker()) {}
@@ -3381,7 +3381,7 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
       outbox: outbox, workers: [], hold: { _ in false },
       release: {}, route: { _ in nil }, reconcile: { _ in })
     defer { runtime.retire() }
-    let outgoing = MacOutgoing(
+    let outgoing = Outgoing(
       profile: "personal", runtime: runtime, senders: senders, catalog: InterfaceCatalog()
     ) { _ in }
     var draft = try vault.draft()
