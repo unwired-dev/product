@@ -93,6 +93,15 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
   private var searchFails = false, lostFolder: String?
   func failSearch(_ value: Bool) { searchFails = value }
   func loseFolder(_ name: String) { lostFolder = name }
+  // The Inbox matches with these many UIDs, among more folders than one page of a search reads.
+  private var found: Int?, newestFound: UInt32 = 0, ignoresBound = false
+  private(set) var searched = [(folder: String, below: UInt32?)]()
+  func find(_ count: Int, newest: UInt32? = nil) {
+    (found, newestFound) = (count, newest ?? UInt32(count))
+  }
+  func ignoreBound(_ value: Bool) { ignoresBound = value }
+  private var marked: (folder: String, attribute: String)?
+  func mark(_ folder: String, as attribute: String) { marked = (folder, attribute) }
   private var findsNothing = false
   func findNothing() { findsNothing = true }
 
@@ -243,6 +252,13 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
         folders[1]["name"] = "Renamed \(number)"
       }
       if archiveRemoved { folders.remove(at: 1) }
+      if found != nil {
+        for number in 1...50 {
+          let name = "Extra \(number)"
+          let attributes = marked.flatMap { $0.folder == name ? [$0.attribute] : nil } ?? []
+          folders.append(["name": name, "attributes": attributes])
+        }
+      }
       if skipped {
         folders.remove(at: 1)
         return try json(["folders": folders, "skippable": ["s%v*D"]])
@@ -265,6 +281,8 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
     case .newest(let count, _):
       #expect(count == 200)
       return try json(["messages": absent ? [] : [row]])
+    case .envelopes(let uids) where found != nil:
+      return try json(["messages": uids.map { uid in row.merging(["uid": uid]) { $1 } }])
     case .envelopes(let uids):
       #expect(uids == [UInt32(uid)])
       return try json(["messages": [row]])
@@ -279,8 +297,15 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
         "messages": [row], "below": 1, "present": [],
       ])
     case .search where searchFails: throw MailboxFailure.unavailable
-    case .search(let folder, _, _) where folder == lostFolder: throw IMAPFailure.missingFolder
-    case .search(let folder, let text, let fields):
+    case .search(let folder, _, _, _) where folder == lostFolder: throw IMAPFailure.missingFolder
+    case .search(let folder, _, _, let below) where found != nil:
+      searched.append((folder, below))
+      let uids = (0..<UInt32(folder == "INBOX" ? found ?? 0 : 0)).map { newestFound - $0 }
+        .filter { uid in below.map { uid < $0 || ignoresBound && uid == $0 } ?? true }
+      return try json([
+        "uidValidity": validity, "uids": Array(uids.prefix(50)), "total": uids.count,
+      ])
+    case .search(let folder, let text, let fields, _):
       // A window's own search asks the server too. Without fields, only these two get an answer.
       if !["is:unread status", "(is:unread status)"].contains(text) {
         if text == "invoice" || fields.isEmpty { throw MailboxFailure.unavailable }

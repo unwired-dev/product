@@ -84,7 +84,7 @@ public struct AppleMailbox: GmailHistoryStore, GmailTransport, GraphTransport {
   public func request(_ request: GmailRequest) async throws(MailboxFailure) -> GmailReply {
     let operation: GmailMailboxAccess.Request
     switch request {
-    case .search(let query): operation = .search(query)
+    case .search(let query, let token): operation = .search(query, pageToken: token)
     case .profile: operation = .profile
     case .labels: operation = .labels
     case .history(let id): operation = .history(after: id)
@@ -268,7 +268,8 @@ extension AppleMailbox: IMAPTransport {
       case .newest(let count, let total): .newest(count, total)
       case .envelopes(let uids): .envelopes(uids)
       case .flags(let uids): .flags(uids)
-      case .search(let folder, let text, let fields): .search(folder, text, fields)
+      case .search(let folder, let text, let fields, let below):
+        .search(folder, text, fields, below: below)
       case .sent(let folder, let id): .sent(folder, id)
       case .idle(let folder, let seconds): .idle(folder, seconds)
       case .mark(let uid, let flag, let set): .mark(uid, flag.rawValue, set)

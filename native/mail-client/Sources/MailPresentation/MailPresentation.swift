@@ -511,6 +511,9 @@ import Observation
     return loadedQuery?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
   }
 
+  /// More from Mail Servers under a search.
+  func searchMore() async { await window?.searchMore() }
+
   /// Try Again under a search: asks the mail servers that failed, and reconnects the mailboxes
   /// that could not ask theirs or have not listed their mail yet.
   func searchAgain(_ connections: [InboxConnection]) async {
