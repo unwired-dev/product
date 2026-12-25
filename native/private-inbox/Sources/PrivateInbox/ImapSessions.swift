@@ -221,16 +221,20 @@ enum ImapStoredFlag: String, Sendable {
 
     func envelopes(_ read: ImapEnvelopeRead) async throws -> [ImapEnvelope] {
       try await run { server in
-        try await SwiftMailImap.envelopes(server, examined: examined.withLock { $0 }) {
-          fields, limits in
+        let named: [UInt32]? = if case .uids(let uids) = read { uids } else { nil }
+        return try await SwiftMailImap.envelopes(
+          server, examined: examined.withLock { $0 }, uids: named
+        ) { fields, limits in
           switch read {
           case .uids(let uids):
             let named = UIDSet(uids.map(UID.init))
             return try await server.fetchMessageInfosBulk(
               using: named, options: .slim, headerFields: fields, limits: limits(named.count))
           case .from(let uid):
-            return try await server.fetchMessageInfos(
+            let arrivals = try await server.fetchMessageInfos(
               uidRange: UID(uid)..., options: .slim, headerFields: fields, limits: limits(200))
+            guard arrivals.count <= 200 else { throw ImapFailure.tooLarge }
+            return arrivals
           case .newest(let count, let total):
             return try await server.fetchMessageInfos(
               sequenceRange: SequenceNumber(max(1, total - count + 1))...SequenceNumber(total),
@@ -247,7 +251,9 @@ enum ImapStoredFlag: String, Sendable {
           using: named, options: .uidFlagsOnly, limits: SwiftMailImap.limits(named.count))
         var flags: [UInt32: [String]] = [:]
         for info in present {
-          if let uid = info.uid?.value { flags[uid] = info.flags.map(SwiftMailImap.flag) }
+          if let uid = info.uid?.value, uids.contains(uid) {
+            flags[uid] = info.flags.map(SwiftMailImap.flag)
+          }
         }
         return flags
       }

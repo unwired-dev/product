@@ -454,6 +454,33 @@ describe('imap historical metadata backfill', () => {
     expect(saved).not.toContain(expunged[1]);
   });
 
+  it('saves only the messages of its range when a page reports another', async () => {
+    expect.hasAssertions();
+    const imap = createImap();
+    const uids = fill(imap, 'INBOX', 501);
+    const read = imap.native.imapHistory;
+    vi.spyOn(imap.native, 'imapHistory').mockImplementation(
+      async (mailbox, request) => {
+        const page = await read(mailbox, request);
+        const oldest = await read(mailbox, { ...request, below: uids[1] });
+        return request.below === undefined
+          ? { ...page, messages: [...page.messages, ...oldest.messages] }
+          : page;
+      },
+    );
+    const inbox = createImapInbox(imap.native);
+    await inbox.load();
+
+    await expect(completed(inbox)).resolves.toStrictEqual({
+      downloaded: 501,
+      total: 501,
+      complete: true,
+    });
+    const saved = savedUids(imap, 'INBOX');
+    expect(saved).toHaveLength(501);
+    expect(new Set(saved)).toStrictEqual(new Set(uids));
+  });
+
   it('removes mail expunged from a segment already checked during backfill', async () => {
     expect.hasAssertions();
     const imap = createImap();

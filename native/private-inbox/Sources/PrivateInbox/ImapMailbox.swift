@@ -243,20 +243,48 @@ protocol ImapProvider: Sendable {
       return error
     }
 
-    // A metadata FETCH receives at most one reply per message it names, unsolicited ones included,
-    // and `bytes` of streamed sections such as BODY[HEADER.FIELDS]; SwiftMail refuses more before
+    // A metadata FETCH receives at most one reply per message it names, 100 unsolicited ones, and
+    // `bytes` of streamed sections such as BODY[HEADER.FIELDS]; SwiftMail refuses more before
     // keeping it and closes the connection.
     static func limits(_ messages: Int, bytes: UInt64 = 0) -> FetchReceiveLimits {
-      FetchReceiveLimits(maximumReplies: messages, maximumPayloadBytes: bytes)
+      FetchReceiveLimits(maximumReplies: messages + 100, maximumPayloadBytes: bytes)
     }
 
-    // Reads the envelopes `fetch` names with each message's References, Content-Type and List-Id
-    // fields, whose literals the read may send within the MIME header budget for each message it
-    // names. Past it, or past the session's literal limit, SwiftMail drops the read and its connection
+    // The replies to a FETCH, one per message by ascending UID: only those for `uids` when it named
+    // them. A server may add the flags of any message another client changes (#4691). A message with
+    // two replies keeps the full one with the latest flags, and with the header fields, which
+    // SwiftMail gives to the first.
+    static func replies(_ infos: [MessageInfo], to uids: [UInt32]? = nil) -> [MessageInfo] {
+      let named = uids.map(Set.init)
+      var found: [UInt32: MessageInfo] = [:]
+      for info in infos {
+        guard let uid = info.uid?.value, named?.contains(uid) != false else { continue }
+        guard let other = found[uid] else {
+          found[uid] = info
+          continue
+        }
+        var (full, partial) = isFull(info) ? (info, other) : (other, info)
+        full.flags = info.flags
+        full.references = full.references ?? partial.references
+        full.additionalHeaderFields = full.additionalHeaderFields ?? partial.additionalHeaderFields
+        found[uid] = full
+      }
+      return found.sorted { $0.key < $1.key }.map(\.value)
+    }
+
+    // Whether a reply holds what an envelope read asks for, which an unsolicited one never does.
+    private static func isFull(_ info: MessageInfo) -> Bool {
+      info.size != nil || info.internalDate != nil
+    }
+
+    // Reads the envelopes `fetch` names, which are those of `uids` when it names UIDs, with each
+    // message's References, Content-Type and List-Id fields, whose literals the read may send within
+    // the MIME header budget for each message it names. Past it, or past the session's literal limit, SwiftMail drops the read and its connection
     // and logs in again for the next command: the examined folder is examined again and its envelopes
     // read without those fields, so one message's field cannot stall its folder.
     static func envelopes(
       _ server: IMAPServer, examined: (folder: String, uidValidity: UInt32)?,
+      uids: [UInt32]? = nil,
       _ fetch: (_ headerFields: [String]?, _ limits: (Int) -> FetchReceiveLimits) async throws
         -> [MessageInfo]
     ) async throws -> [ImapEnvelope] {
@@ -274,9 +302,10 @@ protocol ImapProvider: Sendable {
           try await examine(server, folder: examined.folder).uidValidity.value
             == examined.uidValidity
         else { throw ImapFailure.changed }
-        return try await fetch(nil) { limits($0) }.compactMap { envelope($0, fields: false) }
+        return replies(try await fetch(nil) { limits($0) }, to: uids).filter(isFull)
+          .compactMap { envelope($0, fields: false) }
       }
-      return infos.compactMap { envelope($0, fields: true) }
+      return replies(infos, to: uids).filter(isFull).compactMap { envelope($0, fields: true) }
     }
 
     func verify(_ account: ImapAccount, password: String) async throws {
@@ -315,8 +344,10 @@ protocol ImapProvider: Sendable {
         let present =
           request.known.isEmpty
           ? []
-          : try await server.fetchMessageInfosBulk(
-            using: known, options: .uidFlagsOnly, limits: Self.limits(known.count)
+          : Self.replies(
+            try await server.fetchMessageInfosBulk(
+              using: known, options: .uidFlagsOnly, limits: Self.limits(known.count)),
+            to: request.known
           ).compactMap { $0.uid?.value }
         let floor = max(request.above, 1)
         var high = request.below ?? next
@@ -347,7 +378,7 @@ protocol ImapProvider: Sendable {
           kept.isEmpty
           ? []
           : try await Self.envelopes(
-            server, examined: (request.folder, selection.uidValidity.value)
+            server, examined: (request.folder, selection.uidValidity.value), uids: kept
           ) { fields, limits in
             try await server.fetchMessageInfosBulk(
               using: UIDSet(kept.map(UID.init)), options: .slim, headerFields: fields,
@@ -377,9 +408,10 @@ protocol ImapProvider: Sendable {
         let selection = try await Self.examine(server, folder: folder)
         guard selection.uidValidity.value == uidValidity else { throw ImapFailure.changed }
         guard
-          let info = try await server.fetchMessageInfo(
-            for: UID(uid), options: [.size], limits: Self.limits(1)),
-          info.uid?.value == uid
+          let info = Self.replies(
+            try await server.fetchMessageInfosBulk(
+              using: UIDSet(UID(uid)), options: [.size], limits: Self.limits(1)), to: [uid]
+          ).first
         else { throw ImapFailure.missing }
         guard let size = info.size, (0...limit).contains(size) else { throw ImapFailure.tooLarge }
         // SwiftMail 1.18 validates the UID, origin, section and a single literal only on
@@ -430,7 +462,7 @@ protocol ImapProvider: Sendable {
         } catch  where String(reflecting: Swift.type(of: error)).hasSuffix("IMAPDecoderError") {
           throw ImapFailure.tooLarge
         }
-        return infos.compactMap { info in
+        return Self.replies(infos, to: uids).compactMap { info in
           info.uid.map { uid in
             ImapHeaders(
               uid: uid.value,

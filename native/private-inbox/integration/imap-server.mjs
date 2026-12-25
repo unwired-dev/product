@@ -570,6 +570,13 @@ const bodyReplies = new Map([
   ],
 ]);
 
+// Flags no command asked for, as another client's change sends them: those of UID 3 and those of a
+// requested message, before its own reply.
+const unsolicited = (uid) => {
+  operations.add('fetch-unsolicited');
+  return `* 9 FETCH (UID 3 FLAGS (\\Seen))\r\n* 1 FETCH (UID ${uid} FLAGS (\\Flagged))\r\n`;
+};
+
 // Answers a FETCH: prefetch's MIME header fields, a message body, or metadata.
 // fallow-ignore-next-line complexity -- Exercised by the hosted native TLS test; the static JS test graph cannot see its real SwiftMail callers.
 const answerFetch = (socket, session, { tag, command }) => {
@@ -612,7 +619,7 @@ const answerFetch = (socket, session, { tag, command }) => {
     assert.match(command, /^UID FETCH 11 /u);
     const fields = 'Content-Type: text/plain;\r\n charset=utf-8\r\n\r\n';
     socket.write(
-      `* 1 FETCH (UID 11 BODY[${section}] {${fields.length}}\r\n${fields})\r\n${tag} OK Read\r\n`,
+      `${session.user === 'history' ? unsolicited(11) : ''}* 1 FETCH (UID 11 BODY[${section}] {${fields.length}}\r\n${fields})\r\n${tag} OK Read\r\n`,
     );
   } else if (command.includes('BODY.PEEK[]')) {
     operations.add('body');
@@ -641,9 +648,10 @@ const answerFetch = (socket, session, { tag, command }) => {
       socket.write(`)\r\n${tag} OK Read\r\n`);
     }
   } else if (session.user === 'history') {
-    // One reply per named UID, so the page carries only the window's newest messages.
+    // One reply per named UID after unsolicited ones, so the page carries only the window's newest
+    // messages. A FETCH by sequence number names both messages.
     const uids =
-      /^UID FETCH (?<set>[\d,:]+) /u.exec(command)?.groups?.set ?? '';
+      /^UID FETCH (?<set>[\d,:]+) /u.exec(command)?.groups?.set ?? '7,11';
     operations.add(
       command.includes('ENVELOPE') ? 'history-fetch' : 'history-known',
     );
@@ -653,7 +661,7 @@ const answerFetch = (socket, session, { tag, command }) => {
       .filter((uid) => [2, 3, 7, 11].includes(uid));
     assert.ok(held.length <= 2, `History fetch is unbounded: ${command}`);
     socket.write(
-      `${held.map((uid, index) => `* ${index + 1} FETCH (${metadataFields(command, uid).join(' ')})\r\n`).join('')}${tag} OK Completed\r\n`,
+      `${unsolicited(held[0])}${held.map((uid, index) => `* ${index + 1} FETCH (${metadataFields(command, uid).join(' ')})\r\n`).join('')}* ${held.length} FETCH (UID ${held.at(-1)} FLAGS (\\Seen))\r\n${tag} OK Completed\r\n`,
     );
   } else if (command.startsWith('UID FETCH 14 ')) {
     // Answers one named message with unsolicited replies for others, without end.
@@ -859,6 +867,7 @@ process.on('SIGTERM', () => {
       'examine',
       'expunge',
       'fetch-flood',
+      'fetch-unsolicited',
       'flags-or-size',
       'folder-flood',
       'gone',

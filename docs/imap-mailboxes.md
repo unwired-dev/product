@@ -870,11 +870,15 @@ Filing a Sent copy runs the same way: TypeScript searches the Sent folder for th
 Message-ID and appends the message in the same session only when no copy is there.
 
 Every metadata read (envelopes, flags, sizes, the history page and the prefetch
-preflight) receives at most one FETCH reply per message it names, or 200 for a
-UID-range read, counting unsolicited replies, and no streamed section except the
-envelope read's References, Content-Type and List-Id fields and the preflight's header
-fields, at most 256 KiB per reply across its sections and per
-named message in all. SwiftMail
+preflight) receives at most one FETCH reply per message it names and 100 more, because
+a server may add the flags of any message that another client changes. A UID-range read
+receives at most 200 in all. A read by UID keeps one reply for each message it asked
+for, and an envelope read drops every reply that holds only flags, so a history page
+never holds a message it did not request
+([#4691](https://github.com/unwired-dev/product/issues/4691)). No read receives a
+streamed section except the envelope read's References, Content-Type and List-Id
+fields and the preflight's header fields, at most 256 KiB per reply across its sections
+and per named message in all. SwiftMail
 checks each reply and each section's declared size before keeping it; a server that
 sends more fails the read as too large and loses that connection, without waiting for
 a command timeout. A synchronization that fails this way reports the failure and
@@ -944,9 +948,9 @@ closes its session at once, and closed sessions. It also checks
 `\Seen` changes, MOVE with COPYUID, COPY with `UID EXPUNGE` on a server without MOVE,
 refusal without MOVE or UIDPLUS, a refused destination, a connection dropped after MOVE,
 a removed folder, cross-folder search, a history read that clamps an oversized UID range
-reply to its bounded window, refusal of unsolicited FETCH replies beyond a read's
-messages and of header literals beyond a message's budget, and IDLE over a session waking on a change, timing out, and ending when its
-session closes. A
+reply to its bounded window, dropping unsolicited FETCH replies, refusal of a flood of
+them and of header literals beyond a message's budget, and IDLE over a session waking on
+a change, timing out, and ending when its session closes. A
 TLS SMTP fixture beside it, with the same certificate, checks real SwiftMail submission
 over implicit TLS and STARTTLS, leaving a server without STARTTLS before any password,
 a refused password, a temporary refusal, a refused recipient without partial delivery,

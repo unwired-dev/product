@@ -923,7 +923,7 @@ extension PrivateInboxTests {
       throw error
     }
     // The server answers one named message with unsolicited replies without end: the read is
-    // refused at the second reply, without waiting for SwiftMail's command timeout.
+    // refused past its limit, without waiting for SwiftMail's command timeout.
     let flooded = try await provider.open(account, password: hostedImapPassword)
     _ = try await flooded.examine("INBOX")
     await #expect(throws: ImapFailure.tooLarge) { _ = try await flooded.flags([14]) }
@@ -1174,8 +1174,31 @@ extension PrivateInboxTests {
       try account("history"), password: password,
       request: ImapHistoryRequest(folder: "INBOX", above: 1, below: nil, limit: 2, known: [5, 11]))
     #expect(page.uidValidity == 7 && page.uidNext == 12 && page.total == 1)
-    #expect(page.messages.map(\.uid) == [7, 11] || page.messages.map(\.uid) == [11, 7])
+    // The server also sends flags nobody asked for, of UID 3 and of requested messages (#4691). The
+    // first stays out of the page, and each requested message arrives once and whole, with its
+    // latest flags.
+    let references = ["<root@example.invalid>", "<parent@example.invalid>"]
+    func whole(_ messages: [ImapEnvelope]) -> Bool {
+      messages.map(\.uid) == [7, 11]
+        && messages.map(\.flags) == [["\\Flagged"], ["\\Seen"]]
+        && messages.allSatisfy { $0.subject == "Controlled IMAP" && $0.references == references }
+    }
+    #expect(whole(page.messages))
     #expect(page.below == 7 && page.present == [11])
+    // So do the other reads.
+    try await organize("history") { session in
+      _ = try await session.examine("INBOX")
+      #expect(whole(try await session.envelopes(.uids([7, 11]))))
+      #expect(whole(try await session.envelopes(.newest(count: 2, total: 2))))
+      #expect(try await session.flags([11]) == [11: ["\\Seen"]])
+    }
+    let described = try await provider.headers(
+      try account("history"), password: password, folder: "INBOX", uidValidity: 7, uids: [11])
+    #expect(described.map(\.uid) == [11] && described.first?.fields.count == 1)
+    let raw = try await provider.message(
+      try account("history"), password: password, folder: "INBOX", uidValidity: 7, uid: 11,
+      limit: RegistrationStore.imapMessageLimit)
+    #expect(String(decoding: raw, as: UTF8.self).hasSuffix("Controlled body\r\n"))
     await #expect(throws: ImapFailure.missing) {
       _ = try await provider.history(
         try account("history"), password: password,
