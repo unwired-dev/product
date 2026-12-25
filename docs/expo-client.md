@@ -466,6 +466,9 @@ workspace JavaScript packages.
 The `xcodebuild` jobs reuse Xcode's compilation cache, enabled by
 [`compilation-cache.xcconfig`](../scripts/compilation-cache.xcconfig). It matches file
 contents and paths, so give each build a fixed DerivedData path. A random one never hits.
+The nightly Native and Mobile runs start without that cache and save a fresh one, which
+pull requests and pushes only restore. After an Xcode update, dispatch both workflows on
+`main` to refresh it sooner.
 
 No signing credentials, provider accounts or running Metro server are required.
 

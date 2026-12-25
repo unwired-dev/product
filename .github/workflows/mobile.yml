@@ -113,11 +113,12 @@ jobs:
           key: swift-packages-v1-${{ runner.os }}-xcode27-${{ hashFiles('native/private-inbox/Package.resolved') }}
           restore-keys: |
             swift-packages-v1-${{ runner.os }}-xcode27-
-      - name: Cache compiled sources
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore compiled sources
+        if: github.event_name != 'schedule'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/Library/Caches/unwired-compilation-cache
-          key: compilation-expo-v1-${{ runner.os }}-xcode27-${{ hashFiles('native/private-inbox/Package.resolved', 'pnpm-lock.yaml') }}
+          key: compilation-expo-v1-${{ runner.os }}-xcode27-${{ github.run_id }}
           restore-keys: |
             compilation-expo-v1-${{ runner.os }}-xcode27-
       # The runner keys its probe cache by `xcodebuild -version`; key the restored cache the same way.
@@ -203,6 +204,12 @@ jobs:
             UNWIRED_SOURCE_PACKAGES="$HOME/Library/Caches/unwired-swift-packages" \
             CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- ARCHS=arm64 \
             > artifacts/expo-bootstrap/build.log 2>&1
+      - name: Save compiled sources
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/Library/Caches/unwired-compilation-cache
+          key: compilation-expo-v1-${{ runner.os }}-xcode27-${{ github.run_id }}
       - name: Package the app for the journey jobs
         # A tar archive keeps the executable bits and symlinks that artifact uploads drop.
         run: |

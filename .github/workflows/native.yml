@@ -5,12 +5,16 @@ on:
     types: [opened, reopened, synchronize, ready_for_review, closed]
   push:
     branches: [main]
+  # The nightly run saves a fresh compilation cache, which every other run restores.
+  schedule:
+    - cron: '23 2 * * *'
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: native-${{ github.event.pull_request.number || github.ref }}
+  group: native-${{ github.event.pull_request.number || format('{0}-{1}', github.event_name, github.ref) }}
   cancel-in-progress: true
 
 jobs:
@@ -126,11 +130,12 @@ jobs:
           key: swift-packages-v1-${{ runner.os }}-xcode27-${{ hashFiles('native/private-inbox/Package.resolved') }}
           restore-keys: |
             swift-packages-v1-${{ runner.os }}-xcode27-
-      - name: Cache compiled sources
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore compiled sources
+        if: github.event_name != 'schedule'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/Library/Caches/unwired-compilation-cache
-          key: compilation-archives-v1-${{ runner.os }}-xcode27-${{ hashFiles('native/private-inbox/Package.resolved') }}
+          key: compilation-archives-v1-${{ runner.os }}-xcode27-${{ github.run_id }}
           restore-keys: |
             compilation-archives-v1-${{ runner.os }}-xcode27-
       - name: Check native toolchain
@@ -169,6 +174,12 @@ jobs:
           UNWIRED_PILOT_ARCHIVE_DERIVED_DATA="$RUNNER_TEMP/pilot-archives" \
           UNWIRED_SWIFT_SOURCE_PACKAGES="$HOME/Library/Caches/unwired-swift-packages" \
           ruby apps/apple/check-archives.rb
+      - name: Save compiled sources
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/Library/Caches/unwired-compilation-cache
+          key: compilation-archives-v1-${{ runner.os }}-xcode27-${{ github.run_id }}
 
   client:
     name: Swift client
@@ -214,11 +225,12 @@ jobs:
           key: swift-packages-v1-${{ runner.os }}-xcode27-${{ hashFiles('native/private-inbox/Package.resolved') }}
           restore-keys: |
             swift-packages-v1-${{ runner.os }}-xcode27-
-      - name: Cache compiled sources
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore compiled sources
+        if: github.event_name != 'schedule'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/Library/Caches/unwired-compilation-cache
-          key: compilation-storage-v1-${{ runner.os }}-xcode27-${{ hashFiles('native/private-inbox/Package.resolved') }}
+          key: compilation-storage-v1-${{ runner.os }}-xcode27-${{ github.run_id }}
           restore-keys: |
             compilation-storage-v1-${{ runner.os }}-xcode27-
       - name: Check native toolchain
@@ -239,6 +251,12 @@ jobs:
         run: |
           mkdir -p artifacts/private-inbox/integration.ci
           zsh native/private-inbox/integration/test.zsh ios artifacts/private-inbox/integration.ci
+      - name: Save compiled sources
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/Library/Caches/unwired-compilation-cache
+          key: compilation-storage-v1-${{ runner.os }}-xcode27-${{ github.run_id }}
       - name: Upload native test evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

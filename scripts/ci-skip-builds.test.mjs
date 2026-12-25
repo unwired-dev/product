@@ -16,6 +16,12 @@ const outputs = (...skipped) =>
     ]),
   );
 
+const check = (name, conclusion = 'success', id = 15_368) => ({
+  name,
+  conclusion,
+  app: { id },
+});
+
 test('skips only the builds that a pull request cannot affect', (t) => {
   mkdirSync(path.join(root, 'scratchpad'), { recursive: true });
   const cwd = mkdtempSync(path.join(root, 'scratchpad/ci-skip-builds-'));
@@ -233,11 +239,6 @@ done
 `,
     { mode: 0o755 },
   );
-  const check = (name, conclusion = 'success', id = 15368) => ({
-    name,
-    conclusion,
-    app: { id },
-  });
   const push = ({
     tree = git('rev-parse', `${code}^{tree}`),
     merged = code,
