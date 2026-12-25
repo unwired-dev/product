@@ -622,12 +622,15 @@ struct InboxFilter: Equatable {
     let next = Outgoing(
       profile: activeProfile, outbox: outbox, catalog: catalog,
       changed: { [weak self] in self?.outgoingChanged() },
-      open: { [weak self] draft in self?.edit(draft) })
-    next.openRefused = { [weak self] in self?.edit($0, refused: $1) }
+      open: { [weak self, profile = activeProfile] in self?.edit($0, in: profile) })
+    next.openRefused = { [weak self, profile = activeProfile] in
+      self?.edit($0, in: profile, refused: $1)
+    }
     next.confirm = { [weak self] question in
-      guard let self else { return false }
-      answerQuestion(false)
-      return await withCheckedContinuation {
+      // The wait must not keep a closed window's scene, whose end answers no.
+      await withCheckedContinuation {
+        guard let self else { return $0.resume(returning: false) }
+        self.answerQuestion(false)
         self.answer = $0
         self.question = question
       }
@@ -643,6 +646,8 @@ struct InboxFilter: Equatable {
     Task { await next.reload() }
   }
 
+  isolated deinit { answer?.resume(returning: false) }
+
   func answerQuestion(_ value: Bool) {
     question = nil
     answer?.resume(returning: value)
@@ -650,8 +655,10 @@ struct InboxFilter: Equatable {
   }
 
   /// Opens a Draft that left the Outbox. A Draft that is already open closes first.
-  private func edit(_ draft: Draft, refused: (any Error)? = nil) {
+  private func edit(_ draft: Draft, in profile: String, refused: (any Error)? = nil) {
     if undo?.id == draft.id { undo = nil }
+    // If the person changed the Profile meanwhile, it waits in its own Profile's Drafts.
+    guard activeProfile == profile else { return }
     navigate(.draft(draft.id, refused: refused))
   }
 

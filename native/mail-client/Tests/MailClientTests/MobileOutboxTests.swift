@@ -21,6 +21,8 @@ import Testing
     scenes.insert(scene)
     if let place { scene.restore(place) }
     let outgoing = try #require(scene.outgoing)
+    // Until its first read settles, the Outbox does not claim to hold nothing.
+    #expect(outgoing.summary.isEmpty)
     await outgoing.reload()
     return (scene, outgoing)
   }
@@ -102,11 +104,11 @@ func theMobileOutboxAsksBeforeItRepeatsAnUncertainMessage(_ action: Outgoing.Act
 @Test(.hangLimit) @MainActor func aClosedWindowAnswersNoToItsOutboxQuestion() async throws {
   let windows = OutboxWindows()
   try await windows.send(into: .unknown)
-  let (scene, outgoing) = try await windows.open()
+  var (scene, outgoing): (MobileScene?, Outgoing) = try await windows.open()
   let entry = try #require(outgoing.entries.first)
   let performing = Task { await outgoing.perform(.retry, on: entry) }
-  try await waitUntil { scene.question != nil }
-  scene.retire()
+  try await waitUntil { scene?.question != nil }
+  scene = nil
   await performing.value
   #expect(try await windows.vault.reopen().list(profile: "personal") == [entry])
 }
@@ -116,10 +118,12 @@ func theMobileOutboxAsksBeforeItRepeatsAnUncertainMessage(_ action: Outgoing.Act
   try await windows.send(into: .tooLarge)
   let (scene, outgoing) = try await windows.open()
   scene.navigate(.outbox)
+  let entry = try #require(outgoing.entries.first)
   windows.vault.profileFailure = .unavailable
-  await outgoing.reload()
+  // The refused action and the read after it both fail, and only the list's Try Again helps.
+  await outgoing.perform(.edit, on: entry)
   #expect(outgoing.failed && outgoing.offersOutbox && scene.shownOutbox === outgoing)
-  #expect(outgoing.summary.isEmpty)
+  #expect(outgoing.summary.isEmpty && outgoing.refused == nil)
   windows.vault.profileFailure = nil
   await outgoing.reload()
   #expect(!outgoing.failed && outgoing.entries.count == 1 && scene.shownOutbox === outgoing)

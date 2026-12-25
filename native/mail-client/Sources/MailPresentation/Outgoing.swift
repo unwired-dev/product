@@ -47,6 +47,8 @@ import SwiftUI
   private(set) var refused: (entry: OutboxEntry, action: Action)?
   private(set) var working = Set<Draft.ID>()
   private(set) var failed = false
+  /// Whether a read has settled. Nothing can be counted before.
+  private var settled = false
   private var generation = 0
 
   init(
@@ -118,6 +120,7 @@ import SwiftUI
         folder = nil
       }
       failed = false
+      settled = true
     } catch {
       guard generation == request, !Task.isCancelled else { return }
       drafts = []
@@ -125,7 +128,10 @@ import SwiftUI
       reminders = [:]
       nextReminder = nil
       entries = []
+      // Its message is not listed, so its Try Again would do nothing.
+      refused = nil
       failed = true
+      settled = true
     }
   }
 
@@ -279,7 +285,7 @@ import SwiftUI
 
   var summary: String {
     // Nothing is known then, so it must not count to 0.
-    if failed { return "" }
+    if failed || !settled { return "" }
     if folder == .drafts {
       let count = catalog.text("drafts.count", count: drafts.count)
       guard !warnings.isEmpty else { return count }
