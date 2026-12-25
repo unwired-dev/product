@@ -800,6 +800,11 @@ private final class Receiver: URLProtocol, @unchecked Sendable {
   try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder)
   await restarted.deleteReports()
   #expect(restarted.state?.deletion == .complete)
+  // This installation's finished deletion does not answer another installation's request.
+  try Data("6f1c1f0e-6f0f-4a57-9a53-0d6c3f3f9b11".utf8).write(to: request)
+  let foreign = ReportingSettings(device.open())
+  await foreign.flush()
+  #expect(foreign.state == nil && FileManager.default.fileExists(atPath: request.path))
 }
 
 @Test(.hangLimit) @MainActor func aDeletionOfAnUnreadableInstallationOnlyTurnsReportingOff()

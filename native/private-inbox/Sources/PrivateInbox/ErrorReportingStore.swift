@@ -120,14 +120,14 @@ private final class ReportingHTTPDelegate: NSObject, URLSessionTaskDelegate, @un
       throw ReportingError.unavailable
     }
     var recovered = false
-    if let requested = try requestedDeletion(), document.deletion == "idle" {
+    if let requested = try requestedDeletion() {
       if stored != nil, requested == value.installationId {
-        document.deletion = "pending"
-        recovered = true
+        recovered = document.deletion == "idle"
+        if recovered { document.deletion = "pending" }
       } else if !value.everEnabled {
         // A restore without the Keychain item leaves no credential for the requested deletion.
+        recovered = document.deletion != "missing"
         document.deletion = "missing"
-        recovered = true
       } else {
         // Another installation's request, or a damaged one, must not leave collection open.
         throw ReportingError.unavailable
