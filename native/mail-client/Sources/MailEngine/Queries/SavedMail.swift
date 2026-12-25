@@ -538,7 +538,7 @@ extension MailboxWorker {
       sent.subtract(draftsInSent)
       unsent.subtract(sent)
       for (message, folder, draft) in found where !draft || !sent.contains(message.id) {
-        if let other = candidates[message.id]?.message, state.isGraph, place(other) > place(message) { continue }
+        if let other = candidates[message.id]?.message, place(other) > place(message) { continue }
         var message = message
         if unsent.contains(message.id) { message.draft = true }
         candidates[message.id] = Row(
