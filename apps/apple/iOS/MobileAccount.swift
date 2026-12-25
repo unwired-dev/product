@@ -516,6 +516,10 @@
       case gmail, icloud, microsoft, other
       var id: Self { self }
     }
+    private struct SetupStep: Identifiable {
+      let provider: Provider?
+      var id: Provider? { provider }
+    }
     @State private var selected = Provider.gmail
     @State private var addingIMAP: Provider?
     @State private var imapFailure: String?
@@ -555,13 +559,31 @@
 
     var body: some View {
       Group {
-        if inPhoneStack { content } else { NavigationStack { content } }
-      }
-      .modifier(status)
-      .sheet(item: $addingIMAP) { provider in
-        IMAPSetupSheet(
-          icloud: provider == .icloud, regular: regular, busy: busy, failure: imapFailure
-        ) { connectIMAP($0) }
+        if regular, case .account(let account) = state, !account.pendingDevice,
+          account.mailboxes.isEmpty
+        {
+          // One sheet at a time: a mail server's form takes the place of the providers.
+          SetupBackdrop(profile: profileName(account), catalog: catalog)
+            .sheet(
+              item: Binding(
+                get: { SetupStep(provider: addingIMAP) },
+                set: { if $0 == nil { addingIMAP = nil } })
+            ) { step in
+              Group {
+                if let provider = step.provider {
+                  imapSheet(provider)
+                } else {
+                  connect(account).interactiveDismissDisabled()
+                }
+              }.modifier(status)
+            }
+        } else {
+          Group {
+            if inPhoneStack { content } else { NavigationStack { content } }
+          }
+          .modifier(status)
+          .sheet(item: $addingIMAP) { imapSheet($0) }
+        }
       }
       .sheet(item: $verification) { model in
         AliasVerificationSheet(model: model, regular: regular).onDisappear {
@@ -612,6 +634,12 @@
       return before.account == now.account && before.pendingDevice == now.pendingDevice
         && before.setupReason == now.setupReason
         && before.mailboxes.map(\.id) == now.mailboxes.map(\.id)
+    }
+
+    private func imapSheet(_ provider: Provider) -> some View {
+      IMAPSetupSheet(
+        icloud: provider == .icloud, regular: regular, busy: busy, failure: imapFailure
+      ) { connectIMAP($0) }
     }
 
     private var status: PageStatus {
@@ -892,15 +920,6 @@
         .padding(.horizontal, 24).padding(.top, regular ? 65 : 64).padding(.bottom, 32)
         .frame(maxWidth: .infinity)
       }.background(colors.content.ignoresSafeArea()).toolbarVisibility(.hidden, for: .navigationBar)
-    }
-
-    private var signOut: some View {
-      Button(role: .destructive) {
-        signingOut = true
-      } label: {
-        Text(text("accountRemoval.signOut")).foregroundStyle(colors.destructive)
-          .frame(minHeight: 44).contentShape(.rect)
-      }.modifier(signOutDialog)
     }
 
     // The dialogs stay on their buttons: on iPhone the Settings root is off screen behind a page,
@@ -1330,6 +1349,10 @@
       #else
         return [("default", "Personal"), ("work", "Work")]
       #endif
+    }
+
+    private func profileName(_ account: AccountSession) -> String {
+      profiles(account).first?.name ?? text("profiles.primary")
     }
 
     private func privacy(_ account: AccountSession) -> some View {
@@ -1978,74 +2001,93 @@
     }
 
     private func connect(_ account: AccountSession) -> some View {
-      ScrollView {
-        VStack(alignment: .leading, spacing: 12) {
-          let profile = profiles(account).first?.name ?? text("profiles.primary")
-          Text(regular ? text("mailboxes.addTo", ["profile": profile]) : text("mailboxes.addTitle"))
-            .font(regular ? .title3 : .largeTitle.bold()).foregroundStyle(colors.primary)
-            .padding(.bottom, regular ? 6 : 0)
-            .accessibilityAddTraits(.isHeader)
-          Text(
-            regular
-              ? text("mailboxes.addChoose") : text("mailboxes.addDescription", ["profile": profile])
-          )
-          .font(regular ? .subheadline : .body).foregroundStyle(colors.secondary)
-          if let reason = account.setupReason {
-            let key = "registration.mailboxNeeded." + reason
-            let detail = text(key, ["provider": text("providers." + account.provider.rawValue)])
-            Text(detail == key ? text("registration.setupFailed") : detail).font(.callout)
+      // Without a mailbox the only way back is out of the account.
+      let first = account.mailboxes.isEmpty
+      let sheet = first && regular
+      let form = VStack(alignment: .leading, spacing: 12) {
+        let profile = profileName(account)
+        Text(regular ? text("mailboxes.addTo", ["profile": profile]) : text("mailboxes.addTitle"))
+          .font(regular ? .title3 : .largeTitle.bold()).foregroundStyle(colors.primary)
+          .padding(.bottom, regular ? 6 : 0)
+          .accessibilityAddTraits(.isHeader)
+        Text(
+          regular
+            ? text("mailboxes.addChoose") : text("mailboxes.addDescription", ["profile": profile])
+        )
+        .font(regular ? .subheadline : .body).foregroundStyle(colors.secondary)
+        if let reason = account.setupReason {
+          let key = "registration.mailboxNeeded." + reason
+          let detail = text(key, ["provider": text("providers." + account.provider.rawValue)])
+          Text(detail == key ? text("registration.setupFailed") : detail).font(.callout)
+        }
+        VStack(spacing: 0) {
+          provider(.gmail)
+          provider(.icloud)
+          if microsoft { provider(.microsoft) }
+          provider(.other)
+        }
+        .background(sheet ? colors.content : regular ? .clear : colors.quiet)
+        .clipShape(.rect(cornerRadius: regular ? 11 : 20))
+        .padding(regular ? 1 : 0)
+        .overlay {
+          if regular { RoundedRectangle(cornerRadius: 12).strokeBorder(colors.separator) }
+        }
+        .padding(.top, regular ? 8 : 16)
+        if account.provider == .google && first {
+          Button(text("registration.chooseMailbox")) {
+            perform { try await $0.authorize(.gmail, chooseAccount: true) }
           }
-          VStack(spacing: 0) {
-            provider(.gmail)
-            provider(.icloud)
-            if microsoft { provider(.microsoft) }
-            provider(.other)
+        }
+        if first && ["unavailable", "interrupted"].contains(account.setupReason) {
+          Button {
+            perform { try await $0.signIn(account.provider) }
+          } label: {
+            Text(
+              text(
+                "registration.signInAgain",
+                ["provider": text("providers." + account.provider.rawValue)])
+            )
+            .frame(minHeight: 44).contentShape(.rect)
           }
-          .background(regular ? .clear : colors.quiet)
-          .clipShape(.rect(cornerRadius: regular ? 11 : 20))
-          .padding(regular ? 1 : 0)
-          .overlay {
-            if regular { RoundedRectangle(cornerRadius: 12).strokeBorder(colors.separator) }
-          }
-          .padding(.top, regular ? 8 : 16)
-          if regular {
+        }
+        if regular {
+          HStack(spacing: 10) {
+            if first {
+              quiet(text("common.cancel")) { signingOut = true }.modifier(signOutDialog)
+            }
             Button {
               choose(selected)
             } label: {
               Text(text("mailboxes.continue")).padding(.horizontal, 3)
             }
-            .font(.subheadline.weight(.semibold)).buttonStyle(.borderedProminent)
+            .fontWeight(.semibold).buttonStyle(.borderedProminent)
             .tint(colors.accent).buttonBorderShape(.roundedRectangle(radius: 7))
-            .padding(.top, 7)
-            .frame(maxWidth: .infinity, alignment: .trailing)
           }
-          if account.provider == .google && account.mailboxes.isEmpty {
-            Button(text("registration.chooseMailbox")) {
-              perform { try await $0.authorize(.gmail, chooseAccount: true) }
-            }
-          }
-          if account.mailboxes.isEmpty {
-            VStack(alignment: .leading, spacing: 0) {
-              Button {
-                perform { try await $0.signIn(account.provider) }
-              } label: {
-                Text(
-                  text(
-                    "registration.signInAgain",
-                    ["provider": text("providers." + account.provider.rawValue)])
-                )
-                .frame(minHeight: 44).contentShape(.rect)
+          .font(.subheadline).padding(.top, 7)
+          .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+      }.tint(colors.ink)
+      return Group {
+        if sheet {
+          SetupSheet { form.padding(.horizontal, 32).padding(.top, 32).padding(.bottom, 8) }
+        } else {
+          ScrollView {
+            form.frame(maxWidth: 510, alignment: .leading).padding(24)
+              .padding(.top, first ? 10 : 0)
+              .frame(maxWidth: .infinity)
+          }.defaultScrollAnchor(regular ? .center : .top, for: .alignment)
+            .background(colors.content.ignoresSafeArea())
+            .toolbar {
+              if first {
+                ToolbarItem(placement: .topBarLeading) {
+                  Button(text("onboarding.back"), systemImage: "chevron.left") {
+                    signingOut = true
+                  }.modifier(signOutDialog)
+                }
               }
-              signOut
             }
-          }
-        }.tint(colors.ink)
-          .frame(maxWidth: 510, alignment: .leading).padding(24)
-          .padding(.top, !regular && account.mailboxes.isEmpty ? 64 : 0)
-          .frame(maxWidth: .infinity)
-      }.defaultScrollAnchor(regular ? .center : .top, for: .alignment)
-        .background(colors.content.ignoresSafeArea())
-        .toolbarVisibility(account.mailboxes.isEmpty ? .hidden : .automatic, for: .navigationBar)
+        }
+      }
     }
 
     private func choose(_ provider: Provider) {
@@ -2447,6 +2489,46 @@
     var body: some View { content() }
   }
 
+  private struct FormPresentation: ViewModifier {
+    let regular: Bool
+    let height: CGFloat
+    private let colors = AccountColors()
+
+    func body(content: Content) -> some View {
+      content
+        // A scroll view has no ideal height, so the fitted sheet takes the form's.
+        .frame(idealHeight: height)
+        .presentationSizing(.form.fitted(horizontal: false, vertical: true))
+        .presentationBackground {
+          if regular {
+            // The frame's glass shows the dimmed page through it. The sheet's own glass does not.
+            Color.clear.glassEffect(.regular.tint(colors.glassTint), in: .rect)
+              .overlay(colors.sheetGlassShade)
+          } else {
+            colors.content
+          }
+        }
+    }
+  }
+
+  // The iPad sheet that adds the first mailbox.
+  private struct SetupSheet<Content: View>: View {
+    @ViewBuilder let content: Content
+    @State private var height: CGFloat = 430
+
+    var body: some View {
+      ScrollView {
+        content.onGeometryChange(for: CGFloat.self) {
+          $0.size.height
+        } action: {
+          height = $0
+        }
+      }
+      .scrollBounceBehavior(.basedOnSize)
+      .modifier(FormPresentation(regular: true, height: height))
+    }
+  }
+
   // The sheet of a short form: a bar on iPhone, a title and a row of buttons on iPad.
   private struct FormSheet<Content: View, Extra: View, Confirm: View>: View {
     let title: String
@@ -2508,20 +2590,9 @@
           }.sharedBackgroundVisibility(faded ? .hidden : .automatic)
         }
       }
-      // A scroll view has no ideal height, so the fitted sheet takes the form's.
-      .frame(idealHeight: height)
       .tint(colors.ink).interactiveDismissDisabled(busy).privacySensitive()
       .presentationDragIndicator(regular ? .hidden : .visible)
-      .presentationSizing(.form.fitted(horizontal: false, vertical: true))
-      .presentationBackground {
-        if regular {
-          // The frame's glass shows the dimmed page through it. The sheet's own glass does not.
-          Color.clear.glassEffect(.regular.tint(colors.glassTint), in: .rect)
-            .overlay(colors.sheetGlassShade)
-        } else {
-          colors.content
-        }
-      }
+      .modifier(FormPresentation(regular: regular, height: height))
     }
 
     @ViewBuilder private var actions: some View {

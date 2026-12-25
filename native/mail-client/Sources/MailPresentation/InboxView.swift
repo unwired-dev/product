@@ -1148,8 +1148,13 @@ struct MailWindow<Document: View, Settings: View>: View {
       let stamp = mobile == nil ? nil : message.received.map { catalog.rowDate($0, now: today) }
       let time = stamp?.visible ?? message.time
       if let stamp { label = catalog.rowLabel(label, adding: stamp.spoken) }
-      let mailbox = mobile?.mailboxLabel(for: row.id)
-      if let mailbox { label = catalog.rowLabel(label, adding: mailbox) }
+      let mailbox = mobile?.rowMailbox(for: row.id)
+      if let mailbox {
+        label = catalog.rowLabel(
+          label, adding: catalog.text("inbox.inMailbox", values: ["mailbox": mailbox]))
+      }
+      // The line that names the mailbox makes its row taller.
+      let compactHeight: CGFloat = (dense ? 82 : 97) + (mailbox == nil ? 0 : 22)
       let pinned = mobile?.pins.state(row) == true
     #else
       strongSender = message.unread
@@ -1158,6 +1163,7 @@ struct MailWindow<Document: View, Settings: View>: View {
       let time = stamp?.visible ?? message.listTime(catalog)
       if let stamp { label = catalog.rowLabel(label, adding: stamp.spoken) }
       let pinned = desktop?.isPinned(row) == true
+      let compactHeight: CGFloat = 0
     #endif
     if message.attachment == true {
       label = catalog.rowLabel(label, adding: catalog.text("inbox.attachment"))
@@ -1211,19 +1217,11 @@ struct MailWindow<Document: View, Settings: View>: View {
           .frame(minHeight: compact ? 20 : nil)
           .lineLimit(previewLines)
           #if os(iOS)
+            preview
             if let mailbox {
-              let layout =
-                type.isAccessibilitySize
-                ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
-              layout {
-                preview.frame(maxWidth: .infinity, alignment: .leading)
-                Text(mailbox).font(.footnote).foregroundStyle(
-                  selected ? colors.accentOnFill : colors.secondary
-                )
-                .truncationMode(.middle).layoutPriority(1)
-              }
-            } else {
-              preview
+              Text(mailbox).font(.footnote)
+                .foregroundStyle(selected ? colors.accentOnFill : colors.secondary)
+                .truncationMode(.middle).frame(minHeight: compact ? 20 : 19)
             }
           #else
             if previewLines > 0 { preview }
@@ -1239,7 +1237,7 @@ struct MailWindow<Document: View, Settings: View>: View {
       .padding(
         .vertical, compact ? (dense ? MailSpacing.s : MailSpacing.m) : (dense ? 4 : 7) * scale
       )
-      .frame(minHeight: compact ? (dense ? 82 : 97) : rowHeight * scale)
+      .frame(minHeight: compact ? compactHeight : rowHeight * scale)
       .background(
         selected ? colors.accent : .clear,
         in: RoundedRectangle(cornerRadius: MailRadius.row * scale)

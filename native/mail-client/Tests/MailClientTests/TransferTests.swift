@@ -316,13 +316,16 @@ func mobileInboxMovesIntoAnotherConnectionAndUndoes() async throws {
   await other.allowMoves()
   let work = MailboxWorker(mailbox: other, profile: "work")
   try await work.refresh()
+  let strings = URL(filePath: #filePath).deletingLastPathComponent()
+    .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
   let scene = MobileScene(
     connections: [
       InboxConnection(address: "pat@gmail.com", worker: source) {},
       InboxConnection(address: "pat@icloud.com", worker: target) {},
       InboxConnection(address: "pat@work.example", worker: work) {},
     ],
-    drafts: DraftRepository(DraftFixture()), outbox: nil, catalog: InterfaceCatalog())
+    drafts: DraftRepository(DraftFixture()), outbox: nil,
+    catalog: InterfaceCatalog(directory: strings))
   let inbox = scene.inbox
   var observing = Task { await inbox.observe(profile: "personal") }
   defer { observing.cancel() }
@@ -345,6 +348,10 @@ func mobileInboxMovesIntoAnotherConnectionAndUndoes() async throws {
   #expect(inbox.canUndo)
   inbox.restore()
   try await waitUntil { await icloud.moved == ["4 Saved -> Bin"] }
+  // Rows name their mailbox only in a view of several, by its provider.
+  #expect(scene.rowMailbox(for: id) == nil)
+  scene.navigate(.allInboxes)
+  #expect(scene.rowMailbox(for: id) == "Gmail")
 }
 
 // A renumbered destination folder cannot prove the lost APPEND's outcome: the move stops for the

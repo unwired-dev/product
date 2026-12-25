@@ -69,6 +69,9 @@ failing the selected provider's setup keeps the Product Account and returns to
 resumable mailbox setup, with retry and provider selection available. It never
 silently starts Gmail authorization or creates a connected Inbox. Without any
 verified Mailbox Connection, remaining in setup does not expose a mail Inbox.
+On iPad the setup sheet covers an empty, inactive Inbox, which is only a backdrop.
+Leaving setup with Back on iPhone or Cancel on iPad asks for confirmation, then
+signs out of this device.
 Once the selected provider's connection is verified and other setup requirements
 are complete, open that mailbox's Inbox. Additional connections follow the same
 provider choice and preserve existing connections on cancellation or failure.
