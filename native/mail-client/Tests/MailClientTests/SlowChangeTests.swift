@@ -204,18 +204,28 @@ import Testing
     model.change(.star(true), id)
     await write.entered()
     #expect(model.selected?.message.starred == true)
-    // The refusal names its message and leaves the outcome of a later change alone.
-    model.change(.star(true), try row("2", in: model).id)
+    // The refusal names its message and leaves the outcome of a later change alone, also of the same
+    // message.
+    model.change(.star(false), id)
     try await waitUntil { !model.saving && model.confirmsChange }
     await gmail.failWrite(GmailReply(status: 400, body: ""))
     write.open()
-    try await waitUntil {
-      model.selected?.message.starred == false && model.notices.refusedStar != nil
-    }
-    let refused = try #require(model.notices.refusedStar)
-    #expect(refused.starred && refused.message.id == "1" && refused.scope == id.thread.scope)
+    try await waitUntil { !model.notices.refusedStars.isEmpty && model.snapshot?.pending == 0 }
     #expect(model.confirmsChange && !model.actionFailed)
-    #expect(await !gmail.state("1").contains("STARRED"))
+    #expect(model.selected?.message.starred == false)
+    // Another refusal joins the one that nobody has read yet.
+    let next = await holdWrite()
+    defer { next.open() }
+    model.change(.star(true), try row("2", in: model).id)
+    await next.entered()
+    try await waitUntil { model.confirmsChange }
+    await gmail.failWrite(GmailReply(status: 400, body: ""))
+    next.open()
+    try await waitUntil { model.notices.refusedStars.count == 2 }
+    let refused = model.notices.refusedStars
+    #expect(refused.map(\.message.id) == ["1", "2"] && refused.allSatisfy(\.starred))
+    #expect(refused.allSatisfy { $0.scope == id.thread.scope } && !model.confirmsChange)
+    for message in ["1", "2"] { #expect(await !gmail.state(message).contains("STARRED")) }
   }
 
   @Test(arguments: [false, true])

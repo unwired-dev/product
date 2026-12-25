@@ -50,8 +50,8 @@ import Observation
     var rejected = Set<MailboxScope?>()
     /// Tells a new refusal from the one its mailbox already reports.
     private(set) var reports = 0
-    /// The last star change that its provider refused. An alert names it, because no list shows it.
-    var refusedStar: RefusedStar?
+    /// The star changes that a provider refused. An alert names them, because no list shows them.
+    var refusedStars = [RefusedStar]()
 
     struct RefusedStar {
       let starred: Bool
@@ -68,6 +68,7 @@ import Observation
     func keep(_ connections: [InboxConnection]) {
       let scopes = connections.flatMap(\.workers).map(\.scope)
       rejected = rejected.filter { $0.map(scopes.contains) != false }
+      refusedStars.removeAll { !scopes.contains($0.scope) }
     }
   }
   var notices = Notices()
@@ -76,7 +77,7 @@ import Observation
   @Observable final class LastChange {
     fileprivate(set) var action = SearchCoordinator.Action.archive
     fileprivate(set) var undoable = false
-    fileprivate var confirmation: MailboxProjection.ID?
+    fileprivate var confirmation: UUID?
     @ObservationIgnored private var expiry: Task<Void, Never>?
     @ObservationIgnored let undo = WindowUndo()
     // The list on screen, also when an edited search replaced the model that made the change.
@@ -102,7 +103,7 @@ import Observation
 
     @ObservationIgnored private var checks = 0
 
-    fileprivate func confirm(_ id: MailboxProjection.ID?) {
+    fileprivate func confirm(_ id: UUID) {
       confirmation = id
       expiry?.cancel()
       expiry = Task { [weak self] in
@@ -793,14 +794,16 @@ import Observation
       case .archive, .trash, .move: true
       }
     guard offers else { return }
+    let command = UUID()
     let report: @Sendable () -> Void = { [weak notices, weak last] in
       Task { @MainActor in
         guard case .star(let starred) = action else {
           notices?.reject(id.thread.scope)
           return
         }
-        if last?.confirmation == id { last?.confirmation = nil }
-        notices?.refusedStar = .init(starred: starred, message: row.message, scope: id.thread.scope)
+        if last?.confirmation == command { last?.confirmation = nil }
+        notices?.refusedStars.append(
+          .init(starred: starred, message: row.message, scope: id.thread.scope))
       }
     }
     let removed = offered ?? snapshot?.removed(row)
@@ -814,7 +817,7 @@ import Observation
           ? $0
           : $0.previewing(
             action, of: row, in: view, query: self?.loadedQuery ?? "", open: self?.selection)
-      }, then: then
+      }, command: command, then: then
     ) { window in
       try await window.apply(
         action, to: row, removed: removed, unread: unread, reportSpamFailure: report)
@@ -848,7 +851,8 @@ import Observation
 
   private func apply(
     _ action: SearchCoordinator.Action? = nil, to id: MailboxProjection.ID? = nil,
-    preview: ((MailboxProjection) -> MailboxProjection)? = nil, then: (() -> Void)? = nil,
+    preview: ((MailboxProjection) -> MailboxProjection)? = nil, command: UUID = UUID(),
+    then: (() -> Void)? = nil,
     change: @escaping (SearchCoordinator) async throws -> SearchCoordinator.Outcome
   ) {
     guard let window, !last.changing else { return }
@@ -909,7 +913,7 @@ import Observation
       // Also once a search has replaced the list that asked.
       if let applied {
         switch applied {
-        case .restore, .star: last.confirm(id)
+        case .restore, .star: last.confirm(command)
         default: break
         }
         then?()

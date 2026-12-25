@@ -3544,8 +3544,11 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
     inbox.go(.unified(.trash))
     await gmail.failWrite(GmailReply(status: 400, body: ""))
     write.open()
-    try await waitFor { inbox.model.notices.refusedStar?.message.id == "1" }
+    try await waitFor { inbox.model.notices.refusedStars.map(\.message.id) == ["1"] }
     #expect(await !gmail.state("1").contains("STARRED"))
+    // Its subject goes with its mailbox.
+    inbox.model.notices.keep([])
+    #expect(inbox.model.notices.refusedStars.isEmpty)
   }
 
   @Test(.hangLimit) @MainActor func macShowsAndCopiesTheExactSource() async throws {

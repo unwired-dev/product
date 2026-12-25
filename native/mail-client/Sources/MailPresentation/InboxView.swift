@@ -174,25 +174,28 @@ extension InterfaceCatalog {
 }
 
 extension View {
-  /// Names a star change that its provider refused, over the reader or whatever else is open.
+  /// Names each star change that its provider refused, over the reader or whatever else is open.
   func starRefusal(
     _ notices: InboxModel.Notices, _ connections: [InboxConnection], _ catalog: InterfaceCatalog,
     active: Bool = true
   ) -> some View {
-    alert(
-      notices.refusedStar.map { refused in
+    // A reply can still arrive for a mailbox that was removed meanwhile. Its mail stays unnamed.
+    let refusals = notices.refusedStars.compactMap { refused in
+      connections.first { $0.id == refused.scope }.map { connection in
         catalog.text(
           refused.starred ? "gmailActions.rejected_star" : "gmailActions.rejected_unstar",
           values: [
-            "provider": connections.first { $0.id == refused.scope }?.providerName(catalog)
-              ?? catalog.text("inbox.title"),
+            "provider": connection.providerName(catalog),
             "subject": refused.message.subject.isEmpty
               ? catalog.text("notifications.noSubject") : refused.message.subject,
           ])
-      } ?? "",
+      }
+    }
+    return alert(
+      refusals.joined(separator: "\n\n"),
       isPresented: Binding(
-        get: { active && notices.refusedStar != nil },
-        set: { if !$0 && active { notices.refusedStar = nil } })
+        get: { active && !refusals.isEmpty },
+        set: { if !$0 && active { notices.refusedStars = [] } })
     ) {
       Button(catalog.text("common.ok")) {}
     }
