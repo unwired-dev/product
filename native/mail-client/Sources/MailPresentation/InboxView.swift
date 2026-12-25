@@ -495,8 +495,10 @@ struct MailWindow<Document: View, Settings: View>: View {
                     CommandInput(scene: mobile)
                   } else {
                     VStack(spacing: 0) {
-                      Text(title).font(.headline).foregroundStyle(colors.primary)
-                      Text(subtitle).font(.caption).foregroundStyle(colors.secondary)
+                      Text(title).font(.headline).lineHeight(.multiple(factor: 22 / 17))
+                        .foregroundStyle(colors.primary)
+                      Text(subtitle).font(.caption).lineHeight(.multiple(factor: 16 / 12))
+                        .foregroundStyle(colors.secondary)
                     }
                     .lineLimit(type.isAccessibilitySize ? nil : 1).frame(maxWidth: .infinity)
                     .accessibilityElement(children: .combine)
@@ -990,6 +992,8 @@ struct MailWindow<Document: View, Settings: View>: View {
                     #if os(macOS)
                       // The frames leave 4pt more above each later day than above the first.
                       .padding(.top, index == 0 ? 0 : MailSpacing.xs)
+                    #else
+                      .padding(.top, compact ? 0 : 5 * scale)
                     #endif
                 }
                 messageRow(row, separator: marks.separator).id(row.id)
