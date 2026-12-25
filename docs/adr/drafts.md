@@ -90,6 +90,16 @@ supersedes the mobile autosave clauses below under owner-approved
 and iPad composer stores edits only on **Save Draft** or **Send**, as the Mac
 amendment above does for Mac; semantic content, assets and conflict preservation retain their existing scope.
 
+### Swift recipient field amendment, 2026-12-25
+
+The Swift iPhone and iPad composer always shows Cc, as the approved frames do, and
+offers Bcc at the end of the Cc row while Cc is edited, and always for VoiceOver
+([#4608](https://github.com/unwired-dev/product/issues/4608)). This supersedes, there
+only, the trailing “Cc/Bcc” control below. As before, both fields stay shown for that
+Draft once either holds a recipient or text.
+[ADR 0057's control placement amendment](0057-present-composing-inside-the-mail-shell.md#swift-iphone-and-ipad-control-placement-amendment-2026-12-25)
+covers where the fields and controls sit.
+
 ### Provider Draft amendment, 2026-10-24
 
 [ADR 0074](#adr-0074-use-provider-hosted-drafts-for-cross-client-editing) supersedes

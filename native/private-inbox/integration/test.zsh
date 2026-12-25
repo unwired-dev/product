@@ -82,7 +82,7 @@ if [[ "$platform" != macos ]]; then
     > "$UNWIRED_STORAGE_PROBE/imap/server.log" 2>&1 &
   imap_server=$!
   for ready in {1..100}; do
-    [[ -f "$UNWIRED_STORAGE_PROBE/imap/port" ]] && break
+    [[ -s "$UNWIRED_STORAGE_PROBE/imap/port" ]] && break
     kill -0 "$imap_server" || { cat "$UNWIRED_STORAGE_PROBE/imap/server.log" >&2; exit 1; }
     sleep 0.1
   done
@@ -93,7 +93,7 @@ if [[ "$platform" != macos ]]; then
     > "$UNWIRED_STORAGE_PROBE/imap/smtp.log" 2>&1 &
   smtp_server=$!
   for ready in {1..100}; do
-    [[ -f "$UNWIRED_STORAGE_PROBE/imap/smtp-ports" ]] && break
+    [[ -s "$UNWIRED_STORAGE_PROBE/imap/smtp-ports" ]] && break
     kill -0 "$smtp_server" || { cat "$UNWIRED_STORAGE_PROBE/imap/smtp.log" >&2; exit 1; }
     sleep 0.1
   done

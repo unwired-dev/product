@@ -97,6 +97,7 @@ extension ComposerModel {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
+      let colors = MailColors(scheme: scheme)
       if model.offersWriting {
         Menu {
           ForEach(WritingCommand.groups, id: \.self) { group in
@@ -111,10 +112,15 @@ extension ComposerModel {
             }
           }
         } label: {
-          Image(systemName: "sparkles")
-            .frame(width: regular ? 44 : 34, height: regular ? 44 : 34)
-            .contentShape(.rect)
-            .accessibilityLabel(catalog.text("drafts.writingTools"))
+          if regular {
+            Label(catalog.text("drafts.writingTools"), systemImage: "sparkles")
+          } else {
+            Image(systemName: "sparkles").font(.system(size: 15.5))
+              .foregroundStyle(scheme == .light ? colors.ink : colors.primary)
+              .frame(width: 52, height: 52).contentShape(.circle)
+              .glassEffect(.regular.interactive(), in: .circle)
+              .accessibilityLabel(catalog.text("drafts.writingTools"))
+          }
         }
         .menuOrder(.fixed)
         .background(alignment: .trailing) {

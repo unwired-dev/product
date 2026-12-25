@@ -342,6 +342,10 @@ styles) so the file stays editable.
   The [iPad Signatures toolbar](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=101-56528)
   is an [owner-approved exception](https://github.com/unwired-dev/product/issues/4373#issuecomment-7911672102).
   Its 32.2pt-wide buttons have 4.6pt gaps and retain 44pt of vertical touch reach.
+  The iPad compose format bar and dock header follow their frames too: their buttons are 36.8pt
+  wide with 4.6pt gaps in a card's bar, none in the dock's bar and 9.2pt in its header, and have
+  44pt of vertical touch reach. The dock header's extends up and the format bar's down, which keeps
+  8pt between them.
   In iPad Mailboxes, contiguous list rows have a minimum height of 44pt and share vertical
   edges. The 8pt dead zone applies between independent controls within a row and between
   toolbar controls
@@ -726,7 +730,8 @@ form accessories, keyboards, status bar).
   Mac frames. A read selection offers Mark as Unread. iPhone
   and iPad show a panel attached to the top with the input, Cancel and 44pt rows;
   iPad keeps the command input in the Inbox heading and in the reader and
-  composer headers too. The [regular-width iPad composer](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3137-794)
+  composer headers too, except a docked reply's in the Swift client, whose
+  frames draw none. The [regular-width iPad composer](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3137-794)
   orders its top bar Close, New Message, Commands, From and Send. The 200 × 32.2pt
   input omits the ⌘K key cap. It focuses in place with an esc key cap and a
   460pt palette aligned to its leading edge 8pt below it. The format bar and
@@ -772,7 +777,9 @@ form accessories, keyboards, status bar).
   Compact
   layouts present the composer as a sheet. Order: body, attachments,
   Subject, To, then Cc and Bcc, which a trailing "Cc/Bcc" control on the To
-  field reveals together. The sender is a From pop-up beside Send. The Send
+  field reveals together. The Swift iPhone and iPad composer always shows Cc, and offers Bcc
+  at the end of its row while Cc is edited
+  ([#4608](https://github.com/unwired-dev/product/issues/4608)). The sender is a From pop-up beside Send. The Send
   button's menu, a long press on iPhone and iPad and a right click on the Mac,
   lists Remind Me to Send… after Send Later; no composer carries a reminder bell.
   The Mac New Message window has no composer header or bottom row: its toolbar
@@ -802,6 +809,7 @@ form accessories, keyboards, status bar).
   fifth of its size, as a system menu opens over its button; a tap outside it
   keeps editing. The approved frames still draw it beneath Close; the owner chose
   the placement over Close ([#2610](https://github.com/unwired-dev/product/issues/2610)).
+  A docked Swift reply has no Close, so the question opens from its title.
 - **Compose:** Compose Format Bar (text style, bold, italic, underline,
   strikethrough, inline code, lists, link, the Writing tools sparkles menu with
   Rewrite, Suggest Reply, Proofread, Break into Paragraphs, Translate, Expand
@@ -1196,6 +1204,47 @@ decides for what cannot be customized in a provided control:
   soft effect has no hairline, but shows the rows through the bar. At the largest text sizes the
   iPad panel's text stops at the system's third accessibility step, 36pt in 51pt rows where the
   frames draw 35pt in 50pt rows, and its counts at the second, 30pt for the frames' 27pt.
+- **Swift iPhone and iPad composer** ([#4608](https://github.com/unwired-dev/product/issues/4608)):
+  - The system places iPhone's sheet 4pt lower than the frames (58:2328, 61:15364), and all it holds
+    with it. Its grabber is about 60pt wide and light grey, where the frames draw 36pt in
+    `text/secondary`.
+  - The frames draw no way to discard a saved Draft or to expand the New Message card, which
+    [the composer requirements](docs/product/messages-and-delivery.md#prototype-composer-presentation)
+    and [ADR 0057](docs/adr/0057-present-composing-inside-the-mail-shell.md) keep. iPhone has a
+    **Compose actions** menu beside Send, and the card has Expand and Discard Draft, as the dock
+    draws them, before Writing tools in the format bar. The owner accepted this look on 25 December 2026.
+  - Recipients and an iPad format bar that wrap have a 52pt line pitch, and so have To, Cc and Bcc when two of them
+    have something to touch, so that their touch targets stay 8pt apart. No frame shows either.
+  - Two spacings follow the frames instead of the 8pt dead zone. Undo, Redo and Close in iPhone's Format panel are 44pt
+    with 4pt gaps (279:19785, 279:20158). iPad's Subject, To and Cc rows have a 41.4pt pitch (3137:797, 75:14829), so a
+    recipient's 44pt touch target reaches 1.3pt into the rows beside it while no other row has a recipient.
+  - The four marks in iPhone's Format panel, and the lists below them, are 176pt wide for four 44pt touch targets, 3pt
+    more than in 279:19785 and 279:20158.
+  - When a docked keyboard leaves an iPad composer under 460pt, the format bar and a reply's title, From and Send stop
+    at the largest standard text size, not an accessibility size. The fields and the body keep growing.
+  - An attachment stays 12pt above the floating buttons, as in 2758:3 and 2758:130. In 58:2328 and
+    61:15364 the buttons cover its corner.
+  - The buttons of the iPad format bar and dock header keep the frames' width and gaps (3137:797, 75:14829), which are
+    smaller than the 44pt targets and 8pt dead zones of 2806:213516. The owner accepted these and the two
+    spacings above on 25 December 2026.
+  - Every recipient is a token, as in the reply frames (77:18554, 77:18945). The New Message frames
+    (3137:797, 3137:1835) draw the only recipient as plain text.
+  - A reply docks under the reader, as in 75:14829 and 75:18023. The other reply frames (77:18554,
+    77:18945) draw it as a card. A new reply starts empty, where the frames show typed text, and
+    **Show Quoted Text** holds the quoted message (accepted by the owner on 25 December 2026).
+  - The files keep their place above the fields when iPhone's page scrolls. In 1720:21812 and
+    1720:21908 the space between the text and the files is gone.
+  - Add files is the system's menu, placed by the system. It has no Insert Image or Paste Image yet
+    ([#4635](https://github.com/unwired-dev/product/issues/4635)), calls Photo Library **Attach
+    Photo**, as the iPad bar does, and lists the templates in a submenu.
+  - The iPad Link Editor is a system popover with the system's glass and corners, wider than the
+    16pt of 100:55505 and 100:55988. A link in the text is underlined on iPad too. The card
+    keeps its Command Input.
+  - The Link Editor's hint also names phone links, on iPhone too (131:82643, 131:82727). There it
+    fits one line, so Remove Link sits a line higher, and the system draws the sheet's contents
+    about 4% smaller while the sheet is inset from the screen's edges.
+  - The Subject field has no on-device suggestion yet
+    ([#3934](https://github.com/unwired-dev/product/issues/3934)).
 - **iPhone Settings Row symbols:** the frames resize each row's symbol instance
   into the same 22.5 × 16.3pt box, stretching it wider and shorter than its
   artwork (`at` 19 × 19.5pt, `bell` 18 × 19pt), so Reading's `text.book.closed`

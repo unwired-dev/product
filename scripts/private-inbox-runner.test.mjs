@@ -26,6 +26,7 @@ const timeout = `xcodebuild: error: Could not resolve package dependencies:
 
 // Each build entry is its error output (empty on success). Each run gives its output and exit code.
 const success = [summary(56), 0];
+const latePorts = 'waits until the mail fixtures have written their ports';
 const empty = [`◇ Test run started.\n${summary(0)}`, 0];
 const credential = 'synthetic = $ !\nwith a second line';
 const stalled = ['Writing result bundle at path', null];
@@ -220,6 +221,7 @@ for (const [name, builds, runs, expectedExit, hangBoot, denial] of [
     0,
   ],
   ['forwards credentials only to the test command', [''], [success], 0],
+  [latePorts, [''], [success], 0],
   [
     'cleans up without a writable progress log',
     [''],
@@ -382,7 +384,12 @@ if (command === 'node') {
   const smtp = args[0].endsWith('smtp-server.mjs');
   fs.appendFileSync(path.join(base, 'servers'), process.pid + '\\n');
   if (!smtp) fs.writeFileSync(path.join(directory, 'ca.pem'), 'synthetic');
-  fs.writeFileSync(path.join(directory, smtp ? 'smtp-ports' : 'port'), smtp ? '1234,1235,1236' : '1233');
+  const ports = path.join(directory, smtp ? 'smtp-ports' : 'port');
+  if (${name === latePorts}) {
+    fs.writeFileSync(ports, '');
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  fs.writeFileSync(ports, smtp ? '1234,1235,1236' : '1233');
   process.on('SIGTERM', () => {
     fs.writeFileSync(path.join(directory, smtp ? 'smtp-result.json' : 'result.json'), '{}');
     process.exit(0);

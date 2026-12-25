@@ -25,6 +25,7 @@ import Testing
   var beforeForget: (() async throws -> Void)?
   var unreadable: [Draft.ID] = []
   var stored = [String: Data]()
+  var beforeStore: (() async throws -> Void)?
   var failAfterImport = false
 
   var invalidated = false
@@ -123,6 +124,9 @@ import Testing
     return picked
   }
   func store(id: String, bytes: Data) async throws -> String {
+    let hook = beforeStore
+    beforeStore = nil
+    try await hook?()
     guard stored[id] == nil else { throw DraftFailure.stale }
     stored[id] = bytes
     return String(repeating: "a", count: 64)

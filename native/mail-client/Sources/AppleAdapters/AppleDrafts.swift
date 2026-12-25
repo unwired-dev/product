@@ -89,7 +89,9 @@ private struct AppleDrafts: DeliveryOperations {
   private func run<T>(_ operation: () async throws -> T) async throws -> T {
     do { return try await operation() } catch PrivateInboxError.attachmentMissing {
       throw DraftFailure.missingAsset
-    } catch PrivateInboxError.conflict { throw DraftFailure.stale } catch PrivateInboxError
+    } catch PrivateInboxError.tooLarge { throw DraftFailure.tooLarge } catch PrivateInboxError
+      .conflict
+    { throw DraftFailure.stale } catch PrivateInboxError
       .invalidStore
     { throw DraftFailure.invalid } catch { throw AppleSession.sessionFailure(error) }
   }

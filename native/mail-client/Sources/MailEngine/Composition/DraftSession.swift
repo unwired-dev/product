@@ -169,8 +169,11 @@ public struct UnsavedDraft {
     }
   }
 
+  // An import whose file was removed ends on its own, without changing the Draft.
   private func freeze(discarding: Bool = false) async throws {
-    guard !closed, !busy, imports.isEmpty else { throw DraftFailure.busy }
+    guard !closed, !busy, imports.isDisjoint(with: value.assets.map(\.id)) else {
+      throw DraftFailure.busy
+    }
     self.discarding = discarding
     followPending()
     assistance?.cancel()
@@ -265,8 +268,8 @@ public struct UnsavedDraft {
       staged[asset.id] = nil
       return
     }
-    guard value.assets.contains(asset) else { throw DraftFailure.stale }
     try await checkpoint()
+    guard !closed, !busy, value.assets.contains(asset) else { throw DraftFailure.stale }
     let digest = try await repository.vault.store(id: asset.id, bytes: bytes)
     guard !closed, !busy, value.assets.contains(asset) else { throw DraftFailure.stale }
     var finished = asset

@@ -204,7 +204,7 @@
     var body: some View {
       let editable = model.draft.body.supportsNativeEditing
       // A docked composer can be 360pt wide, which takes two lines.
-      MacFlow(spacing: MailSpacing.xs, lineSpacing: MailSpacing.xs, lastWidth: 0) {
+      FlowLayout(spacing: MailSpacing.xs, lineSpacing: MailSpacing.xs, lastWidth: 0) {
         HStack(spacing: MailSpacing.xs) {
           MacTextStyleMenu(model: model, catalog: catalog)
           separator
@@ -316,37 +316,22 @@
     }
   }
 
-  /// What the Link Editor opened on, which stays the same while it is open.
-  private struct LinkTarget: Identifiable {
-    let id = UUID()
-    let link: DraftLink
-    let source: [Draft.Block]
-  }
-
-  /// Opens on the link at the caret, or on selected text to link.
   private struct MacLinkEditor: View {
-    let link: DraftLink
-    let source: [Draft.Block]
     let model: ComposerModel
     let catalog: InterfaceCatalog
     let close: () -> Void
     @Environment(\.colorScheme) private var scheme
     @FocusState private var focused: Bool
-    @State private var text: String
-    @State private var destination: String
-    @State private var checked = false
+    @State private var entry: LinkEntry
 
     init(
-      link: DraftLink, source: [Draft.Block], model: ComposerModel, catalog: InterfaceCatalog,
+      _ target: LinkTarget, model: ComposerModel, catalog: InterfaceCatalog,
       close: @escaping () -> Void
     ) {
-      self.link = link
-      self.source = source
       self.model = model
       self.catalog = catalog
       self.close = close
-      _text = State(initialValue: link.text)
-      _destination = State(initialValue: link.destination)
+      _entry = State(initialValue: LinkEntry(target))
     }
 
     private func label(_ name: String) -> String { catalog.text("drafts.link." + name) }
@@ -355,46 +340,41 @@
       let colors = MailColors(scheme: scheme)
       return scheme == .dark ? colors.secondary : colors.primary
     }
-    private var target: String? {
-      DraftLink.accepts(text: text) ? DraftLink.destination(destination) : nil
-    }
 
     private func finish(_ text: String, _ destination: String?) {
-      model.editor.link(link, of: source, text: text, to: destination)
+      model.editor.link(entry.link, of: entry.source, text: text, to: destination)
       close()
     }
 
     private func apply() {
-      checked = true
-      if let target { finish(text, target) }
+      entry.checked = true
+      if let target = entry.target { finish(entry.text, target) }
     }
 
     var body: some View {
       let colors = MailColors(scheme: scheme)
-      let invalid =
-        checked && !destination.allSatisfy(\.isWhitespace)
-        && DraftLink.destination(destination) == nil
+      let invalid = entry.invalid
       VStack(alignment: .leading, spacing: 10) {
-        row("text", $text)
-        row("destination", $destination, prompt: label("placeholder")).focused($focused)
+        row("text", $entry.text)
+        row("destination", $entry.destination, prompt: label("placeholder")).focused($focused)
         Text(label(invalid ? "invalid" : "hint")).font(.subheadline)
           .foregroundStyle(invalid ? colors.destructive : caption)
           .fixedSize(horizontal: false, vertical: true)
         HStack(spacing: MailSpacing.s) {
           Spacer()
-          if !link.destination.isEmpty {
-            Button(label("remove"), role: .destructive) { finish(link.text, nil) }
+          if !entry.link.destination.isEmpty {
+            Button(label("remove"), role: .destructive) { finish(entry.link.text, nil) }
               .buttonStyle(MacFilledStyle(tone: .destructive))
           }
           Button(label("apply"), action: apply).keyboardShortcut(.defaultAction)
-            .buttonStyle(MacFilledStyle(tone: .primary)).disabled(target == nil)
+            .buttonStyle(MacFilledStyle(tone: .primary)).disabled(entry.target == nil)
         }
       }
       .font(.body).padding(14).frame(width: 340)
       .background(colors.panel.opacity(0.92))
       .onSubmit(apply).onExitCommand(perform: close)
       .onAppear { focused = true }
-      .onChange(of: focused) { if !focused { checked = true } }
+      .onChange(of: focused) { if !focused { entry.checked = true } }
       .onChange(of: invalid) {
         if invalid { AccessibilityNotification.Announcement(label("invalid")).post() }
       }
@@ -447,9 +427,7 @@
               .rect(linking == nil ? .zero : model.editor.selectedRect)),
             arrowEdge: .bottom
           ) { target in
-            MacLinkEditor(
-              link: target.link, source: target.source, model: model, catalog: catalog
-            ) {
+            MacLinkEditor(target, model: model, catalog: catalog) {
               linking = nil
               focusBody()
             }
@@ -501,7 +479,7 @@
       ScrollView {
         VStack(alignment: .leading, spacing: 0) {
           if let files = draft.attachments, !files.isEmpty {
-            MacFlow(spacing: MailSpacing.s, lineSpacing: MailSpacing.s) {
+            FlowLayout(spacing: MailSpacing.s, lineSpacing: MailSpacing.s) {
               ForEach(files, id: \.id) { file in
                 MacAttachment(file: file, catalog: catalog) { model.remove(file) }
               }
@@ -593,7 +571,7 @@
       MacFieldRow(title: name, catalog: catalog) {
         VStack(alignment: .leading, spacing: 0) {
           HStack(spacing: MailSpacing.s) {
-            MacFlow(spacing: MailSpacing.s, lineSpacing: MailSpacing.s, lastWidth: 120) {
+            FlowLayout(spacing: MailSpacing.s, lineSpacing: MailSpacing.s, lastWidth: 120) {
               ForEach(people, id: \.address) { token($0, field: name) }
               entry(name)
             }
@@ -686,39 +664,12 @@
     }
   }
 
-  private extension InterfaceCatalog {
-    func fileSize(_ bytes: Int) -> String {
-      func size(_ unit: Int) -> [String: String] {
-        let number = Double(bytes) / Double(unit)
-        return [
-          "size": number.formatted(.number.precision(.fractionLength(0...1)).locale(locale))
-        ]
-      }
-      if bytes < 1024 { return text("attachment.bytes", count: bytes, values: size(1)) }
-      return bytes < 1024 * 1024
-        ? text("attachment.kilobytes", values: size(1024))
-        : text("attachment.megabytes", values: size(1024 * 1024))
-    }
-  }
-
   private struct MacAttachment: View {
     let file: DraftAsset
     let catalog: InterfaceCatalog
     let remove: () -> Void
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var typeSize
-
-    /// "PDF · 291 KB", or why the file is not there yet.
-    private var detail: String {
-      guard file.state == .complete, let size = file.size else {
-        return catalog.text(
-          "drafts.assets.status." + (file.state == .importing ? "importing" : "notAdded"))
-      }
-      let type = URL(filePath: file.name).pathExtension.uppercased()
-      let bytes = catalog.fileSize(size)
-      return type.isEmpty
-        ? bytes : catalog.text("drafts.assets.typeSize", values: ["type": type, "size": bytes])
-    }
 
     var body: some View {
       let colors = MailColors(scheme: scheme)
@@ -729,7 +680,7 @@
           VStack(alignment: .leading, spacing: 0) {
             Text(verbatim: typeSize.isAccessibilitySize ? file.name.breakable : file.name)
               .fontWeight(.semibold).truncationMode(.middle).frame(minHeight: 16)
-            Text(detail).font(.subheadline).foregroundStyle(colors.secondary)
+            Text(catalog.detail(file)).font(.subheadline).foregroundStyle(colors.secondary)
               .frame(height: 14)
           }
           .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
@@ -890,47 +841,6 @@
         .disabled(refusal != nil || model.question)
         .help(refusal?.reason(catalog) ?? "")
         .accessibilityHint(refusal?.reason(catalog) ?? "")
-    }
-  }
-
-  /// Wraps its views to new lines. With `lastWidth`, the last one fills the rest of its line and
-  /// wraps when less than that is left.
-  struct MacFlow: Layout {
-    let spacing, lineSpacing: CGFloat
-    var lastWidth: CGFloat?
-
-    private func frames(_ width: CGFloat, _ subviews: Subviews) -> [CGRect] {
-      var frames = [CGRect]()
-      var origin = CGPoint.zero
-      var line: CGFloat = 0
-      for (index, view) in subviews.enumerated() {
-        let last = index == subviews.count - 1 ? lastWidth : nil
-        var size = view.sizeThatFits(.init(width: last ?? width, height: nil))
-        if origin.x > 0, origin.x + min(size.width, width) > width {
-          origin = CGPoint(x: 0, y: origin.y + line + lineSpacing)
-          line = 0
-        }
-        if last != nil { size.width = width - origin.x }
-        frames.append(CGRect(origin: origin, size: size))
-        origin.x += size.width + spacing
-        line = max(line, size.height)
-      }
-      return frames
-    }
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-      let width = proposal.width ?? 400
-      return CGSize(width: width, height: frames(width, subviews).map(\.maxY).max() ?? 0)
-    }
-
-    func placeSubviews(
-      in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
-    ) {
-      for (view, frame) in zip(subviews, frames(bounds.width, subviews)) {
-        view.place(
-          at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
-          proposal: .init(frame.size))
-      }
     }
   }
 #endif

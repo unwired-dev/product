@@ -82,8 +82,12 @@ public nonisolated struct MailColors {
   /// Dims the content behind a touch card, such as the iPad New Message card.
   var scrim: Color { .black.opacity(scheme == .light ? 0.22 : 0.4) }
   var cardShadow: Color { .black.opacity(0.22) }
-  /// Above the Mac composer dock's top edge.
-  var dockShadow: Color { .black.opacity(0.08) }
+  /// Above the composer dock's top edge.
+  #if os(macOS)
+    var dockShadow: Color { .black.opacity(0.08) }
+  #else
+    var dockShadow: Color { .black.opacity(0.06) }
+  #endif
   /// Below glass controls of 48pt or less, such as the Mac Command Input.
   var smallGlassShadow: Color { .black.opacity(scheme == .light ? 0.08 : 0.3) }
   /// Below a sidebar's inset panel.
