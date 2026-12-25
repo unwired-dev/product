@@ -48,15 +48,19 @@
       try await workers[1].refresh(allowBackfill: { false })
       try await waitUntil { mobile.updatedAt != nil }
       let first = try #require(await workers[0].savedInbox().coverage.synchronizedAt)
+      let second = try #require(await workers[1].savedInbox().coverage.synchronizedAt)
+      #expect(first < second)
       #expect(mobile.updatedAt == first)
       // A failed refresh keeps the saved time but not the claim of being up to date.
       await store.failRequests(.unavailable)
       try? await workers[0].refresh(allowBackfill: { false })
-      try await waitUntil { mobile.updatedAt == nil }
+      try await waitUntil { mobile.inbox.syncStatus == .attention(count: 1) }
+      #expect(mobile.updatedAt == nil)
       #expect(mobile.inbox.snapshot?.coverage.allSatisfy { $0.synchronizedAt != nil } == true)
       await store.failRequests(nil)
+      // Its next refresh leaves the other mailbox as the oldest.
       try await workers[0].refresh(allowBackfill: { false })
-      try await waitUntil { mobile.updatedAt != nil }
+      try await waitUntil { mobile.updatedAt == second }
       mobile.navigate(.list(.mailbox(workers[0].scope, folder: "Label_2")))
       let label = Task { await mobile.observe() }
       defer { label.cancel() }
