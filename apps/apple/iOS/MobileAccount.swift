@@ -2546,14 +2546,16 @@
 
   private struct FormPresentation: ViewModifier {
     let regular: Bool
+    // The system's form width without one.
+    var width: CGFloat?
     let height: CGFloat
     private let colors = AccountColors()
 
     func body(content: Content) -> some View {
       content
         // A scroll view has no ideal height, so the fitted sheet takes the form's.
-        .frame(idealHeight: height)
-        .presentationSizing(.form.fitted(horizontal: false, vertical: true))
+        .frame(idealWidth: width, idealHeight: height)
+        .presentationSizing(.form.fitted(horizontal: width != nil, vertical: true))
         .presentationBackground {
           if regular {
             // The frame's glass shows the dimmed page through it. The sheet's own glass does not.
@@ -2580,7 +2582,7 @@
         }
       }
       .scrollBounceBehavior(.basedOnSize)
-      .modifier(FormPresentation(regular: true, height: height))
+      .modifier(FormPresentation(regular: true, width: 575, height: height))
     }
   }
 
