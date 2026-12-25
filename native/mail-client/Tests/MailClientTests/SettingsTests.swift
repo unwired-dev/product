@@ -828,6 +828,30 @@ private final class Receiver: URLProtocol, @unchecked Sendable {
   #expect(restarted.state?.deletion == .complete)
 }
 
+@Test(.hangLimit, arguments: [DeletionPhase.complete, .missing])
+@MainActor func aRequestThatCannotBeRemovedKeepsReportingOff(finished: DeletionPhase) async throws {
+  let device = ReportingDevice()
+  let request = device.directory.appending(path: "deletion-requested")
+  try FileManager.default.createDirectory(at: device.directory, withIntermediateDirectories: true)
+  var named = UUID().uuidString.lowercased()
+  if finished == .complete {
+    try device.saveLegacy(enabled: false, deletion: "complete")
+    named = "6f1c1f0e-6f0f-4a57-9a53-0d6c3f3f9b11"
+  }
+  try Data(named.utf8).write(to: request)
+  try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: request.path)
+  let reporting = ReportingSettings(device.open())
+  reporting.refresh()
+  #expect(reporting.state?.deletion == finished)
+  reporting.setEnabled(true)
+  #expect(reporting.state?.enabled == false && reporting.state?.deletion == finished)
+  try FileManager.default.setAttributes([.immutable: false], ofItemAtPath: request.path)
+  reporting.setEnabled(true)
+  let restarted = ReportingSettings(device.open())
+  restarted.refresh()
+  #expect(restarted.state?.enabled == true && restarted.state?.deletion == .idle)
+}
+
 @Test(.hangLimit) @MainActor func aLateConfirmationSparesTheNextInstallationsReports()
   async throws
 {

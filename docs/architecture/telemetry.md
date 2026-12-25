@@ -84,7 +84,8 @@ restored without its Keychain credential shows missing deletion access and never
 A file that cannot be read, is damaged or names another installation than one that opted in
 keeps reporting unavailable, requests nothing and leaves the saved state unchanged. A
 confirmation left open while another window changes the choice closes and requests nothing,
-because a deletion followed by a new opt-in belongs to a new installation. A request made while the Keychain cannot be
+because a deletion followed by a new opt-in belongs to a new installation. An opt-in first
+removes a finished request's file, and reporting stays off when that fails. A request made while the Keychain cannot be
 read writes only the withdrawal marker: reporting stays off, and the person asks again.
 An installation that
 never opted in does not send a capability for revoke, delete or status. Its deletion

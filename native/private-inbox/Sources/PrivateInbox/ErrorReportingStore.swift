@@ -263,6 +263,10 @@ private final class ReportingHTTPDelegate: NSObject, URLSessionTaskDelegate, @un
     if enabled && ["pending", "offline", "failed"].contains(document.deletion) {
       throw ReportingError.disabled
     }
+    // A finished request that stayed behind would name another installation than the one turned on.
+    if enabled, try requestedDeletion() != nil {
+      try FileManager.default.removeItem(at: deletionMarker)
+    }
     if renewIdentity {
       guard enabled, !value.enabled, document.deletion == "complete" else {
         throw ReportingError.invalid
