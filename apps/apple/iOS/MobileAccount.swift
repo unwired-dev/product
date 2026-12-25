@@ -784,6 +784,12 @@
             )
             .frame(maxWidth: .infinity, minHeight: proxy.size.height)
           }.padding(.leading, regular ? 9 : 0)
+            .overlay(alignment: .topLeading) {
+              if regular {
+                back(text("errorReporting.backToWelcome")) { signingIn = false }
+                  .padding(.leading, 25).padding(.top, 16)
+              }
+            }
         }
       }.background(colors.content.ignoresSafeArea())
         .toolbarVisibility(regular ? .hidden : .automatic, for: .navigationBar)

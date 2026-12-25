@@ -6,10 +6,16 @@ import MailDomain
   private let vault: any ReportingOperations
   private var running: Int?
   private var retry: (generation: Int, after: Date)?
+  /// The device refused to save a deletion request. It stays a failed one until a try saves it.
+  private var unsavedDeletion = false
 
   public init(_ vault: any ReportingOperations) { self.vault = vault }
 
-  public func state() throws -> ReportingState { try vault.state() }
+  public func state() throws -> ReportingState {
+    let saved = try vault.state()
+    guard unsavedDeletion, !saved.deletion.outstanding else { return saved }
+    return (false, saved.generation, .failed)
+  }
 
   /// Keeps a fixed code while reporting is on. The next activation sends it.
   public func record(_ error: any Error) {
@@ -31,15 +37,18 @@ import MailDomain
 
   /// Turns reporting off and records the request, which `flush` sends, also after a restart.
   public func requestDeletion() throws {
+    unsavedDeletion = true
     let observed: ReportingState
-    do { observed = try state() } catch {
+    do { observed = try vault.state() } catch {
       try vault.consent(false, generation: 0, renew: false)
       throw error
     }
     if !observed.deletion.outstanding { try vault.beginDeletion(generation: observed.generation) }
+    unsavedDeletion = false
   }
 
   public func flush() async throws {
+    if unsavedDeletion { try requestDeletion() }
     let current = try state()
     let generation = current.generation
     guard running != generation else { return }

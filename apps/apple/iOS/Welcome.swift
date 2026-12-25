@@ -89,7 +89,8 @@
         .foregroundStyle(MailColors.brandOnDeep)
         .frame(maxWidth: .infinity, minHeight: regular ? 41.4 : 52)
         .background(MailColors.brandSeal, in: .rect(cornerRadius: regular ? 6.9 : 26))
-        .opacity(configuration.isPressed ? 0.6 : 1).contentShape(.rect)
+        .opacity(configuration.isPressed ? 0.6 : 1)
+        .touchTarget(height: regular ? 41.4 : 52, edge: .top)
     }
   }
 #endif

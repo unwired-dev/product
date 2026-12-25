@@ -62,7 +62,8 @@
 
     @ViewBuilder private func setup(_ state: SessionState) -> some View {
       switch state {
-      case .signedOut where !host.welcomed:
+      // An interrupted sign-in continues where it stopped, until Back.
+      case .signedOut where host.welcomed != true, .interrupted where host.welcomed == false:
         Welcome(opening: false) {
           withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { host.welcomed = true }
         }

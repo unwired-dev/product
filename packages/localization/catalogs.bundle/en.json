@@ -2311,7 +2311,7 @@
     "offlineDescription": "Reporting is off and unsent reports are cleared. Connect to request deletion of your uploaded reports.",
     "offlineAction": "Try Again",
     "failedTitle": "Couldn’t confirm deletion",
-    "failedDescription": "Reporting stays off. Your request may still be processing. Try again to check its status.",
+    "failedDescription": "Reporting stays off. Your request may still be processing. Retry to check its status.",
     "completeTitle": "Your error reports were deleted",
     "completeDescription": "Deletion is verified for this installation. Reporting is off. You can turn it on again whenever you choose.",
     "missing": "After a reinstall or cleared app data, this installation can’t delete earlier reports. Signing in won’t restore access.",

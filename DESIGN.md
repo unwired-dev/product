@@ -1106,6 +1106,9 @@ decides for what cannot be customized in a provided control:
   show `#DCDCDC` and `#4E4E4E`. A disabled switch fades from the same colors. The Delete Reports
   alert follows Alert cards above and has no symbol, and the Mac's puts the red action first
   ([#4689](https://github.com/unwired-dev/product/issues/4689)).
+- **iPad Sign In Back:** the frames (76:19125, 76:19158) draw no way back. The app adds the
+  Settings pages' 44pt glass Back at the top of the sign-in column, because Welcome holds the
+  error reporting choice.
 - **Error Reporting reinstall note:** Off and On also say that a reinstall removes the ability to
   delete earlier reports, below the delete explanation. The frames show that text only with
   Missing deletion access, but the [reporting guarantee](docs/telemetry.md#approved-error-reporting-slice)

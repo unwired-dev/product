@@ -174,6 +174,12 @@ import Observation
     private func update() {
       let session = ApplicationSession.shared
       registration = MacRegistration { try session.adapter?.state() }
+      switch registration {
+      case .inbox, .setup(.account), .setup(.removing):
+        // The next sign-out starts at Welcome.
+        for host in UnwiredMac.shared.inboxes { host.welcomed = nil }
+      default: break
+      }
       guard case .inbox(let current) = registration else {
         replaceMail(nil)
         if case .setup(let state) = registration {

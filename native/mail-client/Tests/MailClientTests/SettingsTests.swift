@@ -612,12 +612,22 @@ private final class Receiver: URLProtocol, @unchecked Sendable {
   let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
   let collector = Collector()
   var data: Data?
+  /// How many of the next saves the device refuses.
+  var refusals = 0
 
   func open(_ service: String = "synthetic") -> ReportingPolicy {
     let config = URLSessionConfiguration.ephemeral
     config.protocolClasses = [Receiver.self]
     let store = ErrorReportingStore(
-      persistence: ReportingPersistence(read: { self.data }, write: { self.data = $0 }),
+      persistence: ReportingPersistence(
+        read: { self.data },
+        write: {
+          if self.refusals > 0 {
+            self.refusals -= 1
+            throw SessionFailure.unavailable
+          }
+          self.data = $0
+        }),
       directory: directory, base: URL(string: "https://\(service).convex.cloud"),
       available: true, nativeQualified: true,
       metadata: ReportingMetadata(
@@ -690,6 +700,22 @@ private final class Receiver: URLProtocol, @unchecked Sendable {
   #expect(requesting.state?.enabled == true)
   await requesting.deleteReports()
   #expect(requesting.state?.enabled == false && requesting.state?.deletion == .offline)
+}
+
+@Test(.hangLimit) @MainActor func aDeletionTheDeviceCannotSaveStaysFailedUntilARetry() async throws {
+  let device = ReportingDevice()
+  let reporting = ReportingSettings(device.open())
+  reporting.refresh()
+  reporting.setEnabled(true)
+  #expect(reporting.state?.enabled == true)
+  device.refusals = 1
+  await reporting.deleteReports()
+  #expect(reporting.state?.enabled == false && reporting.state?.deletion == .failed)
+  #expect(!device.collector.active)
+  reporting.setEnabled(true)
+  #expect(reporting.state?.enabled == false)
+  await reporting.flush()
+  #expect(reporting.state?.deletion == .complete)
 }
 
 @Test(.hangLimit) @MainActor func withdrawalCancelsAndPurgesBeforeReopening()
