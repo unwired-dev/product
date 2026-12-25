@@ -123,7 +123,12 @@ import WebKit
       try await view.callAsyncJavaScript(
         "return document.body.getBoundingClientRect().bottom", contentWorld: .defaultClient)
         as? Double)
+    // A pinch shows another part of the document while the reader stays where it is.
+    view.setMagnification(2, centeredAt: .zero)
     host.move(to: (end - 320)...end)
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(await images.paths == ["/near"])
+    view.setMagnification(1, centeredAt: .zero)
     try await waitUntil { try await shown() == ["image", "image", "image"] }
     #expect(await images.paths == ["/near", "/far"])
 

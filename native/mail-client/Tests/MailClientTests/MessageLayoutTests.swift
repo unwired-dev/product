@@ -78,6 +78,24 @@
     #expect(page.view.frame.height == one)
   }
 
+  // The margin of a short last cell or column is not the end of the document.
+  @Test(
+    .hangLimit, arguments: ["<table><tr>|<td>|</td>", "<div style='display:flex'>|<div>|</div>"])
+  @MainActor func messageShowsTheWholeOfItsLastRow(tags: String) async throws {
+    let page = try await Page("<p>Lisbon</p>")
+    let tag = tags.split(separator: "|").map(String.init)
+    try await page.run(
+      """
+      document.body.innerHTML = open + cell + '<span id="tall">Tram 28<br>Belem<br>Alfama</span>'
+        + end + cell + '<p style="margin:0 0 40px">Pack</p>' + end;
+      """, ["open": tag[0], "cell": tag[1], "end": tag[2]])
+    try await page.apply(scale: 1, fitWide: true)
+    let end =
+      try await page.run("return document.getElementById('tall').getBoundingClientRect().bottom")
+      as? Double
+    #expect(Double(page.view.frame.height) >= (try #require(end)))
+  }
+
   @Test(.hangLimit, arguments: [false, true]) @MainActor
   func messageZoomHoldsWrappedText(direct: Bool) async throws {
     let paragraph = (1...180).map { "Lisbon stop \($0)" }.joined(separator: " ")

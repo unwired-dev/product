@@ -351,7 +351,8 @@ struct Reader<Document: View>: View {
   func scrolled(to next: CGRect) {
     screen = next
     guard scrolling else { return }
-    // The topmost message on the screen, unless its body is still to come and would push the rest.
+    // The topmost message on the screen, unless its body is still to come and would push one that
+    // is there already.
     // The bodies start in order, so a long Thread takes no walk on every frame.
     var low = thread.startIndex, high = thread.endIndex - 1
     while low < high {
@@ -363,7 +364,7 @@ struct Reader<Document: View>: View {
       }
     }
     let visible = thread[low...].prefix { tops[$0.id] ?? .infinity < next.maxY }
-    anchor = visible.first { $0.body != nil }?.id ?? anchor
+    anchor = (visible.first { $0.body != nil } ?? visible.first)?.id ?? anchor
   }
 
   /// When the message in place leaves the Thread, the one after it takes over, or the one before.

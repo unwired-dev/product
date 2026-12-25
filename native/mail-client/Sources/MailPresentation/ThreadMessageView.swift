@@ -105,7 +105,7 @@ struct ThreadMessageView<Document: View>: View {
       } else if message.failed {
         VStack(alignment: .leading, spacing: 8) {
           Text(catalog.text("messageBody.unavailable")).foregroundStyle(colors.secondary)
-          Button(catalog.text("common.retry")) { model.load(message) }
+          Button(catalog.text("common.retry")) { model.retry(message) }
         }
       } else if let bodyHeight {
         Color.clear.frame(height: bodyHeight)

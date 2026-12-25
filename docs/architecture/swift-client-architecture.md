@@ -1348,7 +1348,8 @@ there makes the Thread unreadable rather than shorter. Nothing is asked of the s
 holds one `ThreadMessage` for each message. The open message's body loads first.
 The others join it then, and each loads its body once it is within one screen of the
 visible part. Bodies on the screen are read first, all at once. Those near it follow one
-at a time, nearest first, and stop when another body comes on the screen. A body that cannot be read says so and offers **Try Again** in its
+at a time, nearest first, and stop when a body on the screen has to be read, also after
+**Try Again**. A read that began on the screen may finish away from it otherwise. A body that cannot be read says so and offers **Try Again** in its
 place, while the rest stays readable. If any of the saved Thread cannot be read, the
 open message shows alone. A read that finds the mailbox locked withdraws the whole
 Thread with the mailbox's rows. Each mailbox commit reads the Thread again and keeps

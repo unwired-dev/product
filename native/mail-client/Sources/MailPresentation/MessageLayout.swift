@@ -114,13 +114,19 @@ public final class MessageLayout: NSObject, WKScriptMessageHandler {
       };
       // The last paragraph's margin belongs to the reader's own spacing.
       const height = () => {
-        let last = body, margin = 0;
+        let last = body, margin = 0, beside = 0;
+        // A cell or another element beside the last one can reach further down.
         while ((last = last.lastElementChild) && !last.nextSibling?.textContent.trim()) {
           margin = Math.max(margin, parseFloat(getComputedStyle(last).marginBottom) || 0);
+          if (last.tagName === 'TABLE') break;
+          for (const other of last.parentElement.children) {
+            if (other !== last) beside = Math.max(beside, other.getBoundingClientRect().bottom);
+          }
         }
         const box = body.getBoundingClientRect();
         const bar = window.innerHeight - root.clientHeight;
-        return Math.max(1, box.bottom - margin * (box.width / body.offsetWidth || 1) + bar);
+        const end = box.bottom - margin * (box.width / body.offsetWidth || 1);
+        return Math.max(1, end, beside) + bar;
       };
       const report = (moved, edge) => {
         const size = height();

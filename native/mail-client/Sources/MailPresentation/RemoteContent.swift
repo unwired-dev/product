@@ -110,7 +110,10 @@ public final class RemoteImageHost: NSObject, WKScriptMessageHandler {
       globalThis.reportNear = () => {
         if (!globalThis.visibleRange) return;
         // The reader reports each quarter of a page, so the margin stays within one screen meanwhile.
-        const [top, bottom] = visibleRange, margin = (bottom - top) * 3 / 4;
+        // A pinch enlarges the page inside the web view.
+        const { scale, offsetTop } = visualViewport;
+        const [top, bottom] = visibleRange.map((edge) => edge / scale + offsetTop);
+        const margin = (bottom - top) * 3 / 4;
         const near = slots.filter((slot) => {
           const box = slot.getBoundingClientRect();
           return margin > 0 && box.bottom > top - margin && box.top < bottom + margin;
@@ -119,6 +122,7 @@ public final class RemoteImageHost: NSObject, WKScriptMessageHandler {
         reported = near.join();
         webkit.messageHandlers[name].postMessage(near);
       };
+      visualViewport.onresize = visualViewport.onscroll = () => reportNear();
       const root = document.documentElement.style;
       root.setProperty('--image-label', JSON.stringify(label));
       root.setProperty('--image-icon', 'url(data:image/png;base64,' + icon + ')');
@@ -144,17 +148,9 @@ public final class RemoteImageHost: NSObject, WKScriptMessageHandler {
   }
 
   private func reportNear() async {
-    var range = visible
-    #if os(iOS)
-      // A pinch enlarges the page inside the web view.
-      if let page = view?.scrollView, page.zoomScale > 0 {
-        let inside = { (edge: CGFloat) in (edge + page.contentOffset.y) / page.zoomScale }
-        range = inside(range.lowerBound)...inside(range.upperBound)
-      }
-    #endif
     _ = try? await view?.callAsyncJavaScript(
       "globalThis.visibleRange = range; globalThis.reportNear?.();",
-      arguments: ["range": [range.lowerBound, range.upperBound]], contentWorld: .defaultClient)
+      arguments: ["range": [visible.lowerBound, visible.upperBound]], contentWorld: .defaultClient)
   }
 
   public func update(_ access: RemoteImageAccess?) {

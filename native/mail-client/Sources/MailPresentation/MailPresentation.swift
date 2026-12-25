@@ -655,6 +655,17 @@ import Observation
     }
   }
 
+  /// Try Again also takes its turn, ahead of the bodies away from the screen.
+  func retry(_ message: ThreadMessage) {
+    if message === open {
+      load(message)
+    } else {
+      message.failed = false
+      message.turn = .waiting
+      readNext()
+    }
+  }
+
   /// Reads a message's body once it comes near the screen, again if it rested meanwhile.
   func approach(_ message: ThreadMessage, to distance: ThreadMessage.Distance) {
     let near = distance != .away
@@ -683,7 +694,8 @@ import Observation
     }
     for message in thread where message.turn == .waiting && message.visible { load(message) }
     guard !thread.contains(where: { $0.turn == .reading }) else { return }
-    let shown = thread.indices.filter { thread[$0].visible || thread[$0] === open }
+    var shown = thread.indices.filter { thread[$0].visible }
+    if shown.isEmpty { shown = thread.indices.filter { thread[$0] === open } }
     let next = thread.indices.filter { thread[$0].turn == .waiting }.min { a, b in
       func distance(_ index: Int) -> Int { shown.map { abs($0 - index) }.min() ?? 0 }
       return distance(a) < distance(b)

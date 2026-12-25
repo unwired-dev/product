@@ -217,7 +217,7 @@
       try await waitUntil { newer.failed }
       #expect(open.body != nil && !model.readerFailed && older.body == nil)
       await gmail.failRequests(nil)
-      model.load(newer)
+      model.retry(newer)
       try await waitUntil { newer.body != nil && !newer.failed }
 
       // Only the opened message was read, and each later change reaches the Thread in place.
@@ -460,6 +460,7 @@
       let next = model.thread[3], last = model.thread[4]
       let reads = await gmail.checkedBodyReads, prefetch = Gate()
       await gmail.beforeBody { try await prefetch.hold() }
+      model.approach(try #require(model.open), to: .away)
       model.approach(last, to: .near)
       await prefetch.entered()
       model.approach(next, to: .near)
@@ -474,6 +475,63 @@
       try await waitUntil { visible.body != nil && next.body != nil && last.body != nil }
       #expect(await gmail.checkedBodyReads == reads + 4)
       #expect(skipped.body == nil && !skipped.failed)
+    }
+
+    // Try Again on the screen does not wait for the bodies away from it, and the nearest to the
+    // screen comes next, wherever the open message is.
+    @Test(.hangLimit) @MainActor func tryAgainComesBeforeTheBodiesAwayFromTheScreen() async throws {
+      let gmail = Gmail(count: 5)
+      let (model, _, observing) = try await reader(of: gmail, opening: "5") {
+        for id in ["2", "3", "4", "5"] {
+          try await gmail.cache(
+            Self.body(id), id: id, protectedIDs: [], revision: gmail.read().revision)
+        }
+      }
+      defer { observing.cancel() }
+      let far = model.thread[1], near = model.thread[3], failed = model.thread[4]
+      model.approach(model.thread[0], to: .away)
+      await gmail.failRequests(.unavailable)
+      model.approach(failed, to: .visible)
+      try await waitUntil { failed.failed }
+      await gmail.failRequests(nil)
+
+      let first = Gate(), second = Gate()
+      await gmail.beforeBody { try await first.hold() }
+      model.approach(far, to: .near)
+      await first.entered()
+      model.approach(near, to: .near)
+      await gmail.beforeBody { try await second.hold() }
+      model.retry(failed)
+      await second.entered()
+      #expect(near.body == nil && far.body == nil)
+      // Its reply holds the next read, which is that of the nearest message.
+      let third = Gate()
+      await gmail.beforeBody { try await third.hold() }
+      second.open()
+      try await waitUntil { failed.body != nil }
+      await third.entered()
+      model.approach(near, to: .away)
+      try await waitUntil { far.body != nil }
+      #expect(near.body == nil)
+    }
+
+    // Bodies that load later above the screen must not move what it shows.
+    @Test(.hangLimit) @MainActor func aMessageWithoutItsBodyKeepsItsPlace() async throws {
+      let gmail = Gmail(count: 3)
+      let (model, _, observing) = try await reader(of: gmail, opening: "2")
+      defer { observing.cancel() }
+      let thread = model.thread, place = ReadingPlace()
+      place.anchor = thread[1].id
+      place.follow(thread[...])
+      for (index, message) in thread.enumerated() {
+        place.moved(message.id, to: CGFloat(index) * 700)
+      }
+      place.scrolling = true
+      #expect(thread[1].body != nil && thread[2].body == nil)
+      place.scrolled(to: CGRect(x: 0, y: 1000, width: 0, height: 500))
+      #expect(place.anchor == thread[1].id)
+      place.scrolled(to: CGRect(x: 0, y: 1400, width: 0, height: 500))
+      #expect(place.anchor == thread[2].id)
     }
 
     // The messages hold images, so nothing may keep them once the reader closes.
