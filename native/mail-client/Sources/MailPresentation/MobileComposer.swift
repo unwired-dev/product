@@ -1198,12 +1198,12 @@
               DraftReview(model: model, review: review, catalog: catalog, regular: regular)
                 .transition(.opacity)
             }
+            // swiftlint:disable:next accessibility_trait_for_button
             NativeBody(
               editor: model.editor, label: catalog.text("drafts.body"), regular: regular,
               minHeight: bodyHeight
             )
             // The body keeps focus under the Format panel, so a tap brings the keyboard back.
-            // swiftlint:disable:next accessibility_trait_for_button
             .simultaneousGesture(TapGesture().onEnded { model.editor.showFormat(false) })
             .popover(
               item: $linking, attachmentAnchor: .rect(.rect(linkAnchor)), arrowEdge: .top
