@@ -15,7 +15,7 @@ import MailDomain
   public func state() -> ReportingState { current }
   public func record(_ failure: ReportedFailure) {}
   public func consent(_ enabled: Bool, generation: Int, renew: Bool) {
-    current = (enabled, current.generation + 1, renew ? .idle : current.deletion)
+    current = (enabled, current.generation + 1, enabled ? .idle : current.deletion)
   }
   public func beginDeletion() { current = (false, current.generation + 1, .pending) }
   public func delete(generation: Int) async throws {

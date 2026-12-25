@@ -120,7 +120,7 @@ private final class ReportingHTTPDelegate: NSObject, URLSessionTaskDelegate, @un
       throw ReportingError.unavailable
     }
     var recovered = false
-    if let requested = requestedDeletion, document.deletion == "idle" {
+    if let requested = try requestedDeletion(), document.deletion == "idle" {
       if stored != nil, requested.isEmpty || requested == value.installationId {
         document.deletion = "pending"
         recovered = true
@@ -160,10 +160,8 @@ private final class ReportingHTTPDelegate: NSObject, URLSessionTaskDelegate, @un
   private func persist(_ value: State) throws {
     try persistence.write(JSONEncoder().encode(value))
     // Every saved value comes from `load`, which has applied the request.
-    if requestedDeletion != nil {
-      unsavedDeletion = nil
-      try? FileManager.default.removeItem(at: deletionMarker)
-    }
+    unsavedDeletion = nil
+    try? FileManager.default.removeItem(at: deletionMarker)
   }
 
   private func advance(_ value: inout State) throws {
@@ -323,10 +321,11 @@ private final class ReportingHTTPDelegate: NSObject, URLSessionTaskDelegate, @un
   }
 
   /// Survives a restart, unlike `unsavedDeletion`. Empty when the installation was unreadable.
-  private var requestedDeletion: String? {
+  /// Throws for a request that cannot be read, which keeps reporting unavailable.
+  private func requestedDeletion() throws -> String? {
     if let unsavedDeletion { return unsavedDeletion }
     guard FileManager.default.fileExists(atPath: deletionMarker.path) else { return nil }
-    return (try? String(contentsOf: deletionMarker, encoding: .utf8)) ?? ""
+    return try String(contentsOf: deletionMarker, encoding: .utf8)
   }
 
   fileprivate func requestDeletion() throws {

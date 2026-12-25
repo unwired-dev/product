@@ -768,6 +768,14 @@ private final class Receiver: URLProtocol, @unchecked Sendable {
   // The new installation can report and delete for itself.
   restarted.setEnabled(true)
   #expect(restarted.state?.enabled == true && restarted.state?.deletion == .idle)
+  // A request that cannot be read stops collection, but never deletes for this installation.
+  let request = device.directory.appending(path: "deletion-requested")
+  let saved = device.data
+  try Data([0xFF]).write(to: request)
+  let unreadable = ReportingSettings(device.open())
+  await unreadable.flush()
+  #expect(unreadable.state == nil && !device.collector.active && device.data == saved)
+  try FileManager.default.removeItem(at: request)
   await restarted.deleteReports()
   #expect(restarted.state?.deletion == .complete)
 }
