@@ -1100,6 +1100,17 @@ decides for what cannot be customized in a provided control:
   [macOS](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3448-740),
   [iPadOS](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3452-152135) and
   [iOS](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3452-144628).
+- **Error Reporting switches and alert:** the system draws a switch's off track; `tint` colors
+  only the on state. Off measures `#BCBCBE` in Light and `#646467` in Dark on iPhone and iPad,
+  and `#D9D9D9` and `#414141` on the Mac, where the frames (386:139385, 386:55705, 386:133907)
+  show `#DCDCDC` and `#4E4E4E`. A disabled switch fades from the same colors. The Delete Reports
+  alert follows Alert cards above and has no symbol, and the Mac's puts the red action first
+  ([#4689](https://github.com/unwired-dev/product/issues/4689)).
+- **Error Reporting reinstall note:** Off and On also say that a reinstall removes the ability to
+  delete earlier reports, below the delete explanation. The frames show that text only with
+  Missing deletion access, but the [reporting guarantee](docs/telemetry.md#approved-error-reporting-slice)
+  requires it before a person relies on deletion
+  ([#4689](https://github.com/unwired-dev/product/issues/4689)).
 - **iPhone and iPad alert placement:** the system centers an alert in the safe area; the
   frames center it on the whole screen. Against Unavailable link, generic (1230:4,
   1230:200), the app's alert sits 14pt lower on a 402×874 iPhone and 6pt lower on a
