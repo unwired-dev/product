@@ -591,7 +591,7 @@
       #expect(near.body == nil)
     }
 
-    // Bodies that scrolled off the screen can still hold both of the connection's reads.
+    // Another window and a body that scrolled off the screen can hold both of the connection's reads.
     @Test(.hangLimit) @MainActor func tryAgainOnTheOpenMessageTakesAReadFromThoseAway() async throws
     {
       let gmail = Gmail(count: 3)
@@ -606,13 +606,16 @@
       let open = try #require(model.open)
       try await waitUntil { open.failed }
       await gmail.failRequests(nil)
-      for message in model.thread.prefix(2) {
-        let read = Gate()
-        await gmail.beforeBody { try await read.hold() }
-        model.approach(message, to: .visible)
-        await read.entered()
+      let window = Gate(), prefetch = Gate()
+      defer { window.open() }
+      let elsewhere = Task {
+        try await BodyReads.shared.load(gmail.scope) { try await window.hold() }
       }
-      for message in model.thread.prefix(2) { model.approach(message, to: .near) }
+      defer { elsewhere.cancel() }
+      await window.entered()
+      await gmail.beforeBody { try await prefetch.hold() }
+      model.approach(model.thread[0], to: .near)
+      await prefetch.entered()
       model.approach(open, to: .visible)
       model.retry(open)
       try await waitUntil { open.body != nil }
