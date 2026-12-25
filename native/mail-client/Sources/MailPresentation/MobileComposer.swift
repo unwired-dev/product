@@ -27,6 +27,8 @@
     @FocusState private var subject: Bool
     /// The address of the recipient that the next Delete on a hardware keyboard removes.
     @State private var chosen: String?
+    /// Counts the times that Send showed what it waits for, each of which scrolls to it.
+    @State private var refusals = 0
     /// The fields are being replaced, which does not finish a recipient's entry.
     @State private var moving = false
     @State private var linking: LinkTarget?
@@ -62,7 +64,9 @@
       let colors = MailColors(scheme: scheme)
       VStack(spacing: 0) {
         if !regular {
-          SheetHeader(model: model, catalog: catalog, placement: placement, field: $field)
+          SheetHeader(
+            model: model, catalog: catalog, placement: placement, field: $field,
+            refusals: $refusals)
           SheetSender(model: model, catalog: catalog)
         } else {
           if placement == .dock {
@@ -79,7 +83,7 @@
         ComposerPage(
           model: model, catalog: catalog, regular: regular, docked: placement == .dock,
           linking: $linking, pickingPhoto: $pickingPhoto, promptText: $promptText, field: $field,
-          subject: $subject, chosen: $chosen)
+          subject: $subject, chosen: $chosen, refusals: refusals)
         if regular {
           PinnedFields(
             model: model, catalog: catalog,
@@ -291,6 +295,7 @@
     let catalog: InterfaceCatalog
     let placement: ComposerModel.Placement
     @FocusState.Binding var field: Draft.Field?
+    @Binding var refusals: Int
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -329,6 +334,7 @@
           guard let waiting = model.waitingField else { return }
           model.enter(model.draft[entry: waiting], in: waiting, finish: true)
           field = waiting
+          refusals += 1
         } label: { enabled in
           FilledSymbol(symbol: "arrow.up", enabled: enabled)
             .accessibilityLabel(catalog.text("drafts.send"))
@@ -1197,6 +1203,7 @@
     @FocusState.Binding var field: Draft.Field?
     @FocusState.Binding var subject: Bool
     @Binding var chosen: String?
+    let refusals: Int
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var scroll = ScrollPosition(idType: Draft.Field.self, edge: .top)
     @State private var height: CGFloat = 0
@@ -1301,7 +1308,7 @@
       }
       // The floating buttons leave the recipient entry and Bcc clear.
       .safeAreaPadding(.bottom, regular || field == nil ? 0 : 62)
-      .modifier(FollowEntry(field: field, scroll: $scroll))
+      .modifier(FollowEntry(field: field, refusals: refusals, scroll: $scroll))
       .onGeometryChange(for: CGFloat.self) {
         $0.size.height
       } action: {
@@ -1344,9 +1351,10 @@
     }
   }
 
-  /// Keeps the recipient entry in view as its row or the keyboard grows.
+  /// Keeps the recipient entry in view as its row or the keyboard grows, and when Send waits for it.
   private struct FollowEntry: ViewModifier {
     let field: Draft.Field?
+    var refusals = 0
     @Binding var scroll: ScrollPosition
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -1354,6 +1362,7 @@
       content
         .scrollPosition($scroll)
         .onChange(of: field) { follow() }
+        .onChange(of: refusals) { follow() }
         .onScrollGeometryChange(for: [CGFloat].self) {
           [$0.contentSize.height, $0.visibleRect.height]
         } action: { _, _ in
