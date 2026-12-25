@@ -26,7 +26,7 @@
             Text(model.summary).font(MailType.ipadList.subheadline)
               .foregroundStyle(colors.secondary)
           }
-          .padding(.horizontal, 14 * scale).padding(.bottom, 10)
+          .padding(.horizontal, 14 * scale).padding(.bottom, 11)
         }
         if model.failed {
           ContentUnavailableView {
@@ -122,7 +122,7 @@
         }
       }
       .font(.subheadline).lineHeight(.multiple(factor: 20 / 15))
-      .padding(.leading, 18).padding(.top, 18).padding(.bottom, MailSpacing.m)
+      .padding(.leading, 18).padding(.top, 18).padding(.bottom, MailSpacing.m + 1)
       .overlay(alignment: .bottom) { colors.rule.frame(height: 1) }
     }
 
@@ -166,6 +166,7 @@
       .background(
         selected ? colors.accent : .clear, in: .rect(cornerRadius: MailRadius.row * scale)
       )
+      .padding(.bottom, 1)
       .overlay(alignment: .bottom) { if !selected { colors.rule.frame(height: 1) } }
     }
   }
