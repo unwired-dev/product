@@ -23,12 +23,12 @@ struct ThreadMessageView<Document: View>: View {
     @AppStorage(MessageZoom.defaultKey) private var storedZoom = 100
     private var zoom: MessageZoom { model.messageZoom ?? MessageZoom(storedZoom) }
     private var metadataSpacing: CGFloat { compact ? 2 : 4 }
-    private let bodyInset: CGFloat = 19
+    private let bodyInset: CGFloat = 18
     private var caption: Font { .footnote }
     private var sender: Font { compact ? .body : .subheadline }
     // Above and below the header. A Thread's first header sits closer to the subject.
     private var headerInsets: (top: CGFloat, bottom: CGFloat) {
-      compact ? (0, 10) : leads ? (model.thread.count > 1 ? 15 : 20, 16) : (0, 14)
+      compact ? (0, 10) : leads ? (model.thread.count > 1 ? 15 : 20, 15) : (0, 14)
     }
   #else
     private let metadataSpacing: CGFloat = 2
@@ -152,12 +152,19 @@ struct ThreadMessageView<Document: View>: View {
         if message.viewport.height == nil { ProgressView() }
       }
     } else {
-      Text(body.plainText)
+      Text(plainText(body))
         #if os(iOS)
           .lineHeight(.multiple(factor: compact ? 22 / 17 : 25 / 17))
         #endif
         .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
     }
+  }
+
+  private func plainText(_ body: ReaderBody) -> AttributedString {
+    #if os(iOS)
+      if !compact { return paragraphed(body.plainText) }
+    #endif
+    return AttributedString(body.plainText)
   }
 
   private func document(_ rich: ReaderBody.Rich) -> some View {

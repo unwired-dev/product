@@ -1,6 +1,30 @@
 import MailDomain
 import SwiftUI
 
+/// Each blank line takes the 16pt that the frames, and rich messages, leave between paragraphs.
+nonisolated func paragraphed(_ plain: String) -> AttributedString {
+  var text = AttributedString()
+  var start = plain.startIndex
+  var blank = false
+  var afterNewline = false
+  func append(upTo end: String.Index) {
+    var part = AttributedString(plain[start..<end])
+    if blank { part.lineHeight = .multiple(factor: 16 / 17) }
+    text += part
+    start = end
+  }
+  for index in plain.indices {
+    let newline = plain[index].isNewline
+    if (newline && afterNewline) != blank {
+      append(upTo: index)
+      blank.toggle()
+    }
+    afterNewline = newline
+  }
+  append(upTo: plain.endIndex)
+  return text
+}
+
 struct Reader<Document: View>: View {
   let render: (ReaderBody.Rich, Binding<Bool>) -> Document
   let model: InboxModel
@@ -125,9 +149,15 @@ struct Reader<Document: View>: View {
         }
       }
       .background { if compact { ReaderBack(label: backLabel, count: unreadCount) } }
+      .task(id: steps?.readerNeighbors.older) {
+        if let page = steps?.readerNeighbors.older { await model.showOlder(page) }
+      }
       .toolbar {
         ToolbarItem(placement: compact ? .bottomBar : narrow ? .topBarLeading : .topBarTrailing) {
           archive
+        }
+        if let steps {
+          ToolbarItemGroup(placement: .topBarTrailing) { ReaderSteps(scene: steps) }
         }
         if let mobile {
           if compact || narrow || UIDevice.current.userInterfaceIdiom == .phone {
@@ -203,6 +233,11 @@ struct Reader<Document: View>: View {
   }
 
   #if os(iOS)
+    /// The compact iPad reader has the Command input in place of Previous and Next.
+    private var steps: MobileScene? {
+      compact && UIDevice.current.userInterfaceIdiom == .phone ? mobile : nil
+    }
+
     private var unreadCount: String? {
       let unread = model.unread
       return unread == 0

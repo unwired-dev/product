@@ -304,6 +304,15 @@ struct MailWindow<Document: View, Settings: View>: View {
   private var colors: MailColors { MailColors(scheme: scheme) }
   @Environment(ListSettings.self) private var listSettings: ListSettings?
   private var text: MailType { scale == 1 ? .standard : .ipadList }
+  #if os(iOS)
+    private var pinFont: Font { .caption2 }
+    private var pinScale: Image.Scale { compact ? .medium : .small }
+    private var clipFont: Font { compact ? .footnote : .caption2 }
+  #else
+    private let pinFont = Font.system(size: 8)
+    private let pinScale = Image.Scale.medium
+    private let clipFont = Font.system(size: 9)
+  #endif
   /// The selection always names one of `connections`, which a window never changes.
   private var current: InboxConnection {
     connections.first { $0.id == connection } ?? connections[0]
@@ -807,7 +816,22 @@ struct MailWindow<Document: View, Settings: View>: View {
                 .font(!notices.isEmpty && type > .large ? .body : text.subheadline)
                 .foregroundStyle(colors.secondary)
             #else
-              Text(subtitle).font(text.subheadline).foregroundStyle(colors.secondary)
+              // A wide iPhone has this heading too, and its frames give no time.
+              let updated =
+                UIDevice.current.userInterfaceIdiom == .pad ? mobile?.updatedAt : nil
+              // The time counts up without a new snapshot.
+              TimelineView(.everyMinute) { timeline in
+                Text(
+                  updated.map {
+                    catalog.text(
+                      "inbox.statusUpdated",
+                      values: [
+                        "status": subtitle, "updated": catalog.updated($0, now: timeline.date),
+                      ])
+                  } ?? subtitle
+                )
+                .font(text.subheadline).foregroundStyle(colors.secondary)
+              }
             #endif
           }
           if model.readOnly && model.snapshot?.coverage.isEmpty == false {
@@ -929,7 +953,30 @@ struct MailWindow<Document: View, Settings: View>: View {
           }
           .overlay(alignment: searchAlignment) { if !compact { searchState(search) } }
           #if os(iOS)
+            // The frames' header fade reaches 12pt over the hint.
+            .overlay(alignment: .top) {
+              if showHint {
+                LinearGradient(
+                  colors: [colors.content.opacity(0.3), colors.content.opacity(0)],
+                  startPoint: .top, endPoint: .bottom
+                ).frame(height: 12).allowsHitTesting(false)
+              }
+            }
             .contentMargins(.bottom, mobile?.listEnd ?? 0, for: .scrollContent)
+            // A list that the compact reader covers does not scroll, so it waits for Back. A wide
+            // iPhone's list is new and scrolls at once. The center keeps the row clear of the
+            // floating bar.
+            .onChange(
+              of: compact && model.selection != nil ? nil : model.stepped.first, initial: true
+            ) {
+              if let id = model.takeStep(in: rows + snapshot.online) {
+                proxy.scrollTo(id, anchor: .center)
+              }
+            }
+            // Closing the reader leaves a wide list where it is.
+            .onChange(of: model.selection == nil) { _, closed in
+              if closed && !compact { model.stepped = [] }
+            }
           #endif
           #if os(macOS)
             .onChange(of: notices, initial: true) {
@@ -1107,9 +1154,6 @@ struct MailWindow<Document: View, Settings: View>: View {
       let mailbox = mobile?.mailboxLabel(for: row.id)
       if let mailbox { label = catalog.rowLabel(label, adding: mailbox) }
       let pinned = mobile?.pins.state(row) == true
-      if pinned {
-        label = catalog.text("inbox.rowLabel_pinned", values: ["row": label])
-      }
     #else
       strongSender = message.unread
       // Saved rows show the weekday below a heading with their date. A server's matches have none.
@@ -1117,13 +1161,13 @@ struct MailWindow<Document: View, Settings: View>: View {
       let time = stamp?.visible ?? message.listTime(catalog)
       if let stamp { label = catalog.rowLabel(label, adding: stamp.spoken) }
       let pinned = desktop?.isPinned(row) == true
-      if message.attachment == true {
-        label = catalog.rowLabel(label, adding: catalog.text("inbox.attachment"))
-      }
-      if pinned {
-        label = catalog.text("inbox.rowLabel_pinned", values: ["row": label])
-      }
     #endif
+    if message.attachment == true {
+      label = catalog.rowLabel(label, adding: catalog.text("inbox.attachment"))
+    }
+    if pinned {
+      label = catalog.text("inbox.rowLabel_pinned", values: ["row": label])
+    }
     if model.isSearch, let saved = row.savedBody {
       label = catalog.rowLabel(
         label, adding: catalog.text(saved ? "search.saved" : "search.download"))
@@ -1142,19 +1186,17 @@ struct MailWindow<Document: View, Settings: View>: View {
               .fontWeight(strongSender ? .semibold : .regular)
             Spacer()
             HStack(spacing: 5) {
-              #if os(macOS)
-                // The frames draw the Pin in the warning colour and the paperclip beside the time.
-                if pinned {
-                  Image(systemName: "pin.fill").font(.system(size: 8))
-                    .foregroundStyle(selected ? colors.accentOnFill : colors.warning)
-                    .accessibilityHidden(true)
-                }
-                if message.attachment == true {
-                  Image(systemName: "paperclip").font(.system(size: 9))
-                    .foregroundStyle(selected ? colors.accentOnFill : colors.secondary)
-                    .accessibilityHidden(true)
-                }
-              #endif
+              // The frames draw the Pin in the warning colour and the paperclip beside the time.
+              if pinned {
+                Image(systemName: "pin.fill").font(pinFont).imageScale(pinScale)
+                  .foregroundStyle(selected ? colors.accentOnFill : colors.warning)
+                  .accessibilityHidden(true)
+              }
+              if message.attachment == true {
+                Image(systemName: "paperclip").font(clipFont)
+                  .foregroundStyle(selected ? colors.accentOnFill : colors.secondary)
+                  .accessibilityHidden(true)
+              }
               Text(time).font(text.subheadline)
                 .foregroundStyle(selected ? colors.accentOnFill : colors.secondary)
             }
@@ -1172,19 +1214,16 @@ struct MailWindow<Document: View, Settings: View>: View {
           .frame(minHeight: compact ? 20 : nil)
           .lineLimit(previewLines)
           #if os(iOS)
-            if mailbox != nil || pinned {
+            if let mailbox {
               let layout =
                 type.isAccessibilitySize
                 ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
               layout {
                 preview.frame(maxWidth: .infinity, alignment: .leading)
-                if pinned { Image(systemName: "pin.fill").accessibilityHidden(true).font(.caption) }
-                if let mailbox {
-                  Text(mailbox).font(.footnote).foregroundStyle(
-                    selected ? colors.accentOnFill : colors.secondary
-                  )
-                  .truncationMode(.middle).layoutPriority(1)
-                }
+                Text(mailbox).font(.footnote).foregroundStyle(
+                  selected ? colors.accentOnFill : colors.secondary
+                )
+                .truncationMode(.middle).layoutPriority(1)
               }
             } else {
               preview

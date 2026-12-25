@@ -108,6 +108,65 @@ import Testing
     }
   }
 
+  // The list returns beside the message while it saves, and to the message once that failed.
+  @Test func aFailedArchiveKeepsTheReturnOfAStep() async throws {
+    let (model, observing) = try await open()
+    defer { observing.cancel() }
+    let save = await holdSave()
+    defer { save.open() }
+    let rows = try #require(model.snapshot).rows
+    model.step(to: rows[1].id)
+    model.archive()
+    await save.entered()
+    #expect(try model.takeStep(in: #require(model.snapshot).rows) == rows[2].id)
+    #expect(model.stepped.isEmpty)
+    await gmail.failCommit()
+    save.open()
+    try await waitUntil { !model.saving && model.actionFailed }
+    #expect(model.selection == rows[1].id)
+    model.select(nil)
+    #expect(model.takeStep(in: rows) == rows[1].id)
+  }
+
+  // A notification and a visit to Mailboxes both leave the list where the step was.
+  @Test(arguments: [false, true])
+  func leavingTheListEndsTheReturnOfAFailedArchive(notified: Bool) async throws {
+    await gmail.find([])
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    let scene = MobileScene(
+      connections: [InboxConnection(address: "a@example.org", worker: worker) {}],
+      drafts: DraftRepository(DraftFixture()), outbox: nil, catalog: InterfaceCatalog())
+    let model = scene.inbox
+    let observing = Task { await model.observe(profile: "personal") }
+    defer { observing.cancel() }
+    try await waitUntil { ids(model) == ["3", "2", "1"] }
+    let rows = try #require(model.snapshot).rows
+    let save = await holdSave()
+    defer { save.open() }
+    model.step(to: rows[1].id)
+    model.archive()
+    await save.entered()
+    if notified {
+      scene.receive(
+        .message(
+          account: "account", connection: gmail.scope.connection.id, epoch: "1", message: "missing")
+      )
+      #expect(scene.revealTask != nil)
+    } else {
+      scene.showsMailboxes = true
+      scene.navigate(.inbox)
+      #expect(!scene.showsMailboxes && scene.inbox === model)
+    }
+    #expect(model.stepped.isEmpty)
+    await gmail.failCommit()
+    save.open()
+    try await waitUntil { !model.saving && model.actionFailed }
+    #expect(model.selection == rows[1].id)
+    model.select(nil)
+    #expect(model.takeStep(in: rows) == nil)
+  }
+
   @Test func savingShowsTheReadStateAtOnce() async throws {
     let (model, observing) = try await open()
     defer { observing.cancel() }
