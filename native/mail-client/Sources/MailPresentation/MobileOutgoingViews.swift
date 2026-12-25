@@ -287,7 +287,11 @@
           .fontWeight(.semibold)
           .padding(.leading, MailSpacing.l).padding(.trailing, MailSpacing.xl)
           .padding(.vertical, MailSpacing.s)
-          .frame(minHeight: compact ? 64 : 48).glassEffect(in: .rect(cornerRadius: 24))
+          .frame(minHeight: compact ? 64 : 48)
+          // Untinted glass is lighter than the search bar in Dark, where the frames draw them alike.
+          .glassEffect(
+            .regular.tint(scheme == .dark ? colors.glassTint : nil), in: .rect(cornerRadius: 24)
+          )
           .padding(.horizontal, MailSpacing.l).padding(.bottom, MailSpacing.m)
           .transition(.opacity)
         }
