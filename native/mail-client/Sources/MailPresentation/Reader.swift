@@ -5,18 +5,24 @@ import SwiftUI
 nonisolated func paragraphed(_ plain: String) -> AttributedString {
   var text = AttributedString()
   var start = plain.startIndex
+  var blank = false
   var afterNewline = false
+  func append(upTo end: String.Index) {
+    var part = AttributedString(plain[start..<end])
+    if blank { part.lineHeight = .multiple(factor: 16 / 17) }
+    text += part
+    start = end
+  }
   for index in plain.indices {
     let newline = plain[index].isNewline
-    if newline, afterNewline {
-      var blank = AttributedString(plain[index...index])
-      blank.lineHeight = .multiple(factor: 16 / 17)
-      text += AttributedString(plain[start..<index]) + blank
-      start = plain.index(after: index)
+    if (newline && afterNewline) != blank {
+      append(upTo: index)
+      blank.toggle()
     }
     afterNewline = newline
   }
-  return text + AttributedString(plain[start...])
+  append(upTo: plain.endIndex)
+  return text
 }
 
 struct Reader<Document: View>: View {
