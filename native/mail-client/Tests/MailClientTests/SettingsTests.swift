@@ -614,13 +614,18 @@ private final class Receiver: URLProtocol, @unchecked Sendable {
   var data: Data?
   /// How many of the next saves the device refuses.
   var refusals = 0
+  /// Whether the device refuses to read the saved state.
+  var locked = false
 
   func open(_ service: String = "synthetic") -> ReportingPolicy {
     let config = URLSessionConfiguration.ephemeral
     config.protocolClasses = [Receiver.self]
     let store = ErrorReportingStore(
       persistence: ReportingPersistence(
-        read: { self.data },
+        read: {
+          if self.locked { throw SessionFailure.unavailable }
+          return self.data
+        },
         write: {
           if self.refusals > 0 {
             self.refusals -= 1
@@ -781,7 +786,8 @@ private final class Receiver: URLProtocol, @unchecked Sendable {
   }
   // The last is another installation's valid identifier.
   for damaged in [
-    Data([0xFF]), Data("6f1c1f0e-6f0f".utf8), Data("6f1c1f0e-6f0f-4a57-9a53-0d6c3f3f9b11".utf8),
+    Data(), Data([0xFF]), Data("6f1c1f0e-6f0f".utf8),
+    Data("6f1c1f0e-6f0f-4a57-9a53-0d6c3f3f9b11".utf8),
   ] {
     try damaged.write(to: request)
     await expectClosed()
@@ -792,6 +798,25 @@ private final class Receiver: URLProtocol, @unchecked Sendable {
   try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: folder)
   await expectClosed()
   try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder)
+  await restarted.deleteReports()
+  #expect(restarted.state?.deletion == .complete)
+}
+
+@Test(.hangLimit) @MainActor func aDeletionOfAnUnreadableInstallationOnlyTurnsReportingOff()
+  async throws
+{
+  let device = ReportingDevice()
+  let reporting = ReportingSettings(device.open())
+  reporting.refresh()
+  reporting.setEnabled(true)
+  device.locked = true
+  await reporting.deleteReports()
+  #expect(reporting.state == nil && !device.collector.active)
+  // A request without an installation could delete another one's reports, so none waits.
+  device.locked = false
+  let restarted = ReportingSettings(device.open())
+  await restarted.flush()
+  #expect(restarted.state?.enabled == false && restarted.state?.deletion == .idle)
   await restarted.deleteReports()
   #expect(restarted.state?.deletion == .complete)
 }

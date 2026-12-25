@@ -31,7 +31,7 @@ import MailDomain
 
   /// Turns reporting off and records the request, which `flush` sends, also after a restart.
   public func requestDeletion() throws {
-    // An unreadable choice still turns off and keeps the request.
+    // An unreadable choice still turns off, but keeps no request.
     if (try? state())?.deletion.outstanding != true { try vault.beginDeletion() }
   }
 

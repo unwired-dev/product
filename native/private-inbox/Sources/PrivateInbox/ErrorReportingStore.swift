@@ -121,7 +121,7 @@ private final class ReportingHTTPDelegate: NSObject, URLSessionTaskDelegate, @un
     }
     var recovered = false
     if let requested = try requestedDeletion(), document.deletion == "idle" {
-      if stored != nil, requested.isEmpty || requested == value.installationId {
+      if stored != nil, requested == value.installationId {
         document.deletion = "pending"
         recovered = true
       } else if !value.everEnabled {
@@ -323,7 +323,7 @@ private final class ReportingHTTPDelegate: NSObject, URLSessionTaskDelegate, @un
     return true
   }
 
-  /// Survives a restart, unlike `unsavedDeletion`. Empty when the installation was unreadable.
+  /// The installation a request names. The file survives a restart, unlike `unsavedDeletion`.
   /// Throws for a request that cannot be read, which keeps reporting unavailable.
   private func requestedDeletion() throws -> String? {
     if let unsavedDeletion { return unsavedDeletion }
@@ -331,15 +331,18 @@ private final class ReportingHTTPDelegate: NSObject, URLSessionTaskDelegate, @un
     // Any other failure leaves open whether a request exists.
     if lstat(deletionMarker.path, &info) != 0, [ENOENT, ENOTDIR].contains(errno) { return nil }
     let installation = try String(contentsOf: deletionMarker, encoding: .utf8)
-    guard installation.isEmpty || UUID(uuidString: installation) != nil else {
-      throw ReportingError.unavailable
-    }
+    guard UUID(uuidString: installation) != nil else { throw ReportingError.unavailable }
     return installation
   }
 
   fileprivate func requestDeletion() throws {
-    let installation = (try? load())?.installationId ?? ""
-    keepRequest(installation)
+    guard let value = try? load() else {
+      // A request that names no installation could delete another one's reports. Reporting turns
+      // off, also after a restart, and the person asks again once the installation is readable.
+      _ = try consent(enabled: false, renewIdentity: false)
+      throw ReportingError.unavailable
+    }
+    keepRequest(value.installationId)
     blockCollection()
     _ = try load()
     try purgeCache()

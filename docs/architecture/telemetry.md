@@ -81,7 +81,8 @@ that could not be written before. If neither can be written, collection stays cl
 the current process. A file
 restored without its Keychain credential shows missing deletion access and never completes.
 A file that cannot be read, is damaged or names another installation than one that opted in
-keeps reporting unavailable and requests nothing.
+keeps reporting unavailable and requests nothing. A request made while the Keychain cannot be
+read writes only the withdrawal marker: reporting stays off, and the person asks again.
 An installation that
 never opted in does not send a capability for revoke, delete or status. Its deletion
 completes locally using durable `everEnabled` authority, without inferring report absence
