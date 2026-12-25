@@ -65,14 +65,17 @@ if [[ $GITHUB_EVENT_NAME == pull_request && $DRAFT != true && ${HEAD_REF:-} == c
 fi
 
 # Prints the GitHub Actions jobs whose latest run passed on the pull request this push merged.
-# Prints nothing unless its head and the pushed commit have the same tree.
+# Prints nothing unless its head and the pushed commit have the same tree, or if another pull
+# request has the same head, because its checks could have tested a merge into another branch.
 merged_checks() {
-  local repo=repos/$GITHUB_REPOSITORY head tree
+  local repo=repos/$GITHUB_REPOSITORY head tree sharing
   head=$(gh api "$repo/commits/$GITHUB_SHA/pulls" \
     --jq 'map(select(.merge_commit_sha == env.GITHUB_SHA and .base.ref == "main"))[0].head.sha // empty') || return 1
   [[ -n $head ]] || return 0
   tree=$(gh api "$repo/git/commits/$head" --jq .tree.sha) || return 1
   [[ $tree == "$(git rev-parse "$GITHUB_SHA^{tree}")" ]] || return 0
+  sharing=$(gh api "$repo/commits/$head/pulls" --jq 'map(.head.sha)[]' | grep -Fxc "$head") || return 1
+  ((sharing == 1)) || return 0
   # 15368 is the GitHub Actions app, the source the main ruleset requires. Closing the pull request
   # adds skipped runs, which say nothing about the files. A larger ID is a later run.
   gh api --paginate "$repo/commits/$head/check-runs?filter=all&per_page=100" \

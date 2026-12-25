@@ -232,6 +232,7 @@ test('skips only the builds that a pull request cannot affect', (t) => {
     `#!/usr/bin/env bash
 for argument; do
   case $argument in
+    */commits/head/pulls) response=$HEAD_PULLS ;;
     */pulls) response=$PULLS ;;
     */git/commits/head) response=$HEAD_COMMIT ;;
     */check-runs*) response=$CHECK_RUNS ;;
@@ -260,6 +261,10 @@ done
           head: { sha: 'head' },
         },
       ]),
+      HEAD_PULLS: JSON.stringify([
+        { head: { sha: 'head' } },
+        { head: { sha: 'child' } },
+      ]),
       HEAD_COMMIT: JSON.stringify({ tree: { sha: tree } }),
       CHECK_RUNS: JSON.stringify({ check_runs: checks }),
       ...env,
@@ -278,6 +283,13 @@ done
     { PULLS: '[]' },
     { CHECK_RUNS: '' },
     { GH_TOKEN: '' },
+    // Another pull request with this head could have tested a merge into another branch.
+    {
+      HEAD_PULLS: JSON.stringify([
+        { head: { sha: 'head' } },
+        { head: { sha: 'head' } },
+      ]),
+    },
     // Only the latest run counts, whatever order GitHub lists them in.
     { checks: [check('Swift client', 'failure'), ...checks] },
     { checks: [...checks, check('Swift client', 'cancelled')] },
