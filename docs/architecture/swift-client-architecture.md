@@ -1347,7 +1347,8 @@ visible part. A body that cannot be read says so and offers **Try Again** in its
 place, while the rest stays readable. If any of the saved Thread cannot be read, the
 open message shows alone. A read that finds the mailbox locked withdraws the whole
 Thread with the mailbox's rows. Each mailbox commit reads the Thread again and keeps
-the loaded messages, whose bodies are not read again. The toolbar, Commands,
+the loaded messages, whose bodies are not read again. The actions of a message away
+from the screen follow the mailbox once it comes near again. The toolbar, Commands,
 shortcuts, Message Zoom and marking read act on the open message.
 
 On iPhone the Thread opens with its newest three messages, or with every message
@@ -1363,7 +1364,9 @@ and reads the body again when it comes near. A body still being read there stops
 count toward the message's limit, and up to 20 MiB of the images of messages away from the
 screen, nearest first, are kept so that scrolling back transfers nothing again. A message
 whose images are given up asks again before it loads them. All messages share twelve
-transfers at a time. An inline image that finds room waits while its message crosses the top
+transfers at a time, and each checks the permission and the mailbox again when its
+turn comes. Under **Ask**, an image that arrives without room to show it is kept, so that
+one permission asks its sender once. An inline image that finds room waits while its message crosses the top
 of the screen, because it would move the text being read.
 
 Each formatted body has its own isolated web view, which exists only within that
@@ -1371,7 +1374,8 @@ one-screen margin and takes its document's whole height, so only the reader scro
 up and down. `DocumentViewport` tells the document which part of it is on the screen,
 for remote images and zoom, and tells the reader how far its text moved. The reader
 then keeps in place the body of the message at the top of the screen, while bodies and
-images above it load or a newer message arrives.
+images above it load or a newer message arrives. If that message leaves the Thread, the
+next one takes its place.
 
 ### Message actions
 

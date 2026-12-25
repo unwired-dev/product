@@ -5,6 +5,7 @@
   @testable import MailEngine
   @testable import MailPresentation
   import SwiftUI
+  import Synchronization
   import Testing
 
   // #4680: opening a message also shows the rest of its saved Thread.
@@ -59,19 +60,28 @@
     @Test func aMicrosoftThreadLeavesOutDraftsSavedAsSent() async throws {
       let outlook = try Outlook()
       defer { Task { await outlook.close() } }
+      // The Archive window is from before the app asked for drafts. Its history knows this one.
+      let unmarked = message("4", at: 4, ["ARCHIVE"])
+      var draft = unmarked
+      draft.draft = true
+      let segment = String(decoding: try JSONEncoder().encode([draft]), as: UTF8.self)
+      let history = GmailHistory(
+        current: .init(segments: [.init(name: "archive", count: 1)], complete: true))
       let state = InboxState(
         messages: [message("1", at: 1, ["INBOX"])], checkpoint: .init(kind: "graph-listing"),
         views: [
+          .init(label: "ARCHIVE", messages: [unmarked]),
           .init(
             label: "SENT",
             messages: [
               message("2", at: 2, ["SENT"], recipients: ["Mara"]),
               // An older app saved a draft in Sent this way.
               message("3", at: 3, ["SENT"], recipients: []),
-            ])
-        ])
+            ]),
+        ], graphHistory: .init(folders: [.init(folder: "ARCHIVE", history: history)]))
       _ = try await outlook.commit(
-        document: state.encoded(over: nil), expectedRevision: outlook.read().revision)
+        document: state.encoded(over: nil), expectedRevision: outlook.read().revision,
+        segments: ["archive": segment], keep: ["archive"])
       let window = try SearchCoordinator(
         account: outlook.scope.account, profile: "personal",
         workers: [MailboxWorker(mailbox: outlook, profile: "personal")])
@@ -159,7 +169,15 @@
       state.history = [
         .init(
           folder: "INBOX", uidValidity: 1, top: 1, above: 1, below: 1, total: 1,
-          segments: [segment], checking: nil)
+          segments: [segment], checking: nil),
+        // Overlapping pages: the older one still holds a reply that has left since.
+        .init(
+          folder: "Archive", uidValidity: 1, top: 9, above: 1, below: 1, total: 1,
+          segments: try [true, false].map { left in
+            var reply = saved(8, "Archive", at: 8, "8")
+            reply.left = left
+            return try IMAPState.History.segment([reply], files: &files)
+          }, checking: nil),
       ]
       let base = await imap.read()
       _ = try await imap.commit(
@@ -239,9 +257,9 @@
     }
 
     // The read of another message can be the first to find that the mailbox is locked.
-    // So can the check whether a commit overtook that read, or a read that ends as its message
-    // scrolls away.
-    enum LockedRead: CaseIterable { case body, overtaken, scrolledAway }
+    // So can the check whether a commit overtook that read, a read that ends as its message
+    // scrolls away, or a remote image.
+    enum LockedRead: CaseIterable { case body, overtaken, scrolledAway, image }
     @Test(.hangLimit, arguments: LockedRead.allCases) @MainActor
     func aLockFoundByAnotherMessageWithdrawsTheThread(read: LockedRead) async throws {
       let gmail = Gmail(count: 2)
@@ -263,6 +281,12 @@
           await gmail.lock(true)
         }
         model.approach(other, near: true)
+      case .image:
+        model.approach(other, near: true)
+        try await waitUntil { other.presentation != nil }
+        let reader = try #require(other.presentation)
+        await gmail.lock(true)
+        await #expect(throws: MailboxFailure.locked) { try await reader.remoteImage(at: 0) }
       }
       try await waitUntil { model.snapshot?.coverage.first?.failure == .locked }
       #expect(model.thread.isEmpty && model.open == nil && model.selection == nil)
@@ -364,26 +388,77 @@
       #expect(older.imageConsent == nil && newer.imageConsent != nil)
     }
 
-    @Test(.hangLimit) func messagesShareTwelveTransfers() async throws {
-      let server = SlowServer()
+    // One permission asks the sender once, also when the image must wait for room.
+    @Test(.hangLimit) func anImageWithoutRoomIsNotAskedForAgain() async throws {
+      let png = try largeImage(), server = ImageServer(image: png)
+      var decoder = ImageBudget()
+      let decoded = decoder.admit(png, remote: true)
+      let image = try #require(decoded)
+      let budget = SharedImageBudget()
+      #expect(budget.reserve(image) && budget.reserve(image))
+      let reader = MessageReader(
+        body: readerBody(html: "<p>Lisbon</p><img src='https://images.example/0'>", text: nil),
+        sender: nil, transfer: { server }, validate: {})
+      await reader.share(budget, RemoteImageAllowance(), returned: {}, lost: {})
+      await reader.configure(device: .ask)
+      await reader.loadImages()
+      await reader.visibleImages([0])
+      #expect(try await reader.remoteImage(at: 0) == nil)
+      budget.release([image])
+      #expect(try await reader.remoteImage(at: 0) != nil)
+      #expect(await server.requests == 1)
+    }
+
+    // Permission and the mailbox can go while a transfer waits for its turn.
+    // Every reader shares the twelve, so the cases take turns.
+    @Test(.hangLimit, .serialized, arguments: [true, false])
+    func messagesShareTwelveTransfers(locking: Bool) async throws {
+      let server = SlowServer(), withdrawn = Mutex(false)
+      let gone: @Sendable () -> Bool = { withdrawn.withLock(\.self) }
       let html = (0..<6).map { "<img src='https://images.example/\($0)'>" }.joined()
       try await withThrowingTaskGroup { group in
         for _ in 0..<3 {
           let reader = MessageReader(
             body: readerBody(html: "<p>Lisbon</p>" + html, text: nil), sender: nil,
-            transfer: { server }, validate: {})
+            transfer: { server },
+            validate: { if locking, gone() { throw MailboxFailure.locked } })
           await reader.configure(device: .always)
           await reader.visibleImages(Set(0..<6))
-          for index in 0..<6 { group.addTask { _ = try await reader.remoteImage(at: index) } }
+          for index in 0..<6 {
+            group.addTask {
+              _ = try? await reader.remoteImage(at: index, while: { locking || !gone() })
+            }
+          }
         }
         try await waitUntil { await server.active == 12 }
         // No event says that the others stay behind.
         try await Task.sleep(for: .milliseconds(100))
         #expect(await server.active == 12)
+        withdrawn.withLock { $0 = true }
         await server.answer()
         try await group.waitForAll()
       }
-      #expect(await server.requests == 18)
+      #expect(await server.requests == 12)
+    }
+
+    // The actions of a message away from the screen follow the mailbox once it comes near again.
+    @Test(.hangLimit) @MainActor func aCommitReadsOnlyTheMessagesNearTheScreen() async throws {
+      let gmail = Gmail(count: 3)
+      let (model, worker, observing) = try await reader(
+        of: gmail, opening: "2", transfer: ImageServer(image: Data()))
+      defer { observing.cancel() }
+      let near = model.thread[0], away = model.thread[2]
+      for message in [near, away] {
+        model.approach(message, near: true)
+        try await waitUntil { message.readings == 1 }
+      }
+      model.approach(away, near: false)
+      await gmail.change(["4"], to: ["INBOX"], event: "messagesAdded")
+      try await worker.refresh()
+      try await waitUntil { model.thread.count == 4 && near.readings == 2 }
+      #expect(away.body != nil && away.readings == 1)
+      model.approach(away, near: true)
+      try await waitUntil { away.readings == 2 }
     }
 
     // A message gives up its reader away from the screen, but not what its opening transferred.
@@ -442,6 +517,19 @@
       try await worker.refresh()
       try await waitUntil { model.thread.count == 4 && probe("4")?.frame.height == 700 }
       try await waitUntil { top("3").map { abs($0 - before) < 1 } == true }
+
+      // The message in place can leave. The one below it then stays where it is.
+      let thread = model.thread, ids = thread.map(\.id)
+      try await waitUntil { thread.prefix(3).allSatisfy { $0.body != nil } }
+      let place = ReadingPlace()
+      for (index, id) in ids.enumerated() { place.moved(id, to: CGFloat(index) * 700) }
+      place.scrolling = true
+      place.scrolled(to: CGRect(x: 0, y: 1000, width: 0, height: 500), over: thread[...])
+      #expect(place.anchor == ids[1])
+      place.follow(from: ids, to: [ids[0], ids[2], ids[3]])
+      #expect(place.anchor == ids[2])
+      place.follow(from: [ids[0], ids[2]], to: [ids[0]])
+      #expect(place.anchor == ids[0])
     }
 
     @MainActor private func show(_ model: InboxModel, in probes: Probes) throws -> NSWindow {
@@ -539,21 +627,18 @@
     }
   }
 
-  /// Answers nothing until told to.
+  /// Answers nothing until told to, or until the request is cancelled.
   private actor SlowServer: RemoteImages {
     private(set) var requests = 0, active = 0
-    private var waiting: [CheckedContinuation<Void, Never>]? = []
+    private var answers = false
     func image(_ url: URL) async -> Data? {
       requests += 1
       active += 1
-      if waiting != nil { await withCheckedContinuation { waiting?.append($0) } }
+      while !answers, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(5)) }
       active -= 1
       return nil
     }
-    func answer() {
-      waiting?.forEach { $0.resume() }
-      waiting = nil
-    }
+    func answer() { answers = true }
   }
 
   @MainActor private final class Probes { var views = [ProbeDocument.View]() }

@@ -57,7 +57,7 @@ public struct RemoteImageAccess: Equatable {
   // The same reader again, at a later mailbox revision.
   var readings = 0
   // A window in the background can hold access that Settings has since withdrawn.
-  var current: () -> Bool = { true }
+  var current: @MainActor @Sendable () -> Bool = { true }
   var authorized: Bool { policy == .always || (policy == .ask && consent) }
 
   public static func == (a: Self, b: Self) -> Bool {
@@ -210,9 +210,9 @@ public final class RemoteImageHost: NSObject, WKScriptMessageHandler {
       guard loads.count < 6, loads[url] == nil, tried.insert(url).inserted else { continue }
       loads[url] = Task {
         for index in wanted where urls[index] == url {
-          guard access.current(), let image = try? await access.reader.remoteImage(at: index) else {
-            break
-          }
+          guard access.current(),
+            let image = try? await access.reader.remoteImage(at: index, while: access.current)
+          else { break }
           await show(image.source, at: index, for: access)
         }
         loads[url] = nil

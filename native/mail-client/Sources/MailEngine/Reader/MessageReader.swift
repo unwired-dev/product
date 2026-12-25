@@ -64,6 +64,7 @@ public actor MessageReader {
   private var reserved = [ReaderImage]()
   private var heldBack = false
   private var returned: @Sendable () -> Void = {}
+  private var lost: @Sendable () -> Void = {}
 
   init(
     body: ReaderBody, sender: String?, attachments: [ReceivedAttachment]? = nil,
@@ -92,14 +93,16 @@ public actor MessageReader {
 
   /// Shares the display budget of the messages shown together, before this one loads an image, and
   /// takes the allowance of this opening of the message. The Thread reserves the inline images
-  /// itself. `returned` runs whenever remote images give their room back.
+  /// itself. `returned` runs whenever remote images give their room back, and `lost` when one of
+  /// them finds the mailbox locked or this device removed.
   package func share(
     _ budget: SharedImageBudget, _ allowance: RemoteImageAllowance,
-    returned: @escaping @Sendable () -> Void
+    returned: @escaping @Sendable () -> Void, lost: @escaping @Sendable () -> Void
   ) {
     self.budget = budget
     self.allowance = allowance
     self.returned = returned
+    self.lost = lost
   }
 
   private func reserve(_ image: ReaderImage) -> Bool {
@@ -388,7 +391,21 @@ public actor MessageReader {
     for (url, task) in pending where !wanted.contains(url) { task.cancel() }
   }
 
-  public func remoteImage(at index: Int) async throws -> ReaderImage? {
+  /// `permitted` is the device's choice now, which can change while the transfer waits its turn.
+  public func remoteImage(
+    at index: Int, while permitted: @escaping @MainActor @Sendable () -> Bool = { true }
+  ) async throws -> ReaderImage? {
+    do { return try await image(at: index, while: permitted) } catch let failure as MailboxFailure
+      where failure == .locked || failure == .deviceRevoked
+    {
+      lost()
+      throw failure
+    }
+  }
+
+  private func image(
+    at index: Int, while permitted: @escaping @MainActor @Sendable () -> Bool
+  ) async throws -> ReaderImage? {
     try await requireCurrent()
     guard authorized, nearby.contains(index), let images = body.rich?.remoteImages,
       let url = URL(string: images[index], encodingInvalidCharacters: false)
@@ -401,9 +418,11 @@ public actor MessageReader {
     }
     guard pending.count < 6, pending[key] == nil else { return nil }
     // Scrolling away or losing permission cancels a transfer that still waits for its turn.
-    let task = Task { [allowance, makeTransfer] () -> Data? in
+    let task = Task { () -> Data? in
       try await Self.transfers.run {
-        try await allowance.attempt(key, making: makeTransfer)?.image(url)
+        try await requireCurrent()
+        guard await permitted(), authorized else { throw CancellationError() }
+        return try await allowance.attempt(key, making: makeTransfer)?.image(url)
       }
     }
     pending[key] = task
@@ -421,6 +440,8 @@ public actor MessageReader {
       allowance.refuse(key)
       return nil
     }
+    // One permission asks for an image once, so it stays at hand even without room to show it.
+    if policy == .ask { allowance.keep(image, for: key) }
     guard nearby.contains(index), reserve(image) else { return nil }
     // A commit during the transfer refuses this request. The next one finds the image here.
     allowance.keep(image, for: key)

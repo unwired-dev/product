@@ -110,7 +110,10 @@ struct Reader<Document: View>: View {
       }
       .onScrollPhaseChange { _, phase in place.scrolling = phase != .idle }
     }
-    .onChange(of: shown.map(\.id), initial: true) { disclosed.formUnion($1) }
+    .onChange(of: shown.map(\.id), initial: true) { previous, next in
+      disclosed.formUnion(next)
+      place.follow(from: previous, to: next)
+    }
     .onAppear { place.anchor = open.id }
     .foregroundStyle(colors.primary)
     .background(colors.content.ignoresSafeArea())
@@ -350,8 +353,28 @@ struct Reader<Document: View>: View {
     screen = next
     guard scrolling else { return }
     // The topmost message on the screen, unless its body is still to come and would push the rest.
-    let ends = thread.dropFirst().map { tops[$0.id] ?? .infinity } + [.infinity]
-    anchor = zip(thread, ends).first { $1 > next.minY && $0.body != nil }?.0.id ?? anchor
+    // The bodies start in order, so a long Thread takes no walk on every frame.
+    var low = thread.startIndex, high = thread.endIndex - 1
+    while low < high {
+      let middle = (low + high) / 2
+      if tops[thread[middle + 1].id] ?? .infinity > next.minY {
+        high = middle
+      } else {
+        low = middle + 1
+      }
+    }
+    anchor = thread[low...].first { $0.body != nil }?.id ?? anchor
+  }
+
+  /// When the message in place leaves the Thread, the one after it takes over, or the one before.
+  func follow(from previous: [ThreadMessage.ID], to next: [ThreadMessage.ID]) {
+    let kept = Set(next)
+    tops = tops.filter { kept.contains($0.key) }
+    guard let anchor, !kept.contains(anchor), let index = previous.firstIndex(of: anchor)
+    else { return }
+    self.anchor =
+      previous[index...].first(where: kept.contains)
+      ?? previous[..<index].last(where: kept.contains)
   }
 }
 

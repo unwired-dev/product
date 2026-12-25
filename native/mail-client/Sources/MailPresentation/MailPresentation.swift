@@ -597,6 +597,7 @@ import Observation
     let opened = message === open
     let previous = message.presentation
     message.failed = false
+    message.outdated = false
     message.reading?.cancel()
     message.reading = Task { [weak self] in
       do {
@@ -612,6 +613,9 @@ import Observation
           if result !== previous, let images = self?.images {
             await result.share(images, message.remote) { [weak self] in
               Task { @MainActor in self?.offerImages() }
+            } lost: { [row = message.row] in
+              // Reading the mailbox again withdraws it from the window.
+              Task { _ = await window.refreshIfSuperseded(row) }
             }
             guard !Task.isCancelled else { return await result.close() }
             message.show(result.body, within: images)
@@ -653,7 +657,7 @@ import Observation
     guard message !== open else { return }
     if !near {
       rest(message)
-    } else if message.body == nil, !message.failed {
+    } else if message.outdated || message.body == nil && !message.failed {
       load(message)
     }
   }
@@ -761,10 +765,10 @@ import Observation
     var next = rows.map { row in
       guard let message = known[row.id] else { return ThreadMessage(row) }
       message.row = row
-      // A body read already never changes, but its actions belong to one mailbox revision.
-      if message.presentation != nil || message.body == nil && message.near && !message.failed {
-        load(message)
-      }
+      // A body read already never changes, but its actions belong to one mailbox revision. Away
+      // from the screen they wait until the message comes near again.
+      if message.presentation != nil { message.outdated = true }
+      if message.near, message.outdated || message.body == nil && !message.failed { load(message) }
       return message
     }
     let place = selected.flatMap { row in
@@ -1125,6 +1129,8 @@ import Observation
   @ObservationIgnored fileprivate let remote = RemoteImageAllowance()
   /// Whether images that may now fit wait until the message no longer crosses the screen's top.
   @ObservationIgnored fileprivate var waits = false
+  /// Whether the mailbox changed since the message was read.
+  @ObservationIgnored fileprivate var outdated = false
   fileprivate var crossesTop: Bool {
     let top = viewport.visible.lowerBound
     return top > 0 && top < viewport.height ?? 0
@@ -1175,6 +1181,7 @@ import Observation
     reading?.cancel()
     reading = nil
     waits = false
+    outdated = false
     hide()
     if let presentation { Task { await presentation.close() } }
     presentation = nil

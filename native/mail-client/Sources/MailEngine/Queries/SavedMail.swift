@@ -278,7 +278,9 @@ extension MailboxWorker {
             try Task.checkCancellation()
             do {
               guard let store else { throw MailboxFailure.unavailable }
-              for row in try await pass.page(index, from: store) { saved[row.id] = row }
+              // Segments can overlap. A UID that left its folder never returns, whichever copy says so.
+              for row in try await pass.page(index, from: store)
+              where saved[row.id]?.left != true { saved[row.id] = row }
             } catch MailboxFailure.unavailable, is DecodingError {
               coverage.missed(folder)
             }
@@ -309,6 +311,8 @@ extension MailboxWorker {
           searchRevision: coverage.revision)
       }
       var changed = [String: [String: GmailHistory.Change]]()
+      // Older apps saved rows without asking whether they are drafts, which only history knows.
+      var drafts = [String: Set<String>]()
       if scan || coverage.revealed > 0 {
         var histories: [(GmailHistory, String?)] = []
         if let history = state.history { histories.append((history, nil)) }
@@ -349,6 +353,7 @@ extension MailboxWorker {
           }
           changed[key] = Dictionary(
             history.changes.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+          if folder != nil { drafts[key] = Set(saved.values.filter(\.isDraft).map(\.id)) }
           for row in saved.values { include(state.project(row), folder: folder) }
         }
       }
@@ -361,6 +366,8 @@ extension MailboxWorker {
           if let change = overlaid?[row.id] {
             if let updated = change.message { include(state.project(updated), folder: folder) }
           } else {
+            var row = row
+            if drafts[folder]?.contains(row.id) == true { row.draft = true }
             include(row, folder: folder)
           }
         }
