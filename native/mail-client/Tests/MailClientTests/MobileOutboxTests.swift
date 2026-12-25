@@ -142,6 +142,56 @@ func theMobileOutboxAsksBeforeItRepeatsAnUncertainMessage(_ action: Outgoing.Act
   #expect(windows.vault.submissions.count == 1)
 }
 
+@Test(.hangLimit) @MainActor func aSearchKeepsItsPlaceUntilItEndsAsTheOutboxEmpties() async throws {
+  let windows = OutboxWindows()
+  try await windows.send(into: .tooLarge)
+  let (scene, outgoing) = try await windows.open()
+  let mailbox = scene.destination
+  #expect(mailbox != .allInboxes)
+  scene.navigate(.outbox)
+  scene.navigate(.search)
+  let entry = try #require(outgoing.entries.first)
+  let performing = Task { await outgoing.perform(.delete, on: entry) }
+  try await waitUntil { scene.question != nil }
+  scene.answerQuestion(true)
+  await performing.value
+  #expect(scene.searching && !outgoing.offersOutbox && scene.destination == mailbox)
+  scene.searching = false
+  #expect(scene.shownOutbox == nil && scene.destination == .allInboxes)
+}
+
+@Test(.hangLimit) @MainActor func aRefusedTryAgainReachesOtherWindowsAfterItsOwnCloses()
+  async throws
+{
+  let windows = OutboxWindows()
+  try await windows.send(into: .tooLarge)
+  // A sync would make the windows read again later.
+  let outbox = OutboxProcessor(
+    DraftRepository(windows.vault, automaticSync: false), delivery: windows.vault,
+    now: { windows.vault.time })
+  let runtime = RefreshCoordinator(
+    outbox: outbox, workers: [], hold: { _ in false }, release: {}, route: { _ in nil },
+    reconcile: { _ in })
+  runtime.outgoingChanged = { windows.scenes.outgoingChanged() }
+  defer { runtime.retire() }
+  var (closing, retried): (MobileScene?, Outgoing) = try await windows.open(outbox)
+  let (scene, other) = try await windows.open(outbox)
+  scene.navigate(.outbox)
+  let entry = try #require(retried.entries.first)
+  windows.vault.primaryAddress = "primary@example.org"
+  windows.vault.verifiedAliases = []
+  windows.vault.onAliases = {
+    // The commit that took the message out makes this window read again.
+    try? await waitUntil { other.entries.isEmpty }
+    #expect(scene.shownOutbox === other)
+    closing = nil
+  }
+  await retried.perform(.retry, on: entry)
+  #expect(closing == nil)
+  try await waitUntil { scene.shownOutbox == nil }
+  #expect(scene.destination == .allInboxes)
+}
+
 @Test(.hangLimit) @MainActor func everyMobileWindowFollowsTheOutbox() async throws {
   let windows = OutboxWindows()
   try await windows.send(into: .tooLarge)

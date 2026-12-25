@@ -224,8 +224,6 @@ struct InboxFilter: Equatable {
   let outbox: OutboxProcessor?
   /// The active Profile's Outbox, with the actions that the Mac also offers.
   private(set) var outgoing: Outgoing?
-  /// Tells the account's other windows of a change that no commit reports.
-  @ObservationIgnored var outgoingChanged: () -> Void = {}
   /// The Outbox while it stands in for the list. A search lists matching mail instead.
   var shownOutbox: Outgoing? { outgoing?.folder == .outbox && !searching ? outgoing : nil }
   /// A question that Outbox actions ask before they could lose or repeat a message.
@@ -363,6 +361,7 @@ struct InboxFilter: Equatable {
         query = ""
         searchAll = false
       }
+      outgoing?.covered = searching
     }
   }
   var profileMailboxes: [InboxConnection] { connections(in: activeProfile) }
@@ -621,7 +620,6 @@ struct InboxFilter: Equatable {
     answerQuestion(false)
     let next = Outgoing(
       profile: activeProfile, outbox: outbox, catalog: catalog,
-      changed: { [weak self] in self?.outgoingChanged() },
       open: { [weak self, profile = activeProfile] in self?.edit($0, in: profile) })
     next.openRefused = { [weak self, profile = activeProfile] in
       self?.edit($0, in: profile, refused: $1)
@@ -636,8 +634,8 @@ struct InboxFilter: Equatable {
       }
     }
     next.outboxEmptied = { [weak self] in
-      // An open search or Mailboxes stays, and only what it covers changes.
-      guard let self, !searching else { return }
+      // An open Mailboxes stays, and only what it covers changes.
+      guard let self else { return }
       let shown = showsMailboxes
       switchTo(.allInboxes)
       showsMailboxes = shown

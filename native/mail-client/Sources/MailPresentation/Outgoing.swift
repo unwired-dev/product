@@ -18,8 +18,6 @@ import SwiftUI
   private let readReminders: (String) async -> [Draft.ID: DraftReminder]
   private let notificationsAllowed: () async -> Bool
   private let senders: () -> [Draft.Sender]
-  /// Told of a change that the repository does not report.
-  private let changed: () -> Void
   let catalog: InterfaceCatalog
   let open: (Draft) -> Void
   /// Opens a Draft that Try Again returned and Send then refused.
@@ -34,6 +32,10 @@ import SwiftUI
   var draftBadge: Int { warnings.count }
   private(set) var entries = [OutboxEntry]()
   var outboxEmptied: (() -> Void)?
+  /// Whether a search covers the Outbox, which keeps its place until the search ends.
+  var covered = false {
+    didSet { if oldValue && !covered && settled && !failed { leaveEmptyOutbox() } }
+  }
   /// Told whether a folder now stands in for the reader.
   var coversReader: ((Bool) -> Void)?
   var folder: Folder? {
@@ -56,7 +58,7 @@ import SwiftUI
     reminders: @escaping (String) async -> [Draft.ID: DraftReminder] = { _ in [:] },
     notificationsAllowed: @escaping () async -> Bool = { true },
     senders: @escaping () -> [Draft.Sender] = { [] },
-    catalog: InterfaceCatalog, changed: @escaping () -> Void, open: @escaping (Draft) -> Void
+    catalog: InterfaceCatalog, open: @escaping (Draft) -> Void
   ) {
     self.profile = profile
     self.outbox = outbox
@@ -64,7 +66,6 @@ import SwiftUI
     self.notificationsAllowed = notificationsAllowed
     self.senders = senders
     self.catalog = catalog
-    self.changed = changed
     self.open = open
   }
 
@@ -78,7 +79,7 @@ import SwiftUI
         profile: profile, outbox: runtime.outbox, reminders: runtime.reminders,
         notificationsAllowed: runtime.notificationsAllowed,
         senders: { senders?.offered(in: profile) ?? [] }, catalog: catalog,
-        changed: { runtime.outgoingChanged?() }, open: open)
+        open: open)
     }
   #endif
 
@@ -114,11 +115,7 @@ import SwiftUI
       notificationsOff = !allowed
       entries = pending
       if let refused, !pending.contains(refused.entry) { self.refused = nil }
-      if pending.isEmpty && folder == .outbox && !outbox.retrying {
-        // The window leaves its view first, so the reader it had does not come back meanwhile.
-        outboxEmptied?()
-        folder = nil
-      }
+      leaveEmptyOutbox()
       failed = false
       settled = true
     } catch {
@@ -133,6 +130,13 @@ import SwiftUI
       failed = true
       settled = true
     }
+  }
+
+  private func leaveEmptyOutbox() {
+    guard entries.isEmpty, folder == .outbox, !covered, !outbox.retrying else { return }
+    // The window leaves its view first, so the reader it had does not come back meanwhile.
+    outboxEmptied?()
+    folder = nil
   }
 
   public func admitted(_ entry: OutboxEntry) {
@@ -177,10 +181,7 @@ import SwiftUI
         case .success(let next):
           // The person may have moved on while Send checked the message.
           if folder == .outbox, selection == entry.id { selection = next.id }
-        case .failure(let reason):
-          openRefused(draft, reason)
-          // Another window that shows an empty Outbox was waiting for this attempt.
-          changed()
+        case .failure(let reason): openRefused(draft, reason)
         }
       case .delete:
         try await outbox.delete(

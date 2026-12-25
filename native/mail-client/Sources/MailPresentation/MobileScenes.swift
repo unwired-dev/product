@@ -11,10 +11,7 @@ public final class MobileScenes {
 
   public init() {}
 
-  public func insert(_ scene: MobileScene) {
-    scenes.add(scene)
-    scene.outgoingChanged = { [weak self] in self?.outgoingChanged() }
-  }
+  public func insert(_ scene: MobileScene) { scenes.add(scene) }
 
   /// Every window reads the Outbox again.
   public func outgoingChanged() {
