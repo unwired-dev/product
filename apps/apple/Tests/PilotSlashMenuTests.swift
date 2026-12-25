@@ -39,18 +39,22 @@ final class PilotSlashMenuTests: XCTestCase {
       add(capture)
     }
 
-    func rotate(_ orientation: UIDeviceOrientation) {
+    func rotate(_ orientation: UIDeviceOrientation, fitsRow: Bool = true) {
       let height = menu.frame.height
-      let keyboard = app.keyboards.firstMatch
-      // The keyboard returns after the rotation, and the menu ends above it.
-      func settled() -> Bool {
-        keyboard.exists && menu.frame.height != height
-          && menu.frame.maxY <= keyboard.frame.minY
-      }
       XCUIDevice.shared.orientation = orientation
+      // The menu can resize more than once while the keyboard returns, so the result has to
+      // last a second. The Simulator can draw a keyboard that XCUITest does not find.
       let deadline = Date.now + 20
-      while !settled(), Date.now < deadline { RunLoop.current.run(until: .now + 0.1) }
-      XCTAssertTrue(settled(), "The menu at \(menu.frame) did not resize for the rotation")
+      var start: Date?
+      while start.map({ $0.timeIntervalSinceNow > -1 }) ?? true {
+        guard Date.now < deadline else {
+          return XCTFail("\(highlighted.frame) is outside the rotated menu at \(menu.frame)")
+        }
+        let frame = menu.frame
+        let ready = frame.height != height && (!fitsRow || frame.contains(highlighted.frame))
+        start = ready ? start ?? .now : nil
+        RunLoop.current.run(until: .now + 0.1)
+      }
     }
 
     let labels = [
@@ -72,9 +76,8 @@ final class PilotSlashMenuTests: XCTestCase {
 
     for _ in labels.dropFirst() { app.typeKey(.downArrow, modifierFlags: []) }
     check("Attach File…")
-    rotate(.landscapeLeft)
-    // On iPhone the keyboard leaves the menu less than a row here.
-    if UIDevice.current.userInterfaceIdiom == .pad { check("Attach File…") }
+    // In landscape the iPhone keyboard leaves the menu less than a row.
+    rotate(.landscapeLeft, fitsRow: UIDevice.current.userInterfaceIdiom == .pad)
     rotate(.portrait)
     check("Attach File…")
 
