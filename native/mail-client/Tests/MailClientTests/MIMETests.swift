@@ -3,6 +3,7 @@ import ImageIO
 import MailContent
 import MailDomain
 @testable import MailEngine
+@testable import MailPresentation
 import Testing
 import UniformTypeIdentifiers
 
@@ -499,6 +500,46 @@ private actor Transfer: RemoteImages {
   }
   #expect(try saved("0.1", "0.2")?.attachments?.count == 2)
   #expect(try saved("0.1", "0.1") == nil)
+}
+
+@Test(.hangLimit) @MainActor func attachmentsWithOneNameDifferAndExportTheirOwnFiles()
+  async throws
+{
+  let files = [
+    ("Invoice.pdf", 4096), ("Invoice.pdf", 8704), ("Scan.tiff", 3),
+    ("plan.pdf", 1), ("plan.pdf", 1),
+  ]
+  let parts = files.enumerated().map { index, file in
+    """
+    --b
+    Content-Type: application/octet-stream
+    Content-Disposition: attachment; filename="\(file.0)"
+    Content-Transfer-Encoding: base64
+
+    \(Data(repeating: UInt8(index), count: file.1).base64EncodedString())
+
+    """
+  }
+  let message =
+    "From: a@example.org\nContent-Type: multipart/mixed; boundary=b\n\n"
+    + "--b\nContent-Type: text/plain\n\nhi\n" + parts.joined() + "--b--"
+  let source = Source(try MIMEInput(message: id, bytes: Data(message.utf8)))
+  let reader = try await MessageReader.open(id, from: source, transfer: { Transfer() })
+  let catalog = InterfaceCatalog(
+    directory: URL(filePath: #filePath).appending(
+      path: "../../../../../packages/localization/catalogs.bundle"
+    ).standardized, defaults: try #require(UserDefaults(suiteName: UUID().uuidString)),
+    preferred: { ["en"] })
+  #expect(
+    reader.attachments.indices.map { catalog.detail(of: $0, in: reader.attachments) }
+      == ["4 KB · 1 of 2", "8.5 KB · 2 of 2", nil, "1 byte · 1 of 2", "1 byte · 2 of 2"])
+  for (index, file) in files.enumerated() {
+    _ = try await reader.exportAttachment(at: index) { _, name in
+      #expect(name == file.0)
+      #expect(await source.saved == Data(repeating: UInt8(index), count: file.1))
+      return true
+    }
+  }
 }
 
 @Test(.hangLimit) func explicitDownloadRechecksSourceAndNeverPublishesRawMIME()

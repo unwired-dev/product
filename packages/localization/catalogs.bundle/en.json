@@ -1014,6 +1014,7 @@
     "bytes_other": "{{size}} bytes",
     "kilobytes": "{{size}} KB",
     "megabytes": "{{size}} MB",
+    "repeated": "{{size}} · {{position}} of {{total}}",
     "downloading": "Downloading…",
     "downloadLabel": "Download {{name}}",
     "cancelLabel": "Cancel downloading {{name}}",

@@ -40,6 +40,35 @@ import Observation
   }
 }
 
+extension InterfaceCatalog {
+  /// Tells an attachment from others with the same name by its size and position among them. A
+  /// menu shows rows that look the same as one row.
+  func detail(of index: Int, in files: [ReceivedAttachment]) -> String? {
+    let named = files.indices.filter { files[$0].name == files[index].name }
+    guard named.count > 1, let position = named.firstIndex(of: index) else { return nil }
+    return text(
+      "attachment.repeated",
+      values: [
+        "size": size(files[index].size),
+        "position": (position + 1).formatted(.number.locale(locale)),
+        "total": named.count.formatted(.number.locale(locale)),
+      ])
+  }
+
+  private func size(_ bytes: Int) -> String {
+    func amount(_ unit: Int) -> [String: String] {
+      [
+        "size": (Double(bytes) / Double(unit)).formatted(
+          .number.precision(.fractionLength(0...1)).locale(locale))
+      ]
+    }
+    if bytes < 1024 { return text("attachment.bytes", count: bytes, values: amount(1)) }
+    return bytes < 1024 * 1024
+      ? text("attachment.kilobytes", values: amount(1024))
+      : text("attachment.megabytes", values: amount(1024 * 1024))
+  }
+}
+
 #if os(iOS)
   import SwiftUI
 
@@ -181,10 +210,13 @@ import Observation
         Button(scene.catalog.text("unsubscribe.action")) { confirm = true }
       }
       ForEach(reader.attachments.enumerated(), id: \.element.locator) { i, attachment in
-        Button(attachment.name, systemImage: "square.and.arrow.up") {
+        Button {
           perform {
             _ = try await reader.exportAttachment(at: i) { url, _ in try await share(url) }
           }
+        } label: {
+          Label(attachment.name, systemImage: "square.and.arrow.up")
+          if let detail = scene.catalog.detail(of: i, in: reader.attachments) { Text(detail) }
         }.disabled(!attachment.downloadable)
       }
     }
