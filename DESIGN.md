@@ -1171,6 +1171,18 @@ decides for what cannot be customized in a provided control:
   soft effect has no hairline, but shows the rows through the bar. At the largest text sizes the
   iPad panel's text stops at the system's third accessibility step, 36pt in 51pt rows where the
   frames draw 35pt in 50pt rows, and its counts at the second, 30pt for the frames' 27pt.
+- **Swift iPhone and iPad composer** ([#4608](https://github.com/unwired-dev/product/issues/4608)):
+  - The system places iPhone's sheet 4pt lower than the frames (58:2328, 61:15364), and all it holds
+    with it. Its grabber is about 60pt wide and light grey, where the frames draw 36pt in
+    `text/secondary`.
+  - An attachment stays 12pt above the floating buttons, as in 2758:3 and 2758:130. In 58:2328 and
+    61:15364 the buttons cover its corner.
+  - Every recipient is a token, as in the reply frames (77:18554, 77:18945). The New Message frames
+    (3137:797, 3137:1835) draw the only recipient as plain text.
+  - A reply docks under the reader, as Compose presentation says, so it takes only its fields from
+    the reply frames, which draw it as a card. **Show Quoted Text** holds the quoted message.
+  - The Subject field has no on-device suggestion yet
+    ([#3934](https://github.com/unwired-dev/product/issues/3934)).
 - **iPhone Settings Row symbols:** the frames resize each row's symbol instance
   into the same 22.5 × 16.3pt box, stretching it wider and shorter than its
   artwork (`at` 19 × 19.5pt, `bell` 18 × 19pt). The app keeps the symbols'

@@ -1368,6 +1368,8 @@
         large
         ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
         : AnyLayout(HStackLayout(alignment: .top, spacing: regular ? 9.2 : 10))
+      // VoiceOver reaches the field itself.
+      // swiftlint:disable:next accessibility_trait_for_button
       VStack(spacing: 0) {
         colors.separator.frame(height: 1)
         layout {
@@ -1382,8 +1384,6 @@
         }
       }
       .contentShape(.rect)
-      // VoiceOver reaches the field itself.
-      // swiftlint:disable:next accessibility_trait_for_button
       .onTapGesture(perform: select)
     }
   }
