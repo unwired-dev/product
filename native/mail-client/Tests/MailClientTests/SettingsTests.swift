@@ -702,7 +702,8 @@ private final class Receiver: URLProtocol, @unchecked Sendable {
   #expect(requesting.state?.enabled == false && requesting.state?.deletion == .offline)
 }
 
-@Test(.hangLimit) @MainActor func aDeletionTheDeviceCannotSaveStaysFailedUntilARetry() async throws {
+@Test(.hangLimit) @MainActor func aDeletionTheDeviceCannotSaveStaysFailedUntilARetry() async throws
+{
   let device = ReportingDevice()
   let policy = device.open()
   let reporting = ReportingSettings(policy)
