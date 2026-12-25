@@ -123,10 +123,10 @@
           HStack(spacing: MailSpacing.s) {
             if let item {
               SidebarCount(row: item, catalog: scene.catalog, colors: colors)
-                .foregroundStyle(colors.mailboxCount)
+                .foregroundStyle(colors.rowValue)
             }
             Image(systemName: "chevron.right").fontWeight(.semibold)
-              .foregroundStyle(colors.mailboxChevron)
+              .foregroundStyle(colors.rowChevron)
               .accessibilityHidden(true)
           }
         }

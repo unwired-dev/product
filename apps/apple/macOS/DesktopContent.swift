@@ -461,8 +461,9 @@ private struct DesktopSettings: View {
   private var destination: String { settingUp ? "privacy" : selection }
   private var colors: MailColors { MailColors(scheme: scheme) }
 
-  private var writingOrAppearance: Bool {
-    ["signatures", "templates", "appearance"].contains(selection)
+  /// Whether the page's title and cards start 12pt from the sidebar.
+  private var closeToSidebar: Bool {
+    ["signatures", "templates", "appearance", "privacy", "reporting"].contains(destination)
   }
 
   private func title(_ key: String) -> String {
@@ -809,7 +810,7 @@ private struct DesktopSettings: View {
     } detail: {
       ScrollView {
         VStack(spacing: 8) { groups }
-          .padding(.leading, selection == "reading" || writingOrAppearance ? MailSpacing.m : 20)
+          .padding(.leading, destination == "reading" || closeToSidebar ? MailSpacing.m : 20)
           .padding(.trailing, 24).padding(.top, 12).padding(.bottom, 24)
       }
       .background(colors.content.ignoresSafeArea())
@@ -817,7 +818,7 @@ private struct DesktopSettings: View {
       .toolbar {
         ToolbarItem(placement: .navigation) {
           Text(title(destination)).font(.title3.weight(.semibold))
-            .padding(.leading, writingOrAppearance ? 8 : 16).padding(.top, 12)
+            .padding(.leading, closeToSidebar ? 8 : 16).padding(.top, 12)
         }.sharedBackgroundVisibility(.hidden)
       }
     }

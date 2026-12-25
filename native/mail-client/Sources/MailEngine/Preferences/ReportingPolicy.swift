@@ -30,9 +30,12 @@ import MailDomain
   }
 
   /// Turns reporting off and records the request, which `flush` sends, also after a restart.
-  public func requestDeletion() throws {
+  public func requestDeletion(observed: ReportingState) throws {
     // An unreadable choice still turns off, but keeps no request.
-    if (try? state())?.deletion.outstanding != true { try vault.beginDeletion() }
+    let current = try? state()
+    // Another window can delete and turn reporting on again, for a new installation, meanwhile.
+    if let current, current.generation != observed.generation { throw SyncFailure.changed }
+    if current?.deletion.outstanding != true { try vault.beginDeletion() }
   }
 
   public func flush() async throws {

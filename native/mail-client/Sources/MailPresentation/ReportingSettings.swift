@@ -21,8 +21,9 @@ import Observation
     refresh()
   }
 
-  public func deleteReports() async {
-    do { try policy.requestDeletion() } catch { return refresh() }
+  /// `observed` is the state that the person was asked about.
+  public func deleteReports(observed: ReportingState) async {
+    do { try policy.requestDeletion(observed: observed) } catch { return refresh() }
     await flush()
   }
 

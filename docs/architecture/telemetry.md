@@ -75,13 +75,16 @@ collection stays blocked in the current process. Cleanup does not wait for the
 receiver; restart retries withdrawal until acknowledgement. The Swift client writes a
 deletion request and its installation UUID to a second file before it changes the Keychain,
 and removes the file once the Keychain holds the request. While the file exists, loading keeps
-collection closed, clears waiting reports and advances the generation, whatever consent the
-Keychain still holds. A refused save shows as a failed request, also after a restart, and each try writes a file
+collection closed, whatever consent the Keychain still holds. If the file names the saved
+installation and the Keychain does not hold the request yet, loading also clears waiting
+reports and advances the generation. A refused save shows as a failed request, also after a restart, and each try writes a file
 that could not be written before. If neither can be written, collection stays closed only in
 the current process. A file
 restored without its Keychain credential shows missing deletion access and never completes.
 A file that cannot be read, is damaged or names another installation than one that opted in
-keeps reporting unavailable and requests nothing. A request made while the Keychain cannot be
+keeps reporting unavailable, requests nothing and leaves the saved state unchanged. A
+confirmation left open while another window changes the choice closes and requests nothing,
+because a deletion followed by a new opt-in belongs to a new installation. A request made while the Keychain cannot be
 read writes only the withdrawal marker: reporting stays off, and the person asks again.
 An installation that
 never opted in does not send a capability for revoke, delete or status. Its deletion

@@ -44,7 +44,8 @@
             }
             if !regular {
               Spacer(minLength: 0)
-              privacy
+              // The link's own height is space enough, and keeps Confirm at the frame's place.
+              privacy.padding(.vertical, -7)
             }
             Button(text("confirm"), action: submit)
               .buttonStyle(StepButton(primary: true, regular: regular))

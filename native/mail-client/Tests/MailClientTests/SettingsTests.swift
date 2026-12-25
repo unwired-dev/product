@@ -703,7 +703,7 @@ private final class Receiver: URLProtocol, @unchecked Sendable {
   let requesting = ReportingSettings(deleting.open("offline"))
   requesting.refresh()
   #expect(requesting.state?.enabled == true)
-  await requesting.deleteReports()
+  await requesting.deleteReports(observed: try #require(requesting.state))
   #expect(requesting.state?.enabled == false && requesting.state?.deletion == .offline)
 }
 
@@ -719,7 +719,7 @@ private final class Receiver: URLProtocol, @unchecked Sendable {
   device.refusals = .max
   // Neither the Keychain nor the request file can be written at first.
   try Data().write(to: device.directory)
-  await reporting.deleteReports()
+  await reporting.deleteReports(observed: try #require(reporting.state))
   #expect(reporting.state?.enabled == false && reporting.state?.deletion == .failed)
   try FileManager.default.removeItem(at: device.directory)
   await reporting.flush()
@@ -759,7 +759,7 @@ private final class Receiver: URLProtocol, @unchecked Sendable {
   reporting.refresh()
   reporting.setEnabled(true)
   device.refusals = .max
-  await reporting.deleteReports()
+  await reporting.deleteReports(observed: try #require(reporting.state))
   #expect(reporting.state?.deletion == .failed)
   // A restore brings the request file back, but not the device-only Keychain item.
   device.data = nil
@@ -798,7 +798,7 @@ private final class Receiver: URLProtocol, @unchecked Sendable {
   try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: folder)
   await expectClosed()
   try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder)
-  await restarted.deleteReports()
+  await restarted.deleteReports(observed: try #require(restarted.state))
   #expect(restarted.state?.deletion == .complete)
   // This installation's finished deletion does not answer another installation's request.
   try Data("6f1c1f0e-6f0f-4a57-9a53-0d6c3f3f9b11".utf8).write(to: request)
@@ -815,15 +815,33 @@ private final class Receiver: URLProtocol, @unchecked Sendable {
   reporting.refresh()
   reporting.setEnabled(true)
   device.locked = true
-  await reporting.deleteReports()
+  await reporting.deleteReports(observed: try #require(reporting.state))
   #expect(reporting.state == nil && !device.collector.active)
   // A request without an installation could delete another one's reports, so none waits.
   device.locked = false
   let restarted = ReportingSettings(device.open())
   await restarted.flush()
   #expect(restarted.state?.enabled == false && restarted.state?.deletion == .idle)
-  await restarted.deleteReports()
+  await restarted.deleteReports(observed: try #require(restarted.state))
   #expect(restarted.state?.deletion == .complete)
+}
+
+@Test(.hangLimit) @MainActor func aLateConfirmationSparesTheNextInstallationsReports()
+  async throws
+{
+  let device = ReportingDevice()
+  let reporting = ReportingSettings(device.open())
+  reporting.refresh()
+  reporting.setEnabled(true)
+  let asked = try #require(reporting.state)
+  // Another window deletes and turns reporting on again while this one still asks.
+  await reporting.deleteReports(observed: asked)
+  #expect(reporting.state?.deletion == .complete)
+  reporting.setEnabled(true)
+  let saved = device.data
+  await reporting.deleteReports(observed: asked)
+  #expect(reporting.state?.enabled == true && reporting.state?.deletion == .idle)
+  #expect(device.collector.active && device.data == saved)
 }
 
 @Test(.hangLimit) @MainActor func withdrawalCancelsAndPurgesBeforeReopening()
@@ -862,7 +880,7 @@ private final class Receiver: URLProtocol, @unchecked Sendable {
   restarted.record(SessionFailure.unavailable)
   let withdrawn = String(decoding: try #require(device.data), as: UTF8.self)
   #expect(!withdrawn.contains("NativeCrash") && !withdrawn.contains("-failed"))
-  try restarted.requestDeletion()
+  try restarted.requestDeletion(observed: restarted.state())
   try await restarted.flush()
   let deleted = try restarted.state()
   #expect(deleted.deletion == .complete && !deleted.enabled)

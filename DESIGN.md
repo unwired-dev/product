@@ -1104,8 +1104,15 @@ decides for what cannot be customized in a provided control:
   only the on state. Off measures `#BCBCBE` in Light and `#646467` in Dark on iPhone and iPad,
   and `#D9D9D9` and `#414141` on the Mac, where the frames (386:139385, 386:55705, 386:133907)
   show `#DCDCDC` and `#4E4E4E`. A disabled switch fades from the same colors. The Delete Reports
-  alert follows Alert cards above and has no symbol, and the Mac's puts the red action first
+  alert follows Alert cards above and has no symbol, and the Mac's puts the red action first. The
+  Mac draws the on track with a slight gradient, a few steps around `accent`
   ([#4689](https://github.com/unwired-dev/product/issues/4689)).
+- **Error Reporting row on the Mac:** in Light, the frame (386:133133) draws Off at 50% black,
+  which is 3.9:1 on the card. The app keeps `text/secondary`, as for other trailing row status
+  labels. Dark follows its frame.
+- **iPad Privacy & Data before sign-in:** the frames (386:55142, 386:55424) draw the Command Input.
+  The app omits it, because the [Command Palette](docs/command-palette.md) acts on an Inbox, which
+  does not exist before sign-in.
 - **iPad Sign In Back:** the frames (76:19125, 76:19158) draw no way back. The app adds the
   Settings pages' 44pt glass Back at the top of the sign-in column, because Welcome holds the
   error reporting choice.

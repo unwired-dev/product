@@ -39,11 +39,11 @@
               Text(title)
               Spacer()
               if let value {
-                Text(value).fontWeight(.medium)
-                  .foregroundStyle(MailColors(scheme: scheme).secondary)
+                Text(value).fontWeight(.medium).foregroundStyle(MailColors(scheme: scheme).rowValue)
               }
               Image(systemName: "chevron.right").font(.body.weight(.semibold))
-                .frame(width: 8).foregroundStyle(.tertiary).accessibilityHidden(true)
+                .frame(width: 8).foregroundStyle(MailColors(scheme: scheme).rowChevron)
+                .accessibilityHidden(true)
             }.frame(minHeight: 40).contentShape(.rect)
           #endif
         }.buttonStyle(.plain)
@@ -57,7 +57,8 @@
     let catalog: InterfaceCatalog
     let regular: Bool
     var signedOut = false
-    @State private var confirming = false
+    /// What the open confirmation asks about.
+    @State private var confirming: ReportingState?
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var reporting: ReportingSettings { errorReporting }
@@ -105,12 +106,18 @@
         guard deletion.outstanding || deletion == .complete else { return }
         AccessibilityNotification.Announcement(text(deletion.rawValue + "Title")).post()
       }
-      .alert(text("confirmTitle"), isPresented: $confirming) {
+      // Another window can change the choice under an open confirmation.
+      .onChange(of: reporting.state?.generation) { confirming = nil }
+      .alert(
+        text("confirmTitle"),
+        isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
+        presenting: confirming
+      ) { observed in
         Button(text("confirmDelete"), role: .destructive) {
-          Task { await reporting.deleteReports() }
+          Task { await reporting.deleteReports(observed: observed) }
         }
         Button(catalog.text("common.cancel"), role: .cancel) {}
-      } message: {
+      } message: { _ in
         Text(text("confirmMessage"))
       }
     }
@@ -135,11 +142,12 @@
         Text(title).opacity(available ? 1 : 0.45).accessibilityHidden(true)
         Spacer()
         #if os(iOS)
-          choice.labelsHidden().tint(colors.accent)
+          // The system draws the switch 2pt past its frame.
+          choice.labelsHidden().tint(colors.accent).padding(.trailing, 2)
         #else
-          // The Light switch brightens its tint against the card.
+          // The switch brightens its tint against the card.
           choice.labelsHidden().toggleStyle(.switch)
-            .tint(scheme == .light ? colors.accent.mix(with: .black, by: 0.125) : colors.accent)
+            .tint(colors.accent.mix(with: .black, by: scheme == .light ? 0.125 : 0.02))
         #endif
       }
       .frame(minHeight: shareHeight)
@@ -148,9 +156,10 @@
 
     private func delete(available: Bool) -> some View {
       Button(role: .destructive) {
-        confirming = true
+        confirming = reporting.state
       } label: {
-        row(text("delete")).foregroundStyle(colors.destructive)
+        // A disabled plain button halves its label. The frames show 45%.
+        row(text("delete")).foregroundStyle(colors.destructive).opacity(available ? 1 : 0.9)
       }
       .buttonStyle(.plain).disabled(!available)
     }

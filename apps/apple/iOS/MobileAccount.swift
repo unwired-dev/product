@@ -810,11 +810,11 @@
     @ViewBuilder private func installationPrivacy(signedOut: Bool) -> some View {
       let title = Page.privacy.title
       if regular {
-        columns {
+        columns(bottom: 8) {
           back(text(signedOut ? "errorReporting.backToWelcome" : "onboarding.back")) {
             reporting = false
           }
-          destination(.privacy, selected: true).font(bodyFont)
+          destination(.privacy, selected: true, radius: 7).font(bodyFont)
             .accessibilityElement(children: .combine).accessibilityAddTraits(.isSelected)
         } detail: {
           Text(title).font(.headline).foregroundStyle(colors.primary)
@@ -838,7 +838,7 @@
 
     /// The iPad's Settings sidebar beside one page.
     private func columns<Sidebar: View, Detail: View>(
-      @ViewBuilder sidebar: () -> Sidebar, @ViewBuilder detail: () -> Detail
+      bottom: CGFloat = 18, @ViewBuilder sidebar: () -> Sidebar, @ViewBuilder detail: () -> Detail
     ) -> some View {
       HStack(alignment: .top, spacing: 27) {
         VStack(alignment: .leading, spacing: 5, content: sidebar)
@@ -847,7 +847,7 @@
           .glassEffect(.regular.tint(colors.glassTint), in: .rect(cornerRadius: 22))
         VStack(alignment: .leading, spacing: 12, content: detail)
           .frame(maxWidth: .infinity, maxHeight: .infinity).tint(colors.ink)
-      }.padding(.leading, 8).padding(.trailing, 32).padding(.top, 8).padding(.bottom, 18)
+      }.padding(.leading, 8).padding(.trailing, 32).padding(.top, 8).padding(.bottom, bottom)
         .ignoresSafeArea(.container, edges: .bottom)
         .background(colors.content.ignoresSafeArea())
     }
@@ -1257,7 +1257,7 @@
         .regular.tint(colors.glassTint), in: Circle())
     }
 
-    private func destination(_ row: Page, selected: Bool) -> some View {
+    private func destination(_ row: Page, selected: Bool, radius: CGFloat = 10) -> some View {
       HStack(spacing: regular ? 10 : 12) {
         Image(systemName: row.icon)
           .font(regular && row == .language ? .footnote : .subheadline)
@@ -1270,7 +1270,7 @@
           Disclosure(regular: regular)
         }
       }.frame(minHeight: regular ? 32 : 52).padding(.horizontal, regular ? 9 : 16)
-        .background(selected ? colors.selection : .clear, in: .rect(cornerRadius: 10))
+        .background(selected ? colors.selection : .clear, in: .rect(cornerRadius: radius))
         .contentShape(Rectangle())
     }
 
@@ -2148,7 +2148,8 @@
           }
         }.tint(colors.ink)
           .frame(maxWidth: 510, alignment: .leading).padding(24)
-          .padding(.top, !regular && account.mailboxes.isEmpty ? 64 : 0)
+          // The iPad's top padding matches the Privacy & Data link's height to keep the centre.
+          .padding(.top, account.mailboxes.isEmpty ? (regular ? 44 : 64) : 0)
           .frame(maxWidth: .infinity)
       }.defaultScrollAnchor(regular ? .center : .top, for: .alignment)
         .background(colors.content.ignoresSafeArea())
