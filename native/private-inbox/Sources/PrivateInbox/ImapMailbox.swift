@@ -252,11 +252,12 @@ protocol ImapProvider: Sendable {
 
     // The replies to a FETCH, one per message by ascending UID: only those for `uids` when it named
     // them. A server may add the flags of any message another client changes (#4691). A message with
-    // two replies keeps the one that holds more of its envelope, with the latest flags.
+    // two replies keeps the one that holds more of its envelope, with the latest flags that name
+    // it. A UID FETCH can renumber messages, so a reply without a UID may be for any of them.
     //
     // `fields`: the read asked for header fields. SwiftMail gives them to the first reply with their
-    // sequence number, which may name no UID. When replies with one number name two messages, their
-    // owner is unknown and the read is refused.
+    // sequence number. When replies with one number name two messages, their owner is unknown and the
+    // read is refused.
     static func replies(
       _ infos: [MessageInfo], to uids: [UInt32]? = nil, fields: Bool = false
     ) throws -> [MessageInfo] {

@@ -238,10 +238,19 @@ enum ImapStoredFlag: String, Sendable {
               uidRange: UID(uid)..., options: .slim, headerFields: fields, limits: most)
           case .newest(let count, let total):
             let named = SequenceNumber(max(1, total - count + 1))...SequenceNumber(total)
-            return try await server.fetchMessageInfos(
+            let newest = try await server.fetchMessageInfos(
               sequenceRange: named, options: .slim, headerFields: fields,
               limits: limits(min(count, total))
             ).filter { named.contains($0.sequenceNumber) }
+            // A server cannot renumber messages during this read (RFC 3501, 7.4.1), so a flag change
+            // without a UID is for the message that has its number.
+            return newest.map { info in
+              var info = info
+              info.uid =
+                info.uid
+                ?? newest.first { $0.sequenceNumber == info.sequenceNumber && $0.uid != nil }?.uid
+              return info
+            }
           }
         }
       }

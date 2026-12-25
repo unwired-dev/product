@@ -577,6 +577,15 @@ const unsolicited = (uid) => {
   return `* 9 FETCH (UID 3 RFC822.SIZE 10 FLAGS (\\Seen))\r\n* 1 FETCH (FLAGS (\\Flagged))\r\n* 1 FETCH (UID ${uid} FLAGS (\\Flagged))\r\n`;
 };
 
+// A change to the last requested message after its own reply. A FETCH by sequence number may leave out
+// its UID. A UID FETCH may then renumber the messages, so its last flags are the next message's.
+const changedSince = (command, held) => {
+  const change = 'RFC822.SIZE 10 FLAGS (\\Seen)';
+  return command.startsWith('UID ')
+    ? `* ${held.length} FETCH (UID ${held.at(-1)} ${change})\r\n* 1 EXPUNGE\r\n* ${held.length} FETCH (FLAGS (\\Deleted))\r\n`
+    : `* ${held.length} FETCH (${change})\r\n`;
+};
+
 // Answers prefetch's preflight, a FETCH of MIME header fields.
 const answerPreflight = (socket, session, { tag, command, section }) => {
   // Prefetch's preflight names only MIME header fields: no body, size or structure.
@@ -671,7 +680,7 @@ const answerFetch = (socket, session, { tag, command }) => {
       .filter((uid) => [2, 3, 7, 11].includes(uid));
     assert.ok(held.length <= 2, `History fetch is unbounded: ${command}`);
     socket.write(
-      `${unsolicited(held[0])}${held.map((uid, index) => `* ${index + 1} FETCH (${metadataFields(command, uid).join(' ')})\r\n`).join('')}* ${held.length} FETCH (UID ${held.at(-1)} RFC822.SIZE 10 FLAGS (\\Seen))\r\n${tag} OK Completed\r\n`,
+      `${unsolicited(held[0])}${held.map((uid, index) => `* ${index + 1} FETCH (${metadataFields(command, uid).join(' ')})\r\n`).join('')}${changedSince(command, held)}${tag} OK Completed\r\n`,
     );
   } else if (command.startsWith('UID FETCH 14 ')) {
     // Answers one named message with unsolicited replies for others, without end.
