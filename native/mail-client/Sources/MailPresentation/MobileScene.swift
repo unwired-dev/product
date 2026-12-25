@@ -222,6 +222,13 @@ struct InboxFilter: Equatable {
   private var knownAliases: [MailboxScope: [Draft.Sender]] = [:]
   private var aliasRevision = 0
   let outbox: OutboxProcessor?
+  /// The active Profile's Outbox, with the actions that the Mac also offers.
+  private(set) var outgoing: Outgoing?
+  /// The Outbox while it stands in for the list. A search lists matching mail instead.
+  var shownOutbox: Outgoing? { outgoing?.folder == .outbox && !searching ? outgoing : nil }
+  /// A question that Outbox actions ask before they could lose or repeat a message.
+  private(set) var question: Outgoing.Question?
+  @ObservationIgnored private var answer: CheckedContinuation<Bool, Never>?
   /// The mailbox on screen, by identity rather than position. The combined views keep the last one,
   /// whose Profile they list.
   private(set) var selection: MailboxScope
@@ -325,7 +332,12 @@ struct InboxFilter: Equatable {
   var query = ""
   var filter = InboxFilter()
   var filtering = false {
-    didSet { if filtering { showsMailboxes = false } }
+    didSet {
+      guard filtering else { return }
+      showsMailboxes = false
+      // The filter is of the list that the Outbox stands in for.
+      outgoing?.folder = nil
+    }
   }
   var editingFilters = false
   /// Whether Sync Status shows its details. They stay open as a pause turns into a failure.
@@ -344,9 +356,12 @@ struct InboxFilter: Equatable {
         cancelReveal()
         showsMailboxes = false
       } else {
+        // The Outbox returns to its place, without a result that the search opened.
+        if outgoing?.folder == .outbox { inbox.closeReader() }
         query = ""
         searchAll = false
       }
+      outgoing?.covered = searching
     }
   }
   var profileMailboxes: [InboxConnection] { connections(in: activeProfile) }
@@ -608,6 +623,53 @@ struct InboxFilter: Equatable {
     }
     updateDefaults(defaultSenders, revisions: [:])
     readProfiles()
+    followOutbox()
+  }
+
+  /// Lists the active Profile's Outbox from here on.
+  private func followOutbox() {
+    guard let outbox else { return }
+    answerQuestion(false)
+    let next = Outgoing(
+      profile: activeProfile, outbox: outbox, catalog: catalog,
+      open: { [weak self, profile = activeProfile] in self?.edit($0, in: profile) })
+    next.openRefused = { [weak self, profile = activeProfile] in
+      self?.edit($0, in: profile, refused: $1)
+    }
+    next.confirm = { [weak self] question in
+      // The wait must not keep a closed window's scene, whose end answers no.
+      await withCheckedContinuation {
+        guard let self else { return $0.resume(returning: false) }
+        self.answerQuestion(false)
+        self.answer = $0
+        self.question = question
+      }
+    }
+    next.outboxEmptied = { [weak self] in
+      // An open Mailboxes stays, and only what it covers changes.
+      guard let self else { return }
+      let shown = showsMailboxes
+      switchTo(.allInboxes)
+      showsMailboxes = shown
+    }
+    outgoing = next
+    Task { await next.reload() }
+  }
+
+  isolated deinit { answer?.resume(returning: false) }
+
+  func answerQuestion(_ value: Bool) {
+    question = nil
+    answer?.resume(returning: value)
+    answer = nil
+  }
+
+  /// Opens a Draft that left the Outbox. A Draft that is already open closes first.
+  private func edit(_ draft: Draft, in profile: String, refused: (any Error)? = nil) {
+    if undo?.id == draft.id { undo = nil }
+    // If the person changed the Profile meanwhile, it waits in its own Profile's Drafts.
+    guard activeProfile == profile else { return }
+    navigate(.draft(draft.id, refused: refused))
   }
 
   public func updateDefaults(
@@ -642,6 +704,7 @@ struct InboxFilter: Equatable {
   /// Returns an open composer's last text for the account's next runtime.
   @discardableResult func retire() -> UnsavedDraft? {
     retired = true
+    answerQuestion(false)
     cancelReveal()
     pending = nil
     inbox.select(nil)
@@ -659,6 +722,7 @@ struct InboxFilter: Equatable {
     guard !retired else { return nil }
     let owner = readerMailbox ?? connection
     let open = inbox.selection
+    let outbox = open == nil && outgoing?.folder == .outbox
     let view: String? =
       switch destination {
       case .allInboxes, .search: nil
@@ -670,8 +734,9 @@ struct InboxFilter: Equatable {
       }
     return Place(
       mailbox: owner.bookmark(),
-      unifiedProfile: destination.scope == nil ? connection.profileBookmark : nil,
-      view: view ?? restoredFolder, reader: open.map { owner.bookmark($0.message) } ?? restored,
+      unifiedProfile: outbox || destination.scope == nil ? connection.profileBookmark : nil,
+      view: outbox ? (outgoing?.emptied == true ? nil : "OUTBOX") : view ?? restoredFolder,
+      reader: open.map { owner.bookmark($0.message) } ?? restored,
       pages: open == nil
         ? restoredPages : inbox.snapshot?.coverage.map(\.revealed).max() ?? 0)
   }
@@ -688,6 +753,7 @@ struct InboxFilter: Equatable {
       switchTo(
         place.view == "PINS" ? .pins : role.map { .unified($0) } ?? .allInboxes,
         in: target.worker.scope)
+      if place.view == "OUTBOX" { showOutbox() }
       if owner == nil { return }
     } else if let named {
       switchTo(.mailbox(named.worker.scope, folder: nil))
@@ -698,6 +764,13 @@ struct InboxFilter: Equatable {
     restored = place.reader
     restoredPages = place.reader == nil ? 0 : place.pages
     reopened = true
+  }
+
+  private func showOutbox() {
+    guard let outgoing else { return }
+    outgoing.folder = .outbox
+    // Its last message may have left since the row was chosen or the place was saved.
+    Task { await outgoing.reload() }
   }
 
   /// What the list reads. A new value starts the read again.
@@ -921,16 +994,19 @@ struct InboxFilter: Equatable {
     searching = false
     showsMailboxes = false
     if target != selection || next != destination || finding {
-      if owner.profileBookmark != connection.profileBookmark { undo = nil }
+      let moved = owner.profileBookmark != connection.profileBookmark
+      if moved { undo = nil }
       selection = target
       destination = next
       replaceInbox()
+      if moved { followOutbox() }
     }
   }
 
   enum Route {
     case list(MailboxDestination), profile(String), incoming(MailDestination)
-    case inbox, allInboxes, search, drafts, account, sendingIdentities
+    case draft(Draft.ID, refused: (any Error)?)
+    case inbox, allInboxes, search, outbox, drafts, account, sendingIdentities
   }
 
   func navigate(_ route: Route) {
@@ -965,6 +1041,11 @@ struct InboxFilter: Equatable {
     showSendingIdentities = false
     draftList = false
     switch route {
+    // These cover the list or leave it as it is.
+    case .search, .outbox, .drafts, .draft, .account, .sendingIdentities: break
+    case .list, .profile, .incoming, .inbox, .allInboxes: outgoing?.folder = nil
+    }
+    switch route {
     case .profile(let id):
       guard let owner = connections(in: id).first else { return }
       let shown = showsMailboxes
@@ -983,6 +1064,16 @@ struct InboxFilter: Equatable {
       showSendingIdentities = true
       account = true
     case .drafts: draftList = true
+    case .draft(let id, let refused): open(id: id, refused: refused)
+    case .outbox:
+      inbox.closeReader()
+      applyFilter(InboxFilter(unread: false))
+      // A message still being restored must not open over the Outbox.
+      restored = nil
+      restoredPages = 0
+      searching = false
+      showsMailboxes = false
+      showOutbox()
     case .incoming(let destination): handle(destination)
     }
   }
@@ -1144,7 +1235,7 @@ struct InboxFilter: Equatable {
 
   func open(
     new: Draft? = nil, id: Draft.ID? = nil, recovering: Bool = false, reminder: Bool = false,
-    forwarding: [@Sendable () async throws -> Data]? = nil
+    forwarding: [@Sendable () async throws -> Data]? = nil, refused: (any Error)? = nil
   ) {
     guard !retired, !opening, composer == nil else { return }
     let draft = new ?? (id == nil ? newMessageSender?.message() : nil)
@@ -1200,6 +1291,7 @@ struct InboxFilter: Equatable {
           composer?.use(
             writing, profile: profile, connections: profileMailboxes, isAlias: { $0 == alias })
         }
+        if let refused { composer?.explainRefusedSend(refused) }
         composer?.mobileOwner = self
         composer?.onKeepEditing = { [weak self] in self?.pending = nil }
         if let forwarding, let composer, let assets = new?.attachments {

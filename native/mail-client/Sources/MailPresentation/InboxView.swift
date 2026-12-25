@@ -91,17 +91,15 @@ nonisolated struct InboxDayMarks {
 }
 
 extension InterfaceCatalog {
-  #if os(macOS)
-    /// The hour and minute, without the leading zero that some regions write.
-    func clock(_ date: Date, zone: TimeZone = .current) -> String {
-      let calendar = override == nil ? Calendar.current : locale.calendar
-      var clock = date.formatted(
-        Date.FormatStyle(locale: locale, calendar: calendar, timeZone: zone).hour().minute())
-      let zero = 0.formatted(.number.locale(locale))
-      if clock.hasPrefix(zero) { clock.removeFirst(zero.count) }
-      return clock
-    }
-  #endif
+  /// The hour and minute, without the leading zero that some regions write.
+  func clock(_ date: Date, zone: TimeZone = .current) -> String {
+    let calendar = override == nil ? Calendar.current : locale.calendar
+    var clock = date.formatted(
+      Date.FormatStyle(locale: locale, calendar: calendar, timeZone: zone).hour().minute())
+    let zero = 0.formatted(.number.locale(locale))
+    if clock.hasPrefix(zero) { clock.removeFirst(zero.count) }
+    return clock
+  }
 
   func rowDate(_ date: Date, now: Date, calendar: Calendar = .autoupdatingCurrent) -> (
     visible: String, spoken: String
@@ -521,6 +519,7 @@ struct MailWindow<Document: View, Settings: View>: View {
 
     /// The iPhone frames call All Inboxes "Inbox" over a subtitle that names it.
     private var title: String {
+      if mobile?.shownOutbox != nil { return catalog.text("outbox.heading") }
       guard let mobile, !(compact && mobile.allInboxes) else { return catalog.text("inbox.title") }
       return mobile.title
     }
@@ -656,6 +655,18 @@ struct MailWindow<Document: View, Settings: View>: View {
   }
 
   @ViewBuilder private func detail(narrow: Bool = false) -> some View {
+    #if os(iOS)
+      if let outbox = mobile?.shownOutbox, let entry = outbox.selectedEntry {
+        MobileOutboxReader(model: outbox, entry: entry, narrow: narrow).id(entry.id)
+      } else {
+        message(narrow: narrow)
+      }
+    #else
+      message(narrow: narrow)
+    #endif
+  }
+
+  @ViewBuilder private func message(narrow: Bool) -> some View {
     if let message = model.selected?.message {
       #if os(macOS)
         let timestamp = message.readerTime(catalog)
@@ -722,6 +733,7 @@ struct MailWindow<Document: View, Settings: View>: View {
       }
     #else
       if let mobile {
+        if let outbox = mobile.shownOutbox { return outbox.summary }
         let unread =
           model.unread > 0
           ? unread : catalog.text(compact ? "inbox.allRead" : "inbox.noUnread")
@@ -813,6 +825,18 @@ struct MailWindow<Document: View, Settings: View>: View {
   #endif
 
   @ViewBuilder private var listContents: some View {
+    #if os(iOS)
+      if let mobile, let outbox = mobile.shownOutbox {
+        MobileOutbox(model: outbox, compact: compact, end: mobile.listEnd)
+      } else {
+        messages
+      }
+    #else
+      messages
+    #endif
+  }
+
+  @ViewBuilder private var messages: some View {
     if let snapshot = model.displayed {
       #if os(iOS)
         let rows = mobile?.visibleRows(snapshot.rows, now: today) ?? snapshot.rows

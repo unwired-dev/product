@@ -13,6 +13,11 @@ public final class MobileScenes {
 
   public func insert(_ scene: MobileScene) { scenes.add(scene) }
 
+  /// Every window reads the Outbox again.
+  public func outgoingChanged() {
+    for scene in scenes.allObjects { Task { await scene.outgoing?.reload() } }
+  }
+
   /// Retires all windows together, so the next repository gets the newest text of a Draft that two
   /// of them show. A background window that retired later would bring back text already discarded.
   public func retire(for next: DraftRepository?) {

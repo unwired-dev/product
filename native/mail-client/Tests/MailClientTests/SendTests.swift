@@ -263,10 +263,10 @@ import Testing
       release: {}, route: { _ in nil }, reconcile: { _ in })
     defer { runtime.retire() }
     var opened = [Draft]()
-    let personal = MacOutgoing(profile: "personal", runtime: runtime, catalog: InterfaceCatalog()) {
+    let personal = Outgoing(profile: "personal", runtime: runtime, catalog: InterfaceCatalog()) {
       opened.append($0)
     }
-    let work = MacOutgoing(profile: "work", runtime: runtime, catalog: InterfaceCatalog()) {
+    let work = Outgoing(profile: "work", runtime: runtime, catalog: InterfaceCatalog()) {
       opened.append($0)
     }
     await work.reload()
@@ -289,7 +289,7 @@ import Testing
     }
     let table = #"{"kind":"table","rows":["# + row("Day", "Room") + "," + row("Monday", "4") + "]}"
     let block = try JSONDecoder().decode(Draft.Block.self, from: Data(table.utf8))
-    #expect(MacOutgoing.text(block) == "Day\tRoom\nMonday\t4")
+    #expect(Outgoing.text(block) == "Day\tRoom\nMonday\t4")
   }
 #endif
 

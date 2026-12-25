@@ -163,7 +163,7 @@ import SwiftUI
   func select(_ id: String, place: MacPlace? = nil) {
     guard let mail, mail === MacRuntime.shared.mail, mail.profiles[id] != nil else { return }
     let connections = mail.connections.filter { mail.profile($0) == id }
-    let outgoing = MacOutgoing(
+    let outgoing = Outgoing(
       profile: id, runtime: mail.refresh, senders: mail.senders, catalog: catalog
     ) {
       [weak self, weak mail] draft in
@@ -473,7 +473,7 @@ import SwiftUI
     return response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
   }
 
-  private func confirm(_ question: MacOutgoing.Question) async -> Bool {
+  private func confirm(_ question: Outgoing.Question) async -> Bool {
     guard !blocked, let mail, let inbox else { return false }
     let alert = NSAlert()
     alert.messageText = question.title

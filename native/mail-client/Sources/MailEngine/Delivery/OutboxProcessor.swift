@@ -11,7 +11,7 @@ import MailDomain
   // Keep a second account lifetime from replacing a prepared Outlook
   // draft between the native upload and the durable handoff.
   private static var preparing = Set<String>()
-  let repository: DraftRepository
+  package let repository: DraftRepository
   let vault: any DeliveryOperations
   let now: () -> Double
   var confirming = Set<[String]>()
@@ -35,6 +35,8 @@ import MailDomain
   private var retries = 0
   /// Try Again takes a message out for a moment before its new attempt joins the Outbox.
   package var retrying: Bool { retries > 0 }
+  /// Told when Send refuses that attempt. No commit reports it to a window that waited for it.
+  var retryRefused: (() -> Void)?
 
   init(
     _ repository: DraftRepository, delivery: any DeliveryOperations,
@@ -234,6 +236,7 @@ import MailDomain
       return (draft, .success(next))
     } catch {
       replaced[entry.id] = nil
+      retryRefused?()
       return (draft, .failure(error))
     }
   }
