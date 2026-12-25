@@ -33,8 +33,21 @@
         let values: [String: Draft.Sender]
         let aliasProfiles: Set<String>
         let revisions: [String: String]
+        /// The providers of each Profile's mailboxes that wait for sign-in and have no worker.
+        let signedOut: [String: [String]]
 
-        init(_ adapter: AppleSession, account: MailboxScope.Account) throws {
+        init(_ session: ApplicationSession, _ adapter: AppleSession, _ current: AccountSession)
+          throws
+        {
+          let account = current.account
+          let drafts = try adapter.drafts(account: account) as? any DeliveryOperations
+          var signedOut: [String: [String]] = [:]
+          for mailbox in current.mailboxes where mailbox.access == .authorizationRequired {
+            guard let profile = try adapter.assignedProfile(mailbox.id) else { continue }
+            let address = try drafts?.sender(mailbox.id)?.address ?? ""
+            signedOut[profile, default: []].append(session.providerName(mailbox, address: address))
+          }
+          self.signedOut = signedOut
           let defaults = try adapter.defaultSenders(account: account)
           aliasProfiles = Set(defaults.filter { $0.value.isAlias }.keys)
           values = defaults.mapValues {
@@ -107,7 +120,7 @@
           let refresh = session.refresh, refresh.workers.first?.scope.account == current.account
         {
           runtime = refresh
-          sending = session.adapter.flatMap { try? Sending($0, account: current.account) }
+          sending = session.adapter.flatMap { try? Sending(session, $0, current) }
           if let pins { Task { await pins.reconnect() } }
         } else {
           runtime = nil
@@ -345,6 +358,7 @@
           scene?.updateDefaults(
             sending?.values ?? [:], revisions: sending?.revisions,
             aliasProfiles: sending?.aliasProfiles ?? [])
+          scene?.signedOut = sending?.signedOut ?? [:]
         }
         .onChange(of: installation.ready) { route() }
         .alert(catalog.text("notifications.changeFailed"), isPresented: $notificationFailed) {
@@ -488,7 +502,7 @@
             ) { await session.retry(worker.scope.connection.id) }
           }
           guard let first = runtime.workers.first else { return }
-          let sending = try MobileInstallation.Sending(adapter, account: first.scope.account)
+          let sending = try MobileInstallation.Sending(session, adapter, active)
           let next = MobileScene(
             connections: connections, drafts: runtime.drafts, outbox: runtime.outbox,
             catalog: session.catalog,
@@ -499,6 +513,7 @@
           next.authorize = authorize
           next.updateDefaults(
             sending.values, revisions: sending.revisions, aliasProfiles: sending.aliasProfiles)
+          next.signedOut = sending.signedOut
           installation.scenes.insert(next)
           scene = next
         } catch {

@@ -513,7 +513,12 @@
     @State private var failed = false
     @State private var signingOut = false
     // The new account's Recovery Key, which must be confirmed before this device signs out.
-    @State private var unconfirmedKey: String?
+    @State private var unconfirmedKey: UnconfirmedKey?
+    // Each sign-out has its own, so a check that a cancelled one started cannot finish the next.
+    private struct UnconfirmedKey: Identifiable {
+      let id = UUID()
+      let key: String
+    }
     private enum Provider: String, Identifiable {
       case gmail, icloud, microsoft, other
       var id: Self { self }
@@ -935,7 +940,9 @@
         isPresented: $signingOut, title: text("accountRemoval.signOut"),
         action: text("accountRemoval.signOut"), message: text("accountRemoval.signOutConfirm")
       ) {
-        do { unconfirmedKey = try firstRecoveryKey() } catch { failed = true; return }
+        do { unconfirmedKey = try firstRecoveryKey().map(UnconfirmedKey.init) } catch {
+          failed = true; return
+        }
         if unconfirmedKey == nil { perform { try await $0.signOut() } }
       }
     }
@@ -960,8 +967,8 @@
       #endif
     }
 
-    private func recoveryKeyStep(_ key: String, _ account: AccountSession) -> some View {
-      RecoveryKeyStep(key: key, catalog: catalog, window: { window }) { command in
+    private func recoveryKeyStep(_ step: UnconfirmedKey, _ account: AccountSession) -> some View {
+      RecoveryKeyStep(key: step.key, catalog: catalog, window: { window }) { command in
         #if REGISTRATION
           guard let window else { throw SessionFailure.unavailable }
           _ = try await session.perform(in: window) {
@@ -969,7 +976,7 @@
           }
         #endif
         // Cancel, or another account, ends the sign-out while the key is checked.
-        guard unconfirmedKey == key else { return }
+        guard unconfirmedKey?.id == step.id else { return }
         unconfirmedKey = nil
         perform { try await $0.signOut() }
       }
@@ -2137,12 +2144,7 @@
             }
         }
       }
-      .fullScreenCover(
-        isPresented: Binding(
-          get: { unconfirmedKey != nil }, set: { if !$0 { unconfirmedKey = nil } })
-      ) {
-        if let unconfirmedKey { recoveryKeyStep(unconfirmedKey, account) }
-      }
+      .fullScreenCover(item: $unconfirmedKey) { recoveryKeyStep($0, account) }
     }
 
     private func choose(_ provider: Provider) {
