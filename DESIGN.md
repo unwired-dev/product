@@ -776,7 +776,9 @@ form accessories, keyboards, status bar).
   Compact
   layouts present the composer as a sheet. Order: body, attachments,
   Subject, To, then Cc and Bcc, which a trailing "Cc/Bcc" control on the To
-  field reveals together. The sender is a From pop-up beside Send. The Send
+  field reveals together. The Swift iPhone and iPad composer always shows Cc, and offers Bcc
+  at the end of its row while Cc is edited
+  ([#4608](https://github.com/unwired-dev/product/issues/4608)). The sender is a From pop-up beside Send. The Send
   button's menu, a long press on iPhone and iPad and a right click on the Mac,
   lists Remind Me to Send… after Send Later; no composer carries a reminder bell.
   The Mac New Message window has no composer header or bottom row: its toolbar
