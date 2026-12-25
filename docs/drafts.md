@@ -219,7 +219,8 @@ transport and known native exit gaps.
   the Authorization Needed banner under From with **Sign In…** (at the
   accessibility text sizes it scrolls with the Draft, and a docked reply's From
   leaves Send for a row of its own beneath the header, as the iPad card's does
-  ([#2882](https://github.com/unwired-dev/product/issues/2882))), and the other
+  ([#2882](https://github.com/unwired-dev/product/issues/2882)); in the Swift composer a
+  docked reply's From stays beside Send, below the fields), and the other
   reasons the Outbox finds before Send show among the composer's notices. An address
   already in To, Cc or Bcc is not added again and shows **Already added**. Once Cc
   or Bcc is shown or holds a recipient or text, both stay shown for that Draft.
@@ -853,7 +854,8 @@ saves as Mail does:
 On iPhone and iPad editing leaves the stored Draft unchanged and no save status is shown, as in
 Mail: the Draft is stored only on **Save Draft** or **Send**. **Close** removes an
 empty Draft and closes an unchanged one at once; otherwise **Delete Draft** and
-**Save Draft** open over **Close** and grow out of it, and a tap outside them keeps editing; VoiceOver
+**Save Draft** open over **Close** and grow out of it (a docked Swift reply has no **Close**, so they
+open from its title), and a tap outside them keeps editing; VoiceOver
 keeps to the question, and offers the area outside it as **Keep Editing**.
 **Save Draft** first turns any address still being typed into a recipient; text that
 is not a valid address keeps the composer open until it is corrected or removed. It

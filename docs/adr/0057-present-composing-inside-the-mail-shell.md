@@ -4,7 +4,7 @@ status: accepted
 
 # Present composing inside the mail shell
 
-## Swift iPad control placement amendment, 2026-12-25
+## Swift iPhone and iPad control placement amendment, 2026-12-25
 
 On regular-width iPad the Swift composer keeps attachments, Subject, To, Cc and Bcc
 at the bottom of the composer while the body scrolls above them, as the approved
@@ -19,6 +19,8 @@ amendment. The card and the expanded composer have Close, the title, From and Se
 header, with From in a row beneath it only at the accessibility text sizes, and Expand or
 Collapse and Discard in the format bar. A docked reply has From and Send in a fixed row
 below its fields, Expand and Discard in its header, and no Close button.
+
+The compact header centers its title, as the approved iPhone frames do.
 
 ## iPad placement amendment, 2026-11-13
 

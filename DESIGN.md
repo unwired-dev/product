@@ -730,7 +730,8 @@ form accessories, keyboards, status bar).
   Mac frames. A read selection offers Mark as Unread. iPhone
   and iPad show a panel attached to the top with the input, Cancel and 44pt rows;
   iPad keeps the command input in the Inbox heading and in the reader and
-  composer headers too. The [regular-width iPad composer](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3137-794)
+  composer headers too, except a docked reply's in the Swift client, whose
+  frames draw none. The [regular-width iPad composer](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3137-794)
   orders its top bar Close, New Message, Commands, From and Send. The 200 × 32.2pt
   input omits the ⌘K key cap. It focuses in place with an esc key cap and a
   460pt palette aligned to its leading edge 8pt below it. The format bar and
@@ -808,6 +809,7 @@ form accessories, keyboards, status bar).
   fifth of its size, as a system menu opens over its button; a tap outside it
   keeps editing. The approved frames still draw it beneath Close; the owner chose
   the placement over Close ([#2610](https://github.com/unwired-dev/product/issues/2610)).
+  A docked Swift reply has no Close, so the question opens from its title.
 - **Compose:** Compose Format Bar (text style, bold, italic, underline,
   strikethrough, inline code, lists, link, the Writing tools sparkles menu with
   Rewrite, Suggest Reply, Proofread, Break into Paragraphs, Translate, Expand
