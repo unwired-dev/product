@@ -338,7 +338,10 @@ extension InterfaceCatalog {
   /// "PDF · 291 KB", or why the file is not there yet.
   func detail(_ file: DraftAsset) -> String {
     guard file.state == .complete, let size = file.size else {
-      return text("drafts.assets.status." + (file.state == .importing ? "importing" : "notAdded"))
+      let status =
+        file.state == .importing
+        ? "importing" : file.reason == "too-large" ? "tooLarge" : "notAdded"
+      return text("drafts.assets.status." + status)
     }
     let type = URL(filePath: file.name).pathExtension.uppercased()
     let bytes = fileSize(size)

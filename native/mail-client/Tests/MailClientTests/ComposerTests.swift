@@ -516,14 +516,28 @@ private let sender = Draft.Sender(
     #expect(kept.id == failed.id && kept.state == .failed && model.sendProblem == .attachment)
     model.remove(kept)
     #expect(model.sendProblem == nil)
-    // Removing a photo that is still loading lets the composer close.
-    let slow = ComposerModel.asset(URL(filePath: "/Photo.heic"))
-    await model.attach(slow) {
-      model.remove(slow)
+    let large = ComposerModel.asset(URL(filePath: "/Photo.heic"))
+    await model.attach(large) { () -> (name: String?, bytes: Data) in throw DraftFailure.tooLarge }
+    let refused = try #require(model.draft.attachments?.last)
+    #expect(refused.id == large.id && refused.reason == "too-large")
+    #expect(shippedCatalog().detail(refused).contains("too large"))
+  }
+
+  @Test(arguments: [true, false]) @MainActor
+  func aRemovedPhotoLetsTheComposerClose(whileLoading: Bool) async throws {
+    let vault = DraftFixture()
+    let model = try await openComposer(vault)
+    let photo = ComposerModel.asset(URL(filePath: "/Photo.heic"))
+    func discard() async {
+      if let listed = model.draft.attachments?.first { model.remove(listed) }
       await model.perform(.discard)
+    }
+    if !whileLoading { vault.beforeStore = discard }
+    await model.attach(photo) {
+      if whileLoading { await discard() }
       return (name: "IMG_2.jpeg", bytes: Data([2]))
     }
-    #expect(model.closed && model.draft.attachments == [added])
+    #expect(model.closed && model.problem == nil && model.draft.attachments == nil)
   }
 
   @Test @MainActor func formatBarFollowsTheEditorAndItsUndo() async throws {

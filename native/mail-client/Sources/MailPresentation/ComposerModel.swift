@@ -448,9 +448,10 @@ import UniformTypeIdentifiers
       try await session.checkpoint()
       guard !detached, draft.assets.contains(asset) else { return }
       let (name, bytes) = try await load()
-      guard !detached, !Task.isCancelled, draft.assets.contains(asset),
-        bytes.count <= 25 * 1024 * 1024
-      else { throw DraftFailure.invalid }
+      guard !detached, !Task.isCancelled, draft.assets.contains(asset) else {
+        throw DraftFailure.invalid
+      }
+      guard bytes.count <= DraftAsset.limit else { throw DraftFailure.tooLarge }
       if let name, let index = draft.attachments?.firstIndex(of: asset) {
         let named = Self.asset(URL(filePath: name))
         asset.name = named.name
@@ -463,6 +464,7 @@ import UniformTypeIdentifiers
       edit { draft in
         if let index = draft.attachments?.firstIndex(of: asset) {
           draft.attachments?[index].state = .failed
+          if error as? DraftFailure == .tooLarge { draft.attachments?[index].reason = "too-large" }
         }
       }
       problem = .attachment

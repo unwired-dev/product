@@ -118,7 +118,8 @@
             guard let photo = try await item.loadTransferable(type: PickedPhoto.self) else {
               throw DraftFailure.unavailable
             }
-            return (photo.name, photo.bytes)
+            guard let bytes = photo.bytes else { throw DraftFailure.tooLarge }
+            return (photo.name, bytes)
           }
         }
       }
@@ -128,10 +129,14 @@
   /// A photo with its file name, which the picker's data alone does not carry.
   private struct PickedPhoto: Transferable {
     let name: String
-    let bytes: Data
+    /// Nothing for a photo over the limit, which is never read.
+    let bytes: Data?
     static var transferRepresentation: some TransferRepresentation {
       FileRepresentation(importedContentType: .image) {
-        PickedPhoto(name: $0.file.lastPathComponent, bytes: try Data(contentsOf: $0.file))
+        let size = try $0.file.resourceValues(forKeys: [.fileSizeKey]).fileSize
+        return PickedPhoto(
+          name: $0.file.lastPathComponent,
+          bytes: (size ?? 0) > DraftAsset.limit ? nil : try Data(contentsOf: $0.file))
       }
     }
   }
@@ -979,6 +984,7 @@
     @Environment(\.dynamicTypeSize) private var typeSize
     @FocusState private var focused: Bool
     @State private var entry: LinkEntry
+    static let width = 340 * MailScale.ipadList
     private func label(_ name: String) -> String { catalog.text("drafts.link." + name) }
 
     init(
@@ -1054,7 +1060,7 @@
         .buttonStyle(.plain)
       }
       .font(.subheadline).foregroundStyle(colors.primary)
-      .padding(14 * MailScale.ipadList).frame(width: 340 * MailScale.ipadList)
+      .padding(14 * MailScale.ipadList).frame(width: Self.width)
       .background { ArrowlessPopover(above: false, gap: 0) }
       // The system still takes the hidden arrow's height from the content, which would center it.
       .frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
@@ -1164,6 +1170,13 @@
       return MailSpacing.m
     }
 
+    /// The system centers a popover on its anchor. One of the same width aligns their leading edges.
+    private var linkAnchor: CGRect {
+      guard linking != nil else { return .zero }
+      let link = model.editor.selectedRect
+      return CGRect(x: link.minX - 8.5, y: link.minY, width: LinkEditor.width, height: link.height)
+    }
+
     private var bodyHeight: CGFloat {
       let draft = model.draft
       let extras =
@@ -1189,10 +1202,10 @@
               editor: model.editor, label: catalog.text("drafts.body"), regular: regular,
               minHeight: bodyHeight
             )
+            // The body keeps focus under the Format panel, so a tap brings the keyboard back.
+            .simultaneousGesture(TapGesture().onEnded { model.editor.showFormat(false) })
             .popover(
-              item: $linking,
-              attachmentAnchor: .rect(.rect(linking == nil ? .zero : model.editor.selectedRect)),
-              arrowEdge: .top
+              item: $linking, attachmentAnchor: .rect(.rect(linkAnchor)), arrowEdge: .top
             ) { target in
               LinkEditor(target, model: model, catalog: catalog, regular: regular) {
                 linking = nil
