@@ -1909,7 +1909,9 @@ Each is unavailable where the list ends. A message that leaves the Unread
 filter when it opens keeps its place for the next step. At the last loaded
 message the reader loads older mail, except in Search. After either, Back
 returns to the message that was open last or, once it left the list, to the
-nearest one still there. A message held outside the list has neither.
+nearest one still there. A message held outside the list has neither. Nor has
+a wide iPhone, whose list stays beside the reader and does not move when the
+reader closes.
 
 The reader’s More menu and row accessibility actions offer Move to Spam
 only for writable messages outside Spam and Trash. The action includes
