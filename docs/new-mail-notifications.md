@@ -30,6 +30,13 @@ Until you choose,
 either version can silence an alert. For example, 09:00–10:00 and 17:00–18:00
 silence both periods and leave the hours between them open.
 
+**Preview Sample Notification**, the last row under Profile Interruptions, shows a
+system notification from a sample sender. It follows the device's Lock Screen and
+Sound choices, so with **New mail** chosen it says only that. The banner is the
+confirmation. Quiet does not hold it back, because the person asked for it. Until
+notifications are allowed, **Preview** is unavailable and the row says **Allow
+notifications to preview**.
+
 The settings and navigation below describe the maintained release clients.
 
 ## Settings
