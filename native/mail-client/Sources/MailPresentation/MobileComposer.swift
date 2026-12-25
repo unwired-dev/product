@@ -1203,6 +1203,7 @@
               minHeight: bodyHeight
             )
             // The body keeps focus under the Format panel, so a tap brings the keyboard back.
+            // swiftlint:disable:next accessibility_trait_for_button
             .simultaneousGesture(TapGesture().onEnded { model.editor.showFormat(false) })
             .popover(
               item: $linking, attachmentAnchor: .rect(.rect(linkAnchor)), arrowEdge: .top
