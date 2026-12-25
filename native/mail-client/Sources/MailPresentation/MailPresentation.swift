@@ -662,8 +662,8 @@ import Observation
     } else {
       message.failed = false
       message.turn = .waiting
-      readNext()
     }
+    readNext()
   }
 
   /// Reads a message's body once it comes near the screen, again if it rested meanwhile.

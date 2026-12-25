@@ -65,6 +65,12 @@ extension IMAPState {
   }
 }
 
+extension MailboxProjection.Coverage {
+  fileprivate func repeats(_ row: MailboxWorker.Row) -> Bool {
+    row.imap.map { virtualFolders.contains($0.folder) } == true
+  }
+}
+
 extension MailboxWorker {
   // Search and paging can hide siblings. Resolve them from the same saved
   // folders as Pins, but group IMAP by conversation rather than by individual UID.
@@ -105,6 +111,17 @@ extension MailboxWorker {
       guard let folder = row.source.imap?.folder else { return saved.removed(row) != nil }
       return folder != "INBOX" && status.protectedFolders.contains(folder)
     }
+    // \All and \Flagged can repeat a message of Spam or Trash. One found only there counts once those
+    // folders are known not to hold it.
+    let sources = saved.rows.filter { !status.repeats($0.source) }
+    let outside = Set(sources.filter { !apart($0) }.compactMap(\.source.copy))
+    let removed = Set(sources.filter(apart).map(\.source.copy))
+    func belongs(_ row: MailboxProjection.Row) -> Bool {
+      guard status.repeats(row.source) else { return true }
+      guard let copy = row.source.copy else { return false }
+      return outside.contains(copy)
+        || status.knowsProtected && removed.isDisjoint(with: [copy, nil])
+    }
     let side = saved.removed(opened), alone = apart(opened)
     if !alone { try await requireRoles(of: saved, thread: thread, in: inbox) }
     // The saved scan can know the opened message's Message-ID from history alone.
@@ -113,7 +130,7 @@ extension MailboxWorker {
     return saved.rows.sorted(by: MailboxProjection.Row.newer).filter { row in
       row.id != opened.id && apart(row) == alone && saved.removed(row) == side
         // A server can have several Trash or Spam folders.
-        && (!alone || row.source.imap?.folder == folder)
+        && (alone ? row.source.imap?.folder == folder : belongs(row))
         && row.source.imap.map { status.draftFolders.contains($0.folder) } != true
         && !(status.graph && row.message.isLegacySentDraft)
         && (row.source.copy.map { copies.insert($0).inserted } ?? true)
@@ -121,12 +138,12 @@ extension MailboxWorker {
   }
 
   /// A partial LIST keeps the saved mail of a folder it leaves out, but not its role. The Thread's
-  /// mail there could be a draft or in Trash, unless a listed folder holds the same message.
+  /// mail there could be a draft or in Trash, unless a listed folder holds the same message itself.
   private func requireRoles(of saved: MailboxProjection, thread: String, in inbox: Inbox)
     async throws
   {
     let (base, state, initial) = try await savedState(.pins, in: inbox)
-    guard base.revision.number == saved.coverage.first?.revision else {
+    guard let status = saved.coverage.first, base.revision.number == status.revision else {
       throw MailboxFailure.conflict
     }
     guard let imap = state.imap else { return }
@@ -136,7 +153,7 @@ extension MailboxWorker {
     coverage.folders = Set(kept).filter { !listed.contains(Data($0.utf8)) }.sorted()
     guard !coverage.folders.isEmpty else { return }
     coverage.revealed = .max
-    let copies = Set(saved.rows.compactMap(\.source.copy))
+    let copies = Set(saved.rows.map(\.source).filter { !status.repeats($0) }.compactMap(\.copy))
     let rows = try await savedRows(
       state, window: inbox.id, allFolders: true, scan: true, previous: nil, coverage: &coverage)
     try await validateScan(base)

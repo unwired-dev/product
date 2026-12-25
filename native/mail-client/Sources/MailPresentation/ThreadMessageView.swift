@@ -12,8 +12,8 @@ struct ThreadMessageView<Document: View>: View {
   /// header.
   let leads: Bool
   let catalog: InterfaceCatalog
-  /// Tells the Thread where the body starts, below a header that can change its height.
-  let moved: (CGFloat) -> Void
+  /// Tells the Thread where the body is, below a header that can change its height.
+  let moved: (CGRect) -> Void
   // What the message took below its header, which stays while its body is away.
   @State private var bodyHeight: CGFloat?
   @AppStorage(MessageZoom.defaultKey) private var storedZoom = 100
@@ -57,8 +57,8 @@ struct ThreadMessageView<Document: View>: View {
         colors.rule.frame(height: 1).padding(.bottom, bodyInset)
       }
       content(of: message)
-        .onGeometryChange(for: CGFloat.self) {
-          $0.frame(in: .named(ReadingPlace.content)).minY
+        .onGeometryChange(for: CGRect.self) {
+          $0.frame(in: .named(ReadingPlace.content))
         } action: {
           moved($0)
         }

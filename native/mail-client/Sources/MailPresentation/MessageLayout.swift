@@ -30,10 +30,10 @@ import WebKit
   /// Moves the reader with what it shows, by the distance that text moved inside the document.
   @ObservationIgnored var hold: ((CGFloat) -> Void)?
 
-  /// Everything below `edge` moved by `distance`.
-  func resize(to height: CGFloat, moving distance: CGFloat, below edge: CGFloat) {
+  /// The text at the top of the screen moved by `distance`.
+  func resize(to height: CGFloat, moving distance: CGFloat) {
     if self.height != height { self.height = height }
-    if distance != 0, edge <= visible.lowerBound { hold?(distance) }
+    if distance != 0 { hold?(distance) }
   }
 }
 
@@ -42,7 +42,7 @@ extension EnvironmentValues {
 }
 
 /// Only the app supplies code. Keep the range and the message itself in WebKit's isolated world.
-public final class MessageLayout: NSObject, WKScriptMessageHandler {
+public final class MessageLayout: NSObject, WKScriptMessageHandlerWithReply {
   private static let handler = "documentLayout"
   private weak var view: WKWebView?
   private weak var viewport: DocumentViewport?
@@ -50,7 +50,7 @@ public final class MessageLayout: NSObject, WKScriptMessageHandler {
   public func attach(to view: WKWebView, in viewport: DocumentViewport?) {
     self.view = view
     self.viewport = viewport
-    view.configuration.userContentController.add(
+    view.configuration.userContentController.addScriptMessageHandler(
       self, contentWorld: .defaultClient, name: Self.handler)
   }
 
@@ -67,28 +67,32 @@ public final class MessageLayout: NSObject, WKScriptMessageHandler {
     let measured = try await view?.callAsyncJavaScript(
       """
       const root = document.documentElement, body = document.body;
-      const layout = (top) => {
-        let mark, image, element;
-        for (let x = 1; top > 0 && x < root.clientWidth; x++) {
-          const hit = document.elementFromPoint(x, top + 1);
+      // The text on a line, or else what is there.
+      const find = (y, step) => {
+        let image, element;
+        for (let x = 1; x < root.clientWidth; x += step) {
+          const hit = document.elementFromPoint(x, y);
           const picture = hit?.closest('img, [data-remote]');
           if (picture) {
             image ??= picture;
             continue;
           }
           if (hit && hit !== root && hit !== body) element ??= hit;
-          const range = document.caretRangeFromPoint(x, top + 1);
+          const range = document.caretRangeFromPoint(x, y);
           if (range?.startContainer.nodeType !== Node.TEXT_NODE ||
               range.startOffset >= range.startContainer.length) continue;
           range.setEnd(range.startContainer, range.startOffset + 1);
           // Allow line leading, but not text on a tall image’s distant baseline.
           const rect = range.getBoundingClientRect();
           const leading = rect.height / 2;
-          if (rect.height && rect.top <= top + 1 + leading && rect.bottom >= top + 1 - leading) {
-            mark = range;
-            break;
+          if (rect.height && rect.top <= y + leading && rect.bottom >= y - leading) {
+            return { mark: range };
           }
         }
+        return { image, element };
+      };
+      const layout = (top) => {
+        const { mark, image, element } = top > 0 ? find(top + 1, 1) : {};
         // A wrapping container can grow below its image when the text reflows.
         const anchor = mark ?? image ?? element;
         const before = anchor?.getBoundingClientRect();
@@ -128,21 +132,29 @@ public final class MessageLayout: NSObject, WKScriptMessageHandler {
         const end = box.bottom - margin * (box.width / body.offsetWidth || 1);
         return Math.max(1, end, beside) + bar;
       };
-      const report = (moved, edge) => {
+      const report = (moved) => {
         const size = height();
         if (!Number.isFinite(size)) return false;
-        webkit.messageHandlers[name].postMessage([size, moved, edge]);
+        webkit.messageHandlers[name].postMessage([size, moved]);
         globalThis.reportNear?.();
         return true;
       };
-      // An element that changed its size moves what is below its old bottom.
-      globalThis.arrange = (element, bottom) => {
+      // Changes an element and keeps the text at the top of the screen in place. Between two lines
+      // that is the next one, unless the element is on the screen itself.
+      globalThis.arrange = async (element, change) => {
+        const [top, end] = element ? await webkit.messageHandlers[name].postMessage([]) : [0, 0];
+        const place = (box) => box.getBoundingClientRect();
+        const bottom = element && place(element).bottom, above = element && bottom <= top;
+        let mark = top > 0 ? find(top + 1, 1).mark : undefined;
+        for (let y = top + 9; above && !mark && y < end; y += 8) mark = find(y, 8).mark;
+        const before = mark && place(mark).top;
+        change?.();
         if (!root.clientWidth) return;
         layout(0);
-        report(element ? element.getBoundingClientRect().bottom - bottom : 0, bottom ?? 0);
+        report(mark ? place(mark).top - before : above ? place(element).bottom - bottom : 0);
       };
       window.onresize = () => arrange();
-      return !root.clientWidth || report(layout(top), 0);
+      return !root.clientWidth || report(layout(top));
       """, arguments: ["scale": scale, "fit": fitWide, "top": top, "name": Self.handler],
       contentWorld: .defaultClient)
     guard view == nil || measured as? Bool == true else { throw LayoutError.invalid }
@@ -150,9 +162,13 @@ public final class MessageLayout: NSObject, WKScriptMessageHandler {
 
   public func userContentController(
     _ controller: WKUserContentController, didReceive message: WKScriptMessage
-  ) {
-    guard let layout = message.body as? [Double], layout.count == 3 else { return }
-    viewport?.resize(to: layout[0].rounded(.up), moving: layout[1], below: layout[2])
+  ) async -> (Any?, String?) {
+    if let layout = message.body as? [Double], layout.count == 2 {
+      viewport?.resize(to: layout[0].rounded(.up), moving: layout[1])
+    }
+    // An arrangement asks which part is on the screen just before it changes anything.
+    let visible = viewport?.visible ?? 0...0
+    return ([visible.lowerBound, visible.upperBound], nil)
   }
 
   private enum LayoutError: Error { case invalid }

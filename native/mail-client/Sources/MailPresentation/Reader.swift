@@ -333,12 +333,12 @@ struct Reader<Document: View>: View {
   }
   @ObservationIgnored private var screen = CGRect.zero
   @ObservationIgnored private var thread: ArraySlice<ThreadMessage> = []
-  // Where each body starts.
-  @ObservationIgnored private var tops = [ThreadMessage.ID: CGFloat]()
+  // Where each body is. A message ends with its body.
+  @ObservationIgnored private var bodies = [ThreadMessage.ID: CGRect]()
 
-  func moved(_ id: ThreadMessage.ID, to top: CGFloat) {
-    let previous = tops.updateValue(top, forKey: id)
-    if let previous { hold(top - previous, in: id) }
+  func moved(_ id: ThreadMessage.ID, to body: CGRect) {
+    let previous = bodies.updateValue(body, forKey: id)
+    if let previous { hold(body.minY - previous.minY, in: id) }
   }
 
   func hold(_ distance: CGFloat, in message: ThreadMessage.ID) {
@@ -350,21 +350,21 @@ struct Reader<Document: View>: View {
 
   func scrolled(to next: CGRect) {
     screen = next
-    guard scrolling else { return }
+    guard scrolling, !thread.isEmpty else { return }
     // The topmost message on the screen, unless its body is still to come and would push one that
     // is there already.
-    // The bodies start in order, so a long Thread takes no walk on every frame.
+    // The messages end in order, so a long Thread takes no walk on every frame.
     var low = thread.startIndex, high = thread.endIndex - 1
     while low < high {
       let middle = (low + high) / 2
-      if tops[thread[middle + 1].id] ?? .infinity > next.minY {
+      if bodies[thread[middle].id]?.maxY ?? .infinity > next.minY {
         high = middle
       } else {
         low = middle + 1
       }
     }
-    let visible = thread[low...].prefix { tops[$0.id] ?? .infinity < next.maxY }
-    anchor = (visible.first { $0.body != nil } ?? visible.first)?.id ?? anchor
+    let visible = thread[low...].prefix { bodies[$0.id]?.minY ?? .infinity < next.maxY }
+    anchor = (visible.first { $0.body != nil } ?? thread[low]).id
   }
 
   /// When the message in place leaves the Thread, the one after it takes over, or the one before.
@@ -375,7 +375,7 @@ struct Reader<Document: View>: View {
     for message in next {
       message.viewport.hold = { [weak self, id = message.id] in self?.hold($0, in: id) }
     }
-    tops = tops.filter { kept.contains($0.key) }
+    bodies = bodies.filter { kept.contains($0.key) }
     guard let anchor, !kept.contains(anchor), let index = previous.firstIndex(of: anchor)
     else { return }
     self.anchor =

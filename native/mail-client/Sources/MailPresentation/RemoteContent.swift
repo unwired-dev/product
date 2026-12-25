@@ -232,11 +232,12 @@ public final class RemoteImageHost: NSObject, WKScriptMessageHandler {
       if (slot.dataset.width) image.style.width = slot.dataset.width + 'px';
       image.src = source;
       await image.decode();
-      if (withdrawals !== remoteWithdrawals) return;
-      const before = slot.getBoundingClientRect();
-      remoteImages.set(slot, [...slot.childNodes]);
-      slot.replaceChildren(image);
-      globalThis.arrange?.(slot, before.bottom);
+      const replace = () => {
+        if (withdrawals !== remoteWithdrawals || remoteImages.has(slot)) return;
+        remoteImages.set(slot, [...slot.childNodes]);
+        slot.replaceChildren(image);
+      };
+      if (globalThis.arrange) await arrange(slot, replace); else replace();
       reportNear();
       """, arguments: ["source": source, "index": index], contentWorld: .defaultClient)
     if self.access?.authorized != true { await hide() }

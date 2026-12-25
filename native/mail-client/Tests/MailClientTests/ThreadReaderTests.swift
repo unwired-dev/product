@@ -89,18 +89,70 @@
       await window.close()
     }
 
+    private typealias Box = (name: String, role: String?, messages: [IMAPState.Message])
+
+    private func saved(_ uid: UInt32, _ folder: String, at second: Int, _ messageID: String)
+      -> IMAPState.Message
+    {
+      IMAPState.Message(
+        id: "1.\(uid).\(folder)", folder: folder, uidValidity: 1, uid: uid, sender: "Ana",
+        address: "ana@example.org", subject: "Lisbon", preview: "",
+        receivedAt: "2026-12-01T10:00:0\(second).000Z", unread: false,
+        messageID: "<\(messageID)@example.org>", thread: "<1@example.org>")
+    }
+
+    private func state(of boxes: [Box], whole: Bool = true) -> IMAPState {
+      IMAPState(
+        folders: boxes.map {
+          .init(name: $0.name, roles: $0.role.map { [$0] } ?? [], selectable: true, delimiter: nil)
+        },
+        mailboxes: boxes.map {
+          .init(
+            name: $0.name,
+            cache: .init(
+              uidValidity: 1, uidNext: 9, messages: $0.messages, whole: whole, synchronizedAt: nil))
+        })
+    }
+
+    // A server's \All and \Flagged can also list what is in Spam and Trash.
+    @Test(arguments: ["all", "flagged"])
+    func aVirtualIMAPFolderDoesNotBringBackSpamOrTrash(role: String) async throws {
+      let boxes: [Box] = [
+        ("INBOX", nil, [saved(1, "INBOX", at: 1, "1")]),
+        ("Sent", "sent", [saved(1, "Sent", at: 2, "2")]),
+        ("Drafts", "drafts", [saved(1, "Drafts", at: 3, "3")]),
+        ("Junk", "junk", [saved(1, "Junk", at: 4, "4")]),
+        ("Trash", "trash", [saved(1, "Trash", at: 5, "5")]),
+        // The last one was archived, and is nowhere else.
+        ("Virtual", role, (1...6).map { saved(UInt32($0), "Virtual", at: $0, "\($0)") }),
+      ]
+      func found(_ state: IMAPState) async throws -> [String] {
+        let imap = IMAPFixture()
+        _ = try await imap.commit(
+          document: state.encoded(over: nil), expectedRevision: imap.read().revision)
+        let window = try SearchCoordinator(
+          account: imap.scope.account, profile: "personal",
+          workers: [MailboxWorker(mailbox: imap, profile: "personal")])
+        defer { Task { await window.close() } }
+        return try await companions(of: "1.1.INBOX", in: window)
+      }
+      let all = try await found(state(of: boxes))
+      #expect(all.count == 2 && all.first == "1.6.Virtual")
+      #expect(["1.2.Virtual", "1.1.Sent"].contains(all.last))
+
+      // Until all of Spam and Trash is saved, what only the virtual folder lists could be there.
+      let some = try await found(state(of: boxes, whole: false))
+      #expect(some.count == 1 && ["1.2.Virtual", "1.1.Sent"].contains(some.first))
+
+      // Its copy says nothing about a folder that LIST leaves out.
+      var unlisted = state(of: boxes)
+      unlisted.folders.removeAll { $0.name == "Trash" }
+      await #expect(throws: MailboxFailure.unavailable) { try await found(unlisted) }
+    }
+
     @Test func anIMAPThreadCountsCopiesInSeveralFoldersOnce() async throws {
       let imap = IMAPFixture()
-      func saved(_ uid: UInt32, _ folder: String, at second: Int, _ messageID: String)
-        -> IMAPState.Message
-      {
-        IMAPState.Message(
-          id: "1.\(uid).\(folder)", folder: folder, uidValidity: 1, uid: uid, sender: "Ana",
-          address: "ana@example.org", subject: "Lisbon", preview: "",
-          receivedAt: "2026-12-01T10:00:0\(second).000Z", unread: false,
-          messageID: "<\(messageID)@example.org>", thread: "<1@example.org>")
-      }
-      let boxes: [(name: String, role: String?, messages: [IMAPState.Message])] = [
+      let boxes: [Box] = [
         ("INBOX", nil, [saved(1, "INBOX", at: 1, "1")]),
         ("Archive", "archive", [saved(1, "Archive", at: 1, "1"), saved(2, "Archive", at: 2, "2")]),
         ("Sent", "sent", [saved(1, "Sent", at: 2, "2"), saved(2, "Sent", at: 3, "3")]),
@@ -109,16 +161,7 @@
         ("Trash", "trash", [saved(1, "Trash", at: 4, "4"), saved(2, "Trash", at: 6, "6")]),
         ("Deleted", "trash", [saved(1, "Deleted", at: 7, "7")]),
       ]
-      var state = IMAPState(
-        folders: boxes.map {
-          .init(name: $0.name, roles: $0.role.map { [$0] } ?? [], selectable: true, delimiter: nil)
-        },
-        mailboxes: boxes.map {
-          .init(
-            name: $0.name,
-            cache: .init(
-              uidValidity: 1, uidNext: 9, messages: $0.messages, whole: true, synchronizedAt: nil))
-        })
+      var state = state(of: boxes)
       // An older Spam choice can name a folder that the server has marked as Trash since.
       state.folders[5].roles.append("junk")
       _ = try await imap.commit(
@@ -322,7 +365,7 @@
 
       // Away from the screen a message returns its images, and those that waited take their room.
       // They wait longer while they could move the text at the top of the screen.
-      older.viewport.resize(to: 700, moving: 0, below: 0)
+      older.viewport.resize(to: 700, moving: 0)
       older.viewport.visible = 100...600
       model.approach(newer, to: .away)
       #expect(newer.body == nil && shown(older) == [])
@@ -515,6 +558,33 @@
       #expect(near.body == nil)
     }
 
+    // Bodies that scrolled off the screen can still hold both of the connection's reads.
+    @Test(.hangLimit) @MainActor func tryAgainOnTheOpenMessageTakesAReadFromThoseAway() async throws
+    {
+      let gmail = Gmail(count: 3)
+      let (model, _, observing) = try await reader(of: gmail, opening: "1") {
+        for id in ["2", "3"] {
+          try await gmail.cache(
+            Self.body(id), id: id, protectedIDs: [], revision: gmail.read().revision)
+        }
+        await gmail.failRequests(.unavailable)
+      }
+      defer { observing.cancel() }
+      let open = try #require(model.open)
+      try await waitUntil { open.failed }
+      await gmail.failRequests(nil)
+      for message in model.thread.prefix(2) {
+        let read = Gate()
+        await gmail.beforeBody { try await read.hold() }
+        model.approach(message, to: .visible)
+        await read.entered()
+      }
+      for message in model.thread.prefix(2) { model.approach(message, to: .near) }
+      model.approach(open, to: .visible)
+      model.retry(open)
+      try await waitUntil { open.body != nil }
+    }
+
     // Bodies that load later above the screen must not move what it shows.
     @Test(.hangLimit) @MainActor func aMessageWithoutItsBodyKeepsItsPlace() async throws {
       let gmail = Gmail(count: 3)
@@ -524,7 +594,7 @@
       place.anchor = thread[1].id
       place.follow(thread[...])
       for (index, message) in thread.enumerated() {
-        place.moved(message.id, to: CGFloat(index) * 700)
+        place.moved(message.id, to: body(at: index))
       }
       place.scrolling = true
       #expect(thread[1].body != nil && thread[2].body == nil)
@@ -532,6 +602,32 @@
       #expect(place.anchor == thread[1].id)
       place.scrolled(to: CGRect(x: 0, y: 1400, width: 0, height: 500))
       #expect(place.anchor == thread[2].id)
+    }
+
+    // A message above the screen has no place to keep, also when the next one shows only its header.
+    @Test(.hangLimit) @MainActor func aHeaderAtTheTopKeepsItsOwnMessage() async throws {
+      let gmail = Gmail(count: 3)
+      let (model, _, observing) = try await reader(of: gmail, opening: "2")
+      defer { observing.cancel() }
+      let thread = model.thread, place = ReadingPlace()
+      place.follow(thread[...])
+      for (index, message) in thread.enumerated() { place.moved(message.id, to: body(at: index)) }
+      #expect(thread[0].body == nil && thread[1].body != nil && thread[2].body == nil)
+      place.scrolling = true
+      place.scrolled(to: CGRect(x: 0, y: 610, width: 0, height: 500))
+      #expect(place.anchor == thread[1].id)
+      // Too low a screen for the body below the header.
+      place.scrolled(to: CGRect(x: 0, y: 1310, width: 0, height: 50))
+      #expect(place.anchor == thread[2].id)
+      // The message above then loads, and the reader follows the text it moved.
+      place.scrolling = false
+      place.moved(thread[2].id, to: body(at: 2).offsetBy(dx: 0, dy: 300))
+      #expect(place.floor == 1660)
+    }
+
+    /// Bodies of 600pt, each below a header of 100pt.
+    private func body(at index: Int) -> CGRect {
+      CGRect(x: 0, y: CGFloat(index) * 700, width: 0, height: 600)
     }
 
     // The messages hold images, so nothing may keep them once the reader closes.
@@ -630,7 +726,7 @@
       let thread = model.thread, ids = thread.map(\.id)
       try await waitUntil { thread.prefix(3).allSatisfy { $0.body != nil } }
       let place = ReadingPlace()
-      for (index, id) in ids.enumerated() { place.moved(id, to: CGFloat(index) * 700) }
+      for (index, id) in ids.enumerated() { place.moved(id, to: body(at: index)) }
       place.scrolling = true
       place.follow(thread[...])
       place.scrolled(to: CGRect(x: 0, y: 1000, width: 0, height: 500))
@@ -768,7 +864,7 @@
       let view = View()
       view.name = name
       probes.views.append(view)
-      Task { [viewport] in viewport?.resize(to: 700, moving: 0, below: 0) }
+      Task { [viewport] in viewport?.resize(to: 700, moving: 0) }
       return view
     }
     func updateNSView(_ view: View, context: Context) { view.scale = scale }

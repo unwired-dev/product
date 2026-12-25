@@ -1343,7 +1343,9 @@ opened from Spam or Trash shows only that folder's, even when an IMAP server has
 several for one role or gives one folder both. Drafts stay out, as does everything in an IMAP Drafts folder,
 and copies of one IMAP message in several folders count once. An IMAP folder missing
 from the server's last folder list has no known role, so mail of the Thread saved only
-there makes the Thread unreadable rather than shorter. Nothing is asked of the server.
+there makes the Thread unreadable rather than shorter. A server's `\All` and `\Flagged`
+folders can repeat what is in Spam, Trash or Drafts, so a message found only there counts
+once those folders are saved in full and do not hold it. Nothing is asked of the server.
 
 [`InboxModel`](../../native/mail-client/Sources/MailPresentation/MailPresentation.swift)
 holds one `ThreadMessage` for each message. The open message's body loads first.
@@ -1381,7 +1383,9 @@ one-screen margin and takes its document's whole height, so only the reader scro
 up and down. `DocumentViewport` tells the document which part of it is on the screen,
 for remote images and zoom, and tells the reader how far its text moved. The reader
 then keeps in place the body of the message at the top of the screen, while bodies and
-images above it load or a newer message arrives. If that message leaves the Thread, the
+images above it load or a newer message arrives. When an image loads, the document measures
+how far the text at the top of the screen moved, because an image in a table can take room
+that its row already has. If that message leaves the Thread, the
 next one takes its place.
 
 ### Message actions

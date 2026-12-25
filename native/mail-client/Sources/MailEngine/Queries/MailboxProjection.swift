@@ -145,6 +145,10 @@ public struct MailboxProjection: Sendable {
     var removedFolders = [String: MailboxSelection.Role]()
     // IMAP's Drafts folders. A server need not flag what they hold as drafts.
     var draftFolders = Set<String>()
+    // IMAP folders that list the mail of the others again, also of Spam and Trash.
+    var virtualFolders = Set<String>()
+    // Whether everything in IMAP's Spam, Trash and Drafts folders was saved once.
+    var knowsProtected = false
     var graph = false
     // Whether this read missed saved mail. A failed synchronization alone misses none.
     var partial = false

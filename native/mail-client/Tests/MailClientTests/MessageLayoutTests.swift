@@ -196,15 +196,59 @@
     let grow = """
       const slot = document.querySelectorAll('p')[index];
       const bottom = slot.getBoundingClientRect().bottom;
-      slot.style.height = '300px';
-      const grown = slot.getBoundingClientRect().bottom - bottom;
-      arrange(slot, bottom);
-      return grown;
+      await arrange(slot, () => { slot.style.height = '300px'; });
+      return slot.getBoundingClientRect().bottom - bottom;
       """
-    let above = try #require(try await page.run(grow, ["index": 2]) as? Double)
-    #expect(above > 200 && abs(page.moved - above) <= 1)
-    let held = page.moved
+    // The top of the screen can be on a line or between two of them.
+    var held: CGFloat = 0
+    for index in 0..<4 {
+      page.show(at: 1200 + held + CGFloat(index) * 9)
+      let above = try #require(try await page.run(grow, ["index": index]) as? Double)
+      #expect(above > 200 && abs(page.moved - held - above) <= 1)
+      held = page.moved
+    }
     try await page.run(grow, ["index": 90])
     #expect(page.moved == held)
+  }
+
+  // An image can take room that its row already has, or move the text beside it.
+  @Test(.hangLimit) @MainActor func messageKeepsItsPlaceWhenAnImageInATableGrows() async throws {
+    let page = try await Page("<p>Lisbon</p>")
+    try await page.run(
+      """
+      document.body.innerHTML = '<table><tr><td id="beside">' + 'Tram 28<br>'.repeat(30)
+        + '</td><td><div id="slot">Map</div></td></tr></table>'
+        + '<p id="below">Pack light</p>' + '<p>Belem</p>'.repeat(40);
+      document.getElementById('slot').closest('td').style.verticalAlign = 'top';
+      """)
+    try await page.apply(scale: 1, fitWide: true)
+    func top(_ id: String) async throws -> CGFloat {
+      try #require(
+        try await page.run(
+          "return document.getElementById(id).getBoundingClientRect().top", ["id": id]) as? Double)
+    }
+    func grow(to height: Int) async throws {
+      try await page.run(
+        """
+        const slot = document.getElementById('slot');
+        await arrange(slot, () => { slot.style.height = height + 'px'; });
+        """, ["height": height])
+    }
+    let below = try await top("below")
+    page.show(at: below)
+    try await grow(to: 200)
+    #expect(try await top("below") == below && page.moved == 0)
+
+    // The text beside it is in the middle of a row that the image makes taller.
+    page.show(at: 200)
+    let text = """
+      const range = document.createRange();
+      range.selectNodeContents(document.getElementById('beside'));
+      return range.getBoundingClientRect().top;
+      """
+    let before = try #require(try await page.run(text) as? Double)
+    try await grow(to: 1000)
+    let after = try #require(try await page.run(text) as? Double)
+    #expect(after - before > 100 && abs(page.moved - (after - before)) <= 1)
   }
 #endif
