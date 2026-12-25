@@ -660,7 +660,7 @@ import Observation
         timer.cancel()
       }
       leaving.cancel()
-      if stayed { return }
+      if stayed, presence.departures == departures { return }
     }
   }
 

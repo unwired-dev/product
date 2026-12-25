@@ -1330,7 +1330,10 @@ images are not migrated yet. Sender trust and the per-mailbox controls belong to
 binds actions to the open row, window and connection. It forwards organization
 commands to the same worker as the Inbox. The native host supplies the
 confirmation, export and print panels. Export rechecks a downloaded attachment
-and releases the protected copy when the panel finishes or cancels. Print uses
+and releases the protected copy when the panel finishes or cancels. When a message
+repeats an attachment name, each of those menu rows adds its size and its position
+among them, such as “4 KB · 1 of 2”: iOS shows menu rows that look the same as one.
+Print uses
 the passive reader document or escaped text without fetching resources.
 On iPad, Print and Export as PDF share one presentation across windows.
 Both use the plain alternative when the reader falls back to text. Export
