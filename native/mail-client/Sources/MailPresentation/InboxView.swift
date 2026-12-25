@@ -923,6 +923,8 @@ struct MailWindow<Document: View, Settings: View>: View {
                     #if os(macOS)
                       // The frames leave 4pt more above each later day than above the first.
                       .padding(.top, index == 0 ? 0 : MailSpacing.xs)
+                    #else
+                      .padding(.top, compact ? 0 : 5 * scale)
                     #endif
                 }
                 messageRow(row, separator: marks.separator).id(row.id)
