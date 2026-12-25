@@ -17,7 +17,7 @@ import MailDomain
   public func consent(_ enabled: Bool, generation: Int, renew: Bool) {
     current = (enabled, current.generation + 1, enabled ? .idle : current.deletion)
   }
-  public func beginDeletion() { current = (false, current.generation + 1, .pending) }
+  public func beginDeletion(generation: Int) { current = (false, current.generation + 1, .pending) }
   public func delete(generation: Int) async throws {
     try await Task.sleep(for: .seconds(1))
     current.deletion = answer

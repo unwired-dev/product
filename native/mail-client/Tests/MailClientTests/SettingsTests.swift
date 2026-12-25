@@ -564,10 +564,12 @@ func quietChoicesRequireTheDisplayedEditsAndConfirmSeparately()
 
 @MainActor private final class Collector: ReportingCollector {
   var active = false
+  var broken = false
   var deliver: (() -> Void)?
   func start(
     generation: Int, receive: @escaping @MainActor @Sendable (Int, ReportingReport) -> Void
-  ) {
+  ) throws {
+    if broken { throw SessionFailure.unavailable }
     active = true
     deliver = {
       receive(
@@ -842,6 +844,14 @@ private final class Receiver: URLProtocol, @unchecked Sendable {
   await reporting.deleteReports(observed: asked)
   #expect(reporting.state?.enabled == true && reporting.state?.deletion == .idle)
   #expect(device.collector.active && device.data == saved)
+  // The state cannot be read when the collector fails, but the installation still can.
+  device.collector.broken = true
+  let restarted = ReportingSettings(device.open())
+  await restarted.deleteReports(observed: asked)
+  #expect(restarted.state == nil && device.data == saved)
+  device.collector.broken = false
+  await restarted.flush()
+  #expect(restarted.state?.enabled == true && restarted.state?.deletion == .idle)
 }
 
 @Test(.hangLimit) @MainActor func withdrawalCancelsAndPurgesBeforeReopening()

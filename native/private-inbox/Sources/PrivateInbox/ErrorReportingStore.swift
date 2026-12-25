@@ -335,13 +335,15 @@ private final class ReportingHTTPDelegate: NSObject, URLSessionTaskDelegate, @un
     return installation
   }
 
-  fileprivate func requestDeletion() throws {
+  fileprivate func requestDeletion(generation: Int) throws {
     guard let value = try? load() else {
       // A request that names no installation could delete another one's reports. Reporting turns
       // off, also after a restart, and the person asks again once the installation is readable.
       _ = try consent(enabled: false, renewIdentity: false)
       throw ReportingError.unavailable
     }
+    // Another window can delete and turn reporting on again, for a new installation, meanwhile.
+    guard value.generation == generation else { throw ReportingError.stale }
     keepRequest(value.installationId)
     blockCollection()
     _ = try load()
@@ -599,7 +601,9 @@ private final class ReportingHTTPDelegate: NSObject, URLSessionTaskDelegate, @un
     if !enabled { _ = store.read() }
   }
 
-  public func beginDeletion() throws { try store.requestDeletion() }
+  public func beginDeletion(generation: Int) throws {
+    try store.requestDeletion(generation: generation)
+  }
 
   public func delete(generation: Int) async throws {
     var phase: String

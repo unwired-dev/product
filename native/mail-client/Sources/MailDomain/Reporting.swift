@@ -26,7 +26,8 @@ public typealias ReportingState = (enabled: Bool, generation: Int, deletion: Del
   func state() throws -> ReportingState
   func record(_ failure: ReportedFailure)
   func consent(_ enabled: Bool, generation: Int, renew: Bool) throws
-  func beginDeletion() throws
+  /// Refuses an installation whose generation is another one.
+  func beginDeletion(generation: Int) throws
   func delete(generation: Int) async throws
   func collect(generation: Int, limit: Int) throws -> Bool
   func enable(generation: Int) async throws

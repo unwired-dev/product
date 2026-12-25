@@ -25,7 +25,9 @@ import PrivateInbox
     try vault.consent(enabled, generation: generation, renew: renew)
   }
 
-  public func beginDeletion() throws { try vault.beginDeletion() }
+  public func beginDeletion(generation: Int) throws {
+    try vault.beginDeletion(generation: generation)
+  }
   public func delete(generation: Int) async throws {
     try await vault.delete(generation: generation)
   }
