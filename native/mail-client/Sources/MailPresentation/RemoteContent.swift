@@ -78,6 +78,7 @@ public final class RemoteImageHost: NSObject, WKScriptMessageHandler {
   private weak var view: WKWebView?
   private var access: RemoteImageAccess?
   private var near: Set<Int> = []
+  private var visible: ClosedRange<CGFloat> = 0...0
   private var shown: Set<Int> = []
   private var tried: Set<String> = []
   private var loads: [String: Task<Void, Never>] = [:]
@@ -101,20 +102,26 @@ public final class RemoteImageHost: NSObject, WKScriptMessageHandler {
     #endif
     _ = try? await view?.callAsyncJavaScript(
       """
-      const near = new Set();
+      const slots = [...document.querySelectorAll('[data-remote]')];
+      let reported = '';
       globalThis.remoteImages = new Map();
       globalThis.remoteWithdrawals = 0;
-      globalThis.remoteObserver = new IntersectionObserver((entries) => {
-        for (const { target, isIntersecting } of entries) {
-          const index = Number(target.dataset.remote);
-          if (isIntersecting) near.add(index); else near.delete(index);
-        }
-        webkit.messageHandlers[name].postMessage([...near]);
-      }, { rootMargin: '100% 0px' });
+      // The document takes its whole height, so only the reader knows which part is on the screen.
+      globalThis.reportNear = () => {
+        if (!globalThis.visibleRange) return;
+        const [top, bottom] = visibleRange, margin = bottom - top;
+        const near = slots.filter((slot) => {
+          const box = slot.getBoundingClientRect();
+          return margin > 0 && box.bottom > top - margin && box.top < bottom + margin;
+        }).map((slot) => Number(slot.dataset.remote));
+        if (near.join() === reported) return;
+        reported = near.join();
+        webkit.messageHandlers[name].postMessage(near);
+      };
       const root = document.documentElement.style;
       root.setProperty('--image-label', JSON.stringify(label));
       root.setProperty('--image-icon', 'url(data:image/png;base64,' + icon + ')');
-      document.querySelectorAll('[data-remote]').forEach((slot) => {
+      slots.forEach((slot) => {
         // The declared size is a minimum, so a long description or larger text still fits.
         const { width, height } = slot.dataset;
         if (width) slot.style.minWidth = 'min(100%, ' + width + 'px)';
@@ -122,11 +129,31 @@ public final class RemoteImageHost: NSObject, WKScriptMessageHandler {
         const small = width < 120 || height < 48;
         slot.toggleAttribute('data-small', small);
         slot.toggleAttribute('data-large', Boolean(height) && !small);
-        remoteObserver.observe(slot);
       });
-      window.onresize?.();
+      globalThis.arrange?.();
       """, arguments: ["name": Self.handler, "label": label, "icon": icon],
       contentWorld: .defaultClient)
+    await reportNear()
+  }
+
+  /// Follows the part of the document on the screen. Images load there and one screen around it.
+  public func move(to visible: ClosedRange<CGFloat>) {
+    self.visible = visible
+    Task { await reportNear() }
+  }
+
+  private func reportNear() async {
+    var range = visible
+    #if os(iOS)
+      // A pinch enlarges the page inside the web view.
+      if let page = view?.scrollView, page.zoomScale > 0 {
+        let inside = { (edge: CGFloat) in (edge + page.contentOffset.y) / page.zoomScale }
+        range = inside(range.lowerBound)...inside(range.upperBound)
+      }
+    #endif
+    _ = try? await view?.callAsyncJavaScript(
+      "globalThis.visibleRange = range; globalThis.reportNear?.();",
+      arguments: ["range": [range.lowerBound, range.upperBound]], contentWorld: .defaultClient)
   }
 
   public func update(_ access: RemoteImageAccess?) {
@@ -212,10 +239,8 @@ public final class RemoteImageHost: NSObject, WKScriptMessageHandler {
       const before = slot.getBoundingClientRect();
       remoteImages.set(slot, [...slot.childNodes]);
       slot.replaceChildren(image);
-      window.onresize?.();
-      if (before.bottom <= 0) {
-        window.scrollBy(0, slot.getBoundingClientRect().bottom - before.bottom);
-      }
+      globalThis.arrange?.(slot, before.bottom);
+      reportNear();
       """, arguments: ["source": source, "index": index], contentWorld: .defaultClient)
     if self.access?.authorized != true { await hide() }
   }
@@ -227,7 +252,7 @@ public final class RemoteImageHost: NSObject, WKScriptMessageHandler {
       globalThis.remoteWithdrawals += 1;
       for (const [slot, children] of globalThis.remoteImages ?? []) slot.replaceChildren(...children);
       globalThis.remoteImages?.clear();
-      window.onresize?.();
+      globalThis.arrange?.();
       """, contentWorld: .defaultClient)
   }
 }

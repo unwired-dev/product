@@ -510,14 +510,44 @@ public actor SearchCoordinator {
     }
   }
 
+  /// The other saved messages of an open message's Thread, newest first.
+  package func companions(of row: MailboxProjection.Row) async throws -> [MailboxProjection.Row] {
+    try await read(row) { worker, _, inbox in try await worker.companions(of: row, in: inbox) }
+  }
+
+  /// The body of a message that `companions` read.
+  package func reader(_ row: MailboxProjection.Row) async throws -> ReaderBody {
+    try await read(row) { try await $0.reader($1, in: $2) }
+  }
+
+  /// Opens a message that `companions` read, or follows it to its row there.
+  package func presentation(
+    _ row: MailboxProjection.Row, refreshing previous: MessageReader? = nil,
+    transfer: @escaping @Sendable () -> any RemoteImages
+  ) async throws -> MessageReader {
+    try await read(row) { worker, row, inbox in
+      guard let previous else {
+        return try await worker.presentation(row, in: inbox, transfer: transfer)
+      }
+      try await previous.follow(row, in: inbox)
+      return previous
+    }
+  }
+
   private func read<T: Sendable>(
     _ id: MailboxProjection.ID,
     load: (MailboxWorker, MailboxWorker.Row, MailboxWorker.Inbox) async throws -> T
   ) async throws -> T {
+    guard let row = current.row(id) else { throw MailboxFailure.invalidated }
+    return try await read(row, load: load)
+  }
+
+  private func read<T: Sendable>(
+    _ row: MailboxProjection.Row,
+    load: (MailboxWorker, MailboxWorker.Row, MailboxWorker.Inbox) async throws -> T
+  ) async throws -> T {
     let token = request
-    guard let source = sources[id.thread.scope],
-      let row = current.row(id)
-    else { throw MailboxFailure.invalidated }
+    guard let source = sources[row.id.thread.scope] else { throw MailboxFailure.invalidated }
     do {
       let body = try await load(source.worker, row.source, source.inbox)
       try check(token)

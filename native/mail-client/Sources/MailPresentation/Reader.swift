@@ -5,157 +5,84 @@ struct Reader<Document: View>: View {
   let render: (ReaderBody.Rich, Binding<Bool>) -> Document
   let model: InboxModel
   let message: InboxMessage
+  @Bindable var open: ThreadMessage
   let compact, narrow: Bool
-  let timestamp: String
   let catalog: InterfaceCatalog
-  @State private var fallback = false
+  @State private var place = ReadingPlace()
+  @State private var showsEarlier = false
   @Environment(\.colorScheme) private var scheme
   private var colors: MailColors { MailColors(scheme: scheme) }
   #if os(iOS)
     @Environment(MobileScene.self) private var mobile: MobileScene?
-    @Environment(\.dynamicTypeSize) private var typeSize
-    @Environment(\.verticalSizeClass) private var height
     @State private var actionAnchor = UIView()
-    @AppStorage("UnwiredMessageZoom") private var storedZoom = 100
-    private var zoom: MessageZoom { model.messageZoom ?? MessageZoom(storedZoom) }
     // The compact subject's 44pt command target starts 4pt under the bar, as its text sits in the frames.
     private var topInset: CGFloat { compact ? -4 : 28 }
     private var inset: CGFloat { compact ? 24 : narrow ? 23 : 46 }
     @ScaledMetric private var subjectSize: CGFloat = 23
-    private var metadataSpacing: CGFloat { compact ? 2 : 4 }
-    private let bodyInset: CGFloat = 19
-    private var caption: Font { .footnote }
-    private var sender: Font { compact ? .body : .subheadline }
+    // From a message to the line under it, and from there to the next header. The first message on
+    // iPad and Mac sits closer to its line.
+    private func gap(leads: Bool) -> CGFloat { compact ? 14 : leads ? 13.8 : 18.4 }
+    private var separatorGap: CGFloat { compact ? 22 : 18.4 }
   #else
     private let topInset: CGFloat = 21
     private let inset: CGFloat = 40
     private let subjectSize: CGFloat = 20
-    private let metadataSpacing: CGFloat = 2
-    private let bodyInset: CGFloat = 16
-    private var caption: Font { .subheadline }
-    private var sender: Font { .body }
+    private func gap(leads: Bool) -> CGFloat { leads ? 12 : 16 }
+    private let separatorGap: CGFloat = 16
   #endif
 
-  private var hasInvitation: Bool {
-    #if os(iOS)
-      model.presentation?.invitation != nil
-    #else
-      false
-    #endif
-  }
-
-  private var asksForImages: Bool {
-    #if os(iOS)
-      guard let images = model.remoteImages, !fallback else { return false }
-      return images.policy == .ask && !images.consent
-    #else
-      false
-    #endif
-  }
-
-  // An invitation scrolls with the prompt where a pinned one could leave it no room.
-  private var pinsImagePrompt: Bool {
-    #if os(iOS)
-      compact && asksForImages
-        && !(hasInvitation && (typeSize.isAccessibilitySize || height == .compact))
-    #else
-      false
-    #endif
+  // iPhone opens with the newest three, and with the open message if that is an older one.
+  private var shown: ArraySlice<ThreadMessage> {
+    guard compact, !showsEarlier else { return model.thread[...] }
+    let place = model.thread.firstIndex { $0 === open } ?? 0
+    return model.thread.prefix(max(3, place + 1))
   }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 0) {
-      Text(message.subject)
-        .font(compact ? .headline : .system(size: subjectSize, weight: .bold))
-        .frame(maxWidth: .infinity, alignment: compact ? .center : .leading)
-        .accessibilityAddTraits(.isHeader)
-        #if os(iOS)
-          // A toolbar Menu can discard its background before its action presents a panel.
-          .background(alignment: .trailing) {
-            ReaderActionAnchor(view: actionAnchor).frame(width: 1, height: 1).allowsHitTesting(
-              false)
-          }
-          .commandHeader(mobile, inset: compact ? 0 : 8)
-        #endif
-      #if os(iOS)
-        if pinsImagePrompt {
-          imagePrompt.padding(.horizontal, -16).padding(.top, 12).padding(.bottom, 22)
-        }
-      #endif
-      if compact && !hasInvitation && !pinsImagePrompt {
-        Text(catalog.text("message.count", count: 1)).font(.subheadline).foregroundStyle(
-          colors.secondary
-        )
-        .padding(.top, 16).padding(.bottom, 28)
-      }
-      HStack(alignment: compact ? .center : .top, spacing: 10) {
-        if compact {
-          Text(message.initials)
-            .font(.caption.weight(.semibold)).foregroundStyle(colors.secondary)
-            .frame(width: 36, height: 36)
-            .background(colors.avatar, in: Circle())
-            .overlay(Circle().strokeBorder(colors.avatarEdge))
-            .accessibilityHidden(true)
-        }
-        VStack(alignment: .leading, spacing: metadataSpacing) {
-          HStack {
-            Text(message.sender).fontWeight(.semibold)
-            if !compact { Text(message.address).foregroundStyle(colors.secondary) }
-          }
-          .frame(minHeight: compact ? 22 : nil)
-          if let addressLine {
-            Text(addressLine)
-              .font(caption).foregroundStyle(colors.secondary)
-              .frame(minHeight: compact ? 18 : nil)
-          }
-        }
-        Spacer()
-        Text(timestamp).font(caption).foregroundStyle(colors.secondary)
-      }
-      .font(sender)
-      #if os(iOS)
-        .padding(.top, compact ? (hasInvitation && !pinsImagePrompt ? 26 : 0) : 20)
-        .padding(.bottom, compact ? 10 : 16)
-      #else
-        .padding(.top, 16).padding(.bottom, 13)
-      #endif
-      if !compact {
-        colors.rule.frame(height: 1)
-          .padding(.bottom, bodyInset)
-      }
-      if let body = model.body {
-        #if os(iOS)
-          if let reader = model.presentation, reader.invitation != nil, let mobile,
-            let mailbox = mobile.readerMailbox
-          {
-            ScrollView {
-              VStack(alignment: .leading, spacing: compact ? 10 : 20) {
-                MobileInvitation(reader: reader, scene: mobile, mailbox: mailbox, compact: compact)
-                  .id(ObjectIdentifier(reader))
-                if let rich = body.rich, !fallback {
-                  if !pinsImagePrompt { imagePrompt }
-                  document(rich).containerRelativeFrame(.vertical)
-                } else {
-                  plain(body)
-                }
-              }
+    VStack(spacing: 0) {
+      // On iPhone the subject stays below the bar. Elsewhere it scrolls with the Thread.
+      if compact { subject.padding(.horizontal, inset).padding(.top, topInset) }
+      ScrollView {
+        VStack(alignment: .leading, spacing: 0) {
+          if compact { count } else { subject.padding(.top, topInset) }
+          ForEach(shown) { thread in
+            let leads = thread === shown.first
+            if !leads {
+              colors.separator.frame(height: 1).padding(.horizontal, compact ? -16 : 0)
+                .padding(.bottom, separatorGap)
             }
-          } else {
-            messageBody(body)
+            ThreadMessageView(
+              render: render, model: model, message: thread, compact: compact, leads: leads,
+              catalog: catalog
+            )
+            .padding(.bottom, gap(leads: leads))
+            .onGeometryChange(for: CGFloat.self) {
+              $0.frame(in: .named(ReadingPlace.content)).minY
+            } action: {
+              place.moved(thread.id, to: $0)
+            }
+            .onAppear {
+              thread.viewport.hold = { [place, id = thread.id] in place.hold($0, in: id) }
+            }
           }
-        #else
-          MessageSummary(model: model, id: message.id, colors: colors, catalog: catalog)
-          messageBody(body)
-        #endif
-      } else if model.readerFailed {
-        Button(catalog.text("common.retry")) { model.select(model.selection) }
-      } else {
-        ProgressView()
+          if shown.count < model.thread.count { earlier }
+        }
+        .padding(.horizontal, inset)
+        .frame(minHeight: place.floor, alignment: .top)
+        .coordinateSpace(.named(ReadingPlace.content))
       }
-      Spacer(minLength: 0)
+      .scrollPosition($place.position)
+      .onScrollGeometryChange(for: CGRect.self) { geometry in
+        CGRect(
+          x: 0, y: geometry.contentOffset.y + geometry.contentInsets.top, width: 0,
+          height: geometry.containerSize.height - geometry.contentInsets.top
+            - geometry.contentInsets.bottom)
+      } action: { _, screen in
+        place.scrolled(to: screen, over: shown)
+      }
+      .onScrollPhaseChange { _, phase in place.scrolling = phase != .idle }
     }
-    .padding(.horizontal, inset)
-    .padding(.top, topInset)
+    .onAppear { place.anchor = open.id }
     .foregroundStyle(colors.primary)
     .background(colors.content.ignoresSafeArea())
     #if os(iOS)
@@ -217,7 +144,7 @@ struct Reader<Document: View>: View {
             ToolbarItem(placement: compact ? .bottomBar : .topBarTrailing) {
               if UIDevice.current.userInterfaceIdiom == .phone, let reader = model.presentation {
                 MobileMessageActions(
-                  scene: mobile, reader: reader, fallback: $fallback,
+                  scene: mobile, reader: reader, fallback: $open.fallback,
                   showsDelete: true, anchor: actionAnchor)
               } else {
                 let pin =
@@ -252,11 +179,13 @@ struct Reader<Document: View>: View {
           ToolbarItem(placement: compact ? .bottomBar : .topBarTrailing) {
             if UIDevice.current.userInterfaceIdiom == .pad, let reader = model.presentation {
               MobileMessageActions(
-                scene: mobile, reader: reader, fallback: $fallback, showsDelete: compact || narrow,
+                scene: mobile, reader: reader, fallback: $open.fallback,
+                showsDelete: compact || narrow,
                 anchor: actionAnchor)
             } else {
               ReaderMore(
-                scene: mobile, anchor: actionAnchor, formatted: model.body?.rich != nil && !fallback
+                scene: mobile, anchor: actionAnchor,
+                formatted: model.body?.rich != nil && !open.fallback
               ) {
                 if UIDevice.current.userInterfaceIdiom == .pad {
                   MessagePrintActions(scene: mobile, print: nil, export: nil)
@@ -289,81 +218,50 @@ struct Reader<Document: View>: View {
     }
   #endif
 
-  @ViewBuilder private func messageBody(_ body: ReaderBody) -> some View {
-    if let rich = body.rich, !fallback {
+  private var subject: some View {
+    Text(message.subject)
+      .font(compact ? .headline : .system(size: subjectSize, weight: .bold))
+      .frame(maxWidth: .infinity, alignment: compact ? .center : .leading)
+      .accessibilityAddTraits(.isHeader)
       #if os(iOS)
-        VStack(alignment: .leading, spacing: compact ? 10 : 20) {
-          if !pinsImagePrompt { imagePrompt }
-          document(rich)
+        // A toolbar Menu can discard its background before its action presents a panel.
+        .background(alignment: .trailing) {
+          ReaderActionAnchor(view: actionAnchor).frame(width: 1, height: 1).allowsHitTesting(
+            false)
         }
-      #else
-        document(rich)
-      #endif
-    } else {
-      ScrollView { plain(body) }
-    }
-  }
-
-  private func document(_ rich: ReaderBody.Rich) -> some View {
-    render(rich, $fallback)
-      #if os(iOS)
-        .environment(\.receivedMessageScale, CGFloat(zoom.percent) / 100)
-        .environment(\.remoteImageAccess, model.remoteImages)
-        .environment(\.remoteImageLabel, mobile?.catalog.text("messageBody.imageNotLoaded") ?? "")
+        .commandHeader(mobile, inset: compact ? 0 : 8)
       #endif
   }
 
-  #if os(iOS)
-    // Ask explains what loading reveals before it offers to load.
-    @ViewBuilder private var imagePrompt: some View {
-      if asksForImages, let images = model.remoteImages, let mobile {
-        let inset: CGFloat = compact ? 12 : 13.8
-        VStack(alignment: .leading, spacing: 4) {
-          HStack(alignment: .firstTextBaseline, spacing: 4.5) {
-            Image(systemName: "photo").imageScale(.small).accessibilityHidden(true)
-            Text(mobile.catalog.text("messageBody.remoteImages"))
-              .lineHeight(.multiple(factor: 16 / 13))
-              .fixedSize(horizontal: false, vertical: true)
-          }
-          .foregroundStyle(colors.secondary)
-          Button {
-            model.loadImages(for: images.reader)
-          } label: {
-            Text(mobile.catalog.text("messageBody.loadImages")).fontWeight(.semibold)
-          }
-          .buttonStyle(BannerButton(compact: compact, colors: colors))
-        }
-        .font(compact ? .footnote : .subheadline)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(inset)
-        .background(colors.quiet, in: .rect(cornerRadius: compact ? 10 : 11.5))
-      }
+  // A message alone gives this row to its image prompt or its invitation.
+  @ViewBuilder private var count: some View {
+    let asks = model.asksForImages(open)
+    if model.thread.count > 1 || !asks && open.presentation?.invitation == nil {
+      Text(catalog.text("message.count", count: model.thread.count)).font(.subheadline)
+        .foregroundStyle(colors.secondary)
+        .padding(.top, 16).padding(.bottom, 28)
+    } else if !asks {
+      Color.clear.frame(height: 26)
     }
-  #endif
-
-  private func plain(_ body: ReaderBody) -> some View {
-    Text(body.plainText)
-      #if os(iOS)
-        .lineHeight(.multiple(factor: compact ? 22 / 17 : 25 / 17))
-      #endif
-      .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
   }
 
-  private var addressLine: String? {
-    let recipients = message.recipients.map {
-      catalog.text(
-        compact ? "message.summaryTo" : "message.to",
-        values: ["recipients": $0.joined(separator: ", ")])
+  private var earlier: some View {
+    Button {
+      showsEarlier = true
+    } label: {
+      Text(catalog.text("message.earlier", count: model.thread.count - shown.count))
+        .font(.subheadline.weight(.semibold)).foregroundStyle(colors.secondary)
+        .padding(.horizontal, 16).padding(.vertical, 7)
+        .background(colors.quiet, in: .capsule)
+        #if os(iOS)
+          .touchTarget(height: 34)
+        #endif
     }
-    #if os(iOS)
-      if let id = model.selection, let label = mobile?.mailboxLabel(for: id) {
-        guard let recipients else { return label }
-        return catalog.text(
-          compact ? "message.mailboxRecipients" : "message.recipientsMailbox",
-          values: ["recipients": recipients, "mailbox": label])
-      }
-    #endif
-    return recipients
+    .buttonStyle(.plain)
+    .frame(maxWidth: .infinity).padding(.vertical, 13)
+    .overlay(alignment: .top) {
+      colors.separator.frame(height: 1).padding(.horizontal, -16)
+    }
   }
 
   #if os(iOS)
@@ -381,28 +279,45 @@ struct Reader<Document: View>: View {
   #endif
 }
 
+/// Keeps the message a person reads in place while the messages above it change.
+@Observable private final class ReadingPlace {
+  static let content = "thread"
+  var position = ScrollPosition()
+  /// Leaves room below a short Thread to scroll as far down as the message in place needs.
+  private(set) var floor: CGFloat = 0
+  // The open message, until the person scrolls to another one.
+  @ObservationIgnored var anchor: ThreadMessage.ID?
+  @ObservationIgnored var scrolling = false
+  @ObservationIgnored private var screen = CGRect.zero
+  @ObservationIgnored private var tops = [ThreadMessage.ID: CGFloat]()
+
+  func moved(_ id: ThreadMessage.ID, to top: CGFloat) {
+    let previous = tops.updateValue(top, forKey: id)
+    if let previous { hold(top - previous, in: id) }
+  }
+
+  func hold(_ distance: CGFloat, in message: ThreadMessage.ID) {
+    guard message == anchor, distance != 0 else { return }
+    screen.origin.y += distance
+    floor = max(floor, screen.maxY)
+    position.scrollTo(y: screen.minY)
+  }
+
+  func scrolled(to next: CGRect, over thread: ArraySlice<ThreadMessage>) {
+    screen = next
+    guard scrolling else { return }
+    // The topmost message on the screen, unless its body is still to come and would push the rest.
+    let ends = thread.dropFirst().map { tops[$0.id] ?? .infinity } + [.infinity]
+    anchor = zip(thread, ends).first { $1 > next.minY && $0.body != nil }?.0.id ?? anchor
+  }
+}
+
 #if os(iOS)
   extension View {
     /// Extends a control of this height to a 44pt touch target without changing the layout.
     public func touchTarget(height: CGFloat) -> some View {
       let reach = max(0, (44 - height) / 2)
       return padding(.vertical, reach).contentShape(.rect).padding(.vertical, -reach)
-    }
-  }
-
-  /// The approved banner capsule is 28pt tall, or 32pt on iPad. Its touch target stays 44pt.
-  private struct BannerButton: ButtonStyle {
-    let compact: Bool
-    let colors: MailColors
-
-    func makeBody(configuration: Configuration) -> some View {
-      configuration.label
-        .foregroundStyle(colors.primary)
-        .padding(.horizontal, compact ? 12 : 13.8).padding(.vertical, 4)
-        .frame(minHeight: compact ? 28 : 32)
-        .background(colors.track, in: .capsule)
-        .opacity(configuration.isPressed ? 0.6 : 1)
-        .touchTarget(height: compact ? 28 : 32)
     }
   }
 #endif

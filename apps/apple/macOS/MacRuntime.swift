@@ -486,8 +486,10 @@ import Observation
   {
     // Earlier synthetic caches have Lisbon read or archived, Revolut unread and no attachments.
     let empty = design == "no-mail"
+    let thread = design == "thread"
     let recovery = MacRecoveryFixture(rawValue: design)
-    let cache = recovery.map { $0.rawValue + "-v4" } ?? (empty ? "no-mail-v3" : "v8")
+    let cache =
+      recovery.map { $0.rawValue + "-v4" } ?? (empty ? "no-mail-v3" : thread ? "thread" : "v8")
     let name = identifier + ".design-" + cache
     let directory = URL.applicationSupportDirectory.appending(path: name)
     try await createDirectory(directory)
@@ -500,10 +502,13 @@ import Observation
         provider: provider, directory: directory, identifier: name, slot: index)
       var seed = try fixture.seed(trace: trace, empty: empty)
       if fixture == .personal, let recovery { seed = try recovery.blocking(seed) }
+      if fixture == .personal, thread {
+        seed = try ScenarioThread.filling(seed, address: fixture.address)
+      }
       try await store.prepare(seed: seed.document, bodies: seed.bodies)
       await store.reconnect()
       let offline = design == "original-offline"
-      let movable = fixture == .personal && (design == "1" || offline || recovery != nil)
+      let movable = fixture == .personal && (design == "1" || thread || offline || recovery != nil)
       let worker =
         movable
         ? MailboxWorker(

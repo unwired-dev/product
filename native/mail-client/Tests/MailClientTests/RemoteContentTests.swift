@@ -65,8 +65,9 @@ import WebKit
     let configuration = WKWebViewConfiguration()
     configuration.websiteDataStore = .nonPersistent()
     configuration.defaultWebpagePreferences.allowsContentJavaScript = false
+    // The reader shows the document at its whole height and says which part is on the screen.
     let view = WKWebView(
-      frame: CGRect(x: 0, y: 0, width: 340, height: 320), configuration: configuration)
+      frame: CGRect(x: 0, y: 0, width: 340, height: 20_000), configuration: configuration)
     let window = NSWindow(
       contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
@@ -76,6 +77,7 @@ import WebKit
     let host = RemoteImageHost()
     defer { host.stop() }
     host.attach(to: view)
+    host.move(to: 0...320)
     let loaded = Loaded()
     view.navigationDelegate = loaded
     view.loadHTMLString(try #require(body.rich).document, baseURL: nil)
@@ -108,8 +110,11 @@ import WebKit
     try await waitUntil { try await shown() == ["image", "image", "Tram"] }
     #expect(await images.paths == ["/near"])
 
-    _ = try await view.callAsyncJavaScript(
-      "window.scrollTo(0, document.documentElement.scrollHeight)", contentWorld: .defaultClient)
+    let end = try #require(
+      try await view.callAsyncJavaScript(
+        "return document.body.getBoundingClientRect().bottom", contentWorld: .defaultClient)
+        as? Double)
+    host.move(to: (end - 320)...end)
     try await waitUntil { try await shown() == ["image", "image", "image"] }
     #expect(await images.paths == ["/near", "/far"])
 
@@ -136,10 +141,10 @@ import WebKit
     // An image still decoding when access ends never appears.
     _ = try await view.callAsyncJavaScript(
       """
-      window.scrollTo(0, 0);
       globalThis.decoding = new Promise((resolve) => { globalThis.finishDecoding = resolve; });
       HTMLImageElement.prototype.decode = () => { globalThis.started = true; return decoding; };
       """, contentWorld: .defaultClient)
+    host.move(to: 0...320)
     host.update(RemoteImageAccess(reader: reader, policy: .ask, consent: true, withdrawals: 0))
     func flag(_ script: String) async throws -> Bool {
       try await view.callAsyncJavaScript(script, contentWorld: .defaultClient) as? Bool == true

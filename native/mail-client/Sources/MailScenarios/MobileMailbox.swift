@@ -6,7 +6,7 @@ public enum MobileMailbox: String, Sendable {
   case gmail, icloud
 
   public enum Sample: String, Sendable {
-    case inbox, search, reading, invitation
+    case inbox, search, reading, invitation, thread
     // The approved S16, S17 and S18 states of the same meeting.
     case series, meeting, ambiguous
 
@@ -225,6 +225,8 @@ public enum MobileMailbox: String, Sendable {
       "version": 1, "messages": rows, "labels": labels, "views": views,
       "checkpoint": ["kind": "current", "historyId": "1"],
     ])
-    return (document, bodies, unread)
+    guard sample == .thread, self == .gmail else { return (document, bodies, unread) }
+    let thread = try ScenarioThread.filling((document, bodies), address: address)
+    return (thread.document, thread.bodies, unread)
   }
 }

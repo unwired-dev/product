@@ -4,74 +4,113 @@
   @testable import MailPresentation
   import Testing
 
-  @Test(.hangLimit, arguments: [false, true]) @MainActor
-  func messageZoomHoldsWrappedText(direct: Bool) async throws {
-    let paragraph = (1...180).map { "Lisbon stop \($0)" }.joined(separator: " ")
-    let html =
-      direct ? "<html><body>Itinerary<br>\(paragraph)</body></html>" : "<p>\(paragraph)</p>"
-    let view = try await loadedMessage(html)
-    try await MessageLayout.apply(to: view, scale: 2, fitWide: !direct)
-    _ = try await view.callAsyncJavaScript(
-      "window.scrollTo(0, document.documentElement.scrollHeight / 2)", contentWorld: .defaultClient)
-    for scale in [2.5, 2.0] {
-      if direct {
-        let directHit =
-          try await view.callAsyncJavaScript(
-            "return document.elementFromPoint(2, 1) === document.body", contentWorld: .defaultClient
-          ) as? Bool
-        #expect(directHit == true)
-      }
-      let before =
-        try await view.callAsyncJavaScript(
-          """
-          const mark = document.caretRangeFromPoint(2, 1);
-          mark.setEnd(mark.startContainer, mark.startOffset + 1);
-          globalThis.mark = mark;
-          return [mark.getBoundingClientRect().top, window.scrollY, mark.getBoundingClientRect().height];
-          """, contentWorld: .defaultClient) as? [Double]
-      let old = try #require(before)
-      #expect(old[1] > 300)
-      try await MessageLayout.apply(to: view, scale: scale, fitWide: !direct)
-      let after =
-        try await view.callAsyncJavaScript(
-          "const box = globalThis.mark.getBoundingClientRect(); return [box.top,box.height];",
-          contentWorld: .defaultClient) as? [Double]
-      let new = try #require(after)
-      #expect(abs(new[0] - old[0]) <= 2)
-      #expect(new[1] != old[2])
+  /// A message in the reader's scroll, which shows its document at the whole height.
+  @MainActor private final class Page {
+    let view: WKWebView
+    let viewport = DocumentViewport()
+    private let layout = MessageLayout()
+    /// How far the reader moved to keep its place.
+    private(set) var moved: CGFloat = 0
+
+    init(_ html: String) async throws {
+      let rich = try #require(readerBody(html: html, text: nil).rich)
+      let configuration = WKWebViewConfiguration()
+      configuration.websiteDataStore = .nonPersistent()
+      configuration.defaultWebpagePreferences.allowsContentJavaScript = false
+      view = WKWebView(
+        frame: CGRect(x: 0, y: 0, width: 340, height: 1), configuration: configuration)
+      layout.attach(to: view, in: viewport)
+      viewport.hold = { [unowned self] in moved += $0 }
+      view.loadHTMLString(rich.document, baseURL: nil)
+      let view = view
+      try await waitUntil { !view.isLoading }
+    }
+
+    isolated deinit { layout.stop() }
+
+    func apply(scale: CGFloat, fitWide: Bool) async throws {
+      moved = 0
+      try await layout.apply(scale: scale, fitWide: fitWide)
+      view.frame.size.height = try #require(viewport.height)
+      let height = Double(view.frame.height)
+      try await waitUntil { try await self.run("return innerHeight") as? Double == height }
+    }
+
+    func show(at top: CGFloat) { viewport.visible = top...(top + 320) }
+
+    @discardableResult func run(_ script: String, _ arguments: [String: Any] = [:]) async throws
+      -> Any?
+    {
+      try await view.callAsyncJavaScript(
+        script, arguments: arguments, contentWorld: .defaultClient)
     }
   }
 
-  @MainActor private func loadedMessage(_ html: String) async throws -> WKWebView {
-    let rich = try #require(readerBody(html: html, text: nil).rich)
-    let configuration = WKWebViewConfiguration()
-    configuration.websiteDataStore = .nonPersistent()
-    configuration.defaultWebpagePreferences.allowsContentJavaScript = false
-    let view = WKWebView(
-      frame: CGRect(x: 0, y: 0, width: 340, height: 320), configuration: configuration)
-    view.loadHTMLString(rich.document, baseURL: nil)
-    try await waitUntil { !view.isLoading }
-    return view
+  @Test(.hangLimit) @MainActor
+  func messageTakesItsWholeHeightWithoutItsLastMargin() async throws {
+    let page = try await Page("<p>Lisbon</p><div>Tram 28<p>Pack light</p></div>")
+    try await page.apply(scale: 1, fitWide: true)
+    let end =
+      try await page.run(
+        "return [...document.querySelectorAll('p')].at(-1).getBoundingClientRect().bottom")
+      as? Double
+    #expect(abs(Double(page.view.frame.height) - (try #require(end))) <= 1)
+    let one = page.view.frame.height
+    try await page.apply(scale: 2, fitWide: true)
+    #expect(abs(page.view.frame.height - 2 * one) <= 2)
+    // It also shrinks again.
+    try await page.apply(scale: 1, fitWide: true)
+    #expect(page.view.frame.height == one)
+  }
+
+  @Test(.hangLimit, arguments: [false, true]) @MainActor
+  func messageZoomHoldsWrappedText(direct: Bool) async throws {
+    let paragraph = (1...180).map { "Lisbon stop \($0)" }.joined(separator: " ")
+    let page = try await Page(
+      direct ? "<html><body>Itinerary<br>\(paragraph)</body></html>" : "<p>\(paragraph)</p>")
+    try await page.apply(scale: 2, fitWide: !direct)
+    var top = (page.view.frame.height / 2).rounded()
+    #expect(top > 300)
+    for scale in [2.5, 2.0] {
+      page.show(at: top)
+      let before =
+        try await page.run(
+          """
+          if (direct && document.elementFromPoint(2, top + 1) !== document.body) return;
+          const mark = document.caretRangeFromPoint(2, top + 1);
+          mark.setEnd(mark.startContainer, mark.startOffset + 1);
+          globalThis.mark = mark;
+          return [mark.getBoundingClientRect().top, mark.getBoundingClientRect().height];
+          """, ["direct": direct, "top": top]) as? [Double]
+      let old = try #require(before)
+      try await page.apply(scale: scale, fitWide: !direct)
+      let after =
+        try await page.run(
+          "const box = globalThis.mark.getBoundingClientRect(); return [box.top, box.height];")
+        as? [Double]
+      let new = try #require(after)
+      #expect(abs(new[0] - old[0] - page.moved) <= 2)
+      #expect(new[1] != old[1])
+      top += page.moved
+    }
   }
 
   @Test(.hangLimit) @MainActor
   func messageZoomFitsWideContentAndHoldsAnObjectInPlace() async throws {
-    let view = try await loadedMessage("<p>Invoice</p>")
+    let page = try await Page("<p>Invoice</p>")
     // A wide inline image can exceed the viewport even at the smallest level.
-    _ = try await view.callAsyncJavaScript(
+    try await page.run(
       """
-      window.scrollTo(0,0);
       const box = document.createElement('div');
       box.style.cssText = 'width:940px;height:400px';
       document.body.replaceChildren(box);
-      """, contentWorld: .defaultClient)
+      """)
     for scale in [0.5, 1, 3] {
       for fit in [true, false] {
-        try await MessageLayout.apply(to: view, scale: scale, fitWide: fit)
+        try await page.apply(scale: scale, fitWide: fit)
         let width =
-          try await view.callAsyncJavaScript(
-            "return document.body.firstElementChild.getBoundingClientRect().width;",
-            contentWorld: .defaultClient) as? Double
+          try await page.run(
+            "return document.body.firstElementChild.getBoundingClientRect().width;") as? Double
         let actual = try #require(width)
         // Without a trackpad, the Mac measures beside a 17 pt scroll bar that fitting can remove.
         #expect(fit ? (321...342).contains(actual) : abs(actual - 940 * scale) <= 2)
@@ -79,23 +118,17 @@
     }
 
     // Retain the same point in a tall object when there is no visible text.
-    _ = try await view.callAsyncJavaScript(
-      """
-      document.body.firstElementChild.style.cssText = 'height:3000px';
-      window.scrollTo(0, 900);
-      """, contentWorld: .defaultClient)
-    try await MessageLayout.apply(to: view, scale: 1.5, fitWide: false)
-    let offset =
-      try await view.callAsyncJavaScript(
-        "return window.scrollY", contentWorld: .defaultClient) as? Double
-    let position = try #require(offset)
-    #expect(abs(position - 450) <= 2)
+    try await page.run("document.body.firstElementChild.style.cssText = 'height:3000px'")
+    try await page.apply(scale: 3, fitWide: false)
+    page.show(at: 900)
+    try await page.apply(scale: 1.5, fitWide: false)
+    #expect(abs(900 + page.moved - 450) <= 2)
   }
 
   @Test(.hangLimit, arguments: [false, true]) @MainActor
   func messageZoomKeepsTheVisiblePointOfAnImageBesideText(wrapped: Bool) async throws {
-    let view = try await loadedMessage("<p>Invoice</p>")
-    _ = try await view.callAsyncJavaScript(
+    let page = try await Page("<p>Invoice</p>")
+    try await page.run(
       """
       const image = document.createElement('img');
       image.width = 80;
@@ -107,17 +140,35 @@
       } else {
         document.body.replaceChildren(image, 'Invoice');
       }
-      """, arguments: ["wrapped": wrapped], contentWorld: .defaultClient)
-    try await MessageLayout.apply(to: view, scale: 2, fitWide: true)
-    _ = try await view.callAsyncJavaScript(
-      "window.scrollTo(0, 1200)", contentWorld: .defaultClient)
+      """, ["wrapped": wrapped])
+    try await page.apply(scale: 2, fitWide: true)
+    var top: CGFloat = 1200
     for scale in [2.5, 2.0] {
-      try await MessageLayout.apply(to: view, scale: scale, fitWide: true)
-      let offset =
-        try await view.callAsyncJavaScript(
-          "return window.scrollY", contentWorld: .defaultClient) as? Double
-      let position = try #require(offset)
-      #expect(abs(position - 600 * scale) <= 2)
+      page.show(at: top)
+      try await page.apply(scale: scale, fitWide: true)
+      top += page.moved
+      #expect(abs(top - 600 * scale) <= 2)
     }
+  }
+
+  // An image that arrives above the screen pushes the text on it down. One below leaves it alone.
+  @Test(.hangLimit) @MainActor func messageKeepsItsPlaceWhenAnImageAboveItGrows() async throws {
+    let stops = (1...100).map { "<p>Lisbon stop \($0)</p>" }.joined()
+    let page = try await Page(stops)
+    try await page.apply(scale: 1, fitWide: true)
+    page.show(at: 1000)
+    let grow = """
+      const slot = document.querySelectorAll('p')[index];
+      const bottom = slot.getBoundingClientRect().bottom;
+      slot.style.height = '300px';
+      const grown = slot.getBoundingClientRect().bottom - bottom;
+      arrange(slot, bottom);
+      return grown;
+      """
+    let above = try #require(try await page.run(grow, ["index": 2]) as? Double)
+    #expect(above > 200 && abs(page.moved - above) <= 1)
+    let held = page.moved
+    try await page.run(grow, ["index": 90])
+    #expect(page.moved == held)
   }
 #endif

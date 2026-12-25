@@ -16,6 +16,11 @@ public enum MailboxSelection: Sendable, Equatable {
 extension MailboxWorker.Row {
   // The maintained Pins record identifies IMAP by UIDVALIDITY, UID and folder.
   var pinKey: String { (imap == nil ? message.thread?.rawValue : nil) ?? message.id }
+
+  /// What an IMAP server's copies of one message in different folders share.
+  var copy: [String]? {
+    imap?.messageID.map { [$0, message.address, message.subject] }
+  }
 }
 
 public struct MailboxProjection: Sendable {
@@ -68,7 +73,7 @@ public struct MailboxProjection: Sendable {
         message: message.id, receivedAt: message.receivedAt)
     }
 
-    static func newer(_ a: Self, _ b: Self) -> Bool {
+    package static func newer(_ a: Self, _ b: Self) -> Bool {
       if a.message.receivedAt != b.message.receivedAt {
         return a.message.receivedAt > b.message.receivedAt
       }
@@ -118,7 +123,7 @@ public struct MailboxProjection: Sendable {
     public internal(set) var categoryFailure: MailboxFailure?
     var downloading = false
     var pages = 0
-    var revision: Int?
+    package var revision: Int?
     package internal(set) var revealed = 0
     public internal(set) var pending = 0
     // A queued change or cross-provider move waits for the person to retry or discard it.

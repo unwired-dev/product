@@ -11,7 +11,6 @@ import Observation
   private(set) var window: SearchCoordinator?
   /// The view last read from the provider when it was opened.
   var opened: MailboxSelection?
-  private var reader: Task<Void, Never>?
   private(set) var loadedQuery: String?
   /// Stands in for the list from the first keystroke until the saved mail is read.
   private var starting: MailboxProjection?
@@ -27,19 +26,24 @@ import Observation
   var messageZoom: MessageZoom?
   var transfer: (@Sendable () -> any RemoteImages)?
   let remoteContent: RemoteContentSettings
-  // Permission belongs to this opening of the message and ends when the device chooses Never.
-  private var imageConsent: Int?
-  /// Counts reads of the open message, so its views retry what an outdated reader refused.
-  private(set) var readings = 0
-  private(set) var presentation: MessageReader?
-  private(set) var body: ReaderBody?
+  /// The open message, which every command acts on.
+  private(set) var open: ThreadMessage?
+  /// The open message's Thread, newest first. It holds the open message alone until that one's
+  /// body is read, and when the saved Thread cannot be read.
+  private(set) var thread = [ThreadMessage]()
+  @ObservationIgnored private var following: Task<Void, Never>?
+  // The mailbox revision that the Thread was last read at.
+  @ObservationIgnored private var followed: Int?
+  var readings: Int { open?.readings ?? 0 }
+  var presentation: MessageReader? { open?.presentation }
+  var body: ReaderBody? { open?.body }
   private(set) var unavailable = false
   /// Whether this device is still saving a change, also one from the last search. Every command
   /// waits for that, but not for the provider's reply.
   var saving: Bool { last.changing }
   /// Whether to say so: only once a person would notice the wait.
   var showsSaving: Bool { last.slow }
-  private(set) var readerFailed = false
+  var readerFailed: Bool { open?.failed == true }
   // The mailboxes whose failure this window reports. Nil is a failure of no one mailbox.
   private var failures = Set<MailboxScope?>()
   // A queued refusal belongs to this scene even after its query subscription closes.
@@ -250,23 +254,32 @@ import Observation
     }
   }
 
-  var remoteImages: RemoteImageAccess? {
-    guard let presentation, let connection = selection?.thread.scope.connection.id,
-      body?.rich?.remoteImages.isEmpty == false
+  var remoteImages: RemoteImageAccess? { open.flatMap(remoteImages) }
+
+  func remoteImages(for message: ThreadMessage) -> RemoteImageAccess? {
+    guard let presentation = message.presentation,
+      message.body?.rich?.remoteImages.isEmpty == false
     else { return nil }
+    let connection = message.id.thread.scope.connection.id
     let policy = remoteContent.policy(for: connection)
     let withdrawals = remoteContent.withdrawals
     return RemoteImageAccess(
-      reader: presentation, policy: policy, consent: imageConsent == withdrawals,
-      withdrawals: withdrawals, readings: readings
+      reader: presentation, policy: policy, consent: message.imageConsent == withdrawals,
+      withdrawals: withdrawals, readings: message.readings
     ) { [remoteContent] in
       remoteContent.policy(for: connection) == policy && remoteContent.withdrawals == withdrawals
     }
   }
 
+  /// Whether to offer Load Images: the device asks first, and nobody agreed for this message yet.
+  func asksForImages(_ message: ThreadMessage) -> Bool {
+    guard let images = remoteImages(for: message), !message.fallback else { return false }
+    return images.policy == .ask && !images.consent
+  }
+
   /// Consent is for the message that asked, even if another one opened meanwhile.
   func loadImages(for reader: MessageReader) {
-    if presentation === reader { imageConsent = remoteContent.withdrawals }
+    thread.first { $0.presentation === reader }?.imageConsent = remoteContent.withdrawals
   }
 
   func assist(message id: String, translateTo target: String? = nil) {
@@ -402,6 +415,7 @@ import Observation
         {
           reopenReader(row.id)
         }
+        followThread()
         readOpened()
       }
     } catch {
@@ -478,23 +492,26 @@ import Observation
       Task { for scope in scopes { await window.recheckBodies(in: scope) } }
     }
     assistance?.cancel()
-    readerFailed = false
-    reader?.cancel()
-    if let presentation { Task { await presentation.close() } }
-    presentation = nil
-    body = nil
-    imageConsent = nil
+    following?.cancel()
+    following = nil
+    followed = nil
+    thread.forEach { $0.close() }
+    thread = []
+    open = nil
     selection = id
     if let id { assist(in: id.thread.scope) }
-    guard let window, let id, selected != nil else {
+    guard window != nil, let id, let row = selected else {
       selection = nil
       opening = nil
       return
     }
     // Trying the reader again keeps its opening, which may have marked the message already.
     if opening?.id != id { open(id) }
-    loadReader(id, in: window)
-    if selected?.found == true { hold(id, in: window) }
+    let message = ThreadMessage(row)
+    open = message
+    thread = [message]
+    load(message)
+    if let window, row.found { hold(id, in: window) }
   }
 
   // A mail server's match can be saved outside this search, and then offers that copy's actions.
@@ -525,46 +542,98 @@ import Observation
     if !asked.isEmpty { await synchronize(asked) }
   }
 
-  // A read can overtake the first body request. Restart it from the current row. When the
-  // message is already visible, only its revision-bound actions need a new context.
-  private func loadReader(_ id: MailboxProjection.ID, in window: SearchCoordinator) {
-    let previous = presentation
-    readerFailed = false
-    reader?.cancel()
-    reader = Task { [weak self] in
+  /// Reads a message's body, also when Try Again asks for it. A read can overtake the first body
+  /// request. Restart it from the current row. When the message is already visible, only its
+  /// revision-bound actions need a new context.
+  func load(_ message: ThreadMessage) {
+    guard let window else { return }
+    let opened = message === open
+    let previous = message.presentation
+    message.failed = false
+    message.reading?.cancel()
+    message.reading = Task { [weak self] in
       do {
         if let transfer = self?.transfer {
-          let result = try await window.presentation(id, refreshing: previous, transfer: transfer)
+          let result =
+            opened
+            ? try await window.presentation(message.id, refreshing: previous, transfer: transfer)
+            : try await window.presentation(message.row, refreshing: previous, transfer: transfer)
           guard !Task.isCancelled else {
             if result !== previous { await result.close() }
             return
           }
-          self?.presentation = result
-          self?.body = result.body
-          self?.readings += 1
-          self?.readOpened()
+          message.presentation = result
+          message.body = result.body
+          message.readings += 1
         } else {
-          let result = try await window.reader(id)
-          if !Task.isCancelled {
-            self?.body = result
-            self?.readOpened()
-          }
+          let result =
+            opened
+            ? try await window.reader(message.id) : try await window.reader(message.row)
+          guard !Task.isCancelled else { return }
+          message.body = result
         }
       } catch {
-        guard !Task.isCancelled else { return }
+        // Another message's text stays when only its actions could not follow the mailbox.
+        guard !Task.isCancelled, opened || message.body == nil else { return }
         if let failure = error as? MailboxFailure, failure == .invalidated || failure == .conflict,
-          let row = self?.selected, await window.refreshIfSuperseded(row)
+          let row = opened ? self?.selected : message.row, await window.refreshIfSuperseded(row)
         {
           return
         }
-        guard !Task.isCancelled, let self else { return }
+        guard !Task.isCancelled else { return }
         // Keep the selection, but retire actions we could not validate and offer Try Again.
-        presentation = nil
-        body = nil
-        readerFailed = true
+        message.presentation = nil
+        message.body = nil
+        message.failed = true
         await previous?.close()
       }
+      guard opened, let self, open === message else { return }
+      readOpened()
+      followThread()
     }
+  }
+
+  /// Reads a message's body once it comes near the screen.
+  func approach(_ message: ThreadMessage, near: Bool) {
+    message.near = near
+    if near, message !== open, message.body == nil, !message.failed { load(message) }
+  }
+
+  /// Reads the open message's Thread again after each change to its mailbox. A read under way
+  /// finishes first, so that a long download cannot hold the Thread back.
+  private func followThread() {
+    guard let window, let open, let row = selected, open.body != nil || open.failed else { return }
+    let revision = snapshot?.coverage.first { $0.scope == row.id.thread.scope }?.revision ?? -1
+    guard revision != followed else { return }
+    followed = revision
+    guard following == nil else { return }
+    following = Task { [weak self] in
+      var read: Int?
+      while !Task.isCancelled, let self, followed != read, let row = selected {
+        read = followed
+        let rows = try? await window.companions(of: row)
+        guard !Task.isCancelled else { return }
+        if let rows { show(rows, around: open) }
+      }
+      if !Task.isCancelled { self?.following = nil }
+    }
+  }
+
+  private func show(_ rows: [MailboxProjection.Row], around open: ThreadMessage) {
+    let known = Dictionary(uniqueKeysWithValues: thread.map { ($0.id, $0) })
+    var next = rows.map { row in
+      guard let message = known[row.id] else { return ThreadMessage(row) }
+      message.row = row
+      if message.body != nil || message.near && !message.failed { load(message) }
+      return message
+    }
+    let place = selected.flatMap { row in
+      rows.firstIndex { MailboxProjection.Row.newer(row, $0) }
+    }
+    next.insert(open, at: place ?? next.endIndex)
+    let ids = Set(next.map(\.id))
+    for gone in thread where !ids.contains(gone.id) { gone.close() }
+    thread = next
   }
 
   /// The open message, once its opening marks nothing more. A list that replaces this one passes
@@ -650,10 +719,9 @@ import Observation
   }
 
   private func reopenReader(_ id: MailboxProjection.ID) {
-    guard selection == id, let window, !readerFailed, body == nil || presentation != nil else {
-      return
-    }
-    loadReader(id, in: window)
+    guard selection == id, let open, !open.failed, open.body == nil || open.presentation != nil
+    else { return }
+    load(open)
   }
 
   func acknowledgeFailure(except kept: (MailboxScope?) -> Bool = { _ in false }) {
@@ -887,5 +955,34 @@ import Observation
     } else {
       failed.forEach(notices.reject)
     }
+  }
+}
+
+/// One message of the open Thread, as far as the reader has read it.
+@Observable final class ThreadMessage: Identifiable {
+  let id: MailboxProjection.ID
+  fileprivate(set) var row: MailboxProjection.Row
+  fileprivate(set) var presentation: MessageReader?
+  fileprivate(set) var body: ReaderBody?
+  fileprivate(set) var failed = false
+  /// Counts reads of the message, so its views retry what an outdated reader refused.
+  fileprivate(set) var readings = 0
+  // Permission belongs to this opening of the message and ends when the device chooses Never.
+  fileprivate(set) var imageConsent: Int?
+  /// Whether the message is on the screen or within one screen of it.
+  fileprivate(set) var near = false
+  /// Whether the reader shows the plain text, because the document could not be shown.
+  var fallback = false
+  let viewport = DocumentViewport()
+  @ObservationIgnored fileprivate var reading: Task<Void, Never>?
+
+  fileprivate init(_ row: MailboxProjection.Row) {
+    id = row.id
+    self.row = row
+  }
+
+  fileprivate func close() {
+    reading?.cancel()
+    if let presentation { Task { await presentation.close() } }
   }
 }

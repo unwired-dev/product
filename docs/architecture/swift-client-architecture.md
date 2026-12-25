@@ -1198,8 +1198,8 @@ new screen or state.
 
 For populated mobile fixtures, generate the testing project with
 `mise exec -- ruby apps/apple/create-project.rb --testing --mobile-fixtures=inbox`
-or replace `inbox` with `search`, `reading`, `invitation`, `series`, `meeting`,
-`ambiguous` or `move`. Build the same Debug simulator scheme.
+or replace `inbox` with `search`, `reading`, `thread`, `invitation`, `series`,
+`meeting`, `ambiguous` or `move`. Build the same Debug simulator scheme.
 Each variant appends its name to the mock mobile bundle identifier.
 Start with a fresh install to reset the local dates and encrypted mailbox.
 The Inbox variant gives Personal two mailboxes with nine and three unread
@@ -1210,7 +1210,9 @@ Search for `lisbon` in the Search variant for four matches. The iPhone has a
 second mailbox for widening the search. The iPad uses one mailbox for the
 scope-free search state. In the Reading variant, open Lindqvist Studio’s
 “Invoice 2026-114” and choose Message Zoom from More. Starting at 100%, three
-Zoom In steps reach the approved 150% panel. In the Invitation variant, open
+Zoom In steps reach the approved 150% panel. The Thread variant saves the five
+messages before Ana’s Lisbon message, one of them sent, so opening it shows the
+approved six-message Thread. In the Invitation variant, open
 Lena Fischer’s “Invitation: Q4 roadmap review” in All Inboxes. The cached
 meeting names the Gmail address alone. The reader formats the Lisbon time
 on the device. Choosing a response reports offline without queuing mail.
@@ -1324,6 +1326,35 @@ Authorized Remote Content Cache, **Clear Remote Content** and printed remote
 images are not migrated yet. Sender trust and the per-mailbox controls belong to
 [#4372](https://github.com/unwired-dev/product/issues/4372).
 
+### Thread reader
+
+Opening a message shows its whole saved Thread on iPhone, iPad and Mac, newest
+first in one scroll. `MailboxWorker.companions(of:in:)` in
+[SavedMail](../../native/mail-client/Sources/MailEngine/Queries/SavedMail.swift)
+reads the other messages from every saved folder and page of the same connection
+and Profile, by the provider's Thread identity and never by subject. A message
+opened outside Spam and Trash leaves out the Thread's messages there, and one
+opened from Spam or Trash shows only that folder's. Drafts stay out, and copies of
+one IMAP message in several folders count once. Nothing is asked of the server.
+
+[`InboxModel`](../../native/mail-client/Sources/MailPresentation/MailPresentation.swift)
+holds one `ThreadMessage` for each message. The open message's body loads first.
+The others join it then, and each loads its body once it is within one screen of the
+visible part. A body that cannot be read says so and offers **Try Again** in its
+place, while the rest stays readable. If the saved Thread cannot be read, the open
+message shows alone. Each mailbox commit reads the Thread again and keeps the loaded
+messages. The toolbar, Commands, shortcuts and marking read act on the open message.
+
+On iPhone the Thread opens with its newest three messages, or with every message
+down to the open one, and an “N earlier messages” button shows the rest.
+
+Each formatted body has its own isolated web view, which exists only within that
+one-screen margin and takes its document's whole height, so only the reader scrolls
+up and down. `DocumentViewport` tells the document which part of it is on the screen,
+for remote images and zoom, and tells the reader how far its text moved. The reader
+then keeps in place the message at the top of the screen, while bodies and images above it load or a
+newer message arrives.
+
 ### Message actions
 
 [MessageReader](../../native/mail-client/Sources/MailEngine/Reader/MessageReader.swift)
@@ -1343,8 +1374,7 @@ system Save to Files panel. Closing the panel removes the copy. Startup
 clears abandoned files from the same directory as the maintained client.
 
 Settings → Reading on Mac also controls Message Zoom and Fit Wide Messages.
-Mac keeps WebKit’s page zoom and uses the same isolated layout as iPhone and
-iPad to fit wide messages.
+Mac uses the same isolated layout as iPhone and iPad for both.
 
 On iPhone and iPad, Message Zoom scales only the displayed formatted document.
 It stays dimmed for plain text and after a WebKit fallback. Changing or closing
@@ -1714,7 +1744,8 @@ Select Ana Kovač’s Lisbon message in Personal, open
 a second window and switch it to Work. For the palette’s No Selection state,
 launch with `UNWIRED_MAC_DESIGN=no-mail` and press ⌘K in the empty connected
 Inbox. Use `UNWIRED_MAC_DESIGN=delivery` on an empty store for Draft reminders and an Outbox
-whose messages fail, stay unknown and wait. Use `UNWIRED_MAC_DESIGN=empty` to
+whose messages fail, stay unknown and wait. Use `UNWIRED_MAC_DESIGN=thread` to open
+Ana’s message with the approved six-message Thread, and `UNWIRED_MAC_DESIGN=empty` to
 leave Work without a mailbox and check Manage Profiles. The pilot uses synthetic provider
 responses and the encrypted local Draft and Outbox stores. It does not send
 mail to a provider. Test real restoration with macOS set to retain windows

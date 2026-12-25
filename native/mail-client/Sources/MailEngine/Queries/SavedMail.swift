@@ -80,6 +80,25 @@ extension MailboxWorker {
     return targets.map(\.source)
   }
 
+  /// The other saved messages of an open message's Thread, newest first, on the side it was opened
+  /// from: outside Spam and Trash none of theirs, and in one of them only its own. A server's copies
+  /// of one message in several folders count once.
+  func companions(of opened: MailboxProjection.Row, in inbox: Inbox) async throws
+    -> [MailboxProjection.Row]
+  {
+    guard opened.message.thread != nil else { return [] }
+    let thread = opened.id.thread.thread
+    let saved = try await saved(.pins, in: inbox, query: nil, pins: [thread], byConversation: true)
+    let side = saved.removed(opened)
+    let graph = saved.coverage.first?.graph == true
+    var copies: Set = [opened.source.copy]
+    return saved.rows.sorted(by: MailboxProjection.Row.newer).filter { row in
+      row.id != opened.id && saved.removed(row) == side
+        && !(graph && row.message.isLegacySentDraft)
+        && (row.source.copy.map { copies.insert($0).inserted } ?? true)
+    }
+  }
+
   /// One revision for the requested windows, history, overlays and saved bodies.
   func saved(
     _ view: MailboxSelection, in inbox: Inbox, query: SavedQuery?, pins: Set<String>,

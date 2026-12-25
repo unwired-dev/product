@@ -3087,12 +3087,12 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
     catalog.override = "en"
     let calendar = catalog.locale.calendar
     let week = try #require(calendar.dateInterval(of: .weekOfYear, for: .now))
-    func header(_ days: Int) throws -> String {
-      let at = try #require(calendar.date(byAdding: .day, value: days, to: week.start))
+    func header(_ days: Int, from start: Date = week.start, short: Bool = false) throws -> String {
+      let at = try #require(calendar.date(byAdding: .day, value: days, to: start))
       return InboxMessage(
         id: "m", thread: "t", sender: "", address: "", subject: "", preview: "",
         receivedAt: at.ISO8601Format(), labels: [], recipients: nil, attachment: nil, list: nil
-      ).readerTime(catalog)
+      ).readerTime(catalog, short: short)
     }
     let first = try header(-5)
     let second = try header(-4)
@@ -3102,6 +3102,13 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
     let year = older.formatted(.dateTime.year().locale(catalog.locale))
     #expect(try header(-400).contains(year))
     #expect(!first.contains(Date.now.formatted(.dateTime.year().locale(catalog.locale))))
+
+    // iPhone shows only the time, the weekday or the date.
+    let today = calendar.startOfDay(for: .now)
+    #expect(try header(0, from: today, short: true) == catalog.clock(today))
+    let recent = try (-6...(-1)).map { try header($0, from: today, short: true) }
+    #expect(Set(recent).count == 6 && recent.allSatisfy { $0.count == 3 })
+    #expect(try header(-7, from: today, short: true).contains(/\d/))
   }
 
   @Test @MainActor func macEmptyOutboxReturnsToAllInboxes() async throws {
