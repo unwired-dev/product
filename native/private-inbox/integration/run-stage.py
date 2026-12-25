@@ -68,16 +68,18 @@ def interrupt(signum, frame):
 def capture_stall(event):
     # Never wait here: the capture competes with whatever stalled the host.
     record(f"{event}, load {os.getloadavg()[0]:.0f} on {os.cpu_count()} CPUs")
-    threads = "for pid in $(pgrep -x StorageHost); do sample $pid 3; done"
+    prefix = probe / f"stall-{stage}-{int(time.time())}"
+    capture = """top -l 1 -o cpu -n 40 > "$1-top.log" 2>&1 &
+for pid in $(pgrep -x StorageHost); do sample $pid 3 -file "$1-$pid.log"; done
+wait"""
     try:
-        with (probe / f"stall-{stage}.log").open("a") as output:
-            return subprocess.Popen(
-                ["/bin/zsh", "-fc", f"top -l 1 -o cpu -n 40; {threads}"],
-                stdin=subprocess.DEVNULL,
-                stdout=output,
-                stderr=subprocess.STDOUT,
-                start_new_session=True,
-            )
+        return subprocess.Popen(
+            ["/bin/zsh", "-fc", capture, "capture", str(prefix)],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
     except OSError as error:
         record(f"stall capture failed: {type(error).__name__}")
         return None
