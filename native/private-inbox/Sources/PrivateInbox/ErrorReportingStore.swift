@@ -324,8 +324,14 @@ private final class ReportingHTTPDelegate: NSObject, URLSessionTaskDelegate, @un
   /// Throws for a request that cannot be read, which keeps reporting unavailable.
   private func requestedDeletion() throws -> String? {
     if let unsavedDeletion { return unsavedDeletion }
-    guard FileManager.default.fileExists(atPath: deletionMarker.path) else { return nil }
-    return try String(contentsOf: deletionMarker, encoding: .utf8)
+    var info = stat()
+    // Any other failure leaves open whether a request exists.
+    if lstat(deletionMarker.path, &info) != 0, [ENOENT, ENOTDIR].contains(errno) { return nil }
+    let installation = try String(contentsOf: deletionMarker, encoding: .utf8)
+    guard installation.isEmpty || UUID(uuidString: installation) != nil else {
+      throw ReportingError.unavailable
+    }
+    return installation
   }
 
   fileprivate func requestDeletion() throws {

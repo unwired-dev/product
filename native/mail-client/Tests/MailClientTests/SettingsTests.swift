@@ -770,12 +770,25 @@ private final class Receiver: URLProtocol, @unchecked Sendable {
   #expect(restarted.state?.enabled == true && restarted.state?.deletion == .idle)
   // A request that cannot be read stops collection, but never deletes for this installation.
   let request = device.directory.appending(path: "deletion-requested")
+  let policy = device.open()
+  _ = try policy.state()
+  policy.record(SessionFailure.unavailable)
   let saved = device.data
-  try Data([0xFF]).write(to: request)
-  let unreadable = ReportingSettings(device.open())
-  await unreadable.flush()
-  #expect(unreadable.state == nil && !device.collector.active && device.data == saved)
+  func expectClosed() async {
+    let unreadable = ReportingSettings(device.open())
+    await unreadable.flush()
+    #expect(unreadable.state == nil && !device.collector.active && device.data == saved)
+  }
+  for damaged in [Data([0xFF]), Data("6f1c1f0e-6f0f".utf8)] {
+    try damaged.write(to: request)
+    await expectClosed()
+  }
   try FileManager.default.removeItem(at: request)
+  // A folder that cannot be searched hides whether a request exists.
+  let folder = device.directory.path
+  try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: folder)
+  await expectClosed()
+  try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder)
   await restarted.deleteReports()
   #expect(restarted.state?.deletion == .complete)
 }
