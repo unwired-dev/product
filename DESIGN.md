@@ -978,6 +978,16 @@ form accessories, keyboards, status bar).
   hints use `text/secondary` in both appearances. While account removal is
   pending, setup shows only Try Again and hides account details and Settings
   navigation ([owner decision](https://github.com/unwired-dev/product/issues/4488#issuecomment-7905286205)).
+- **First mailbox on iPhone and iPad:** Back
+  ([iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=60-2905)) and Cancel
+  ([iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=75-15681)) ask for
+  confirmation, then sign out of this device and return to Sign In. A new account's
+  Recovery Key must be confirmed before sign-out, so its approved step
+  ([iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=60-2970),
+  [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=76-24235))
+  comes between the two, with a Cancel that returns to setup. Sign In Again shows
+  only after setup was interrupted or the account could not be verified
+  ([owner decision](https://github.com/unwired-dev/product/issues/4656#issuecomment-8069687246)).
 - **Account setup forms on iPhone and iPad:** iCloud Mail opens the IMAP form with
   only Email Address and Password; Sign In appears once both are filled and the
   form names both servers ([iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3208-284),
@@ -1174,8 +1184,14 @@ decides for what cannot be customized in a provided control:
   too ([#4655](https://github.com/unwired-dev/product/issues/4655)). It leaves out Move to… and its
   letter: a More menu lists only what its toolbar lacks, and
   [#2867](https://github.com/unwired-dev/product/issues/2867) will take the row out of the frames.
-- **Swift account pages:** on iPad, Add a Mailbox fills the window, where the frames draw
-  a sheet over the Inbox. The IMAP form adds an incoming Username row, and its iPad
+- **Swift account pages:** the first mailbox is a sheet over an empty, inactive Inbox on
+  iPad, which draws only the controls the Swift Inbox has: no Snoozed, Edit, List/Chat
+  View Toggle or reader Snooze, 44pt sidebar rows, and Hide Sidebar where the Inbox frames
+  (70:10332, 70:10711) draw it. A Mail Profile without an Icon shows its first letter. The system draws
+  the sheet's dim, rim and shadow: the shadow is broader and fainter than the frames' (75:15681,
+  75:18875). It also draws iPhone's Back, which is centred at y84 for the frames' y88
+  (60:2905, 61:14441), with a larger chevron and its own glass. Add a Mailbox from Settings fills the
+  window, where the frames draw the same sheet. The IMAP form adds an incoming Username row, and its iPad
   fields are 36pt high in 44pt rows, so that each is a 44pt target. The footers of the
   page that waits for approval use `text/secondary`, which has more contrast than the
   frames' grey.

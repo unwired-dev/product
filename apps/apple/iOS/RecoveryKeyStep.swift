@@ -6,6 +6,10 @@
 
   /// The last onboarding step: the account's first Recovery Key, confirmed before the Inbox opens.
   struct RecoveryKeyStep: View {
+    #if PILOT_TESTING
+      static let sample = "K4QF-7M2X-PL9D-W3RT-8NVA-6YCE-Q2HB-5TZK-M8RV-3NWD-J7XC-L4PE-9GFA"
+    #endif
+
     let key: String
     let catalog: InterfaceCatalog
     let window: () -> UIWindow?
@@ -147,7 +151,10 @@
         defer { saving = false }
         do {
           let saved = try await saveRecoveryKey(contents, named: text("fileName")) {
-            try await saveToFiles($0, from: window())
+            // First mailbox setup shows this step over other pages.
+            var front = window()?.rootViewController
+            while let next = front?.presentedViewController { front = next }
+            return try await saveToFiles($0, from: front)
           }
           if saved { show(.saved) }
         } catch { show(.saveFailed) }

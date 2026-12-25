@@ -160,38 +160,61 @@
         .contentMargins(.top, 6, for: .scrollContent)
         .safeAreaBar(edge: .top, spacing: 0) {
           // The frames draw it inside the panel. The system's button floats above it.
-          Button(action: hide) {
-            Label(scene.catalog.text("native.hideSidebar"), systemImage: "sidebar.leading")
-              .frame(width: 44, height: 44).contentShape(Rectangle())
-          }
-          .labelStyle(.iconOnly).buttonStyle(.plain).font(.body.weight(.light))
-          .dynamicTypeSize(.large)
-          .frame(maxWidth: .infinity, alignment: .trailing)
-          .padding(.top, 14).padding(.bottom, 2).padding(.horizontal, inset)
-          .background((scrolled ? colors.barTint : .clear).ignoresSafeArea())
+          SidebarHide(catalog: scene.catalog, action: hide)
+            .background((scrolled ? colors.barTint : .clear).ignoresSafeArea())
         }
         .onScrollGeometryChange(for: Bool.self) {
           $0.contentOffset.y + $0.contentInsets.top > 1
         } action: {
           scrolled = $1
         }
-        VStack(alignment: .leading, spacing: 0) {
-          colors.separator.frame(height: 1).padding(.top, MailSpacing.xs).padding(.bottom, 3)
-          action("doc", "drafts.heading", colors) { scene.navigate(.drafts) }
-          if scene.hasSettings {
-            action("gearshape", "settings.title", colors) { scene.navigate(.account) }
-          }
-        }
-        .font(MailType.ipadList.body)
-        .padding(.horizontal, inset)
+        SidebarFooter(
+          catalog: scene.catalog, drafts: { scene.navigate(.drafts) },
+          settings: scene.hasSettings ? { scene.navigate(.account) } : nil)
       }
       // The largest text the frames draw in the panel's width.
       .dynamicTypeSize(...DynamicTypeSize.accessibility3)
       .foregroundStyle(colors.primary)
     }
 
-    /// The panel's margin and the rows' inset in it.
-    private var inset: CGFloat { MailSpacing.s + MailSpacing.s * MailScale.ipadList }
+  }
+
+  /// The panel's margin and the rows' inset in it.
+  private let sidebarInset = MailSpacing.s + MailSpacing.s * MailScale.ipadList
+
+  struct SidebarHide: View {
+    let catalog: InterfaceCatalog
+    let action: () -> Void
+
+    var body: some View {
+      Button(action: action) {
+        Label(catalog.text("native.hideSidebar"), systemImage: "sidebar.leading")
+          .frame(width: 44, height: 44).contentShape(Rectangle())
+      }
+      .labelStyle(.iconOnly).buttonStyle(.plain).font(.body.weight(.light))
+      .dynamicTypeSize(.large)
+      .frame(maxWidth: .infinity, alignment: .trailing)
+      .padding(.top, 14).padding(.bottom, 2).padding(.horizontal, sidebarInset)
+    }
+  }
+
+  /// Drafts and Settings, below the sidebar's list.
+  struct SidebarFooter: View {
+    let catalog: InterfaceCatalog
+    let drafts: () -> Void
+    let settings: (() -> Void)?
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+      let colors = MailColors(scheme: scheme)
+      VStack(alignment: .leading, spacing: 0) {
+        colors.separator.frame(height: 1).padding(.top, MailSpacing.xs).padding(.bottom, 3)
+        action("doc", "drafts.heading", colors, run: drafts)
+        if let settings { action("gearshape", "settings.title", colors, run: settings) }
+      }
+      .font(MailType.ipadList.body)
+      .padding(.horizontal, sidebarInset)
+    }
 
     private func action(
       _ symbol: String, _ title: String, _ colors: MailColors, run: @escaping () -> Void
@@ -200,7 +223,7 @@
         HStack(spacing: MailSpacing.s * MailScale.ipadList) {
           SidebarSymbol(name: symbol, scale: MailScale.ipadList)
             .foregroundStyle(colors.ink)
-          Text(scene.catalog.text(title))
+          Text(catalog.text(title))
         }
         .padding(.horizontal, MailSpacing.s * MailScale.ipadList)
         .padding(.vertical, MailSpacing.xs)
@@ -216,7 +239,6 @@
     let scene: MobileScene
     @Environment(\.colorScheme) private var scheme
     @Environment(\.displayScale) private var pixels
-    @Environment(\.dynamicTypeSize) private var type
 
     /// A menu draws images only, so the avatar becomes one.
     private func monogram(_ profile: ProfileDetails) -> UIImage? {
@@ -230,9 +252,6 @@
     }
 
     var body: some View {
-      let colors = MailColors(scheme: scheme)
-      let compact = scene.compact
-      let scale = MailScale.ipadList
       let profile = scene.profile(scene.activeProfile)
       Menu {
         ForEach(scene.openProfiles, id: \.self) { id in
@@ -254,23 +273,8 @@
           }
         }
       } label: {
-        HStack(spacing: 10) {
-          ProfileAvatar(name: profile.name, icon: profile.icon, color: profile.color, size: 28)
-          Text(profile.name).font(compact ? .headline : MailType.ipadList.body.weight(.semibold))
-            .lineLimit(type.isAccessibilitySize ? nil : 1)
-          Spacer(minLength: 0)
-          Image(systemName: "chevron.down").font(compact ? .caption : .system(size: 8 * scale))
-            .foregroundStyle(colors.secondary).accessibilityHidden(true)
-        }
-        .foregroundStyle(colors.primary)
-        .padding(.horizontal, compact ? MailSpacing.m : MailSpacing.s * scale)
-        .padding(.vertical, compact ? 0 : MailSpacing.xs)
-        .frame(minHeight: compact ? 48 : 44)
-        .background(
-          colors.quiet,
-          in: .rect(cornerRadius: compact ? MailRadius.profileSwitcher : MailRadius.control * scale)
-        )
-        .contentShape(Rectangle())
+        ProfileSwitcherLabel(
+          name: profile.name, icon: profile.icon, color: profile.color, compact: scene.compact)
       }
       .buttonStyle(.plain)
       .task(id: scene.mailboxes) { await scene.readSavedMailboxes() }
@@ -280,6 +284,36 @@
       .accessibilityLabel(scene.catalog.text("profiles.mailProfile"))
       .accessibilityValue(
         scene.catalog.profileValue(profile.name, icon: profile.icon, color: profile.color))
+    }
+  }
+
+  struct ProfileSwitcherLabel: View {
+    let name: String
+    let icon, color: String?
+    let compact: Bool
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var type
+
+    var body: some View {
+      let colors = MailColors(scheme: scheme)
+      let scale = MailScale.ipadList
+      HStack(spacing: 10) {
+        ProfileAvatar(name: name, icon: icon, color: color, size: 28)
+        Text(name).font(compact ? .headline : MailType.ipadList.body.weight(.semibold))
+          .lineLimit(type.isAccessibilitySize ? nil : 1)
+        Spacer(minLength: 0)
+        Image(systemName: "chevron.down").font(compact ? .caption : .system(size: 8 * scale))
+          .foregroundStyle(colors.secondary).accessibilityHidden(true)
+      }
+      .foregroundStyle(colors.primary)
+      .padding(.horizontal, compact ? MailSpacing.m : MailSpacing.s * scale)
+      .padding(.vertical, compact ? 0 : MailSpacing.xs)
+      .frame(minHeight: compact ? 48 : 44)
+      .background(
+        colors.quiet,
+        in: .rect(cornerRadius: compact ? MailRadius.profileSwitcher : MailRadius.control * scale)
+      )
+      .contentShape(Rectangle())
     }
   }
 #endif
