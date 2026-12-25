@@ -27,6 +27,8 @@
     @State private var linking: LinkTarget?
     @State private var pickingPhoto = false
     @State private var photo: PhotosPickerItem?
+    /// Kept here so that resizing the window keeps the prompt.
+    @State private var promptText = ""
     /// An iPad's docked keyboard leaves the composer little height.
     @State private var short = false
 
@@ -49,12 +51,12 @@
           }
           FormatBar(
             model: model, catalog: catalog, docked: placement == .dock, linking: $linking,
-            pickingPhoto: $pickingPhoto)
+            pickingPhoto: $pickingPhoto, promptText: $promptText)
           if placement != .dock { colors.separator.frame(height: 1) }
         }
         ComposerPage(
           model: model, catalog: catalog, regular: regular, docked: placement == .dock,
-          linking: $linking, pickingPhoto: $pickingPhoto, field: $field)
+          linking: $linking, pickingPhoto: $pickingPhoto, promptText: $promptText, field: $field)
         if regular {
           PinnedFields(
             model: model, catalog: catalog,
@@ -92,6 +94,9 @@
         }
       }
       .animation(.snappy(duration: 0.25), value: model.formatting)
+      .onChange(of: model.review?.phase == .prompt) {
+        if model.review?.phase != .prompt { promptText = "" }
+      }
       .background(colors.content)
       .tint(colors.primary)
       .modifier(SheetCommands(scene: mobile, sheet: placement == .sheet))
@@ -647,8 +652,8 @@
     let docked: Bool
     @Binding var linking: LinkTarget?
     @Binding var pickingPhoto: Bool
+    @Binding var promptText: String
     @Environment(\.colorScheme) private var scheme
-    @State private var promptText = ""
     private func label(_ name: String) -> String { catalog.text("drafts." + name) }
     /// The dock's frames leave no gaps, so that the bar fits one line.
     private var gap: CGFloat { docked ? 0 : 4.6 }
@@ -716,9 +721,6 @@
       .padding(.trailing, (docked ? MailSpacing.s : MailSpacing.l) * MailScale.ipadList)
       .padding(.vertical, 4.7)
       .accessibilityElement(children: .contain).accessibilityLabel(label("formatting"))
-      .onChange(of: model.review?.phase == .prompt) {
-        if model.review?.phase != .prompt { promptText = "" }
-      }
     }
 
     private var separator: some View {
@@ -746,6 +748,8 @@
     var body: some View {
       let colors = MailColors(scheme: scheme)
       let kind = model.format.kind
+      // A table has no text style. A list is body text, whose own button shows it.
+      let style = kind == .table ? "" : name(kind.isList ? .paragraph : kind)
       Menu {
         Picker(
           catalog.text("drafts.textStyle"),
@@ -759,8 +763,7 @@
       } label: {
         HStack(spacing: 6.9) {
           Image(systemName: "textformat").font(.system(size: 12.65)).accessibilityHidden(true)
-          // A table has no text style. A list is body text, whose own button shows it.
-          Text(kind == .table ? "" : name(kind.isList ? .paragraph : kind)).lineLimit(1)
+          Text(style).lineLimit(1)
           Image(systemName: "chevron.up.chevron.down").font(.system(size: 10.35))
             .foregroundStyle(colors.secondary).accessibilityHidden(true)
         }
@@ -769,7 +772,7 @@
         .frame(minHeight: 32.2).touchTarget(height: 32.2)
       }
       .buttonStyle(.plain).fixedSize()
-      .accessibilityLabel(catalog.text("drafts.textStyle")).accessibilityValue(name(kind))
+      .accessibilityLabel(catalog.text("drafts.textStyle")).accessibilityValue(style)
     }
   }
 
@@ -1142,9 +1145,9 @@
     let regular, docked: Bool
     @Binding var linking: LinkTarget?
     @Binding var pickingPhoto: Bool
+    @Binding var promptText: String
     @FocusState.Binding var field: Draft.Field?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var promptText = ""
     @State private var scroll = ScrollPosition(edge: .top)
     @State private var height: CGFloat = 0
     /// From the page's top to the screen's bottom or the keyboard.
@@ -1257,9 +1260,6 @@
         $0.size.height + $0.safeAreaInsets.bottom
       } action: {
         room = $0
-      }
-      .onChange(of: model.review?.phase == .prompt) {
-        if model.review?.phase != .prompt { promptText = "" }
       }
       .onChange(of: review?.id) {
         guard let review else { return }
