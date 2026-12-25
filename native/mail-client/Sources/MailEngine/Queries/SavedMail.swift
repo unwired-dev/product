@@ -428,7 +428,7 @@ extension MailboxWorker {
         includeCached(saved.messages.map(state.project), folder: saved.label)
       }
       // A message that a pending change takes out of the Inbox is still saved mail.
-      includeCached(allFolders ? state.changed : state.projected, folder: "INBOX")
+      includeCached(allFolders ? state.projectedWindow : state.projected, folder: "INBOX")
     }
     return candidates
   }

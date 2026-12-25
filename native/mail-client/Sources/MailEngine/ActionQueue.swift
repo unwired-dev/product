@@ -290,7 +290,7 @@ struct InboxState: Codable, Sendable {
   }
 
   /// The Inbox window with its pending changes, also those that take a message out of the Inbox.
-  var changed: [InboxMessage] {
+  var projectedWindow: [InboxMessage] {
     var rows = Dictionary(uniqueKeysWithValues: messages.map { ($0.id, $0) })
     for item in (pending ?? []).reversed()
     where item.action.kind == .restore && rows[item.message.id] == nil {
@@ -307,7 +307,7 @@ struct InboxState: Codable, Sendable {
   }
 
   var projected: [InboxMessage] {
-    let sorted = changed.filter { $0.inView("INBOX") }.sorted(by: InboxMessage.newer)
+    let sorted = projectedWindow.filter { $0.inView("INBOX") }.sorted(by: InboxMessage.newer)
     return Array(sorted.prefix(max(200, messages.count)))
   }
 }

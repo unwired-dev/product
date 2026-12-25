@@ -172,7 +172,8 @@
       leaving.pending = [
         .init(
           id: UUID().uuidString, action: .init(kind: .trash, destination: "Trash"),
-          message: boxes[0].messages[1], attempts: 0)
+          message: boxes[0].messages[1], attempts: 0,
+          owner: MailboxOwner(IMAPFixture().scope, profile: "personal"))
       ]
       #expect(try await found(leaving) == archived + ["1.1.Sent"])
 
