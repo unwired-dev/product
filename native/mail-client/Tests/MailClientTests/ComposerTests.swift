@@ -497,6 +497,35 @@ private let sender = Draft.Sender(
     model.tearDown()
   }
 
+  @Test @MainActor func aPhotoStaysVisibleWhileItLoadsAndWhenItFails() async throws {
+    let model = try await openComposer(DraftFixture())
+    model.enter("guest@example.org", in: .to, finish: true)
+    let photo = ComposerModel.asset(URL(filePath: "/Photo.heic"))
+    await model.attach(photo) {
+      #expect(model.draft.attachments == [photo] && model.sendProblem == .attachment)
+      return (name: "IMG_1.jpeg", bytes: Data([1]))
+    }
+    let added = try #require(model.draft.attachments?.first)
+    #expect(added.name == "IMG_1.jpeg" && added.type == "image/jpeg" && added.state == .complete)
+    #expect(model.sendProblem == nil)
+    let failed = ComposerModel.asset(URL(filePath: "/Photo.heic"))
+    await model.attach(failed) { () -> (name: String?, bytes: Data) in
+      throw DraftFailure.unavailable
+    }
+    let kept = try #require(model.draft.attachments?.last)
+    #expect(kept.id == failed.id && kept.state == .failed && model.sendProblem == .attachment)
+    model.remove(kept)
+    #expect(model.sendProblem == nil)
+    // Removing a photo that is still loading lets the composer close.
+    let slow = ComposerModel.asset(URL(filePath: "/Photo.heic"))
+    await model.attach(slow) {
+      model.remove(slow)
+      await model.perform(.discard)
+      return (name: "IMG_2.jpeg", bytes: Data([2]))
+    }
+    #expect(model.closed && model.draft.attachments == [added])
+  }
+
   @Test @MainActor func formatBarFollowsTheEditorAndItsUndo() async throws {
     let model = try await openComposer(DraftFixture())
     let (editor, view) = (model.editor, model.editor.view)

@@ -425,18 +425,6 @@ import UniformTypeIdentifiers
     }
   }
 
-  /// Send waits while the photo library reads the photo, whose name is not known before.
-  func attachPhoto(_ load: () async throws -> (name: String, bytes: Data)) async {
-    guard !busy, !detached, !closed, !question else { return }
-    let id = UUID().uuidString
-    reading.insert(id)
-    defer { reading.remove(id) }
-    do {
-      let photo = try await load()
-      await attach(Self.asset(URL(filePath: photo.name))) { photo.bytes }
-    } catch { problem = .attachment }
-  }
-
   /// The file's MIME type comes from its extension.
   static func asset(_ url: URL) -> DraftAsset {
     DraftAsset(
@@ -446,6 +434,12 @@ import UniformTypeIdentifiers
   }
 
   func attach(_ asset: DraftAsset, read: () async throws -> Data) async {
+    await attach(asset) { (nil, try await read()) }
+  }
+
+  /// The photo library names a photo only once it has read it, so `asset` stands in for it.
+  func attach(_ asset: DraftAsset, load: () async throws -> (name: String?, bytes: Data)) async {
+    var asset = asset
     guard !busy, !detached, !closed, !question, reading.insert(asset.id).inserted else { return }
     defer { reading.remove(asset.id) }
     if !draft.assets.contains(asset) { edit { $0.attachments = ($0.attachments ?? []) + [asset] } }
@@ -453,10 +447,16 @@ import UniformTypeIdentifiers
     do {
       try await session.checkpoint()
       guard !detached, draft.assets.contains(asset) else { return }
-      let bytes = try await read()
+      let (name, bytes) = try await load()
       guard !detached, !Task.isCancelled, draft.assets.contains(asset),
         bytes.count <= 25 * 1024 * 1024
       else { throw DraftFailure.invalid }
+      if let name, let index = draft.attachments?.firstIndex(of: asset) {
+        let named = Self.asset(URL(filePath: name))
+        asset.name = named.name
+        asset.type = named.type
+        edit { $0.attachments?[index] = asset }
+      }
       try await session.complete(asset, bytes: bytes)
     } catch {
       guard draft.attachments?.contains(asset) == true else { return }

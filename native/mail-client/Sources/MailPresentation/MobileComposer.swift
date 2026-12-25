@@ -22,6 +22,7 @@
     @Environment(MobileScene.self) private var mobile: MobileScene?
     @Environment(\.colorScheme) private var scheme
     @Environment(\.horizontalSizeClass) private var size
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var field: Draft.Field?
     @State private var linking: LinkTarget?
     @State private var pickingPhoto = false
@@ -87,7 +88,7 @@
         if !regular, model.formatting {
           FormatPanel(model: model, catalog: catalog, linking: $linking)
             .padding(MailSpacing.s).ignoresSafeArea(.container, edges: .bottom)
-            .transition(.move(edge: .bottom))
+            .transition(reduceMotion ? .opacity : .move(edge: .bottom))
         }
       }
       .animation(.snappy(duration: 0.25), value: model.formatting)
@@ -110,8 +111,10 @@
       .onChange(of: photo) {
         guard let item = photo else { return }
         photo = nil
+        let type = item.supportedContentTypes.first ?? .image
+        let name = URL(filePath: label("assets.photo")).appendingPathExtension(for: type)
         Task {
-          await model.attachPhoto {
+          await model.attach(ComposerModel.asset(name)) {
             guard let photo = try await item.loadTransferable(type: PickedPhoto.self) else {
               throw DraftFailure.unavailable
             }
@@ -152,6 +155,22 @@
         }
         Button(label("saveDraft")) { Task { await model.perform(.save) } }
         Button(label("keepEditing"), role: .cancel) { model.keepEditing() }
+      }
+    }
+  }
+
+  /// The question that Discard asks, from the control that asked it.
+  private struct DiscardQuestion: ViewModifier {
+    @Bindable var model: ComposerModel
+    let catalog: InterfaceCatalog
+
+    func body(content: Content) -> some View {
+      content.confirmationDialog(
+        catalog.text("drafts.discardConfirm"), isPresented: $model.confirmingDiscard
+      ) {
+        Button(catalog.text("drafts.discardDraft"), role: .destructive) {
+          Task { await model.perform(.discard) }
+        }
       }
     }
   }
@@ -214,6 +233,8 @@
       let title = Text(model.title(in: placement, catalog: catalog)).font(.headline)
       HStack(spacing: MailSpacing.s) {
         CloseButton(model: model, catalog: catalog, diameter: 44)
+        // Keeps the title centred beside the menu.
+        Color.clear.frame(width: 36, height: 0)
         Group {
           if typeSize.isAccessibilitySize {
             // The controls leave no room for a title that grows. Like a system bar's, it keeps its
@@ -226,6 +247,18 @@
         }
         .foregroundStyle(MailColors(scheme: scheme).primary)
         .frame(maxWidth: .infinity).accessibilityAddTraits(.isHeader)
+        Menu {
+          Button(catalog.text("drafts.discard"), systemImage: "trash", role: .destructive) {
+            model.confirmingDiscard = true
+          }
+        } label: {
+          Image(systemName: "ellipsis").font(.system(size: 17))
+            .foregroundStyle(MailColors(scheme: scheme).primary)
+            .frame(width: 44, height: 44).contentShape(.rect)
+            .accessibilityLabel(catalog.text("drafts.actions"))
+        }
+        .buttonStyle(.plain).frame(width: 36)
+        .modifier(DiscardQuestion(model: model, catalog: catalog))
         SendButton(model: model) {
           // The fields start below the fold, so Send shows which one it waits for.
           field = model.waitingField
@@ -271,7 +304,6 @@
           Text(model.title(in: placement, catalog: catalog)).fontWeight(.semibold)
             .foregroundStyle(colors.primary).lineLimit(1)
             .frame(maxWidth: .infinity).accessibilityAddTraits(.isHeader)
-          if model.expanded { ExpandButton(model: model, catalog: catalog) }
           if let mobile { CommandInput(scene: mobile, composer: true).frame(width: 200) }
           if !large {
             SenderMenu(model: model, catalog: catalog, style: .filling)
@@ -319,23 +351,13 @@
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-      @Bindable var model = model
       HStack(spacing: MailSpacing.s * MailScale.ipadList) {
         Text(model.title(in: .dock, catalog: catalog)).font(.subheadline.weight(.semibold))
           .foregroundStyle(MailColors(scheme: scheme).primary).lineLimit(1)
           .frame(maxWidth: .infinity, alignment: .leading).accessibilityAddTraits(.isHeader)
           .modifier(CloseQuestion(model: model, catalog: catalog))
         ExpandButton(model: model, catalog: catalog)
-        BarButton(catalog.text("drafts.discardDraft"), symbol: "trash") {
-          model.confirmingDiscard = true
-        }
-        .confirmationDialog(
-          catalog.text("drafts.discardConfirm"), isPresented: $model.confirmingDiscard
-        ) {
-          Button(catalog.text("drafts.discardDraft"), role: .destructive) {
-            Task { await model.perform(.discard) }
-          }
-        }
+        DiscardButton(model: model, catalog: catalog)
       }
       .padding(.leading, 32 * MailScale.ipadList).padding(
         .trailing, MailSpacing.l * MailScale.ipadList
@@ -354,6 +376,18 @@
         symbol: model.expanded
           ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"
       ) { model.expanded.toggle() }
+    }
+  }
+
+  private struct DiscardButton: View {
+    let model: ComposerModel
+    let catalog: InterfaceCatalog
+
+    var body: some View {
+      BarButton(catalog.text("drafts.discardDraft"), symbol: "trash") {
+        model.confirmingDiscard = true
+      }
+      .modifier(DiscardQuestion(model: model, catalog: catalog))
     }
   }
 
@@ -649,6 +683,11 @@
         }
         .disabled(!editable)
         HStack(spacing: gap) {
+          if !docked {
+            ExpandButton(model: model, catalog: catalog)
+            DiscardButton(model: model, catalog: catalog)
+            separator
+          }
           if model.offersWriting {
             WritingTools(model: model, catalog: catalog, promptText: $promptText, regular: true)
               .buttonStyle(BarStyle())
@@ -1135,15 +1174,6 @@
       return max(44, height - top - (regular ? MailSpacing.m : filesHeight + Self.pill))
     }
 
-    /// Keeps iPhone's recipient entry above the keyboard when its row or the keyboard grows. The
-    /// recipient fields end the page.
-    private func follow() {
-      guard !regular, field != nil else { return }
-      withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
-        scroll.scrollTo(edge: .bottom)
-      }
-    }
-
     var body: some View {
       ScrollView {
         VStack(alignment: .leading, spacing: 0) {
@@ -1196,10 +1226,13 @@
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: review?.id)
         if !regular {
           ComposerFields(model: model, catalog: catalog, regular: false, field: $field)
-            .padding(.horizontal, MailSpacing.l).padding(.bottom, 41.3)
+            .padding(.horizontal, MailSpacing.l).padding(.bottom, field == nil ? 41.3 : 0)
         }
       }
       .scrollPosition($scroll)
+      // The floating buttons leave the recipient entry and Bcc clear.
+      .safeAreaPadding(.bottom, regular || field == nil ? 0 : 62)
+      .modifier(FollowEntry(field: field))
       .onGeometryChange(for: CGFloat.self) {
         $0.size.height
       } action: {
@@ -1210,11 +1243,6 @@
         $0.size.height + $0.safeAreaInsets.bottom
       } action: {
         room = $0
-      }
-      .onChange(of: field) { follow() }
-      .onChange(of: height) { follow() }
-      .onChange(of: Draft.Field.allCases.map { model.draft[keyPath: $0.recipients].count }) {
-        follow()
       }
       .onChange(of: model.review?.phase == .prompt) {
         if model.review?.phase != .prompt { promptText = "" }
@@ -1250,6 +1278,29 @@
     }
   }
 
+  /// Keeps the recipient entry in view as its row or the keyboard grows.
+  private struct FollowEntry: ViewModifier {
+    let field: Draft.Field?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+      ScrollViewReader { proxy in
+        content
+          .onChange(of: field) { follow(proxy) }
+          .onScrollGeometryChange(for: [CGFloat].self) {
+            [$0.contentSize.height, $0.visibleRect.height]
+          } action: { _, _ in
+            follow(proxy)
+          }
+      }
+    }
+
+    private func follow(_ proxy: ScrollViewProxy) {
+      guard let field else { return }
+      withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) { proxy.scrollTo(field) }
+    }
+  }
+
   // MARK: - Files and fields
 
   /// The iPad's files and fields, at the bottom of the composer. Many of them scroll, so that the
@@ -1277,6 +1328,7 @@
         }
       }
       .scrollBounceBehavior(.basedOnSize)
+      .modifier(FollowEntry(field: field))
       .frame(maxHeight: min(height, limit ?? height))
       .fixedSize(horizontal: false, vertical: limit != nil || height <= 240)
       .layoutPriority(limit != nil || height <= 240 ? 1 : 0)
@@ -1486,7 +1538,7 @@
           .foregroundStyle(MailColors(scheme: scheme).secondary), field: $field
       )
       .autocorrectionDisabled().textInputAutocapitalization(.never).keyboardType(.emailAddress)
-      .frame(minHeight: height)
+      .frame(minHeight: height).id(role)
       // Delete in an empty field chooses the last recipient, then removes it.
       .onKeyPress(phases: [.down, .repeat]) { press in
         guard press.key == .delete || press.key == "\u{7f}", model.draft[entry: role].isEmpty,

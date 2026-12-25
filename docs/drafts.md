@@ -232,9 +232,13 @@ transport and known native exit gaps.
   VoiceOver says in its hint. On a hardware keyboard, Delete in an empty field chooses the
   last recipient, and Delete again removes it. On a regular-width iPad the files and fields
   stay at the bottom while the body scrolls, and scroll on their own when a docked keyboard
-  leaves little height. An iPad format bar too narrow for its controls continues on a second
-  line. Add files and the iPad bar offer Attach File, Attach Photo and Insert Template, but
-  no inline images yet ([#4635](https://github.com/unwired-dev/product/issues/4635)).
+  leaves little height. iPhone's **Compose actions** menu beside Send holds Discard; on iPad,
+  the format bar of a card or an expanded composer holds Expand or Collapse and Discard. A photo
+  is listed at once, as **Photo** until the library has read it, and can be removed meanwhile;
+  one that cannot be read stays listed as not added. An iPad format bar too narrow for its
+  controls continues on a second line. Add files and the iPad bar offer Attach File, Attach
+  Photo and Insert Template, but no inline images yet
+  ([#4635](https://github.com/unwired-dev/product/issues/4635)).
 - On the Mac, typing in To, Cc or Bcc opens **Recipient Suggestions** above the
   field: up to three recent correspondents whose address, name or a word of the
   name starts with the unfinished entry, newest first. They come only from the

@@ -4,7 +4,8 @@ import Foundation
 // Incomplete imports are durable placeholders. A complete descriptor is never proof of local bytes.
 public struct DraftAsset: Codable, Equatable, Sendable {
   public enum State: String, Codable, Sendable { case importing, cancelled, failed, complete }
-  public let id, name, type: String
+  public let id: String
+  public var name, type: String
   public var state: State
   public var size: Int?
   public var digest, reason: String?

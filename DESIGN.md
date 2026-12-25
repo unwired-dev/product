@@ -1175,6 +1175,11 @@ decides for what cannot be customized in a provided control:
   - The system places iPhone's sheet 4pt lower than the frames (58:2328, 61:15364), and all it holds
     with it. Its grabber is about 60pt wide and light grey, where the frames draw 36pt in
     `text/secondary`.
+  - The frames draw no way to discard a saved Draft or to expand the New Message card, which
+    [the composer requirements](docs/product/messages-and-delivery.md#prototype-composer-presentation)
+    and [ADR 0057](docs/adr/0057-present-composing-inside-the-mail-shell.md) keep. iPhone has a
+    **Compose actions** menu beside Send, and the card has Expand and Discard Draft, as the dock
+    draws them, before Writing tools in the format bar.
   - An attachment stays 12pt above the floating buttons, as in 2758:3 and 2758:130. In 58:2328 and
     61:15364 the buttons cover its corner.
   - Every recipient is a token, as in the reply frames (77:18554, 77:18945). The New Message frames
