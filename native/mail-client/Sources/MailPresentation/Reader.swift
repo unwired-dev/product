@@ -251,14 +251,14 @@ struct Reader<Document: View>: View {
     } label: {
       Text(catalog.text("message.earlier", count: model.thread.count - shown.count))
         .font(.subheadline.weight(.semibold)).foregroundStyle(colors.secondary)
-        .padding(.horizontal, 16).padding(.vertical, 7)
+        .padding(.horizontal, 16).padding(.vertical, 8)
         .background(colors.quiet, in: .capsule)
         #if os(iOS)
           .touchTarget(height: 34)
         #endif
     }
     .buttonStyle(.plain)
-    .frame(maxWidth: .infinity).padding(.vertical, 13)
+    .frame(maxWidth: .infinity).padding(.top, 14).padding(.bottom, 13)
     .overlay(alignment: .top) {
       colors.separator.frame(height: 1).padding(.horizontal, -16)
     }

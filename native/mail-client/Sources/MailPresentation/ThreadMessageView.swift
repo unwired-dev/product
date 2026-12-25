@@ -26,16 +26,18 @@ struct ThreadMessageView<Document: View>: View {
     private let bodyInset: CGFloat = 19
     private var caption: Font { .footnote }
     private var sender: Font { compact ? .body : .subheadline }
-    // Above and below the header.
+    // Above and below the header. A Thread's first header sits closer to the subject.
     private var headerInsets: (top: CGFloat, bottom: CGFloat) {
-      compact ? (0, 10) : leads ? (20, 16) : (0, 14)
+      compact ? (0, 10) : leads ? (model.thread.count > 1 ? 15 : 20, 16) : (0, 14)
     }
   #else
     private let metadataSpacing: CGFloat = 2
     private let bodyInset: CGFloat = 16
     private var caption: Font { .subheadline }
     private var sender: Font { .body }
-    private var headerInsets: (top: CGFloat, bottom: CGFloat) { leads ? (16, 13) : (0, 12) }
+    private var headerInsets: (top: CGFloat, bottom: CGFloat) {
+      leads ? (model.thread.count > 1 ? 12 : 16, 13) : (0, 12)
+    }
   #endif
 
   var body: some View {
