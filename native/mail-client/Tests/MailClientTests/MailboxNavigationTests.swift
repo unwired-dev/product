@@ -5,6 +5,7 @@
   @testable import MailPresentation
   import MailScenarios
   import SwiftUI
+  import Synchronization
   import Testing
 
   /// Reads the inbox again on each change, as the app's window does.
@@ -35,7 +36,12 @@
 
     @Test func inboxHeadingNamesItsOldestUpdate() async throws {
       let store = Gmail(count: 1)
-      let workers = [await store.worker(), await Gmail(count: 1).worker()]
+      let time = Mutex<Int64>(1_797_242_410_000)
+      let workers = [
+        MailboxWorker(mailbox: store, profile: "personal", now: { time.withLock { $0 } }),
+        MailboxWorker(
+          mailbox: Gmail(count: 1), profile: "personal", now: { 1_797_242_420_000 }),
+      ]
       let mobile = scene(workers)
       mobile.navigate(.list(.allInboxes))
       let watch = Task { await mobile.observe() }
@@ -47,10 +53,7 @@
       #expect(mobile.updatedAt == nil)
       try await workers[1].refresh(allowBackfill: { false })
       try await waitUntil { mobile.updatedAt != nil }
-      let first = try #require(await workers[0].savedInbox().coverage.synchronizedAt)
-      let second = try #require(await workers[1].savedInbox().coverage.synchronizedAt)
-      #expect(first < second)
-      #expect(mobile.updatedAt == first)
+      #expect(mobile.updatedAt == Date(timeIntervalSince1970: 1_797_242_410))
       // A failed refresh keeps the saved time but not the claim of being up to date.
       await store.failRequests(.unavailable)
       try? await workers[0].refresh(allowBackfill: { false })
@@ -58,9 +61,10 @@
       #expect(mobile.updatedAt == nil)
       #expect(mobile.inbox.snapshot?.coverage.allSatisfy { $0.synchronizedAt != nil } == true)
       await store.failRequests(nil)
+      time.withLock { $0 = 1_797_242_430_000 }
       // Its next refresh leaves the other mailbox as the oldest.
       try await workers[0].refresh(allowBackfill: { false })
-      try await waitUntil { mobile.updatedAt == second }
+      try await waitUntil { mobile.updatedAt == Date(timeIntervalSince1970: 1_797_242_420) }
       mobile.navigate(.list(.mailbox(workers[0].scope, folder: "Label_2")))
       let label = Task { await mobile.observe() }
       defer { label.cancel() }
