@@ -852,8 +852,8 @@ for UTC stage times and the last test name, then inspect the matching
 `StorageHost did not run` in `progress.log` means the Simulator froze,
 `host did not run` means the Mac itself was held up (`no test output` and
 `no test ran` add the load at that moment), and `imap/server.log`
-dates when each fixture connection was accepted, secured, logged in and closed. After 60 seconds without test output,
-`stall-test-N-*.log` holds the busiest processes and a thread sample of this
+dates when each fixture connection was accepted, secured, logged in and closed. After 60 seconds without test output, or when no test starts in time,
+`stall-test-N-*.log` holds, if the Mac could still record them, the busiest processes and a thread sample of this
 run's test host. If Xcode never finished writing a
 bundle, its `Staging` directory may still contain session diagnostics. Run all three hosts for [Swift Gmail qualification](architecture/swift-client-architecture.md#gmail-beta-qualification).
 

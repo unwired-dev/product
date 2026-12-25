@@ -162,7 +162,9 @@ frozen_session() {
         sub(/ at [^ ]+\.swift:[0-9]+:[0-9]+: .*/, "", name)
         if (/\.swift:[0-9]+:[0-9]+: Time limit was exceeded: /) found = limited[name] = 1
         else if (!(name in limited)) other = 1
+        next
       }
+      /Expectation failed|Caught error:/ { other = 1 }
       END { exit !found || other }
     ' "$log"
 }
@@ -253,8 +255,9 @@ for attempt in 1 2; do
   fi
   tail -60 "$log" >&2
   tail -10 "$UNWIRED_STORAGE_PROBE/progress.log" >&2
-  # A test can still start while the watchdog captures the stall.
-  if (( result == 124 && ! failed )) && retryable_session; then
+  # A test can still start while the watchdog stops Xcode.
+  if (( result == 124 && ! failed )) &&
+    ! grep -E '◇ Test .* started|Test Case .* started' "$log" | grep -Fv 'Test run started' > /dev/null; then
     print -u2 'No storage test ran in this attempt: Xcode never started the session. Rerun the job.'
   fi
   exit 1

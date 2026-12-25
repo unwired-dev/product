@@ -153,6 +153,12 @@ for (const [name, builds, runs, expectedExit, hangBoot, denial] of [
     1,
   ],
   [
+    'does not retry an unclassified failure while the Mac was held up',
+    [''],
+    [[`${limited}\nCaught error: .offline`, 65, 'held up']],
+    1,
+  ],
+  [
     'does not retry a failure before the time limit while the Mac was held up',
     [''],
     [

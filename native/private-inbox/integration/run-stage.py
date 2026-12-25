@@ -100,6 +100,7 @@ def run():
     process = subprocess.Popen(command, start_new_session=True)
     started = False
     capture = None
+    grace = 0
     polled = active = start
     try:
         if log:
@@ -135,22 +136,24 @@ def run():
             if log and not started and now - start >= startup:
                 record("test session startup timed out before first test")
                 capture = capture_stall("no test ran")
-                if capture:
-                    # The session is lost, so the capture may take its time.
-                    with contextlib.suppress(subprocess.TimeoutExpired):
-                        capture.wait(timeout=30)
+                grace = 30
                 return 124
             try:
                 process.wait(timeout=min(1, deadline - now))
             except subprocess.TimeoutExpired:
                 pass
     finally:
-        if process.returncode is None:
-            stop_group(process)
-        if capture and capture.poll() is None:
-            with contextlib.suppress(OSError, subprocess.TimeoutExpired):
-                os.killpg(capture.pid, signal.SIGKILL)
-                capture.wait(timeout=5)
+        try:
+            if process.returncode is None:
+                stop_group(process)
+            if capture:
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    capture.wait(timeout=grace)
+        finally:
+            if capture and capture.poll() is None:
+                with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+                    os.killpg(capture.pid, signal.SIGKILL)
+                    capture.wait(timeout=5)
 
 
 def read_progress(started, finished):
