@@ -110,6 +110,9 @@ public struct MailboxSnapshot: Sendable {
       provider: provider, matching: owner)
   }
 
+  /// Private Sync can give the connection to another Profile while a change has released the gate.
+  private func owned() -> Bool { (try? validate()) != nil }
+
   private func perform<Value>(
     preflight: Bool, _ work: () async throws -> Value
   ) async throws -> Value {
@@ -267,7 +270,7 @@ public struct MailboxSnapshot: Sendable {
   }
 
   public enum Request: Sendable {
-    case profile, labels, search(String)
+    case profile, labels, search(String, pageToken: String?)
     case history(after: String)
     case list(label: String?, pageToken: String?)
     case metadata(message: String)
@@ -309,12 +312,12 @@ public struct MailboxSnapshot: Sendable {
             URLQueryItem(name: "startHistoryId", value: id),
             URLQueryItem(name: "maxResults", value: "100"),
           ])
-      case .search(let query):
-        result = try await read(
-          "messages",
-          [
-            URLQueryItem(name: "q", value: query), URLQueryItem(name: "maxResults", value: "50"),
-          ])
+      case .search(let text, let token):
+        var query = [
+          URLQueryItem(name: "q", value: text), URLQueryItem(name: "maxResults", value: "50"),
+        ]
+        if let token { query.append(URLQueryItem(name: "pageToken", value: token)) }
+        result = try await read("messages", query)
       case .list(let label, let token):
         var query = [URLQueryItem]()
         if let label { query.append(URLQueryItem(name: "labelIds", value: label)) }
@@ -347,11 +350,12 @@ public struct MailboxSnapshot: Sendable {
       case .modify(let message, let add, let remove):
         result = try await store.gmailModify(
           message: message, add: add, remove: remove,
-          connection: connection, address: owner.address, generation: generation)
+          connection: connection, address: owner.address, generation: generation,
+          permitted: owned, gate: gate)
       case .importMessage(let bytes, let labels):
         result = try await store.gmailImport(
           message: bytes, labels: labels, connection: connection, address: owner.address,
-          generation: generation)
+          generation: generation, permitted: owned, gate: gate)
       }
       guard let status = result["status"] as? Int, let body = result["body"] as? String else {
         throw PrivateInboxError.unavailable
@@ -402,7 +406,8 @@ extension GmailMailboxAccess {
       case .modify(let id, let read, let folder, let categories):
         result = try await store.graphModify(
           message: id, read: read, folder: folder, categories: categories,
-          connection: connection, address: owner.address, generation: generation)
+          connection: connection, address: owner.address, generation: generation,
+          permitted: owned, gate: gate)
       case .category(let change):
         result = try await store.graphChangeCategory(
           change: change, connection: connection,
@@ -410,7 +415,7 @@ extension GmailMailboxAccess {
       case .importMIME(let folder, let message):
         result = try await store.graphImport(
           folder: folder, message: message, connection: connection, address: owner.address,
-          generation: generation)
+          generation: generation, permitted: owned, gate: gate)
       }
       guard let status = result["status"] as? Int, let body = result["body"] as? String else {
         throw PrivateInboxError.unavailable
@@ -533,8 +538,8 @@ extension GmailMailboxAccess {
     case open, capabilities, list
     case examine(String), select(String)
     case newest(Int, Int), from(UInt32), envelopes([UInt32]), flags([UInt32])
-    case search(String, String, [(key: String, value: String)]), sent(String, String), idle(
-      String, Int)
+    case search(String, String, [(key: String, value: String)], below: UInt32?)
+    case sent(String, String), idle(String, Int)
     case mark(UInt32, String, Bool)
     case move(UInt32, String, String), copy(UInt32, String, String), expunge(UInt32), receipt(
       String)
@@ -639,7 +644,7 @@ extension GmailMailboxAccess {
       return try await store.imapFlags(
         connection: connection, address: address, generation: generation, session: session,
         uids: uids)
-    case .search(let folder, let text, let fields):
+    case .search(let folder, let text, let fields, let below):
       let keys = try fields.map { key, value in
         guard let field = ImapSearchField(field: key, value: value) else {
           throw RegistrationError.unavailable
@@ -648,7 +653,8 @@ extension GmailMailboxAccess {
       }
       return try await store.imapSearch(
         connection: connection, address: address, generation: generation,
-        session: session, folder: folder, for: .text(text, fields: keys), newest: 50)
+        session: session, folder: folder, for: .text(text, fields: keys), newest: 50,
+        below: below)
     case .sent(let folder, let id):
       return try await store.imapSearch(
         connection: connection, address: address, generation: generation,

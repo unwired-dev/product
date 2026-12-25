@@ -172,10 +172,20 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
 
   private var onRead: (@Sendable () async -> Void)?
   func beforeRead(_ action: (@Sendable () async -> Void)?) { onRead = action }
+  private var unreadable = false
+  func failReads(_ value: Bool) { unreadable = value }
   func read() async throws(MailboxFailure) -> MailboxDocument {
     await onRead?()
-    return try stored()
+    if unreadable { throw .unavailable }
+    let document = try stored()
+    let action = onceRead
+    onceRead = nil
+    await action?()
+    return document
   }
+  // Runs once, when a read already holds its document.
+  private var onceRead: (@Sendable () async -> Void)?
+  func duringRead(_ action: @Sendable @escaping () async -> Void) { onceRead = action }
 
   private func stored() throws(MailboxFailure) -> MailboxDocument {
     if Task.isCancelled { throw .cancelled }
@@ -216,6 +226,11 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
     onCommit = nil
     await action?()
     guard try expectedRevision == stored().revision else { throw .conflict }
+    if let refused, document.contains(refused.text), self.document?.contains(refused.text) != true {
+      self.refused = nil
+      await refused.action()
+      throw .unavailable
+    }
     if rejectCommit {
       rejectCommit = false
       throw .unavailable
@@ -237,6 +252,11 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
 
   func interrupt(at offset: Int) { stopped = offset }
   func failCommit() { rejectCommit = true }
+  // Fails the first commit that adds this text, after the action.
+  private var refused: (text: String, action: @Sendable () async -> Void)?
+  func failCommit(adding text: String, after action: @Sendable @escaping () async -> Void) {
+    refused = (text, action)
+  }
   func expireToken() { rejectToken = true }
   func failWrites(_ count: Int) { failures = count }
   func loseReply() { lost = true }
@@ -261,14 +281,25 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   func beforeSearchReply(_ action: @Sendable @escaping () async -> Void) { onSearch = action }
   /// The searches sent here, as Gmail received them.
   private(set) var searches = [String]()
-  private var searchFailure: MailboxFailure?
-  func failSearch(_ failure: MailboxFailure?) { searchFailure = failure }
+  private(set) var searchTokens = [String?]()
+  private var searchFailure: MailboxFailure?, failsFirstPage = true
+  func failSearch(_ failure: MailboxFailure?, firstPage: Bool = true) {
+    (searchFailure, failsFirstPage) = (failure, firstPage)
+  }
   // By default Gmail finds every message and offers another page.
   private var matches: (ids: [String], more: Bool)?
   func find(_ ids: [String], more: Bool = false) { matches = (ids, more) }
+  // The page after `matches`.
+  private var nextMatches: (ids: [String], token: String?) = ([], nil)
+  func findNext(_ ids: [String], then token: String? = nil) { nextMatches = (ids, token) }
 
   private var onReply: (@Sendable () async -> Void)?
   func beforeReply(_ action: @Sendable @escaping () async -> Void) { onReply = action }
+
+  private var onMetadata: (@Sendable () async throws(MailboxFailure) -> Void)?
+  func duringMetadata(_ action: @Sendable @escaping () async throws(MailboxFailure) -> Void) {
+    onMetadata = action
+  }
 
   private var onWrite: (@Sendable () async -> Void)?
   func duringWrite(_ action: @Sendable @escaping () async -> Void) { onWrite = action }
@@ -303,7 +334,7 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
       return json(reply)
     }
     switch request {
-    case .search(let text) where text.hasPrefix("rfc822msgid:"):
+    case .search(let text, _) where text.hasPrefix("rfc822msgid:"):
       guard let id = text.firstMatch(of: #/^rfc822msgid:(\S+) in:anywhere$/#)?.1 else {
         throw .invalidated
       }
@@ -321,19 +352,21 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
         throw .unavailable
       }
       return json(["id": id, "threadId": id, "labelIds": added])
-    case .search(let text):
+    case .search(let text, let token):
       searches.append(text)
+      searchTokens.append(token)
       guard
         matches != nil
           || ["invoice", "is:unread"].contains(text.trimmingCharacters(in: .whitespaces))
       else { throw .invalidated }
       // Failing, or finding other mail, is decided when the request arrives.
-      let failure = searchFailure, matches = matches
+      let failure = failsFirstPage || token != nil ? searchFailure : nil
+      let matches = token == nil ? matches.map { ($0.ids, $0.more ? "more" : nil) } : nextMatches
       await onSearch?()
       if let failure { throw failure }
       if let matches {
-        var reply: [String: Any] = ["messages": matches.ids.map { ["id": $0] }]
-        if matches.more { reply["nextPageToken"] = "more" }
+        var reply: [String: Any] = ["messages": matches.0.map { ["id": $0] }]
+        reply["nextPageToken"] = matches.1
         return json(reply)
       }
       return json(["messages": labels.keys.map { ["id": $0] }, "nextPageToken": "more"])
@@ -418,7 +451,11 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
         if start + 1 < head { result["nextPageToken"] = "more" }
       }
       return json(result)
-    case .metadata(let target): return try metadata(target.id)
+    case .metadata(let target):
+      let action = onMetadata
+      onMetadata = nil
+      try await action?()
+      return try metadata(target.id)
     case .modify(let target, let add, let remove):
       let action = onWrite
       onWrite = nil

@@ -223,7 +223,7 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   pins.archive()
   pins.archive()
   try await waitFor { !pins.saving && list.snapshot?.rows.count == 310 }
-  #expect(await b.effects == 1)
+  try await waitUntil { await b.effects == 1 }
   #expect(list.selection == selected && list.snapshot?.nextPage == nil)
   let replacement = Task { await list.observe(profile: "work") }
   defer { replacement.cancel() }
@@ -1511,25 +1511,27 @@ func closingDuringPeerOpenStillRevokesOtherWindows() async throws {
   try await waitFor { first.snapshot != nil && second.snapshot != nil }
   first.select(first.snapshot?.rows.first?.id)
   first.archive()
-  try await waitFor { !first.saving && second.snapshot?.rows.count == 1 }
-  #expect(first.canUndo && !second.canUndo)
+  try await waitFor { first.canUndo && second.snapshot?.rows.count == 1 }
+  #expect(!second.canUndo)
   second.select(second.snapshot?.rows.first?.id)
   second.archive()
-  try await waitFor { !second.saving && first.snapshot?.rows.isEmpty == true }
-  try #require(first.canUndo && second.canUndo)
+  try await waitFor { second.canUndo && first.snapshot?.rows.isEmpty == true }
+  try #require(first.canUndo)
   first.restore()
   try await waitFor {
     !first.saving && first.snapshot?.rows.count == 1 && second.snapshot?.rows.count == 1
   }
   #expect(second.snapshot?.rows.first?.message.id == "2")
   #expect(!first.canUndo && second.canUndo)
+  // The next write to fail must be the archive's, not one still being sent.
+  try await waitFor { first.snapshot?.pending == 0 && second.snapshot?.pending == 0 }
 
   // A rejection reported by the other window's Refresh only withdraws the affected receipt.
-  await store.failWrites(1)
+  // The sends that end the two changes above can each try the archive before its own window does.
+  await store.failWrites(3)
   first.select(first.snapshot?.rows.first?.id)
   first.archive()
-  try await waitFor { !first.saving }
-  try #require(first.canUndo && first.actionFailed)
+  try await waitFor { first.canUndo && first.actionFailed }
   await store.change(["2"], to: nil, event: "messagesDeleted")
   await second.synchronize([
     InboxConnection(address: "test@example.org", worker: worker) {
@@ -1646,7 +1648,7 @@ func closingDuringPeerOpenStillRevokesOtherWindows() async throws {
   let row = try #require(list.snapshot?.rows.first)
   await gmail.failWrites(1)
   list.change(.spam, row.id)
-  try await waitFor { !list.saving }
+  try await waitFor { !list.saving && list.actionFailed }
   search.cancel()
   await search.value
   let inbox = Task { await list.observe(profile: "personal") }
@@ -2554,6 +2556,8 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
     let inbox = try await worker.open(profile: "personal")
     let capped = try await worker.providerSearch("Synthetic message", in: inbox)
     #expect(capped.rows.count == 1000 && capped.limited)
+    // Microsoft ends there, so there is no next page to offer.
+    #expect(try await worker.find("Synthetic message", in: inbox).next == nil)
     let below = try await worker.providerSearch("Itinerary", in: inbox)
     #expect(below.rows.count == 1 && !below.limited)
     await worker.close(inbox)
@@ -3423,6 +3427,7 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
     try await waitFor { inbox.allows(.undo) && inbox.model.snapshot?.rows.count == 1 }
     #expect(inbox.model.lastChange == .spam && !inbox.allows(.spam))
     #expect(inbox.model.snapshot?.rows.contains { $0.id == selected } == false)
+    try await waitUntil { await gmail.state(selected.message).contains("SPAM") }
     inbox.run(.undo)
     try await waitFor { inbox.model.snapshot?.rows.count == 2 && !inbox.allows(.undo) }
     #expect(inbox.model.snapshot?.rows.contains { $0.id == selected } == true)
@@ -3451,9 +3456,11 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
     #expect(!inbox.allows(.archive) && !inbox.allows(.delete) && !inbox.allows(.spam))
     inbox.run(.restore)
     try await waitUntil { await gmail.state("1") == ["INBOX"] }
-    try await waitFor { !inbox.model.saving && inbox.model.snapshot?.rows.isEmpty == true }
-    #expect(inbox.model.lastChange == .restore && inbox.allows(.undo) == (role == .spam))
-    #expect(inbox.model.confirmsRestore)
+    try await waitFor {
+      !inbox.model.saving && inbox.model.snapshot?.rows.isEmpty == true
+        && inbox.model.confirmsRestore && inbox.allows(.undo) == (role == .spam)
+    }
+    #expect(inbox.model.lastChange == .restore)
     guard role == .spam else { return }
     inbox.run(.undo)
     try await waitUntil { await gmail.state("1") == ["SPAM"] }
@@ -3476,8 +3483,8 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
     inbox.run(.nextMessage)
     await gmail.failWrite(GmailReply(status: 400, body: ""))
     inbox.run(.restore)
-    try await waitFor { !inbox.model.saving && inbox.model.actionFailed }
-    #expect(!inbox.model.confirmsRestore && inbox.model.snapshot?.rows.count == 1)
+    try await waitFor { inbox.model.actionFailed && inbox.model.snapshot?.rows.count == 1 }
+    #expect(!inbox.model.saving && !inbox.model.confirmsRestore)
     await inbox.model.synchronize([home])
     #expect(!inbox.model.actionFailed && !inbox.model.confirmsRestore)
 

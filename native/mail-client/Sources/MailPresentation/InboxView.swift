@@ -821,6 +821,10 @@ struct MailWindow<Document: View, Settings: View>: View {
               }
             #endif
           }
+          if model.showsSaving {
+            Text(catalog.text("gmailActions.saving"))
+              .font(compact ? .caption : text.subheadline).foregroundStyle(colors.secondary)
+          }
           if pending > 0 {
             Text(catalog.text("inbox.pending", count: pending)).font(.caption)
           }
@@ -903,6 +907,7 @@ struct MailWindow<Document: View, Settings: View>: View {
                 ServerResults(
                   status: search, query: shownQuery, catalog: catalog, colors: colors,
                   compact: compact, scale: scale,
+                  more: { Task { await model.searchMore() } },
                   retry: { Task { await model.searchAgain(connections) } }
                 ) {
                   ForEach(snapshot.online) { messageRow($0, separator: true) }
@@ -1228,7 +1233,7 @@ struct MailWindow<Document: View, Settings: View>: View {
               model.change(.toggleRead, row.id, unread: message.unread)
             }
           }
-          if model.snapshot?.canTrash(row) == true {
+          if model.canTrash(row) {
             Button(catalog.text("native.delete"), systemImage: "trash", role: .destructive) {
               model.change(.trash, row.id)
             }
@@ -1240,7 +1245,7 @@ struct MailWindow<Document: View, Settings: View>: View {
               systemImage: "tray.and.arrow.down"
             ) { mobile.moveToInbox(row.id, from: removed) }
           }
-          if model.snapshot?.canArchive(row) == true {
+          if model.canArchive(row) {
             Button(catalog.text("native.archive"), systemImage: "archivebox") {
               model.change(.archive, row.id)
             }

@@ -285,12 +285,15 @@ struct GmailReader: Sendable {
     }
   }
 
-  func search(_ query: String) async throws -> (rows: [InboxMessage], limited: Bool) {
-    let listing: Listing = try decode(await transport.request(.search(query)))
+  func search(_ query: String, page token: String?) async throws -> (
+    rows: [InboxMessage], next: String?
+  ) {
+    let listing: Listing = try decode(
+      await transport.request(.search(query, pageToken: token)))
     let ids = listing.messages ?? []
     guard ids.count <= 50 else { throw MailboxFailure.unavailable }
     let rows = try await fetch(Set(ids.map(\.id)))
-    return (rows.filter { $0.inView("ALL_MAIL") }, listing.nextPageToken != nil)
+    return (rows.filter { $0.inView("ALL_MAIL") }, listing.nextPageToken)
   }
 
   // A nil page rejects only a saved continuation. Other failures preserve it.
@@ -469,7 +472,7 @@ extension GmailReader {
   // Gmail holds a message with this Message-ID under any label, in Spam or in Trash.
   func holds(_ messageID: String) async throws -> Bool {
     let query = "rfc822msgid:\(messageID) in:anywhere"
-    let listing: Listing = try decode(await transport.request(.search(query)))
+    let listing: Listing = try decode(await transport.request(.search(query, pageToken: nil)))
     return !(listing.messages ?? []).isEmpty
   }
 

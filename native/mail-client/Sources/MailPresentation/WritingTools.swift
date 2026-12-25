@@ -2,7 +2,7 @@ import MailDomain
 import MailEngine
 import SwiftUI
 
-enum WritingCommand: Hashable {
+enum WritingCommand: nonisolated Hashable {
   case generate, edit(WritingTool), reply, translate
 
   static let groups: [[Self]] = [
