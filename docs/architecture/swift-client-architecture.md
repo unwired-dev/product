@@ -163,7 +163,8 @@ and [Mac host](../../apps/apple/macOS/MacSetup.swift) present registration.
 
 On Mac, [the launch decision](../../native/mail-client/Sources/MailPresentation/MacRegistration.swift)
 uses the saved registration independently of Inbox workers. Only an empty
-registration starts at Welcome. A failed read offers Retry, and a pending
+registration starts at Welcome, also after sign-out. From there, Settings offers only
+Privacy & Data with the [error reporting](telemetry.md#swift-client) choice. A failed read offers Retry, and a pending
 removal resumes only that operation. One Inbox window owns setup and presents
 Apple or Google sign-in. A Pending Device can check for approval or use its
 Recovery Key. If its saved sign-in stops renewing, the same provider can
@@ -1881,7 +1882,7 @@ remote choices and conflicts even if publishing local edits fails.
 A mail wake, including an IMAP IDLE change, refreshes
 the preferences of Profiles with reminders owned by this device before
 reconciling their alerts. New mail checks quiet hours again at each alert.
-Privacy & Data holds the on-device assistance controls. On iPhone and iPad,
+Privacy & Data holds the error reporting and on-device assistance controls. On iPhone and iPad,
 [RecoveryKeyStep](../../apps/apple/iOS/RecoveryKeyStep.swift) covers the window from the
 first mailbox until the first Recovery Key is confirmed or a sync finds it replaced, and
 Account & Devices replaces a confirmed one.

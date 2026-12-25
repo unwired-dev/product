@@ -594,6 +594,12 @@
         default: signingIn = false
         }
       }
+      #if REGISTRATION
+        // Sign In offers the recovery from a failed start.
+        .onChange(of: session.mobile.startupFailure, initial: true) { _, failure in
+          if failure != nil { signingIn = true }
+        }
+      #endif
       .onChange(of: selectedDevice) {
         confirmRemoval = false
         removalEntry = ""

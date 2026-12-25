@@ -156,11 +156,13 @@
     }
 
     private func check(_ deletion: DeletionPhase) -> some View {
-      Button {
+      let action =
+        deletion == .pending && regular ? "pendingAction_regular" : deletion.rawValue + "Action"
+      return Button {
         Task { await reporting.flush() }
       } label: {
         HStack {
-          row(text(reporting.checking ? "checking" : deletion.rawValue + "Action"))
+          row(text(reporting.checking ? "checking" : action))
           if reporting.checking { ProgressView().controlSize(.small).accessibilityHidden(true) }
         }.foregroundStyle(colors.ink)
       }

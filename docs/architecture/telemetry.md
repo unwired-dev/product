@@ -133,6 +133,9 @@ outgoing inventory or withdrawal purge.
 
 [ReportingPolicy](../../native/mail-client/Sources/MailEngine/Preferences/ReportingPolicy.swift)
 shares consent and deletion decisions across the Swift registration host's windows.
+[ReportingPage](../../apps/apple/Shared/ReportingPage.swift) shows them on Welcome and in
+Settings › Privacy & Data, without a Product Account too. The saved choice is the legacy
+apps' own, so an updated device shows its reporting or outstanding deletion and can change it.
 On activation it retries outstanding deletion or drains eligible reports. The
 [typed adapter](../../native/mail-client/Sources/AppleAdapters/AppleReporting.swift)
 can request delivery of a validated batch and record a fixed `operation-failed`
