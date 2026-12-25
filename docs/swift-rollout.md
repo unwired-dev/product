@@ -10,9 +10,11 @@ This plan opens no App Store release, removes nothing from
 
 ## Runtime and write ownership
 
-- Both clients ship as `dev.unwired.mail`, signed by the same team, and open the same
-  encrypted store. A device has one of them installed: the newest build it accepted from
-  TestFlight. That installed build is the only runtime that writes mail, Drafts and the Outbox there.
+- Both clients ship as `dev.unwired.mail`, signed by the same team. A device has one of them
+  installed, and that build is the only runtime that writes mail, Drafts and the Outbox there.
+- Both open the same encrypted store. The exception is an iPhone or iPad where someone chose
+  [**Use Separate Storage**](private-inbox-storage.md#failure-behavior): Swift then writes a second
+  store, and a legacy build reopens the first one with its old pending sends.
 - The choice is made per host by upload. There is no switch inside the app and no side-by-side
   install. On the Mac, `writer.lock` also refuses a second running copy. See
   [encrypted upgrades and rollback](architecture/swift-client-architecture.md#encrypted-upgrades-and-rollback).
@@ -22,20 +24,30 @@ This plan opens no App Store release, removes nothing from
   unmerged while any host is in a stage, until [versioned releases](testflight.md#versioned-releases)
   upload Swift.
 
-Nightly builds already upload Swift to the internal group, which distributes automatically. A
-device with **Automatic Updates** on is therefore already running Swift, whatever its stage.
-Turn automatic updates off on every device. A device in a stage moves to a newer Swift build only by
-hand, and only when the [signed transition](#before-a-stage-starts) passed at that build's commit.
+An upload does not say what a device runs. Nightly builds already offer Swift to the internal group,
+and a legacy or qualification upload can replace it. Turn **Automatic Updates** off on every
+device, and record each one's installed client, build number and commit. A device in a stage moves
+to a newer Swift build only by hand, and only after the checks below pass at that build's commit.
 
 ## Before a stage starts
 
-1. The owner has recorded a go for that host on #4294, with any accepted gaps named.
-2. The [signed transition](architecture/swift-client-architecture.md#encrypted-upgrades-and-rollback)
-   passes, with no skipped journey, at the commit of the build to install.
-3. The build's commit includes `fd4980da6` (#4345), which added the writer lock, so a legacy build
-   of the same commit can take the device back.
-4. On the device, the Outbox is empty or every entry in it is written down, and the Draft count of
-   each Mail Profile is recorded.
+1. [Qualification](https://github.com/unwired-dev/product/issues/4293) is recorded for that host.
+2. The owner has recorded a go for that host on #4294, naming each accepted gap. A gap in privacy,
+   delivery, or upgrade and rollback cannot be accepted.
+3. At the commit of the build to install, the
+   [signed transition](architecture/swift-client-architecture.md#encrypted-upgrades-and-rollback)
+   and the [hosted vault suites](private-inbox-storage.md#native-wiring-and-signing) pass with
+   nothing skipped.
+4. The installed build and the new one both include `fd4980da6` (#4345), which added the writer lock,
+   and use the same backend and Google client.
+5. The device uses the original storage, not separate storage.
+
+Then, on the device:
+
+1. Close every open composer and check that its last edit is in the saved Draft.
+2. Wait until the Outbox is empty. Do not switch with a pending or uncertain message.
+3. Record the Draft count of each Mail Profile.
+4. Quit the app, then install the new build over it.
 
 ## Stages
 
@@ -44,26 +56,32 @@ recorded on #4294. The next one needs the owner's go.
 
 | Stage | Devices                                            | Days | Extra exit check                                                                    |
 | ----- | -------------------------------------------------- | ---- | ----------------------------------------------------------------------------------- |
-| 1     | The owner's iPhone                                 | 3    | Update over the legacy build keeps mail, Drafts, Outbox and sign-in                 |
+| 1     | The owner's iPhone                                 | 3    | Updating over the legacy build keeps mail, Drafts and sign-in                       |
 | 2     | The owner's iPad                                   | 3    | Drafts and settings agree with the iPhone                                           |
 | 3     | The owner's Mac                                    | 7    | The Mac gaps in the go are closed or accepted; Drafts survive two windows and sleep |
 | 4     | Every internal tester; versioned releases go Swift | 14   | No legacy upload was needed on any host                                             |
 
 Stage 4 changes the `client` default for called workflows in
 [`testflight.yml`](../.github/workflows/testflight.yml) from `legacy` to `swift`, in its own pull
-request after the go. External testers need a different export and Beta App Review, so they are
-outside this plan.
+request after the go. That pull request also updates the trigger test in `scripts/testflight.test.mjs`,
+which every upload runs first, and proves that `client=legacy` still works.
+External testers need a different export and Beta App Review, so they are outside this plan.
 
-After stage 4, the owner decides on retirement in #4294. Only then can
-[#4295](https://github.com/unwired-dev/product/issues/4295) start.
+After stage 4, the owner decides on retirement in #4294.
+[#4295](https://github.com/unwired-dev/product/issues/4295) can start only after that decision, the
+last-consumer audit (#4300) and equivalent recovery coverage.
 
 ### Daily check
 
-The Swift client has no control that turns error reporting on, so nothing reports a problem by
-itself. On each day of a stage, on each device in it:
+The Swift client has no control that turns error reporting on. It reports errors only where reporting
+was already on in the legacy client, so do not rely on reports. On each day of a stage, on each
+device in it:
 
-- Compare the last day's sent messages in the provider's own web client with the Outbox. Each was
-  sent once, to the right people, with its attachments.
+- Write down every message you send, and include one to an address you control. Check that each is
+  in the provider's Sent folder once, with its recipients and attachments, and that the
+  controlled address received one copy. A sent message leaves the Outbox, so the Outbox cannot
+  prove this.
+- Look for pending or uncertain messages in the Outbox. Do not send an uncertain one again.
 - Compare the Draft count of each Mail Profile with the last recorded one. Open the newest Draft.
 - Open one message from each connected mailbox offline.
 - Note any mail, address or name shown under the wrong account or Mail Profile.
@@ -88,26 +106,44 @@ on a signal. Only the owner restarts, reverses or expands.
 1. Quit the app on the affected device and take the device offline. Keep the app installed: removing
    it deletes local Drafts and the Outbox.
 2. Install no other build on any device, and check that automatic updates are still off.
-3. Stop the nightly upload: `gh workflow disable testflight.yml`.
+3. Run `gh workflow disable testflight.yml` to stop the nightly. It does not stop a run that has
+   started: list those with `gh run list --workflow testflight.yml` and cancel them.
 4. Record the build number, host, time and signal on #4294. Leave out mail content and addresses.
 
 ## Reverse or repair
 
 Follow the [recovery rules](architecture/swift-client-architecture.md#encrypted-upgrades-and-rollback).
-Reverse only to a legacy build of the same commit as the installed Swift build, because that is the
-pair the signed transition proved. The commit is in the build's **What to Test** notes. If the
-transition did not pass at that commit, or the stored data itself is damaged, keep the device
-offline and ship a forward repair in Swift. Never restore a backup of the store or resend an
-uncertain message by hand.
+First retry the same build after an unlock or a clean exit.
+
+Reverse only when all of these are true. Otherwise keep the device offline and ship a forward
+repair in Swift.
+
+- The legacy build has the same commit as the installed Swift build, and the signed transition and
+  hosted vault suites passed there. The commit is in the build's **What to Test** notes.
+- The device uses the original storage. With separate storage, a legacy build would hide the newer
+  Drafts and could send old queued mail.
+- The stored data is not damaged, and the transition covers everything that is in it.
+- Open composers are saved, and no message is pending or uncertain.
+
+Never restore a backup of the store or resend an uncertain message by hand.
+
+Set `host` to `ios` or `macos` and `commit` to the installed Swift build's commit. Do not run the
+last line until the new run is listed.
 
 ```sh
+host=ios
+commit=0000000
 gh workflow enable testflight.yml
-gh workflow run testflight.yml --ref main -f platform=<ios|macos> -f client=legacy -f ref=<commit>
+gh workflow run testflight.yml --ref main -f platform=$host -f client=legacy -f ref=$commit
+gh run list --workflow testflight.yml --limit 3
+gh workflow disable testflight.yml
 ```
 
-The upload also reaches any device on that platform with automatic updates on. Install it over
-the Swift build without deleting the app, then repeat the [daily check](#daily-check). The next
-nightly uploads Swift again, so disable the workflow once more until the owner restarts.
+Disabling the workflow again at once keeps the nightly from uploading Swift over the reversal, and
+the listed run continues. A run from `main` also deploys the current `main` backend, whatever the
+commit, so check first that the legacy build works with it. An iOS upload reaches both iPhone and
+iPad. Install the build over the Swift one without deleting the app, then repeat the
+[daily check](#daily-check). Only the owner enables the workflow again.
 
 ## Keep during the rollout
 
