@@ -288,6 +288,9 @@ import SwiftUI
             self?.refresh?.retire()
             self?.refresh = nil
             AppleSession.withdrawNotifications(connection)
+            // Losing the account, also from another device, turns reporting off right after this
+            // call. An open page then shows it.
+            if connection == nil { Task { errorReporting.refresh() } }
           })
         guard adapter == nil else { return }
         adapter = opened
