@@ -45,6 +45,20 @@ const assertFreezeKept = ([first], output, progress) => {
     assert.match(progress, /test-1 StorageHost did not run for 225 seconds/u);
   }
 };
+const assertStallsKept = (stalls, probe, progress, output) => {
+  for (const attempt of stalls) {
+    assert.ok(
+      progress.includes(`test-${attempt} test session startup timed out`),
+    );
+    assert.ok(
+      existsSync(path.join(probe, `result-${attempt}.xcresult/partial`)),
+    );
+    assert.ok(existsSync(path.join(probe, `test-${attempt}.log`)));
+  }
+  if (stalls.length === 2) {
+    assert.match(output, /No storage test ran in this attempt/u);
+  }
+};
 for (const [name, builds, runs, expectedExit, hangBoot, denial] of [
   ['bounds a stalled boot and deletes its simulator', [''], [], 1, true],
   ['replaces a stalled session once', [''], [stalled, success], 0],
@@ -386,18 +400,7 @@ if (command === 'node') {
     const stalls = runs.flatMap(([, code], index) =>
       code === null ? [index + 1] : [],
     );
-    for (const attempt of stalls) {
-      assert.ok(
-        progress.includes(`test-${attempt} test session startup timed out`),
-      );
-      assert.ok(
-        existsSync(path.join(probe, `result-${attempt}.xcresult/partial`)),
-      );
-      assert.ok(existsSync(path.join(probe, `test-${attempt}.log`)));
-    }
-    if (stalls.length === 2) {
-      assert.match(result.stderr, /No storage test ran in this attempt/u);
-    }
+    assertStallsKept(stalls, probe, progress, result.stderr);
     if (stalls.length > 0) {
       const children = readFileSync(path.join(directory, 'children'), 'utf8');
       for (const pid of children.trim().split('\n')) {
