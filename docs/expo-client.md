@@ -482,7 +482,7 @@ visual report flags the missing screenshots. The build job has a 35-minute timeo
 timeout; the journey step has a separate 38-minute limit for harness
 compilation (skipped on cache hit), one simulator startup, its settle wait and
 its journey, including the bounded infrastructure retry. The storage job has a
-75-minute timeout. Its 65-minute native integration step allows one SwiftPM
+75-minute timeout. Its 60-minute native integration step allows one SwiftPM
 binary download retry, one fresh-simulator retry and cleanup. Superseded runs
 and runs for closed pull requests are cancelled.
 Logs and XCTest result bundles, including screenshots, run ownership, simulator
@@ -495,9 +495,9 @@ artifact is retained.
 The `Expo native E2E (iPhone)` and `Expo native E2E (iPad)` checks cover the mock
 Inbox. They do not qualify the separate native Mac host or real provider
 integration. Repository branch protection must select `Expo native build` and
-`Native storage checks` separately if they should block merging. GitHub accepts
-skipped required checks and pull requests skip the journeys, so requiring the
-journeys enforces nothing until the `native-e2e` job runs on pull requests again.
+`Native storage checks` separately if they should block merging. Do not require the
+journey checks: pull requests skip the `native-e2e` job before GitHub expands its matrix,
+so the device names never report and a required one would block every merge.
 
 ## Appearance
 
