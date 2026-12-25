@@ -100,7 +100,7 @@
               .lineLimit(type.isAccessibilitySize ? nil : 1)
               .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 6) {
-              Image(systemName: symbol).font(.caption2).foregroundStyle(tint).frame(width: 16)
+              Image(systemName: symbol).font(.caption2).foregroundStyle(tint).frame(minWidth: 16)
               Text(model.mark(entry))
                 .foregroundStyle(entry.state == .failed ? tint : colors.secondary)
             }
@@ -259,17 +259,26 @@
     let model: Outgoing?
     let compact: Bool
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
       let colors = MailColors(scheme: scheme)
       let shown = model?.refused?.entry.id
+      let layout =
+        type.isAccessibilitySize
+        ? AnyLayout(VStackLayout(alignment: .leading, spacing: MailSpacing.s))
+        : AnyLayout(HStackLayout(spacing: 26))
       ZStack {
         if let model, let refused = model.refused {
-          HStack(spacing: compact ? MailSpacing.m : 28) {
-            Label(text(refused, model), systemImage: "exclamationmark.triangle.fill")
-              .labelReservedIconWidth(22).labelIconToTitleSpacing(10).font(.subheadline)
-              .foregroundStyle(colors.primary)
-              .frame(maxWidth: compact ? .infinity : nil, alignment: .leading)
+          layout {
+            // A Label would keep the symbol on the first of iPhone's two lines.
+            HStack(spacing: 10) {
+              Image(systemName: "exclamationmark.triangle.fill").frame(minWidth: 22)
+                .accessibilityHidden(true)
+              Text(text(refused, model))
+            }
+            .font(.subheadline).foregroundStyle(colors.primary)
+            .frame(maxWidth: compact ? .infinity : nil, alignment: .leading)
             Button(model.catalog.text("outbox.tryAgain")) {
               Task { await model.perform(refused.action, on: refused.entry) }
             }
@@ -278,9 +287,7 @@
           .fontWeight(.semibold)
           .padding(.leading, MailSpacing.l).padding(.trailing, MailSpacing.xl)
           .padding(.vertical, MailSpacing.s)
-          .frame(minHeight: compact ? 64 : 48).glassEffect(
-            in: .rect(cornerRadius: compact ? 32 : 24)
-          )
+          .frame(minHeight: compact ? 64 : 48).glassEffect(in: .rect(cornerRadius: 24))
           .padding(.horizontal, MailSpacing.l).padding(.bottom, MailSpacing.m)
           .transition(.opacity)
         }
