@@ -1,4 +1,5 @@
 #if REGISTRATION || PILOT_TESTING
+  import AppleAdapters
   import MailDomain
   import MailEngine
   import MailPresentation
@@ -14,7 +15,8 @@
     let profile: String
     let profiles: [(id: String, name: String)]
     let regular: Bool
-    let allowed: Bool
+    // Nil until the system reports the permission.
+    let allowed: Bool?
     @Binding var failed: Bool
     @State private var model: QuietSettings?
     @State private var offline = false
@@ -33,7 +35,7 @@
           ]
           let interruptions = profiles.map { Row(.quietUntil, profile: $0.id) }
           group("notifications.quietSchedule", rows: schedule, model: model)
-          group("notifications.interruptions", rows: interruptions, model: model)
+          group("notifications.interruptions", rows: interruptions, model: model, sample: true)
         }
       }
       .privacySensitive()
@@ -84,7 +86,9 @@
       }
     }
 
-    private func group(_ title: String, rows: [Row], model: QuietSettings) -> some View {
+    private func group(
+      _ title: String, rows: [Row], model: QuietSettings, sample: Bool = false
+    ) -> some View {
       let conflicts = rows.filter { model.selection($0)?.competing != nil }
       return VStack(alignment: .leading, spacing: regular ? 22 : 24) {
         ForEach(conflicts) { row in
@@ -106,8 +110,12 @@
               ) { choice in
                 model.choose(choice, for: row, observed: selection, offline: offline)
               }
-              .disabled(!allowed || model.saving(row))
+              .disabled(allowed != true || model.saving(row))
             }
+          }
+          if sample {
+            Divider()
+            SampleNotification(allowed: allowed, regular: regular)
           }
         }
       }
@@ -120,6 +128,39 @@
       return QuietConflict(
         name: name(row), selection: selection, other: other, edit: edit, otherEdit: otherEdit,
         device: device)
+    }
+  }
+
+  private struct SampleNotification: View {
+    let allowed: Bool?
+    let regular: Bool
+    @AppStorage("dev.unwired.notification-previews") private var previews = true
+    @State private var failed = false
+
+    var body: some View {
+      // The iPhone frames leave this row without a symbol.
+      SettingsRow(
+        title: text("notifications.previewSample"), icon: regular ? "bell" : nil,
+        detail: allowed == false ? text("notifications.previewNotAllowed") : nil, regular: regular
+      ) {
+        Button(text("notifications.preview")) { Task { await post() } }
+          .buttonStyle(QuietButton(colors: AccountColors(), regular: regular))
+          .disabled(allowed != true)
+          .accessibilityLabel(text("notifications.previewSample"))
+      }
+      .frame(minHeight: regular ? 55 : 62)
+      .alert(text("notifications.sampleFailed"), isPresented: $failed) {
+        Button(text("common.ok")) {}
+      }
+    }
+
+    // The banner is the confirmation.
+    private func post() async {
+      do {
+        try await AppleSession.postSample(
+          title: previews ? text("notifications.sampleSender") : "",
+          body: text(previews ? "notifications.sampleSubject" : "notifications.newMail"))
+      } catch { failed = true }
     }
   }
 

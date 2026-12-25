@@ -943,6 +943,21 @@ form accessories, keyboards, status bar).
   ([iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3558-7092),
   [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3558-19608),
   [#4378](https://github.com/unwired-dev/product/issues/4378)).
+- **Sample notification on iPhone and iPad:** Preview Sample Notification ends
+  Profile Interruptions. Its button shows a system notification banner, whose
+  content follows the Lock Screen choice, and no in-app confirmation. While
+  notifications are not allowed, the button is disabled and the row says Allow
+  notifications to preview
+  ([iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3308-16411),
+  [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3308-29813),
+  [#4658](https://github.com/unwired-dev/product/issues/4658)).
+- **Settings rows without a page or a choice:** a connected mailbox in Email
+  Accounts has no chevron, because it opens no page. In Privacy & Data,
+  Attachment Downloads shows When Opened as plain text, because
+  [ADR 0030](docs/adr/attachments.md#adr-0030-gate-incoming-attachment-downloads-in-message-presentation)
+  allows only downloads the person asks for. The row above it says Tracking Pixels,
+  not Known Tracking Pixels, because Mail blocks images by their size, not from
+  a list ([#4658](https://github.com/unwired-dev/product/issues/4658)).
 - **Account setup on Mac** uses the shared sign-in explanation. Signing in starts
   encrypted sync setup. A new account creates a Recovery Key, and an existing
   account may need device approval. Recovery Key instructions and confirmation
