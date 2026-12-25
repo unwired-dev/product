@@ -1868,6 +1868,20 @@ func closingDuringPeerOpenStillRevokesOtherWindows() async throws {
   await window.close()
 }
 
+@MainActor private func openSpam(_ messages: [String], on gmail: Gmail) async throws -> (
+  InboxModel, Task<Void, Never>
+) {
+  let worker = await gmail.worker()
+  try await worker.refresh()
+  await gmail.change(messages, to: ["SPAM"], event: "labelsAdded")
+  try await open(.spam, on: worker)
+  try await worker.refresh()
+  let model = InboxModel(workers: [worker])
+  let observing = Task { await model.observe(profile: "personal", view: .unified(.spam)) }
+  try await waitFor { model.snapshot?.rows.count == messages.count }
+  return (model, observing)
+}
+
 private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async throws {
   let inbox = try await worker.open(profile: "personal")
   _ = try await worker.folder(role.rawValue, in: inbox)
@@ -3483,6 +3497,56 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
     inbox.run(.undo)
     try await waitUntil { await gmail.state("1") == ["SPAM"] }
     try await waitFor { inbox.model.snapshot?.rows.count == 1 && !inbox.allows(.undo) }
+  }
+
+  @Test(.hangLimit) @MainActor func anEarlierRestoreDoesNotConfirmARefusedStar() async throws {
+    let gmail = Gmail(count: 2)
+    let (model, observing) = try await openSpam(["1", "2"], on: gmail)
+    defer { observing.cancel() }
+    let rows = try #require(model.snapshot?.rows.map(\.id))
+    let check = Gate()
+    defer { check.open() }
+    // The first read after the save is over checks the Undo.
+    await gmail.duringCommit {
+      await gmail.beforeRead {
+        guard await !model.saving else { return }
+        await gmail.beforeRead(nil)
+        try? await check.hold()
+      }
+    }
+    model.change(.restore, rows[0], removed: .spam)
+    await check.entered()
+    #expect(!model.saving && model.confirmsChange)
+    await gmail.duringWrite {
+      await gmail.duringWrite { await gmail.failWrite(GmailReply(status: 400, body: "")) }
+    }
+    model.change(.star(true), rows[1])
+    try await waitFor { model.notices.refusedStars.map(\.message.id) == [rows[1].message] }
+    check.open()
+    // The fixed sleep only gives the restore time to say more.
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(model.lastChange == .star(true) && !model.confirmsChange)
+  }
+
+  // Its follow-up closes the reader, which can show another opening by then.
+  @Test(.hangLimit) @MainActor func aRestoreFollowsUpOnlyOnTheListThatAsked() async throws {
+    let gmail = Gmail(count: 1)
+    let (model, observing) = try await openSpam(["1"], on: gmail)
+    let id = try #require(model.snapshot?.rows.first?.id)
+    let save = Gate()
+    defer { save.open() }
+    await gmail.duringCommit { try? await save.hold() }
+    var followed = false
+    model.change(.restore, id, removed: .spam) { followed = true }
+    await save.entered()
+    observing.cancel()
+    let next = Task { await model.observe(profile: "personal", query: "is:unread") }
+    defer { next.cancel() }
+    try await waitFor { model.loadedQuery == "is:unread" }
+    save.open()
+    // The change is sent once its follow-up has had its turn.
+    try await waitUntil { await gmail.state("1") == ["INBOX"] }
+    #expect(model.lastChange == .restore && !followed && !model.confirmsChange)
   }
 
   @Test(.hangLimit) @MainActor func macRefusedRestoreIsNotConfirmed() async throws {

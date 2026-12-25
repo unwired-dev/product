@@ -910,18 +910,17 @@ import Observation
       }
       report(outcome.failures.keys.map(Optional.some), from: window)
       // Undo still belongs to the last change that went through.
-      let applied = outcome.changed > 0 ? action : nil
-      if let applied { last.action = applied }
+      if outcome.changed > 0, let action {
+        last.action = action
+        // Before the next command can start. No list shows the star, so a search does not end it.
+        let star = if case .star = action { true } else { false }
+        if !command.refused, star || self.window === window {
+          if star || action == .restore { last.confirm(command) }
+          then?()
+        }
+      }
       last.changing = false
       await last.check()
-      // Also once a search has replaced the list that asked.
-      if let applied, !command.refused {
-        switch applied {
-        case .restore, .star: last.confirm(command)
-        default: break
-        }
-        then?()
-      }
       // Only this waits for the provider. Another command can run meanwhile.
       report(reached(await window.send(outcome)), from: window)
       if self.window === window { await refresh(window, sending: false) }
