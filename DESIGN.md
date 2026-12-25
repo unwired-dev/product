@@ -374,8 +374,9 @@ content.
   with 24pt blur at 16% black in Light; in Dark, 18pt down with 48pt blur at 45%,
   and 8pt down with 24pt blur at 40% under the Mac's glass menu panels, such as
   the Command Palette. The iPad Command Palette draws the Mac's shadow
-  1.15 times larger: 9.2pt down with 27.6pt blur. In the Swift palettes, a SwiftUI shadow `radius` of
-  3/8 of the frame's blur draws the same fall-off; half of it spreads too far.
+  1.15 times larger: 9.2pt down with 27.6pt blur. In the Swift palettes, a
+  SwiftUI shadow `radius` of 3/8 of the frame's blur draws the same fall-off;
+  half of it spreads too far.
   A toast keeps the glass material's own shadow.
 - Content rows are transparent so the list surface and edge effects show
   through. Never stack glass on glass.
