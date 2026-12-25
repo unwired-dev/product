@@ -623,9 +623,9 @@
         }
       }
       .onChange(of: state, initial: true) {
-        // An interrupted sign-in continues where it stopped.
+        // An interrupted sign-in continues where it stopped, and a sign-out returns to Sign In.
         switch state {
-        case .interrupted: signingIn = true
+        case .interrupted, .signedOut(.signOut): signingIn = true
         case .signedOut: break
         default: signingIn = false
         }
@@ -1542,7 +1542,11 @@
 
     private func privacy(_ account: AccountSession) -> some View {
       VStack(alignment: .leading, spacing: regular ? 20.7 : 23) {
-        ReportingGroup(catalog: catalog, regular: regular) { reporting = true }
+        ReportingGroup(catalog: catalog, regular: regular) {
+          // The iPad shows this page unselected. A narrow window pushes Error Reporting from it.
+          page = .privacy
+          reporting = true
+        }
         RemoteContentGroup(regular: regular)
         #if REGISTRATION
           if let assistance = session.assistance, assistance.accountID == account.account.id {
