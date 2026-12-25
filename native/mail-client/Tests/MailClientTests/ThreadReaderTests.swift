@@ -258,8 +258,8 @@
 
     // The read of another message can be the first to find that the mailbox is locked.
     // So can the check whether a commit overtook that read, a read that ends as its message
-    // scrolls away, or a remote image.
-    enum LockedRead: CaseIterable { case body, overtaken, scrolledAway, image }
+    // scrolls away, or a remote image, also one of the open message.
+    enum LockedRead: CaseIterable { case body, overtaken, scrolledAway, image, openImage }
     @Test(.hangLimit, arguments: LockedRead.allCases) @MainActor
     func aLockFoundByAnotherMessageWithdrawsTheThread(read: LockedRead) async throws {
       let gmail = Gmail(count: 2)
@@ -285,6 +285,11 @@
         model.approach(other, near: true)
         try await waitUntil { other.presentation != nil }
         let reader = try #require(other.presentation)
+        await gmail.lock(true)
+        await #expect(throws: MailboxFailure.locked) { try await reader.remoteImage(at: 0) }
+      case .openImage:
+        // The lock can end before anything else reads the mailbox.
+        let reader = try #require(model.open?.presentation)
         await gmail.lock(true)
         await #expect(throws: MailboxFailure.locked) { try await reader.remoteImage(at: 0) }
       }
@@ -399,7 +404,7 @@
       let reader = MessageReader(
         body: readerBody(html: "<p>Lisbon</p><img src='https://images.example/0'>", text: nil),
         sender: nil, transfer: { server }, validate: {})
-      await reader.share(budget, RemoteImageAllowance(), returned: {}, lost: {})
+      await reader.share(budget, RemoteImageAllowance(), returned: {}, lost: { _ in })
       await reader.configure(device: .ask)
       await reader.loadImages()
       await reader.visibleImages([0])
@@ -524,11 +529,13 @@
       let place = ReadingPlace()
       for (index, id) in ids.enumerated() { place.moved(id, to: CGFloat(index) * 700) }
       place.scrolling = true
-      place.scrolled(to: CGRect(x: 0, y: 1000, width: 0, height: 500), over: thread[...])
+      place.follow(thread[...])
+      place.scrolled(to: CGRect(x: 0, y: 1000, width: 0, height: 500))
       #expect(place.anchor == ids[1])
-      place.follow(from: ids, to: [ids[0], ids[2], ids[3]])
+      place.follow([thread[0], thread[2], thread[3]])
       #expect(place.anchor == ids[2])
-      place.follow(from: [ids[0], ids[2]], to: [ids[0]])
+      place.follow([thread[0], thread[2]])
+      place.follow([thread[0]])
       #expect(place.anchor == ids[0])
     }
 

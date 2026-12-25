@@ -109,7 +109,8 @@ public final class RemoteImageHost: NSObject, WKScriptMessageHandler {
       // The document takes its whole height, so only the reader knows which part is on the screen.
       globalThis.reportNear = () => {
         if (!globalThis.visibleRange) return;
-        const [top, bottom] = visibleRange, margin = bottom - top;
+        // The reader reports each quarter of a page, so the margin stays within one screen meanwhile.
+        const [top, bottom] = visibleRange, margin = (bottom - top) * 3 / 4;
         const near = slots.filter((slot) => {
           const box = slot.getBoundingClientRect();
           return margin > 0 && box.bottom > top - margin && box.top < bottom + margin;
@@ -136,7 +137,7 @@ public final class RemoteImageHost: NSObject, WKScriptMessageHandler {
     await reportNear()
   }
 
-  /// Follows the part of the document on the screen. Images load there and one screen around it.
+  /// Follows the part of the document on the screen. Images load there and up to one screen around it.
   public func move(to visible: ClosedRange<CGFloat>) {
     self.visible = visible
     Task { await reportNear() }

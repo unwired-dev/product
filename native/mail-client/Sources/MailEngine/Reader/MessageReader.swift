@@ -64,7 +64,7 @@ public actor MessageReader {
   private var reserved = [ReaderImage]()
   private var heldBack = false
   private var returned: @Sendable () -> Void = {}
-  private var lost: @Sendable () -> Void = {}
+  private var lost: @Sendable (MailboxFailure) -> Void = { _ in }
 
   init(
     body: ReaderBody, sender: String?, attachments: [ReceivedAttachment]? = nil,
@@ -97,7 +97,7 @@ public actor MessageReader {
   /// them finds the mailbox locked or this device removed.
   package func share(
     _ budget: SharedImageBudget, _ allowance: RemoteImageAllowance,
-    returned: @escaping @Sendable () -> Void, lost: @escaping @Sendable () -> Void
+    returned: @escaping @Sendable () -> Void, lost: @escaping @Sendable (MailboxFailure) -> Void
   ) {
     self.budget = budget
     self.allowance = allowance
@@ -398,7 +398,7 @@ public actor MessageReader {
     do { return try await image(at: index, while: permitted) } catch let failure as MailboxFailure
       where failure == .locked || failure == .deviceRevoked
     {
-      lost()
+      lost(failure)
       throw failure
     }
   }

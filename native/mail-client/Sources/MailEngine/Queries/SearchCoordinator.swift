@@ -172,6 +172,15 @@ public actor SearchCoordinator {
     return .deviceRevoked
   }
 
+  /// Withdraws a mailbox that a reader found locked, or every window once this device was removed.
+  package func withdraw(_ scope: MailboxScope, after failure: MailboxFailure) async {
+    if failure == .deviceRevoked {
+      _ = await revoke()
+    } else if !closed {
+      observer?.yield(.locked(scope))
+    }
+  }
+
   private func check(_ token: UUID) throws {
     if revoked { throw MailboxFailure.deviceRevoked }
     try Task.checkCancellation()

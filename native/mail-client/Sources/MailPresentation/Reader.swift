@@ -70,7 +70,8 @@ struct Reader<Document: View>: View {
   }
 
   var body: some View {
-    VStack(spacing: 0) {
+    let shown = shown
+    return VStack(spacing: 0) {
       // On iPhone the subject stays below the bar. Elsewhere it scrolls with the Thread.
       if compact { subject.padding(.horizontal, inset).padding(.top, topInset) }
       ScrollView {
@@ -106,13 +107,13 @@ struct Reader<Document: View>: View {
           height: geometry.containerSize.height - geometry.contentInsets.top
             - geometry.contentInsets.bottom)
       } action: { _, screen in
-        place.scrolled(to: screen, over: shown)
+        place.scrolled(to: screen)
       }
       .onScrollPhaseChange { _, phase in place.scrolling = phase != .idle }
     }
-    .onChange(of: shown.map(\.id), initial: true) { previous, next in
-      disclosed.formUnion(next)
-      place.follow(from: previous, to: next)
+    .onChange(of: shown.map(ObjectIdentifier.init), initial: true) {
+      disclosed.formUnion(shown.map(\.id))
+      place.follow(shown)
     }
     .onAppear { place.anchor = open.id }
     .foregroundStyle(colors.primary)
@@ -334,6 +335,7 @@ struct Reader<Document: View>: View {
     didSet { if !scrolling, floor > screen.maxY { floor = screen.maxY } }
   }
   @ObservationIgnored private var screen = CGRect.zero
+  @ObservationIgnored private var thread: ArraySlice<ThreadMessage> = []
   // Where each body starts.
   @ObservationIgnored private var tops = [ThreadMessage.ID: CGFloat]()
 
@@ -349,7 +351,7 @@ struct Reader<Document: View>: View {
     position.scrollTo(y: screen.minY)
   }
 
-  func scrolled(to next: CGRect, over thread: ArraySlice<ThreadMessage>) {
+  func scrolled(to next: CGRect) {
     screen = next
     guard scrolling else { return }
     // The topmost message on the screen, unless its body is still to come and would push the rest.
@@ -363,12 +365,14 @@ struct Reader<Document: View>: View {
         low = middle + 1
       }
     }
-    anchor = thread[low...].first { $0.body != nil }?.id ?? anchor
+    let visible = thread[low...].prefix { tops[$0.id] ?? .infinity < next.maxY }
+    anchor = visible.first { $0.body != nil }?.id ?? anchor
   }
 
   /// When the message in place leaves the Thread, the one after it takes over, or the one before.
-  func follow(from previous: [ThreadMessage.ID], to next: [ThreadMessage.ID]) {
-    let kept = Set(next)
+  func follow(_ next: ArraySlice<ThreadMessage>) {
+    let previous = thread.map(\.id), kept = Set(next.map(\.id))
+    thread = next
     tops = tops.filter { kept.contains($0.key) }
     guard let anchor, !kept.contains(anchor), let index = previous.firstIndex(of: anchor)
     else { return }

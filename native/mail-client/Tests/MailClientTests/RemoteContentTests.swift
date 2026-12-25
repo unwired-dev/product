@@ -110,6 +110,15 @@ import WebKit
     try await waitUntil { try await shown() == ["image", "image", "Tram"] }
     #expect(await images.paths == ["/near"])
 
+    // The reader can have moved a quarter of a page since it last said so.
+    let far = try #require(
+      try await view.callAsyncJavaScript(
+        "return document.querySelector('[data-remote=\"2\"]').getBoundingClientRect().top",
+        contentWorld: .defaultClient) as? Double)
+    host.move(to: (far - 600)...(far - 280))
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(await images.paths == ["/near"])
+
     let end = try #require(
       try await view.callAsyncJavaScript(
         "return document.body.getBoundingClientRect().bottom", contentWorld: .defaultClient)

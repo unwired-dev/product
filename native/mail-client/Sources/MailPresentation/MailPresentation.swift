@@ -613,9 +613,8 @@ import Observation
           if result !== previous, let images = self?.images {
             await result.share(images, message.remote) { [weak self] in
               Task { @MainActor in self?.offerImages() }
-            } lost: { [row = message.row] in
-              // Reading the mailbox again withdraws it from the window.
-              Task { _ = await window.refreshIfSuperseded(row) }
+            } lost: { [scope = message.id.thread.scope] failure in
+              Task { await window.withdraw(scope, after: failure) }
             }
             guard !Task.isCancelled else { return await result.close() }
             message.show(result.body, within: images)
