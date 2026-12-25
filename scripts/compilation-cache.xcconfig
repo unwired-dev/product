@@ -1,0 +1,5 @@
+// CI passes this file to every xcodebuild through XCODE_XCCONFIG_FILE. The cache is keyed by file
+// contents, so it still hits after a fresh checkout. DerivedData does not, because checkout
+// gives every file a new date. It misses when the DerivedData path changes.
+COMPILATION_CACHE_ENABLE_CACHING = YES
+COMPILATION_CACHE_CAS_PATH = $(HOME)/Library/Caches/unwired-compilation-cache

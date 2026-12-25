@@ -4,7 +4,8 @@
 # which no build reads. The others also cover paths that one group of macOS jobs never reads,
 # because few macOS runners are available. List a path only when nothing those jobs build or run
 # reads it; an unlisted path runs them. Version-bump pull requests (`changeset-release/main`) skip
-# macOS jobs when they change only manifests, changelogs and changesets. Pushes run everything.
+# macOS jobs when they change only manifests, changelogs and changesets. Pushes leave the
+# Expo native jobs to the nightly run and run the rest. Schedules and dispatches run everything.
 # A failure prints nothing, so the dependent jobs run.
 set -euo pipefail
 
@@ -89,11 +90,15 @@ for workflow in auto-merge ci convex macos release stale-claims testflight; do
 done
 
 skip skip
-skip_mac skip-expo "${unread[@]}" ':!.github/workflows/native.yml' ':!apps/apple' ':!native/mail-client' \
-  ':!native/private-inbox/Tests' ':!native/private-inbox/integration' ':(exclude,glob)packages/*/test/**'
+if [[ $GITHUB_EVENT_NAME == push ]]; then
+  echo 'skip-expo=true'
+else
+  skip_mac skip-expo "${unread[@]}" ':!.github/workflows/native.yml' ':!apps/apple' ':!native/mail-client' \
+    ':!native/private-inbox/Tests' ':!native/private-inbox/integration' ':(exclude,glob)packages/*/test/**'
+fi
 # RetirementTests reads both legacy hosts, so only the backend and non-macOS configs are unread here.
 skip_mac skip-client "${unread[@]}" ':!.github/workflows/mobile.yml'
-# Native storage checks run only SwiftPM/Xcode and pure-Node runner tests (no pnpm or workspace packages).
+# Native storage checks run only SwiftPM/Xcode, and their runner tests are pure Node (no pnpm or workspace packages).
 skip_mac skip-storage "${unread[@]}" ':!.github/workflows/mobile.yml' ':!apps' ':!packages' \
   ':!native/app-icon' ':!native/design' ':!native/localization' \
   ':!pnpm-lock.yaml' ':!pnpm-workspace.yaml' ':!package.json' ':!turbo.json' ':!patches'
