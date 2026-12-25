@@ -64,12 +64,14 @@
     private var colors: MailColors { MailColors(scheme: scheme) }
 
     #if os(iOS)
-      private var groupSpacing: CGFloat { regular ? 19.5 : 21 }
+      private var groupSpacing: CGFloat { regular ? 21.5 : 21 }
+      private var spacing: CGFloat { regular ? 7 : MailSpacing.s }
       private var inset: CGFloat { regular ? 14 : 16 }
       private var shareHeight: CGFloat { regular ? 52 : 56 }
       private let rowHeight: CGFloat = 52
     #else
       private let groupSpacing = MailSpacing.s
+      private let spacing = MailSpacing.s
       private let inset = MailSpacing.m
       private let shareHeight: CGFloat = 44
       private let rowHeight: CGFloat = 40
@@ -173,7 +175,7 @@
     private func group<Content: View>(_ key: String, @ViewBuilder content: () -> Content)
       -> some View
     {
-      VStack(alignment: .leading, spacing: MailSpacing.s) {
+      VStack(alignment: .leading, spacing: spacing) {
         Text(text(key))
           #if os(iOS)
             .font((regular ? Font.footnote : .subheadline).weight(.semibold))
@@ -200,12 +202,9 @@
     private func note(_ value: String) -> some View {
       Group {
         #if os(iOS)
-          if regular {
-            Text(value).font(.footnote).foregroundStyle(colors.secondary)
-              .fixedSize(horizontal: false, vertical: true)
-          } else {
-            FilledText(text: value, style: .subheadline, lineHeight: 20, color: colors.secondary)
-          }
+          FilledText(
+            text: value, style: regular ? .footnote : .subheadline, lineHeight: regular ? 16 : 20,
+            color: colors.secondary)
         #else
           Text(value).font(.subheadline).foregroundStyle(colors.secondary)
             .fixedSize(horizontal: false, vertical: true)

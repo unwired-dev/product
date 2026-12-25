@@ -7,8 +7,6 @@
     let regular: Bool
     let proceed: () -> Void
     let privacy: () -> Void
-    // The iPad title keeps Welcome's display size; no text style is as large.
-    @ScaledMetric(relativeTo: .largeTitle) private var titleSize: CGFloat = 60
     private let ink = MailColors.brandOnDeep
 
     var body: some View {
@@ -38,17 +36,11 @@
         let seal: CGFloat = regular ? 20.7 : 18
         Circle().fill(MailColors.brandSeal).frame(width: seal, height: seal)
           .accessibilityHidden(true)
-        if regular {
-          Text(text("onboarding.welcome.title")).font(.system(size: titleSize)).tracking(-1.45)
-            .lineHeight(.multiple(factor: 67 / 60)).accessibilityAddTraits(.isHeader)
-            .fixedSize(horizontal: false, vertical: true).padding(.top, 27.6)
-        } else {
-          FilledText(
-            text: text("onboarding.welcome.title"), style: .largeTitle,
-            font: .systemFont(ofSize: 40, weight: .bold), lineHeight: 46, color: ink,
-            isHeader: true
-          ).padding(.top, 14)
-        }
+        FilledText(
+          text: text("onboarding.welcome.title"), style: .largeTitle,
+          font: regular ? .systemFont(ofSize: 60) : .systemFont(ofSize: 40, weight: .bold),
+          lineHeight: regular ? 67 : 46, tracking: regular ? -1.45 : 0, color: ink, isHeader: true
+        ).padding(.top, regular ? 27.6 : 14)
         FilledText(
           text: text("onboarding.welcome.description"), style: .body, lineHeight: regular ? 23 : 22,
           color: ink.opacity(regular ? 0.78 : 0.8)

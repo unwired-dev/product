@@ -184,6 +184,7 @@
     /// The style's size without its leading when nil, so that `lineHeight` is exact.
     var font: UIFont?
     var lineHeight: CGFloat?
+    var tracking: CGFloat = 0
     let color: Color
     var isHeader = false
 
@@ -205,6 +206,7 @@
       paragraph.lineBreakStrategy = []
       var attributes: [NSAttributedString.Key: Any] = [
         .font: font, .foregroundColor: UIColor(color), .paragraphStyle: paragraph,
+        .tracking: metrics.scaledValue(for: tracking, compatibleWith: traits),
       ]
       if let lineHeight {
         let height = metrics.scaledValue(for: lineHeight, compatibleWith: traits)
