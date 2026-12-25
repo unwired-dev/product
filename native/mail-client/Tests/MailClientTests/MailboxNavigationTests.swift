@@ -716,6 +716,15 @@
       mobile.inbox.select(nil)
       #expect(mobile.inbox.takeStep(in: Array(rows[...1])) == ids[1])
       #expect(mobile.inbox.takeStep(in: rows) == nil)
+      // Mail that joined the list after the step counts too, while the stepped message is listed.
+      mobile.inbox.select(ids[0])
+      mobile.step(to: \.next)
+      await store.change(["5"], to: ["INBOX", "UNREAD"], event: "messagesAdded")
+      try await worker.refresh(allowBackfill: { false })
+      try await waitUntil { mobile.inbox.snapshot?.rows.count == 5 }
+      let joined = try #require(mobile.inbox.snapshot).rows.filter { !ids.contains($0.id) }
+      mobile.inbox.select(nil)
+      #expect(joined.count == 1 && mobile.inbox.takeStep(in: joined) == joined.first?.id)
       // Opening another message, as a notification does, ends that.
       mobile.inbox.select(ids[0])
       mobile.step(to: \.next)

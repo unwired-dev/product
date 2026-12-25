@@ -1907,9 +1907,9 @@ On iPhone, Previous Message and Next Message in the reader’s navigation bar
 open the message above or below in the list, as the filter or Search shows it.
 Each is unavailable where the list ends. A message that leaves the Unread
 filter when it opens keeps its place for the next step. At the last loaded
-message the reader loads older mail. After either, Back returns to the message
-that was open last or, once it left the list, to the nearest one still there.
-A message held outside the list has neither.
+message the reader loads older mail, except in Search. After either, Back
+returns to the message that was open last or, once it left the list, to the
+nearest one still there. A message held outside the list has neither.
 
 The reader’s More menu and row accessibility actions offer Move to Spam
 only for writable messages outside Spam and Trash. The action includes

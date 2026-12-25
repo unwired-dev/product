@@ -868,10 +868,7 @@ struct InboxFilter: Equatable {
   }
 
   func step(to neighbor: KeyPath<ReaderNeighbors, MailboxProjection.ID?>) {
-    guard let id = readerNeighbors[keyPath: neighbor], let snapshot = inbox.snapshot else { return }
-    let ids = (snapshot.rows + snapshot.online).map(\.id)
-    guard let index = ids.firstIndex(of: id) else { return }
-    inbox.step(to: ids[index...] + ids[..<index].reversed())
+    if let id = readerNeighbors[keyPath: neighbor] { inbox.step(to: id) }
   }
 
   func applyFilter(_ value: InboxFilter) {

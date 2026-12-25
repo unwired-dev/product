@@ -25,8 +25,8 @@ import Observation
     didSet { if selection != oldValue { messageZoom = nil } }
   }
   var messageZoom: MessageZoom?
-  /// The message that Previous or Next opened last, then the rows below and above it in case it
-  /// leaves the list, until the list returns to one of them. Opening another message ends it.
+  /// The message that Previous or Next opened last, then the rows below and above it when it was
+  /// last listed, until the list returns to one of them. Opening another message ends it.
   var stepped: [MailboxProjection.ID] = []
   var transfer: (@Sendable () -> any RemoteImages)?
   let remoteContent: RemoteContentSettings
@@ -429,7 +429,10 @@ import Observation
     failures = []
   }
 
-  private func showPublished() { snapshot = published.map { preview?($0) ?? $0 } }
+  private func showPublished() {
+    snapshot = published.map { preview?($0) ?? $0 }
+    if let id = stepped.first, let ids = nearest(to: id) { stepped = ids }
+  }
 
   private func endPreview(saved: Bool) {
     preview = nil
@@ -469,9 +472,18 @@ import Observation
   /// Counts selections, including clearing one, so a pending reveal yields to newer navigation.
   @ObservationIgnored private(set) var selections = 0
 
-  func step(to ids: [MailboxProjection.ID]) {
+  func step(to id: MailboxProjection.ID) {
+    guard let ids = nearest(to: id) else { return }
     stepped = ids
-    select(ids.first)
+    select(id)
+  }
+
+  /// A listed message, then the rows below it and those above it.
+  private func nearest(to id: MailboxProjection.ID) -> [MailboxProjection.ID]? {
+    guard let ids = snapshot.map({ ($0.rows + $0.online).map(\.id) }),
+      let index = ids.firstIndex(of: id)
+    else { return nil }
+    return ids[index...] + ids[..<index].reversed()
   }
 
   /// The row that the list returns to after Previous or Next, once the reader closed. While it is

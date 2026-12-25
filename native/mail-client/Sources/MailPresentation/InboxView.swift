@@ -930,7 +930,9 @@ struct MailWindow<Document: View, Settings: View>: View {
             // A list that the compact reader covers does not scroll, so it waits for Back. A wide
             // iPhone's list is new and scrolls at once. The center keeps the row clear of the
             // floating bar.
-            .onChange(of: compact && model.selection != nil ? [] : model.stepped, initial: true) {
+            .onChange(
+              of: compact && model.selection != nil ? nil : model.stepped.first, initial: true
+            ) {
               if let id = model.takeStep(in: rows + snapshot.online) {
                 proxy.scrollTo(id, anchor: .center)
               }
