@@ -174,20 +174,24 @@ jobs:
           path: ~/Library/Caches/unwired-compilation-cache
           key: compilation-archives-v1-${{ runner.os }}-xcode27-${{ github.run_id }}
 
+  # Always runs, because a skipped `Swift client` from the draft would satisfy the required check
+  # until both jobs finish. GitHub does not evaluate the name of a skipped job, so the runs that
+  # do skip this one (closed or cancelled) cannot report `Swift client` either.
   client:
-    name: Swift client
+    name: ${{ github.event.pull_request.draft && 'Swift client (draft)' || 'Swift client' }}
     needs: [changes, client-tests, client-archives]
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.action != 'closed') && needs.changes.outputs.skip-client != 'true' }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.action != 'closed') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Require both Swift client jobs to pass
+      - name: Require both Swift client jobs to pass unless the changes skip them
         env:
+          SKIP: ${{ needs.changes.outputs.skip-client }}
           TESTS: ${{ needs.client-tests.result }}
           ARCHIVES: ${{ needs.client-archives.result }}
         run: |
-          echo "client-tests=$TESTS client-archives=$ARCHIVES"
-          [[ "$TESTS" == success && "$ARCHIVES" == success ]]
+          echo "skip-client=$SKIP client-tests=$TESTS client-archives=$ARCHIVES"
+          [[ "$SKIP" == true || ( "$TESTS" == success && "$ARCHIVES" == success ) ]]
 
   storage:
     name: Native storage checks

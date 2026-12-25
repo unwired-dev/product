@@ -455,14 +455,15 @@ which dominates the duration, is not paid serially:
   for Ubuntu comparison. These jobs need no JavaScript installation.
 
 The [Native workflow](../.github/workflows/native.yml) holds the checks that outlive
-this host. `Swift package tests` installs the workspace without either legacy app and runs
-the package tests, the Darwin-only distribution contracts, the storage runner contracts and
-the native error reporting tests, reusing cached `.build` directories. `Swift archives`
-compiles the package tests for iPhone and iPad and checks the Release archives, without
-workspace JavaScript packages. The required `Swift client` check passes when both do.
-`Native storage checks` runs the
-[private storage checks](private-inbox-storage.md#verification) without installing
-workspace JavaScript packages.
+this host. `Swift package tests` installs the workspace without either legacy app and
+runs the package tests, the Darwin-only distribution contracts, the storage runner
+contracts and the native error reporting tests, reusing cached `.build` directories.
+`Swift archives` compiles the package tests for iPhone and iPad and checks the Release
+archives, without workspace JavaScript packages. The required `Swift client` check
+passes when both do or the changes skip them. Drafts report `Swift client (draft)`
+instead, so a draft cannot satisfy it. `Native storage checks` runs the [private storage
+checks](private-inbox-storage.md#verification) without installing workspace JavaScript
+packages.
 
 The `xcodebuild` jobs reuse Xcode's compilation cache, enabled by
 [`compilation-cache.xcconfig`](../scripts/compilation-cache.xcconfig). It matches file
