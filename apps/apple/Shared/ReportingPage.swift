@@ -106,6 +106,9 @@
         guard deletion.outstanding || deletion == .complete else { return }
         AccessibilityNotification.Announcement(text(deletion.rawValue + "Title")).post()
       }
+      .onChange(of: reporting.refused) {
+        if reporting.refused { AccessibilityNotification.Announcement(shareNote).post() }
+      }
       // Another window can change the choice under an open confirmation.
       .onChange(of: reporting.state?.generation) { confirming = nil }
       .alert(
@@ -124,6 +127,13 @@
 
     private var shareNote: String {
       guard let state = reporting.state else { return text("unavailable") }
+      if reporting.refused {
+        return catalog.text(
+          "remoteContent.notSaved",
+          values: [
+            "setting": text("title"), "choice": text(state.enabled ? "statusOn" : "statusOff"),
+          ])
+      }
       return text(state.enabled ? "on" : signedOut ? "signedOut" : "off")
     }
 

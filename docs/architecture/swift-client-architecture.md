@@ -165,7 +165,7 @@ On Mac, [the launch decision](../../native/mail-client/Sources/MailPresentation/
 uses the saved registration independently of Inbox workers. Only an empty
 registration starts at Welcome, also after sign-out. From there, Settings offers only
 Privacy & Data with the [error reporting](telemetry.md#swift-client) choice. A failed read offers Retry, and a pending
-removal resumes only that operation. One Inbox window owns setup and presents
+removal resumes only that operation, without Settings. One Inbox window owns setup and presents
 Apple or Google sign-in. A Pending Device can check for approval or use its
 Recovery Key. If its saved sign-in stops renewing, the same provider can
 authenticate again without replacing the enrollment. Before the first mailbox
@@ -1896,8 +1896,9 @@ The remaining [Settings qualification](https://github.com/unwired-dev/product/is
 blocks the
 [cutover](https://github.com/unwired-dev/product/issues/4294). While a device is pending,
 the approval code is available only in the active scene. Leaving the scene
-clears the Recovery Key entry. Sign In keeps the native Back control when
-pushed from another page and hides it at a cold signed-out start.
+clears the Recovery Key entry. A cold signed-out start opens Welcome, which leads to Sign In
+and to Privacy & Data; both have a Back control. A completed sign-out from first mailbox setup and
+an interrupted sign-in open Sign In over Welcome.
 
 Filter starts with unread mail. Tap **Filtered by** to edit Unread and Only
 Mail from Today, then apply the choices or dismiss to cancel. The list uses

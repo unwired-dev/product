@@ -7,18 +7,23 @@ import Observation
   public let policy: ReportingPolicy
   /// Nil while the saved choice cannot be read.
   public private(set) var state: ReportingState?
+  /// The last choice was not saved. `state` holds the one that still applies.
+  public private(set) var refused = false
   /// A deletion request is on its way.
   public private(set) var checking = false
 
   public init(_ policy: ReportingPolicy) { self.policy = policy }
 
-  public func refresh() { state = try? policy.state() }
+  public func refresh() {
+    refused = false
+    state = try? policy.state()
+  }
 
   public func setEnabled(_ enabled: Bool) {
     guard let state else { return }
-    // A refused change shows the choice that is still saved.
     try? policy.setEnabled(enabled, observed: state)
     refresh()
+    refused = self.state.map { $0.enabled != enabled } ?? false
   }
 
   /// `observed` is the state that the person was asked about.

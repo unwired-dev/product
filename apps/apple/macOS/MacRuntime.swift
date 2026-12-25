@@ -161,8 +161,15 @@ import Observation
 
   #if REGISTRATION
     private(set) var registration = MacRegistration.opening
-    /// Settings then offers only what needs no Product Account.
-    var settingUp: Bool { if case .setup = registration { true } else { false } }
+    /// Settings then offers only what needs no Product Account. A pending removal offers nothing
+    /// but its retry.
+    var settingUp: Bool {
+      switch registration {
+      case .setup(.removing): false
+      case .setup: true
+      default: false
+      }
+    }
     var signedOut: Bool {
       switch registration {
       case .setup(.signedOut), .setup(.interrupted): true
@@ -193,6 +200,11 @@ import Observation
           // AppKit can restore several old Inbox windows. Only one may enter setup or
           // inherit the newly connected account.
           for host in UnwiredMac.shared.inboxes.dropFirst() { host.window.close() }
+          if case .removing = state {
+            for host in UnwiredMac.shared.windows where host.kind == .settings {
+              host.window.close()
+            }
+          }
         }
         return
       }
