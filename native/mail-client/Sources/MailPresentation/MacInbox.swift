@@ -129,6 +129,19 @@
     }
   }
 
+  /// What providers refused in each Profile. A window keeps it while it shows another Profile and
+  /// when a mailbox's attempt replaces the runtime.
+  @MainActor public final class MacNotices {
+    fileprivate var profiles = [String: InboxModel.Notices]()
+
+    public init() {}
+
+    /// Forgets the mailboxes that a replaced runtime no longer has.
+    public func keep(_ connections: [InboxConnection]) {
+      for notices in profiles.values { notices.keep(connections) }
+    }
+  }
+
   /// Encoded only in the account's encrypted window-places document.
   public struct MacPlace: Codable, Equatable {
     struct View: Codable, Equatable {
@@ -578,12 +591,14 @@
       model.keepUndo(of: previous)
     }
 
-    /// A refused action stays reported when a mailbox's attempt replaces the runtime.
-    public func keepNotices(of previous: MacInbox) {
-      previous.model.keepFailures()
-      model.notices = previous.model.notices
-      model.notices.keep(connections)
+    /// Continues the refusals that `notices` holds for this Profile.
+    public func share(_ notices: MacNotices) {
+      model.notices = notices.profiles[profile, default: model.notices]
+      notices.profiles[profile] = model.notices
     }
+
+    /// Lets the window's notices outlive this inbox with the failures it reports.
+    public func keepFailures() { model.keepFailures() }
 
     private func reload(keepingPending: Bool = false) {
       if !keepingPending { pending = nil }

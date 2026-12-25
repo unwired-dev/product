@@ -3615,6 +3615,42 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
     #expect(inbox.model.notices.refusedStars.isEmpty)
   }
 
+  @Test(.hangLimit) @MainActor func macReportsARefusedStarInItsProfileAfterASwitch() async throws {
+    let gmail = Gmail(count: 1)
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    let home = InboxConnection(address: "home@example.org", worker: worker) {}
+    let work = InboxConnection(
+      address: "work@example.org", worker: await Gmail(count: 1, profile: "work").worker()
+    ) {}
+    let notices = MacNotices()
+    let write = Gate()
+    defer { write.open() }
+    do {
+      let inbox = try #require(MacInbox(profile: "personal", connections: [home]))
+      inbox.share(notices)
+      let watch = Task { await inbox.observe() }
+      defer { watch.cancel() }
+      try await waitFor { inbox.model.snapshot?.rows.count == 1 }
+      inbox.run(.nextMessage)
+      await gmail.duringWrite { try? await write.hold() }
+      inbox.run(.star)
+      await write.entered()
+      try await waitFor { inbox.showsToast }
+    }
+    let other = try #require(MacInbox(profile: "work", connections: [work]))
+    other.share(notices)
+    await gmail.failWrite(GmailReply(status: 400, body: ""))
+    write.open()
+    let inbox = try #require(MacInbox(profile: "personal", connections: [home]))
+    inbox.share(notices)
+    try await waitFor { inbox.model.notices.refusedStars.map(\.message.id) == ["1"] }
+    #expect(other.model.notices.refusedStars.isEmpty)
+    // Its subject goes with its mailbox.
+    notices.keep([work])
+    #expect(inbox.model.notices.refusedStars.isEmpty)
+  }
+
   @Test(.hangLimit) @MainActor func macShowsAndCopiesTheExactSource() async throws {
     let gmail = Gmail(count: 2)
     let worker = await gmail.worker()

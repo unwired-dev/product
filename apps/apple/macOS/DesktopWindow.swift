@@ -12,6 +12,7 @@ import SwiftUI
   let window: NSWindow
   private(set) var inbox: MacInbox?
   private(set) var mail: MacMail?
+  @ObservationIgnored private let notices = MacNotices()
   private var app: UnwiredMac { .shared }
   private var catalog: InterfaceCatalog { app.catalog }
   private weak var origin: DesktopWindow?
@@ -130,7 +131,8 @@ import SwiftUI
 
   func connect(_ current: MacMail?) {
     guard !closed, mail !== current else { return }
-    let previous = inbox
+    inbox?.keepFailures()
+    notices.keep(current?.connections ?? [])
     if mail != nil {
       pendingMessage = false
       composer?.tearDown()
@@ -149,7 +151,6 @@ import SwiftUI
     }
     let restored = place.flatMap { current.profiles[$0.profile] == nil ? nil : $0.profile }
     select(restored ?? current.startupProfile, place: place)
-    if let previous { inbox?.keepNotices(of: previous) }
     preservingPlace = place != nil && restored == nil
   }
 
@@ -190,6 +191,7 @@ import SwiftUI
         profile: id, connections: connections, senders: mail.senders, outgoing: outgoing,
         restoring: place)
     else { return }
+    next.share(notices)
     next.profiles = mail.profiles
     #if PILOT_TESTING
       next.updatedAt = mail.loadedAt
