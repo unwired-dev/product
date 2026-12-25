@@ -44,6 +44,7 @@
               }
             }
             .padding(.horizontal, compact ? MailSpacing.l : 6 * scale)
+            .padding(.top, compact ? MailSpacing.xl : 0)
           }
           .contentMargins(.bottom, end, for: .scrollContent)
         }
@@ -95,10 +96,11 @@
       return VStack(alignment: .leading, spacing: 10) {
         VStack(alignment: .leading, spacing: 2) {
           heading {
-            Text(recipients(entry)).font(.headline).lineLimit(type.isAccessibilitySize ? nil : 1)
+            Text(recipients(entry)).font(.headline).lineHeight(.multiple(factor: 22 / 17))
+              .lineLimit(type.isAccessibilitySize ? nil : 1)
               .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 6) {
-              Image(systemName: symbol).font(.caption).foregroundStyle(tint).frame(width: 16)
+              Image(systemName: symbol).font(.caption2).foregroundStyle(tint).frame(width: 16)
               Text(model.mark(entry))
                 .foregroundStyle(entry.state == .failed ? tint : colors.secondary)
             }
@@ -119,7 +121,7 @@
           }
         }
       }
-      .font(.subheadline)
+      .font(.subheadline).lineHeight(.multiple(factor: 20 / 15))
       .padding(.leading, 18).padding(.top, 18).padding(.bottom, MailSpacing.m)
       .overlay(alignment: .bottom) { colors.rule.frame(height: 1) }
     }
@@ -137,7 +139,7 @@
               Spacer(minLength: 0)
               HStack(spacing: 5) {
                 if entry.draft.attachments?.isEmpty == false {
-                  Image(systemName: "paperclip").font(.caption2)
+                  Image(systemName: "paperclip").font(.caption2).accessibilityHidden(true)
                 }
                 Text(model.mark(entry)).font(MailType.ipadList.subheadline)
               }

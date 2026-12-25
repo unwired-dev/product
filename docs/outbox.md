@@ -358,7 +358,7 @@ it.
 The [Outbox architecture notes](architecture/outbox.md) record internal
 mechanisms and the scope of the retry policy.
 
-### Outbox in the Swift Mac client
+### Outbox in the Swift clients
 
 The reader of a message that was not sent says **Couldn’t send this message** with the
 reason, and offers **Edit Draft**, **Try Again** and **Delete**. Try Again returns the
@@ -376,6 +376,14 @@ unknown with the same three actions. The
 sidebar row follows Sent while a message waits, and hides its count while it is selected
 (owner decisions of 19 December 2026,
 [#4382](https://github.com/unwired-dev/product/issues/4382)).
+
+On iPhone and iPad the same model gives each message the same actions and questions
+([#4688](https://github.com/unwired-dev/product/issues/4688)). An iPhone row has them under
+its words. An iPad message opens in the reader, as on the Mac, and only Undo is in its
+row. When the Outbox cannot be read, the list says so and offers **Try Again**, and its
+sidebar or Mailboxes row stays with a warning in place of the count. The Swift clients do
+not yet show the notice for a send that needs attention
+([#2600](https://github.com/unwired-dev/product/issues/2600)).
 
 ## Verification
 

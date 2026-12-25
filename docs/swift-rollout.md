@@ -44,8 +44,9 @@ to a newer Swift build only by hand, and only after the checks below pass at tha
 4. The installed build and the new one both include `fd4980da6` (#4345), which added the writer lock,
    and use the same backend and Google client.
 5. The device uses the original storage, not separate storage.
-6. Both builds list pending, failed and uncertain messages. Swift on iPhone and iPad has no
-   Outbox yet, so neither can start a stage until it does.
+6. Both builds list pending, failed and uncertain messages. Swift on iPhone and iPad lists them
+   since [#4688](https://github.com/unwired-dev/product/issues/4688), so an earlier build cannot
+   start a stage there.
 
 Then, on the device:
 
