@@ -383,10 +383,11 @@ struct Reader<Document: View>: View {
 
 #if os(iOS)
   extension View {
-    /// Extends a control of this height to a 44pt touch target without changing the layout.
-    public func touchTarget(height: CGFloat) -> some View {
-      let reach = max(0, (44 - height) / 2)
-      return padding(.vertical, reach).contentShape(.rect).padding(.vertical, -reach)
+    /// Extends a control of this size to a 44pt touch target without changing the layout.
+    public func touchTarget(width: CGFloat = 44, height: CGFloat) -> some View {
+      let (x, y) = (max(0, (44 - width) / 2), max(0, (44 - height) / 2))
+      return padding(.horizontal, x).padding(.vertical, y).contentShape(.rect)
+        .padding(.horizontal, -x).padding(.vertical, -y)
     }
   }
 

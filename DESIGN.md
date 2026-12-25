@@ -342,8 +342,9 @@ styles) so the file stays editable.
   The [iPad Signatures toolbar](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=101-56528)
   is an [owner-approved exception](https://github.com/unwired-dev/product/issues/4373#issuecomment-7911672102).
   Its 32.2pt-wide buttons have 4.6pt gaps and retain 44pt of vertical touch reach.
-  The iPad compose format bar follows its frames too: its buttons are 36.8pt wide with 4.6pt gaps
-  in a card and none in the dock, and have 44pt of vertical touch reach.
+  The iPad compose format bar and dock header follow their frames too: their buttons are 36.8pt
+  wide with 4.6pt gaps in a card's bar, none in the dock's bar and 9.2pt in its header, and have
+  44pt of vertical touch reach.
   In iPad Mailboxes, contiguous list rows have a minimum height of 44pt and share vertical
   edges. The 8pt dead zone applies between independent controls within a row and between
   toolbar controls
@@ -1182,9 +1183,11 @@ decides for what cannot be customized in a provided control:
     and [ADR 0057](docs/adr/0057-present-composing-inside-the-mail-shell.md) keep. iPhone has a
     **Compose actions** menu beside Send, and the card has Expand and Discard Draft, as the dock
     draws them, before Writing tools in the format bar.
+  - Recipients that wrap have a 52pt line pitch, so that their touch targets stay 8pt apart. No
+    frame shows a second line.
   - An attachment stays 12pt above the floating buttons, as in 2758:3 and 2758:130. In 58:2328 and
     61:15364 the buttons cover its corner.
-  - The iPad format bar's buttons keep the frames' width and gaps (3137:797, 75:14829), which are
+  - The buttons of the iPad format bar and dock header keep the frames' width and gaps (3137:797, 75:14829), which are
     smaller than the 44pt targets and 8pt dead zones of 2806:213516.
   - Every recipient is a token, as in the reply frames (77:18554, 77:18945). The New Message frames
     (3137:797, 3137:1835) draw the only recipient as plain text.

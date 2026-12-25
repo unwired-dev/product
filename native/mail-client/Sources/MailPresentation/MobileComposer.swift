@@ -271,7 +271,7 @@
         .foregroundStyle(MailColors(scheme: scheme).primary)
         .frame(width: diameter, height: diameter).contentShape(.circle)
         .glassEffect(.regular.interactive(), in: .circle)
-        .touchTarget(height: diameter)
+        .touchTarget(width: diameter, height: diameter)
     }
   }
 
@@ -304,7 +304,7 @@
       HStack(spacing: MailSpacing.s) {
         CloseButton(model: model, catalog: catalog, diameter: 44)
         // Keeps the title centred beside the menu.
-        Color.clear.frame(width: 36, height: 0)
+        Color.clear.frame(width: 44, height: 0)
         Group {
           if typeSize.isAccessibilitySize {
             // The controls leave no room for a title that grows. Like a system bar's, it keeps its
@@ -327,7 +327,7 @@
             .frame(width: 44, height: 44).contentShape(.rect)
             .accessibilityLabel(catalog.text("drafts.actions"))
         }
-        .buttonStyle(.plain).frame(width: 36)
+        .buttonStyle(.plain)
         .modifier(DiscardQuestion(model: model, catalog: catalog))
         SendButton(model: model) {
           // The fields start below the fold, so Send shows which one it waits for.
@@ -1219,6 +1219,8 @@
       model.review.flatMap { $0.phase == .prompt ? nil : $0 }
     }
 
+    private var emptyCc: Bool { model.draft.cc.isEmpty && model.draft[entry: .cc].isEmpty }
+
     private var top: CGFloat {
       guard let review else {
         return regular ? (docked ? 12 : 20) * MailScale.ipadList : MailSpacing.m
@@ -1303,7 +1305,9 @@
             model: model, catalog: catalog, regular: false, field: $field, subject: $subject,
             chosen: $chosen
           )
-          .padding(.horizontal, MailSpacing.l).padding(.bottom, field == nil ? 41.3 : 0)
+          // The frames let the floating buttons cover the end of an empty Cc, but not a recipient.
+          .padding(.horizontal, MailSpacing.l)
+          .padding(.bottom, field != nil ? 0 : model.copies || !emptyCc ? 62 : 41.3)
         }
       }
       // The floating buttons leave the recipient entry and Bcc clear.
@@ -1456,7 +1460,8 @@
         Button(action: remove) {
           Image(systemName: "xmark").font(.system(size: regular ? 18.4 : 19))
             .foregroundStyle(colors.primary)
-            .frame(width: regular ? 36.8 : 34, height: 34).touchTarget(height: 34)
+            .frame(width: regular ? 36.8 : 34, height: 34)
+            .touchTarget(width: regular ? 36.8 : 34, height: 34)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(catalog.text("drafts.assets.removeLabel", values: ["name": file.name]))
@@ -1580,7 +1585,8 @@
           HStack(spacing: gap) {
             // The entry takes a line of its own only to type in.
             let typing = field == role || !model.draft[entry: role].isEmpty
-            FlowLayout(spacing: gap, lineSpacing: gap, lastWidth: typing ? 120 : 1) {
+            // The lines keep the tokens' touch targets 8pt apart, as a tap removes a recipient.
+            FlowLayout(spacing: gap, lineSpacing: 52 - height, lastWidth: typing ? 120 : 1) {
               ForEach(people, id: \.address) { person in
                 RecipientToken(
                   person: person, field: name, catalog: catalog, regular: regular,
