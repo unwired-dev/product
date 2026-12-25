@@ -196,6 +196,7 @@
     // The same opening marks once, so Mark as Unread stands after another visit.
     model.change(.toggleRead, id)
     try await waitUntil { !model.saving && unread("2") == true }
+    try await waitUntil { await gmail.requests == requests + 1 }
     cover()
     inbox.run(.allInboxes)
     try await Task.sleep(for: delay * 1.5)
