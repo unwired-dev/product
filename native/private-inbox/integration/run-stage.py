@@ -134,8 +134,9 @@ def run():
                 record("deadline exceeded")
                 return 1
             if log and not started and now - start >= startup:
-                record("test session startup timed out before first test")
-                capture = capture_stall("no test ran")
+                capture = capture_stall(
+                    "test session startup timed out before first test"
+                )
                 grace = 30
                 return 124
             try:

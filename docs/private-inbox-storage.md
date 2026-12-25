@@ -851,7 +851,7 @@ for UTC stage times and the last test name, then inspect the matching
 `test-N.log` and `result-N.xcresult`. To place a stall, compare three records:
 `StorageHost did not run` in `progress.log` means the Simulator froze,
 `host did not run` means the Mac itself was held up (`no test output` and
-`no test ran` add the load at that moment), and `imap/server.log`
+`test session startup timed out` add the load at that moment), and `imap/server.log`
 dates when each fixture connection was accepted, secured, logged in and closed. After 60 seconds without test output, or when no test starts in time,
 `stall-test-N-*.log` holds, if the Mac could still record them, the busiest processes and a thread sample of this
 run's test host. If Xcode never finished writing a

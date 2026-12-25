@@ -41,13 +41,17 @@ ${timeLimit}
 ${issue(true, 'Expectation failed: CancellationError()')}`;
 const unload = (attempt) =>
   `owned-${attempt} launchctl unload -w /runtime/System/Library/LaunchDaemons/com.apple.ABDatabaseDoctor.plist`;
-const assertFreezeKept = ([first], output, progress) => {
+const assertFirstRunKept = ([first], output, progress) => {
   if (first?.[0] === frozen) {
     assert.match(
       output,
       /StorageHost did not run for 225 seconds[^]*Time limit was exceeded/u,
     );
     assert.match(progress, /test-1 StorageHost did not run for 225 seconds/u);
+  }
+  if (first?.[1] === 'late') {
+    assert.match(progress, /startup timed out before first test, load/u);
+    assert.doesNotMatch(output + progress, /no (?:storage )?test ran/iu);
   }
 };
 const assertStallsKept = (stalls, { probe, progress, output }) => {
@@ -171,6 +175,12 @@ for (const [name, builds, runs, expectedExit, hangBoot, denial] of [
     1,
   ],
   ['rejects an incomplete suite even on exit zero', [''], [[running, 0]], 1],
+  [
+    'does not say that no test ran when one starts during shutdown',
+    [''],
+    [['session pending', 'late']],
+    1,
+  ],
   ['fails after two stalled sessions', [''], [stalled, stalled], 1],
   [
     'does not retry after an assertion and a stall',
@@ -341,6 +351,12 @@ if (command === 'xcodebuild') {
     const child = spawn(process.execPath, ['-e', 'process.on("SIGTERM", () => {}); setInterval(() => {}, 1000)']);
     fs.appendFileSync(path.join(base, 'children'), child.pid + '\\n');
     setInterval(() => {}, 1000);
+  } else if (code === 'late') {
+    process.on('SIGTERM', () => {
+      console.log('◇ Test checksStorage() started.');
+      process.exit(0);
+    });
+    setInterval(() => {}, 1000);
   } else if (code === 'slow') {
     setTimeout(() => console.log('${summary(56)}'), 3000);
   } else process.exit(code);
@@ -436,7 +452,7 @@ if (command === 'node') {
       assert.match(progress, /test-1 test started checksStorage/u);
       assert.match(progress, /no test output for 1 seconds, load \d+ on/u);
     }
-    assertFreezeKept(runs, result.stderr, progress);
+    assertFirstRunKept(runs, result.stderr, progress);
     const stalls = runs.flatMap(([, code], index) =>
       code === null ? [index + 1] : [],
     );

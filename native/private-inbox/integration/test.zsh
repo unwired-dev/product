@@ -247,7 +247,7 @@ for attempt in 1 2; do
     # Keep the first attempt's freeze and failures in the job output. The tests that ran after them
     # can fill any tail of the log.
     grep -E -m 60 "StorageHost did not run|$failures" "$log" >&2 || true
-    grep -E " test-$attempt (host did not run|no test)" "$UNWIRED_STORAGE_PROBE/progress.log" >&2 || true
+    grep -E " test-$attempt (host did not run|no test output|test session)" "$UNWIRED_STORAGE_PROBE/progress.log" >&2 || true
     dispose_device || exit 1
     (( SECONDS < verification_limit )) || exit 1
     print -u2 'Storage test infrastructure failure. Retrying once on a fresh simulator.'
