@@ -231,7 +231,9 @@ struct InboxFilter: Equatable {
   var collapsed = Set<String>()
   /// Mailboxes takes the list's place: iPhone's first page, and the sidebar of an iPad window that
   /// is too narrow for three columns.
-  var showsMailboxes = false
+  var showsMailboxes = false {
+    didSet { if showsMailboxes { inbox.forgetStep() } }
+  }
   private(set) var inbox: InboxModel
   /// The selection always names one of `connections`, which a scene never changes.
   var connection: InboxConnection {

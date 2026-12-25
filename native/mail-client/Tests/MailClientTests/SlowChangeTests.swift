@@ -128,7 +128,9 @@ import Testing
     #expect(model.takeStep(in: rows) == rows[1].id)
   }
 
-  @Test func aNotificationEndsTheReturnOfAFailedArchive() async throws {
+  // A notification and a visit to Mailboxes both leave the list where the step was.
+  @Test(arguments: [false, true])
+  func leavingTheListEndsTheReturnOfAFailedArchive(notified: Bool) async throws {
     await gmail.find([])
     let worker = await gmail.worker()
     try await worker.refresh()
@@ -145,10 +147,18 @@ import Testing
     model.step(to: rows[1].id)
     model.archive()
     await save.entered()
-    scene.receive(
-      .message(
-        account: "account", connection: gmail.scope.connection.id, epoch: "1", message: "missing"))
-    #expect(scene.revealTask != nil && model.stepped.isEmpty)
+    if notified {
+      scene.receive(
+        .message(
+          account: "account", connection: gmail.scope.connection.id, epoch: "1", message: "missing")
+      )
+      #expect(scene.revealTask != nil)
+    } else {
+      scene.showsMailboxes = true
+      scene.navigate(.inbox)
+      #expect(!scene.showsMailboxes && scene.inbox === model)
+    }
+    #expect(model.stepped.isEmpty)
     await gmail.failCommit()
     save.open()
     try await waitUntil { !model.saving && model.actionFailed }
