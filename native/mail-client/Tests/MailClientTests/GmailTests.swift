@@ -73,6 +73,7 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   func evictBody(_ id: String) { savedBodies[id] = nil }
   func body(id: String, readOnly: Bool) async throws -> String? {
     checkedBodyReads += 1
+    guard !locked else { throw MailboxFailure.locked }
     let action = onBody
     onBody = nil
     try await action?()

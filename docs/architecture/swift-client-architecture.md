@@ -1334,26 +1334,37 @@ first in one scroll. `MailboxWorker.companions(of:in:)` in
 reads the other messages from every saved folder and page of the same connection
 and Profile, by the provider's Thread identity and never by subject. A message
 opened outside Spam and Trash leaves out the Thread's messages there, and one
-opened from Spam or Trash shows only that folder's. Drafts stay out, and copies of
-one IMAP message in several folders count once. Nothing is asked of the server.
+opened from Spam or Trash shows only that folder's, even when an IMAP server has
+several for one role. Drafts stay out, as does everything in an IMAP Drafts folder,
+and copies of one IMAP message in several folders count once. Nothing is asked of
+the server.
 
 [`InboxModel`](../../native/mail-client/Sources/MailPresentation/MailPresentation.swift)
 holds one `ThreadMessage` for each message. The open message's body loads first.
 The others join it then, and each loads its body once it is within one screen of the
 visible part. A body that cannot be read says so and offers **Try Again** in its
-place, while the rest stays readable. If the saved Thread cannot be read, the open
-message shows alone. Each mailbox commit reads the Thread again and keeps the loaded
-messages. The toolbar, Commands, shortcuts and marking read act on the open message.
+place, while the rest stays readable. If any of the saved Thread cannot be read, the
+open message shows alone. A read that finds the mailbox locked withdraws the whole
+Thread with the mailbox's rows. Each mailbox commit reads the Thread again and keeps
+the loaded messages, whose bodies are not read again. The toolbar, Commands,
+shortcuts, Message Zoom and marking read act on the open message.
 
 On iPhone the Thread opens with its newest three messages, or with every message
-down to the open one, and an “N earlier messages” button shows the rest.
+down to the open one, and an “N earlier messages” button shows the rest. A reply that
+arrives hides none of those already shown. iPad shows every message at any width.
+
+The messages of one Thread share one image budget, `SharedImageBudget`: 20 MiB and
+32 Mi pixels, inline and remote images together. An image that does not fit leaves its
+description until another message returns its room. A message with images other than
+the open one gives up its body once it is more than one screen away, keeps its height,
+and reads the body again when it comes near.
 
 Each formatted body has its own isolated web view, which exists only within that
 one-screen margin and takes its document's whole height, so only the reader scrolls
 up and down. `DocumentViewport` tells the document which part of it is on the screen,
 for remote images and zoom, and tells the reader how far its text moved. The reader
-then keeps in place the message at the top of the screen, while bodies and images above it load or a
-newer message arrives.
+then keeps in place the body of the message at the top of the screen, while bodies and
+images above it load or a newer message arrives.
 
 ### Message actions
 

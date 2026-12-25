@@ -12,16 +12,21 @@ struct ThreadMessageView<Document: View>: View {
   /// header.
   let leads: Bool
   let catalog: InterfaceCatalog
+  /// Tells the Thread where the body starts, below a header that can change its height.
+  let moved: (CGFloat) -> Void
+  // What the message took below its header, which stays while its body is away.
+  @State private var bodyHeight: CGFloat?
+  @AppStorage(MessageZoom.defaultKey) private var storedZoom = 100
   @Environment(\.colorScheme) private var scheme
   private var colors: MailColors { MailColors(scheme: scheme) }
   private var opened: Bool { message === model.open }
+  // Message Zoom acts on the open message. The others keep this device's zoom.
+  private var zoom: MessageZoom { (opened ? model.messageZoom : nil) ?? MessageZoom(storedZoom) }
   private var content: InboxMessage {
     opened ? model.selected?.message ?? message.row.message : message.row.message
   }
   #if os(iOS)
     @Environment(MobileScene.self) private var mobile: MobileScene?
-    @AppStorage(MessageZoom.defaultKey) private var storedZoom = 100
-    private var zoom: MessageZoom { model.messageZoom ?? MessageZoom(storedZoom) }
     private var metadataSpacing: CGFloat { compact ? 2 : 4 }
     private let bodyInset: CGFloat = 18
     private var caption: Font { .footnote }
@@ -51,6 +56,30 @@ struct ThreadMessageView<Document: View>: View {
       if !compact && leads {
         colors.rule.frame(height: 1).padding(.bottom, bodyInset)
       }
+      content(of: message)
+        .onGeometryChange(for: CGFloat.self) {
+          $0.frame(in: .named(ReadingPlace.content)).minY
+        } action: {
+          moved($0)
+        }
+        .onGeometryChange(for: CGFloat.self) {
+          $0.size.height
+        } action: {
+          if message.body != nil { bodyHeight = $0 }
+        }
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .onGeometryChange(for: Bool.self) { proxy in
+      guard let screen = proxy.bounds(of: .scrollView(axis: .vertical)) else { return false }
+      return screen.minY - screen.height < proxy.size.height && screen.maxY + screen.height > 0
+    } action: {
+      model.approach(message, near: $0)
+    }
+    .onChange(of: message.fallback) { model.followFallback(of: message) }
+  }
+
+  private func content(of message: ThreadMessage) -> some View {
+    VStack(alignment: .leading, spacing: 0) {
       if let body = message.body {
         #if os(iOS)
           VStack(alignment: .leading, spacing: compact ? 10 : 20) {
@@ -74,16 +103,11 @@ struct ThreadMessageView<Document: View>: View {
           Text(catalog.text("messageBody.unavailable")).foregroundStyle(colors.secondary)
           Button(catalog.text("common.retry")) { model.load(message) }
         }
+      } else if let bodyHeight {
+        Color.clear.frame(height: bodyHeight)
       } else {
         ProgressView()
       }
-    }
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .onGeometryChange(for: Bool.self) { proxy in
-      guard let screen = proxy.bounds(of: .scrollView(axis: .vertical)) else { return false }
-      return screen.minY - screen.height < proxy.size.height && screen.maxY + screen.height > 0
-    } action: {
-      model.approach(message, near: $0)
     }
   }
 
@@ -145,7 +169,7 @@ struct ThreadMessageView<Document: View>: View {
     if let rich = body.rich, !message.fallback {
       // A document away from the screen leaves its height, but not its web view.
       Group {
-        if message.near { document(rich) } else { Color.clear }
+        if message.near { document(rich).id(message.admissions) } else { Color.clear }
       }
       .frame(height: message.viewport.height ?? 1)
       .overlay(alignment: .topLeading) {
@@ -172,8 +196,8 @@ struct ThreadMessageView<Document: View>: View {
     return render(rich, $message.fallback)
       .opacity(viewport.height == nil ? 0 : 1)
       .environment(\.documentViewport, viewport)
+      .environment(\.receivedMessageScale, CGFloat(zoom.percent) / 100)
       #if os(iOS)
-        .environment(\.receivedMessageScale, CGFloat(zoom.percent) / 100)
         .environment(\.remoteImageAccess, model.remoteImages(for: message))
         .environment(\.remoteImageLabel, mobile?.catalog.text("messageBody.imageNotLoaded") ?? "")
       #endif

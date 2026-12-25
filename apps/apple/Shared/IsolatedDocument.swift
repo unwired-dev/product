@@ -17,8 +17,8 @@
     @Binding var fallback: Bool
     @AppStorage("UnwiredFitWideMessages") private var fitWide = true
     @Environment(\.documentViewport) private var viewport
+    @Environment(\.receivedMessageScale) private var scale
     #if os(iOS)
-      @Environment(\.receivedMessageScale) private var scale
       @Environment(\.remoteImageAccess) private var remoteImages
       @Environment(\.remoteImageLabel) private var imageLabel
     #endif
@@ -26,8 +26,6 @@
     // A Mac message can take one fresh, fully loaded blank view. Never return a
     // used view to the spare slot, even when two messages open together.
     #if os(macOS)
-      @AppStorage("UnwiredMessageZoom") private var zoom = 100
-      var overrideZoom: Int?
       private static var spare: (view: WKWebView, delegate: Coordinator)?
     #endif
 
@@ -181,7 +179,6 @@
     #else
       func makeNSView(context: Context) -> WKWebView { makeView(context) }
       func updateNSView(_ nsView: WKWebView, context: Context) {
-        let scale = CGFloat(min(300, max(50, overrideZoom ?? zoom))) / 100
         context.coordinator.update(nsView, scale: scale, fitWide: fitWide)
       }
       static func dismantleNSView(_ view: WKWebView, coordinator: Coordinator) {

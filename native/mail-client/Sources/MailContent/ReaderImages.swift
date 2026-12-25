@@ -23,6 +23,11 @@ package struct ImageBudget {
     return true
   }
 
+  package mutating func release(_ image: ReaderImage) {
+    bytes += image.bytes
+    pixels += image.width * image.height
+  }
+
   package mutating func admit(_ data: Data, declared: String? = nil, remote: Bool = false)
     -> ReaderImage?
   {

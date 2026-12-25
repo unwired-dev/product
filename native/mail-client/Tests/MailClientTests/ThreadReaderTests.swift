@@ -1,8 +1,9 @@
 #if os(macOS)
-  import Foundation
+  import AppKit
   import MailDomain
   @testable import MailEngine
   @testable import MailPresentation
+  import SwiftUI
   import Testing
 
   // #4680: opening a message also shows the rest of its saved Thread.
@@ -92,7 +93,10 @@
         ("INBOX", nil, [saved(1, "INBOX", at: 1, "1")]),
         ("Archive", "archive", [saved(1, "Archive", at: 1, "1"), saved(2, "Archive", at: 2, "2")]),
         ("Sent", "sent", [saved(1, "Sent", at: 2, "2"), saved(2, "Sent", at: 3, "3")]),
-        ("Trash", "trash", [saved(1, "Trash", at: 4, "4")]),
+        // A server can leave a draft without its flag, and have two folders for one role.
+        ("Drafts", "drafts", [saved(1, "Drafts", at: 5, "5")]),
+        ("Trash", "trash", [saved(1, "Trash", at: 4, "4"), saved(2, "Trash", at: 6, "6")]),
+        ("Deleted", "trash", [saved(1, "Deleted", at: 7, "7")]),
       ]
       let state = IMAPState(
         folders: boxes.map {
@@ -113,6 +117,10 @@
       let found = try await companions(of: "1.1.INBOX", in: window)
       #expect(found.count == 2 && found.first == "1.2.Sent")
       #expect(["1.2.Archive", "1.1.Sent"].contains(found.last))
+      let trash = MailboxSelection.folder(connection: imap.scope.connection.id, name: "Trash")
+      #expect(try await companions(of: "1.1.Trash", from: trash, in: window) == ["1.2.Trash"])
+      let drafts = MailboxSelection.folder(connection: imap.scope.connection.id, name: "Drafts")
+      #expect(try await companions(of: "1.1.Drafts", from: drafts, in: window).isEmpty)
       await window.close()
     }
 
@@ -153,12 +161,191 @@
       try await waitUntil { ids() == ["4", "3", "2", "1"] }
       #expect(model.thread[1] === newer && model.thread[2] === open && model.thread[3] === older)
       #expect(newer.body != nil)
+      let reads = await gmail.checkedBodyReads
+
+      // Opening the open message again keeps the Thread that its views show.
+      model.approach(open, near: true)
+      model.select(open.id)
+      #expect(model.open === open && open.near && model.thread[1] === newer)
+      try await waitUntil { await gmail.checkedBodyReads == reads + 1 }
+      #expect(newer.body != nil)
       await gmail.change(["1"], to: nil, event: "messagesDeleted")
       try await worker.refresh()
       try await waitUntil { ids() == ["4", "3", "2"] }
+      // A commit does not read a body again.
+      #expect(await gmail.checkedBodyReads == reads + 1)
+
+      // A Thread whose saved mail cannot be read shows the open message alone, until it can.
+      await gmail.loseFiles(true)
+      await gmail.change(["5"], to: ["INBOX"], event: "messagesAdded")
+      try await worker.refresh()
+      try await waitUntil { ids() == ["2"] }
+      #expect(model.thread[0] === open && open.body != nil)
+      await gmail.loseFiles(false)
+      await gmail.change(["6"], to: ["INBOX"], event: "messagesAdded")
+      try await worker.refresh()
+      try await waitUntil { ids() == ["6", "5", "4", "3", "2"] }
 
       model.select(nil)
       #expect(model.thread.isEmpty && model.open == nil)
     }
+
+    // The read of another message can be the first to find that the mailbox is locked.
+    @Test(.hangLimit) @MainActor func aLockFoundByAnotherMessageWithdrawsTheThread() async throws {
+      let gmail = Gmail(count: 2)
+      let (model, _, observing) = try await reader(of: gmail, opening: "2")
+      defer { observing.cancel() }
+      await gmail.lock(true)
+      model.approach(model.thread[1], near: true)
+      try await waitUntil { model.snapshot?.coverage.first?.failure == .locked }
+      #expect(model.thread.isEmpty && model.open == nil && model.selection == nil)
+    }
+
+    // Two images of this size fill the display budget of one Thread.
+    @Test(.hangLimit) @MainActor func theThreadSharesOneImageBudget() async throws {
+      let gmail = Gmail(count: 3)
+      let context = try #require(
+        CGContext(
+          data: nil, width: 4096, height: 4096, bitsPerComponent: 8, bytesPerRow: 0,
+          space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+      let image = NSBitmapImageRep(cgImage: try #require(context.makeImage()))
+      let png = try #require(image.representation(using: .png, properties: [:]))
+        .base64EncodedString()
+      func save(_ id: String, images: Int) async throws {
+        let names = (0..<images).map { "image\($0)" }
+        let body = CachedBody(
+          version: 2, id: id, text: nil,
+          html: "<p>Lisbon</p>" + names.map { "<img src='cid:\($0)' alt='\($0)'>" }.joined(),
+          excluded: nil,
+          images: .init(
+            admitted: names.map {
+              .init(contentId: $0, mimeType: "image/png", data: png, width: 4096, height: 4096)
+            }), attachments: [])
+        try await gmail.cache(
+          String(decoding: JSONEncoder().encode(body), as: UTF8.self), id: id, protectedIDs: [],
+          revision: gmail.read().revision)
+      }
+      let (model, _, observing) = try await reader(of: gmail, opening: "2") {
+        try await save("1", images: 1)
+        try await save("2", images: 1)
+        try await save("3", images: 2)
+      }
+      defer { observing.cancel() }
+      let newer = model.thread[0], open = model.thread[1], older = model.thread[2]
+      func shown(_ message: ThreadMessage) -> [Int]? {
+        message.body?.rich?.inlineImages.keys.sorted()
+      }
+      #expect(shown(open) == [0])
+      model.approach(newer, near: true)
+      try await waitUntil { newer.body != nil }
+      #expect(shown(newer) == [0])
+      let document = try #require(newer.body?.rich?.document)
+      #expect(document.contains("alt=\"image0\"") && document.contains(">image1</body>"))
+      model.approach(older, near: true)
+      try await waitUntil { older.body != nil }
+      #expect(shown(older) == [])
+
+      // Away from the screen a message returns its images, and those that waited take their room.
+      model.approach(newer, near: false)
+      #expect(newer.body == nil)
+      try await waitUntil { shown(older) == [0] }
+      model.approach(newer, near: true)
+      try await waitUntil { newer.body != nil }
+      #expect(shown(newer) == [])
+      older.fallback = true
+      model.followFallback(of: older)
+      try await waitUntil { shown(newer) == [0] }
+    }
+
+    // The header of the first message changes its height once a newer message comes first.
+    @Test(.hangLimit) @MainActor func aNewReplyLeavesTheOpenBodyInPlace() async throws {
+      let gmail = Gmail(count: 3)
+      let (model, worker, observing) = try await reader(of: gmail, opening: "3")
+      defer { observing.cancel() }
+      let probes = Probes()
+      let window = NSWindow(
+        contentRect: CGRect(x: 0, y: 0, width: 600, height: 500), styleMask: .borderless,
+        backing: .buffered, defer: false)
+      window.isReleasedWhenClosed = false
+      window.contentView = NSHostingView(
+        rootView: Reader(
+          render: { rich, _ in ProbeDocument(name: rich.document, probes: probes) }, model: model,
+          message: try #require(model.selected?.message), open: try #require(model.open),
+          compact: false, narrow: false, catalog: .init()))
+      window.orderFrontRegardless()
+      defer { window.close() }
+      func probe(_ id: String) -> ProbeDocument.View? {
+        probes.views.last { $0.name.contains("Body \(id).") && $0.window != nil }
+      }
+      func top(_ id: String) -> CGFloat? { probe(id).map { $0.convert($0.bounds, to: nil).maxY } }
+      try await waitUntil { probe("3")?.frame.height == 700 && probe("2") != nil }
+      let before = try #require(top("3"))
+
+      // Message Zoom changes the open message alone.
+      model.messageZoom = MessageZoom(150)
+      try await waitUntil { probe("3")?.scale == 1.5 }
+      #expect(probe("2")?.scale != 1.5)
+
+      await gmail.change(["4"], to: ["INBOX"], event: "messagesAdded")
+      try await gmail.cache(
+        Self.body("4"), id: "4", protectedIDs: [], revision: gmail.read().revision)
+      try await worker.refresh()
+      try await waitUntil { model.thread.count == 4 && probe("4")?.frame.height == 700 }
+      try await waitUntil { top("3").map { abs($0 - before) < 1 } == true }
+    }
+
+    private static func body(_ id: String) throws -> String {
+      let body = CachedBody(
+        version: 2, id: id, text: nil, html: "<p>Body \(id).</p>", excluded: nil, images: nil,
+        attachments: [])
+      return String(decoding: try JSONEncoder().encode(body), as: UTF8.self)
+    }
+
+    /// Opens a message of a Thread that holds every message of the mailbox.
+    @MainActor private func reader(
+      of gmail: Gmail, opening id: String, prepare: (() async throws -> Void)? = nil
+    ) async throws -> (InboxModel, MailboxWorker, Task<Void, Never>) {
+      await gmail.groupThreads()
+      let worker = await gmail.worker()
+      try await worker.refresh()
+      if let prepare {
+        try await prepare()
+      } else {
+        for id in ["1", "2", "3"] {
+          try await gmail.cache(
+            Self.body(id), id: id, protectedIDs: [], revision: gmail.read().revision)
+        }
+      }
+      let count = try await worker.read().1.messages.count
+      let model = InboxModel(workers: [worker])
+      let observing = Task { await model.observe(profile: "personal") }
+      try await waitUntil { model.snapshot != nil }
+      model.select(try #require(model.snapshot?.rows.first { $0.message.id == id }).id)
+      try await waitUntil { model.thread.count == count }
+      return (model, worker, observing)
+    }
+  }
+
+  @MainActor private final class Probes { var views = [ProbeDocument.View]() }
+
+  /// Stands in for a message's web view, 700pt tall.
+  private struct ProbeDocument: NSViewRepresentable {
+    final class View: NSView {
+      var name = ""
+      var scale: CGFloat = 1
+    }
+    let name: String
+    let probes: Probes
+    @Environment(\.documentViewport) private var viewport
+    @Environment(\.receivedMessageScale) private var scale
+
+    func makeNSView(context: Context) -> View {
+      let view = View()
+      view.name = name
+      probes.views.append(view)
+      Task { [viewport] in viewport?.resize(to: 700, moving: 0, below: 0) }
+      return view
+    }
+    func updateNSView(_ view: View, context: Context) { view.scale = scale }
   }
 #endif

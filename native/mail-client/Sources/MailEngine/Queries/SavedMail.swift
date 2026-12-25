@@ -2,6 +2,11 @@ import Foundation
 import MailDomain
 
 extension MailboxProjection.Coverage {
+  fileprivate mutating func missed(_ folder: String) {
+    failedFolders.insert(folder)
+    partial = true
+  }
+
   // History progress describes the provider pass. The scrollable pass can be older
   // during replacement. A query may cover less than the provider has downloaded.
   mutating func measure(_ state: InboxState) {
@@ -81,20 +86,28 @@ extension MailboxWorker {
   }
 
   /// The other saved messages of an open message's Thread, newest first, on the side it was opened
-  /// from: outside Spam and Trash none of theirs, and in one of them only its own. A server's copies
-  /// of one message in several folders count once.
+  /// from: outside Spam and Trash none of theirs, and in one of those folders only its own. A server's
+  /// copies of one message in several folders count once.
   func companions(of opened: MailboxProjection.Row, in inbox: Inbox) async throws
     -> [MailboxProjection.Row]
   {
-    guard opened.message.thread != nil else { return [] }
+    guard opened.message.thread != nil, !opened.message.isDraft else { return [] }
     let thread = opened.id.thread.thread
     let saved = try await saved(.pins, in: inbox, query: nil, pins: [thread], byConversation: true)
+    // Part of a Thread would read as all of it.
+    guard let status = saved.coverage.first, !status.partial else {
+      throw MailboxFailure.unavailable
+    }
+    let folder = opened.source.imap?.folder
+    if let folder, status.draftFolders.contains(folder) { return [] }
     let side = saved.removed(opened)
-    let graph = saved.coverage.first?.graph == true
     var copies: Set = [opened.source.copy]
     return saved.rows.sorted(by: MailboxProjection.Row.newer).filter { row in
       row.id != opened.id && saved.removed(row) == side
-        && !(graph && row.message.isLegacySentDraft)
+        // A server can have several Trash or Spam folders.
+        && (side == nil || row.source.imap?.folder == folder)
+        && row.source.imap.map { status.draftFolders.contains($0.folder) } != true
+        && !(status.graph && row.message.isLegacySentDraft)
         && (row.source.copy.map { copies.insert($0).inserted } ?? true)
     }
   }
@@ -231,7 +244,7 @@ extension MailboxWorker {
               guard let store else { throw MailboxFailure.unavailable }
               for row in try await pass.page(index, from: store) { saved[row.id] = row }
             } catch MailboxFailure.unavailable, is DecodingError {
-              coverage.failedFolders.insert(folder)
+              coverage.missed(folder)
             }
           }
         }
@@ -277,7 +290,7 @@ extension MailboxWorker {
                 guard let store else { throw MailboxFailure.unavailable }
                 for row in try await segment.read(from: store) { saved[row.id] = row }
               } catch MailboxFailure.unavailable, is DecodingError {
-                coverage.failedFolders.insert(key)
+                coverage.missed(key)
               }
             }
             for change in history.changes { saved[change.id] = change.message }
@@ -294,7 +307,7 @@ extension MailboxWorker {
                   saved[row.id] = row
                 }
               } catch MailboxFailure.unavailable, is DecodingError {
-                coverage.failedFolders.insert(key)
+                coverage.missed(key)
               }
             }
           }

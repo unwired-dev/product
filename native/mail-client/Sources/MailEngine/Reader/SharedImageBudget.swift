@@ -1,0 +1,46 @@
+import Foundation
+import MailContent
+import MailDomain
+import Synchronization
+
+/// The display budget of the messages shown together. A message returns what it reserved.
+package final class SharedImageBudget: Sendable {
+  private let budget: Mutex<ImageBudget>
+
+  package init(inline: [Int: ReaderImage] = [:]) { budget = Mutex(ImageBudget(inline: inline)) }
+
+  package func reserve(_ image: ReaderImage) -> Bool { budget.withLock { $0.reserve(image) } }
+
+  package func release(_ images: [ReaderImage]) {
+    budget.withLock { budget in images.forEach { budget.release($0) } }
+  }
+
+  /// The body with the inline images that still fit, which it reserves. Each of the others gives
+  /// way to its description.
+  package func admit(_ body: ReaderBody) -> ReaderBody {
+    guard let rich = body.rich else { return body }
+    var admitted = [Int: ReaderImage]()
+    let images = rich.inlineImages.sorted { $0.key < $1.key }
+    for (index, image) in images where reserve(image) { admitted[index] = image }
+    guard admitted.count < images.count else { return body }
+    var document = ""
+    var rest = rich.document[...]
+    // The sanitizer wrote each image this way, in this order.
+    for (index, image) in images {
+      guard
+        let start = rest.range(of: "<img src=\"\(image.source)\" alt=\"", options: .literal),
+        let end = rest.range(of: "\">", options: .literal, range: start.upperBound..<rest.endIndex)
+      else { continue }
+      document += rest[..<start.lowerBound]
+      document +=
+        admitted[index] == nil
+        ? rest[start.upperBound..<end.lowerBound] : rest[start.lowerBound..<end.upperBound]
+      rest = rest[end.upperBound...]
+    }
+    return ReaderBody(
+      plainText: body.plainText,
+      rich: .init(
+        document: document + rest, links: rich.linkRuns, remoteImages: rich.remoteImages,
+        inlineImages: admitted))
+  }
+}

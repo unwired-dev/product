@@ -24,7 +24,7 @@ struct DesktopContent: View {
             360, bounds.size.width - (bounds.size.width <= 900 ? 340 : 593))
           Group {
             if let inbox = host.inbox {
-              inbox.view { IsolatedDocument(rich: $0, fallback: $1, overrideZoom: inbox.zoom) }
+              inbox.view { IsolatedDocument(rich: $0, fallback: $1) }
                 .environment(current.writing.list(inbox.profile))
                 #if PILOT_TESTING
                   .transformEnvironment(\.dynamicTypeSize) { size in

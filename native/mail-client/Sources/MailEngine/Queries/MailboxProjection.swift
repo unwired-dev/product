@@ -143,7 +143,11 @@ public struct MailboxProjection: Sendable {
     var protectedFolders = Set<String>()
     // IMAP's Trash and Spam folders, by name.
     var removedFolders = [String: MailboxSelection.Role]()
+    // IMAP's Drafts folders. A server need not flag what they hold as drafts.
+    var draftFolders = Set<String>()
     var graph = false
+    // Whether this read missed saved mail. A failed synchronization alone misses none.
+    var partial = false
   }
 
   public internal(set) var rows = [Row]()

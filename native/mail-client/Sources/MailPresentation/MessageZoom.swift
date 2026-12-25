@@ -1,3 +1,5 @@
+import SwiftUI
+
 /// The same Safari page levels as mail-core's messageZooms. Only the device default persists.
 public struct MessageZoom: Equatable {
   public static let levels = [50, 75, 85, 100, 115, 125, 150, 175, 200, 250, 300]
@@ -12,9 +14,11 @@ public struct MessageZoom: Equatable {
   var larger: Self? { Self.levels.first { $0 > percent }.map(Self.init) }
 }
 
-#if os(macOS)
-  import SwiftUI
+extension EnvironmentValues {
+  @Entry public var receivedMessageScale: CGFloat = 1
+}
 
+#if os(macOS)
   /// The content of the popover that More ▸ Message Zoom… opens.
   public struct MacZoomPanel: View {
     private let inbox: MacInbox
@@ -71,12 +75,6 @@ public struct MessageZoom: Equatable {
 #endif
 
 #if os(iOS)
-  import SwiftUI
-
-  extension EnvironmentValues {
-    @Entry public var receivedMessageScale: CGFloat = 1
-  }
-
   /// Keep the native menu and popover on the same toolbar item as the window resizes.
   struct ReaderMore<Actions: View>: View {
     let scene: MobileScene

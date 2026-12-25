@@ -34,6 +34,8 @@ struct Reader<Document: View>: View {
   let catalog: InterfaceCatalog
   @State private var place = ReadingPlace()
   @State private var showsEarlier = false
+  // A reply that arrives leaves on the screen what the person could already read.
+  @State private var disclosed = Set<ThreadMessage.ID>()
   @Environment(\.colorScheme) private var scheme
   private var colors: MailColors { MailColors(scheme: scheme) }
   #if os(iOS)
@@ -55,11 +57,16 @@ struct Reader<Document: View>: View {
     private let separatorGap: CGFloat = 16
   #endif
 
-  // iPhone opens with the newest three, and with the open message if that is an older one.
+  // iPhone opens with the newest three, and with the open message if that is an older one. A
+  // narrow iPad shows every message, as the wide one does.
   private var shown: ArraySlice<ThreadMessage> {
-    guard compact, !showsEarlier else { return model.thread[...] }
-    let place = model.thread.firstIndex { $0 === open } ?? 0
-    return model.thread.prefix(max(3, place + 1))
+    #if os(iOS)
+      if compact, UIDevice.current.userInterfaceIdiom == .phone, !showsEarlier {
+        let place = model.thread.lastIndex { $0 === open || disclosed.contains($0.id) } ?? 0
+        return model.thread.prefix(max(3, place + 1))
+      }
+    #endif
+    return model.thread[...]
   }
 
   var body: some View {
@@ -78,13 +85,10 @@ struct Reader<Document: View>: View {
             ThreadMessageView(
               render: render, model: model, message: thread, compact: compact, leads: leads,
               catalog: catalog
-            )
-            .padding(.bottom, gap(leads: leads))
-            .onGeometryChange(for: CGFloat.self) {
-              $0.frame(in: .named(ReadingPlace.content)).minY
-            } action: {
+            ) {
               place.moved(thread.id, to: $0)
             }
+            .padding(.bottom, gap(leads: leads))
             .onAppear {
               thread.viewport.hold = { [place, id = thread.id] in place.hold($0, in: id) }
             }
@@ -106,6 +110,7 @@ struct Reader<Document: View>: View {
       }
       .onScrollPhaseChange { _, phase in place.scrolling = phase != .idle }
     }
+    .onChange(of: shown.map(\.id), initial: true) { disclosed.formUnion($1) }
     .onAppear { place.anchor = open.id }
     .foregroundStyle(colors.primary)
     .background(colors.content.ignoresSafeArea())
@@ -315,15 +320,18 @@ struct Reader<Document: View>: View {
 }
 
 /// Keeps the message a person reads in place while the messages above it change.
-@Observable private final class ReadingPlace {
+@Observable final class ReadingPlace {
   nonisolated static let content = "thread"
   var position = ScrollPosition()
   /// Leaves room below a short Thread to scroll as far down as the message in place needs.
   private(set) var floor: CGFloat = 0
   // The open message, until the person scrolls to another one.
   @ObservationIgnored var anchor: ThreadMessage.ID?
-  @ObservationIgnored var scrolling = false
+  @ObservationIgnored var scrolling = false {
+    didSet { if !scrolling, floor > screen.maxY { floor = screen.maxY } }
+  }
   @ObservationIgnored private var screen = CGRect.zero
+  // Where each body starts.
   @ObservationIgnored private var tops = [ThreadMessage.ID: CGFloat]()
 
   func moved(_ id: ThreadMessage.ID, to top: CGFloat) {
@@ -334,7 +342,7 @@ struct Reader<Document: View>: View {
   func hold(_ distance: CGFloat, in message: ThreadMessage.ID) {
     guard message == anchor, distance != 0 else { return }
     screen.origin.y += distance
-    floor = max(floor, screen.maxY)
+    floor = screen.maxY
     position.scrollTo(y: screen.minY)
   }
 

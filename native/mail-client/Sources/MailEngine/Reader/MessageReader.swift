@@ -61,7 +61,9 @@ public actor MessageReader {
   private var loaded: [String: ReaderImage] = [:]
   private var displayed: Set<Int> = []
   private var attempts = 0
-  private var budget: ImageBudget
+  private var budget: SharedImageBudget
+  private var reserved = [ReaderImage]()
+  private var heldBack = false
 
   init(
     body: ReaderBody, sender: String?, attachments: [ReceivedAttachment]? = nil,
@@ -85,7 +87,26 @@ public actor MessageReader {
     attachmentInventoryComplete = attachments != nil && attachmentFailure == nil
     self.attachmentFailure = attachmentFailure
     self.makeTransfer = transfer
-    budget = ImageBudget(inline: body.rich?.inlineImages ?? [:])
+    budget = SharedImageBudget(inline: body.rich?.inlineImages ?? [:])
+  }
+
+  /// Shares the display budget of the messages shown together, before this one loads an image.
+  /// The Thread reserves the inline images there itself.
+  package func share(_ budget: SharedImageBudget) { self.budget = budget }
+
+  private func reserve(_ image: ReaderImage) -> Bool {
+    guard budget.reserve(image) else {
+      heldBack = true
+      return false
+    }
+    reserved.append(image)
+    return true
+  }
+
+  /// Whether an image did not fit since the last call. It can when another message returns some.
+  package func takeHeldBack() -> Bool {
+    defer { heldBack = false }
+    return heldBack
   }
 
   /// Follows the open message to its row in a later revision of the list, once that row is valid.
@@ -338,11 +359,13 @@ public actor MessageReader {
 
   private var authorized: Bool { !closed && (policy == .always || (policy == .ask && consent)) }
 
-  private func withdraw() {
+  /// Gives up the remote images shown, as when their document goes away.
+  package func withdraw() {
     for task in pending.values { task.cancel() }
     loaded.removeAll()
     displayed.removeAll()
-    budget = ImageBudget(inline: body.rich?.inlineImages ?? [:])
+    budget.release(reserved)
+    reserved = []
   }
 
   /// The isolated host reports occurrence indexes within one viewport of the visible area.
@@ -360,7 +383,7 @@ public actor MessageReader {
     else { return nil }
     let key = images[index]
     if let image = loaded[key] {
-      guard displayed.contains(index) || budget.reserve(image) else { return nil }
+      guard displayed.contains(index) || reserve(image) else { return nil }
       displayed.insert(index)
       return image
     }
@@ -389,7 +412,7 @@ public actor MessageReader {
       refused.insert(key)
       return nil
     }
-    guard nearby.contains(index), budget.reserve(image) else { return nil }
+    guard nearby.contains(index), reserve(image) else { return nil }
     // A commit during the transfer refuses this request. The next one finds the image here.
     loaded[key] = image
     displayed.insert(index)

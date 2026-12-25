@@ -34,6 +34,7 @@ import Observation
   /// The open message's Thread, newest first. It holds the open message alone until that one's
   /// body is read, and when the saved Thread cannot be read.
   private(set) var thread = [ThreadMessage]()
+  @ObservationIgnored private let images = SharedImageBudget()
   @ObservationIgnored private var following: Task<Void, Never>?
   // The mailbox revision that the Thread was last read at.
   @ObservationIgnored private var followed: Int?
@@ -532,14 +533,18 @@ import Observation
       Task { for scope in scopes { await window.recheckBodies(in: scope) } }
     }
     assistance?.cancel()
-    following?.cancel()
-    following = nil
-    followed = nil
-    thread.forEach { $0.close() }
-    thread = []
-    open = nil
     selection = id
     if let id { assist(in: id.thread.scope) }
+    // Opening the open message again keeps its Thread, whose views stay too.
+    let again = open?.id == id && selected != nil
+    if !again {
+      following?.cancel()
+      following = nil
+      followed = nil
+      thread.forEach { $0.close() }
+      thread = []
+      open = nil
+    }
     guard window != nil, let id, let row = selected else {
       selection = nil
       opening = nil
@@ -547,9 +552,11 @@ import Observation
     }
     // Trying the reader again keeps its opening, which may have marked the message already.
     if opening?.id != id { open(id) }
-    let message = ThreadMessage(row)
-    open = message
-    thread = [message]
+    let message = again ? open! : ThreadMessage(row)
+    if !again {
+      open = message
+      thread = [message]
+    }
     load(message)
     if let window, row.found { hold(id, in: window) }
   }
@@ -602,16 +609,21 @@ import Observation
             if result !== previous { await result.close() }
             return
           }
+          if result !== previous, let images = self?.images {
+            await result.share(images)
+            guard !Task.isCancelled else { return await result.close() }
+            message.show(result.body, within: images)
+          }
           message.presentation = result
-          message.body = result.body
           message.readings += 1
         } else {
           let result =
             opened
             ? try await window.reader(message.id) : try await window.reader(message.row)
-          guard !Task.isCancelled else { return }
-          message.body = result
+          guard !Task.isCancelled, let images = self?.images else { return }
+          message.show(result, within: images)
         }
+        if !opened, !message.near { self?.rest(message) }
       } catch {
         // Another message's text stays when only its actions could not follow the mailbox.
         guard !Task.isCancelled, opened || message.body == nil else { return }
@@ -623,7 +635,7 @@ import Observation
         guard !Task.isCancelled else { return }
         // Keep the selection, but retire actions we could not validate and offer Try Again.
         message.presentation = nil
-        message.body = nil
+        message.hide()
         message.failed = true
         await previous?.close()
       }
@@ -633,10 +645,44 @@ import Observation
     }
   }
 
-  /// Reads a message's body once it comes near the screen.
+  /// Reads a message's body once it comes near the screen, again if it rested meanwhile.
   func approach(_ message: ThreadMessage, near: Bool) {
     message.near = near
-    if near, message !== open, message.body == nil, !message.failed { load(message) }
+    guard message !== open else { return }
+    if !near {
+      rest(message)
+    } else if message.body == nil, !message.failed {
+      load(message)
+    }
+  }
+
+  /// Away from the screen, a message with images gives up its body, so that the images of a long
+  /// Thread do not add up.
+  private func rest(_ message: ThreadMessage) {
+    guard message.holdsImages || remoteImages(for: message)?.authorized == true else { return }
+    offerImages(after: message.close())
+  }
+
+  /// Plain text shows no images. Its document shows them again, as far as they still fit.
+  func followFallback(of message: ThreadMessage) {
+    if message.fallback {
+      message.release()
+      let presentation = message.presentation
+      offerImages(after: Task { await presentation?.withdraw() })
+    } else {
+      message.admit(within: images)
+    }
+  }
+
+  /// Images that did not fit take the room that other messages returned.
+  private func offerImages(after returned: Task<Void, Never>) {
+    Task {
+      await returned.value
+      for message in thread where message.near || message === open {
+        if message.heldBack, !message.fallback { message.admit(within: images) }
+        if await message.presentation?.takeHeldBack() == true { message.readings += 1 }
+      }
+    }
   }
 
   /// Reads the open message's Thread again after each change to its mailbox. A read under way
@@ -651,14 +697,24 @@ import Observation
       var read: Int?
       while !Task.isCancelled, let self, followed != read, let row = selected {
         read = followed
-        let rows = try? await window.companions(of: row)
-        guard !Task.isCancelled else { return }
-        if let rows {
+        do {
+          let rows = try await window.companions(of: row)
+          guard !Task.isCancelled else { return }
           show(rows, around: open)
-        } else if followed == read {
+        } catch {
+          guard !Task.isCancelled else { return }
+          // A commit that overtook the read lists the mailbox again. Mail that cannot be read
+          // leaves the open message alone, rather than a Thread that may be out of date.
+          let overtaken = [.conflict, .cancelled].contains(error as? MailboxFailure)
+          if !overtaken, await !window.refreshIfSuperseded(row), !Task.isCancelled {
+            show([], around: open)
+          }
+          guard !Task.isCancelled else { return }
           // The next list, also one of the same revision, tries again.
-          followed = nil
-          break
+          if followed == read {
+            followed = nil
+            break
+          }
         }
       }
       if !Task.isCancelled { self?.following = nil }
@@ -670,7 +726,10 @@ import Observation
     var next = rows.map { row in
       guard let message = known[row.id] else { return ThreadMessage(row) }
       message.row = row
-      if message.body != nil || message.near && !message.failed { load(message) }
+      // A body read already never changes, but its actions belong to one mailbox revision.
+      if message.presentation != nil || message.body == nil && message.near && !message.failed {
+        load(message)
+      }
       return message
     }
     let place = selected.flatMap { row in
@@ -678,8 +737,9 @@ import Observation
     }
     next.insert(open, at: place ?? next.endIndex)
     let ids = Set(next.map(\.id))
-    for gone in thread where !ids.contains(gone.id) { gone.close() }
+    let gone = thread.filter { !ids.contains($0.id) }.map { $0.close() }
     thread = next
+    if !gone.isEmpty { offerImages(after: Task { for closing in gone { await closing.value } }) }
   }
 
   /// The open message, once its opening marks nothing more. A list that replaces this one passes
@@ -1021,14 +1081,56 @@ import Observation
   var fallback = false
   let viewport = DocumentViewport()
   @ObservationIgnored fileprivate var reading: Task<Void, Never>?
+  // The body with every inline image, and what the images shown reserved.
+  @ObservationIgnored private var full: ReaderBody?
+  @ObservationIgnored private var reserved: (images: [ReaderImage], budget: SharedImageBudget)?
+  /// Tells documents that show different images apart.
+  private(set) var admissions = 0
 
   fileprivate init(_ row: MailboxProjection.Row) {
     id = row.id
     self.row = row
   }
 
-  fileprivate func close() {
+  fileprivate var holdsImages: Bool { full?.rich?.inlineImages.isEmpty == false }
+  fileprivate var heldBack: Bool {
+    full?.rich?.inlineImages.count != body?.rich?.inlineImages.count
+  }
+
+  fileprivate func show(_ body: ReaderBody, within budget: SharedImageBudget) {
+    full = body
+    if fallback { self.body = body } else { admit(within: budget) }
+  }
+
+  fileprivate func admit(within budget: SharedImageBudget) {
+    guard let full else { return }
+    release()
+    let shown = body?.rich?.inlineImages.count
+    let next = budget.admit(full)
+    reserved = (next.rich?.inlineImages.values.map(\.self) ?? [], budget)
+    body = next
+    if let shown, shown != next.rich?.inlineImages.count { admissions += 1 }
+  }
+
+  /// Returns the room of the inline images.
+  fileprivate func release() {
+    if let reserved { reserved.budget.release(reserved.images) }
+    reserved = nil
+  }
+
+  fileprivate func hide() {
+    release()
+    full = nil
+    body = nil
+  }
+
+  /// Keeps the message's place in the Thread, but nothing of its body. Ends once its remote images
+  /// returned their room too.
+  @discardableResult fileprivate func close() -> Task<Void, Never> {
     reading?.cancel()
-    if let presentation { Task { await presentation.close() } }
+    hide()
+    let presentation = presentation
+    self.presentation = nil
+    return Task { await presentation?.close() }
   }
 }

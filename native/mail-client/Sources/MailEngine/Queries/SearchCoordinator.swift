@@ -37,6 +37,8 @@ public actor SearchCoordinator {
       MailboxScope, UUID, Result<(MailboxWorker.Found, MailboxFailure?), MailboxFailure>)
     case searchAgain, searchMore
     case pins
+    // A read of a message found that its mailbox is locked.
+    case locked(MailboxScope)
   }
 
   // One mail server's part of a live search. A reply that names another one is stale.
@@ -554,6 +556,10 @@ public actor SearchCoordinator {
       return body
     } catch MailboxFailure.deviceRevoked {
       throw await revoke()
+    } catch MailboxFailure.locked {
+      try check(token)
+      observer?.yield(.locked(row.id.thread.scope))
+      throw MailboxFailure.locked
     }
   }
 
@@ -1086,6 +1092,7 @@ extension SearchCoordinator {
         let usesSnapshot = filter == nil && view == .inboxes && pages == 0
         var reload: [MailboxScope]
         var changed: MailboxScope?
+        var locked = [MailboxScope]()
         switch update {
         case .observePeers:
           for worker in unlisted {
@@ -1233,6 +1240,10 @@ extension SearchCoordinator {
           reload = Array(sources.keys)
         case .pins:
           reload = Array(sources.keys)
+        case .locked(let scope):
+          // A locked mailbox keeps nothing, even when it can be read again by now.
+          locked = [scope]
+          reload = []
         }
         // An answer that fails can mean the mailbox has locked, so read it again before showing.
         repeat {
@@ -1268,7 +1279,6 @@ extension SearchCoordinator {
             reload.append(status.scope)
           }
         } while !reload.isEmpty
-        var locked = [MailboxScope]()
         if let changed, holding?.scope == changed, try await !locate(token: token) {
           locked.append(changed)
         }
