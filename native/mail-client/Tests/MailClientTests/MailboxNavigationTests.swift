@@ -123,7 +123,7 @@
         outbox: DeliveryFixture().reopen(), workers: [], hold: { _ in false },
         release: {}, route: { _ in nil }, reconcile: { _ in })
       defer { runtime.retire() }
-      let outgoing = MacOutgoing(
+      let outgoing = Outgoing(
         profile: "personal", runtime: runtime, catalog: InterfaceCatalog()
       ) { _ in }
       let inbox = try #require(

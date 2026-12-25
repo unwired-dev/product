@@ -84,10 +84,10 @@ private let sender = Draft.Sender(
 
 #if os(macOS)
   @Test @MainActor func macPreviewParagraphsKeepTheirIdentityAroundAnEdit() {
-    let before = MacOutgoing.paragraphs(Draft.paragraphs("Hi\n\nThanks\n\nThanks"))
+    let before = Outgoing.paragraphs(Draft.paragraphs("Hi\n\nThanks\n\nThanks"))
     #expect(before.map(\.text) == ["Hi", "Thanks", "Thanks"])
     #expect(Set(before).count == 3)
-    let after = MacOutgoing.paragraphs(Draft.paragraphs("Hi\n\nNew\nline\n\nThanks\n\nThanks"))
+    let after = Outgoing.paragraphs(Draft.paragraphs("Hi\n\nNew\nline\n\nThanks\n\nThanks"))
     #expect(after.map(\.text) == ["Hi", "New\nline", "Thanks", "Thanks"])
     #expect(after.filter(before.contains) == before)
   }

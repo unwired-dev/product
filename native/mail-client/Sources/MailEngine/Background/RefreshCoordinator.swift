@@ -98,6 +98,7 @@ import Synchronization
     self.previous = previous?.passing()
     outbox.activeMailbox = { [all] scope in all.first { $0.scope == scope } }
     outbox.repository.syncWarningsChanged = { [weak self] in self?.outgoingChanged?() }
+    outbox.retryRefused = { [weak self] in self?.outgoingChanged?() }
     outbox.repository.committed = { [weak self] revision, document, draftsChanged in
       self?.pending(revision, document)
       self?.outgoingChanged?()

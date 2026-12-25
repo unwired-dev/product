@@ -167,6 +167,41 @@ import Testing
     #expect(model.takeStep(in: rows) == nil)
   }
 
+  // The palette's commands would act on a message that returned behind the Outbox.
+  @Test(arguments: [false, true])
+  func aFailedArchiveStaysClosedBehindTheOutbox(searching: Bool) async throws {
+    await gmail.find([])
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    let vault = DeliveryFixture()
+    _ = try await vault.admit()
+    let outbox = vault.reopen()
+    let scene = MobileScene(
+      connections: [InboxConnection(address: "a@example.org", worker: worker) {}],
+      drafts: outbox.repository, outbox: outbox, catalog: InterfaceCatalog())
+    let outgoing = try #require(scene.outgoing)
+    await outgoing.reload()
+    let model = scene.inbox
+    let observing = Task { await model.observe(profile: "personal") }
+    defer { observing.cancel() }
+    try await waitUntil { ids(model) == ["3", "2", "1"] }
+    if searching {
+      scene.navigate(.outbox)
+      scene.navigate(.search)
+    }
+    let save = await holdSave()
+    defer { save.open() }
+    model.select(try row("1", in: model).id)
+    model.archive()
+    await save.entered()
+    if searching { scene.searching = false } else { scene.navigate(.outbox) }
+    #expect(scene.shownOutbox === outgoing && scene.inbox === model)
+    await gmail.failCommit()
+    save.open()
+    try await waitUntil { !model.saving && model.actionFailed }
+    #expect(ids(model) == ["3", "2", "1"] && model.selection == nil)
+  }
+
   @Test func savingShowsTheReadStateAtOnce() async throws {
     let (model, observing) = try await open()
     defer { observing.cancel() }
