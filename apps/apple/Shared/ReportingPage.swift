@@ -209,7 +209,12 @@
           Text(value).font(.subheadline).foregroundStyle(colors.secondary)
             .fixedSize(horizontal: false, vertical: true)
         #endif
-      }.padding(.horizontal, inset)
+      }
+      .padding(.leading, inset)
+      #if os(iOS)
+        // The Mac's wider caption tracking needs the room to break lines as the frames do.
+        .padding(.trailing, inset)
+      #endif
     }
   }
 #endif

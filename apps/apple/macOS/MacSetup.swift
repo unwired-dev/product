@@ -160,7 +160,7 @@
               point("arrow.clockwise", "privateSync")
               Button(text("onboarding.welcome.continue"), action: proceed)
                 .buttonStyle(SetupButton(fill: MailColors.brandSeal, width: 160))
-                .keyboardShortcut(.defaultAction).padding(.top, 31)
+                .keyboardShortcut(.defaultAction).padding(.top, 29)
               Button(text("settings.destinations.privacy")) { UnwiredMac.shared.showSettings() }
                 .buttonStyle(.plain).font(.body)
                 .frame(width: 160, height: 28).contentShape(.rect).padding(.top, MailSpacing.s)
