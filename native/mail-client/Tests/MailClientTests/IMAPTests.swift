@@ -860,6 +860,24 @@ func imapRepeatsARefusedReadThePersonAskedFor(unreadSince: Bool, restarting: Boo
   }
 }
 
+@Test func imapHistoryTellsTheWindowOfALaterDraftFlag() async throws {
+  let store = IMAPFixture()
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  func state() async throws -> IMAPState { try IMAPState.decode(await store.read().document) }
+  #expect(try await state().listsAll == true)
+  #expect(try await state().cache("INBOX")?.messages.first?.draft == nil)
+  await store.setFlags(["\\Draft"])
+  while try await state().pass("INBOX")?.segments.isEmpty != false {
+    try #require(try await worker.backfillStep())
+  }
+  #expect(try await state().cache("INBOX")?.messages.first?.draft == true)
+  // A LIST with a name that cannot be read may have left out any folder.
+  await store.skipShared()
+  try await worker.refresh(allowBackfill: { false })
+  #expect(try await state().listsAll == false)
+}
+
 @Test func imapCombinedSentAndAllOmitsRecipients() async throws {
   let store = IMAPFixture()
   let worker = MailboxWorker(mailbox: store, profile: "personal")

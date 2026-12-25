@@ -155,7 +155,7 @@ public struct MailboxProjection: Sendable {
   package internal(set) var held = [Row]()
   public internal(set) var coverage = [Coverage]()
   // What an IMAP scan by conversation read but does not list: every draft, and the messages
-  // moving away, by ID.
+  // that left or are moving away, by ID.
   var drafts = [IMAPState.Message]()
   var moving = [String: IMAPState.Message]()
   // Sidebars count these mailboxes, and the Mac keeps their recovery available, without widening

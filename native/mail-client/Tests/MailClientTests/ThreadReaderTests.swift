@@ -127,7 +127,7 @@
       IMAPState(
         folders: boxes.map {
           .init(name: $0.name, roles: $0.role.map { [$0] } ?? [], selectable: true, delimiter: nil)
-        },
+        }, listsAll: true,
         mailboxes: boxes.map {
           .init(
             name: $0.name,
@@ -184,16 +184,12 @@
 
       // Its copy says nothing about a folder that LIST leaves out.
       var unlisted = state(of: boxes)
+      unlisted.listsAll = false
       unlisted.folders.removeAll { $0.name == "Trash" }
       await #expect(throws: MailboxFailure.unavailable) { try await companions(in: unlisted) }
-      // Junk's own copy names another Thread, but could be in Trash all the same.
-      unlisted = state(of: boxes)
-      unlisted.folders.removeAll { $0.name == "Junk" }
-      await #expect(throws: MailboxFailure.unavailable) { try await companions(in: unlisted) }
-      // A draft is one wherever it is, though the virtual folder does not mark its copy.
-      unlisted = state(of: boxes)
-      unlisted.folders.removeAll { $0.name == "Drafts" }
-      #expect(try await companions(in: unlisted) == ["1.2.INBOX"] + archived + ["1.1.Sent"])
+      // Such a folder can be Trash without anything of it saved here.
+      unlisted.mailboxes.removeAll { $0.name == "Trash" }
+      #expect(try await companions(in: unlisted) == ["1.2.INBOX", "1.1.Sent"])
     }
 
     @Test func aMessageMovedToTrashStaysOutOfItsThreadUntilUndone() async throws {
@@ -219,6 +215,7 @@
       #expect(try await companions(in: state) == [])
       // LIST then leaves out Trash, which still holds both.
       var unlisted = state
+      unlisted.listsAll = false
       unlisted.folders.removeAll { $0.name == "Trash" }
       #expect(try await companions(in: unlisted) == [])
 
@@ -253,6 +250,10 @@
       trash(newest: 9)
       state.history?[0].top = 9
       state.history?[0].below = 7
+      #expect(try await companions(in: state) == [])
+      // It can know of mail that came after a window with all of Trash.
+      state.mailboxes[1].cache = .init(
+        uidValidity: 1, uidNext: 5, messages: [], whole: true, synchronizedAt: nil)
       #expect(try await companions(in: state) == [])
     }
 
@@ -307,6 +308,23 @@
             account: "a", profile: "personal", folder: "INBOX", connection: "other", epoch: nil))
       ]
       #expect(try await companions(in: state) == ["1.9.All"])
+
+      // Its Trash change names it without the Message-ID that only history knows.
+      var left = leaving, unnamed = leaving
+      left.left = true
+      unnamed.messageID = nil
+      state.transfers = nil
+      state.mailboxes[0].cache.messages.removeAll { $0.id == leaving.id }
+      state.mailboxes[1].cache.arrivals = [.init(message: unnamed, id: "1.9.Trash")]
+      state.history = [
+        .init(
+          folder: "INBOX", uidValidity: 1, top: 9, above: 1, below: 1, total: 1,
+          segments: [.init(name: "inbox", count: 1, newest: nil)], complete: true)
+      ]
+      let history = try JSONEncoder().encode([left])
+      #expect(
+        try await companions(
+          in: state, segments: ["inbox": String(decoding: history, as: UTF8.self)]) == ["1.9.All"])
     }
 
     @Test func anIMAPThreadCountsCopiesInSeveralFoldersOnce() async throws {

@@ -57,21 +57,14 @@ extension InboxState {
 }
 
 extension IMAPState {
-  /// The folders with saved mail that the server's last folder list leaves out.
-  var unlisted: [String] {
-    let known = Set(folders.map { Data($0.name.utf8) })
-    let kept = mailboxes.map(\.name) + (history ?? []).map(\.folder)
-    return Set(kept).filter { !known.contains(Data($0.utf8)) }.sorted()
-  }
-
-  /// Whether all mail of a folder is saved, as of its last read. History keeps `complete` while it
-  /// downloads what arrived since, and the window need not reach back to where history ends.
+  /// Whether all mail of a folder is saved, up to the newest that its window or history knows of.
+  /// History keeps `complete` while it downloads what arrived since, and the window need not reach
+  /// back to where history ends.
   func holdsAll(_ folder: String) -> Bool {
     guard let cache = cache(folder) else { return false }
-    if cache.whole == true { return true }
-    guard let pass = pass(folder), pass.complete == true, pass.below == pass.above else {
-      return false
-    }
+    let pass = pass(folder)
+    if cache.whole == true && pass.map({ $0.top <= cache.uidNext }) != false { return true }
+    guard let pass, pass.complete == true, pass.below == pass.above else { return false }
     return cache.uidNext <= pass.top || cache.messages.contains { $0.uid <= pass.top }
   }
 
@@ -140,10 +133,10 @@ extension MailboxWorker {
     var elsewhere: [IMAPState.Message]? = []
     if !alone {
       let listed = saved.rows.filter { !virtual($0) }.compactMap(\.source.imap)
-      elsewhere = try await leftOut(
-        of: saved, thread: thread, listed: listed,
-        copies: saved.rows.filter(virtual).compactMap(\.source.imap), in: inbox
-      ).map { $0 + saved.drafts + listed }
+      try await requireRoles(of: saved, thread: thread, listed: listed, in: inbox)
+      if saved.rows.contains(where: virtual) {
+        elsewhere = try await leftOut(of: saved, in: inbox).map { $0 + saved.drafts + listed }
+      }
     }
     func belongs(_ row: MailboxProjection.Row) -> Bool {
       guard virtual(row), let copy = row.source.imap else { return true }
@@ -166,36 +159,38 @@ extension MailboxWorker {
     }
   }
 
-  /// The mail that `copies` from virtual folders can repeat, but the Thread leaves out: all of
-  /// Spam, Trash, Drafts and the folders missing from a partial LIST, whichever Thread it names, and
-  /// what is on its way there. Nil until all of it is saved.
-  private func leftOut(
-    of saved: MailboxProjection, thread: String, listed: [IMAPState.Message],
-    copies: [IMAPState.Message], in inbox: Inbox
-  ) async throws -> [IMAPState.Message]? {
-    var unlisted = [String]()
-    var moving: [IMAPState.Message]? = []
-    let rows = try await savedMail(of: saved, in: inbox) { imap, status in
-      unlisted = imap.unlisted
-      guard !copies.isEmpty else { return unlisted }
-      let folders =
-        status.folders.filter { $0 != "INBOX" && status.protectedFolders.contains($0) } + unlisted
-      moving =
-        folders.allSatisfy(imap.holdsAll)
-        ? imap.moving(into: folders).map { saved.moving[$0.id] ?? $0 } : nil
-      return folders
+  /// A partial LIST keeps the saved mail of a folder it leaves out, but not its role. The Thread's
+  /// mail there could be a draft or in Trash, unless a listed folder holds the same message itself.
+  private func requireRoles(
+    of saved: MailboxProjection, thread: String, listed: [IMAPState.Message], in inbox: Inbox
+  ) async throws {
+    let rows = try await savedMail(of: saved, in: inbox) { imap, _ in
+      let known = Set(imap.folders.map { Data($0.name.utf8) })
+      let kept = imap.mailboxes.map(\.name) + (imap.history ?? []).map(\.folder)
+      return Set(kept).filter { !known.contains(Data($0.utf8)) }.sorted()
     }
-    // A folder missing from LIST keeps its saved mail, but not its role. Mail there could be in
-    // Trash, unless it is a draft or a listed folder holds the same message itself.
     guard
       rows.allSatisfy({ row in
-        guard !row.message.isDraft, let copy = row.imap, unlisted.contains(copy.folder) else {
-          return true
-        }
-        return row.message.thread?.rawValue != thread && !copies.contains(where: copy.repeats)
-          || listed.contains(where: copy.repeats)
+        row.message.thread?.rawValue != thread || row.message.isDraft
+          || row.imap.map { listed.contains(where: $0.repeats) } == true
       })
     else { throw MailboxFailure.unavailable }
+  }
+
+  /// The mail that a virtual folder can repeat, but the Thread leaves out: all of Spam, Trash and
+  /// Drafts, whichever Thread it names, and what is on its way there. Nil until all of it is saved,
+  /// and while LIST leaves out a folder, which could be one of these.
+  private func leftOut(of saved: MailboxProjection, in inbox: Inbox) async throws
+    -> [IMAPState.Message]?
+  {
+    var moving: [IMAPState.Message]? = []
+    let rows = try await savedMail(of: saved, in: inbox) { imap, status in
+      let folders = status.folders.filter { $0 != "INBOX" && status.protectedFolders.contains($0) }
+      moving =
+        imap.listsAll == true && folders.allSatisfy(imap.holdsAll)
+        ? imap.moving(into: folders).map { saved.moving[$0.id] ?? $0 } : nil
+      return moving == nil ? [] : folders
+    }
     return moving.map { $0 + rows.compactMap(\.imap) }
   }
 
@@ -241,12 +236,12 @@ extension MailboxWorker {
       state, window: inbox.id, allFolders: view == .pins,
       scan: scan, previous: previous, coverage: &coverage
     ) { message in
-      if message.left == true {
-        if message.folder == "INBOX" && message.id == match?.id { departed = message.messageID }
-      } else if byConversation {
-        result.moving[message.id] = message
-        if message.draft == true { result.drafts.append(message) }
+      if message.left == true && message.folder == "INBOX" && message.id == match?.id {
+        departed = message.messageID
       }
+      guard byConversation else { return }
+      result.moving[message.id] = message
+      if message.draft == true && message.left != true { result.drafts.append(message) }
     }
     if let match {
       candidates = matching(

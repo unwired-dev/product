@@ -215,6 +215,14 @@ extension IMAPReader {
       let rows = try IMAPState.rows(
         page.messages, folder: folder, validity: page.uidValidity,
         limit: 500, sent: state.folders.retainsRecipients(in: folder))
+      // The window was read before this page. It can only report a later change if it agrees now.
+      if let box = state.mailboxes.firstIndex(where: { $0.name.utf8.elementsEqual(folder.utf8) }) {
+        let drafts = Dictionary(uniqueKeysWithValues: rows.map { ($0.uid, $0.draft) })
+        for index in state.mailboxes[box].cache.messages.indices {
+          let uid = state.mailboxes[box].cache.messages[index].uid
+          if let draft = drafts[uid] { state.mailboxes[box].cache.messages[index].draft = draft }
+        }
+      }
       if !rows.isEmpty {
         history.segments.append(try IMAPState.History.segment(rows, files: &files))
         if rows.first?.recipients != nil { history.addressed = true }

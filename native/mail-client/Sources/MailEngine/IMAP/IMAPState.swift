@@ -118,6 +118,8 @@ struct IMAPState: Codable, Sendable {
   struct Relocation: Codable { let from: String; let to: String? }
   var version = 1
   var folders = [Folder]()
+  // Whether the last LIST named every folder. Nil before one said so.
+  var listsAll: Bool?
   var mailboxes = [Mailbox]()
   var capabilities: Capabilities?
   var pending: [Intent]?

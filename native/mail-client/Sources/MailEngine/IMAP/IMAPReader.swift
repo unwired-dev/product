@@ -163,6 +163,7 @@ struct IMAPReader: Sendable {
       else { throw MailboxFailure.unavailable }
       var state = original
       state.folders = listing.folders
+      state.listsAll = listing.skippable.isEmpty
       state.capabilities = .init(
         moves: !capabilities.isDisjoint(with: ["MOVE", "UIDPLUS"]),
         idle: capabilities.contains("IDLE"))
