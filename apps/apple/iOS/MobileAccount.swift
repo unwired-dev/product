@@ -935,17 +935,17 @@
         isPresented: $signingOut, title: text("accountRemoval.signOut"),
         action: text("accountRemoval.signOut"), message: text("accountRemoval.signOutConfirm")
       ) {
-        unconfirmedKey = firstRecoveryKey
+        do { unconfirmedKey = try firstRecoveryKey() } catch { failed = true; return }
         if unconfirmedKey == nil { perform { try await $0.signOut() } }
       }
     }
 
     // Setup asks for it after the first mailbox, so leaving before that asks for it here.
-    private var firstRecoveryKey: String? {
+    private func firstRecoveryKey() throws -> String? {
       guard case .account(let account) = state, !account.pendingDevice, account.mailboxes.isEmpty
       else { return nil }
       #if REGISTRATION
-        return try? session.adapter?.firstRecoveryKey(account: account.account)
+        return try session.adapter?.firstRecoveryKey(account: account.account)
       #else
         return RecoveryKeyStep.sample
       #endif
@@ -955,7 +955,8 @@
       #if REGISTRATION
         anchor.window
       #else
-        nil
+        UIApplication.shared.connectedScenes.lazy.compactMap { ($0 as? UIWindowScene)?.keyWindow }
+          .first
       #endif
     }
 
@@ -967,6 +968,8 @@
             try await $0.synchronize(command, for: account.account)
           }
         #endif
+        // Cancel, or another account, ends the sign-out while the key is checked.
+        guard unconfirmedKey == key else { return }
         unconfirmedKey = nil
         perform { try await $0.signOut() }
       }

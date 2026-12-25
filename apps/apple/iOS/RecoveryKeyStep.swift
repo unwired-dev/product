@@ -151,7 +151,10 @@
         defer { saving = false }
         do {
           let saved = try await saveRecoveryKey(contents, named: text("fileName")) {
-            try await saveToFiles($0, from: window())
+            // First mailbox setup shows this step over other pages.
+            var front = window()?.rootViewController
+            while let next = front?.presentedViewController { front = next }
+            return try await saveToFiles($0, from: front)
           }
           if saved { show(.saved) }
         } catch { show(.saveFailed) }
