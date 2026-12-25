@@ -409,8 +409,9 @@ which the removal leaves where the `/` was. Choosing a writing tool removes the
 slash query the same way and then runs as the format bar's item does: Generate a
 Draft… opens its prompt, a text tool rewrites the whole authored body, and
 Translate to… opens the Draft translation panel on it. With an iPad hardware
-keyboard, Up and Down Arrow move the highlight through every section and Escape
-or Command-period closes the menu. Insert Template… is a later slice
+keyboard, Up and Down Arrow move the highlight through every section, the menu
+scrolls to keep it in view, and Escape or Command-period closes the menu.
+Insert Template… is a later slice
 ([#2117](https://github.com/unwired-dev/product/issues/2117)).
 
 On the Mac, the same `/` opens the menu
