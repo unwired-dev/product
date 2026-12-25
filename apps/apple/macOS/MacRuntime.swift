@@ -161,6 +161,13 @@ import Observation
 
   #if REGISTRATION
     private(set) var registration = MacRegistration.opening
+    /// Settings then offers only what needs no Product Account.
+    var signedOut: Bool {
+      switch registration {
+      case .setup(.signedOut), .setup(.interrupted): true
+      default: false
+      }
+    }
     // A renewed code, or a confirmed or replaced backup, need not change the account snapshot.
     private(set) var setupRevision = 0
 

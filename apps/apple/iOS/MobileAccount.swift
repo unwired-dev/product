@@ -541,6 +541,9 @@
     @State private var replacement = RecoveryKeyReplacement()
     @State private var verification: AliasVerificationModel?
     @State private var storagePage: StoragePage?
+    /// Error Reporting is open, in Settings or from Welcome.
+    @State private var reporting = false
+    @State private var signingIn = false
     #if PILOT_TESTING
       @State private var sampleStorage = ScenarioStorage.model()
     #endif
@@ -578,7 +581,18 @@
           selectedDevice = nil
           replacement.leave()
         }
-        if page != .privacy { storagePage = nil }
+        if page != .privacy {
+          storagePage = nil
+          reporting = false
+        }
+      }
+      .onChange(of: state, initial: true) {
+        // An interrupted sign-in continues where it stopped.
+        switch state {
+        case .interrupted: signingIn = true
+        case .signedOut: break
+        default: signingIn = false
+        }
       }
       .onChange(of: selectedDevice) {
         confirmRemoval = false
@@ -600,6 +614,7 @@
         replacement.reset()
         verification = nil
         page = nil
+        reporting = false
       }
     }
 
@@ -644,7 +659,16 @@
     @ViewBuilder private var content: some View {
       switch state {
       case .signedOut, .interrupted:
-        signIn
+        Welcome(regular: regular) {
+          signingIn = true
+        } privacy: {
+          reporting = true
+        }
+        .toolbarVisibility(.hidden, for: .navigationBar)
+        // Welcome is dark in both appearances, so its status bar is too.
+        .preferredColorScheme(signingIn || reporting ? nil : .dark)
+        .navigationDestination(isPresented: $signingIn) { pushed(signIn) }
+        .navigationDestination(isPresented: $reporting) { signedOutPrivacy }
       case .removing(let removal, let acknowledged):
         if acknowledged || removal == .revoked {
           MobileRetry(title: text("registration.setupFailed"), symbol: "lock", retry: retry)
@@ -747,16 +771,60 @@
             }
             .frame(
               maxWidth: regular ? 393 : .infinity,
-              minHeight: regular ? 0 : max(0, proxy.size.height - 129), alignment: .leading
+              minHeight: regular ? 0 : max(0, proxy.size.height - 75), alignment: .leading
             )
-            .padding(.horizontal, 16).padding(.top, regular ? 16 : 90).padding(
+            .padding(.horizontal, 16).padding(.top, regular ? 16 : 36).padding(
               .bottom, regular ? 24 : 39
             )
             .frame(maxWidth: .infinity, minHeight: proxy.size.height)
           }.padding(.leading, regular ? 9 : 0)
         }
       }.background(colors.content.ignoresSafeArea())
-        .toolbarVisibility(inPhoneStack ? .automatic : .hidden, for: .navigationBar)
+        .toolbarVisibility(regular ? .hidden : .automatic, for: .navigationBar)
+    }
+
+    /// Privacy & Data without a Product Account.
+    @ViewBuilder private var signedOutPrivacy: some View {
+      let title = Page.privacy.title
+      if regular {
+        columns {
+          back(text("errorReporting.backToWelcome")) { reporting = false }
+          destination(.privacy, selected: true).font(bodyFont)
+            .accessibilityElement(children: .combine).accessibilityAddTraits(.isSelected)
+        } detail: {
+          Text(title).font(.headline).foregroundStyle(colors.primary)
+            .accessibilityAddTraits(.isHeader).frame(minHeight: 44)
+          reportingPage(signedOut: true)
+        }.toolbarVisibility(.hidden, for: .navigationBar)
+      } else {
+        reportingPage(signedOut: true)
+          .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+          .toolbar { ToolbarItem(placement: .principal) { MobileAccountTitle(title) } }
+      }
+    }
+
+    private func reportingPage(signedOut: Bool = false) -> some View {
+      ScrollView {
+        ReportingPage(catalog: catalog, regular: regular, signedOut: signedOut).font(bodyFont)
+          .padding(.horizontal, regular ? 0 : 16).padding(.top, regular ? 12 : 21)
+          .padding(.bottom, 24)
+      }.background(colors.content.ignoresSafeArea())
+    }
+
+    /// The iPad's Settings sidebar beside one page.
+    private func columns<Sidebar: View, Detail: View>(
+      @ViewBuilder sidebar: () -> Sidebar, @ViewBuilder detail: () -> Detail
+    ) -> some View {
+      HStack(alignment: .top, spacing: 27) {
+        VStack(alignment: .leading, spacing: 5, content: sidebar)
+          .padding(.horizontal, 9).padding(.vertical, 7).frame(width: 249)
+          .frame(maxHeight: .infinity, alignment: .top)
+          .glassEffect(.regular.tint(colors.glassTint), in: .rect(cornerRadius: 22))
+        VStack(alignment: .leading, spacing: 12, content: detail)
+          .frame(maxWidth: .infinity, maxHeight: .infinity).tint(colors.ink)
+      }.padding(.leading, 8).padding(.trailing, 32).padding(.top, 8).padding(.bottom, 18)
+        .ignoresSafeArea(.container, edges: .bottom)
+        .background(colors.content.ignoresSafeArea())
     }
 
     #if PILOT_TESTING
@@ -1044,74 +1112,76 @@
 
     @ViewBuilder private func settings(_ account: AccountSession) -> some View {
       if regular {
-        HStack(alignment: .top, spacing: 27) {
-          VStack(alignment: .leading, spacing: 5) {
-            back
-            HStack(spacing: 4) {
-              Image(systemName: "magnifyingglass").font(.footnote).accessibilityHidden(true)
-              TextField(
-                text("search.placeholder"), text: $query,
-                prompt: Text(text("search.placeholder")).foregroundStyle(colors.secondary)
-              ).foregroundStyle(colors.primary).autocorrectionDisabled()
-            }.font(.subheadline).foregroundStyle(colors.secondary).padding(.horizontal, 10).frame(
-              minHeight: 32
-            ).background(
-              colors.quiet, in: .rect(cornerRadius: 10))
-            destinations(account).padding(.top, 6)
-          }.padding(.horizontal, 9).padding(.vertical, 7).frame(width: 249).glassEffect(
-            .regular.tint(colors.glassTint), in: .rect(cornerRadius: 22))
-          VStack(alignment: .leading, spacing: 12) {
-            let selected = page ?? .privacy
-            let device = selected == .account ? selectedSummary : nil
-            let replacing = selected == .account ? replacement.shown : nil
-            let stored = selected == .privacy ? storagePage : nil
-            let title =
-              replacing == nil
-              ? device?.name ?? stored?.title ?? selected.title
-              : text("recoveryKeyReplacement.title")
-            HStack(spacing: 10) {
-              if device != nil || replacing != nil || stored == .mailboxes {
-                Button {
-                  if stored == .mailboxes {
-                    storagePage = .export
-                  } else if replacing == nil {
-                    selectedDevice = nil
-                  } else {
-                    replacement.dismiss()
-                  }
-                } label: {
-                  Image(systemName: "chevron.left").font(.footnote.weight(.semibold))
-                    .foregroundStyle(colors.primary).frame(width: 32, height: 32)
-                    .background(colors.quiet, in: .circle)
-                    .padding(6).contentShape(.rect).padding(-6)
-                    .accessibilityLabel(text("settings.back"))
+        columns {
+          back(text("settings.backToMail")) { dismiss() }
+          HStack(spacing: 4) {
+            Image(systemName: "magnifyingglass").font(.footnote).accessibilityHidden(true)
+            TextField(
+              text("search.placeholder"), text: $query,
+              prompt: Text(text("search.placeholder")).foregroundStyle(colors.secondary)
+            ).foregroundStyle(colors.primary).autocorrectionDisabled()
+          }.font(.subheadline).foregroundStyle(colors.secondary).padding(.horizontal, 10).frame(
+            minHeight: 32
+          ).background(
+            colors.quiet, in: .rect(cornerRadius: 10))
+          destinations(account).padding(.top, 6)
+        } detail: {
+          let selected = page ?? .privacy
+          let device = selected == .account ? selectedSummary : nil
+          let replacing = selected == .account ? replacement.shown : nil
+          let stored = selected == .privacy ? storagePage : nil
+          let reported = selected == .privacy && reporting
+          let title =
+            replacing == nil
+            ? device?.name ?? stored?.title
+              ?? (reported ? text("errorReporting.title") : selected.title)
+            : text("recoveryKeyReplacement.title")
+          HStack(spacing: 10) {
+            if device != nil || replacing != nil || stored == .mailboxes {
+              Button {
+                if stored == .mailboxes {
+                  storagePage = .export
+                } else if replacing == nil {
+                  selectedDevice = nil
+                } else {
+                  replacement.dismiss()
                 }
+              } label: {
+                Image(systemName: "chevron.left").font(.footnote.weight(.semibold))
+                  .foregroundStyle(colors.primary).frame(width: 32, height: 32)
+                  .background(colors.quiet, in: .circle)
+                  .padding(6).contentShape(.rect).padding(-6)
+                  .accessibilityLabel(text("settings.back"))
               }
-              Text(title).font(.headline).foregroundStyle(colors.primary)
-                .accessibilityAddTraits(.isHeader)
-              Spacer()
-              MobileAccountTitle(title).frame(maxWidth: 300)
-            }.frame(minHeight: 44)
-            if let replacing {
-              replacementForm(replacing, account)
-            } else if let device {
-              deviceDetail(device, account)
-            } else if let stored, let storage {
-              StoragePageContent(page: stored, model: storage, regular: regular) {
-                storagePage = $0
-              }.id(stored)
-            } else {
-              detail(selected, account).id(selected).padding(.top, selected == .account ? 0 : 12)
             }
-          }.frame(maxWidth: .infinity, maxHeight: .infinity).tint(colors.ink)
-        }.padding(.leading, 8).padding(.trailing, 32).padding(.top, 8).padding(.bottom, 18)
-          .ignoresSafeArea(.container, edges: .bottom)
-          .background(colors.content.ignoresSafeArea())
+            Text(title).font(.headline).foregroundStyle(colors.primary)
+              .accessibilityAddTraits(.isHeader)
+            Spacer()
+            MobileAccountTitle(title).frame(maxWidth: 300)
+          }.frame(minHeight: 44)
+          if let replacing {
+            replacementForm(replacing, account)
+          } else if let device {
+            deviceDetail(device, account)
+          } else if let stored, let storage {
+            StoragePageContent(page: stored, model: storage, regular: regular) {
+              storagePage = $0
+            }.id(stored)
+          } else if reported {
+            reportingPage()
+          } else {
+            detail(selected, account).id(selected).padding(.top, selected == .account ? 0 : 12)
+          }
+        }
       } else {
         destinations(account)
           .navigationTitle(text("settings.title")).navigationBarTitleDisplayMode(.inline)
           .toolbar {
-            if !inPhoneStack { ToolbarItem(placement: .topBarLeading) { back } }
+            if !inPhoneStack {
+              ToolbarItem(placement: .topBarLeading) {
+                back(text("settings.backToMail")) { dismiss() }
+              }
+            }
             ToolbarItem(placement: .principal) { MobileAccountTitle(text("settings.title")) }
           }
           .navigationDestination(item: $page) { destination in
@@ -1132,6 +1202,12 @@
                   pushed(StoragePages(page: stored, model: storage)).tint(colors.ink)
                 }
               }
+              .navigationDestination(isPresented: $reporting) {
+                let title = text("errorReporting.title")
+                pushed(reportingPage()).tint(colors.ink)
+                  .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+                  .toolbar { ToolbarItem(placement: .principal) { MobileAccountTitle(title) } }
+              }
               .navigationDestination(
                 isPresented: Binding(
                   get: { replacement.shown != nil }, set: { if !$0 { replacement.dismiss() } })
@@ -1148,13 +1224,28 @@
       }
     }
 
-    private var back: some View {
-      Button {
-        dismiss()
-      } label: {
+    private func back(_ label: String, action: @escaping () -> Void) -> some View {
+      Button(action: action) {
         Image(systemName: "chevron.left").frame(width: 44, height: 44)
-      }.accessibilityLabel(text("settings.backToMail")).buttonStyle(.plain).glassEffect(
+      }.accessibilityLabel(label).buttonStyle(.plain).glassEffect(
         .regular.tint(colors.glassTint), in: Circle())
+    }
+
+    private func destination(_ row: Page, selected: Bool) -> some View {
+      HStack(spacing: regular ? 10 : 12) {
+        Image(systemName: row.icon)
+          .font(regular && row == .language ? .footnote : .subheadline)
+          .accessibilityHidden(true)
+          .frame(width: regular ? 18 : 24).foregroundStyle(colors.ink)
+        Text(row.title).fontWeight(selected ? .semibold : .regular)
+          .foregroundStyle(colors.primary)
+        Spacer()
+        if !regular {
+          Disclosure(regular: regular)
+        }
+      }.frame(minHeight: regular ? 32 : 52).padding(.horizontal, regular ? 9 : 16)
+        .background(selected ? colors.selection : .clear, in: .rect(cornerRadius: 10))
+        .contentShape(Rectangle())
     }
 
     private func destinations(_ account: AccountSession) -> some View {
@@ -1190,23 +1281,11 @@
                   let selected = regular && (page ?? .privacy) == row
                   Button {
                     page = row
-                    // Most iPad storage pages have no Back; their area's row returns from them.
+                    // Most iPad pages inside an area have no Back; the area's row returns to it.
                     storagePage = nil
+                    reporting = false
                   } label: {
-                    HStack(spacing: regular ? 10 : 12) {
-                      Image(systemName: row.icon)
-                        .font(regular && row == .language ? .footnote : .subheadline)
-                        .accessibilityHidden(true)
-                        .frame(width: regular ? 18 : 24).foregroundStyle(colors.ink)
-                      Text(row.title).fontWeight(selected ? .semibold : .regular)
-                        .foregroundStyle(colors.primary)
-                      Spacer()
-                      if !regular {
-                        Disclosure(regular: regular)
-                      }
-                    }.frame(minHeight: regular ? 32 : 52).padding(.horizontal, regular ? 9 : 16)
-                      .background(selected ? colors.selection : .clear, in: .rect(cornerRadius: 10))
-                      .contentShape(Rectangle())
+                    destination(row, selected: selected)
                   }.accessibilityAddTraits(selected ? .isSelected : [])
                 }
               }.background(regular ? Color.clear : colors.quiet, in: .rect(cornerRadius: 22))
@@ -1334,6 +1413,7 @@
 
     private func privacy(_ account: AccountSession) -> some View {
       VStack(alignment: .leading, spacing: regular ? 20.7 : 23) {
+        ReportingGroup(catalog: catalog, regular: regular) { reporting = true }
         RemoteContentGroup(regular: regular)
         #if REGISTRATION
           if let assistance = session.assistance, assistance.accountID == account.account.id {

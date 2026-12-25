@@ -29,14 +29,14 @@ import MailDomain
     retry = nil
   }
 
-  public func deleteReports() async throws {
+  /// Turns reporting off and records the request, which `flush` sends, also after a restart.
+  public func requestDeletion() throws {
     let observed: ReportingState
     do { observed = try state() } catch {
       try vault.consent(false, generation: 0, renew: false)
       throw error
     }
     if !observed.deletion.outstanding { try vault.beginDeletion(generation: observed.generation) }
-    try await flush()
   }
 
   public func flush() async throws {

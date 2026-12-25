@@ -18,6 +18,8 @@ import SwiftUI
   private(set) var profile: String?
   #if REGISTRATION
     var registering = false
+    /// Continue left Welcome for Sign In.
+    var welcomed = false
   #endif
   private var working = false
   private var closed = false
@@ -143,6 +145,9 @@ import SwiftUI
       if kind == .composer { window.close(); return }
     }
     mail = current
+    #if REGISTRATION
+      if current != nil { welcomed = false }
+    #endif
     guard kind == .inbox, let current else { return }
     let place = try? current.place(token: token.uuidString).map {
       try JSONDecoder().decode(MacPlace.self, from: $0)

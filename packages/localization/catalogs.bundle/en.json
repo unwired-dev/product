@@ -2288,6 +2288,7 @@
   "errorReporting": {
     "title": "Error Reporting",
     "share": "Share error reports",
+    "share_iphone": "Share Error Reports",
     "statusOn": "On",
     "statusOff": "Off",
     "off": "Off by default. Only for this installation, without linking your account or other devices.",

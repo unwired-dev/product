@@ -14,7 +14,6 @@
     let registration: MacRegistration
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var welcomed = false
     @State private var failure: String?
     private var colors: MailColors { MailColors(scheme: scheme) }
 
@@ -63,9 +62,9 @@
 
     @ViewBuilder private func setup(_ state: SessionState) -> some View {
       switch state {
-      case .signedOut(nil) where !welcomed:
+      case .signedOut where !host.welcomed:
         Welcome(opening: false) {
-          withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { welcomed = true }
+          withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { host.welcomed = true }
         }
       case .signedOut, .interrupted:
         MacSignIn(state: state, colors: colors) { provider in
@@ -162,6 +161,9 @@
               Button(text("onboarding.welcome.continue"), action: proceed)
                 .buttonStyle(SetupButton(fill: MailColors.brandSeal, width: 160))
                 .keyboardShortcut(.defaultAction).padding(.top, 31)
+              Button(text("settings.destinations.privacy")) { UnwiredMac.shared.showSettings() }
+                .buttonStyle(.plain).font(.body)
+                .frame(width: 160, height: 28).contentShape(.rect).padding(.top, MailSpacing.s)
             }
           }
           .font(.title3).foregroundStyle(MailColors.brandOnDeep)

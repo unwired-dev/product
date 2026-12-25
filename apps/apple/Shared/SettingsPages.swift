@@ -4,7 +4,7 @@
   import MailPresentation
   import SwiftUI
 
-  private struct Card<Content: View>: View {
+  struct Card<Content: View>: View {
     let title: String
     let regular: Bool
     var footer: String?
