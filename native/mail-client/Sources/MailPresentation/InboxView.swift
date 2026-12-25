@@ -173,6 +173,32 @@ extension InterfaceCatalog {
   AccessibilityNotification.Announcement(text).post()
 }
 
+extension View {
+  /// Names a star change that its provider refused, over the reader or whatever else is open.
+  func starRefusal(
+    _ notices: InboxModel.Notices, _ connections: [InboxConnection], _ catalog: InterfaceCatalog,
+    active: Bool = true
+  ) -> some View {
+    alert(
+      notices.refusedStar.map { refused in
+        catalog.text(
+          refused.starred ? "gmailActions.rejected_star" : "gmailActions.rejected_unstar",
+          values: [
+            "provider": connections.first { $0.id == refused.scope }?.providerName(catalog)
+              ?? catalog.text("inbox.title"),
+            "subject": refused.message.subject.isEmpty
+              ? catalog.text("notifications.noSubject") : refused.message.subject,
+          ])
+      } ?? "",
+      isPresented: Binding(
+        get: { active && notices.refusedStar != nil },
+        set: { if !$0 && active { notices.refusedStar = nil } })
+    ) {
+      Button(catalog.text("common.ok")) {}
+    }
+  }
+}
+
 /// What the toast says the last change did.
 struct ChangeLabel: View {
   let change: SearchCoordinator.Action

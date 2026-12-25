@@ -3542,10 +3542,9 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
     #expect(inbox.starred)
     try await waitFor { inbox.showsToast && !inbox.allows(.undo) }
     inbox.go(.unified(.trash))
-    #expect(!inbox.model.actionFailed)
     await gmail.failWrite(GmailReply(status: 400, body: ""))
     write.open()
-    try await waitFor { inbox.model.actionFailed }
+    try await waitFor { inbox.model.notices.refusedStar?.message.id == "1" }
     #expect(await !gmail.state("1").contains("STARRED"))
   }
 

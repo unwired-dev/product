@@ -50,6 +50,14 @@ import Observation
     var rejected = Set<MailboxScope?>()
     /// Tells a new refusal from the one its mailbox already reports.
     private(set) var reports = 0
+    /// The last star change that its provider refused. An alert names it, because no list shows it.
+    var refusedStar: RefusedStar?
+
+    struct RefusedStar {
+      let starred: Bool
+      let message: InboxMessage
+      let scope: MailboxScope
+    }
 
     func reject(_ scope: MailboxScope?) {
       rejected.insert(scope)
@@ -68,6 +76,8 @@ import Observation
   @Observable final class LastChange {
     fileprivate(set) var action = SearchCoordinator.Action.archive
     fileprivate(set) var undoable = false
+    fileprivate var confirmation: MailboxProjection.ID?
+    @ObservationIgnored private var expiry: Task<Void, Never>?
     @ObservationIgnored let undo = WindowUndo()
     // The list on screen, also when an edited search replaced the model that made the change.
     @ObservationIgnored fileprivate weak var window: SearchCoordinator?
@@ -91,6 +101,15 @@ import Observation
     @ObservationIgnored fileprivate var finished: (() -> Void)?
 
     @ObservationIgnored private var checks = 0
+
+    fileprivate func confirm(_ id: MailboxProjection.ID?) {
+      confirmation = id
+      expiry?.cancel()
+      expiry = Task { [weak self] in
+        try? await Task.sleep(for: .seconds(6))
+        if !Task.isCancelled { self?.confirmation = nil }
+      }
+    }
 
     /// A check that a later one overtakes can have read the mailbox before the latest change. One
     /// that the next letter of a search cancels says nothing about Undo.
@@ -177,10 +196,9 @@ import Observation
       }
     }
   #endif
-  private var confirmation: UUID?
   /// Whether to say that mail left Trash or Spam, or that its star changed. Without an Undo, the
   /// toast leaves on its own.
-  var confirmsChange: Bool { confirmation != nil && !failed }
+  var confirmsChange: Bool { last.confirmation != nil && !failed }
   func actionRefused() { failures.insert(nil) }
   private let comparison: Bool
   var readOnly: Bool { comparison || snapshot?.cacheOnly != false }
@@ -432,7 +450,6 @@ import Observation
     snapshot = nil
     starting = nil
     loadedQuery = nil
-    confirmation = nil
     failures = []
   }
 
@@ -703,7 +720,7 @@ import Observation
 
   func acknowledgeFailure(except kept: (MailboxScope?) -> Bool = { _ in false }) {
     // A refused change stays unconfirmed once its failure is gone.
-    if !confirmsChange { confirmation = nil }
+    if !confirmsChange { last.confirmation = nil }
     notices.rejected = notices.rejected.filter(kept)
     failures = failures.filter(kept)
   }
@@ -776,8 +793,15 @@ import Observation
       case .archive, .trash, .move: true
       }
     guard offers else { return }
-    let report: @Sendable () -> Void = { [weak notices] in
-      Task { @MainActor in notices?.reject(id.thread.scope) }
+    let report: @Sendable () -> Void = { [weak notices, weak last] in
+      Task { @MainActor in
+        guard case .star(let starred) = action else {
+          notices?.reject(id.thread.scope)
+          return
+        }
+        if last?.confirmation == id { last?.confirmation = nil }
+        notices?.refusedStar = .init(starred: starred, message: row.message, scope: id.thread.scope)
+      }
     }
     let removed = offered ?? snapshot?.removed(row)
     let view = opened ?? .inboxes
@@ -822,15 +846,6 @@ import Observation
     apply { try await $0.undo() }
   }
 
-  private func confirmChange() {
-    let id = UUID()
-    confirmation = id
-    Task {
-      try? await Task.sleep(for: .seconds(6))
-      if confirmation == id { confirmation = nil }
-    }
-  }
-
   private func apply(
     _ action: SearchCoordinator.Action? = nil, to id: MailboxProjection.ID? = nil,
     preview: ((MailboxProjection) -> MailboxProjection)? = nil, then: (() -> Void)? = nil,
@@ -843,7 +858,7 @@ import Observation
     // A search meanwhile moves this list's failures to the scene's notices.
     let reported = failures.union(notices.rejected), reports = notices.reports
     func acknowledge() {
-      confirmation = nil
+      last.confirmation = nil
       failures.subtract(reported)
       if notices.reports == reports { notices.rejected.subtract(reported) }
     }
@@ -891,9 +906,10 @@ import Observation
       if let applied { last.action = applied }
       last.changing = false
       await last.check()
-      if let applied, self.window === window {
+      // Also once a search has replaced the list that asked.
+      if let applied {
         switch applied {
-        case .restore, .star: confirmChange()
+        case .restore, .star: last.confirm(id)
         default: break
         }
         then?()

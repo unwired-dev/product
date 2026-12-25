@@ -204,11 +204,43 @@ import Testing
     model.change(.star(true), id)
     await write.entered()
     #expect(model.selected?.message.starred == true)
+    // The refusal names its message and leaves the outcome of a later change alone.
+    model.change(.star(true), try row("2", in: model).id)
+    try await waitUntil { !model.saving && model.confirmsChange }
     await gmail.failWrite(GmailReply(status: 400, body: ""))
     write.open()
-    try await waitUntil { model.selected?.message.starred == false && model.actionFailed }
-    #expect(!model.confirmsChange)
+    try await waitUntil {
+      model.selected?.message.starred == false && model.notices.refusedStar != nil
+    }
+    let refused = try #require(model.notices.refusedStar)
+    #expect(refused.starred && refused.message.id == "1" && refused.scope == id.thread.scope)
+    #expect(model.confirmsChange && !model.actionFailed)
     #expect(await !gmail.state("1").contains("STARRED"))
+  }
+
+  @Test(arguments: [false, true])
+  func aSearchDuringTheSaveStillConfirmsTheStar(replacing: Bool) async throws {
+    let worker = await gmail.worker()
+    var (model, observing) = try await open(worker)
+    let save = await holdSave()
+    defer { save.open() }
+    var announced = false
+    model.change(.star(true), try row("1", in: model).id) { announced = true }
+    await save.entered()
+    observing.cancel()
+    if replacing {
+      let previous = model
+      model = InboxModel(workers: [worker])
+      model.keepUndo(of: previous)
+    }
+    let shown = model
+    observing = Task { await shown.observe(profile: "personal", query: "is:unread") }
+    defer { observing.cancel() }
+    try await waitUntil { shown.loadedQuery == "is:unread" }
+    save.open()
+    try await waitUntil { announced && model.confirmsChange }
+    #expect(model.lastChange == .star(true))
+    try await waitUntil { await gmail.state("1").contains("STARRED") }
   }
 
   // Spam and Not Spam change the whole Thread, so none of it stays behind until the save.
