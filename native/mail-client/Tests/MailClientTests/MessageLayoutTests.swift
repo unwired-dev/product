@@ -79,16 +79,19 @@
   }
 
   // The margin of a short last cell or column is not the end of the document.
-  @Test(
-    .hangLimit, arguments: ["<table><tr>|<td>|</td>", "<div style='display:flex'>|<div>|</div>"])
-  @MainActor func messageShowsTheWholeOfItsLastRow(tags: String) async throws {
+  @Test(.hangLimit, arguments: [false, true]) @MainActor
+  func messageShowsTheWholeOfItsLastRow(table: Bool) async throws {
     let page = try await Page("<p>Lisbon</p>")
-    let tag = tags.split(separator: "|").map(String.init)
+    let row = table ? ["<table><tr><td>", "<td>"] : ["<section><div>", "</div><div>"]
     try await page.run(
       """
-      document.body.innerHTML = open + cell + '<span id="tall">Tram 28<br>Belem<br>Alfama</span>'
-        + end + cell + '<p style="margin:0 0 40px">Pack</p>' + end;
-      """, ["open": tag[0], "cell": tag[1], "end": tag[2]])
+      document.body.innerHTML =
+        first + '<span id="tall">Tram 28<br>Belem<br>Alfama</span>' + next + '<p>Pack</p>';
+      const section = document.querySelector('section');
+      if (section) section.style.display = 'flex';
+      const short = document.querySelector('p');
+      short.style.margin = '0 0 40px';
+      """, ["first": row[0], "next": row[1]])
     try await page.apply(scale: 1, fitWide: true)
     let end =
       try await page.run("return document.getElementById('tall').getBoundingClientRect().bottom")
