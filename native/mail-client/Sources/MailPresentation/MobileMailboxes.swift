@@ -85,6 +85,8 @@
           Image(systemName: hidden ? "chevron.right" : "chevron.down").font(.caption2)
             .foregroundStyle(colors.secondary).accessibilityHidden(true)
         }
+        // The frames' headline line. The system's is 20.3pt at the default size.
+        .frame(minHeight: 22)
         .padding(.leading, MailSpacing.xs).padding(.top, MailSpacing.l).padding(.bottom, 10)
         .contentShape(Rectangle())
       }
