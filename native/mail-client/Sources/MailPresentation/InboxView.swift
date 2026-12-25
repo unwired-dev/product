@@ -173,32 +173,44 @@ extension InterfaceCatalog {
   AccessibilityNotification.Announcement(text).post()
 }
 
-extension View {
-  /// Names each star change that its provider refused, over the reader or whatever else is open.
-  func starRefusal(
-    _ notices: InboxModel.Notices, _ connections: [InboxConnection], _ catalog: InterfaceCatalog,
-    active: Bool = true
-  ) -> some View {
+/// Names a star change that its provider refused, over the reader or whatever else is open. The next
+/// refusal follows once the person has read this one.
+struct StarRefusal: ViewModifier {
+  let notices: InboxModel.Notices
+  let connections: [InboxConnection]
+  let catalog: InterfaceCatalog
+  var active = true
+  @State private var shown: UUID?
+
+  func body(content: Content) -> some View {
     // A reply can still arrive for a mailbox that was removed meanwhile. Its mail stays unnamed.
-    let refusals = notices.refusedStars.compactMap { refused in
-      connections.first { $0.id == refused.scope }.map { connection in
-        catalog.text(
-          refused.starred ? "gmailActions.rejected_star" : "gmailActions.rejected_unstar",
-          values: [
-            "provider": connection.providerName(catalog),
-            "subject": refused.message.subject.isEmpty
-              ? catalog.text("notifications.noSubject") : refused.message.subject,
-          ])
+    let waiting =
+      active
+      ? notices.refusedStars.filter { star in connections.contains { $0.id == star.scope } } : []
+    let current = waiting.first { $0.id == shown }
+    content
+      .alert(
+        current.map(text) ?? "",
+        isPresented: Binding(
+          get: { current != nil },
+          set: { if !$0 { notices.refusedStars.removeAll { $0.id == shown } } })
+      ) {
+        Button(catalog.text("common.ok")) {}
       }
-    }
-    return alert(
-      refusals.joined(separator: "\n\n"),
-      isPresented: Binding(
-        get: { active && !refusals.isEmpty },
-        set: { if !$0 && active { notices.refusedStars = [] } })
-    ) {
-      Button(catalog.text("common.ok")) {}
-    }
+      .onChange(of: current == nil ? waiting.first?.id : nil, initial: true) { _, next in
+        if let next { shown = next }
+      }
+  }
+
+  private func text(_ refused: InboxModel.Notices.RefusedStar) -> String {
+    let connection = connections.first { $0.id == refused.scope }
+    let subject = refused.message.subject
+    return catalog.text(
+      refused.starred ? "gmailActions.rejected_star" : "gmailActions.rejected_unstar",
+      values: [
+        "provider": connection?.providerName(catalog) ?? "",
+        "subject": subject.isEmpty ? catalog.text("notifications.noSubject") : subject,
+      ])
   }
 }
 

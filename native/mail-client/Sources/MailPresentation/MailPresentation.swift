@@ -53,7 +53,8 @@ import Observation
     /// The star changes that a provider refused. An alert names them, because no list shows them.
     var refusedStars = [RefusedStar]()
 
-    struct RefusedStar {
+    struct RefusedStar: Identifiable {
+      let id = UUID()
       let starred: Bool
       let message: InboxMessage
       let scope: MailboxScope
@@ -73,11 +74,14 @@ import Observation
   }
   var notices = Notices()
 
+  /// One change that a person asked for. Its refusal can arrive before or after its outcome shows.
+  @Observable final class Command { var refused = false }
+
   /// The last change and whether Undo reverses it. An edited search keeps them.
   @Observable final class LastChange {
     fileprivate(set) var action = SearchCoordinator.Action.archive
     fileprivate(set) var undoable = false
-    fileprivate var confirmation: UUID?
+    fileprivate var confirmation: Command?
     @ObservationIgnored private var expiry: Task<Void, Never>?
     @ObservationIgnored let undo = WindowUndo()
     // The list on screen, also when an edited search replaced the model that made the change.
@@ -103,8 +107,8 @@ import Observation
 
     @ObservationIgnored private var checks = 0
 
-    fileprivate func confirm(_ id: UUID) {
-      confirmation = id
+    fileprivate func confirm(_ command: Command) {
+      confirmation = command
       expiry?.cancel()
       expiry = Task { [weak self] in
         try? await Task.sleep(for: .seconds(6))
@@ -199,7 +203,7 @@ import Observation
   #endif
   /// Whether to say that mail left Trash or Spam, or that its star changed. Without an Undo, the
   /// toast leaves on its own.
-  var confirmsChange: Bool { last.confirmation != nil && !failed }
+  var confirmsChange: Bool { last.confirmation?.refused == false && !failed }
   func actionRefused() { failures.insert(nil) }
   private let comparison: Bool
   var readOnly: Bool { comparison || snapshot?.cacheOnly != false }
@@ -794,14 +798,14 @@ import Observation
       case .archive, .trash, .move: true
       }
     guard offers else { return }
-    let command = UUID()
-    let report: @Sendable () -> Void = { [weak notices, weak last] in
+    let command = Command()
+    let report: @Sendable () -> Void = { [weak notices] in
       Task { @MainActor in
+        command.refused = true
         guard case .star(let starred) = action else {
           notices?.reject(id.thread.scope)
           return
         }
-        if last?.confirmation == command { last?.confirmation = nil }
         notices?.refusedStars.append(
           .init(starred: starred, message: row.message, scope: id.thread.scope))
       }
@@ -851,7 +855,7 @@ import Observation
 
   private func apply(
     _ action: SearchCoordinator.Action? = nil, to id: MailboxProjection.ID? = nil,
-    preview: ((MailboxProjection) -> MailboxProjection)? = nil, command: UUID = UUID(),
+    preview: ((MailboxProjection) -> MailboxProjection)? = nil, command: Command = Command(),
     then: (() -> Void)? = nil,
     change: @escaping (SearchCoordinator) async throws -> SearchCoordinator.Outcome
   ) {
@@ -911,7 +915,7 @@ import Observation
       last.changing = false
       await last.check()
       // Also once a search has replaced the list that asked.
-      if let applied {
+      if let applied, !command.refused {
         switch applied {
         case .restore, .star: last.confirm(command)
         default: break

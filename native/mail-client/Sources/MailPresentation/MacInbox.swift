@@ -722,7 +722,8 @@
         render: render
       )
       .onChange(of: place) { if self.place != nil { self.invalidatePlace() } }
-      .starRefusal(model.notices, connections, catalog)
+      .modifier(
+        StarRefusal(notices: model.notices, connections: connections, catalog: catalog))
     }
 
     @ViewBuilder func emptyInbox(colors: MailColors) -> some View {

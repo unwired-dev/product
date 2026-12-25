@@ -228,6 +228,33 @@ import Testing
     for message in ["1", "2"] { #expect(await !gmail.state(message).contains("STARRED")) }
   }
 
+  // Another change's reply can still be on its way, and its delivery then also sends the star.
+  // A search reads the saved mail again before the outcome shows.
+  @Test func aStarRefusedBeforeItsOutcomeShowsIsNotConfirmed() async throws {
+    let (model, observing) = try await open(query: "is:unread")
+    defer { observing.cancel() }
+    let write = await holdWrite(), reading = Gate()
+    defer { write.open(); reading.open() }
+    model.change(.star(true), try row("2", in: model).id)
+    await write.entered()
+    try await waitUntil { model.confirmsChange }
+    await gmail.duringCommit { [gmail] in
+      await gmail.duringRead { try? await reading.hold() }
+    }
+    var announced = false
+    model.change(.star(true), try row("1", in: model).id) { announced = true }
+    await reading.entered()
+    await gmail.duringWrite { [gmail] in
+      await gmail.failWrite(GmailReply(status: 400, body: ""))
+    }
+    write.open()
+    try await waitUntil { model.notices.refusedStars.map(\.message.id) == ["1"] }
+    #expect(model.saving)
+    reading.open()
+    try await waitUntil { !model.saving && model.snapshot?.pending == 0 }
+    #expect(!announced && !model.confirmsChange && !model.actionFailed)
+  }
+
   @Test(arguments: [false, true])
   func aSearchDuringTheSaveStillConfirmsTheStar(replacing: Bool) async throws {
     let worker = await gmail.worker()

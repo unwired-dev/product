@@ -521,9 +521,10 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
       ) {
         Button(scene.catalog.text("common.ok")) {}
       }
-      .starRefusal(
-        scene.inbox.notices, scene.connections, scene.catalog,
-        active: scene.presentsSettingsCover == cover)
+      .modifier(
+        StarRefusal(
+          notices: scene.inbox.notices, connections: scene.connections, catalog: scene.catalog,
+          active: scene.presentsSettingsCover == cover))
     }
 
     func commandsOverlay(_ scene: MobileScene, sheet: Bool) -> some View {
