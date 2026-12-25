@@ -1341,7 +1341,8 @@ and Profile, by the provider's Thread identity and never by subject. A message
 opened outside Spam and Trash leaves out the Thread's messages there, and one
 opened from Spam or Trash shows only that folder's, even when an IMAP server has
 several for one role or gives one folder both. Drafts stay out, as does everything in an
-IMAP Drafts folder, and copies of one IMAP message in several folders count once. An IMAP
+IMAP Drafts folder, and copies of one IMAP message in several folders count once. A copy saved
+without its Message-ID counts as at most one other message, of the same time. An IMAP
 folder missing from the server's last folder list has no known role, so mail of the Thread
 saved only there makes the Thread unreadable rather than shorter.
 

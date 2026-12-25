@@ -381,6 +381,62 @@
       #expect(try await !companions(in: state, segments: ["inbox": history]).isEmpty)
     }
 
+    // The React Native app could save a UID in two segments, and then flag one copy as a draft.
+    @Test(arguments: [[true, nil], [nil, true]])
+    func aDraftFlagOnOneSavedCopyCounts(flags: [Bool?]) async throws {
+      var state = state(of: [("INBOX", nil, [saved(1, "INBOX", at: 1, "1")]), ("Archive", nil, [])])
+      state.mailboxes.removeLast()
+      var files = [String: String]()
+      state.history = [
+        .init(
+          folder: "Archive", uidValidity: 1, top: 9, above: 1, below: 1, total: 1,
+          segments: try flags.map { draft in
+            var copy = saved(8, "Archive", at: 8, "8")
+            copy.draft = draft
+            return try IMAPState.History.segment([copy], files: &files)
+          })
+      ]
+      #expect(try await companions(in: state, segments: files) == [])
+      let store = IMAPFixture()
+      _ = try await store.commit(
+        document: "", expectedRevision: store.read().revision, segments: files, keep: state.names)
+      // The flags of a later read count for both.
+      let revised = try await state.reviseHistory(
+        "Archive", validity: 1, changes: [8: .flags(unread: false, flagged: nil, draft: nil)],
+        store: store)
+      files.merge(revised) { $1 }
+      #expect(try await companions(in: state, segments: files) == ["1.8.Archive"])
+    }
+
+    @Test func aMessageWithoutAnIDRepeatsOneOther() async throws {
+      var open = saved(1, "INBOX", at: 2, "1")
+      open.messageID = nil
+      // One of these two can be the open message.
+      for (folder, role) in [("Sent", "sent"), ("All", "all")] {
+        var state = state(of: [
+          ("INBOX", nil, [open]),
+          (folder, role, [saved(1, folder, at: 2, "2"), saved(2, folder, at: 2, "3")]),
+        ])
+        #expect(try await companions(in: state).count == 1)
+        guard folder == "Sent" else { continue }
+        // The other is known only from a folder that LIST leaves out.
+        state.folders.removeLast()
+        await #expect(throws: MailboxFailure.unavailable) { try await companions(in: state) }
+        state.mailboxes[1].cache.messages.removeLast()
+        #expect(try await companions(in: state) == [])
+      }
+      // Nor can one message be two of the same folder.
+      var filed = [saved(1, "Archive", at: 3, "4"), saved(2, "Archive", at: 3, "5")]
+      for index in filed.indices { filed[index].messageID = nil }
+      let boxes: [Box] = [
+        ("INBOX", nil, [open]), ("Sent", "sent", [saved(1, "Sent", at: 3, "4")]),
+        ("Archive", nil, filed), ("All", "all", [saved(1, "All", at: 3, "4")]),
+      ]
+      let found = try await companions(in: state(of: boxes))
+      // The folder that holds a message stands for its copy in \All.
+      #expect(found.count == 2 && found.contains("1.1.Sent"))
+    }
+
     @Test func messagesOfOneSecondWithTheirOwnIDsAllCount() async throws {
       // One folder never holds a copy, so a missing Message-ID there means another message.
       var sent = [saved(1, "Sent", at: 1, "2"), saved(2, "Sent", at: 1, "3")]

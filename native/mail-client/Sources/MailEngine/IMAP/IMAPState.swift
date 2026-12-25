@@ -53,6 +53,20 @@ struct IMAPState: Codable, Sendable {
       return messageID == known
     }
 
+    /// The rows of each message together. A row that lacks its Message-ID joins one message at
+    /// most, so those with one are matched first.
+    static func grouped(_ rows: [Self]) -> [[Self]] {
+      var groups = [[Self]]()
+      for row in rows.filter({ $0.messageID != nil }) + rows.filter({ $0.messageID == nil }) {
+        if let index = groups.firstIndex(where: { $0.allSatisfy(row.repeats) }) {
+          groups[index].append(row)
+        } else {
+          groups.append([row])
+        }
+      }
+      return groups
+    }
+
     var row: InboxMessage {
       var labels = [folder == "INBOX" ? folder : "imap:" + folder]
       if unread { labels.append("UNREAD") }

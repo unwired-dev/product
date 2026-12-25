@@ -140,36 +140,43 @@ extension MailboxWorker {
     func virtual(_ row: MailboxProjection.Row) -> Bool {
       row.source.imap.map { status.virtualFolders.contains($0.folder) } == true
     }
+    let drafts = Set(saved.drafts.map(\.id))
+    func shows(_ row: MailboxProjection.Row) -> Bool {
+      !drafts.contains(row.message.id) && apart(row) == alone && saved.removed(row) == side
+        // A server can have several Trash or Spam folders.
+        && (!alone || row.source.imap?.folder == folder)
+        && row.source.imap.map({ status.draftFolders.contains($0.folder) }) != true
+        && !(status.graph && row.message.isLegacySentDraft)
+    }
     // A message found only there counts once it is known to be nowhere the Thread leaves out.
     var elsewhere: [IMAPState.Message]? = []
     if !alone {
       let listed = saved.rows.filter { !virtual($0) }.compactMap(\.source.imap)
       try await requireRoles(of: saved, thread: thread, listed: listed, in: inbox)
       if saved.rows.contains(where: virtual) {
-        elsewhere = try await leftOut(of: saved, in: inbox).map { $0 + saved.drafts + listed }
+        let hidden = saved.rows.filter { !virtual($0) && $0.id != opened.id && !shows($0) }
+        elsewhere = try await leftOut(of: saved, in: inbox).map {
+          $0 + saved.drafts + hidden.compactMap(\.source.imap)
+        }
       }
     }
     func belongs(_ row: MailboxProjection.Row) -> Bool {
-      guard virtual(row), let copy = row.source.imap else { return true }
+      guard !alone, virtual(row), let copy = row.source.imap else { return true }
       return elsewhere?.contains(where: copy.repeats) == false
+    }
+    let rows = saved.rows.sorted(by: MailboxProjection.Row.newer).filter {
+      $0.id != opened.id && shows($0) && belongs($0)
     }
     // The saved scan can know the opened message's Message-ID from history alone.
     let enriched = saved.rows.first { $0.id == opened.id } ?? opened
-    let drafts = Set(saved.drafts.map(\.id))
-    var shown = [enriched.source.imap].compactMap(\.self)
-    return saved.rows.sorted(by: MailboxProjection.Row.newer).filter { row in
-      guard row.id != opened.id, !drafts.contains(row.message.id), apart(row) == alone,
-        saved.removed(row) == side,
-        // A server can have several Trash or Spam folders.
-        alone ? row.source.imap?.folder == folder : belongs(row),
-        row.source.imap.map({ status.draftFolders.contains($0.folder) }) != true,
-        !(status.graph && row.message.isLegacySentDraft)
-      else { return false }
-      guard let copy = row.source.imap else { return true }
-      guard !shown.contains(where: copy.repeats) else { return false }
-      shown.append(copy)
-      return true
-    }
+    // The folder that holds a message stands for its copies in \All and \Flagged.
+    let copies = [enriched.source.imap].compactMap(\.self) + rows.compactMap(\.source.imap)
+    let shown = Set(
+      IMAPState.Message.grouped(copies).filter { !$0.contains { $0.id == opened.message.id } }
+        .compactMap { group in
+          (group.first { !status.virtualFolders.contains($0.folder) } ?? group.first)?.id
+        })
+    return rows.filter { $0.source.imap == nil || shown.contains($0.message.id) }
   }
 
   /// A partial LIST keeps the saved mail of a folder it leaves out, but not its role. The Thread's
@@ -182,10 +189,11 @@ extension MailboxWorker {
       let kept = imap.mailboxes.map(\.name) + (imap.history ?? []).map(\.folder)
       return Set(kept).filter { !known.contains(Data($0.utf8)) }.sorted()
     }
+    let unlisted = rows.filter { $0.message.thread?.rawValue == thread && !$0.message.isDraft }
+    let known = Set(listed.map(\.id))
     guard
-      rows.allSatisfy({ row in
-        row.message.thread?.rawValue != thread || row.message.isDraft
-          || row.imap.map { listed.contains(where: $0.repeats) } == true
+      IMAPState.Message.grouped(listed + unlisted.compactMap(\.imap)).allSatisfy({
+        $0.contains { known.contains($0.id) }
       })
     else { throw MailboxFailure.unavailable }
   }
@@ -368,10 +376,14 @@ extension MailboxWorker {
             try Task.checkCancellation()
             do {
               guard let store else { throw MailboxFailure.unavailable }
-              // An unrequested FETCH could save a UID in two segments of the React Native app. One
-              // that left its folder never returns, whichever copy says so.
-              for row in try await pass.page(index, from: store)
-              where saved[row.id]?.left != true { saved[row.id] = row }
+              // An unrequested FETCH could save a UID in two segments of the React Native app, which
+              // then corrected one. A copy that left its folder, or else a draft, counts.
+              for var row in try await pass.page(index, from: store) {
+                let other = saved[row.id]
+                if other?.left == true { continue }
+                if other?.draft == true { row.draft = true }
+                saved[row.id] = row
+              }
             } catch MailboxFailure.unavailable, is DecodingError {
               coverage.missed(folder)
             }
