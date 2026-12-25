@@ -63,7 +63,8 @@ internal testing group.
 Local runs, manual dispatches and nightly builds upload the Swift client by
 default. [Versioned releases](#versioned-releases) still upload the legacy
 hosts: the [cutover](https://github.com/unwired-dev/product/issues/4294) needs
-its own approval, and this default does not grant it.
+its own approval, and this default does not grant it. The
+[rollout plan](swift-rollout.md) covers its stages, stop signals and reversal.
 Use TestFlight for observable app and provider behavior. The
 [protected Debug run](qualification/swift-gmail-beta.md#prepare-the-protected-run)
 still requires an isolated deployment and Xcode for counting claims and
