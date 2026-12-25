@@ -1,5 +1,6 @@
 """Bound one storage probe command, including the wait before XCTest starts."""
 
+import contextlib
 import os
 import re
 import signal
@@ -64,6 +65,26 @@ def interrupt(signum, frame):
     raise SystemExit(128 + signum)
 
 
+def capture_stall(event):
+    # Never wait here: the capture competes with whatever stalled the host.
+    record(f"{event}, load {os.getloadavg()[0]:.0f} on {os.cpu_count()} CPUs")
+    prefix = probe / f"stall-{stage}-{int(time.time())}"
+    capture = """top -l 1 -o cpu -n 40 > "$1-top.log" 2>&1 &
+for pid in $(pgrep -x StorageHost); do sample $pid 3 -file "$1-$pid.log"; done
+wait"""
+    try:
+        return subprocess.Popen(
+            ["/bin/zsh", "-fc", capture, "capture", str(prefix)],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    except OSError as error:
+        record(f"stall capture failed: {type(error).__name__}")
+        return None
+
+
 def run():
     start = time.monotonic()
     deadline = start + budget
@@ -73,7 +94,8 @@ def run():
     record("started")
     process = subprocess.Popen(command, start_new_session=True)
     started = False
-    polled = start
+    capture = None
+    polled = active = start
     try:
         if log:
             # Only the exec child consumes the credential pipe.
@@ -86,7 +108,14 @@ def run():
             polled = now
             result = process.poll()
             if log:
+                position = log.tell()
                 started = read_progress(started, result is not None)
+                if log.tell() != position:
+                    active = now
+                elif started and result is None and now - active >= quiet:
+                    # Before the 120-second test allowance ends the stalled test.
+                    active = float("inf")
+                    capture = capture_stall(f"no test output for {quiet} seconds")
             if result is not None:
                 record(f"exited {result}")
                 return 0 if result == 0 else 1
@@ -95,6 +124,7 @@ def run():
                 return 1
             if log and not started and now - start >= startup:
                 record("test session startup timed out before first test")
+                capture = capture_stall("no test ran")
                 return 124
             try:
                 process.wait(timeout=min(1, deadline - now))
@@ -103,6 +133,9 @@ def run():
     finally:
         if process.returncode is None:
             stop_group(process)
+        if capture and capture.poll() is None:
+            with contextlib.suppress(OSError):
+                os.killpg(capture.pid, signal.SIGKILL)
 
 
 def read_progress(started, finished):
@@ -129,6 +162,7 @@ stage, seconds, startup_seconds, *command = sys.argv[1:]
 probe = Path(os.environ["UNWIRED_STORAGE_PROBE"])
 budget = int(seconds)
 startup = int(startup_seconds)
+quiet = int(os.environ.get("UNWIRED_STORAGE_QUIET_SECONDS", 60))
 log = None
 if stage.startswith("test-"):
     log = (probe / f"{stage}.log").open(encoding="utf-8", errors="replace")

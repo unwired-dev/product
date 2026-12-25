@@ -33,6 +33,9 @@ const running = '◇ Test run started.\n◇ Test checksStorage() started.';
 const frozen = `${running}
 StorageHost did not run for 225 seconds
 ✘ Test checksStorage() recorded an issue: Time limit was exceeded: 120.000 seconds${'\n✔ Test later() passed.'.repeat(60)}`;
+const limited = `${running}
+✘ Test checksStorage() recorded an issue: Time limit was exceeded: 120.000 seconds
+✘ Test checksStorage() recorded an issue: Expectation failed: CancellationError()`;
 const assertFreezeKept = ([first], output, progress) => {
   if (first?.[0] === frozen) {
     assert.match(
@@ -102,6 +105,24 @@ for (const [name, builds, runs, expectedExit, hangBoot, denial] of [
     'does not retry a test that timed out while its process ran',
     [''],
     [[frozen.replace(/^StorageHost.*\n/mu, ''), 65]],
+    1,
+  ],
+  [
+    'replaces a session whose only failure is a time limit while the Mac was held up',
+    [''],
+    [[limited, 65, 'held up'], success],
+    0,
+  ],
+  [
+    'does not retry another failure while the Mac was held up',
+    [''],
+    [
+      [
+        `${limited}\n✘ Test later() recorded an issue: Expectation failed: false`,
+        65,
+        'held up',
+      ],
+    ],
     1,
   ],
   ['rejects an incomplete suite even on exit zero', [''], [[running, 0]], 1],
@@ -211,7 +232,11 @@ for (const [name, builds, runs, expectedExit, hangBoot, denial] of [
     for (const entry of [integration, bin, home]) {
       mkdirSync(entry, { recursive: true });
     }
-    for (const file of ['test.zsh', 'run-stage.py']) {
+    for (const file of [
+      'test.zsh',
+      'run-stage.py',
+      'unused-simulator-jobs.txt',
+    ]) {
       cpSync(
         path.join(root, 'native/private-inbox/integration', file),
         path.join(integration, file),
@@ -237,6 +262,7 @@ if (command === 'xcrun') {
   if (args[1] === 'shutdown' && ${denial === 'shutdown'}) setInterval(() => {}, 1000);
   if (args[1] === 'bootstatus' && ${Boolean(hangBoot)}) setInterval(() => {}, 1000);
   if (args[1] === 'create') console.log('owned-' + (1 + prior.filter(a => a.startsWith('boot ')).length));
+  if (args[1] === 'list') console.log(JSON.stringify({ runtimes: [{ identifier: 'com.apple.CoreSimulator.SimRuntime.iOS-27-0', runtimeRoot: '/runtime' }] }));
   if (['boot', 'delete'].includes(args[1])) record(args[1] + ' ' + args[2]);
   if (args[1] === 'delete' && ${runs[0]?.[1] === 'no-delete'}) process.exit(1);
 }
@@ -249,8 +275,9 @@ if (command === 'xcodebuild') {
   }
   if (!args.includes('test-without-building')) process.exit(1);
   record(args[args.indexOf('-destination') + 1]);
-  const [output, code] = ${JSON.stringify(runs)}[prior.filter(a => a.startsWith('platform=')).length];
+  const [output, code, heldUp] = ${JSON.stringify(runs)}[prior.filter(a => a.startsWith('platform=')).length];
   console.log(output);
+  if (heldUp) fs.appendFileSync(path.join(probe, 'progress.log'), 'now test-1 host did not run for 90 seconds\\n');
   if (code === 'slow-teardown') process.exit(0);
   if (code === 'no-log' || code === 'no-delete') {
     fs.mkdirSync(path.join(probe, 'DerivedData'));
@@ -301,6 +328,7 @@ if (command === 'node') {
           PATH: `${bin}:${process.env.PATH}`,
           RUBY: path.join(bin, 'ruby'),
           UNWIRED_STORAGE_STARTUP_SECONDS: '2',
+          UNWIRED_STORAGE_QUIET_SECONDS: '1',
           TEST_RUNNER_SYNTHETIC: credential,
         },
         encoding: 'utf8',
@@ -347,6 +375,12 @@ if (command === 'node') {
     }
     if (runs[0]?.[1] === 'slow') {
       assert.match(progress, /test-1 test started checksStorage/u);
+      assert.match(progress, /no test output for 1 seconds, load \d+ on/u);
+      assert.ok(
+        readdirSync(probe).some((file) =>
+          /^stall-test-1-.*top\.log$/u.test(file),
+        ),
+      );
     }
     assertFreezeKept(runs, result.stderr, progress);
     const stalls = runs.flatMap(([, code], index) =>
@@ -360,6 +394,9 @@ if (command === 'node') {
         existsSync(path.join(probe, `result-${attempt}.xcresult/partial`)),
       );
       assert.ok(existsSync(path.join(probe, `test-${attempt}.log`)));
+    }
+    if (stalls.length === 2) {
+      assert.match(result.stderr, /No storage test ran in this attempt/u);
     }
     if (stalls.length > 0) {
       const children = readFileSync(path.join(directory, 'children'), 'utf8');
