@@ -54,11 +54,14 @@ struct IMAPState: Codable, Sendable {
     }
 
     /// The rows of each message together. A row that lacks its Message-ID joins one message at
-    /// most, so those with one are matched first.
+    /// most, and none that its own folder holds, so those with one are matched first.
     static func grouped(_ rows: [Self]) -> [[Self]] {
       var groups = [[Self]]()
       for row in rows.filter({ $0.messageID != nil }) + rows.filter({ $0.messageID == nil }) {
-        if let index = groups.firstIndex(where: { $0.allSatisfy(row.repeats) }) {
+        if let index = groups.firstIndex(where: { group in
+          group.contains(where: row.repeats)
+            && (row.messageID != nil || group.allSatisfy { $0.folder != row.folder })
+        }) {
           groups[index].append(row)
         } else {
           groups.append([row])

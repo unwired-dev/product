@@ -437,6 +437,36 @@
       #expect(found.count == 2 && found.contains("1.1.Sent"))
     }
 
+    @Test(arguments: ["all", "flagged"])
+    func aVirtualCopyWithoutAnIDIsMatchedLast(role: String) async throws {
+      // The time can differ between two folders that both name the open message.
+      let open = saved(1, "INBOX", at: 1, "1")
+      var unnamed = saved(1, "Virtual", at: 1, "1")
+      unnamed.messageID = nil
+      #expect(
+        try await companions(
+          in: state(of: [
+            ("INBOX", nil, [open]), ("Archive", nil, [saved(1, "Archive", at: 2, "1")]),
+            ("Virtual", role, [unnamed]),
+          ])) == [])
+
+      // The folder names its copy of a message in Trash, so its other row is another message.
+      var other = saved(2, "Virtual", at: 5, "6")
+      other.messageID = nil
+      func found(beside row: IMAPState.Message) async throws -> [String] {
+        try await companions(
+          in: state(of: [
+            ("INBOX", nil, [open]), ("Trash", "trash", [saved(1, "Trash", at: 5, "5")]),
+            ("Virtual", role, [row, other]),
+          ]))
+      }
+      #expect(try await found(beside: saved(3, "Virtual", at: 5, "5")) == ["1.2.Virtual"])
+      // Without that name, either row can be the one in Trash.
+      var nameless = saved(3, "Virtual", at: 5, "5")
+      nameless.messageID = nil
+      #expect(try await found(beside: nameless) == [])
+    }
+
     @Test func messagesOfOneSecondWithTheirOwnIDsAllCount() async throws {
       // One folder never holds a copy, so a missing Message-ID there means another message.
       var sent = [saved(1, "Sent", at: 1, "2"), saved(2, "Sent", at: 1, "3")]

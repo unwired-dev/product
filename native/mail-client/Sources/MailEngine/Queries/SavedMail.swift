@@ -162,7 +162,14 @@ extension MailboxWorker {
     }
     func belongs(_ row: MailboxProjection.Row) -> Bool {
       guard !alone, virtual(row), let copy = row.source.imap else { return true }
-      return elsewhere?.contains(where: copy.repeats) == false
+      return elsewhere?.contains { left in
+        // Its folder can list that message as another row, by its Message-ID.
+        copy.repeats(left)
+          && (copy.messageID != nil || left.messageID == nil
+            || !saved.rows.contains {
+              $0.source.imap?.folder == copy.folder && $0.source.imap?.messageID == left.messageID
+            })
+      } == false
     }
     let rows = saved.rows.sorted(by: MailboxProjection.Row.newer).filter {
       $0.id != opened.id && shows($0) && belongs($0)
