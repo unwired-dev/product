@@ -245,12 +245,11 @@ struct IMAPReader: Sendable {
           }
         }
       }
-      // Nothing compared these rows with history since an older app or an evicted window.
-      if previous?.flagsRead != true {
-        for row in observed.merging(merged, uniquingKeysWith: { $1 }).values {
-          changes[row.uid] = .flags(of: row)
-        }
-      }
+      // Nothing compared the other rows with history: those that are back in the window, and all
+      // after an older app or an evicted window.
+      let compared = Set(previous?.flagsRead == true ? previous?.messages.map(\.id) ?? [] : [])
+      for row in observed.merging(merged, uniquingKeysWith: { $1 }).values
+      where !compared.contains(row.id) { changes[row.uid] = .flags(of: row) }
       let messages = merged.values.sorted { $0.uid > $1.uid }.prefix(200).sorted {
         $0.receivedAt > $1.receivedAt
       }

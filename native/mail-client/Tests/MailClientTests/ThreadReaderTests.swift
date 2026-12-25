@@ -179,11 +179,12 @@
 
     private typealias Box = (name: String, role: String?, messages: [IMAPState.Message])
 
-    private func saved(_ uid: UInt32, _ folder: String, at second: Int, _ messageID: String)
-      -> IMAPState.Message
-    {
+    private func saved(
+      _ uid: UInt32, _ folder: String, at second: Int, _ messageID: String, validity: UInt32 = 1
+    ) -> IMAPState.Message {
       IMAPState.Message(
-        id: "1.\(uid).\(folder)", folder: folder, uidValidity: 1, uid: uid, sender: "Ana",
+        id: "\(validity).\(uid).\(folder)", folder: folder, uidValidity: validity, uid: uid,
+        sender: "Ana",
         address: "ana@example.org", subject: "Lisbon", preview: "",
         receivedAt: "2026-12-01T10:00:0\(second).000Z", unread: false,
         messageID: "<\(messageID)@example.org>", thread: "<1@example.org>")
@@ -351,6 +352,20 @@
       ]
       #expect(try await companions(in: state(of: boxes)) == [])
 
+      // It went with its Inbox when a search finds mail in one that the server made anew.
+      let imap = IMAPFixture()
+      _ = try await imap.commit(
+        document: state(of: boxes).encoded(over: nil), expectedRevision: imap.read().revision)
+      let worker = MailboxWorker(mailbox: imap, profile: "personal")
+      let inbox = try await worker.open(profile: "personal")
+      let found = saved(1, "INBOX", at: 1, "1", validity: 2)
+      let opened = MailboxProjection.Row(
+        .init(
+          window: inbox.id, message: found.row, imap: found, folder: "INBOX", searchRevision: 1),
+        scope: worker.scope, profile: "personal")
+      #expect(try await worker.companions(of: opened, in: inbox).map(\.message.id) == ["1.8.All"])
+      await worker.close(inbox)
+
       // An older app could save the flag in history alone.
       var state = state(of: boxes)
       state.mailboxes[0].cache.messages[1].draft = nil
@@ -505,18 +520,15 @@
       let segment = try IMAPState.History.segment(
         state.mailboxes[inbox].cache.messages, files: &files)
       state.mailboxes[inbox].cache.messages[0].messageID = nil
+      var left = saved(8, "Archive", at: 8, "8")
+      left.left = true
       state.history = [
         .init(
           folder: "INBOX", uidValidity: 1, top: 1, above: 1, below: 1, total: 1,
           segments: [segment], checking: nil),
-        // Overlapping pages: the older one still holds a reply that has left since.
         .init(
           folder: "Archive", uidValidity: 1, top: 9, above: 1, below: 1, total: 1,
-          segments: try [true, false].map { left in
-            var reply = saved(8, "Archive", at: 8, "8")
-            reply.left = left
-            return try IMAPState.History.segment([reply], files: &files)
-          }, checking: nil),
+          segments: [try IMAPState.History.segment([left], files: &files)], checking: nil),
       ]
       let base = await imap.read()
       _ = try await imap.commit(

@@ -939,20 +939,26 @@ func imapRepeatsARefusedReadThePersonAskedFor(unreadSince: Bool, restarting: Boo
   #expect(try await state().arrivals?.isEmpty == true)
 }
 
-@Test func imapReopenedWindowTellsHistoryItsFlags() async throws {
+@Test(arguments: [true, false])
+func imapWindowTellsHistoryTheFlagsOfWhatComesBack(evicted: Bool) async throws {
   let store = IMAPFixture()
   try await MailboxWorker(mailbox: store, profile: "personal").refresh()
   func state() async throws -> IMAPState { try IMAPState.decode(await store.read().document) }
   let base = await store.read()
-  var evicted = try IMAPState.decode(base.document)
-  evicted.mailboxes.removeAll { $0.name == "INBOX" }
+  var saved = try IMAPState.decode(base.document)
+  let box = try #require(saved.mailboxes.firstIndex { $0.name == "INBOX" })
+  let pass = try #require(saved.history?.firstIndex { $0.folder == "INBOX" })
+  // Newer mail pushed the message out of the window while history could not be read.
+  let row = try #require(saved.mailboxes[box].cache.messages.first)
+  saved.mailboxes[box].cache.messages = []
+  saved.history?[pass].missed = [.init(uid: row.uid, revision: .flags(of: row))]
+  if evicted { saved.mailboxes.remove(at: box) }
   _ = try await store.commit(
-    document: evicted.encoded(over: base.document), expectedRevision: base.revision,
-    segments: [:], keep: evicted.names)
+    document: saved.encoded(over: base.document), expectedRevision: base.revision,
+    segments: [:], keep: saved.names)
   await store.setFlags(["\\Draft"])
   try await MailboxWorker(mailbox: store, profile: "personal").refresh(allowBackfill: { false })
-  let row = try await state().pass("INBOX")?.page(0, from: store).first
-  #expect(row?.draft == true)
+  #expect(try await state().pass("INBOX")?.page(0, from: store).first?.draft == true)
 }
 
 @Test func imapThreadLeavesOutTheMailOfAFolderMadeAnew() async throws {

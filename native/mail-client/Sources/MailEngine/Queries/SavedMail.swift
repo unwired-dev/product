@@ -118,10 +118,11 @@ extension MailboxWorker {
     var saved = try await saved(.pins, in: inbox, query: nil, pins: [thread], byConversation: true)
     // A search can find mail in a folder that the server made anew. What was saved of it is gone.
     if let copy = opened.source.imap {
-      saved.rows.removeAll { row in
-        row.source.imap.map { $0.folder == copy.folder && $0.uidValidity < copy.uidValidity }
-          == true
+      func gone(_ row: IMAPState.Message) -> Bool {
+        row.folder == copy.folder && row.uidValidity < copy.uidValidity
       }
+      saved.rows.removeAll { $0.source.imap.map(gone) == true }
+      saved.drafts.removeAll(where: gone)
     }
     // Part of a Thread would read as all of it.
     guard let status = saved.coverage.first, !status.partial else {
@@ -367,9 +368,7 @@ extension MailboxWorker {
             try Task.checkCancellation()
             do {
               guard let store else { throw MailboxFailure.unavailable }
-              // Segments can overlap. A UID that left its folder never returns, whichever copy says so.
-              for row in try await pass.page(index, from: store)
-              where saved[row.id]?.left != true { saved[row.id] = row }
+              for row in try await pass.page(index, from: store) { saved[row.id] = row }
             } catch MailboxFailure.unavailable, is DecodingError {
               coverage.missed(folder)
             }
