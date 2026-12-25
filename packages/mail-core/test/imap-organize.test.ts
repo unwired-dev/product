@@ -601,6 +601,37 @@ describe('organizing IMAP mail', () => {
     });
   });
 
+  it('announces a refused read that the person also asked for in the Swift client', async () => {
+    expect.hasAssertions();
+    const imap = organizedServer();
+    imap.deliver('INBOX', { subject: 'Unread' });
+    const swift = createImapInbox(imap.native);
+    await swift.load();
+    imap.server.failure = 'offline';
+    await swift.readOpened(inboxMessage(swift.getSnapshot(), 'Unread'));
+    imap.server.failure = undefined;
+    // The Swift client saves this in place of `quiet` when the person then chooses Mark as Read.
+    imap.cache.document = String(imap.cache.document).replace(
+      '"quiet":true',
+      '"claimed":true',
+    );
+
+    const imapStore = vi
+      .fn<NativeImapMailbox['imapStore']>(imap.native.imapStore)
+      .mockRejectedValueOnce(
+        Object.assign(new Error('Refused'), { code: 'imap-rejected' }),
+      );
+    const maintained = createImapInbox({ ...imap.native, imapStore });
+    await maintained.load();
+    const { calls } = imapStore.mock;
+    expect(calls).toHaveLength(1);
+    expect(inboxMessage(maintained.getSnapshot(), 'Unread').unread).toBe(true);
+    expect(ready(maintained.getSnapshot())).toMatchObject({
+      pending: 0,
+      notice: { kind: 'rejected' },
+    });
+  });
+
   it('archives at once and Undo moves the message back to the Inbox from where the server put it', async () => {
     /* oxlint-disable vitest/max-expects -- One journey proves each step of the change's life. */
     expect.hasAssertions();

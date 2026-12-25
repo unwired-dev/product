@@ -95,11 +95,9 @@ extension MailboxWorker {
         let match = matches[index]
         guard !match.gone, !state.moving(match.message.id) else { continue }
         let message = state.project(match.message)
-        let stays =
-          state.isGraph
-          ? state.place(of: message) == match.place
-          : match.place.map(message.inView) ?? (state.place(of: message) == nil)
-        if moved || stays { shown.append((message, nil)) }
+        if moved || message.stays(at: match.place, graph: state.isGraph) {
+          shown.append((message, nil))
+        }
       }
       return shown
     }
@@ -152,6 +150,12 @@ extension InboxState {
 extension InboxMessage {
   fileprivate func place(graph: Bool) -> String? {
     graph ? labels.first : ["INBOX", "SPAM", "TRASH"].first(where: inView)
+  }
+
+  /// Whether a match is still in the place where the search found it.
+  func stays(at place: String?, graph: Bool) -> Bool {
+    graph
+      ? self.place(graph: true) == place : place.map(inView) ?? (self.place(graph: false) == nil)
   }
 
   /// Where a search from this view finds the message. In a Gmail label's view that is the label.

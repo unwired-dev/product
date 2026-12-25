@@ -172,10 +172,20 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
 
   private var onRead: (@Sendable () async -> Void)?
   func beforeRead(_ action: (@Sendable () async -> Void)?) { onRead = action }
+  private var unreadable = false
+  func failReads(_ value: Bool) { unreadable = value }
   func read() async throws(MailboxFailure) -> MailboxDocument {
     await onRead?()
-    return try stored()
+    if unreadable { throw .unavailable }
+    let document = try stored()
+    let action = onceRead
+    onceRead = nil
+    await action?()
+    return document
   }
+  // Runs once, when a read already holds its document.
+  private var onceRead: (@Sendable () async -> Void)?
+  func duringRead(_ action: @Sendable @escaping () async -> Void) { onceRead = action }
 
   private func stored() throws(MailboxFailure) -> MailboxDocument {
     if Task.isCancelled { throw .cancelled }
@@ -216,6 +226,11 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
     onCommit = nil
     await action?()
     guard try expectedRevision == stored().revision else { throw .conflict }
+    if let refused, document.contains(refused.text), self.document?.contains(refused.text) != true {
+      self.refused = nil
+      await refused.action()
+      throw .unavailable
+    }
     if rejectCommit {
       rejectCommit = false
       throw .unavailable
@@ -237,6 +252,11 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
 
   func interrupt(at offset: Int) { stopped = offset }
   func failCommit() { rejectCommit = true }
+  // Fails the first commit that adds this text, after the action.
+  private var refused: (text: String, action: @Sendable () async -> Void)?
+  func failCommit(adding text: String, after action: @Sendable @escaping () async -> Void) {
+    refused = (text, action)
+  }
   func expireToken() { rejectToken = true }
   func failWrites(_ count: Int) { failures = count }
   func loseReply() { lost = true }
@@ -269,6 +289,11 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
 
   private var onReply: (@Sendable () async -> Void)?
   func beforeReply(_ action: @Sendable @escaping () async -> Void) { onReply = action }
+
+  private var onMetadata: (@Sendable () async throws(MailboxFailure) -> Void)?
+  func duringMetadata(_ action: @Sendable @escaping () async throws(MailboxFailure) -> Void) {
+    onMetadata = action
+  }
 
   private var onWrite: (@Sendable () async -> Void)?
   func duringWrite(_ action: @Sendable @escaping () async -> Void) { onWrite = action }
@@ -418,7 +443,11 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
         if start + 1 < head { result["nextPageToken"] = "more" }
       }
       return json(result)
-    case .metadata(let target): return try metadata(target.id)
+    case .metadata(let target):
+      let action = onMetadata
+      onMetadata = nil
+      try await action?()
+      return try metadata(target.id)
     case .modify(let target, let add, let remove):
       let action = onWrite
       onWrite = nil

@@ -1,6 +1,7 @@
 import Foundation
 import MailDomain
 @testable import MailEngine
+import Synchronization
 import Testing
 
 // The provider accepts duplicate COPY and APPEND. Only the worker and Outbox
@@ -204,7 +205,13 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
     closed += 1
   }
 
+  private var onRequest: (@Sendable (IMAPRequest) async throws -> Void)?
+  func beforeRequest(_ action: @Sendable @escaping (IMAPRequest) async throws -> Void) {
+    onRequest = action
+  }
+
   func imap(_ request: IMAPRequest, session: IMAPSession.ID?) async throws -> Data {
+    try await onRequest?(request)
     func json(_ value: [String: Any]) throws -> Data {
       try JSONSerialization.data(withJSONObject: value)
     }
@@ -639,6 +646,69 @@ private func imapLinkSurvivesPruningOlderInboxDepartures(source: DepartureSource
   try await worker.reconnect()
   #expect(await updates.next()?.rows.first?.message.id == "7.5.INBOX")
   #expect(await store.changes == ["move", "move"])
+}
+
+// Undo takes the move out of the queue before its first attempt, which is no failure.
+@Test(arguments: [false, true])
+func imapUndoWhileTheMoveIsPreparedSendsNothing(failing: Bool) async throws {
+  let store = IMAPFixture()
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  var updates = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await updates.next()?.rows.first)
+  let undo = try await worker.archive(row, in: inbox)
+  let undone = Mutex(false)
+  await store.beforeRequest { request in
+    guard case .list = request, !undone.withLock({ $0 }) else { return }
+    undone.withLock { $0 = true }
+    try await worker.undo(undo, in: inbox)
+    if failing { throw MailboxFailure.unavailable }
+  }
+  try await worker.reconnect()
+  #expect(undone.withLock { $0 })
+  #expect(await store.changes.isEmpty)
+  #expect(try IMAPState.decode(await store.read().document).pending?.isEmpty == true)
+  await worker.close(inbox)
+}
+
+// The person chose Mark as Read while the automatic read was being sent. That is saved, so the
+// server's refusal can also follow a lost connection and a restart.
+@Test(arguments: [false, true], [false, true])
+func imapRepeatsARefusedReadThePersonAskedFor(unreadSince: Bool, restarting: Bool) async throws {
+  let store = IMAPFixture()
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  var updates = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await updates.next()?.rows.first)
+  _ = try await worker.organize(.read, rows: [row], in: inbox, quiet: true)
+  let marks = Mutex([Bool]())
+  await store.beforeRequest { request in
+    guard case .mark(_, _, let set) = request else { return }
+    let count = marks.withLock { marks in
+      marks.append(set)
+      return marks.count
+    }
+    if restarting && count == 2 { throw IMAPFailure.rejected }
+    guard count == 1 else { return }
+    #expect(try await worker.claimRead(row.message.id, in: inbox))
+    // The TypeScript client reads only `quiet`, and announces the refusal without it.
+    let saved = try IMAPState.decode(await store.read().document).pending?.first
+    #expect(saved?.quiet == nil && saved?.claimed == true)
+    if unreadSince { try await worker.organize(.unread, row, in: inbox) }
+    if restarting { throw MailboxFailure.unavailable }
+    throw IMAPFailure.rejected
+  }
+  if restarting {
+    await #expect(throws: MailboxFailure.unavailable) { try await worker.reconnect() }
+    try await MailboxWorker(mailbox: store, profile: "personal").reconnect()
+  } else {
+    try await worker.reconnect()
+  }
+  #expect(marks.withLock { $0 } == (restarting ? [true] : []) + [true, !unreadSince])
+  #expect(try IMAPState.decode(await store.read().document).pending?.isEmpty == true)
+  await worker.close(inbox)
 }
 
 @Test(arguments: [true, false]) func imapSpamRefusesNewDraftOnReplay(copy: Bool) async throws {

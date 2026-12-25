@@ -189,7 +189,7 @@ struct Reader<Document: View>: View {
             }
             .keyboardShortcut("l", modifiers: .shift).hiddenShortcut()
           }
-          if !model.saving, !model.readOnly, model.snapshot?.canTrash(row) == true {
+          if model.canTrash(row) {
             Button(catalog.text("native.delete"), role: .destructive) {
               model.change(.trash, row.id)
             }
