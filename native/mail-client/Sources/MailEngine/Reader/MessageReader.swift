@@ -52,18 +52,16 @@ public actor MessageReader {
 
   public enum Policy: String, Codable, Sendable { case never, ask, always }
   private let makeTransfer: @Sendable () -> any RemoteImages
-  private var transfer: (any RemoteImages)?
+  private var allowance = RemoteImageAllowance()
   private var policy = Policy.never
   private var consent = false
   private var nearby: Set<Int> = []
   private var pending: [String: Task<Data?, any Error>] = [:]
-  private var refused: Set<String> = []
-  private var loaded: [String: ReaderImage] = [:]
   private var displayed: Set<Int> = []
-  private var attempts = 0
   private var budget: SharedImageBudget
   private var reserved = [ReaderImage]()
   private var heldBack = false
+  private var returned: @Sendable () -> Void = {}
 
   init(
     body: ReaderBody, sender: String?, attachments: [ReceivedAttachment]? = nil,
@@ -90,9 +88,17 @@ public actor MessageReader {
     budget = SharedImageBudget(inline: body.rich?.inlineImages ?? [:])
   }
 
-  /// Shares the display budget of the messages shown together, before this one loads an image.
-  /// The Thread reserves the inline images there itself.
-  package func share(_ budget: SharedImageBudget) { self.budget = budget }
+  /// Shares the display budget of the messages shown together, before this one loads an image, and
+  /// takes the allowance of this opening of the message. The Thread reserves the inline images
+  /// itself. `returned` runs whenever remote images give their room back.
+  package func share(
+    _ budget: SharedImageBudget, _ allowance: RemoteImageAllowance,
+    returned: @escaping @Sendable () -> Void
+  ) {
+    self.budget = budget
+    self.allowance = allowance
+    self.returned = returned
+  }
 
   private func reserve(_ image: ReaderImage) -> Bool {
     guard budget.reserve(image) else {
@@ -273,7 +279,7 @@ public actor MessageReader {
   public func close() {
     closed = true
     for task in downloading.values { task.cancel() }
-    withdraw()
+    release()
   }
 
   public func download(at index: Int, protecting files: Set<String> = []) async throws -> String {
@@ -349,8 +355,11 @@ public actor MessageReader {
     if policy == .ask, let sender, !sender.isEmpty, allowedSenders.contains(sender) {
       policy = .always
     }
-    if policy == .never { consent = false }
-    if !authorized { withdraw() }
+    if policy == .never {
+      consent = false
+      allowance.forget()
+    }
+    if !authorized { release() }
   }
 
   public func loadImages() {
@@ -359,13 +368,14 @@ public actor MessageReader {
 
   private var authorized: Bool { !closed && (policy == .always || (policy == .ask && consent)) }
 
-  /// Gives up the remote images shown, as when their document goes away.
-  package func withdraw() {
+  /// Returns the room of the remote images shown, as when their document goes away.
+  package func release() {
     for task in pending.values { task.cancel() }
-    loaded.removeAll()
     displayed.removeAll()
+    guard !reserved.isEmpty else { return }
     budget.release(reserved)
     reserved = []
+    returned()
   }
 
   /// The isolated host reports occurrence indexes within one viewport of the visible area.
@@ -382,17 +392,14 @@ public actor MessageReader {
       let url = URL(string: images[index], encodingInvalidCharacters: false)
     else { return nil }
     let key = images[index]
-    if let image = loaded[key] {
+    if let image = allowance.image(key) {
       guard displayed.contains(index) || reserve(image) else { return nil }
       displayed.insert(index)
       return image
     }
-    guard !refused.contains(key), attempts < 20, pending.count < 6, pending[key] == nil else {
-      return nil
-    }
-    attempts += 1
-    let transport = transfer ?? makeTransfer()
-    transfer = transport
+    guard pending.count < 6, pending[key] == nil,
+      let transport = allowance.attempt(key, making: makeTransfer)
+    else { return nil }
     let task = Task {
       try Task.checkCancellation()
       return try await transport.image(url)
@@ -409,12 +416,12 @@ public actor MessageReader {
     guard !task.isCancelled, authorized else { return nil }
     var validation = ImageBudget()
     guard let data, let image = validation.admit(data, remote: true) else {
-      refused.insert(key)
+      allowance.refuse(key)
       return nil
     }
     guard nearby.contains(index), reserve(image) else { return nil }
     // A commit during the transfer refuses this request. The next one finds the image here.
-    loaded[key] = image
+    allowance.keep(image, for: key)
     displayed.insert(index)
     try await requireCurrent()
     guard authorized, nearby.contains(index) else { return nil }

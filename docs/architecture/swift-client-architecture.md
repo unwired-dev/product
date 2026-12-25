@@ -1336,8 +1336,9 @@ and Profile, by the provider's Thread identity and never by subject. A message
 opened outside Spam and Trash leaves out the Thread's messages there, and one
 opened from Spam or Trash shows only that folder's, even when an IMAP server has
 several for one role. Drafts stay out, as does everything in an IMAP Drafts folder,
-and copies of one IMAP message in several folders count once. Nothing is asked of
-the server.
+and copies of one IMAP message in several folders count once. An IMAP folder missing
+from the server's last folder list has no known role, so mail of the Thread saved only
+there makes the Thread unreadable rather than shorter. Nothing is asked of the server.
 
 [`InboxModel`](../../native/mail-client/Sources/MailPresentation/MailPresentation.swift)
 holds one `ThreadMessage` for each message. The open message's body loads first.
@@ -1357,7 +1358,10 @@ The messages of one Thread share one image budget, `SharedImageBudget`: 20 MiB a
 32 Mi pixels, inline and remote images together. An image that does not fit leaves its
 description until another message returns its room. A message with images other than
 the open one gives up its body once it is more than one screen away, keeps its height,
-and reads the body again when it comes near.
+and reads the body again when it comes near. A body still being read there stops. Its
+`RemoteImageAllowance` lasts as long as the Thread stays open: the transfers it made
+count toward the message's limit, and up to 20 MiB of the images of messages away from the
+screen, nearest first, are kept so that scrolling back transfers nothing again.
 
 Each formatted body has its own isolated web view, which exists only within that
 one-screen margin and takes its document's whole height, so only the reader scrolls

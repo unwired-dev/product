@@ -11,17 +11,19 @@ package final class SharedImageBudget: Sendable {
 
   package func reserve(_ image: ReaderImage) -> Bool { budget.withLock { $0.reserve(image) } }
 
-  package func release(_ images: [ReaderImage]) {
+  package func release(_ images: some Sequence<ReaderImage>) {
     budget.withLock { budget in images.forEach { budget.release($0) } }
   }
 
-  /// The body with the inline images that still fit, which it reserves. Each of the others gives
-  /// way to its description.
-  package func admit(_ body: ReaderBody) -> ReaderBody {
+  /// The body with the inline images it holds and those that still fit, which it reserves. Each of
+  /// the others gives way to its description.
+  package func admit(_ body: ReaderBody, holding held: Set<Int>) -> ReaderBody {
     guard let rich = body.rich else { return body }
     var admitted = [Int: ReaderImage]()
     let images = rich.inlineImages.sorted { $0.key < $1.key }
-    for (index, image) in images where reserve(image) { admitted[index] = image }
+    for (index, image) in images where held.contains(index) || reserve(image) {
+      admitted[index] = image
+    }
     guard admitted.count < images.count else { return body }
     var document = ""
     var rest = rich.document[...]

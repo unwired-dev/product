@@ -610,7 +610,9 @@ import Observation
             return
           }
           if result !== previous, let images = self?.images {
-            await result.share(images)
+            await result.share(images, message.remote) { [weak self] in
+              Task { @MainActor in self?.offerImages() }
+            }
             guard !Task.isCancelled else { return await result.close() }
             message.show(result.body, within: images)
           }
@@ -656,11 +658,23 @@ import Observation
     }
   }
 
-  /// Away from the screen, a message with images gives up its body, so that the images of a long
-  /// Thread do not add up.
+  /// Away from the screen, a message stops reading its body. One with images gives it up, so that
+  /// the images of a long Thread do not add up. Its remote images stay near at hand, as far as those
+  /// of the messages around it leave room, because one opening can only transfer so much.
   private func rest(_ message: ThreadMessage) {
-    guard message.holdsImages || remoteImages(for: message)?.authorized == true else { return }
-    offerImages(after: message.close())
+    guard
+      message.body == nil || message.holdsImages
+        || remoteImages(for: message)?.authorized == true,
+      let place = thread.firstIndex(where: { $0 === message })
+    else { return }
+    message.close()
+    var kept = 0
+    for (_, other) in thread.enumerated().sorted(by: { abs($0.0 - place) < abs($1.0 - place) })
+    where !other.near && other !== open {
+      kept += other.remote.bytes
+      if kept > RemoteImageAllowance.keptLimit { other.remote.forget() }
+    }
+    offerImages()
   }
 
   /// Plain text shows no images. Its document shows them again, as far as they still fit.
@@ -668,19 +682,22 @@ import Observation
     if message.fallback {
       message.release()
       let presentation = message.presentation
-      offerImages(after: Task { await presentation?.withdraw() })
+      Task { await presentation?.release() }
+      offerImages()
     } else {
       message.admit(within: images)
     }
   }
 
   /// Images that did not fit take the room that other messages returned.
-  private func offerImages(after returned: Task<Void, Never>) {
+  private func offerImages() {
+    let shown = thread.filter { $0.near || $0 === open }
+    for message in shown where message.heldBack && !message.fallback {
+      message.admit(within: images)
+    }
     Task {
-      await returned.value
-      for message in thread where message.near || message === open {
-        if message.heldBack, !message.fallback { message.admit(within: images) }
-        if await message.presentation?.takeHeldBack() == true { message.readings += 1 }
+      for message in shown where await message.presentation?.takeHeldBack() == true {
+        message.readings += 1
       }
     }
   }
@@ -737,9 +754,10 @@ import Observation
     }
     next.insert(open, at: place ?? next.endIndex)
     let ids = Set(next.map(\.id))
-    let gone = thread.filter { !ids.contains($0.id) }.map { $0.close() }
+    let gone = thread.filter { !ids.contains($0.id) }
+    gone.forEach { $0.close() }
     thread = next
-    if !gone.isEmpty { offerImages(after: Task { for closing in gone { await closing.value } }) }
+    if !gone.isEmpty { offerImages() }
   }
 
   /// The open message, once its opening marks nothing more. A list that replaces this one passes
@@ -1083,7 +1101,10 @@ import Observation
   @ObservationIgnored fileprivate var reading: Task<Void, Never>?
   // The body with every inline image, and what the images shown reserved.
   @ObservationIgnored private var full: ReaderBody?
-  @ObservationIgnored private var reserved: (images: [ReaderImage], budget: SharedImageBudget)?
+  @ObservationIgnored private var reserved = [Int: ReaderImage]()
+  @ObservationIgnored private var budget: SharedImageBudget?
+  /// The remote images of this opening of the message.
+  @ObservationIgnored fileprivate let remote = RemoteImageAllowance()
   /// Tells documents that show different images apart.
   private(set) var admissions = 0
 
@@ -1098,24 +1119,25 @@ import Observation
   }
 
   fileprivate func show(_ body: ReaderBody, within budget: SharedImageBudget) {
+    release()
     full = body
     if fallback { self.body = body } else { admit(within: budget) }
   }
 
   fileprivate func admit(within budget: SharedImageBudget) {
     guard let full else { return }
-    release()
-    let shown = body?.rich?.inlineImages.count
-    let next = budget.admit(full)
-    reserved = (next.rich?.inlineImages.values.map(\.self) ?? [], budget)
+    let shown = body?.rich?.inlineImages.keys
+    let next = budget.admit(full, holding: Set(reserved.keys))
+    reserved = next.rich?.inlineImages ?? [:]
+    self.budget = budget
     body = next
-    if let shown, shown != next.rich?.inlineImages.count { admissions += 1 }
+    if let shown, shown != next.rich?.inlineImages.keys { admissions += 1 }
   }
 
   /// Returns the room of the inline images.
   fileprivate func release() {
-    if let reserved { reserved.budget.release(reserved.images) }
-    reserved = nil
+    budget?.release(reserved.values)
+    reserved = [:]
   }
 
   fileprivate func hide() {
@@ -1124,13 +1146,11 @@ import Observation
     body = nil
   }
 
-  /// Keeps the message's place in the Thread, but nothing of its body. Ends once its remote images
-  /// returned their room too.
-  @discardableResult fileprivate func close() -> Task<Void, Never> {
+  /// Keeps the message's place in the Thread, but nothing of its body.
+  fileprivate func close() {
     reading?.cancel()
     hide()
-    let presentation = presentation
-    self.presentation = nil
-    return Task { await presentation?.close() }
+    if let presentation { Task { await presentation.close() } }
+    presentation = nil
   }
 }

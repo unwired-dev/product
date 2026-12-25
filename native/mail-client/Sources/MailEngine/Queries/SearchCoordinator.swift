@@ -474,11 +474,15 @@ public actor SearchCoordinator {
 
   private func superseded(_ scope: MailboxScope, since revision: Int) async -> Bool {
     guard let source = sources[scope] else { return false }
+    let token = request
     do {
       let (saved, _, _) = try await source.worker.savedState(view, in: source.inbox)
       return saved.revision.number > revision
     } catch MailboxFailure.deviceRevoked {
       _ = await revoke()
+      return false
+    } catch MailboxFailure.locked {
+      if request == token { observer?.yield(.locked(scope)) }
       return false
     } catch MailboxFailure.conflict {
       // Another commit overtook this read as well.

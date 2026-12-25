@@ -101,7 +101,10 @@ extension MailboxWorker {
     let folder = opened.source.imap?.folder
     if let folder, status.draftFolders.contains(folder) { return [] }
     let side = saved.removed(opened)
-    var copies: Set = [opened.source.copy]
+    if side == nil { try await requireRoles(of: saved, thread: thread, in: inbox) }
+    // The saved scan can know the opened message's Message-ID from history alone.
+    let enriched = saved.rows.first { $0.id == opened.id }
+    var copies: Set = [opened.source.copy, enriched?.source.copy]
     return saved.rows.sorted(by: MailboxProjection.Row.newer).filter { row in
       row.id != opened.id && saved.removed(row) == side
         // A server can have several Trash or Spam folders.
@@ -110,6 +113,34 @@ extension MailboxWorker {
         && !(status.graph && row.message.isLegacySentDraft)
         && (row.source.copy.map { copies.insert($0).inserted } ?? true)
     }
+  }
+
+  /// A partial LIST keeps the saved mail of a folder it leaves out, but not its role. The Thread's
+  /// mail there could be a draft or in Trash, unless a listed folder holds the same message.
+  private func requireRoles(of saved: MailboxProjection, thread: String, in inbox: Inbox)
+    async throws
+  {
+    let (base, state, initial) = try await savedState(.pins, in: inbox)
+    guard base.revision.number == saved.coverage.first?.revision else {
+      throw MailboxFailure.conflict
+    }
+    guard let imap = state.imap else { return }
+    let listed = Set(imap.folders.map { Data($0.name.utf8) })
+    let kept = imap.mailboxes.map(\.name) + (imap.history ?? []).map(\.folder)
+    var coverage = initial
+    coverage.folders = Set(kept).filter { !listed.contains(Data($0.utf8)) }.sorted()
+    guard !coverage.folders.isEmpty else { return }
+    coverage.revealed = .max
+    let copies = Set(saved.rows.compactMap(\.source.copy))
+    let rows = try await savedRows(
+      state, window: inbox.id, allFolders: true, scan: true, previous: nil, coverage: &coverage)
+    try await validateScan(base)
+    guard !coverage.partial,
+      rows.values.allSatisfy({ row in
+        row.message.thread?.rawValue != thread || row.message.isDraft
+          || row.copy.map(copies.contains) == true
+      })
+    else { throw MailboxFailure.unavailable }
   }
 
   /// One revision for the requested windows, history, overlays and saved bodies.
