@@ -57,7 +57,8 @@ private final class ReportingHTTPDelegate: NSObject, URLSessionTaskDelegate, @un
   private var blocked = false
   private var unreadable = false
   private var revokingGeneration: Int?
-  private var unsavedDeletion = false
+  /// The installation whose deletion request the saved state does not hold yet.
+  private var unsavedDeletion: String?
 
   init(
     persistence: ReportingPersistence, directory: URL, base: URL?, available: Bool,
@@ -118,16 +119,32 @@ private final class ReportingHTTPDelegate: NSObject, URLSessionTaskDelegate, @un
       try? purgeCache()
       throw ReportingError.unavailable
     }
+    var recovered = false
+    if let requested = requestedDeletion, document.deletion == "idle" {
+      if stored != nil, requested.isEmpty || requested == value.installationId {
+        document.deletion = "pending"
+        recovered = true
+      } else if !value.everEnabled {
+        // A restore without the Keychain item leaves no credential for the requested deletion.
+        document.deletion = "missing"
+        recovered = true
+      }
+    }
     let pendingDeletion = ["pending", "offline", "failed"].contains(document.deletion)
     if pendingDeletion { blockCollection() }
-    if (pendingWithdrawal || !available || blocked) && value.enabled {
+    if recovered || ((pendingWithdrawal || !available || blocked) && value.enabled) {
       value.enabled = false
       value.generation += 1
       value.revocationPending = value.revocationPending || (pendingDeletion && value.everEnabled)
       document.queue = []
       value.document = try document.encoded()
       value.native = []
-      try persist(value)
+      do { try persist(value) } catch {
+        guard recovered, stored != nil else { throw error }
+        // The request file keeps the deletion until a later save succeeds.
+        if pendingDeletion { document.deletion = "failed" }
+        value.document = try document.encoded()
+      }
       if hasMarker { try? Data(String(value.generation).utf8).write(to: marker, options: .atomic) }
     } else if stored == nil {
       try persist(value)
@@ -138,6 +155,11 @@ private final class ReportingHTTPDelegate: NSObject, URLSessionTaskDelegate, @un
 
   private func persist(_ value: State) throws {
     try persistence.write(JSONEncoder().encode(value))
+    // Every saved value comes from `load`, which has applied the request.
+    if requestedDeletion != nil {
+      unsavedDeletion = nil
+      try? FileManager.default.removeItem(at: deletionMarker)
+    }
   }
 
   private func advance(_ value: inout State) throws {
@@ -245,6 +267,8 @@ private final class ReportingHTTPDelegate: NSObject, URLSessionTaskDelegate, @un
       value.credential = identity.credential
       document = ReportingDocument()
     }
+    // The credential that is missing belonged to an earlier installation, not to this one.
+    if enabled && document.deletion == "missing" { document.deletion = "idle" }
     try advance(&value)
     value.enabled = enabled
     value.everEnabled = value.everEnabled || enabled
@@ -294,20 +318,21 @@ private final class ReportingHTTPDelegate: NSObject, URLSessionTaskDelegate, @un
     return true
   }
 
-  /// A deletion request that the saved state does not hold yet, also after a restart.
-  fileprivate var hasUnsavedDeletion: Bool {
-    unsavedDeletion || FileManager.default.fileExists(atPath: deletionMarker.path)
+  /// Survives a restart, unlike `unsavedDeletion`. Empty when the installation was unreadable.
+  private var requestedDeletion: String? {
+    if let unsavedDeletion { return unsavedDeletion }
+    guard FileManager.default.fileExists(atPath: deletionMarker.path) else { return nil }
+    return (try? String(contentsOf: deletionMarker, encoding: .utf8)) ?? ""
   }
 
-  fileprivate func requestDeletion(generation: Int) throws {
-    unsavedDeletion = true
+  fileprivate func requestDeletion() throws {
+    let installation = (try? load())?.installationId ?? ""
+    unsavedDeletion = installation
+    blockCollection()
     try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    try? Data().write(to: deletionMarker, options: .atomic)
-    guard
-      try save(generation: generation, document: ReportingDocument(deletion: "pending").encoded())
-    else { throw ReportingError.stale }
-    unsavedDeletion = false
-    try? FileManager.default.removeItem(at: deletionMarker)
+    try? Data(installation.utf8).write(to: deletionMarker, options: .atomic)
+    _ = try load()
+    try purgeCache()
   }
 
   private func synchronizeCollector(_ value: State) throws {
@@ -545,8 +570,6 @@ private final class ReportingHTTPDelegate: NSObject, URLSessionTaskDelegate, @un
       let enabled = snapshot["enabled"] as? Bool
     else { throw ReportingError.unavailable }
     let document = try ReportingDocument.decode(snapshot["document"] as? String, now: store.now())
-    let outstanding = ["pending", "offline", "failed"].contains(document.deletion)
-    if store.hasUnsavedDeletion && !outstanding { return (false, generation, "failed") }
     return (enabled, generation, document.deletion)
   }
 
@@ -557,19 +580,9 @@ private final class ReportingHTTPDelegate: NSObject, URLSessionTaskDelegate, @un
     if !enabled { _ = store.read() }
   }
 
-  public func beginDeletion(generation: Int) throws {
-    do { try store.requestDeletion(generation: generation) } catch {
-      try store.disableForAccountRemoval()
-      throw error
-    }
-  }
+  public func beginDeletion() throws { try store.requestDeletion() }
 
   public func delete(generation: Int) async throws {
-    var generation = generation
-    if store.hasUnsavedDeletion {
-      try beginDeletion(generation: generation)
-      generation = try state().generation
-    }
     var phase: String
     do {
       let result = try await store.request(operation: "delete", body: "{}", generation: generation)

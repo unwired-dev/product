@@ -1110,7 +1110,8 @@ decides for what cannot be customized in a provided control:
   Settings pages' 44pt glass Back at the top of the sign-in column, because Welcome holds the
   error reporting choice.
 - **Privacy & Data during account setup:** the iPhone and iPad device approval and first mailbox
-  screens add a plain Privacy & Data link beside Sign Out, which their frames do not draw. An
+  screens add a plain Privacy & Data link beside Sign Out, and the Recovery Key step adds one
+  beside Confirm that opens a sheet. Their frames do not draw it. An
   updated device can wait there with the legacy app's error reporting on. On the Mac, Settings
   opens to the same page.
 - **Error Reporting reinstall note:** Off and On also say that a reinstall removes the ability to

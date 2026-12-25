@@ -704,24 +704,66 @@ private final class Receiver: URLProtocol, @unchecked Sendable {
 
 @Test(.hangLimit) @MainActor func aDeletionTheDeviceCannotSaveStaysFailedUntilARetry() async throws {
   let device = ReportingDevice()
-  let reporting = ReportingSettings(device.open())
+  let policy = device.open()
+  let reporting = ReportingSettings(policy)
   reporting.refresh()
   reporting.setEnabled(true)
-  #expect(reporting.state?.enabled == true)
-  device.refusals = 1
+  policy.record(SessionFailure.unavailable)
+  let enabled = device.data
+  device.refusals = .max
   await reporting.deleteReports()
   #expect(reporting.state?.enabled == false && reporting.state?.deletion == .failed)
   #expect(!device.collector.active)
   reporting.setEnabled(true)
   #expect(reporting.state?.enabled == false)
-  let restarted = ReportingSettings(device.open())
+  // The saved choice is still on, so only the request file keeps the restarted app from collecting.
+  #expect(device.data == enabled)
+  let cache = device.directory.appending(path: "collector")
+  try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
+  let reopened = device.open()
+  let restarted = ReportingSettings(reopened)
   restarted.refresh()
   #expect(restarted.state?.enabled == false && restarted.state?.deletion == .failed)
+  #expect(!device.collector.active && !FileManager.default.fileExists(atPath: cache.path))
+  await restarted.flush()
+  #expect(restarted.state?.deletion == .failed)
+  device.refusals = 0
+  reopened.record(SessionFailure.unavailable)
+  restarted.refresh()
+  #expect(restarted.state?.enabled == false && restarted.state?.deletion == .pending)
+  let saved = String(decoding: try #require(device.data), as: UTF8.self)
+  #expect(!saved.contains("operation-failed"))
   await restarted.flush()
   #expect(restarted.state?.deletion == .complete)
   let finished = ReportingSettings(device.open())
   finished.refresh()
   #expect(finished.state?.deletion == .complete)
+}
+
+@Test(.hangLimit) @MainActor func aRestoredDeletionRequestWithoutItsCredentialNeverCompletes()
+  async throws
+{
+  let device = ReportingDevice()
+  let reporting = ReportingSettings(device.open())
+  reporting.refresh()
+  reporting.setEnabled(true)
+  device.refusals = .max
+  await reporting.deleteReports()
+  #expect(reporting.state?.deletion == .failed)
+  // A restore brings the request file back, but not the device-only Keychain item.
+  device.data = nil
+  device.refusals = 0
+  let restored = ReportingSettings(device.open())
+  await restored.flush()
+  #expect(restored.state?.enabled == false && restored.state?.deletion == .missing)
+  let restarted = ReportingSettings(device.open())
+  await restarted.flush()
+  #expect(restarted.state?.deletion == .missing)
+  // The new installation can report and delete for itself.
+  restarted.setEnabled(true)
+  #expect(restarted.state?.enabled == true && restarted.state?.deletion == .idle)
+  await restarted.deleteReports()
+  #expect(restarted.state?.deletion == .complete)
 }
 
 @Test(.hangLimit) @MainActor func withdrawalCancelsAndPurgesBeforeReopening()
