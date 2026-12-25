@@ -76,7 +76,9 @@ receiver; restart retries withdrawal until acknowledgement. The Swift client wri
 deletion request and its installation UUID to a second file before it changes the Keychain,
 and removes the file once the Keychain holds the request. While the file exists, loading keeps
 collection closed, clears waiting reports and advances the generation, whatever consent the
-Keychain still holds. A refused save shows as a failed request, also after a restart. A file
+Keychain still holds. A refused save shows as a failed request, also after a restart, and each try writes a file
+that could not be written before. If neither can be written, collection stays closed only in
+the current process. A file
 restored without its Keychain credential shows missing deletion access and never completes.
 An installation that
 never opted in does not send a capability for revoke, delete or status. Its deletion

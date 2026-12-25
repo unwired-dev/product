@@ -712,8 +712,13 @@ private final class Receiver: URLProtocol, @unchecked Sendable {
   policy.record(SessionFailure.unavailable)
   let enabled = device.data
   device.refusals = .max
+  // Neither the Keychain nor the request file can be written at first.
+  try Data().write(to: device.directory)
   await reporting.deleteReports()
   #expect(reporting.state?.enabled == false && reporting.state?.deletion == .failed)
+  try FileManager.default.removeItem(at: device.directory)
+  await reporting.flush()
+  #expect(reporting.state?.deletion == .failed)
   #expect(!device.collector.active)
   reporting.setEnabled(true)
   #expect(reporting.state?.enabled == false)

@@ -141,8 +141,12 @@ private final class ReportingHTTPDelegate: NSObject, URLSessionTaskDelegate, @un
       value.native = []
       do { try persist(value) } catch {
         guard recovered, stored != nil else { throw error }
-        // The request file keeps the deletion until a later save succeeds.
-        if pendingDeletion { document.deletion = "failed" }
+        // The request file keeps the deletion until a later save succeeds. Each try writes it again,
+        // in case the first write also failed.
+        if pendingDeletion {
+          document.deletion = "failed"
+          keepRequest(value.installationId)
+        }
         value.document = try document.encoded()
       }
       if hasMarker { try? Data(String(value.generation).utf8).write(to: marker, options: .atomic) }
@@ -327,12 +331,16 @@ private final class ReportingHTTPDelegate: NSObject, URLSessionTaskDelegate, @un
 
   fileprivate func requestDeletion() throws {
     let installation = (try? load())?.installationId ?? ""
-    unsavedDeletion = installation
+    keepRequest(installation)
     blockCollection()
-    try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    try? Data(installation.utf8).write(to: deletionMarker, options: .atomic)
     _ = try load()
     try purgeCache()
+  }
+
+  private func keepRequest(_ installation: String) {
+    unsavedDeletion = installation
+    try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    try? Data(installation.utf8).write(to: deletionMarker, options: .atomic)
   }
 
   private func synchronizeCollector(_ value: State) throws {
