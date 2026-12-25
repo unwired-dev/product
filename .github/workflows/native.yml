@@ -86,6 +86,16 @@ jobs:
           cp native/private-inbox/Package.resolved native/mail-client/
           swift test --package-path native/mail-client --force-resolved-versions \
             --cache-path "$HOME/Library/Caches/org.swift.swiftpm"
+      # Ubuntu skips Darwin-only distribution contracts (TestFlight, archive inventories, native
+      # licences and bundled notices); run those four suites here while workspace deps are installed.
+      - name: Check macOS distribution contracts
+        if: ${{ !cancelled() }}
+        run: >-
+          node --test
+          scripts/testflight.test.mjs
+          scripts/archive-inventory.test.mjs
+          scripts/native-licence-inventory.test.mjs
+          scripts/third-party-notices.test.mjs
       - name: Verify native reporting persistence and transport contracts
         if: ${{ !cancelled() }}
         timeout-minutes: 25
@@ -116,12 +126,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with:
-          node-version: 24
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
       - name: Cache SwiftPM checkouts
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -146,20 +150,6 @@ jobs:
           gem install xcodeproj --version 1.28.1 --no-document --install-dir "$RUNNER_TEMP/native-gems"
           echo "GEM_PATH=$RUNNER_TEMP/native-gems:$(ruby -e 'puts Gem.path.join(":")')" >> "$GITHUB_ENV"
           echo "RUBY=$(command -v ruby)" >> "$GITHUB_ENV"
-      # The fallback hosts stay out, so these checks cannot start to need them.
-      - name: Install dependencies without the legacy hosts
-        run: >-
-          pnpm install --frozen-lockfile --strict-peer-dependencies
-          --filter '!@private-email/mobile' --filter '!@private-email/macos'
-      # Ubuntu skips Darwin-only distribution contracts (TestFlight, archive inventories, native
-      # licences and bundled notices); run those four suites here while workspace deps are installed.
-      - name: Check macOS distribution contracts
-        run: >-
-          node --test
-          scripts/testflight.test.mjs
-          scripts/archive-inventory.test.mjs
-          scripts/native-licence-inventory.test.mjs
-          scripts/third-party-notices.test.mjs
       - name: Check Swift pilot dependencies and direct imports
         run: |
           ruby apps/apple/create-project.rb

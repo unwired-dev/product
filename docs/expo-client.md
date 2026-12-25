@@ -455,11 +455,11 @@ which dominates the duration, is not paid serially:
   for Ubuntu comparison. These jobs need no JavaScript installation.
 
 The [Native workflow](../.github/workflows/native.yml) holds the checks that outlive
-this host and installs the workspace without either legacy app. `Swift package tests` runs
-the package tests and native error reporting tests, reusing cached `.build` directories.
-`Swift archives` runs the Darwin-only distribution contracts, the iPhone and iPad test
-compile and the Release archive checks. The required `Swift client` check passes when both
-do. `Native storage checks` runs the storage runner contracts and the
+this host. `Swift package tests` installs the workspace without either legacy app and runs
+the package tests, the Darwin-only distribution contracts and the native error reporting
+tests, reusing cached `.build` directories. `Swift archives` compiles the package tests for
+iPhone and iPad and checks the Release archives, without workspace JavaScript packages. The
+required `Swift client` check passes when both do. `Native storage checks` runs the storage runner contracts and the
 [private storage checks](private-inbox-storage.md#verification) without installing
 workspace JavaScript packages.
 
