@@ -52,6 +52,14 @@ const decodeSegment = Schema.decodeUnknownSync(
   ),
 );
 
+// A native history page with its messages, whose other fields pass through unread.
+const decodePage = Schema.decodeUnknownSync(
+  Schema.StructWithRest(
+    Schema.Struct({ messages: Schema.Array(Schema.Unknown) }),
+    [Schema.Record(Schema.String, Schema.Unknown)],
+  ),
+);
+
 const savedMessages = (imap: Imap, folder: string) =>
   [...imap.segments.values()].flatMap((segment) =>
     decodeSegment(segment).filter((message) => message.folder === folder),
@@ -452,6 +460,33 @@ describe('imap historical metadata backfill', () => {
     expect(saved).toContain(arrived);
     expect(saved).not.toContain(expunged[0]);
     expect(saved).not.toContain(expunged[1]);
+  });
+
+  it('saves only the messages of its range when a page reports another', async () => {
+    expect.hasAssertions();
+    const imap = createImap();
+    const uids = fill(imap, 'INBOX', 501);
+    const read = imap.native.imapHistory;
+    vi.spyOn(imap.native, 'imapHistory').mockImplementationOnce(
+      async (mailbox, request) => {
+        const page = decodePage(await read(mailbox, request));
+        const oldest = decodePage(
+          await read(mailbox, { ...request, below: uids[1] }),
+        );
+        return { ...page, messages: [...page.messages, ...oldest.messages] };
+      },
+    );
+    const inbox = createImapInbox(imap.native);
+    await inbox.load();
+
+    await expect(completed(inbox)).resolves.toStrictEqual({
+      downloaded: 501,
+      total: 501,
+      complete: true,
+    });
+    const saved = savedUids(imap, 'INBOX');
+    expect(saved).toHaveLength(501);
+    expect(new Set(saved)).toStrictEqual(new Set(uids));
   });
 
   it('removes mail expunged from a segment already checked during backfill', async () => {
