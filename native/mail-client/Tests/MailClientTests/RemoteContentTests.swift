@@ -51,6 +51,47 @@ import WebKit
   }
 
   @Test(.hangLimit) @MainActor
+  func imagesBesideTheScreenLoadOnceScrolledTo() async throws {
+    let cells = (1...80).map { "<td>\($0)</td>" }.joined()
+    let body = readerBody(
+      html: """
+        <p>Plan</p><img src='https://images.example/near' alt='Map'>
+        <table><tr>\(cells)<td><img src='https://images.example/beside' alt='Tram'></td></tr></table>
+        """, text: nil)
+    let images = Images()
+    let reader = MessageReader(body: body, sender: nil, transfer: { images }, validate: {})
+    let configuration = WKWebViewConfiguration()
+    configuration.websiteDataStore = .nonPersistent()
+    configuration.defaultWebpagePreferences.allowsContentJavaScript = false
+    let view = WKWebView(
+      frame: CGRect(x: 0, y: 0, width: 340, height: 320), configuration: configuration)
+    let window = NSWindow(
+      contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = view
+    window.orderFrontRegardless()
+    defer { window.close() }
+    let host = RemoteImageHost()
+    defer { host.stop() }
+    host.attach(to: view)
+    host.move(to: 0...320)
+    let loaded = Loaded()
+    view.navigationDelegate = loaded
+    view.loadHTMLString(try #require(body.rich).document, baseURL: nil)
+    var finished = loaded.done.stream.makeAsyncIterator()
+    _ = await finished.next()
+    host.update(RemoteImageAccess(reader: reader, policy: .always, consent: false, withdrawals: 0))
+    await host.observe(label: "Image not loaded")
+    try await waitUntil { await images.paths == ["/near"] }
+    // Nothing may ask the other host yet, and no event marks that.
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(await images.paths == ["/near"])
+    _ = try await view.callAsyncJavaScript(
+      "scrollTo(document.documentElement.scrollWidth, 0)", contentWorld: .defaultClient)
+    try await waitUntil { await images.paths == ["/near", "/beside"] }
+  }
+
+  @Test(.hangLimit) @MainActor
   func authorizedImagesLoadOnlyNearTheVisibleText() async throws {
     let stops = (1...200).map { "<p>Lisbon stop \($0)</p>" }.joined()
     // Newsletters often leave images without a description.

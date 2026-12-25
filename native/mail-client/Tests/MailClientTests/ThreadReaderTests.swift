@@ -176,11 +176,46 @@
           owner: MailboxOwner(IMAPFixture().scope, profile: "personal"))
       ]
       #expect(try await found(leaving) == archived + ["1.1.Sent"])
+      // It has arrived, and Trash was not read since. Undo then returns it to an Inbox not read yet.
+      let trashed = try #require(leaving.pending?.first)
+      leaving.finish(.init(item: trashed, absent: false, moved: .init(uidValidity: 1, uid: 9)))
+      #expect(leaving.pending?.isEmpty == true)
+      #expect(try await found(leaving) == archived + ["1.1.Sent"])
+      let undone = IMAPState.Intent(
+        id: UUID().uuidString, action: .init(kind: .restore, destination: "INBOX"),
+        message: saved(9, "Trash", at: 8, "8"), attempts: 0, owner: trashed.owner)
+      leaving.pending = [undone]
+      leaving.finish(.init(item: undone, absent: false, moved: nil))
+      #expect(try await found(leaving) == ["1.8.Virtual"] + archived + ["1.1.Sent"])
 
       // Its copy says nothing about a folder that LIST leaves out.
       var unlisted = state(of: boxes)
       unlisted.folders.removeAll { $0.name == "Trash" }
       await #expect(throws: MailboxFailure.unavailable) { try await found(unlisted) }
+      // Junk's own copy names another Thread, but could be in Trash all the same.
+      unlisted = state(of: boxes)
+      unlisted.folders.removeAll { $0.name == "Junk" }
+      await #expect(throws: MailboxFailure.unavailable) { try await found(unlisted) }
+      // A draft is one wherever it is, though the virtual folder does not mark its copy.
+      unlisted = state(of: boxes)
+      unlisted.folders.removeAll { $0.name == "Drafts" }
+      #expect(try await found(unlisted) == ["1.2.INBOX"] + archived + ["1.1.Sent"])
+    }
+
+    @Test func twoMessagesOfOneSecondInOneFolderBothCount() async throws {
+      let imap = IMAPFixture()
+      var sent = [saved(1, "Sent", at: 2, "2"), saved(2, "Sent", at: 2, "3")]
+      sent[1].messageID = nil
+      let state = state(of: [
+        ("INBOX", nil, [saved(1, "INBOX", at: 1, "1")]), ("Sent", "sent", sent),
+      ])
+      _ = try await imap.commit(
+        document: state.encoded(over: nil), expectedRevision: imap.read().revision)
+      let window = try SearchCoordinator(
+        account: imap.scope.account, profile: "personal",
+        workers: [MailboxWorker(mailbox: imap, profile: "personal")])
+      #expect(try await Set(companions(of: "1.1.INBOX", in: window)) == ["1.1.Sent", "1.2.Sent"])
+      await window.close()
     }
 
     @Test func anIMAPThreadCountsCopiesInSeveralFoldersOnce() async throws {

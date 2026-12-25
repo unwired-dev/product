@@ -42,12 +42,15 @@ struct IMAPState: Codable, Sendable {
         && id.utf8.elementsEqual("\(uidValidity).\(uid).\(folder)".utf8)
     }
 
-    /// Whether this is a server's copy of the same message in another folder. An older window can
-    /// lack the Message-ID.
+    /// Whether this is a server's copy of the same message. An older window can lack the
+    /// Message-ID. The time then tells copies in two folders apart from two messages in one.
     func repeats(_ other: Self) -> Bool {
-      address == other.address && subject == other.subject
-        && (messageID == nil || other.messageID == nil
-          ? receivedAt == other.receivedAt : messageID == other.messageID)
+      if id == other.id { return true }
+      guard address == other.address, subject == other.subject else { return false }
+      guard let messageID, let known = other.messageID else {
+        return receivedAt == other.receivedAt && folder != other.folder
+      }
+      return messageID == known
     }
 
     var row: InboxMessage {
@@ -75,6 +78,8 @@ struct IMAPState: Codable, Sendable {
     let whole: Bool?
     let synchronizedAt: String?
     var departures: [Departure]?
+    // Messages this device moved here since the folder was last read, as they were before.
+    var arrivals: [Message]?
 
     // The Inbox can lose a UID before history downloads it, or after history prunes it.
     // Keep only its identity, bounded like the window and scoped to this UIDVALIDITY.

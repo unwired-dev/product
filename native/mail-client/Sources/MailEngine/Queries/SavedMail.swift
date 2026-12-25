@@ -57,6 +57,13 @@ extension InboxState {
 }
 
 extension IMAPState {
+  /// The folders with saved mail that the server's last folder list leaves out.
+  var unlisted: [String] {
+    let known = Set(folders.map { Data($0.name.utf8) })
+    let kept = mailboxes.map(\.name) + (history ?? []).map(\.folder)
+    return Set(kept).filter { !known.contains(Data($0.utf8)) }.sorted()
+  }
+
   func pass(_ folder: String) -> History? {
     guard let pass = history?.first(where: { $0.folder.utf8.elementsEqual(folder.utf8) }),
       cache(folder).map({ $0.uidValidity == pass.uidValidity }) != false
@@ -110,18 +117,20 @@ extension MailboxWorker {
     func virtual(_ row: MailboxProjection.Row) -> Bool {
       row.source.imap.map { status.virtualFolders.contains($0.folder) } == true
     }
-    let listed = saved.rows.filter { !virtual($0) }.compactMap(\.source.imap)
-    var removed: [IMAPState.Message]? = []
+    // A message found only there counts once it is known to be in none of those folders.
+    var elsewhere: [IMAPState.Message]? = []
     if !alone {
-      try await requireRoles(of: saved, thread: thread, listed: listed, in: inbox)
-      if saved.rows.contains(where: virtual) {
-        removed = try await protectedMail(of: saved, in: inbox)
+      let copies = saved.rows.filter(virtual).compactMap(\.source.imap)
+      let listed = saved.rows.filter { !virtual($0) }.compactMap(\.source.imap)
+      let drafts = try await unlistedDrafts(
+        of: saved, thread: thread, listed: listed, copies: copies, in: inbox)
+      if !copies.isEmpty {
+        elsewhere = try await protectedMail(of: saved, in: inbox).map { $0 + drafts + listed }
       }
     }
-    // A message found only there counts once it is known to be in none of those folders.
     func belongs(_ row: MailboxProjection.Row) -> Bool {
       guard virtual(row), let copy = row.source.imap else { return true }
-      return removed.map { !($0 + listed).contains(where: copy.repeats) } == true
+      return elsewhere?.contains(where: copy.repeats) == false
     }
     // The saved scan can know the opened message's Message-ID from history alone.
     let enriched = saved.rows.first { $0.id == opened.id }
@@ -140,40 +149,44 @@ extension MailboxWorker {
     }
   }
 
-  /// A partial LIST keeps the saved mail of a folder it leaves out, but not its role. The Thread's
-  /// mail there could be a draft or in Trash, unless a listed folder holds the same message itself.
-  private func requireRoles(
-    of saved: MailboxProjection, thread: String, listed: [IMAPState.Message], in inbox: Inbox
-  ) async throws {
-    let rows = try await savedMail(of: saved, in: inbox) { imap, _ in
-      let known = Set(imap.folders.map { Data($0.name.utf8) })
-      let kept = imap.mailboxes.map(\.name) + (imap.history ?? []).map(\.folder)
-      return Set(kept).filter { !known.contains(Data($0.utf8)) }.sorted()
-    }
+  /// The drafts in folders that a partial LIST leaves out. Such a folder keeps its saved mail, but
+  /// not its role. Other mail of the Thread there, or that a virtual folder repeats, could be in
+  /// Trash, unless a listed folder holds the same message itself.
+  private func unlistedDrafts(
+    of saved: MailboxProjection, thread: String, listed: [IMAPState.Message],
+    copies: [IMAPState.Message], in inbox: Inbox
+  ) async throws -> [IMAPState.Message] {
+    let rows = try await savedMail(of: saved, in: inbox) { imap, _ in imap.unlisted }
     guard
       rows.allSatisfy({ row in
-        row.message.thread?.rawValue != thread || row.message.isDraft
-          || row.imap.map { listed.contains(where: $0.repeats) } == true
+        guard !row.message.isDraft, let copy = row.imap else { return true }
+        return row.message.thread?.rawValue != thread && !copies.contains(where: copy.repeats)
+          || listed.contains(where: copy.repeats)
       })
     else { throw MailboxFailure.unavailable }
+    return rows.filter(\.message.isDraft).compactMap(\.imap)
   }
 
   /// All mail of the Spam, Trash and Drafts folders, whichever Thread it names, and what is on its
-  /// way there. Nil until all of it was saved once.
+  /// way there or arrived since they were read. Nil until all of it was saved once, also of the
+  /// folders that a partial LIST leaves out.
   private func protectedMail(of saved: MailboxProjection, in inbox: Inbox) async throws
     -> [IMAPState.Message]?
   {
     var leaving: [IMAPState.Message]? = []
     let rows = try await savedMail(of: saved, in: inbox) { imap, status in
       let folders = status.folders.filter { $0 != "INBOX" && status.protectedFolders.contains($0) }
-      let whole = folders.allSatisfy {
-        imap.pass($0)?.complete == true || imap.cache($0)?.whole == true
+      // Without its window, nothing says what arrived in a folder since.
+      let whole = (folders + imap.unlisted).allSatisfy { folder in
+        imap.cache(folder).map { $0.whole == true || imap.pass(folder)?.complete == true } == true
       }
-      leaving =
-        whole
-        ? (imap.pending ?? []).filter {
-          $0.action.destination.map(status.protectedFolders.contains) == true
-        }.map(\.message) : nil
+      let pending = (imap.pending ?? []).filter {
+        $0.action.destination.map(status.protectedFolders.contains) == true
+      }
+      // A move to another connection ends with the message in this one's Trash.
+      let transfers = (imap.transfers ?? []).compactMap { IMAPState.message($0.message) }
+      let arrivals = folders.flatMap { imap.cache($0)?.arrivals ?? [] }
+      leaving = whole ? pending.map(\.message) + transfers + arrivals : nil
       return folders
     }
     return leaving.map { $0 + rows.compactMap(\.imap) }

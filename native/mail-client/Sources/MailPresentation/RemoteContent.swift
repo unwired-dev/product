@@ -111,18 +111,20 @@ public final class RemoteImageHost: NSObject, WKScriptMessageHandler {
         if (!globalThis.visibleRange) return;
         // The reader reports each quarter of a page, so the margin stays within one screen meanwhile.
         // A pinch enlarges the page inside the web view.
-        const { scale, offsetTop } = visualViewport;
+        const { scale, offsetTop, offsetLeft, width } = visualViewport;
         const [top, bottom] = visibleRange.map((edge) => edge / scale + offsetTop);
         const margin = (bottom - top) * 3 / 4;
         const near = slots.filter((slot) => {
           const box = slot.getBoundingClientRect();
-          return margin > 0 && box.bottom > top - margin && box.top < bottom + margin;
+          return margin > 0 && box.bottom > top - margin && box.top < bottom + margin &&
+            box.right >= offsetLeft && box.left <= offsetLeft + width;
         }).map((slot) => Number(slot.dataset.remote));
         if (near.join() === reported) return;
         reported = near.join();
         webkit.messageHandlers[name].postMessage(near);
       };
-      visualViewport.onresize = visualViewport.onscroll = () => reportNear();
+      // A wide message scrolls sideways by itself.
+      visualViewport.onresize = visualViewport.onscroll = document.onscroll = () => reportNear();
       const root = document.documentElement.style;
       root.setProperty('--image-label', JSON.stringify(label));
       root.setProperty('--image-icon', 'url(data:image/png;base64,' + icon + ')');

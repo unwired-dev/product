@@ -1346,9 +1346,10 @@ from the server's last folder list has no known role, so mail of the Thread save
 there makes the Thread unreadable rather than shorter. A server's `\All` and `\Flagged`
 folders can repeat what is in Spam, Trash or Drafts, so a message found only there counts
 once those folders are saved in full and do not hold it, under any Thread, and it is not on
-its way there. A Gmail or Microsoft message whose Archive still waits to be sent stays in
-the Thread. One moved between IMAP folders returns once its new folder is saved. Nothing is
-asked of the server.
+its way there. The saved window of a folder keeps what this device moved into it until the
+folder is read again, so a failed read does not bring that message back. A Gmail or
+Microsoft message whose Archive still waits to be sent stays in the Thread. One moved
+between IMAP folders returns once its new folder is saved. Nothing is asked of the server.
 
 [`InboxModel`](../../native/mail-client/Sources/MailPresentation/MailPresentation.swift)
 holds one `ThreadMessage` for each message. The open message's body loads first.

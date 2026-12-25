@@ -150,6 +150,15 @@ extension IMAPState {
       if settlement.absent && mailboxes[i].name == "INBOX" {
         mailboxes[i].cache.remember([item.message])
       }
+      if settlement.departed {
+        let name = mailboxes[i].name.utf8
+        if name.elementsEqual(item.message.folder.utf8) {
+          mailboxes[i].cache.arrivals?.removeAll(where: item.message.repeats)
+        }
+        if let folder = item.action.destination, name.elementsEqual(folder.utf8) {
+          mailboxes[i].cache.arrivals = (mailboxes[i].cache.arrivals ?? []) + [item.message]
+        }
+      }
       guard let j = mailboxes[i].cache.messages.firstIndex(where: { $0.id == id }) else { continue }
       if settlement.departed {
         mailboxes[i].cache.messages.remove(at: j)
