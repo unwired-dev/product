@@ -25,6 +25,9 @@ import Observation
     didSet { if selection != oldValue { messageZoom = nil } }
   }
   var messageZoom: MessageZoom?
+  /// The message that Previous or Next opened last, then the other rows, nearest first, when it was
+  /// last listed, until the list returns to one of them. Opening another message ends it.
+  var stepped: [MailboxProjection.ID] = []
   var transfer: (@Sendable () -> any RemoteImages)?
   let remoteContent: RemoteContentSettings
   // Permission belongs to this opening of the message and ends when the device chooses Never.
@@ -214,6 +217,8 @@ import Observation
   // because a failed save opens it again unless the person opened another message meanwhile.
   private struct Leaving {
     let id: MailboxProjection.ID
+    /// Whether Previous or Next had opened it, so that its return keeps the list's place too.
+    var stepped: Bool
     var returns = true
   }
   private var leaving: Leaving?
@@ -415,6 +420,7 @@ import Observation
     settled = settledReader
     leaving = nil
     window = nil
+    stepped = []
     select(nil)
     published = nil
     preview = nil
@@ -425,7 +431,10 @@ import Observation
     failures = []
   }
 
-  private func showPublished() { snapshot = published.map { preview?($0) ?? $0 } }
+  private func showPublished() {
+    snapshot = published.map { preview?($0) ?? $0 }
+    if let id = stepped.first, let ids = nearest(to: id) { stepped = ids }
+  }
 
   private func endPreview(saved: Bool) {
     preview = nil
@@ -433,6 +442,7 @@ import Observation
     guard let window, let leaving else { return }
     self.leaving = nil
     if !saved && leaving.returns {
+      if leaving.stepped { stepped = nearest(to: leaving.id) ?? [] }
       select(leaving.id)
       // The message returned. It was not opened again, and another window can have marked it
       // unread meanwhile.
@@ -465,8 +475,38 @@ import Observation
   /// Counts selections, including clearing one, so a pending reveal yields to newer navigation.
   @ObservationIgnored private(set) var selections = 0
 
+  func step(to id: MailboxProjection.ID) {
+    guard let ids = nearest(to: id) else { return }
+    stepped = ids
+    select(id)
+  }
+
+  /// Ends the return of the last step, also for a message that opens again after a failed save.
+  func forgetStep() {
+    stepped = []
+    leaving?.stepped = false
+  }
+
+  /// A listed message, then the other rows, nearest first and the one below before the one above.
+  private func nearest(to id: MailboxProjection.ID) -> [MailboxProjection.ID]? {
+    guard let ids = snapshot.map({ ($0.rows + $0.online).map(\.id) }),
+      let index = ids.firstIndex(of: id)
+    else { return nil }
+    func distance(_ other: Int) -> Int { 2 * abs(other - index) + (other < index ? 1 : 0) }
+    return ids.indices.sorted { distance($0) < distance($1) }.map { ids[$0] }
+  }
+
+  /// The row that the list returns to after Previous or Next, once the reader closed. While it is
+  /// open, a wide list beside it shows the row too.
+  func takeStep(in rows: [MailboxProjection.Row]) -> MailboxProjection.ID? {
+    let listed = Set(rows.map(\.id))
+    defer { if selection == nil { stepped = [] } }
+    return stepped.first(where: listed.contains)
+  }
+
   func select(_ id: MailboxProjection.ID?) {
     selections += 1
+    if let id, id != stepped.first { stepped = [] }
     if id != nil { leaving?.returns = false }
     // A held message may since have joined the list. Releasing a message not held does nothing.
     if let window, let previous = selection, previous != id, previous != leaving?.id {
@@ -803,7 +843,7 @@ import Observation
     showPublished()
     // The reader of a message that leaves the list closes with it.
     if let selection, selected == nil {
-      leaving = Leaving(id: selection)
+      leaving = Leaving(id: selection, stepped: !stepped.isEmpty)
       select(nil)
     }
     let automatic = reading

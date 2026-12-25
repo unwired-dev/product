@@ -198,9 +198,15 @@ struct Reader<Document: View>: View {
         }
       }
       .background { if compact { ReaderBack(label: backLabel, count: unreadCount) } }
+      .task(id: steps?.readerNeighbors.older) {
+        if let page = steps?.readerNeighbors.older { await model.showOlder(page) }
+      }
       .toolbar {
         ToolbarItem(placement: compact ? .bottomBar : narrow ? .topBarLeading : .topBarTrailing) {
           archive
+        }
+        if let steps {
+          ToolbarItemGroup(placement: .topBarTrailing) { ReaderSteps(scene: steps) }
         }
         if let mobile {
           if compact || narrow || UIDevice.current.userInterfaceIdiom == .phone {
@@ -274,6 +280,11 @@ struct Reader<Document: View>: View {
   }
 
   #if os(iOS)
+    /// The compact iPad reader has the Command input in place of Previous and Next.
+    private var steps: MobileScene? {
+      compact && UIDevice.current.userInterfaceIdiom == .phone ? mobile : nil
+    }
+
     private var unreadCount: String? {
       let unread = model.unread
       return unread == 0

@@ -942,6 +942,20 @@ struct MailWindow<Document: View, Settings: View>: View {
           .overlay(alignment: searchAlignment) { if !compact { searchState(search) } }
           #if os(iOS)
             .contentMargins(.bottom, mobile?.listEnd ?? 0, for: .scrollContent)
+            // A list that the compact reader covers does not scroll, so it waits for Back. A wide
+            // iPhone's list is new and scrolls at once. The center keeps the row clear of the
+            // floating bar.
+            .onChange(
+              of: compact && model.selection != nil ? nil : model.stepped.first, initial: true
+            ) {
+              if let id = model.takeStep(in: rows + snapshot.online) {
+                proxy.scrollTo(id, anchor: .center)
+              }
+            }
+            // Closing the reader leaves a wide list where it is.
+            .onChange(of: model.selection == nil) { _, closed in
+              if closed && !compact { model.stepped = [] }
+            }
           #endif
           #if os(macOS)
             .onChange(of: notices, initial: true) {

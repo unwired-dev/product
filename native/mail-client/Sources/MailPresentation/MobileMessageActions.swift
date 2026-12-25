@@ -108,6 +108,29 @@ extension InterfaceCatalog {
     }
   }
 
+  /// iPhone's way to the messages above and below without returning to the list.
+  struct ReaderSteps: View {
+    let scene: MobileScene
+
+    var body: some View {
+      let neighbors = scene.readerNeighbors
+      step("native.previousMessage", symbol: "chevron.up", to: \.previous, in: neighbors)
+      step("native.nextMessage", symbol: "chevron.down", to: \.next, in: neighbors)
+    }
+
+    private func step(
+      _ key: String, symbol: String,
+      to neighbor: KeyPath<MobileScene.ReaderNeighbors, MailboxProjection.ID?>,
+      in neighbors: MobileScene.ReaderNeighbors
+    ) -> some View {
+      Button(scene.catalog.text(key), systemImage: symbol) {
+        // The list can change between drawing the button and its tap.
+        scene.step(to: neighbor)
+      }
+      .disabled(neighbors[keyPath: neighbor] == nil)
+    }
+  }
+
   struct ReaderPin: View {
     let scene: MobileScene
     let row: MailboxProjection.Row
