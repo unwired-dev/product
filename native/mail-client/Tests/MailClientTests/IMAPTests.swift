@@ -890,7 +890,7 @@ func imapRepeatsARefusedReadThePersonAskedFor(unreadSince: Bool, restarting: Boo
   func state() async throws -> IMAPState { try IMAPState.decode(await store.read().document) }
   func names() async throws -> [String]? { try await state().pass("INBOX")?.segments.map(\.name) }
   func draft() async throws -> Bool {
-    try await state().pass("INBOX")?.page(0, from: store).first?.draft == true
+    try await state().pass("INBOX")?.page(0, from: store).contains { $0.draft == true } == true
   }
   #expect(try await draft())
   // An older app saved the flag in history alone.
@@ -901,12 +901,34 @@ func imapRepeatsARefusedReadThePersonAskedFor(unreadSince: Bool, restarting: Boo
   older.mailboxes[box].cache.flagsRead = nil
   let row = older.mailboxes[box].cache.messages[0]
   older.arrivals = [.init(folder: "Saved", message: row, id: nil)]
+  // The newest messages leave out this one, whose flags are read and did not change.
+  var last = IMAPState.Message(
+    id: "\(row.uidValidity).1.INBOX", folder: "INBOX", uidValidity: row.uidValidity, uid: 1,
+    sender: "Ana", address: "ana@example.org", subject: "Before", preview: "",
+    receivedAt: "2026-01-01T00:00:00.000Z", unread: true)
+  last.flagged = false
+  older.mailboxes[box].cache.messages.append(last)
+  let pass = try #require(older.history?.firstIndex { $0.folder == "INBOX" })
+  var files = [String: String]()
+  let drafts = [row, last].map { message in
+    var draft = message
+    draft.draft = true
+    return draft
+  }
+  older.history?[pass].segments = [try IMAPState.History.segment(drafts, files: &files)]
+  await store.reportNext(500)
   _ = try await store.commit(
     document: older.encoded(over: base.document), expectedRevision: base.revision,
-    segments: [:], keep: older.names)
+    segments: files, keep: older.names)
   await store.setFlags([])
   let worker = MailboxWorker(mailbox: store, profile: "personal")
+  // History that cannot be read is told later, also once its window is gone.
+  await store.interruptSegment()
   try await worker.refresh(allowBackfill: { false })
+  #expect(try await state().pass("INBOX")?.missed?.count == 2)
+  #expect(try await !draft())
+  try await worker.refresh(allowBackfill: { false })
+  #expect(try await state().pass("INBOX")?.missed == nil)
   #expect(try await !draft())
   let told = try await names()
   #expect(try await state().arrivals?.count == 1)
@@ -915,6 +937,52 @@ func imapRepeatsARefusedReadThePersonAskedFor(unreadSince: Bool, restarting: Boo
   try await worker.refresh(allowBackfill: { false })
   #expect(try await names() == told)
   #expect(try await state().arrivals?.isEmpty == true)
+}
+
+@Test func imapReopenedWindowTellsHistoryItsFlags() async throws {
+  let store = IMAPFixture()
+  try await MailboxWorker(mailbox: store, profile: "personal").refresh()
+  func state() async throws -> IMAPState { try IMAPState.decode(await store.read().document) }
+  let base = await store.read()
+  var evicted = try IMAPState.decode(base.document)
+  evicted.mailboxes.removeAll { $0.name == "INBOX" }
+  _ = try await store.commit(
+    document: evicted.encoded(over: base.document), expectedRevision: base.revision,
+    segments: [:], keep: evicted.names)
+  await store.setFlags(["\\Draft"])
+  try await MailboxWorker(mailbox: store, profile: "personal").refresh(allowBackfill: { false })
+  let row = try await state().pass("INBOX")?.page(0, from: store).first
+  #expect(row?.draft == true)
+}
+
+@Test func imapThreadLeavesOutTheMailOfAFolderMadeAnew() async throws {
+  let store = IMAPFixture()
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let base = await store.read()
+  var state = try IMAPState.decode(base.document)
+  let box = try #require(state.mailboxes.firstIndex { $0.name == "INBOX" })
+  let row = try #require(state.mailboxes[box].cache.messages.first)
+  state.mailboxes[box].cache.messages.append(
+    .init(
+      id: "\(row.uidValidity).1.INBOX", folder: "INBOX", uidValidity: row.uidValidity, uid: 1,
+      sender: "Ana", address: "ana@example.org", subject: "Before", preview: "",
+      receivedAt: "2026-01-01T00:00:00.000Z", unread: false, messageID: "<before@example.org>",
+      thread: row.thread))
+  _ = try await store.commit(
+    document: state.encoded(over: base.document), expectedRevision: base.revision)
+  let inbox = try await worker.open(profile: "personal")
+  func companions() async throws -> [String] {
+    let found = try await worker.search(
+      "from:pat after:2026/01/01 status before:2026-02-30", in: inbox)
+    let source = try #require(found.first { $0.imap?.folder == "INBOX" })
+    let opened = MailboxProjection.Row(source, scope: worker.scope, profile: "personal")
+    return try await worker.companions(of: opened, in: inbox).map(\.message.id)
+  }
+  #expect(try await companions().contains("\(row.uidValidity).1.INBOX"))
+  await store.reset()
+  #expect(try await companions().allSatisfy { !$0.hasSuffix(".INBOX") })
+  await worker.close(inbox)
 }
 
 @Test func imapCombinedSentAndAllOmitsRecipients() async throws {

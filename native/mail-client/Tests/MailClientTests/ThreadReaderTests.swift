@@ -134,6 +134,49 @@
       await window.close()
     }
 
+    // Gmail lists a view that was just opened before it applies what changed in the others.
+    @Test func aGmailReplyInTrashStaysThere() async throws {
+      let gmail = Gmail(count: 1)
+      let state = InboxState(
+        messages: [message("1", at: 1, ["INBOX"]), message("2", at: 2, ["INBOX"])],
+        checkpoint: .init(historyId: "1"),
+        views: [
+          .init(
+            label: "TRASH",
+            messages: [message("2", at: 2, ["TRASH"]), message("3", at: 3, ["TRASH"])])
+        ])
+      _ = try await gmail.commit(
+        document: state.encoded(over: nil), expectedRevision: gmail.read().revision)
+      let window = try SearchCoordinator(
+        account: gmail.scope.account, profile: "personal", workers: [await gmail.worker()])
+      #expect(try await companions(of: "1", in: window) == [])
+      #expect(try await companions(of: "3", from: .unified(.trash), in: window) == ["2"])
+      await window.close()
+    }
+
+    @Test(arguments: [["SPAM", "TRASH"], ["TRASH", "SPAM"]])
+    func aMicrosoftMessageIsInTheOneOfSpamAndTrashThatCouldBeRead(order: [String]) async throws {
+      let outlook = try Outlook()
+      defer { Task { await outlook.close() } }
+      let state = InboxState(
+        messages: [message("1", at: 1, ["INBOX"])], checkpoint: .init(kind: "graph-listing"),
+        views: order.map { .init(label: $0, messages: [message("2", at: 2, [$0])]) })
+      _ = try await outlook.commit(
+        document: state.encoded(over: nil), expectedRevision: outlook.read().revision)
+      let worker = MailboxWorker(mailbox: outlook, profile: "personal")
+      let inbox = try await worker.open(profile: "personal")
+      for (failed, folder) in [
+        ([], "TRASH"), (["SPAM"], "TRASH"), (["TRASH"], "SPAM"), (["SPAM", "TRASH"], "TRASH"),
+      ] as [(Set<String>, String)] {
+        var (_, saved, coverage) = try await worker.savedState(.pins, in: inbox)
+        coverage.failedFolders = failed
+        let rows = try await worker.savedRows(
+          saved, window: inbox.id, allFolders: true, scan: true, previous: nil, coverage: &coverage)
+        #expect(rows["2"]?.message.labels == [folder])
+      }
+      await worker.close(inbox)
+    }
+
     private typealias Box = (name: String, role: String?, messages: [IMAPState.Message])
 
     private func saved(_ uid: UInt32, _ folder: String, at second: Int, _ messageID: String)
@@ -394,8 +437,13 @@
       let history = String(decoding: try JSONEncoder().encode([leaving]), as: UTF8.self)
       #expect(try await companions(in: state, segments: ["inbox": history]) == ["1.9.All"])
       _ = try await state.reviseHistory("INBOX", validity: 1, changes: [:], store: store)
-      state.history = nil
+      state.history?[0].segments = []
       #expect(try await companions(in: state) == ["1.9.All"])
+      // The window can also know the Message-ID that history lacks.
+      state.history?[0].segments = [.init(name: "inbox", count: 1, newest: nil)]
+      unnamed.left = true
+      let tombstone = String(decoding: try JSONEncoder().encode([unnamed]), as: UTF8.self)
+      #expect(try await companions(in: state, segments: ["inbox": tombstone]) == ["1.9.All"])
     }
 
     @Test func anIMAPThreadCountsCopiesInSeveralFoldersOnce() async throws {

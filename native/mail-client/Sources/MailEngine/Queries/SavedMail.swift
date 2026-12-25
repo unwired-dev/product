@@ -115,7 +115,14 @@ extension MailboxWorker {
   {
     guard opened.message.thread != nil, !opened.message.isDraft else { return [] }
     let thread = opened.id.thread.thread
-    let saved = try await saved(.pins, in: inbox, query: nil, pins: [thread], byConversation: true)
+    var saved = try await saved(.pins, in: inbox, query: nil, pins: [thread], byConversation: true)
+    // A search can find mail in a folder that the server made anew. What was saved of it is gone.
+    if let copy = opened.source.imap {
+      saved.rows.removeAll { row in
+        row.source.imap.map { $0.folder == copy.folder && $0.uidValidity < copy.uidValidity }
+          == true
+      }
+    }
     // Part of a Thread would read as all of it.
     guard let status = saved.coverage.first, !status.partial else {
       throw MailboxFailure.unavailable
@@ -193,7 +200,11 @@ extension MailboxWorker {
       let folders = status.folders.filter { $0 != "INBOX" && status.protectedFolders.contains($0) }
       moving =
         imap.listsAll == true && folders.allSatisfy(imap.holdsAll)
-        ? imap.moving(into: folders).map { saved.moving[$0.id] ?? $0 } : nil
+        ? imap.moving(into: folders).map { message in
+          var message = message
+          message.messageID = message.messageID ?? saved.moving[message.id]?.messageID
+          return message
+        } : nil
       return moving == nil ? [] : folders
     }
     return moving.map { $0 + rows.compactMap(\.imap) }
@@ -386,19 +397,21 @@ extension MailboxWorker {
         }
       }
     } else {
+      // A view that was not read since a message moved can still list it. Trash or Spam then
+      // counts, whatever the order, and of those two the one that could be read.
+      let failed = coverage.failedFolders
+      func place(_ message: InboxMessage) -> Int {
+        if message.inView("TRASH") { return failed.contains("TRASH") ? 2 : 4 }
+        if message.inView("SPAM") { return failed.contains("SPAM") ? 1 : 3 }
+        return 0
+      }
       func include(_ message: InboxMessage, folder: String?) {
         guard message.left != true, !state.moving(message.id),
           allFolders || folders.contains(where: message.inView)
         else {
           return
         }
-        // A Microsoft folder that could not be read may still list what has moved to Trash or Spam.
-        if state.isGraph, let other = candidates[message.id]?.message,
-          other.inView("TRASH") || other.inView("SPAM"),
-          !message.inView("TRASH"), !message.inView("SPAM")
-        {
-          return
-        }
+        if let other = candidates[message.id]?.message, place(other) > place(message) { return }
         candidates[message.id] = Row(
           window: window, message: message, folder: folder,
           searchRevision: coverage.revision)

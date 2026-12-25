@@ -240,11 +240,15 @@ struct IMAPReader: Sendable {
             departures.append(old)
             changes[old.uid] = .departed; continue
           }
-          if previous.flagsRead != true || row.draft != old.draft || row.unread != old.unread
-            || row.flagged != old.flagged
-          {
-            changes[old.uid] = .flags(row)
+          if row.draft != old.draft || row.unread != old.unread || row.flagged != old.flagged {
+            changes[old.uid] = .flags(of: row)
           }
+        }
+      }
+      // Nothing compared these rows with history since an older app or an evicted window.
+      if previous?.flagsRead != true {
+        for row in observed.merging(merged, uniquingKeysWith: { $1 }).values {
+          changes[row.uid] = .flags(of: row)
         }
       }
       let messages = merged.values.sorted { $0.uid > $1.uid }.prefix(200).sorted {
