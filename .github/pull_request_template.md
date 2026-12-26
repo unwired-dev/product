@@ -2,7 +2,7 @@ Closes #
 
 ## Proof
 
-<!-- Every PR: a one-line summary and a link to its `proof` artifact (`gh pr-artifact publish <pr> --name proof --body-file proof.md`). See docs/agents/pull-request-babysitting.md. -->
+<!-- Every PR: a one-line summary and a link to its `proof` artifact; see docs/agents/pull-request-babysitting.md. -->
 
 ## Media
 
