@@ -31,12 +31,12 @@ An absent required check blocks every pull request. Update
 
 - `apps/mobile`, `apps/macos`, `native/design` and `native/localization`. No Swift target compiles
   the last two.
-- `.github/workflows/mobile.yml` and `.github/workflows/macos.yml`, with `skip-expo` in
-  `scripts/ci-skip-builds.sh` and its test.
-- Every file in `patches/`, with `patchedDependencies`, both legacy app entries, the `mobile` and `macos`
-  catalogs and the Expo release-age exceptions in `pnpm-workspace.yaml`.
+- `.github/workflows/mobile.yml` and `.github/workflows/macos.yml`, with `skip` and `skip-expo` in
+  `.github/workflows/detect-changes.yml`, `scripts/ci-skip-builds.sh` and its test.
+- Every file in `patches/`, with `patchedDependencies`, both legacy app entries, and the `mobile` and `macos`
+  catalogs in `pnpm-workspace.yaml`.
 - The `test:legacy-hosts`, `ios`, `macos`, `dev:ios`, `dev:macos`, `native:*`, `test:native:*`,
-  `verify:bundle` and `visual-report` scripts in `package.json`, their tasks in `turbo.json`, and
+  and `verify:bundle` scripts in `package.json`, their tasks in `turbo.json`, and
   `visual-report.test.mjs` in `test:tooling`.
 - The test files `test:legacy-hosts` names, and in `scripts/`: `mock-mail-build.cjs`,
   `mock-mail-scenarios.json` with its `turbo.json` inputs,

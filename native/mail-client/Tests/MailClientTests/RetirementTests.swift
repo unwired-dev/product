@@ -822,8 +822,9 @@
           ),
           covers: [.sendAuthorization]),
         Scenario(
-          test: maintained(
-            "outbox-recovery", "opens the relaunched mailbox and reconciles an accepted handoff"),
+          test: Reference(
+            "\(core)/test/outbox-recovery.test.ts",
+            "'sends a message the app stopped $point once across relaunches'"),
           covers: [.noResubmission]),
       ]),
   ]

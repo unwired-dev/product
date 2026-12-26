@@ -12,6 +12,8 @@ import { formatStyleOf } from '@private-email/mail-core/semantic-document';
 import { palette } from '@private-email/mail-core/theme';
 import PostalMime from 'postal-mime';
 
+import { omitNamedGroups } from './hermes-fixture.ts';
+
 const sentHtml = async (body: TableDocument) => {
   const draft: Draft = {
     id: 'd1',
@@ -223,38 +225,27 @@ describe('a Semantic Message Document from Draft HTML', () => {
   it('reads formatting when the host transform omits named capture groups', () => {
     expect.hasAssertions();
 
-    const original = RegExp.prototype.exec;
-    const exec = vi
-      .spyOn(RegExp.prototype, 'exec')
-      .mockImplementation(function (this: RegExp, value: string) {
-        const match = original.call(this, value);
-        delete match?.groups;
-        return match;
-      });
-    try {
-      expect(
-        documentFromHtml(
-          '<p style="color:#abc;font-size:12pt"><span style="background:rgb(1,2,3);font-family:\'Family,Inc.\'">named</span></p>',
-        ),
-      ).toStrictEqual({
-        document: [
-          {
-            kind: 'paragraph',
-            spans: [
-              {
-                text: 'named',
-                color: '#aabbcc',
-                background: '#010203',
-                font: '"Family,Inc."',
-                size: 16,
-              },
-            ],
-          },
-        ],
-      });
-    } finally {
-      exec.mockRestore();
-    }
+    omitNamedGroups();
+    expect(
+      documentFromHtml(
+        '<p style="color:#abc;font-size:12pt"><span style="background:rgb(1,2,3);font-family:\'Family,Inc.\'">named</span></p>',
+      ),
+    ).toStrictEqual({
+      document: [
+        {
+          kind: 'paragraph',
+          spans: [
+            {
+              text: 'named',
+              color: '#aabbcc',
+              background: '#010203',
+              font: '"Family,Inc."',
+              size: 16,
+            },
+          ],
+        },
+      ],
+    });
   });
 
   it('reads an Apple Mail Draft', () => {

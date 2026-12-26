@@ -4,7 +4,6 @@
 // original un-interpolated captures.
 // Usage: node scripts/design-judge-diff.mjs --frame <png> --app <png> --out <dir> [--threshold 0.1] [--scale-frame <n>] [--scale-app <n>] [--sample x,y]... [--sample-pt x,y]... [--json]
 import {
-  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -261,76 +260,40 @@ for (let y = 0; y < height; y += 1) {
 
 // Always sample the original un-interpolated capture so color readings never
 // report blended resampled pixels.
-const mapRatioX =
-  scaleFrame && scaleApp
-    ? scaleApp / scaleFrame
-    : appPng.width / framePng.width;
-const mapRatioY =
-  scaleFrame && scaleApp
-    ? scaleApp / scaleFrame
-    : appPng.height / framePng.height;
+const ratio = scaleFrame && scaleApp ? scaleApp / scaleFrame : 1;
+const compare = (unit, { x, y }, [frameFactor, appFactor]) => {
+  const f = readPixel(framePng, x * frameFactor, y * frameFactor);
+  const a = readPixel(appPng, x * appFactor, y * appFactor);
+  return {
+    unit,
+    x,
+    y,
+    frameCoord: { x: f.x, y: f.y },
+    appCoord: { x: a.x, y: a.y },
+    frameHex: f.hex,
+    appHex: a.hex,
+    maxChannelDelta: Math.max(
+      Math.abs(f.r - a.r),
+      Math.abs(f.g - a.g),
+      Math.abs(f.b - a.b),
+    ),
+  };
+};
 
 const samples = [
-  ...pxSamples.map(({ x, y }) => {
-    const f = readPixel(framePng, x, y);
-    const a = readPixel(appPng, x * mapRatioX, y * mapRatioY);
-    return {
-      unit: 'px',
-      x,
-      y,
-      frameCoord: { x: f.x, y: f.y },
-      appCoord: { x: a.x, y: a.y },
-      frameHex: f.hex,
-      appHex: a.hex,
-      maxChannelDelta: Math.max(
-        Math.abs(f.r - a.r),
-        Math.abs(f.g - a.g),
-        Math.abs(f.b - a.b),
-      ),
-    };
-  }),
-  ...ptSamples.map(({ x, y }) => {
-    const f = readPixel(framePng, x * scaleFrame, y * scaleFrame);
-    const a = readPixel(appPng, x * scaleApp, y * scaleApp);
-    return {
-      unit: 'pt',
-      x,
-      y,
-      frameCoord: { x: f.x, y: f.y },
-      appCoord: { x: a.x, y: a.y },
-      frameHex: f.hex,
-      appHex: a.hex,
-      maxChannelDelta: Math.max(
-        Math.abs(f.r - a.r),
-        Math.abs(f.g - a.g),
-        Math.abs(f.b - a.b),
-      ),
-    };
-  }),
+  ...pxSamples.map((point) => compare('px', point, [1, ratio])),
+  ...ptSamples.map((point) => compare('pt', point, [scaleFrame, scaleApp])),
 ];
 
 const outDir = path.resolve(values.out);
-try {
-  if (!lstatSync(outDir).isDirectory()) {
-    stderr.write(
-      `design-judge-diff: output path must be a real directory: ${outDir}\n`,
-    );
-    exit(1);
-  }
-} catch (error) {
-  if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
-    mkdirSync(outDir, { recursive: true });
-  } else {
-    throw error;
-  }
-}
+mkdirSync(outDir, { recursive: true });
 const sideBySidePath = path.join(outDir, 'side-by-side.png');
 const overlayPath = path.join(outDir, 'overlay.png');
 const diffPath = path.join(outDir, 'diff.png');
 const reportPath = path.join(outDir, 'report.json');
 
 const totalPixels = width * height;
-const diffRatio = totalPixels > 0 ? diffPixels / totalPixels : 0;
+const diffRatio = diffPixels / totalPixels;
 const report = {
   frame: {
     path: path.resolve(values.frame),

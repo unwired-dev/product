@@ -14,7 +14,7 @@ import { undoOf } from './gmail-actions.ts';
 // connection's store once for its part, and reports one outcome while every part still stands.
 
 // The changes a selection offers, in the order hosts show them.
-export const selectionChanges = ['read', 'unread', 'archive', 'trash'] as const;
+const selectionChanges = ['read', 'unread', 'archive', 'trash'] as const;
 export type SelectionChange = (typeof selectionChanges)[number];
 
 type Offer<Action> = Readonly<{ name: string; action: Action }>;

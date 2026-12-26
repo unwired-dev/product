@@ -19,7 +19,7 @@ const effectNativeRules: DummyRuleMap = Object.fromEntries(
 );
 
 // The shared config enables all categories; select Effect rule sets explicitly.
-export const effectRules: DummyRuleMap = {
+const effectRules: DummyRuleMap = {
   ...Object.fromEntries(
     Object.values(EffectPresets.presets).flatMap((preset) =>
       Object.keys(preset.rules ?? {}).map((rule) => [rule, 'allow']),
@@ -46,7 +46,7 @@ export const effectRules: DummyRuleMap = {
 };
 
 // Untrusted input is decoded with Schema; errors are tagged.
-export const boundaryRules: DummyRuleMap = {
+const boundaryRules: DummyRuleMap = {
   'effect-boundaries/no-json-parse': 'deny',
   'effect-boundaries/no-object-typeof-guard': 'deny',
   'effecttsgo/extends-native-error': 'deny',

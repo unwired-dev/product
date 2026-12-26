@@ -185,8 +185,6 @@ describe("reading a Microsoft mailbox's automatic replies", () => {
   });
 });
 
-// Saving the automatic replies; the MailboxSettings.ReadWrite grant it needs is asked for later
-// (#3124).
 describe("saving a Microsoft mailbox's automatic replies", () => {
   const stored = {
     status: 'scheduled',

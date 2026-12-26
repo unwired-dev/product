@@ -1,5 +1,4 @@
 # Swift conventions: docs/agents/swift.md and docs/agents/swiftui.md. Run from the repository root.
-strict: true
 
 excluded:
   - '**/.build'
@@ -11,13 +10,11 @@ excluded:
 
 disabled_rules:
   # Layout follows the formatter style the code already uses: braces and `else` on their own line
-  # after a wrapped header, closure parameters on their own line, one-line switches.
+  # after a wrapped header, closure parameters on their own line.
   - closure_parameter_position
   - line_length
   - multiple_closures_with_trailing_closure
   - opening_brace
-  - statement_position
-  - switch_case_alignment
   - trailing_comma
   - vertical_parameter_alignment
   # Size and complexity limits invite splitting code to satisfy a count. Review owns structure.

@@ -43,7 +43,6 @@ const deletionBatchLimit = 25;
 // clients were recorded belong to APPLE_BUNDLE_ID.
 type RevocationMaterial =
   | Readonly<{ kind: 'authorization-code'; value: string }>
-  | Readonly<{ clientId?: string; kind: 'access-token'; value: string }>
   | Readonly<{ clientId?: string; kind: 'refresh-token'; value: string }>;
 
 type RevocationToken = Exclude<
@@ -364,8 +363,7 @@ const revokeAppleToken = Effect.fnUntraced(function* (
         client_id: clientId,
         client_secret: clientSecret,
         token: token.value,
-        token_type_hint:
-          token.kind === 'refresh-token' ? 'refresh_token' : 'access_token',
+        token_type_hint: 'refresh_token',
       },
       signal,
     ),
@@ -376,7 +374,6 @@ const revokeAppleToken = Effect.fnUntraced(function* (
   if (!response.ok) {
     if (
       acceptAlreadyRevoked &&
-      token.kind === 'refresh-token' &&
       response.status === 400 &&
       (yield* appleErrorCode(response)) === 'invalid_grant'
     ) {
@@ -407,10 +404,7 @@ const deleteBatches = Effect.fnUntraced(function* (
   return complete;
 });
 
-type RevocationRecovery = Readonly<{
-  revocationPreviouslySucceeded: boolean;
-  token: RevocationToken;
-}>;
+type RevocationRecovery = Readonly<{ token: RevocationToken }>;
 
 // fallow-ignore-next-line complexity -- Durable recovery preserves success across every action/mutation boundary.
 const resumeRevocation = Effect.fnUntraced(function* (
@@ -436,18 +430,15 @@ const resumeRevocation = Effect.fnUntraced(function* (
   const revocation: Effect.Effect<
     void,
     AppleFailed | AppleRejected | AppleUnavailable | RevocationUnrecorded
-  > = recovery.revocationPreviouslySucceeded
-    ? Effect.void
-    : Effect.gen(function* () {
-        yield* revokeAppleToken(recovery.token, true);
-        yield* call(async () =>
-          ctx.runMutation(
-            internal.productAccountDeletionData
-              .markRecoveredRevocationSucceeded,
-            { ...args, attemptId },
-          ),
-        ).pipe(Effect.mapError((cause) => new RevocationUnrecorded({ cause })));
-      });
+  > = Effect.gen(function* () {
+    yield* revokeAppleToken(recovery.token, true);
+    yield* call(async () =>
+      ctx.runMutation(
+        internal.productAccountDeletionData.markRecoveredRevocationSucceeded,
+        { ...args, attemptId },
+      ),
+    ).pipe(Effect.mapError((cause) => new RevocationUnrecorded({ cause })));
+  });
   const logAndAbortRecovery = (cause: unknown) =>
     Effect.logError(
       'Apple revocation recovery failed:',
@@ -512,30 +503,27 @@ const revokeForDeletion = Effect.fnUntraced(function* (
 ) {
   const { attemptId, subject } = attempt;
   const { requestId, revocationMaterial: material } = prepared;
-  let token: RevocationToken | undefined = undefined;
-  if (material?.kind === 'refresh-token' || material?.kind === 'access-token') {
-    token = material;
-  } else if (material?.kind === 'authorization-code') {
-    token = yield* exchangeAuthorizationCode(
-      material.value,
-      subject,
-      yield* appleClientId(attempt.appleClientId),
-    );
-  }
-  if (token === undefined) {
+  if (material === undefined) {
     return yield* new DeletionRejected({
       message: 'Recent Sign in with Apple authorization is required',
     });
   }
-  const revocationToken = token;
-  if (material?.kind === 'authorization-code') {
+  const token =
+    material.kind === 'authorization-code'
+      ? yield* exchangeAuthorizationCode(
+          material.value,
+          subject,
+          yield* appleClientId(attempt.appleClientId),
+        )
+      : material;
+  if (material.kind === 'authorization-code') {
     yield* call(async () =>
       ctx.runMutation(
         internal.productAccountDeletionData.storeRevocationToken,
         {
           attemptId,
           requestId,
-          token: revocationToken,
+          token,
         },
       ),
     );
@@ -546,10 +534,7 @@ const revokeForDeletion = Effect.fnUntraced(function* (
       { attemptId, requestId },
     ),
   );
-  yield* revokeAppleToken(
-    revocationToken,
-    prepared.revocationPreviouslyAttempted,
-  );
+  yield* revokeAppleToken(token, prepared.revocationPreviouslyAttempted);
   yield* call(async () =>
     ctx.runMutation(
       internal.productAccountDeletionData.markRevocationSucceeded,
@@ -624,7 +609,7 @@ const deleteAccount = Effect.fnUntraced(function* (
               internal.productAccountDeletionData.abortDeletion,
             ).pipe(Effect.andThen(Effect.fail(error))),
       ),
-      // An unexpected defect aborts the attempt and still surfaces, as before.
+      // An unexpected defect aborts the attempt and still surfaces.
       Effect.catchDefect((defect) =>
         settleAttempt(internal.productAccountDeletionData.abortDeletion).pipe(
           Effect.andThen(Effect.die(defect)),

@@ -16,6 +16,7 @@ import { keyRotationErrorCodes } from './productAccount.js';
 import {
   pendingDeviceUnavailableErrorCode,
   productAccountDeletedCode,
+  sha256Hex,
   trustedDeviceReconnectRequiredErrorCode,
   trustedDeviceRevokedErrorCode,
 } from './productAccountAuth.js';
@@ -496,12 +497,6 @@ async function sha256(value: string): Promise<Uint8Array> {
   return new Uint8Array(
     await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value)),
   );
-}
-
-async function sha256Hex(value: string): Promise<string> {
-  return [...(await sha256(value))]
-    .map((byte) => byte.toString(16).padStart(2, '0'))
-    .join('');
 }
 
 // Wakeups carry only the route, subscription and client-state digest, never the raw notification.

@@ -1,32 +1,26 @@
-import type { Draft, DraftsState } from '../src/drafts.ts';
+import type { Draft } from '../src/drafts.ts';
 import type { RegistrationSnapshot } from '../src/registration.ts';
 import type { SyntheticProductSync } from '../src/testing/drafts.ts';
 
 import { assetsOf, createDrafts, draftOf } from '../src/drafts.ts';
 import { createSyntheticDrafts } from '../src/testing/drafts.ts';
+import { completed, present, ready } from './expectations.ts';
 
 export const alex = { id: 'connection-alex', address: 'alex@example.invalid' };
 
-export const connected = (productAccountId: string): RegistrationSnapshot => ({
+export const connected = (
+  productAccountId: string,
+  patch: Readonly<{
+    address?: string;
+    epoch?: string | undefined;
+    profile?: string;
+  }> = {},
+): RegistrationSnapshot => ({
   kind: 'connected',
   productAccountId,
   signInProvider: 'google',
-  mailboxes: JSON.stringify([{ ...alex, state: 'connected' }]),
+  mailboxes: JSON.stringify([{ ...alex, state: 'connected', ...patch }]),
 });
-
-export const ready = (state: DraftsState) => {
-  if (state.kind !== 'ready') {
-    throw new Error(`Expected ready Drafts, received ${state.kind}`);
-  }
-  return state;
-};
-
-export const present = <T>(value: T | undefined, what: string): T => {
-  if (value === undefined) {
-    throw new Error(`Expected ${what}`);
-  }
-  return value;
-};
 
 // One enrolled device of `productAccountId` with its own encrypted Draft storage. Automatic
 // synchronization waits a minute, so each scenario decides when a device synchronizes.
@@ -58,15 +52,16 @@ export async function device(
     return store;
   };
   let drafts = await open();
+  const change = (next: RegistrationSnapshot) => {
+    snapshot = next;
+    for (const listener of listeners) {
+      listener();
+    }
+  };
   return {
     storage,
     registration,
-    change: (next: RegistrationSnapshot) => {
-      snapshot = next;
-      for (const listener of listeners) {
-        listener();
-      }
-    },
+    change,
     get drafts() {
       return drafts;
     },
@@ -76,14 +71,8 @@ export async function device(
       drafts = await open();
     },
     reconnect: async () => {
-      snapshot = { kind: 'signed-out' };
-      for (const listener of listeners) {
-        listener();
-      }
-      snapshot = connected(productAccountId);
-      for (const listener of listeners) {
-        listener();
-      }
+      change({ kind: 'signed-out' });
+      change(connected(productAccountId));
       await drafts.load();
       await drafts.sync();
     },
@@ -93,11 +82,24 @@ export async function device(
   };
 }
 
-// The complete asset `id` of a Draft, or a failed test.
-export const complete = (draft: Draft, id: string | undefined) => {
-  const asset = assetsOf(draft).find((each) => each.id === id);
-  if (asset?.state !== 'complete') {
-    throw new Error('Expected a complete asset');
-  }
-  return asset;
+// Attaches an imported `notes.txt` to a Draft.
+export const attachNotes = async (
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- The device's synthetic storage is mutable.
+  phone: Awaited<ReturnType<typeof device>>,
+  id: string,
+  bytes: string,
+) => {
+  const uri = 'file:///notes.txt';
+  phone.storage.addFile(uri, bytes);
+  const notes = phone.drafts.prepare({ name: 'notes.txt', type: 'text/plain' });
+  await phone.drafts.update(
+    { ...phone.draft(id), attachments: [notes] },
+    phone.draft(id),
+  );
+  await phone.drafts.importAsset(notes, { kind: 'file', uri });
+  return notes;
 };
+
+// The complete asset `id` of a Draft, or a failed test.
+export const complete = (draft: Draft, id: string | undefined) =>
+  completed(assetsOf(draft).find((each) => each.id === id));

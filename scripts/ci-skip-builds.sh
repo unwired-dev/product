@@ -50,7 +50,6 @@ if [[ $GITHUB_EVENT_NAME == pull_request && $DRAFT != true && ${HEAD_REF:-} == c
   if [[ -z $(diff_files ':!.changeset' ':!package.json' ':(exclude,glob)**/package.json') ]]; then
     release_manifest_only=true
     while IFS= read -r manifest; do
-      [[ -n $manifest ]] || continue
       if ! base_json=$(git show "$BASE_SHA:$manifest" 2>/dev/null) ||
          ! head_json=$(git show "$HEAD_SHA:$manifest" 2>/dev/null) ||
          ! jq -e --argjson base "$base_json" --argjson head "$head_json" \

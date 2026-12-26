@@ -38,7 +38,7 @@ const Unavailable = Schema.Literals([
   'unidentified-language',
   'same-language',
 ]);
-export type TranslationUnavailable = typeof Unavailable.Type;
+type TranslationUnavailable = typeof Unavailable.Type;
 
 const LanguageCode = Schema.String.check(
   Schema.isPattern(/^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8}){0,4}$/u),

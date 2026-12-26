@@ -6,7 +6,6 @@ import type { RegistrationFlow } from './registration-flow-fixture.ts';
 import { removeTrustedDevice } from '../src/testing/registration-vault.ts';
 import {
   account,
-  required,
   textOf,
   field,
   lastGroup,
@@ -17,6 +16,7 @@ import {
   revocationOf,
   setup,
 } from './device-trust-fixture.ts';
+import { present } from './expectations.ts';
 
 // Ways the remover settles an unanswered activation.
 const settleBy = {
@@ -25,10 +25,13 @@ const settleBy = {
     flow.confirmRevocation(lastGroup(key)),
 };
 
+// Starts removing a device and returns the Recovery Key proposed with it.
+const proposedKey = async (flow: RegistrationFlow, deviceId: string) =>
+  field(await flow.revokeTrustedDevice(deviceId), 'revocationRecoveryKey');
+
 describe('device revocation', () => {
   /* oxlint-disable vitest/max-expects -- Each journey proves one enrollment, recovery or removal path end to end. */
-  // Replaces ProductSyncTests.removingADeviceSealsANewEpochToEachRemainingDeviceAfterItsRecoveryKeyIsConfirmed;
-  // the cryptographic halves are native, in enrollmentRecoveryAndRemovalKeepEveryKeyOnTheDevice.
+  // The cryptographic halves are native, in enrollmentRecoveryAndRemovalKeepEveryKeyOnTheDevice.
   it('removes a device only after its replacement Recovery Key is confirmed and seals the new epoch to each remaining device', async () => {
     expect.hasAssertions();
     const {
@@ -98,10 +101,7 @@ describe('device revocation', () => {
     expect(revocationOf(device)).toBeUndefined();
     expect(sync.activations).toBe(0);
     // A new proposal has a new key; an entry that does not match it activates nothing.
-    const replacement = field(
-      await flow.revokeTrustedDevice(removed.id),
-      'revocationRecoveryKey',
-    );
+    const replacement = await proposedKey(flow, removed.id);
     expect(replacement).not.toBe(discarded);
     await expect(flow.confirmRevocation('0000')).rejects.toMatchObject({
       code: 'recovery-key-mismatch',
@@ -180,7 +180,6 @@ describe('device revocation', () => {
     });
   });
 
-  // Replaces ProductSyncTests.anOfflineDeviceSkipsSuccessiveRemovalsAndAdoptsTheNewestRingDirectly.
   it('lets a device that stayed offline adopt the newest of successive removals directly', async () => {
     expect.hasAssertions();
     const { flow, ring, trustedDevice, createKeys, recovered, remove } =
@@ -214,7 +213,6 @@ describe('device revocation', () => {
     expect(trustedDevice(absent.id).epoch).toBe(3);
   });
 
-  // Replaces the adoption half of ProductSyncTests.draftWritesAtAnOvertakenEpochAdoptBeforeRetrying.
   it('adopts the newest key epoch when a Draft write is refused for an earlier one', async () => {
     expect.hasAssertions();
     const {
@@ -231,20 +229,19 @@ describe('device revocation', () => {
     removeTrustedDevice(sync, account);
     expect(ring().current).toBe(2);
     await expect(
-      required(writer.flow.adoptKeyRotation, 'adoption')(),
+      present(writer.flow.adoptKeyRotation, 'adoption')(),
     ).resolves.toMatchObject({ privateSync: 'ready' });
     expect(writer.device.productSync).toMatchObject({
       vault: { ring: ring() },
     });
     expect(trustedDevice(writer.id).epoch).toBe(2);
     // Without this process's Product Sign-In nothing is adopted.
-    await required(relaunch().adoptKeyRotation, 'adoption')();
+    await present(relaunch().adoptKeyRotation, 'adoption')();
     expect(heldEpoch(device)).toBe(1);
     await flow.refreshPrivateSync();
     expect(heldEpoch(device)).toBe(2);
   });
 
-  // Replaces ProductSyncTests.aLostActivationReplyIsSettledWithoutRemovingTwice.
   it.each([
     {
       by: 'synchronizing',
@@ -275,10 +272,7 @@ describe('device revocation', () => {
       expect(revocationOf(device)).toBeUndefined();
 
       // The activation applies, but its reply is lost: the proposal and its key stay shown.
-      const key = field(
-        await flow.revokeTrustedDevice(target.id),
-        'revocationRecoveryKey',
-      );
+      const key = await proposedKey(flow, target.id);
       sync.loseActivationReply = true;
       await expect(
         flow.confirmRevocation(lastGroup(key)),
@@ -306,7 +300,6 @@ describe('device revocation', () => {
     },
   );
 
-  // Replaces ProductSyncTests.anUnansweredActivationKeepsItsIdentityAcrossCancellationAndRestart.
   it.each([
     {
       losesDeviceKey: false,
@@ -325,10 +318,7 @@ describe('device revocation', () => {
       const shown = await createKeys();
       const first = await recovered(shown);
       const second = await recovered(shown);
-      const key = field(
-        await flow.revokeTrustedDevice(first.id),
-        'revocationRecoveryKey',
-      );
+      const key = await proposedKey(flow, first.id);
       const proposal = structuredClone(revocationOf(device));
       sync.failActivationBeforeCommit = true;
       await expect(
@@ -340,7 +330,7 @@ describe('device revocation', () => {
         revocationNotice: 'unconfirmed',
       });
       expect(revocationOf(device)).toMatchObject({
-        request: required(proposal, 'proposal').request,
+        request: present(proposal, 'proposal').request,
         submitted: true,
       });
       // There is no Product Sign-In after relaunch, but cancellation still preserves it.
@@ -352,7 +342,7 @@ describe('device revocation', () => {
         outcome(restarted.revokeTrustedDevice(second.id)),
       ).resolves.toMatchObject(preparing(first.id));
       expect(revocationOf(device)).toMatchObject({
-        request: required(proposal, 'proposal').request,
+        request: present(proposal, 'proposal').request,
       });
       // A sign-in that is no longer recent is renewed; cancelling that prompt changes nothing.
       sync.failActivationBeforeCommit = false;
@@ -382,7 +372,6 @@ describe('device revocation', () => {
     },
   );
 
-  // Replaces ProductSyncTests.aLostReplyFollowedByAnotherRotationNeverClaimsItsKeyIsCurrent.
   it.each([
     { by: 'cancelling', settle: settleBy.cancelling },
     { by: 'confirming', settle: settleBy.confirming },
@@ -403,10 +392,7 @@ describe('device revocation', () => {
       const first = await recovered(shown);
       const other = await recovered(shown);
       const second = await recovered(shown);
-      const key = field(
-        await flow.revokeTrustedDevice(first.id),
-        'revocationRecoveryKey',
-      );
+      const key = await proposedKey(flow, first.id);
       sync.loseActivationReply = true;
       await expect(
         flow.confirmRevocation(lastGroup(key)),
@@ -422,16 +408,12 @@ describe('device revocation', () => {
     },
   );
 
-  // Replaces ProductSyncTests.aCommittedActivationKeepsItsReceiptUntilDurableAdoption.
   it('keeps a committed activation until this device durably adopts its ring', async () => {
     expect.hasAssertions();
     const { flow, relaunch, sync, device, ring, createKeys, recovered } =
       setup();
     const target = await recovered(await createKeys());
-    const key = field(
-      await flow.revokeTrustedDevice(target.id),
-      'revocationRecoveryKey',
-    );
+    const key = await proposedKey(flow, target.id);
     sync.offlineAfterActivation = true;
     await expect(flow.confirmRevocation(lastGroup(key))).rejects.toMatchObject({
       code: 'unavailable',
@@ -447,7 +429,6 @@ describe('device revocation', () => {
     expect(sync.activations).toBe(1);
   });
 
-  // Replaces ProductSyncTests.aFailedOutcomeReadAfterActivationKeepsTheProposalToSettle.
   it.each([
     { by: 'cancelling', settle: settleBy.cancelling },
     { by: 'confirming', settle: settleBy.confirming },
@@ -458,10 +439,7 @@ describe('device revocation', () => {
       const { flow, sync, device, createKeys, recovered } = setup();
       const target = await recovered(await createKeys());
       // The activation applies, then the second outcome read after it loses its connection.
-      const key = field(
-        await flow.revokeTrustedDevice(target.id),
-        'revocationRecoveryKey',
-      );
+      const key = await proposedKey(flow, target.id);
       sync.outcomeReads = 0;
       sync.failingOutcomeRead = 2;
       await expect(
@@ -495,10 +473,7 @@ describe('device revocation', () => {
       const { flow, sync, vault, createKeys, recovered } = setup();
       const target = await recovered(await createKeys());
       await flow.refreshPrivateSync();
-      const key = field(
-        await flow.revokeTrustedDevice(target.id),
-        'revocationRecoveryKey',
-      );
+      const key = await proposedKey(flow, target.id);
       sync.loseActivationReply = true;
       const unconfirmed = await flow.confirmRevocation(lastGroup(key));
       expect(field(unconfirmed, 'trustedDevices')).toContain(target.id);
@@ -519,7 +494,6 @@ describe('device revocation', () => {
     },
   );
 
-  // Replaces ProductSyncTests.aFailedAdoptionAcknowledgementDoesNotStrandRevocation.
   it.each([
     { by: 'cancelling', settle: settleBy.cancelling },
     { by: 'confirming', settle: settleBy.confirming },
@@ -529,10 +503,7 @@ describe('device revocation', () => {
       expect.hasAssertions();
       const { flow, sync, device, createKeys, recovered } = setup();
       const target = await recovered(await createKeys());
-      const key = field(
-        await flow.revokeTrustedDevice(target.id),
-        'revocationRecoveryKey',
-      );
+      const key = await proposedKey(flow, target.id);
       sync.loseActivationReply = true;
       await expect(
         flow.confirmRevocation(lastGroup(key)),
@@ -558,7 +529,6 @@ describe('device revocation', () => {
     },
   );
 
-  // Replaces ProductSyncTests.aRotationDuringRevocationSettlementNeverCallsTheProposedKeyCurrent.
   it.each([
     {
       by: 'cancelling' as const,
@@ -591,10 +561,7 @@ describe('device revocation', () => {
       const first = await recovered(shown);
       const second = await recovered(shown);
       await recovered(shown);
-      const key = field(
-        await flow.revokeTrustedDevice(first.id),
-        'revocationRecoveryKey',
-      );
+      const key = await proposedKey(flow, first.id);
       sync.loseActivationReply = true;
       await flow.confirmRevocation(lastGroup(key));
       // The first receipt says this key is current, but a second removal overtakes adoption.
@@ -623,7 +590,6 @@ describe('device revocation', () => {
     },
   );
 
-  // Replaces ProductSyncTests.aFailedProposalRenewalKeepsTheRejectedProposalCancellable.
   it.each([
     {
       by: 'cancelling',
@@ -658,10 +624,7 @@ describe('device revocation', () => {
       const first = await recovered(shown);
       const second = await recovered(shown);
       const other = await recovered(shown);
-      const key = field(
-        await flow.revokeTrustedDevice(first.id),
-        'revocationRecoveryKey',
-      );
+      const key = await proposedKey(flow, first.id);
       await remove(other.flow, second.id);
       // The stale proposal is refused, then renewal loses its recovery-record read.
       sync.failRecoveryRead = true;
@@ -679,8 +642,6 @@ describe('device revocation', () => {
     },
   );
 
-  // Replaces ProductSyncTests.anOvertakenProposalIsPreparedAgainWithANewKeyBeforeItApplies and
-  // the retired "renews an aged sign-in once before confirming a prepared removal again".
   it('prepares an overtaken proposal again with a new key, and never applies one another removal superseded', async () => {
     expect.hasAssertions();
     const {
@@ -700,10 +661,7 @@ describe('device revocation', () => {
     const fourth = await recovered(shown);
 
     // While this device's proposal waits, another device removes a third one.
-    const firstKey = field(
-      await flow.revokeTrustedDevice(first.id),
-      'revocationRecoveryKey',
-    );
+    const firstKey = await proposedKey(flow, first.id);
     await remove(other.flow, second.id);
     expect(ring().current).toBe(2);
     // Its confirmation finds the account changed: nothing applies, and a new key is shown.
@@ -730,10 +688,7 @@ describe('device revocation', () => {
     expect(ring().current).toBe(3);
 
     // A device another one removes first supersedes a waiting proposal, which never applies.
-    const waiting = field(
-      await flow.revokeTrustedDevice(fourth.id),
-      'revocationRecoveryKey',
-    );
+    const waiting = await proposedKey(flow, fourth.id);
     await remove(other.flow, fourth.id);
     const superseded = await flow.confirmRevocation(lastGroup(waiting));
     expect(superseded).toMatchObject({ revocationNotice: 'superseded' });
@@ -744,7 +699,6 @@ describe('device revocation', () => {
     expect(currentRecoveryKey()).not.toBe(waiting);
   });
 
-  // Replaces ProductSyncTests.aTargetThatEnrolledAgainIsNeverReportedRemoved.
   it('never reports a target removed that enrolled again under a new identifier', async () => {
     expect.hasAssertions();
     const { flow, sync, keys, trustedDevice, device, createKeys, recovered } =
@@ -770,16 +724,12 @@ describe('device revocation', () => {
     expect(sync.activations).toBe(0);
   });
 
-  // Replaces ProductSyncTests.aRejectedActivationAfterDeviceKeyLossNeverReportsItsTargetRemoved.
   it('never reports a target removed when an unanswered activation is refused after the device key is lost', async () => {
     expect.hasAssertions();
     const { flow, sync, keys, device, createKeys, recovered } = setup();
     const shown = await createKeys();
     const target = await recovered(shown);
-    const proposed = field(
-      await flow.revokeTrustedDevice(target.id),
-      'revocationRecoveryKey',
-    );
+    const proposed = await proposedKey(flow, target.id);
     sync.failActivationBeforeCommit = true;
     await flow.confirmRevocation(lastGroup(proposed));
     // A new recipient makes the unanswered proposal stale; losing the private key prevents renewal.
@@ -793,8 +743,6 @@ describe('device revocation', () => {
     expect(sync.activations).toBe(0);
   });
 
-  // Replaces ProductSyncTests.aLostDeviceKeyNeverDiscardsAnUnconfirmedRecoveryKey; the enrollment
-  // decision is also in product-sync.test.ts.
   it('neither approves, declines nor enrolls again while a lost device key guards an unconfirmed Recovery Key', async () => {
     expect.hasAssertions();
     const { flow, device, install } = setup();
@@ -836,7 +784,6 @@ describe('device revocation', () => {
     });
   });
 
-  // Replaces ProductSyncTests.aLostDeviceKeySettlesOnlyItsSubmittedRemovalBeforeFreshEnrollment.
   it.each(
     [
       {
@@ -909,14 +856,11 @@ describe('device revocation', () => {
       const other = await recovered(shown);
       const second = await recovered(shown);
       const original = idOf(device);
-      const proposed = field(
-        await flow.revokeTrustedDevice(target.id),
-        'revocationRecoveryKey',
-      );
+      const proposed = await proposedKey(flow, target.id);
       sync.loseActivationReply = true;
       await flow.confirmRevocation(lastGroup(proposed));
       await replace({ remove, other: other.flow, second: second.id });
-      const currentKey = required(currentRecoveryKey(), 'Recovery Key');
+      const currentKey = present(currentRecoveryKey(), 'Recovery Key');
       device.productSync.deviceKey = false;
       const settled = await settle(flow, proposed);
       expect(settled).toMatchObject({ kind: 'device-pending' });
@@ -936,7 +880,6 @@ describe('device revocation', () => {
     },
   );
 
-  // Replaces the enrollment halves of ProductSyncTests.aDeviceThatLostItsKeysEnrollsAgainAsANewDevice.
   it.each([
     { keeps: 'its ring', forget: () => undefined },
     {

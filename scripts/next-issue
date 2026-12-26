@@ -14,7 +14,7 @@
 // priority. Exits 1 when a read fails, a priority label names no Priority
 // option or the control reads unset (priority unknown), and 2 on bad usage.
 import { execFile } from 'node:child_process';
-import { argv, env, exit, stderr, stdout } from 'node:process';
+import { argv, exit, stderr, stdout } from 'node:process';
 import { promisify } from 'node:util';
 
 import * as Schema from 'effect/Schema';
@@ -24,16 +24,7 @@ const writeStderrAsync = promisify(stderr.write.bind(stderr));
 let fatalExitPromise = null;
 
 async function exitWithStderr(text, code) {
-  if (fatalExitPromise) {
-    await fatalExitPromise;
-    return;
-  }
-  fatalExitPromise = (async () => {
-    if (text.length > 0) {
-      await writeStderrAsync(text);
-    }
-    exit(code);
-  })();
+  fatalExitPromise ??= writeStderrAsync(text).then(() => exit(code));
   await fatalExitPromise;
 }
 
@@ -120,8 +111,7 @@ for (let index = 2; index < argv.length; index += 1) {
   if (arg === '--limit') {
     const next = argv[index + 1];
     if (next === undefined || next === '') {
-      // Match bash `${2:?--limit needs a value}` status 1 parity.
-      await fail('--limit needs a value', 1);
+      await fail('--limit needs a value', 2);
     }
     limitRaw = next;
     index += 1;
@@ -135,11 +125,7 @@ if (!/^[1-9][0-9]*$/u.test(limitRaw)) {
 }
 const limit = Number(limitRaw);
 
-const concurrencyRaw = env.NEXT_ISSUE_CONCURRENCY ?? '8';
-if (!/^[1-9][0-9]*$/u.test(concurrencyRaw)) {
-  await fail('NEXT_ISSUE_CONCURRENCY must be a positive whole number', 2);
-}
-const concurrency = Number(concurrencyRaw);
+const concurrency = 8;
 
 async function gh(args) {
   try {
@@ -149,25 +135,15 @@ async function gh(args) {
     });
     return text;
   } catch (error) {
-    const errStderr =
-      error instanceof Error &&
-      'stderr' in error &&
-      typeof error.stderr === 'string'
-        ? error.stderr
-        : '';
-    const hasNumericExit =
-      error instanceof Error &&
-      'code' in error &&
-      typeof error.code === 'number' &&
-      error.code > 0;
-    if (hasNumericExit) {
-      await exitWithStderr(errStderr, error.code);
+    const { code, stderr: errorText } = error;
+    if (typeof code === 'number') {
+      await exitWithStderr(errorText, code);
     }
-    const fallback =
-      errStderr.length > 0
-        ? errStderr
-        : `next-issue: gh ${args.join(' ')} failed: ${error instanceof Error ? error.message : String(error)}\n`;
-    await exitWithStderr(fallback, 1);
+    await exitWithStderr(
+      errorText ||
+        `next-issue: gh ${args.join(' ')} failed: ${error.message}\n`,
+      1,
+    );
   }
 }
 
@@ -209,16 +185,13 @@ async function computePriority(issue, field) {
       matches.push({ name: option.name, rank: option.rank, source: 'label' });
     }
   }
-  if (matches.length === 0) {
-    return { name: null, rank: null, source: 'unset' };
-  }
-  let best = matches[0];
-  for (let index = 1; index < matches.length; index += 1) {
-    if (matches[index].rank < best.rank) {
-      best = matches[index];
+  return (
+    matches.toSorted((left, right) => left.rank - right.rank)[0] ?? {
+      name: null,
+      rank: null,
+      source: 'unset',
     }
-  }
-  return best;
+  );
 }
 
 async function fetchBlockers(repo, issueNumber) {
@@ -242,9 +215,6 @@ async function fetchBlockers(repo, issueNumber) {
 const repo = (
   await gh(['repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner'])
 ).trim();
-if (!repo.includes('/')) {
-  await fail(`invalid repository name: ${repo}`);
-}
 const owner = repo.split('/')[0];
 
 const [fieldsRaw, issuesPages, prs] = await Promise.all([
@@ -308,11 +278,7 @@ const eligibleIssues = issuesPages.flat().filter((issue) => {
   if (issue.pull_request != null) {
     return false;
   }
-  const names = issue.labels.map((label) => label.name);
-  if (!names.includes('ready-for-agent')) {
-    return false;
-  }
-  return names.every((name) => !EXCLUDED_LABELS.has(name));
+  return issue.labels.every(({ name }) => !EXCLUDED_LABELS.has(name));
 });
 
 const ranked = [];

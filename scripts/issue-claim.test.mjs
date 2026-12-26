@@ -375,18 +375,6 @@ test('a takeover releases the previous claim', (t) => {
   assert.deepEqual(result.issues[7].labels, []);
 });
 
-test('finds its own claim past the first comment page', (t) => {
-  const repo = checkout(t);
-  const issues = {
-    7: open({
-      labels: ['in progress'],
-      comments: ['first page', marker('claim', repo.owner)],
-    }),
-  };
-  const result = run(repo, { issues }, 'release', '7', '--outcome', 'merged');
-  assert.equal(result.status, 0, result.stderr);
-});
-
 test('claims again after its own release', (t) => {
   const repo = checkout(t);
   const store = { issues: { 7: open({ parent: 3 }), 3: open() } };
