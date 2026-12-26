@@ -2184,7 +2184,7 @@
           // On iPhone the action has a row of its own, so the address keeps the row's width.
           if !regular, let password {
             enterPassword(password)
-            Divider()
+            colors.separator.frame(height: 1)
           }
         }
         NavigationLink {
@@ -2838,13 +2838,13 @@
       let setup = repair.setup
       FormSheet(title: provider ?? text("imap.providers.other"), regular: regular, busy: busy) {
         Text(text("imap.description")).font(.subheadline).foregroundStyle(colors.secondary)
-          .padding(.horizontal, regular ? 0 : 8)
+          .padding(.horizontal, regular ? 0 : 8).offset(y: regular ? 0 : -2)
         IMAPGroup(title: nil, regular: regular) {
           FormRow(title: text("imap.emailAddress"), regular: regular) {
             Text(setup.address).lineLimit(1).truncationMode(.middle)
               .accessibilityLabel(text("imap.emailAddress")).accessibilityValue(setup.address)
           }
-          if !regular { Divider().padding(.leading, 16) }
+          if !regular { colors.separator.frame(height: 1).padding(.leading, 16) }
           FormRow(title: text("imap.password"), regular: regular, focuses: true) {
             SecureField("", text: $password).textContentType(.password)
               .accessibilityLabel(text("imap.password"))
