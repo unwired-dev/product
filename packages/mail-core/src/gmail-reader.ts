@@ -80,6 +80,7 @@ import {
   mailingListOf,
   mixedContent,
   unescapeHtml,
+  withoutComments,
 } from './message-body.ts';
 
 // The newest Sent messages read for a message whose handoff had no answer.
@@ -196,15 +197,28 @@ const changedVacation = (
   ]);
 };
 
-// Each part has one way to match, so a header without angle brackets fails in linear time; the
-// name is trimmed below, so it may keep the space before the address (#3329).
-const mailbox = /^\s*(?!\s)"?(?<name>[^"<]*)(?:"\s*)?<(?<address>[^<>]+)>\s*$/u;
+// The address in the angle brackets that end a From header, whatever its display name holds.
+const bracketed = /<(?<address>[^<>]+)>\s*$/u;
+// A quoted part of a display name. It always matches from its opening quote, to the end of the name
+// when it never closes, so a name takes linear time (#3329).
+const quoted = /"(?<text>(?:\\.|[^"\\])*)(?:"|\\?$)/gsu;
 
 const sender = (from: string) => {
+  // A comment, as in `"Maya" <maya@example.com> (work)`, may follow the address or stand for the name.
+  const uncommented = withoutComments(from, ' ').trim();
   // Positional captures: Hermes leaves `groups` unset on some named-group results.
-  const [, named, bracketed] = mailbox.exec(from) ?? [];
-  const address = (bracketed ?? from).trim();
-  const name = named?.trim() ?? '';
+  const match = bracketed.exec(from) ?? bracketed.exec(uncommented);
+  if (match === null) {
+    const address = uncommented === '' ? from.trim() : uncommented;
+    return { sender: address, address };
+  }
+  const address = match[1]?.trim() ?? '';
+  const name = match.input
+    .slice(0, match.index)
+    .replaceAll(quoted, (_, text: string) =>
+      text.replaceAll(/\\(?<char>.)/gsu, '$1'),
+    )
+    .trim();
   return { sender: name === '' ? address : name, address };
 };
 

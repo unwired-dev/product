@@ -2,6 +2,7 @@ import { inspect } from 'node:util';
 
 import type { GmailInboxState, GmailMessage } from '../src/inbox-store.ts';
 
+import { blockedAddress } from '../src/blocked-senders.ts';
 import { gmailAction } from '../src/gmail-actions.ts';
 import { createInboxStore, threadMessages } from '../src/inbox-store.ts';
 import { createSyntheticGmail } from '../src/testing/gmail-mailbox.ts';
@@ -188,6 +189,11 @@ describe('synchronizing a Gmail Inbox', () => {
     const gmail = createSyntheticGmail({ messages: 0 });
     gmail.deliver({ from: `Maya${spaces}<maya@example.invalid>` });
     gmail.deliver({ from: `Oliver${spaces}x` });
+    // Escaped quotes that never close.
+    const quotes = 50_000;
+    gmail.deliver({
+      from: `"${String.raw`\"`.repeat(quotes)}\\<oliver@example.invalid>`,
+    });
     const inbox = createInboxStore(gmail.native);
     await inbox.load();
     expect(
@@ -196,9 +202,38 @@ describe('synchronizing a Gmail Inbox', () => {
         address,
       })),
     ).toStrictEqual([
+      { sender: '"'.repeat(quotes), address: 'oliver@example.invalid' },
       { sender: `Oliver${spaces}x`, address: `Oliver${spaces}x` },
       { sender: 'Maya', address: 'maya@example.invalid' },
     ]);
+  });
+
+  it('finds the address a block matches behind any display name', async () => {
+    expect.hasAssertions();
+    const address = 'maya@example.invalid';
+    const senders = [
+      [String.raw`"Maya \"MC\" Chen" <${address}>`, 'Maya "MC" Chen'],
+      [`"Studio <support>" <${address}>`, 'Studio <support>'],
+      [`Maya "MC" Chen <${address}>`, 'Maya MC Chen'],
+      [`"Maya" (work) <${address}>`, 'Maya (work)'],
+      [`"Maya" <${address}> (work)`, 'Maya'],
+      [`${address} (Maya Chen)`, address],
+      [`"Maya <${address}>`, 'Maya'],
+    ] as const;
+    const gmail = createSyntheticGmail({ messages: 0 });
+    for (const [from] of senders) {
+      gmail.deliver({ from });
+    }
+    const inbox = createInboxStore(gmail.native);
+    await inbox.load();
+    expect(
+      ready(inbox.getSnapshot()).messages.map((message) => ({
+        sender: message.sender,
+        blocked: blockedAddress(message.address),
+      })),
+    ).toStrictEqual(
+      senders.map(([, sender]) => ({ sender, blocked: address })).toReversed(),
+    );
   });
 
   it('fills the bounded Inbox when a listed message leaves before metadata arrives', async () => {
