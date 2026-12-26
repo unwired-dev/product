@@ -122,8 +122,8 @@
       "dup:d0526329:2",
       "dup:4cafca0f:2",
       "dup:16102102:2",
-      // A refused Undo of a waiting response or unsubscribe request, announced at once.
-      "dup:4fe2fb27:2",
+      // Outbox announcements, with a refused Undo announced at once.
+      "dup:af763c70:2",
       // The IMAP and Gmail bodies on iPhone and iPad, which now share the assistance row.
       "dup:9daa7f6b:2",
     ],

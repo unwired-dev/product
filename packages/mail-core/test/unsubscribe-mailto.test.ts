@@ -317,6 +317,38 @@ describe('a mailto unsubscribe request', () => {
     }
   });
 
+  it('counts each refused Undo only once storage has answered it', async () => {
+    expect.hasAssertions();
+    const phone = await receiver('gmail');
+    try {
+      const id = waitingId(
+        await phone.outbox.unsubscribe(receiving.gmail.id, offer, {
+          message: source,
+        }),
+      );
+      const refusals = () => phone.outbox.getSnapshot()[0]?.undoRefusals;
+      phone.storage.failNextCommit('locked');
+      await phone.outbox.undo(id, 'waiting');
+      const refused = refusals();
+      phone.storage.hold();
+      phone.storage.failNextCommit('locked');
+      const again = phone.outbox.undo(id, 'waiting');
+      const undecided = refusals();
+      phone.storage.release();
+      await again;
+
+      expect({ refused, undecided, again: refusals() }).toStrictEqual({
+        refused: 1,
+        undecided: 1,
+        again: 2,
+      });
+      await expect(phone.outbox.undo(id, 'waiting')).resolves.toBe(id);
+      expect(phone.outbox.getSnapshot()).toStrictEqual([]);
+    } finally {
+      phone.outbox.dispose();
+    }
+  });
+
   it('admits one request when the same list is confirmed twice at once', async () => {
     expect.hasAssertions();
     const phone = await receiver('gmail');

@@ -434,15 +434,22 @@ export function createOutbox({
       : 'idle';
   };
   // The Send of each waiting Invitation Response or unsubscribe request whose Undo storage refused,
-  // until it stops waiting.
-  const refusedUndos = new Map<string, number>();
-  const undoRefused = (entry: OutboxEntry) =>
-    entry.state === 'waiting' && refusedUndos.get(entry.id) === entry.sendAt;
+  // and how often, until it stops waiting.
+  const refusedUndos = new Map<
+    string,
+    Readonly<{ sendAt: number; count: number }>
+  >();
+  const undoRefusals = (entry: OutboxEntry) => {
+    const refused = refusedUndos.get(entry.id);
+    return entry.state === 'waiting' && refused?.sendAt === entry.sendAt
+      ? refused.count
+      : 0;
+  };
   const publish = () => {
     const outbox = drafts.getOutbox();
     for (const id of refusedUndos.keys()) {
       const entry = outbox.find((each) => each.id === id);
-      if (entry === undefined || !undoRefused(entry)) {
+      if (entry === undefined || undoRefusals(entry) === 0) {
         refusedUndos.delete(id);
       }
     }
@@ -1622,11 +1629,16 @@ export function createOutbox({
       const outbox = drafts.getOutbox();
       if (outbox !== listed) {
         listed = outbox;
-        snapshot = outbox.map((entry) => ({
-          ...entry,
-          check: checkOf(entry),
-          ...(undoRefused(entry) ? { undo: 'refused' as const } : {}),
-        }));
+        snapshot = outbox.map((entry) => {
+          const refusals = undoRefusals(entry);
+          return {
+            ...entry,
+            check: checkOf(entry),
+            ...(refusals === 0
+              ? {}
+              : { undo: 'refused' as const, undoRefusals: refusals }),
+          };
+        });
       }
       return snapshot;
     },
@@ -1769,7 +1781,10 @@ export function createOutbox({
         kept?.state === 'waiting' &&
         (kept.invitation !== undefined || kept.unsubscribe !== undefined)
       ) {
-        refusedUndos.set(id, kept.sendAt);
+        refusedUndos.set(id, {
+          sendAt: kept.sendAt,
+          count: undoRefusals(kept) + 1,
+        });
         publish();
       }
       if (restored !== false && drafts.getDeliveryCleanup().length > 0) {

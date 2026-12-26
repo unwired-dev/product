@@ -374,32 +374,33 @@ describe('the reader’s mailto: Unsubscribe on the Mac', () => {
   it('has VoiceOver hear each refused Undo at once, from the toast and from the Outbox row', async () => {
     expect.hasAssertions();
     const mail = await device();
-    const announce = jest.mocked(
+    const announce = jest.mocked(AccessibilityInfo.announceForAccessibility);
+    const queued = jest.mocked(
       AccessibilityInfo.announceForAccessibilityWithOptions,
     );
+    const refusal = 'Couldn’t undo. Still waiting to send.';
     const presses = async (name: string, which: number) => {
       announce.mockClear();
       mail.storage.failNextCommit('locked');
       await act(async () => {
         await fireEvent.press(screen.getAllByRole('button', { name })[which]!);
       });
-      return announce.mock.calls;
+      return announce.mock.calls
+        .flat()
+        .filter((words) => words.endsWith(refusal));
     };
-    const heard = [
-      [
-        expect.stringContaining('Couldn’t undo. Still waiting to send.'),
-        { queue: false },
-      ],
-    ];
+    const heard = [expect.stringContaining(refusal)];
     await confirm();
-    const undo = [...(await presses('Undo', 0))];
-    const again = [...(await presses('Try Again', 0))];
-    const other = [...(await presses('Try Again', 1))];
+    queued.mockClear();
+    const undo = await presses('Undo', 0);
+    const again = await presses('Try Again', 0);
+    const other = await presses('Try Again', 1);
 
-    expect({ undo, again, other }).toStrictEqual({
+    expect({ undo, again, other, queued: queued.mock.calls }).toStrictEqual({
       undo: heard,
       again: heard,
       other: heard,
+      queued: [],
     });
   });
 

@@ -79,22 +79,15 @@ const announce = (
     announced.delete(key);
   } else if (announced.get(key) !== heard) {
     announced.set(key, heard);
-    AccessibilityInfo.announceForAccessibilityWithOptions(words ?? heard, {
-      queue,
-    });
+    // React Native macOS queues with any options, so only the plain call is heard at once.
+    if (queue) {
+      AccessibilityInfo.announceForAccessibilityWithOptions(words ?? heard, {
+        queue,
+      });
+    } else {
+      AccessibilityInfo.announceForAccessibility(words ?? heard);
+    }
   }
-};
-
-// Undo or Try Again for a waiting Invitation Response or unsubscribe request. VoiceOver hears a
-// refusal again when the attempt fails again.
-export const undoWaiting = (
-  outbox: ReturnType<typeof useOutbox>,
-  entry: OutboxSnapshotEntry,
-) => {
-  if (entry.undo === 'refused') {
-    announced.delete(sendOf(entry));
-  }
-  void outbox.undo(entry.id, 'waiting');
 };
 
 // VoiceOver hears where each of the window's Outbox messages stands, and each answer to Check Again
@@ -111,11 +104,16 @@ function useOutboxAnnouncements(entries: readonly OutboxSnapshotEntry[]) {
         entry,
         mailboxes?.find(({ id }) => id === entry.draft.connection)?.provider,
       );
-      announce(sendOf(entry), status, {
-        words: t('outbox.rowLabel', { subject, recipients, status }),
-        // A refused Undo is heard at once, while the request can still be stopped.
-        queue: entry.undo !== 'refused',
-      });
+      // Each refused Undo is heard at once, while the request can still be stopped.
+      const { undoRefusals } = entry;
+      announce(
+        sendOf(entry),
+        undoRefusals === undefined ? status : `${status} ${undoRefusals}`,
+        {
+          words: t('outbox.rowLabel', { subject, recipients, status }),
+          queue: undoRefusals === undefined,
+        },
+      );
       announce(`${sendOf(entry)}:check`, unconfirmed);
     }
   }, [entries, t, mailboxes]);
@@ -191,7 +189,7 @@ export function useOutboxActions(onOpen: (id: string) => Promise<void>) {
   // An Invitation Response or unsubscribe request, which was never a Draft, only leaves the Outbox.
   const undoResponse = (entry: OutboxSnapshotEntry) => {
     dismiss();
-    undoWaiting(outbox, entry);
+    void outbox.undo(entry.id, 'waiting');
   };
   const check = (entry: OutboxSnapshotEntry) => {
     dismiss();

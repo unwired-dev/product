@@ -50,7 +50,6 @@ import {
 } from './mailbox.tsx';
 import { styles } from './message-body-styles.ts';
 import { BannerButton } from './message-body.tsx';
-import { undoWaiting } from './outbox.tsx';
 import { AccountContext } from './registration-gate.tsx';
 import { unsubscribe } from './registration.ts';
 import { usePalette } from './theme.ts';
@@ -440,9 +439,7 @@ export function useUnsubscribeToast(
       message={t(words)}
       action={t(action)}
       onAction={() => {
-        if (entry !== undefined) {
-          undoWaiting(outbox, entry);
-        }
+        void outbox.undo(shown, 'waiting');
       }}
     />
   );
