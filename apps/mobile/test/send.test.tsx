@@ -1050,6 +1050,8 @@ describe('sending a Draft', () => {
         'Discard this Draft? It is deleted from this device.',
         warning,
         warning,
+        // Storage refused twice, which the list's Drafts notice also shows.
+        'Draft changes are not saved while private storage is locked. Unlock your device.',
         warning,
         refused,
         warning,
@@ -1089,7 +1091,11 @@ describe('sending a Draft', () => {
         screen.getByLabelText('Lisbon. To sam@example.invalid. Sending soon'),
       ).toBeOnTheScreen();
       expect(screen.queryByLabelText('Subject')).toBeNull();
-      expect(announce.mock.calls).toStrictEqual([[refused]]);
+      // The Drafts notice in the list shows too, and is heard before the refusal.
+      const unsaved =
+        'Draft changes are not saved while private storage is locked. Unlock your device.';
+      expect(screen.getByText(unsaved)).toBeOnTheScreen();
+      expect(announce.mock.calls).toStrictEqual([[unsaved], [refused]]);
       await press('Try Again');
       await expect(screen.findByLabelText('Subject')).resolves.toHaveProp(
         'value',
@@ -1097,7 +1103,7 @@ describe('sending a Draft', () => {
       );
       expect(screen.queryByLabelText(refused)).toBeNull();
       expect(screen.queryByRole('header', { name: 'Outbox' })).toBeNull();
-      expect(announce.mock.calls).toStrictEqual([[refused]]);
+      expect(announce.mock.calls).toStrictEqual([[unsaved], [refused]]);
       await later(sender, 10_000);
       expect(sender.gmail.sends).toStrictEqual([]);
     } finally {

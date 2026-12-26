@@ -1405,6 +1405,8 @@ describe('sending a Draft', () => {
         'Discard this Draft? It is deleted from this device.',
         warning,
         warning,
+        // Storage refused twice, which the list's Drafts notice also shows.
+        'Draft changes are not saved while private storage is locked. Unlock your device.',
         warning,
         refused,
         warning,
