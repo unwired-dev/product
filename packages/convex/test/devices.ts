@@ -9,8 +9,8 @@ import type schema from '../convex/schema.js';
 import { api } from '../convex/_generated/api.js';
 import { sha256Hex } from '../convex/productAccountAuth.js';
 
-type Backend = TestConvex<typeof schema>;
-type Client = ReturnType<Backend['withIdentity']>;
+export type Backend = TestConvex<typeof schema>;
+export type Client = ReturnType<Backend['withIdentity']>;
 type Connection = FunctionReturnType<typeof api.productAccount.connect>;
 type TrustedConnection = Extract<Connection, { trustedDeviceId: unknown }>;
 type PendingConnection = Extract<Connection, { pendingDeviceId: unknown }>;

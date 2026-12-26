@@ -60,8 +60,8 @@ vi.mock('node:http2', async () => {
   };
 });
 
-function requireValue<Value>(value: Value | null): Value {
-  if (value === null) {
+function requireValue<Value>(value: Value | null | undefined): Value {
+  if (value === null || value === undefined) {
     throw new Error('Scheduled Send fixture missing');
   }
   return value;
@@ -887,7 +887,7 @@ describe('scheduled Send cross-device claims', () => {
     await expect(
       fixture.asUser.mutation(api.scheduledSend.claim, fixture.originClaim),
     ).resolves.toStrictEqual({ status: 'unavailable' });
-    vi.setSystemTime(requireValue(edit.expiresAt ?? null));
+    vi.setSystemTime(requireValue(edit.expiresAt));
     const dueAt = Date.now() + 3 * 60 * 1000;
     await expect(
       fixture.asUser.mutation(api.scheduledSend.reschedule, {
@@ -1148,6 +1148,7 @@ describe('scheduled Send cross-device claims', () => {
         state: 'completed',
       }),
     ).resolves.toBe(true);
+    // oxlint-disable-next-line vitest/max-expects -- One late handoff shows every other path refused before its owner completes it.
     await expect(
       fixture.t.run((ctx) =>
         ctx.db.get('scheduledSends', fixture.schedule._id),
