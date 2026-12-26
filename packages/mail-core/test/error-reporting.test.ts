@@ -1,6 +1,10 @@
 import { createErrorReporting } from '@private-email/mail-core/error-reporting';
 
-import { reportingFixture as fixture } from './error-reporting-fixture.ts';
+import {
+  reportingFixture as fixture,
+  queuedDocument,
+  queuedId,
+} from './error-reporting-fixture.ts';
 
 /* oxlint-disable vitest/max-expects -- Each journey proves the full consent/deletion boundary through the public store. */
 const retryDeleteRequests =
@@ -277,6 +281,7 @@ describe('installation error reporting at the protected native boundary', () => 
   it('purges queued errors on deletion, stays off through offline retry and rotates only after verified completion', async () => {
     expect.hasAssertions();
     const host = fixture();
+    const consent = vi.spyOn(host.native, 'errorReportingConsent');
     let store = createErrorReporting(host.native);
     try {
       await store.load();
@@ -306,6 +311,12 @@ describe('installation error reporting at the protected native boundary', () => 
       });
       await store.setEnabled(true);
       expect(host.state().enabled).toBe(true);
+      // The first opt-in, the withdrawal by deletion, and the opt-in after completion.
+      expect(consent.mock.calls.map(([, renew]) => renew)).toStrictEqual([
+        false,
+        false,
+        true,
+      ]);
     } finally {
       store.dispose();
     }
@@ -579,23 +590,7 @@ describe('installation error reporting at the protected native boundary', () => 
 
   it('drops expired offline reports and bounds recent breadcrumb retention before delivery', async () => {
     expect.hasAssertions();
-    const expired = {
-      id: '93159d67-bd21-41d6-82d1-5cd770af1706',
-      createdAt: 1,
-      code: 'unhandled-js',
-      name: 'Error',
-      frames: [],
-      causes: [],
-      breadcrumbs: [],
-    };
-    const host = fixture({
-      enabled: true,
-      document: JSON.stringify({
-        version: 1,
-        deletion: 'idle',
-        queue: [expired],
-      }),
-    });
+    const host = fixture({ enabled: true, document: queuedDocument(1) });
     const store = createErrorReporting(host.native);
     try {
       await store.load();
@@ -616,7 +611,7 @@ describe('installation error reporting at the protected native boundary', () => 
       );
       expect(capture?.body.match(/"operation":"sync"/gu)).toHaveLength(50);
       expect(capture?.body).not.toContain('"elapsedMs":0}');
-      expect(capture?.body).not.toContain(expired.id);
+      expect(capture?.body).not.toContain(queuedId);
     } finally {
       store.dispose();
     }
