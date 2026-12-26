@@ -230,7 +230,7 @@ extension IMAPReader {
   func refusal(_ item: IMAPState.Intent) async throws -> Outcome {
     guard item.copied != nil else { return .refused }
     let source = item.message
-    let outcome: Outcome = try await session { session in
+    return try await session { session in
       let selected: Selected
       do { selected = try await session.read(.examine(source.folder)) } catch IMAPFailure
         .missingFolder
@@ -238,15 +238,36 @@ extension IMAPReader {
       guard selected.uidValidity > 0 else { throw MailboxFailure.unavailable }
       guard selected.uidValidity == source.uidValidity else { return .refused }
       let reply: Flags = try await session.read(.flags([source.uid]))
-      guard let current = reply.flags.first(where: { $0.uid == source.uid }) else { return .absent }
+      guard let current = reply.flags.first(where: { $0.uid == source.uid }) else {
+        return try await departed(item, session)
+      }
       if current.flags.contains(where: { $0.lowercased() == "\\deleted" }) {
         throw MailboxFailure.unavailable
       }
       return .partial
     }
-    guard case .absent = outcome else { return outcome }
-    // Another client finished the move, if the copy is still there.
-    do { return try await apply(item) {} } catch is IMAPFailure { return .absent }
+  }
+
+  // The source is gone, which finishes the move if its recorded copy is still there.
+  private func departed(_ item: IMAPState.Intent, _ session: Session) async throws -> Outcome {
+    guard let copy = item.copied, let destination = item.action.destination,
+      try await holds(copy, in: destination, session) == true
+    else { return .absent }
+    return .applied(copy)
+  }
+
+  /// Whether a folder still holds a copy. Nil without proof either way: renumbering invalidates the
+  /// UID without proving the copy is gone, and a copy marked for deletion may not stay.
+  private func holds(_ copy: IMAPState.Copy, in folder: String, _ session: Session) async throws
+    -> Bool?
+  {
+    do {
+      let target: Selected = try await session.read(.examine(folder))
+      guard target.uidValidity == copy.uidValidity else { return nil }
+      let reply: Flags = try await session.read(.flags([copy.uid]))
+      guard let current = reply.flags.first(where: { $0.uid == copy.uid }) else { return false }
+      return current.flags.contains { $0.lowercased() == "\\deleted" } ? nil : true
+    } catch is IMAPFailure { return nil }
   }
 
   // Commit a move attempt only once SELECT and LIST have confirmed its target.
@@ -287,13 +308,9 @@ extension IMAPReader {
         if let copy = item.copied {
           if !capabilities.contains("UIDPLUS") { destinationValid = false }
           if destinationValid {
-            do {
-              let target: Selected = try await session.read(.examine(destination))
-              let current = target.uidValidity == copy.uidValidity ? try await flags(copy.uid) : nil
-              // Renumbering invalidates the UID without proving the copy is gone.
-              missingCopy = target.uidValidity == copy.uidValidity && current == nil
-              destinationValid = current?.contains { $0.lowercased() == "\\deleted" } == false
-            } catch IMAPFailure.missingFolder { destinationValid = false }
+            let held = try await holds(copy, in: destination, session)
+            missingCopy = held == false
+            destinationValid = held == true
           }
         } else if !destinationValid || capabilities.isDisjoint(with: ["MOVE", "UIDPLUS"]) {
           return .refused
@@ -302,7 +319,7 @@ extension IMAPReader {
       let selected: Selected = try await session.read(.select(message.folder))
       guard selected.uidValidity == message.uidValidity else { return .refused }
       guard let source = try await flags(message.uid) else {
-        return item.copied == nil || !destinationValid ? .absent : .applied(item.copied)
+        return try await departed(item, session)
       }
       let draft = protectDrafts && source.contains { $0.lowercased() == "\\draft" }
       if draft {
