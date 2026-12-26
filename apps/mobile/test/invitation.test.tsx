@@ -590,6 +590,7 @@ describe('meeting invitations in the iPhone and iPad reader', () => {
         { uid, sequence: 0 },
         {
           kind: 'sent',
+          zoned: true,
           uid,
           sequence: 0,
           choice: 'accepted',
