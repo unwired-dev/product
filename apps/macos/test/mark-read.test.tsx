@@ -34,12 +34,12 @@ jest.mock('../src/private-storage.ts', () => ({
 
 // Inbox preferences kept in memory for one signed-in Product Account, without Private Sync. While
 // `refusing`, storage refuses each write.
-const preferences = (storage = { refusing: false }) => {
+const preferences = (storage?: { refusing: boolean }) => {
   const kept = { revision: 0, document: null as string | null };
   const native: NativeInboxPreferences = {
     openInboxPreferences: async () => ({ owner: 'account-1', ...kept }),
     commitInboxPreferences: async (owner, revision, document) => {
-      if (storage.refusing) {
+      if (storage?.refusing === true) {
         throw Object.assign(new Error('locked'), { code: 'locked' });
       }
       Object.assign(kept, { revision: revision + 1, document });

@@ -817,6 +817,13 @@ async function journalImmediately(edit: () => Promise<void>) {
   }
 }
 
+// Storage that is locked refuses the write.
+const refuseWhen = (refusing: boolean) => {
+  if (refusing) {
+    throw Object.assign(new Error('locked'), { code: 'locked' });
+  }
+};
+
 describe('composing Drafts', () => {
   /* oxlint-disable vitest/max-expects -- Each journey proves one composer path end to end. */
   it('does not substitute a sender for the selected receive-only mailbox', async () => {
@@ -2434,9 +2441,7 @@ describe('composing Drafts', () => {
           ...kept,
         }),
         commitInboxPreferences: async (owner, revision, document) => {
-          if (refusing) {
-            throw Object.assign(new Error('locked'), { code: 'locked' });
-          }
+          refuseWhen(refusing);
           Object.assign(kept, { revision: revision + 1, document });
           return { owner, revision: kept.revision };
         },

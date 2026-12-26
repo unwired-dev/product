@@ -10,7 +10,6 @@ import { ActivityIndicator } from 'react-native';
 
 import { AnnouncedAlert, Button } from './design.tsx';
 import { ImapForm } from './imap-setup.tsx';
-import { Label } from './label.tsx';
 import { WelcomeLanguage } from './language-selector.tsx';
 import { useLocalization } from './localization.ts';
 import {

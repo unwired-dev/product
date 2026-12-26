@@ -320,8 +320,10 @@ describe('the reader’s one-click Unsubscribe', () => {
           }),
         ],
       });
-      const sentence = async () =>
-        (await screen.findByText(/^To Alza\.cz/u)).props.children;
+      const sentence = async () => {
+        const { props } = await screen.findByText(/^To Alza\.cz/u);
+        return props.children;
+      };
       const first = await sentence();
       await show(1);
       await show(0);

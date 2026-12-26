@@ -285,6 +285,13 @@ const openDevice = async (name: string) => {
   });
 };
 
+// A Keychain that is locked refuses the write.
+const refuseWhen = (refusing: boolean) => {
+  if (refusing) {
+    throw Object.assign(new Error('locked'), { code: 'locked' });
+  }
+};
+
 describe('product registration', () => {
   it.each([{ kind: 'connected', gmail: undefined }] as const)(
     'opens the $kind Inbox on launch while Recovery Key entry waits in Settings (#1068)',
@@ -3967,13 +3974,11 @@ describe('product registration', () => {
         setNotificationBadge: () => Promise.resolve({ ...device }),
         setNotificationSound: () => Promise.resolve({ ...device }),
         // Only turning a switch off is exercised here.
-        setNotificationProfile: (owner, profile) => {
-          if (refusing) {
-            return Promise.reject(new Error('Synthetic Keychain failure'));
-          }
+        setNotificationProfile: async (owner, profile) => {
+          refuseWhen(refusing);
           owners.push(owner);
           device.badgeSoundOff = [...device.badgeSoundOff, profile];
-          return Promise.resolve({ ...device });
+          return { ...device };
         },
         setBadgeCount: () => Promise.resolve(null),
         openNotificationSettings: () => Promise.resolve(null),

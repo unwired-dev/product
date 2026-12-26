@@ -6,7 +6,7 @@ import type {
 import type { ReactNode } from 'react';
 
 import { useState, useSyncExternalStore } from 'react';
-import { ActivityIndicator, Text } from 'react-native';
+import { ActivityIndicator } from 'react-native';
 
 import { AnnouncedAlert, Button } from './design.tsx';
 import { PrivacyAccess } from './error-reporting.tsx';

@@ -18,7 +18,7 @@ const [message] = fixtureMessages;
 
 // Inbox preferences kept in memory for one signed-in Product Account, without Private Sync. While
 // `refusing`, storage refuses each write.
-const preferences = (storage = { refusing: false }) => {
+const preferences = (storage?: { refusing: boolean }) => {
   const kept: { revision: number; document: string | null } = {
     revision: 0,
     document: null,
@@ -27,7 +27,7 @@ const preferences = (storage = { refusing: false }) => {
     openInboxPreferences: () =>
       Promise.resolve({ owner: 'account-1', ...kept }),
     commitInboxPreferences: (owner, revision, document) => {
-      if (storage.refusing) {
+      if (storage?.refusing === true) {
         return Promise.reject(
           Object.assign(new Error('locked'), { code: 'locked' }),
         );

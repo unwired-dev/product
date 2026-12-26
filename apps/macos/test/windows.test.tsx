@@ -385,6 +385,13 @@ const chooseFromMenu = async (menu: MenuNode, ...path: readonly string[]) => {
   });
 };
 
+// Storage that is locked refuses the write.
+const refuseWhen = (refusing: boolean) => {
+  if (refusing) {
+    throw Object.assign(new Error('locked'), { code: 'locked' });
+  }
+};
+
 describe('mac window selection with the shared mock mailbox', () => {
   // oxlint-disable-next-line vitest/no-hooks -- Each test owns a fresh native-boundary store.
   beforeEach(() => {
@@ -1565,14 +1572,10 @@ describe('mac window selection with the shared mock mailbox', () => {
         {
           openInboxPreferences: () =>
             Promise.resolve({ owner: 'account-1', ...kept }),
-          commitInboxPreferences: (owner, revision, document) => {
-            if (refusing) {
-              return Promise.reject(
-                Object.assign(new Error('locked'), { code: 'locked' }),
-              );
-            }
+          commitInboxPreferences: async (owner, revision, document) => {
+            refuseWhen(refusing);
             Object.assign(kept, { revision: revision + 1, document });
-            return Promise.resolve({ owner, revision: kept.revision });
+            return { owner, revision: kept.revision };
           },
         },
         {
@@ -1650,12 +1653,14 @@ describe('mac window selection with the shared mock mailbox', () => {
     refusing = true;
     await fireEvent.press(app.getByRole('button', { name: 'Spam' }));
     await waitFor(() => {
-      expect(sheetShown()).toMatchObject({
-        title: 'Your change wasn’t saved on this device. Choose Try Again.',
-        buttons: ['Try Again', 'Cancel'],
+      expect({ sheet: sheetShown(), rows: editRows() }).toMatchObject({
+        sheet: {
+          title: 'Your change wasn’t saved on this device. Choose Try Again.',
+          buttons: ['Try Again', 'Cancel'],
+        },
+        rows: expect.arrayContaining(['Spam Shown']),
       });
     });
-    expect(editRows()).toContain('Spam Shown');
     refusing = false;
     await act(() => {
       chooseSheetButton('Try Again');

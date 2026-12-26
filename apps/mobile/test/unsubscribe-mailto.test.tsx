@@ -387,9 +387,12 @@ describe('the reader’s mailto: Unsubscribe on iPhone', () => {
     await expect(
       screen.findByRole('button', { name: 'Unsubscribe…' }),
     ).resolves.toBeOnTheScreen();
-    expect(mail.outbox.getSnapshot()).toStrictEqual([]);
+    const left = mail.outbox.getSnapshot();
     await mail.deliver();
-    expect(mail.imap.smtp.accepted).toStrictEqual([]);
+    expect({ left, accepted: mail.imap.smtp.accepted }).toStrictEqual({
+      left: [],
+      accepted: [],
+    });
   });
 
   it('says the mailbox must sign in again when the server refuses it, then offers the request again', async () => {

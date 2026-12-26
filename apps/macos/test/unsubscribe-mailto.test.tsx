@@ -384,9 +384,12 @@ describe('the reader’s mailto: Unsubscribe on the Mac', () => {
     await expect(
       screen.findByRole('button', { name: 'Unsubscribe…' }),
     ).resolves.toBeOnTheScreen();
-    expect(mail.outbox.getSnapshot()).toStrictEqual([]);
+    const left = mail.outbox.getSnapshot();
     await mail.deliver();
-    expect(mail.imap.smtp.accepted).toStrictEqual([]);
+    expect({ left, accepted: mail.imap.smtp.accepted }).toStrictEqual({
+      left: [],
+      accepted: [],
+    });
   });
 
   it('says why a receive-only mailbox cannot send, and never uses another address', async () => {

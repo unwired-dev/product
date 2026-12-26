@@ -9,6 +9,13 @@ import {
 } from '../src/notification-settings.tsx';
 import { registration } from '../src/registration.ts';
 
+// A Keychain that is locked refuses the write.
+const refuseWhen = (refusing: boolean) => {
+  if (refusing) {
+    throw Object.assign(new Error('locked'), { code: 'locked' });
+  }
+};
+
 describe('settings › Notifications on the Mac', () => {
   it('says a Profile’s Badge and sound was not saved on this device and saves it on Try Again', async () => {
     expect.hasAssertions();
@@ -32,10 +39,8 @@ describe('settings › Notifications on the Mac', () => {
         setNotificationPreviews: read,
         setNotificationBadge: read,
         setNotificationSound: read,
-        setNotificationProfile: (_owner, profile) => {
-          if (refusing) {
-            return Promise.reject(new Error('Synthetic Keychain failure'));
-          }
+        setNotificationProfile: async (_owner, profile) => {
+          refuseWhen(refusing);
           device.badgeSoundOff = [profile];
           return read();
         },
@@ -66,10 +71,10 @@ describe('settings › Notifications on the Mac', () => {
       'Your change wasn’t saved on this device. Choose Try Again.';
     await expect(screen.findByText(unsaved)).resolves.toBeOnTheScreen();
     expect(announce.mock.calls).toStrictEqual([[unsaved]]);
-    expect(primary().props.value).toBe(true);
+    expect(primary()).toHaveProp('value', true);
     refusing = false;
     await fireEvent.press(screen.getByRole('button', { name: 'Try Again' }));
-    expect(primary().props.value).toBe(false);
+    expect(primary()).toHaveProp('value', false);
     expect(screen.queryByText(unsaved)).toBeNull();
   });
 });

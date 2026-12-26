@@ -239,6 +239,20 @@ async function openedImap(connection: Partial<MailboxConnection>) {
   return { app, settings };
 }
 
+// The SwiftUI host that draws an invitation's responses, and the room it has.
+const responses = async () => {
+  const maybe = await screen.findByRole('button', { name: 'Maybe' });
+  let host = maybe.parent;
+  while (host !== null && host.props.testID !== 'host') {
+    host = host.parent;
+  }
+  const room = host?.parent;
+  if (!host || !room) {
+    throw new Error('Expected the responses’ host');
+  }
+  return { host, room };
+};
+
 describe('meeting invitations in the iPhone and iPad reader', () => {
   it('gives the organizer’s own time beneath the When time', async () => {
     expect.hasAssertions();
@@ -289,23 +303,14 @@ describe('meeting invitations in the iPhone and iPad reader', () => {
       act(() => {
         Dimensions.set({ window: { ...window, fontScale } });
       });
-    const responses = async () => {
-      let node = (await screen.findByRole('button', { name: 'Maybe' })).parent;
-      while (node !== null && node.props.testID !== 'host') {
-        node = node.parent;
-      }
-      if (node?.parent == null) {
-        throw new Error('Expected the responses’ host');
-      }
-      return node;
-    };
     const measure = async (row: number) => {
-      const host = await responses();
+      const { host } = await responses();
       await fireEvent(host, 'layoutContent', { nativeEvent: { width: row } });
     };
     try {
       await resize(1.35);
-      await fireEvent((await responses()).parent!, 'layout', {
+      const { room } = await responses();
+      await fireEvent(room, 'layout', {
         nativeEvent: { layout: { width: 300 } },
       });
       await measure(340);

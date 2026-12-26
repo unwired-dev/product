@@ -1,4 +1,4 @@
-import type * as SwiftUI from '@expo/ui/swift-ui';
+import type { BottomSheet } from '@expo/ui/swift-ui';
 import type {
   MarkRead,
   NativeInboxPreferences,
@@ -14,7 +14,7 @@ import { defaultProfile } from '@private-email/mail-core/registration';
 import { createSyntheticGmail } from '@private-email/mail-core/testing/gmail-mailbox';
 import { createSyntheticImap } from '@private-email/mail-core/testing/imap-mailbox';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
-import { AccessibilityInfo, AppState } from 'react-native';
+import { AccessibilityInfo, AppState, View } from 'react-native';
 
 import {
   InboxPreferencesContext,
@@ -362,12 +362,14 @@ describe('opening a message with each Mark as Read choice', () => {
     let onDismissed: (() => void) | undefined = undefined;
     const sheet = jest
       .spyOn(
-        jest.requireMock<typeof SwiftUI>('@expo/ui/swift-ui'),
+        jest.requireMock<{ BottomSheet: typeof BottomSheet }>(
+          '@expo/ui/swift-ui',
+        ),
         'BottomSheet',
       )
       .mockImplementation(({ children, onDismiss }) => {
         onDismissed = onDismiss;
-        return <>{children}</>;
+        return <View>{children}</View>;
       });
     return {
       dismissed: async () => {
