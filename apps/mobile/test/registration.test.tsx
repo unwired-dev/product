@@ -6,6 +6,7 @@ import type { RegistrationScenario } from '@private-email/mail-core/testing/regi
 import { english } from '@private-email/localization';
 import { createBlockedSenders } from '@private-email/mail-core/blocked-senders';
 import { ownerOf } from '@private-email/mail-core/drafts';
+import { createInboxPreferences } from '@private-email/mail-core/inbox-preferences';
 import { createInboxStore } from '@private-email/mail-core/inbox-store';
 import { createMailboxes } from '@private-email/mail-core/mailboxes';
 import { createNotifications } from '@private-email/mail-core/notifications';
@@ -44,6 +45,7 @@ import {
   AppState,
   Dimensions,
   StyleSheet,
+  Text,
   TextInput,
   TurboModuleRegistry,
 } from 'react-native';
@@ -54,6 +56,7 @@ import type { MailboxView } from '../src/sidebar.tsx';
 import { BlockedSendersContext } from '../src/blocked-senders.tsx';
 import { CommandPaletteProvider } from '../src/command-palette.tsx';
 import { Inbox } from '../src/inbox.tsx';
+import { InboxPreferencesContext } from '../src/list-density.tsx';
 import { MailboxesContext } from '../src/mailbox-state.ts';
 import { InboxProvider } from '../src/mailbox.tsx';
 import { MessageDetail } from '../src/message-detail.tsx';
@@ -4501,6 +4504,68 @@ describe('product registration', () => {
     await waitFor(() => {
       expect(row()).toHaveAccessibilityValue({ text: 'Pat Example Ltd USA' });
     });
+  });
+
+  it('drops a List density choice storage refused when Settings changes Profile', async () => {
+    expect.hasAssertions();
+    const { synthetic } = await connectedAccount();
+    const store = createRegistration(synthetic.relaunch());
+    let refusing = true;
+    const preferences = createInboxPreferences(
+      {
+        openInboxPreferences: async () => ({
+          owner: String(ownerOf(store.getSnapshot().snapshot)),
+          revision: 0,
+          document: null,
+        }),
+        commitInboxPreferences: async (owner, revision) => {
+          refuseWhen(refusing);
+          return { owner, revision: revision + 1 };
+        },
+      },
+      store,
+    );
+    // Opens Settings › Appearance for a Profile, as its window's Mailboxes does.
+    function Opener({ profile }: { readonly profile: string }) {
+      const account = useContext(AccountContext);
+      return (
+        <Text
+          onPress={() => {
+            account?.openAccount('appearance', undefined, { profile });
+          }}>
+          {`Open ${profile}`}
+        </Text>
+      );
+    }
+    const open = async (profile: string) => {
+      await fireEvent.press(
+        await screen.findByText(`Open ${profile}`, {
+          includeHiddenElements: true,
+        }),
+      );
+    };
+    await render(
+      <InboxPreferencesContext value={preferences}>
+        <RegistrationGate
+          store={started(store)}
+          preview={false}>
+          <ConnectedInbox />
+          <Opener profile={defaultProfile} />
+          <Opener profile="work" />
+        </RegistrationGate>
+      </InboxPreferencesContext>,
+    );
+    await open(defaultProfile);
+    jest.spyOn(console, 'error').mockReturnValue(undefined);
+    await fireEvent.press(
+      await screen.findByRole('button', { name: 'Compact' }),
+    );
+    refusing = false;
+    const retry = () => screen.queryByRole('button', { name: 'Try Again' });
+    expect(retry()).toBeOnTheScreen();
+    await open('work');
+    expect(screen.getByRole('button', { name: 'Compact' })).toBeOnTheScreen();
+    expect(retry()).toBeNull();
   });
 
   it('opens Settings over the Inbox, which keeps its state for the way back, and closes it on sign-out', async () => {

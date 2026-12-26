@@ -20,8 +20,8 @@ import {
   inboxChoice,
   mailboxSidebar,
   moveFavorite,
+  showFavorite,
   showsFavorite,
-  toggleFavorite,
 } from '@private-email/mail-core/mailboxes';
 import {
   profileMenu,
@@ -48,9 +48,9 @@ import {
   ContextMenu,
   MenuButton,
   SFSymbol,
-  storeOrAsk,
   useConfirmation,
   useNow,
+  useStoreOrAsk,
 } from './design.tsx';
 import { useLocalization } from './localization.ts';
 import { useAllMailboxes } from './mailbox-list.ts';
@@ -467,6 +467,7 @@ function useFavorites(
 ) {
   const { t } = useLocalization();
   const store = use(InboxPreferencesContext);
+  const storeOrAsk = useStoreOrAsk(t, store, profile);
   const entries = useSyncExternalStore(store.subscribe, () =>
     store.favorites(profile),
   );
@@ -474,10 +475,10 @@ function useFavorites(
     entries,
     // Applies `change` to the stored rows, so an edit made before the last one is read keeps it.
     // Resolves the rows it stored, or undefined when storage failed.
-    change: async (change: (stored: typeof entries) => typeof entries) =>
-      (await storeOrAsk(t, confirm, () =>
-        store.changeFavorites(profile, change),
-      ))
+    change: async (
+      change: (stored: typeof entries) => typeof entries | undefined,
+    ) =>
+      (await storeOrAsk(confirm, () => store.changeFavorites(profile, change)))
         ? favoriteRows(store.favorites(profile))
         : undefined,
   };
@@ -821,7 +822,14 @@ export function Mailboxes({
   const shownRows = rows.filter(({ shown }) => shown);
   // Hiding the selected Unified Mailbox or Pins selects the first row still shown.
   const showOrHide = async (row: Favorite) => {
-    const after = await change((stored) => toggleFavorite(stored, row));
+    // The rows stored at the press decide, and Try Again asks for the same.
+    let showing: boolean | undefined = undefined;
+    const after = await change((stored) => {
+      showing ??= favoriteRows(stored).some(
+        (entry) => entry.row === row && !entry.shown,
+      );
+      return showFavorite(stored, row, showing);
+    });
     if (
       showsFavorite(view, row) &&
       after?.some((entry) => entry.row === row && !entry.shown) === true

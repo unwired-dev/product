@@ -37,7 +37,7 @@ import type { MailboxView } from '../src/sidebar.tsx';
 import { CommandPaletteProvider } from '../src/command-palette.tsx';
 import { Inbox } from '../src/inbox.tsx';
 import { InboxPreferencesContext } from '../src/list-density.tsx';
-import { InboxProvider } from '../src/mailbox.tsx';
+import { InboxProvider, ProfileScope } from '../src/mailbox.tsx';
 import { AccountContext } from '../src/registration-gate.tsx';
 import { Mailboxes } from '../src/sidebar.tsx';
 
@@ -315,6 +315,52 @@ describe('iPhone Mailboxes', () => {
       screen.getByRole('button', { name: `Sign In to ${address}…` }),
     );
     expect(authorizeMailbox).toHaveBeenCalledWith(address);
+  });
+
+  it('drops Try Again for a Favorites change once the window shows another Profile', async () => {
+    expect.hasAssertions();
+    const gate = { refusing: true };
+    const store = preferences(gate)();
+    await store.load();
+    const inbox = createInboxStore(createSyntheticGmail().native);
+    const shownIn = (profile: string) => (
+      <AccountContext value={account}>
+        <InboxPreferencesContext value={store}>
+          <InboxProvider
+            mailboxes={singleMailbox(inbox, 'alex@example.invalid')}>
+            <ProfileScope profile={profile}>
+              <CommandPaletteProvider>
+                <Mailboxes
+                  view={{}}
+                  onView={ignore}
+                  onProfile={ignore}
+                />
+              </CommandPaletteProvider>
+            </ProfileScope>
+          </InboxProvider>
+        </InboxPreferencesContext>
+      </AccountContext>
+    );
+    const app = await render(shownIn('home'));
+    await fireEvent.press(app.getByRole('button', { name: 'Edit' }));
+    const alert = jest.spyOn(Alert, 'alert').mockReturnValue(undefined);
+    jest.spyOn(console, 'error').mockReturnValue(undefined);
+    await fireEvent.press(app.getByRole('button', { name: 'Spam' }));
+    await waitFor(() => {
+      expect(alert.mock.calls.map(([title]) => title)).toStrictEqual([
+        'Your change wasn’t saved on this device. Choose Try Again.',
+      ]);
+    });
+    await app.rerender(shownIn('work'));
+    gate.refusing = false;
+    await act(async () => {
+      alert.mock.calls[0]?.[2]?.at(-1)?.onPress?.();
+    });
+    alert.mockRestore();
+    expect([store.favorites('home'), store.favorites('work')]).toStrictEqual([
+      [],
+      [],
+    ]);
   });
 
   it('hides, shows and reorders Favorites in Edit mode, and keeps them after a relaunch', async () => {

@@ -202,10 +202,10 @@ import {
   Popover,
   SFSymbol,
   showMenu,
-  storeOrAsk,
   ToolbarButton,
   useConfirmation,
   useOutcomeAnnouncement,
+  useStoreOrAsk,
 } from './design.tsx';
 import { DraftAssistance, DroppedAssistance } from './draft-assistance.tsx';
 import { DraftSignature, useSignatureShown } from './draft-signature.tsx';
@@ -977,11 +977,13 @@ export const ComposePreferencesContext = createContext(composePreferences);
 // The lowercase addresses the Recent Recipient Suggestions of the Draft's Mail Profile leave out,
 // read again each time `reading` starts, and what hides one there.
 function useHiddenSuggestions(draft: Draft, reading: boolean) {
+  const { t } = useLocalization();
   const store = use(ComposePreferencesContext);
   const profile = profileOf(
     draft.connection,
     use(AccountContext)?.mailboxes ?? [],
   );
+  const storeOrAsk = useStoreOrAsk(t, store, profile);
   const hidden = useSyncExternalStore(store.subscribe, () =>
     store.hiddenSuggestions(profile),
   );
@@ -992,8 +994,13 @@ function useHiddenSuggestions(draft: Draft, reading: boolean) {
   }, [reading, store]);
   return {
     hidden,
-    // Resolves whether storage kept it.
-    hide: ({ address }: Recipient) => store.hideSuggestion(profile, address),
+    // Asks in the sheet of `confirm` again when storage refuses it.
+    hide: (
+      { address }: Recipient,
+      confirm: ReturnType<typeof useConfirmation>['confirm'],
+    ) => {
+      void storeOrAsk(confirm, () => store.hideSuggestion(profile, address));
+    },
   };
 }
 
@@ -1252,7 +1259,7 @@ export function Recipients({
           active={suggestions[active]}
           onAccept={accept}
           onHide={(recipient) => {
-            void storeOrAsk(t, confirm, () => hide(recipient));
+            hide(recipient, confirm);
           }}
           style={styles.suggestions}
         />

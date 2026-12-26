@@ -619,22 +619,48 @@ export function useConfirmation() {
   return { anchor, confirm };
 }
 
-// Runs `write`, asking in the sheet of `confirm` whether to try again each time storage refuses it.
-// Resolves whether it was stored.
-export const storeOrAsk = async (
-  t: Translate,
-  confirm: ReturnType<typeof useConfirmation>['confirm'],
+const storeOrAsk = async (
+  ask: () => Promise<boolean>,
   write: () => Promise<boolean>,
 ): Promise<boolean> =>
-  (await write()) ||
-  ((await confirm({
-    title: t('markRead.saveFailed'),
-    detail: '',
-    cancel: t('common.cancel'),
-    action: t('common.retry'),
-    destructive: false,
-  })) &&
-    storeOrAsk(t, confirm, write));
+  (await write()) || ((await ask()) && storeOrAsk(ask, write));
+
+// Runs a write of `profile`'s preferences to `store`, asking in the sheet of `confirm` whether to
+// try again each time storage refuses it. Resolves whether it was stored. Once the Product Account
+// or the Profile changed, or the caller unmounted, it no longer asks, and Try Again in a sheet still
+// open writes nothing.
+export function useStoreOrAsk(
+  t: Translate,
+  store: Readonly<{ account: () => string | undefined }>,
+  profile: string,
+) {
+  const shown = useRef<string>(undefined);
+  useLayoutEffect(() => {
+    shown.current = profile;
+    return () => {
+      shown.current = undefined;
+    };
+  }, [profile]);
+  return (
+    confirm: ReturnType<typeof useConfirmation>['confirm'],
+    write: () => Promise<boolean>,
+  ) => {
+    const account = store.account();
+    const current = () =>
+      store.account() === account && shown.current === profile;
+    const ask = async () =>
+      current() &&
+      (await confirm({
+        title: t('markRead.saveFailed'),
+        detail: '',
+        cancel: t('common.cancel'),
+        action: t('common.retry'),
+        destructive: false,
+      })) &&
+      current();
+    return storeOrAsk(ask, write);
+  };
+}
 
 // A Liquid Glass toolbar group on the navigation layer; never place it on content or other glass.
 export function GlassGroup({

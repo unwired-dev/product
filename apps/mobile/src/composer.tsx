@@ -231,8 +231,8 @@ import {
   scaledToolbar,
   SFSymbol,
   SignInNotice,
-  storeOrAsk,
   ToolbarButton,
+  useStoreOrAsk,
 } from './design.tsx';
 import { DraftAssistance, DroppedAssistance } from './draft-assistance.tsx';
 import { DraftSignature, useSignatureShown } from './draft-signature.tsx';
@@ -1415,6 +1415,7 @@ function useHiddenSuggestions(draft: Draft, reading: boolean) {
     draft.connection,
     use(AccountContext)?.mailboxes ?? [],
   );
+  const storeOrAsk = useStoreOrAsk(t, store, profile);
   const hidden = useSyncExternalStore(store.subscribe, () =>
     store.hiddenSuggestions(profile),
   );
@@ -1426,7 +1427,7 @@ function useHiddenSuggestions(draft: Draft, reading: boolean) {
   return {
     hidden,
     hide: ({ address }: Recipient) => {
-      void storeOrAsk(t, () => store.hideSuggestion(profile, address));
+      void storeOrAsk(() => store.hideSuggestion(profile, address));
     },
   };
 }

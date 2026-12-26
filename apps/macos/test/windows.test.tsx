@@ -24,6 +24,7 @@ import { createInboxPreferences } from '@private-email/mail-core/inbox-preferenc
 import { createInboxStore } from '@private-email/mail-core/inbox-store';
 import {
   createMailboxes,
+  showFavorite,
   singleMailbox,
 } from '@private-email/mail-core/mailboxes';
 import { createPersistentInbox } from '@private-email/mail-core/persistent-inbox';
@@ -1567,22 +1568,22 @@ describe('mac window selection with the shared mock mailbox', () => {
     // Inbox preferences kept in memory for one signed-in Product Account, without Private Sync.
     const kept = { revision: 0, document: null as string | null };
     let refusing = false;
+    let owner = 'account-1';
     const store = () =>
       createInboxPreferences(
         {
-          openInboxPreferences: () =>
-            Promise.resolve({ owner: 'account-1', ...kept }),
-          commitInboxPreferences: async (owner, revision, document) => {
+          openInboxPreferences: () => Promise.resolve({ owner, ...kept }),
+          commitInboxPreferences: async (writer, revision, document) => {
             refuseWhen(refusing);
             Object.assign(kept, { revision: revision + 1, document });
-            return { owner, revision: kept.revision };
+            return { owner: writer, revision: kept.revision };
           },
         },
         {
           getSnapshot: () => ({
             snapshot: {
               kind: 'connected',
-              productAccountId: 'account-1',
+              productAccountId: owner,
               signInProvider: 'google',
               mailboxes: '[]',
             },
@@ -1650,18 +1651,37 @@ describe('mac window selection with the shared mock mailbox', () => {
     ];
     // While storage refuses the change, a sheet says so, and Try Again makes it again.
     jest.spyOn(console, 'error').mockReturnValue(undefined);
-    refusing = true;
-    await fireEvent.press(app.getByRole('button', { name: 'Spam' }));
-    await waitFor(() => {
-      expect({ sheet: sheetShown(), rows: editRows() }).toMatchObject({
-        sheet: {
-          title: 'Your change wasn’t saved on this device. Choose Try Again.',
-          buttons: ['Try Again', 'Cancel'],
-        },
-        rows: expect.arrayContaining(['Spam Shown']),
+    const refuseSpam = async () => {
+      refusing = true;
+      await fireEvent.press(app.getByRole('button', { name: 'Spam' }));
+      await waitFor(() => {
+        expect({
+          revision: kept.revision,
+          sheet: sheetShown(),
+          rows: editRows(),
+        }).toMatchObject({
+          revision: 0,
+          sheet: {
+            title: 'Your change wasn’t saved on this device. Choose Try Again.',
+            buttons: ['Try Again', 'Cancel'],
+          },
+          rows: expect.arrayContaining(['Spam Shown']),
+        });
       });
+      refusing = false;
+    };
+    await refuseSpam();
+    // Under another account, Try Again writes nothing.
+    owner = 'account-2';
+    await act(() => {
+      chooseSheetButton('Try Again');
     });
-    refusing = false;
+    owner = 'account-1';
+    await refuseSpam();
+    // Try Again asks to hide Spam again, also once another device hid it.
+    await store().changeFavorites(defaultProfile, (stored) =>
+      showFavorite(stored, 'SPAM', false),
+    );
     await act(() => {
       chooseSheetButton('Try Again');
     });

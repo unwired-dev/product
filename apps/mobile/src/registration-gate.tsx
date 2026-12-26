@@ -692,7 +692,11 @@ function SettingsPage({
         {destination === 'appearance' ? (
           <>
             <AppearanceSettings />
-            <ListDensitySettings profile={settingsProfile(request)} />
+            <ListDensitySettings
+              // Another Profile drops a choice refused in this one.
+              key={settingsProfile(request)}
+              profile={settingsProfile(request)}
+            />
           </>
         ) : null}
         {destination === 'language' ? (

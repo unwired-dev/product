@@ -730,6 +730,9 @@ export function createInboxPreferences(
   };
 
   return {
+    // The Product Account that reads and choices now belong to, so a choice storage refused is tried
+    // again only for the account it was made in.
+    account: signedIn,
     subscribe: (listener: () => void) => {
       listeners.add(listener);
       return () => {

@@ -2518,6 +2518,74 @@ describe('composing Drafts', () => {
     }
   });
 
+  it('does not hide a suggestion in another account when Try Again outlives the composer', async () => {
+    expect.hasAssertions();
+    const registration = account(connected(['alex@example.invalid']));
+    const personal = createSyntheticGmail();
+    personal.deliver({ from: 'Anders Berg <anders@example.invalid>' });
+    const written: string[] = [];
+    let refusing = true;
+    let signedIn = 'synthetic-product-account';
+    const preferences = createInboxPreferences(
+      {
+        openInboxPreferences: async () => ({
+          owner: signedIn,
+          revision: 0,
+          document: null,
+        }),
+        commitInboxPreferences: async (owner, revision) => {
+          refuseWhen(refusing);
+          written.push(owner);
+          return { owner, revision: revision + 1 };
+        },
+      },
+      registration,
+    );
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    const app = await render(
+      <ComposePreferencesContext value={preferences}>
+        <App
+          drafts={createDrafts(storage.native, registration)}
+          registration={registration}
+          mailboxes={createMailboxes(
+            syntheticConnections({ [alex]: personal }),
+            registration,
+          )}
+        />
+      </ComposePreferencesContext>,
+    );
+    await press('New Message');
+    await fireEvent.changeText(screen.getByLabelText('To'), 'an');
+    jest.spyOn(console, 'error').mockReturnValue(undefined);
+    const alert = jest.spyOn(Alert, 'alert').mockReturnValue(undefined);
+    await chooseInMenu(
+      await screen.findByRole('button', {
+        name: 'Anders Berg, anders@example.invalid',
+      }),
+      'Don’t Suggest This Address',
+    );
+    await waitFor(() => {
+      expect(alert.mock.calls.map(([title]) => title)).toStrictEqual([
+        'Your change wasn’t saved on this device. Choose Try Again.',
+      ]);
+    });
+    await app.unmount();
+    signedIn = 'other-product-account';
+    registration.change({
+      ...connected(['alex@example.invalid']),
+      productAccountId: signedIn,
+    });
+    refusing = false;
+    await act(async () => {
+      alert.mock.calls[0]?.[2]?.at(-1)?.onPress?.();
+    });
+    alert.mockRestore();
+    expect(written).toStrictEqual([]);
+    expect(preferences.hiddenSuggestions(defaultProfile)).toStrictEqual(
+      new Set(),
+    );
+  });
+
   it('suggests Apple Contacts after recent correspondents only once access is granted', async () => {
     expect.hasAssertions();
     const registration = account(connected(['alex@example.invalid']));
