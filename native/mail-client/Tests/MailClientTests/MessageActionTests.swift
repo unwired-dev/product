@@ -64,6 +64,9 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages {
   func reviseInvitation() {
     calendar = calendar?.replacing("SEQUENCE:1", with: "SEQUENCE:2")
   }
+  func answered(_ record: String) {
+    text = text.replacing(#""messages":["#, with: #""responses":[\#(record)],"messages":["#)
+  }
   private var cacheOnly = false
   func offline() { cacheOnly = true }
   private var writes = Int.max
@@ -1072,6 +1075,37 @@ func repeatDuringANewerResponseFollowsItsOutcome(query: String) async throws {
     #expect(try await outbox.respond(.accepted, to: reader) == .unavailable)
   }
   #expect(vault.submissions.isEmpty && vault.claims.isEmpty && vault.document == nil)
+}
+
+@Test func answersSavedByTheReactNativeAppsStayReadable() throws {
+  let saved = """
+    [{"kind":"sent","uid":"event-1","sequence":1,"recurrence":1794574800000,
+    "recurrenceWallClock":1794578400000,"zoned":true,"choice":"accepted","at":1793613120000,
+    "start":{"at":1794574800000,"allDay":false},"message":"m1"}]
+    """
+  let records = try decodeDraftValue([InvitationRecord].self, Data(saved.utf8))
+  let record = try #require(records.first)
+  #expect(record.recurrence == 1_794_574_800_000)
+  #expect(record.recurrenceWallClock == 1_794_578_400_000 && record.zoned == true)
+  #expect(
+    try JSONDecoder().decode(InvitationRecord.self, from: JSONEncoder().encode(record)) == record)
+}
+
+// The React Native apps misread some times before they marked them, so only a time that is
+// marked or all day can say that the meeting moved.
+@Test(arguments: [("", false, false), (#""zoned":true,"#, false, true), ("", true, true)])
+@MainActor func onlyATrustedEarlierTimeSaysTheMeetingMoved(
+  mark: String, allDay: Bool, moved: Bool
+) async throws {
+  let vault = DeliveryFixture()
+  let letters = Letters(calendar: invitation)
+  await letters.answered(
+    """
+    {"kind":"sent","uid":"event-1","sequence":0,\(mark)"choice":"accepted","at":1793613120000,
+    "start":{"at":1793736000000,"allDay":\(allDay)},"message":"m1"}
+    """)
+  let status = try await vault.reopen().invitationStatus(letters.open())
+  if case .updated = status { #expect(moved) } else { #expect(!moved && status == .unanswered) }
 }
 
 @Test(arguments: [DeliveryProvider.gmail, .microsoft]) @MainActor
