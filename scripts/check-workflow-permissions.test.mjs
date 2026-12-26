@@ -25,10 +25,16 @@ ${jobPermissions}    runs-on: ubuntu-24.04
 
 const check = (t, files) => {
   mkdirSync(path.join(root, 'scratchpad'), { recursive: true });
-  const dir = mkdtempSync(path.join(root, 'scratchpad/workflow-permissions-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const github = mkdtempSync(
+    path.join(root, 'scratchpad/workflow-permissions-'),
+  );
+  t.after(() => rmSync(github, { recursive: true, force: true }));
+  const dir = path.join(github, 'workflows');
+  mkdirSync(dir);
   for (const [name, text] of Object.entries(files)) {
-    writeFileSync(path.join(dir, name), text);
+    const file = path.join(dir, name);
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, text);
   }
   const result = spawnSync('bash', [script, dir], { encoding: 'utf8' });
   return result.status === 0 ? 'ok' : result.stderr.replaceAll(`${dir}/`, '');
@@ -55,6 +61,44 @@ test('fails on unpinned external actions in .yml and .yaml workflows', (t) => {
       'ci.yml: line 12 must pin actions/setup-node@v7 to a 40-character commit SHA',
       'short.yml: line 12 must pin actions/cache@55cc834 to a 40-character commit SHA',
       'other.yaml: line 12 must pin pnpm/action-setup@v6 to a 40-character commit SHA',
+      '',
+    ].join('\n'),
+  );
+});
+
+test('fails on checkouts that keep their credentials, quoted or not', (t) => {
+  assert.equal(
+    check(t, {
+      'double.yml': workflow({ step: `- uses: "actions/checkout@${sha}"` }),
+      'plain.yml': workflow({ step: `- uses: actions/checkout@${sha}` }),
+      'single.yml': workflow({ step: `- uses: 'actions/checkout@${sha}'` }),
+    }),
+    ['double', 'plain', 'single']
+      .map(
+        (name) =>
+          `${name}.yml: checkout at line 12 must set persist-credentials: false\n`,
+      )
+      .join(''),
+  );
+});
+
+test('checks the pins and checkouts of local actions', (t) => {
+  const action = (uses) => `name: Probe
+runs:
+  using: composite
+  steps:
+    - uses: ${uses}
+`;
+  assert.equal(
+    check(t, {
+      'ci.yml': workflow({ step: '- uses: ./.github/actions/pinned' }),
+      '../actions/pinned/action.yml': action(`pnpm/action-setup@${sha}`),
+      '../actions/tagged/action.yaml': action('actions/setup-node@v7'),
+      '../actions/token/action.yml': action(`actions/checkout@${sha}`),
+    }),
+    [
+      '../actions/token/action.yml: checkout at line 5 must set persist-credentials: false',
+      '../actions/tagged/action.yaml: line 5 must pin actions/setup-node@v7 to a 40-character commit SHA',
       '',
     ].join('\n'),
   );
