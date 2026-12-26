@@ -10,20 +10,18 @@ import {
 } from '../src/testing/registration-vault.ts';
 import { createRegistrationFlow, launch } from './registration-flow-fixture.ts';
 
-type Registration = RegistrationFlow;
-
 describe('registration removal flow', () => {
-  // Replaces AccountRemovalTests.interruptedRemovalNeverReopensAccessAndResumesAcknowledgedCleanup.
+  /* oxlint-disable vitest/max-expects -- Each journey proves one removal with its refusals and cleanup. */
   const removals = [
     {
       operation: 'signOut',
-      remove: (registration: Registration) => registration.signOut(),
+      remove: (registration: RegistrationFlow) => registration.signOut(),
       pending: 'sign-out',
       cleaned: { kind: 'signed-out' },
     },
     {
       operation: 'deletion',
-      remove: (registration: Registration) =>
+      remove: (registration: RegistrationFlow) =>
         registration.deleteProductAccount(),
       pending: 'deletion',
       cleaned: { kind: 'signed-out', notice: 'deleted' },
@@ -75,7 +73,6 @@ describe('registration removal flow', () => {
   )(
     'never reopens $provider access during an unanswered $removal.operation and resumes acknowledged cleanup',
     async ({ provider, removal }) => {
-      /* oxlint-disable vitest/max-expects -- One journey proves the pause, the retry and the resumed cleanup. */
       expect.hasAssertions();
       const {
         relaunch,
@@ -171,9 +168,7 @@ describe('registration removal flow', () => {
     },
   );
 
-  // Replaces AccountRemovalTests.signingOutUnregistersFirstAndAnotherAccountSeesNothingOfTheLast.
   it('signs out only after unregistering and never before the Recovery Key is backed up', async () => {
-    /* oxlint-disable vitest/max-expects -- One journey proves the backup gate, retry and both device kinds. */
     expect.hasAssertions();
     const { flow, relaunch, otherDevice, device, backend } = launch();
     await flow.signIn('google');
@@ -249,9 +244,7 @@ describe('registration removal flow', () => {
     });
   });
 
-  // Replaces AccountRemovalTests.appleSignOutAsksAppleAgainForTheSameIdentity.
   it('asks Apple again for the same identity before signing out', async () => {
-    /* oxlint-disable vitest/max-expects -- One journey proves cancellation, another Apple ID and the sign-out. */
     expect.hasAssertions();
     const { flow, device, apple, backend } = launch();
     await flow.signIn('apple');
@@ -272,7 +265,6 @@ describe('registration removal flow', () => {
     expect(device.record).toBeUndefined();
   });
 
-  // Replaces AccountRemovalTests.expiredPendingDeviceDeletesWithExistingProofOrRenewsMissingProof.
   const pendingDevice = async () => {
     const { flow, otherDevice, backend } = launch();
     await flow.signIn('google');
@@ -315,9 +307,7 @@ describe('registration removal flow', () => {
     });
   });
 
-  // Replaces AccountRemovalTests.deletionNeedsAFreshSignInAndEveryReachableDevicePurges.
   it('deletes only after a fresh sign-in and purges every device that reaches the account', async () => {
-    /* oxlint-disable vitest/max-expects -- One journey proves each refusal, every device's purge and Apple deletion. */
     expect.hasAssertions();
     const {
       flow: current,

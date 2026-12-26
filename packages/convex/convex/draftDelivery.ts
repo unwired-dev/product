@@ -7,9 +7,9 @@ import { mutation } from './_generated/server.js';
 import {
   productAccountDeletedError,
   requireProductAccountNotDeleted,
+  sha256Hex,
   throwTrustedDeviceReconnectRequired,
   throwTrustedDeviceRevoked,
-  trustedDeviceCredentialDigest,
 } from './productAccountAuth.js';
 
 // Native code derives the identifier from the Draft's identifier with the account's Product Sync
@@ -63,7 +63,7 @@ async function requireDeviceCredential(
   }>,
 ): Promise<Id<'productAccounts'>> {
   const digest = /^[0-9a-f]{64}$/u.test(trustedDeviceCredential)
-    ? await trustedDeviceCredentialDigest(trustedDeviceCredential)
+    ? await sha256Hex(trustedDeviceCredential)
     : undefined;
   const trustedDevice = await ctx.db.get('trustedDevices', trustedDeviceId);
   if (

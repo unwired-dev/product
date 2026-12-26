@@ -1,3 +1,16 @@
+const { exec } = RegExp.prototype;
+
+// Returns regular expression results as Hermes can: positional captures without `groups`.
+export const omitNamedGroups = () =>
+  vi.spyOn(RegExp.prototype, 'exec').mockImplementation(function (
+    this: Readonly<RegExp>,
+    text: string,
+  ) {
+    const result = exec.call(this, text);
+    delete result?.groups;
+    return result;
+  });
+
 // A formatted part as Hermes gives it: GMT+01:00 as "GMT", then "+", "01" and ":00" apart.
 const splitOffset = (
   part: Readonly<Intl.DateTimeFormatPart>,

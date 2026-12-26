@@ -52,6 +52,26 @@ const disagreements = oracle.flatMap(({ style, declared }) =>
     .map(([name]) => `${name} in ${style}`),
 );
 
+// The longhands WebKit expands each shorthand to.
+const backgroundLonghands = [
+  'background-image',
+  'background-position-x',
+  'background-position-y',
+  'background-size',
+  'background-repeat',
+  'background-attachment',
+  'background-origin',
+  'background-clip',
+  'background-color',
+];
+
+const borderRadiusLonghands = [
+  'border-top-left-radius',
+  'border-top-right-radius',
+  'border-bottom-right-radius',
+  'border-bottom-left-radius',
+];
+
 // Properties WebKit sets that the parser leaves out, by style. Each is deliberate strictness:
 // escapes that do not decode to a plain identifier, unbounded functions such as calc() or var(),
 // strings the attribute end interrupts, or longhands WebKit derives from a declaration the
@@ -109,48 +129,9 @@ const reviewedOmissions = new Map<string, readonly string[]>([
   ['font-family:"ab\\\nc";display:none', ['font-family']],
   [String.raw`font-family:"a\"b";display:none`, ['font-family']],
   [String.raw`font-family:"a\\";display:none`, ['font-family']],
-  [
-    String.raw`background:u\72l(a;b);display:none`,
-    [
-      'background-image',
-      'background-position-x',
-      'background-position-y',
-      'background-size',
-      'background-repeat',
-      'background-attachment',
-      'background-origin',
-      'background-clip',
-      'background-color',
-    ],
-  ],
-  [
-    String.raw`background:url(a\);display:none`,
-    [
-      'background-image',
-      'background-position-x',
-      'background-position-y',
-      'background-size',
-      'background-repeat',
-      'background-attachment',
-      'background-origin',
-      'background-clip',
-      'background-color',
-    ],
-  ],
-  [
-    String.raw`background:url(a\29;b);display:none`,
-    [
-      'background-image',
-      'background-position-x',
-      'background-position-y',
-      'background-size',
-      'background-repeat',
-      'background-attachment',
-      'background-origin',
-      'background-clip',
-      'background-color',
-    ],
-  ],
+  [String.raw`background:u\72l(a;b);display:none`, backgroundLonghands],
+  [String.raw`background:url(a\);display:none`, backgroundLonghands],
+  [String.raw`background:url(a\29;b);display:none`, backgroundLonghands],
   [String.raw`font-family:a\;b;display:none`, ['font-family']],
   [String.raw`font-family:a\"b;display:none`, ['font-family']],
   [String.raw`font-family:a\}b;display:none`, ['font-family']],
@@ -158,51 +139,12 @@ const reviewedOmissions = new Map<string, readonly string[]>([
   [String.raw`font-size:0p\78`, ['font-size']],
   [String.raw`opacity:c\61lc(0)`, ['opacity']],
   ['width:calc(100% - 10px)', ['width']],
-  [
-    String.raw`background:url(a\}b);display:none`,
-    [
-      'background-image',
-      'background-position-x',
-      'background-position-y',
-      'background-size',
-      'background-repeat',
-      'background-attachment',
-      'background-origin',
-      'background-clip',
-      'background-color',
-    ],
-  ],
-  [
-    String.raw`background:url(a\7d b);display:none`,
-    [
-      'background-image',
-      'background-position-x',
-      'background-position-y',
-      'background-size',
-      'background-repeat',
-      'background-attachment',
-      'background-origin',
-      'background-clip',
-      'background-color',
-    ],
-  ],
-  [
-    'padding: 12px 28px; border-radius: 4px',
-    [
-      'border-top-left-radius',
-      'border-top-right-radius',
-      'border-bottom-right-radius',
-      'border-bottom-left-radius',
-    ],
-  ],
+  [String.raw`background:url(a\}b);display:none`, backgroundLonghands],
+  [String.raw`background:url(a\7d b);display:none`, backgroundLonghands],
+  ['padding: 12px 28px; border-radius: 4px', borderRadiusLonghands],
   [
     'padding: 18px 80px; background: linear-gradient( 90deg, #06bfff 0%, #2d73ff 100% ); background-color: #2d73ff; border-radius: 2px;',
-    [
-      'border-top-left-radius',
-      'border-top-right-radius',
-      'border-bottom-right-radius',
-      'border-bottom-left-radius',
-    ],
+    borderRadiusLonghands,
   ],
 ]);
 

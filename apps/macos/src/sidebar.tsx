@@ -20,8 +20,8 @@ import {
   inboxChoice,
   mailboxSidebar,
   moveFavorite,
+  showFavorite,
   showsFavorite,
-  toggleFavorite,
 } from '@private-email/mail-core/mailboxes';
 import {
   profileMenu,
@@ -467,8 +467,10 @@ function useFavorites(profile: string) {
   return {
     entries,
     // Applies `change` to the stored rows, so an edit made before the last one is read keeps it.
-    // Resolves the rows it stored, or undefined when storage failed.
-    change: async (change: (stored: typeof entries) => typeof entries) =>
+    // Resolves the rows stored now, or undefined when storage failed.
+    change: async (
+      change: (stored: typeof entries) => typeof entries | undefined,
+    ) =>
       (await store.changeFavorites(profile, change))
         ? favoriteRows(store.favorites(profile))
         : undefined,
@@ -812,7 +814,14 @@ export function Mailboxes({
   const shownRows = rows.filter(({ shown }) => shown);
   // Hiding the selected Unified Mailbox or Pins selects the first row still shown.
   const showOrHide = async (row: Favorite) => {
-    const after = await change((stored) => toggleFavorite(stored, row));
+    // The stored rows decide, so a second press before the first is stored takes it back.
+    const after = await change((stored) =>
+      showFavorite(
+        stored,
+        row,
+        favoriteRows(stored).some((entry) => entry.row === row && !entry.shown),
+      ),
+    );
     if (
       showsFavorite(view, row) &&
       after?.some((entry) => entry.row === row && !entry.shown) === true

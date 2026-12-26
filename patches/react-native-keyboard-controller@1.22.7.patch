@@ -52,32 +52,6 @@ index 61b53a1d996306663e5b2cdc08a9d7793d9d1364..e8d2e385131a85f282ed1af8044e586f
        duration as NSNumber,
        tag
      )
-diff --git a/lib/commonjs/components/KeyboardAvoidingView/index.js b/lib/commonjs/components/KeyboardAvoidingView/index.js
-index 7cfa9c82e321e4dbc12250816801ead4d77c9e4c..d2370cc534f50f9b03513796afc09cd4bd942c79 100644
---- a/lib/commonjs/components/KeyboardAvoidingView/index.js
-+++ b/lib/commonjs/components/KeyboardAvoidingView/index.js
-@@ -102,7 +102,7 @@ const KeyboardAvoidingView = /*#__PURE__*/(0, _react.forwardRef)(({
-   }, [onLayoutProps, automaticOffset]);
-   const animatedStyle = (0, _reanimated.useAnimatedStyle)(() => {
-     if (!enabled) {
--      return {};
-+      return behavior === "padding" ? { paddingBottom: 0 } : {};
-     }
-     const bottom = interpolateToRelativeKeyboardHeight(keyboard.progress.value);
-     const translateY = interpolateToRelativeKeyboardHeight(translate.value);
-diff --git a/lib/module/components/KeyboardAvoidingView/index.js b/lib/module/components/KeyboardAvoidingView/index.js
-index 99ee6c9d5a12f44500969a3074466603b8293ac4..5e641959d9e9a320b61c6f35ff2245994e03d5f5 100644
---- a/lib/module/components/KeyboardAvoidingView/index.js
-+++ b/lib/module/components/KeyboardAvoidingView/index.js
-@@ -94,7 +94,7 @@ const KeyboardAvoidingView = /*#__PURE__*/forwardRef(({
-   }, [onLayoutProps, automaticOffset]);
-   const animatedStyle = useAnimatedStyle(() => {
-     if (!enabled) {
--      return {};
-+      return behavior === "padding" ? { paddingBottom: 0 } : {};
-     }
-     const bottom = interpolateToRelativeKeyboardHeight(keyboard.progress.value);
-     const translateY = interpolateToRelativeKeyboardHeight(translate.value);
 diff --git a/src/components/KeyboardAvoidingView/index.tsx b/src/components/KeyboardAvoidingView/index.tsx
 index 85420e4ba4a22cd4445c70889c7ed5b9dc45e571..81d3e5a093e861249bca97ea2d1ff2ca877064da 100644
 --- a/src/components/KeyboardAvoidingView/index.tsx

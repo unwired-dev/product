@@ -367,7 +367,7 @@ if (command === 'xcodebuild' && args[0] === 'test-without-building') {
   };
 
   // First run: builds probe once and runs light + dark on BOTH default devices
-  // (iPhone + iPad) with distinct disposable bundle IDs per appearance (S2).
+  // (iPhone + iPad) with distinct disposable bundle IDs per appearance.
   const first = runOnce('light,dark', {}, []);
   assert.equal(first.status, 0, first.stdout + first.stderr);
   const events1 = readFileSync(eventsLog, 'utf8').trim().split('\n');
@@ -409,7 +409,7 @@ if (command === 'xcodebuild' && args[0] === 'test-without-building') {
   assert.notEqual(b2Light, b2Dark);
   assert.notEqual(b1Dark, b2Dark);
 
-  // Duplicate or empty UNWIRED_APPEARANCE entries fail before booting a simulator (S14).
+  // Duplicate or empty UNWIRED_APPEARANCE entries fail before booting a simulator.
   for (const invalidAppearance of ['light,light', 'light,', ',dark']) {
     writeFileSync(eventsLog, '');
     const invalid = runOnce(invalidAppearance);

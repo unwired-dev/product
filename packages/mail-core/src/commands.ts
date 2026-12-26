@@ -19,7 +19,7 @@ import { allMail } from './gmail-actions.ts';
 import { favoriteRow, pinsMailbox, unifiedRoles } from './mailbox-views.ts';
 import { createSubscribable } from './subscribable.ts';
 
-export type CommandSection = 'draft' | 'selection' | 'app' | 'navigation';
+type CommandSection = 'draft' | 'selection' | 'app' | 'navigation';
 
 // Every command the palette can list, in the fixed order within each section.
 const commandOrder = [
@@ -59,7 +59,7 @@ const commandOrder = [
 
 export type CommandId = (typeof commandOrder)[number];
 
-export interface SearchableCommand {
+interface SearchableCommand {
   readonly title: string;
   // Common synonyms, space separated, that also match the command.
   readonly keywords?: string | undefined;

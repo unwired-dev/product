@@ -93,7 +93,6 @@ export {
   emptyDetail,
   moveFavorite,
   showFavorite,
-  toggleFavorite,
   folderRows,
   messageRowLabel,
   messageRowPreview,

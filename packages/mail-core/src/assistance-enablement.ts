@@ -19,7 +19,7 @@ const Enablement = Schema.Struct({
     Schema.withDecodingDefaultKey(Effect.succeed([])),
   ),
 });
-export type MailAssistanceEnablement = typeof Enablement.Type;
+type MailAssistanceEnablement = typeof Enablement.Type;
 
 const decodeEnablement = Schema.decodeUnknownEffect(Enablement);
 

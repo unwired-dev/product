@@ -28,12 +28,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with:
-          node-version: 24
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
+      - uses: ./.github/actions/setup-node-workspace
       - name: Install workspace dependencies
         run: pnpm install --frozen-lockfile --strict-peer-dependencies
       - name: Check changesets and let empty ones wait for the next version
@@ -63,7 +58,6 @@ jobs:
     if: needs.plan.outputs.release == 'true'
     uses: ./.github/workflows/testflight.yml
     with:
-      platform: both
       ref: ${{ needs.plan.outputs.tag }}
     # Named deploy-key mapping is resolved by the convex-production environment.
     # Hermes and dSYM upload reads POSTHOG_CLI_* from the testflight environment

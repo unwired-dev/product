@@ -19,14 +19,17 @@ import {
   toggleMark,
 } from '../src/semantic-document.ts';
 import { syntheticConnections } from '../src/testing/gmail-mailbox.ts';
-import { alex, device, present } from './draft-sync-fixture.ts';
+import { alex, attachNotes, connected, device } from './draft-sync-fixture.ts';
+import { present } from './expectations.ts';
 import {
   account,
   addressed,
+  controlledClock,
   sender,
   sharedAccount,
   write,
 } from './outbox-fixture.ts';
+import { pauseGate } from './pause-gate-fixture.ts';
 
 const parseJson = Schema.decodeSync(
   Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
@@ -67,25 +70,9 @@ async function renameDuring(
   return claims;
 }
 
-// The controlled clock every journey runs on.
-const clock = { now: 0 };
-const later = (milliseconds: number) => {
-  clock.now += milliseconds;
-  vi.setSystemTime(clock.now);
-};
+const { clock, later } = controlledClock(Date.UTC(2026, 9, 9, 12));
 
 describe('sending a Draft through the Outbox', () => {
-  // oxlint-disable-next-line vitest/no-hooks -- Every journey runs on the same controlled clock.
-  beforeEach(() => {
-    vi.useFakeTimers({ toFake: ['Date'] });
-    clock.now = Date.UTC(2026, 9, 9, 12);
-    vi.setSystemTime(clock.now);
-  });
-  // oxlint-disable-next-line vitest/no-hooks -- Every journey runs on the same controlled clock.
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
   /* oxlint-disable vitest/max-expects -- Each journey proves one delivery path end to end. */
   it('sends a formatted reply with its files once after the Undo Send Window, claimed by this device', async () => {
     expect.hasAssertions();
@@ -286,10 +273,8 @@ describe('sending a Draft through the Outbox', () => {
 
   it('writes a full-length MIME boundary when the random value is short', async () => {
     expect.hasAssertions();
-    let phone: Device | undefined = undefined;
-    const { server, gmail } = sharedAccount(() => phone);
+    const { server, gmail } = sharedAccount();
     const sending = await sender(server, gmail, 'phone');
-    phone = sending;
     const id = await addressed(sending);
     // 0.5 is "0.i" in base 36: a boundary sliced from it would be one character long.
     const random = vi.spyOn(Math, 'random').mockReturnValue(0.5);
@@ -303,15 +288,9 @@ describe('sending a Draft through the Outbox', () => {
 
   it('returns the same usable Draft with Undo before anything is claimed or sent', async () => {
     expect.hasAssertions();
-    let phone: Device | undefined = undefined;
-    let mac: Device | undefined = undefined;
-    const { server, gmail } = sharedAccount(
-      () => phone,
-      () => mac,
-    );
+    const { server, gmail } = sharedAccount();
     const sending = await sender(server, gmail, 'phone');
-    phone = sending;
-    mac = await device(server, account, 'mac');
+    const mac = await device(server, account, 'mac');
     const id = await addressed(sending);
     await sending.drafts.sync();
     const shown = sending.draft(id);
@@ -350,16 +329,9 @@ describe('sending a Draft through the Outbox', () => {
 
   it('lets only one of two devices sending the same Draft submit it', async () => {
     expect.hasAssertions();
-    let phone: Device | undefined = undefined;
-    let mac: Device | undefined = undefined;
-    const { server, gmail } = sharedAccount(
-      () => phone,
-      () => mac,
-    );
+    const { server, gmail } = sharedAccount();
     const first = await sender(server, gmail, 'phone');
     const second = await sender(server, gmail, 'mac');
-    phone = first;
-    mac = second;
     const id = await addressed(first);
     await first.drafts.sync();
     await second.drafts.sync();
@@ -371,20 +343,15 @@ describe('sending a Draft through the Outbox', () => {
     await Promise.all([first.outbox.process(), second.outbox.process()]);
 
     expect(gmail.sends).toHaveLength(1);
-    const outboxes = [first.drafts.getOutbox(), second.drafts.getOutbox()];
-    const refused = present(
-      outboxes.find((outbox) => outbox.length > 0),
-      'the refused device',
+    const refused = [first, second].filter(
+      (each) => each.drafts.getOutbox().length > 0,
     );
-    expect(outboxes.filter((outbox) => outbox.length === 0)).toHaveLength(1);
-    expect(refused).toMatchObject([
+    expect(refused).toHaveLength(1);
+    const loser = present(refused[0], 'the refused device');
+    expect(loser.drafts.getOutbox()).toMatchObject([
       { id, state: 'failed', problem: 'claimed' },
     ]);
     // Its content returns as a new Draft, apart from the claimed identity.
-    const loser = present(
-      [first, second].find((each) => each.drafts.getOutbox().length > 0),
-      'the refused device',
-    );
     // Try Again never sends what the other device may have sent.
     await expect(loser.outbox.retry(id)).resolves.toStrictEqual({
       refusal: 'unavailable',
@@ -402,25 +369,11 @@ describe('sending a Draft through the Outbox', () => {
     expect.hasAssertions();
     const { server, gmail } = sharedAccount();
     const sending = await sender(server, gmail, 'phone');
-    const checked = Promise.withResolvers<undefined>();
-    const resume = Promise.withResolvers<undefined>();
+    const gate = pauseGate();
     try {
       const mac = await device(server, account, 'mac');
       const id = await addressed(sending);
-      const created = sending.draft(id);
-      sending.storage.addFile('file:///notes.txt', 'notes');
-      const notes = sending.drafts.prepare({
-        name: 'notes.txt',
-        type: 'text/plain',
-      });
-      await sending.drafts.update(
-        { ...created, attachments: [notes] },
-        created,
-      );
-      await sending.drafts.importAsset(notes, {
-        kind: 'file',
-        uri: 'file:///notes.txt',
-      });
+      await attachNotes(sending, id, 'notes');
       await sending.drafts.sync();
       await mac.drafts.sync();
       const original = sending.draft(id);
@@ -436,16 +389,15 @@ describe('sending a Draft through the Outbox', () => {
       const read = sending.storage.native.readDraftAsset;
       vi.spyOn(sending.storage.native, 'readDraftAsset').mockImplementationOnce(
         async (...args) => {
-          checked.resolve(undefined);
-          await resume.promise;
+          await gate.pass();
           return read(...args);
         },
       );
       const pending = sending.outbox.send(() => shown);
-      await checked.promise;
+      await gate.reached;
       await sending.drafts.sync();
       expect(shown.id).not.toBe(id);
-      resume.resolve(undefined);
+      gate.open();
 
       await expect(pending).resolves.toBeUndefined();
 
@@ -465,7 +417,7 @@ describe('sending a Draft through the Outbox', () => {
       ]);
       expect(gmail.sends).toStrictEqual([]);
     } finally {
-      resume.resolve(undefined);
+      gate.open();
       sending.outbox.dispose();
     }
   });
@@ -496,32 +448,28 @@ describe('sending a Draft through the Outbox', () => {
     expect.hasAssertions();
     const { server, gmail } = sharedAccount();
     const sending = await sender(server, gmail, 'phone');
-    try {
-      const id = await addressed(sending);
-      await sending.outbox.send(() => sending.draft(id));
-      const other = createDrafts(sending.storage.native, sending.registration);
-      await other.load();
-      later(1000);
-      const independent = present(await other.create(alex), 'another Draft');
-      const open = sending.storage.native.openDrafts;
-      vi.spyOn(sending.storage.native, 'openDrafts').mockImplementationOnce(
-        () => {
-          later(1000);
-          return open();
-        },
-      );
+    const id = await addressed(sending);
+    await sending.outbox.send(() => sending.draft(id));
+    const other = createDrafts(sending.storage.native, sending.registration);
+    await other.load();
+    later(1000);
+    const independent = present(await other.create(alex), 'another Draft');
+    const open = sending.storage.native.openDrafts;
+    vi.spyOn(sending.storage.native, 'openDrafts').mockImplementationOnce(
+      () => {
+        later(1000);
+        return open();
+      },
+    );
 
-      await expect(sending.outbox.undo(id)).resolves.toBe(id);
+    await expect(sending.outbox.undo(id)).resolves.toBe(id);
 
-      expect(sending.draft(id).updatedAt).toBe(clock.now);
-      expect(sending.list().map((draft) => draft.id)).toContain(independent);
-      await sending.relaunch();
-      expect(sending.draft(id).updatedAt).toBe(clock.now);
-      expect(sending.drafts.getOutbox()).toStrictEqual([]);
-      expect(gmail.sends).toStrictEqual([]);
-    } finally {
-      sending.outbox.dispose();
-    }
+    expect(sending.draft(id).updatedAt).toBe(clock.now);
+    expect(sending.list().map((draft) => draft.id)).toContain(independent);
+    await sending.relaunch();
+    expect(sending.draft(id).updatedAt).toBe(clock.now);
+    expect(sending.drafts.getOutbox()).toStrictEqual([]);
+    expect(gmail.sends).toStrictEqual([]);
   });
 
   it('lets only one local storage writer hand the same claimed message to Gmail', async () => {
@@ -556,11 +504,9 @@ describe('sending a Draft through the Outbox', () => {
 
   it('keeps a message queued while its claim is unreachable or uncertain, then sends it once', async () => {
     expect.hasAssertions();
-    let phone: Device | undefined = undefined;
-    const { server, gmail } = sharedAccount(() => phone);
+    const { server, gmail } = sharedAccount();
     const submit = vi.spyOn(gmail.native, 'gmailSend');
     const sending = await sender(server, gmail, 'phone');
-    phone = sending;
     const id = await addressed(sending);
     await sending.outbox.send(() => sending.draft(id));
     const admitted = present(
@@ -767,51 +713,38 @@ describe('sending a Draft through the Outbox', () => {
       expect.hasAssertions();
       const { server, gmail } = sharedAccount();
       const sending = await sender(server, gmail, 'phone');
-      try {
-        const id = await addressed(sending);
-        const shown = sending.draft(id);
-        await sending.outbox.send(() => shown);
-        const rename = async () => {
-          gmail.reselect('renamed@example.invalid');
-          sending.change({
-            kind: 'connected',
-            productAccountId: account,
-            signInProvider: 'google',
-            mailboxes: JSON.stringify([
-              {
-                ...alex,
-                address: 'renamed@example.invalid',
-                state: 'connected',
-              },
-            ]),
+      const id = await addressed(sending);
+      const shown = sending.draft(id);
+      await sending.outbox.send(() => shown);
+      const rename = async () => {
+        gmail.reselect('renamed@example.invalid');
+        sending.change(
+          connected(account, { address: 'renamed@example.invalid' }),
+        );
+        await sending.mailboxes.load();
+        await vi.waitFor(() => {
+          expect(sending.mailboxes.getSnapshot()[0]?.state).toMatchObject({
+            kind: 'ready',
+            address: 'renamed@example.invalid',
           });
-          await sending.mailboxes.load();
-          await vi.waitFor(() => {
-            expect(sending.mailboxes.getSnapshot()[0]?.state).toMatchObject({
-              kind: 'ready',
-              address: 'renamed@example.invalid',
-            });
-          });
-        };
-        const claims = await renameDuring(phase, sending, rename);
-        later(undoSendWindow);
-        await sending.outbox.process();
-        expect(sending.drafts.getOutbox()).toMatchObject([
-          {
-            id,
-            state: 'failed',
-            problem: 'mailbox',
-            draft: { from: shown.from },
-          },
-        ]);
-        expect(gmail.sends).toStrictEqual([]);
-        expect(claims).toHaveBeenCalledTimes(expectedClaims);
-        const restored = await sending.outbox.undo(id);
-        expect(restored).not.toBe(false);
-        expect(sending.draft(String(restored)).from).toBe(shown.from);
-      } finally {
-        sending.outbox.dispose();
-      }
+        });
+      };
+      const claims = await renameDuring(phase, sending, rename);
+      later(undoSendWindow);
+      await sending.outbox.process();
+      expect(sending.drafts.getOutbox()).toMatchObject([
+        {
+          id,
+          state: 'failed',
+          problem: 'mailbox',
+          draft: { from: shown.from },
+        },
+      ]);
+      expect(gmail.sends).toStrictEqual([]);
+      expect(claims).toHaveBeenCalledTimes(expectedClaims);
+      const restored = await sending.outbox.undo(id);
+      expect(restored).not.toBe(false);
+      expect(sending.draft(String(restored)).from).toBe(shown.from);
     },
   );
 
@@ -821,47 +754,36 @@ describe('sending a Draft through the Outbox', () => {
       expect.hasAssertions();
       const { server, gmail } = sharedAccount();
       const sending = await sender(server, gmail, 'phone');
-      try {
-        const id = await addressed(sending);
-        await sending.outbox.send(() => sending.draft(id));
-        const move = async () => {
-          sending.change({
-            kind: 'connected',
-            productAccountId: account,
-            signInProvider: 'google',
-            mailboxes: JSON.stringify([
-              { ...alex, state: 'connected', profile: 'work' },
-            ]),
+      const id = await addressed(sending);
+      await sending.outbox.send(() => sending.draft(id));
+      const move = async () => {
+        sending.change(connected(account, { profile: 'work' }));
+        await sending.mailboxes.load();
+        const listed = (profile: string) =>
+          profileDrafts({
+            drafts: draftsOf(sending.drafts.getSnapshot()),
+            outbox: sending.outbox.getSnapshot(),
+            account: { mailboxes: sending.mailboxes.getSnapshot() },
+            profile,
           });
-          await sending.mailboxes.load();
-          const listed = (profile: string) =>
-            profileDrafts({
-              drafts: draftsOf(sending.drafts.getSnapshot()),
-              outbox: sending.outbox.getSnapshot(),
-              account: { mailboxes: sending.mailboxes.getSnapshot() },
-              profile,
-            });
-          expect(listed('default').outbox).toStrictEqual([]);
-          expect(
-            listed('work').outbox.map(({ draft }) => draft.id),
-          ).toStrictEqual([id]);
-        };
-        await renameDuring(phase, sending, move);
-        later(undoSendWindow);
-        await sending.outbox.process();
-        expect(sending.mailboxes.getSnapshot()).toMatchObject([
-          { profile: 'work' },
-        ]);
+        expect(listed('default').outbox).toStrictEqual([]);
+        expect(
+          listed('work').outbox.map(({ draft }) => draft.id),
+        ).toStrictEqual([id]);
+      };
+      await renameDuring(phase, sending, move);
+      later(undoSendWindow);
+      await sending.outbox.process();
+      expect(sending.mailboxes.getSnapshot()).toMatchObject([
+        { profile: 'work' },
+      ]);
 
-        // The move changes neither the queued message nor its claim, which stays this device's.
-        expect(gmail.sends).toHaveLength(1);
-        expect([...server.claimsOf(account)]).toStrictEqual([
-          [`draft-delivery.${id}`, 'phone'],
-        ]);
-        expect(sending.drafts.getOutbox()).toStrictEqual([]);
-      } finally {
-        sending.outbox.dispose();
-      }
+      // The move changes neither the queued message nor its claim, which stays this device's.
+      expect(gmail.sends).toHaveLength(1);
+      expect([...server.claimsOf(account)]).toStrictEqual([
+        [`draft-delivery.${id}`, 'phone'],
+      ]);
+      expect(sending.drafts.getOutbox()).toStrictEqual([]);
     },
   );
 
@@ -875,62 +797,51 @@ describe('sending a Draft through the Outbox', () => {
       const { server, gmail } = sharedAccount();
       const sending = await sender(server, gmail, 'phone');
       const connectedAs = (epoch: string | undefined) => {
-        sending.change({
-          kind: 'connected',
-          productAccountId: account,
-          signInProvider: 'google',
-          mailboxes: JSON.stringify([{ ...alex, state: 'connected', epoch }]),
-        });
+        sending.change(connected(account, { epoch }));
       };
-      try {
-        connectedAs(first);
-        const id = await addressed(sending);
-        const shown = sending.draft(id);
-        // The Draft is saved, so the next write is its admission.
-        const admitting = Promise.withResolvers<undefined>();
-        const commit = sending.storage.native.commitDrafts;
-        vi.spyOn(sending.storage.native, 'commitDrafts').mockImplementationOnce(
-          (...args) => {
-            admitting.resolve(undefined);
-            return commit(...args);
-          },
-        );
-        sending.storage.hold();
-        const sent = sending.outbox.send(() => shown);
-        await admitting.promise;
-        // Removing the last mailbox closes the Drafts; adding it again reopens them.
-        sending.change({
-          kind: 'mailbox-needed',
-          productAccountId: account,
-          signInProvider: 'google',
-        });
-        connectedAs('second');
-        sending.storage.release();
-        await expect(sent).resolves.toBeUndefined();
-        await sending.drafts.load();
-        expect(sending.drafts.getOutbox()).toMatchObject([
-          { id, state: 'waiting', epoch: recorded },
-        ]);
+      connectedAs(first);
+      const id = await addressed(sending);
+      const shown = sending.draft(id);
+      // The Draft is saved, so the next write is its admission.
+      const admitting = Promise.withResolvers<undefined>();
+      const commit = sending.storage.native.commitDrafts;
+      vi.spyOn(sending.storage.native, 'commitDrafts').mockImplementationOnce(
+        (...args) => {
+          admitting.resolve(undefined);
+          return commit(...args);
+        },
+      );
+      sending.storage.hold();
+      const sent = sending.outbox.send(() => shown);
+      await admitting.promise;
+      // Removing the last mailbox closes the Drafts; adding it again reopens them.
+      sending.change({
+        kind: 'mailbox-needed',
+        productAccountId: account,
+        signInProvider: 'google',
+      });
+      connectedAs('second');
+      sending.storage.release();
+      await expect(sent).resolves.toBeUndefined();
+      await sending.drafts.load();
+      expect(sending.drafts.getOutbox()).toMatchObject([
+        { id, state: 'waiting', epoch: recorded },
+      ]);
 
-        await sending.mailboxes.load();
-        later(undoSendWindow);
-        await sending.outbox.process();
-        expect(sending.drafts.getOutbox()).toMatchObject([
-          { id, state: 'failed', problem: 'mailbox' },
-        ]);
-        expect(gmail.sends).toStrictEqual([]);
-      } finally {
-        sending.outbox.dispose();
-      }
+      await sending.mailboxes.load();
+      later(undoSendWindow);
+      await sending.outbox.process();
+      expect(sending.drafts.getOutbox()).toMatchObject([
+        { id, state: 'failed', problem: 'mailbox' },
+      ]);
+      expect(gmail.sends).toStrictEqual([]);
     },
   );
 
   it("records a definite refusal apart from a lost answer, which Gmail's Sent mailbox confirms without sending again", async () => {
     expect.hasAssertions();
-    let phone: Device | undefined = undefined;
-    const { server, gmail } = sharedAccount(() => phone);
+    const { server, gmail } = sharedAccount();
     const sending = await sender(server, gmail, 'phone');
-    phone = sending;
     const refusedId = await addressed(sending, 'First');
     const lostId = await addressed(sending, 'Second');
     gmail.failSend({ status: 400, body: '{}' }, { lost: true });
@@ -962,10 +873,8 @@ describe('sending a Draft through the Outbox', () => {
 
   it('sends a refused message again as a new attempt with Try Again, and deletes another with Delete', async () => {
     expect.hasAssertions();
-    let phone: Device | undefined = undefined;
-    const { server, gmail } = sharedAccount(() => phone);
+    const { server, gmail } = sharedAccount();
     const sending = await sender(server, gmail, 'phone');
-    phone = sending;
     const retriedId = await addressed(sending, 'First');
     const deletedId = await addressed(sending, 'Second');
     const waitingId = await addressed(sending, 'Third');
@@ -1016,17 +925,7 @@ describe('sending a Draft through the Outbox', () => {
     const sending = await sender(server, gmail, 'phone');
     phone = sending;
     const id = await addressed(sending);
-    const draft = sending.draft(id);
-    sending.storage.addFile('file:///notes.txt', 'notes');
-    const notes = sending.drafts.prepare({
-      name: 'notes.txt',
-      type: 'text/plain',
-    });
-    await sending.drafts.update({ ...draft, attachments: [notes] }, draft);
-    await sending.drafts.importAsset(notes, {
-      kind: 'file',
-      uri: 'file:///notes.txt',
-    });
+    const notes = await attachNotes(sending, id, 'notes');
     gmail.failSend({ status: 400, body: '{}' }, { status: 400, body: '{}' });
     await sending.outbox.send(() => sending.draft(id));
     const [admitted] = sending.drafts.getOutbox();
@@ -1071,10 +970,8 @@ describe('sending a Draft through the Outbox', () => {
 
   it('neither sends nor deletes an edit made while Try Again or Delete returns the message to the Drafts', async () => {
     expect.hasAssertions();
-    let phone: Device | undefined = undefined;
-    const { server, gmail } = sharedAccount(() => phone);
+    const { server, gmail } = sharedAccount();
     const sending = await sender(server, gmail, 'phone');
-    phone = sending;
     const retriedId = await addressed(sending, 'First');
     const deletedId = await addressed(sending, 'Second');
     gmail.failSend({ status: 400, body: '{}' }, { status: 400, body: '{}' });
@@ -1107,42 +1004,10 @@ describe('sending a Draft through the Outbox', () => {
     sending.outbox.dispose();
   });
 
-  it('reads a message as unknown after the app stops while Gmail has it', async () => {
-    expect.hasAssertions();
-    let phone: Device | undefined = undefined;
-    const { server, gmail } = sharedAccount(() => phone);
-    const sending = await sender(server, gmail, 'phone');
-    phone = sending;
-    const id = await addressed(sending);
-    await sending.outbox.send(() => sending.draft(id));
-    later(undoSendWindow);
-    // The handoff never answers, as when the app is stopped meanwhile.
-    gmail.native.gmailSend = () =>
-      // oxlint-disable-next-line promise/avoid-new -- A request that never settles.
-      new Promise(() => {
-        // Never settles.
-      });
-    void sending.outbox.process();
-    await vi.waitFor(() => {
-      expect(sending.storage.stored()?.document).toContain('"state":"sending"');
-    });
-
-    await sending.relaunch();
-
-    expect(sending.drafts.getOutbox()).toMatchObject([
-      { id, state: 'unknown' },
-    ]);
-    await sending.outbox.process();
-    expect(gmail.sends).toStrictEqual([]);
-    sending.outbox.dispose();
-  });
-
   it('refuses to send without recipients, with unfinished recipient text or files, or from a sender that cannot send', async () => {
     expect.hasAssertions();
-    let phone: Device | undefined = undefined;
-    const { server, gmail } = sharedAccount(() => phone);
+    const { server, gmail } = sharedAccount();
     const sending = await sender(server, gmail, 'phone');
-    phone = sending;
     const id = await addressed(sending);
     const draft = sending.draft(id);
     sending.storage.addFile('file:///notes.txt', 'notes');

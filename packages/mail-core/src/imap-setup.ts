@@ -6,7 +6,7 @@ import { sendableAddress } from './outgoing-message.ts';
 export type SmtpSecurity = 'tls' | 'starttls';
 
 // A reviewed SMTP endpoint. Without its own password, SMTP uses the IMAP password.
-export type SmtpSetup = Readonly<{
+type SmtpSetup = Readonly<{
   host: string;
   port: number;
   security: SmtpSecurity;

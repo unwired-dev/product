@@ -182,6 +182,35 @@ describe('imap received attachments', () => {
     expect(imap.files.savedFiles.size).toBe(0);
   });
 
+  it('downloads an attachment whose saved body names it as an earlier version read it', async () => {
+    expect.hasAssertions();
+    const { imap, inbox, idOf, open } = await setup();
+    const listed = {
+      locator: '0.1',
+      name: 'attachment',
+      mimeType: 'application/pdf',
+      size: pdf.length,
+    };
+    const saved = idOf('Report', 'INBOX');
+    imap.bodies.set(
+      saved,
+      JSON.stringify({
+        version: 2,
+        id: saved,
+        text: 'The report is attached.',
+        attachments: [listed],
+        headers: {},
+      }),
+    );
+    const { id, release } = await open('Report');
+    expect(inbox.messageAttachments(id)).toStrictEqual([
+      { ...listed, state: { kind: 'available' } },
+    ]);
+    await inbox.downloadAttachment(id, '0.1');
+    expect(stateOf(inbox, id)).toStrictEqual({ kind: 'downloaded' });
+    release();
+  });
+
   it('downloads again a file saved before the mailbox reopened in a new generation', async () => {
     expect.hasAssertions();
     const { imap, inbox, open } = await setup();

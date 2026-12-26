@@ -12,7 +12,6 @@ on:
       dry_run:
         description: Report decisions without dismissing reviews or merging
         type: boolean
-        default: false
 
 permissions:
   contents: read

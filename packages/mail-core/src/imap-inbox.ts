@@ -3859,8 +3859,11 @@ export function createImapInbox(
       found.get(id);
     return shown === undefined ? undefined : projectMessage(shown);
   };
-  // A folder refresh can retire a UIDVALIDITY while its saved segments are being read.
-  const hasCurrentUidValidity = ({ folder, uidValidity }: ImapMessage) =>
+  // A folder refresh can retire a UIDVALIDITY while its saved segments or a search are being read.
+  const hasCurrentUidValidity = ({
+    folder,
+    uidValidity,
+  }: Pick<ImapMessage, 'folder' | 'uidValidity'>) =>
     uidValidity >=
     Math.max(
       cacheOf(folder)?.uidValidity ?? 0,
@@ -3986,7 +3989,13 @@ export function createImapInbox(
             message === undefined
               ? undefined
               : receivedAttachments(yield* sourceOf(scope, message)).find(
-                  (candidate) => sameAttachment(candidate, listedAttachment),
+                  // A UID's message never changes, but a body saved before an update can name
+                  // its attachment the way that version read it.
+                  (candidate) =>
+                    sameAttachment(
+                      { ...candidate, name: listedAttachment.name },
+                      listedAttachment,
+                    ),
                 );
           if (descriptor?.part.body === undefined) {
             return yield* new ImapFailure({
@@ -4039,8 +4048,14 @@ export function createImapInbox(
       ) === true
     );
   }
-  // Retires the saved and in-flight downloads of superseded messages once per change.
+  // Retires search results of a UIDVALIDITY the cache replaced, and the saved and in-flight
+  // downloads of superseded messages once per change.
   function retireSuperseded() {
+    for (const [id, message] of found) {
+      if (!hasCurrentUidValidity(message)) {
+        found.delete(id);
+      }
+    }
     let retired = false;
     for (const id of documents.keys()) {
       const shown = attachments.messageAttachments(id) ?? [];
@@ -4905,14 +4920,16 @@ export function createImapInbox(
             ),
           ),
         );
-        if (!current(scope)) {
+        if (!owns(scope)) {
           return { kind: 'found', messages: [], limited: false } as const;
         }
         const eligible = new Set(
           searchedFolders(roleFolders(document?.folders ?? [])),
         );
+        // A folder renumbered since it answered counts as not searched.
+        const answered = searched.filter(hasCurrentUidValidity);
         const messages = newestFirst(
-          searched
+          answered
             .filter(({ folder }) => eligible.has(folder))
             .flatMap(({ folder, uidValidity, messages: matches, since }) =>
               addressed(folder, matches).map((match) => {
@@ -4940,8 +4957,8 @@ export function createImapInbox(
           messages,
           limited:
             [...eligible].some((folder) => !asked.includes(folder)) ||
-            searched.length < asked.length ||
-            searched.some(({ more }) => more),
+            answered.length < asked.length ||
+            answered.some(({ more }) => more),
         } as const;
       }).pipe(
         Effect.scoped,
@@ -5448,17 +5465,22 @@ export function createImapInbox(
         ? (viewBodies.get(reader) ?? bodies.get(id))
         : undefined;
     },
-    // Visible readers keep their body; the last one to close releases it.
-    retainMessage: (id: string, reader?: symbol) => {
+    // Visible readers keep their body; the last one to close releases it. A `hold` keeps it
+    // without showing it, so it takes none of the image budget.
+    retainMessage: (id: string, reader?: symbol | 'hold') => {
       readers.set(id, (readers.get(id) ?? 0) + 1);
       keepReaderRow(id);
       if (reader === undefined) {
         legacyReaders.set(id, (legacyReaders.get(id) ?? 0) + 1);
-      } else {
+      } else if (reader !== 'hold') {
         viewReaders.set(reader, id);
       }
       const body = documents.get(id);
-      if (body !== undefined && bodies.get(id)?.kind === 'ready') {
+      if (
+        reader !== 'hold' &&
+        body !== undefined &&
+        bodies.get(id)?.kind === 'ready'
+      ) {
         if (reader === undefined) {
           bodies.set(id, present(id, body, legacyReaders.get(id)));
         } else {
@@ -5475,7 +5497,7 @@ export function createImapInbox(
         released = true;
         if (reader === undefined) {
           releaseLegacyReader(id);
-        } else {
+        } else if (reader !== 'hold') {
           viewReaders.delete(reader);
           viewBodies.delete(reader);
           reservations.delete(reader);

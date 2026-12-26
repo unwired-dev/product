@@ -48,6 +48,10 @@ if $PROGRAM_NAME == __FILE__
   begin
     # Hex avoids matching the RSA modulus in GitHub's line-by-line PEM secret masks.
     puts DevelopmentCertificate.new.prepare.to_der.unpack1('H*')
+  # Only our own fixed messages; parser and OpenSSL errors can quote their input.
+  rescue RuntimeError => error
+    warn "Preparing development signing failed: #{error.message}"
+    exit 1
   rescue StandardError
     warn 'Preparing development signing failed; inspect the signing key, team and App Store Connect API access, then rerun.'
     exit 1

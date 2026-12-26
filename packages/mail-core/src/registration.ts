@@ -156,7 +156,7 @@ const LinkFailureSchema = Schema.Literals([
   'identity-owned',
   'stale-authentication',
 ]);
-export type LinkFailure = typeof LinkFailureSchema.Type | 'offline' | 'failed';
+type LinkFailure = typeof LinkFailureSchema.Type | 'offline' | 'failed';
 const linkFailureCode = Schema.decodeUnknownOption(
   Schema.Struct({ code: LinkFailureSchema }),
 );
@@ -210,7 +210,7 @@ const profileFailureCode = Schema.decodeUnknownOption(
   Schema.Struct({ code: ProfileFailureSchema }),
 );
 
-export type RegistrationState = Readonly<{
+type RegistrationState = Readonly<{
   snapshot: RegistrationSnapshot;
   busy: boolean;
   failed: boolean;

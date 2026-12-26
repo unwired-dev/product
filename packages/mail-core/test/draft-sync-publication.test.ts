@@ -1,73 +1,24 @@
 import { createDrafts } from '../src/drafts.ts';
 import { applyText, textOf } from '../src/semantic-document.ts';
 import { createSyntheticProductSync } from '../src/testing/drafts.ts';
-import {
-  alex,
-  connected,
-  device,
-  present,
-  ready,
-} from './draft-sync-fixture.ts';
+import { alex, attachNotes, device } from './draft-sync-fixture.ts';
+import { present, ready } from './expectations.ts';
+import { pauseGate } from './pause-gate-fixture.ts';
+
+type Phone = Awaited<ReturnType<typeof device>>;
+
+const retitle = (phone: Phone, id: string, subject: string) =>
+  phone.drafts.update({ ...phone.draft(id), subject }, phone.draft(id));
 
 // Separate local stores share native CAS storage while keeping independent synchronization bases.
-const writer = async (phone: Awaited<ReturnType<typeof device>>) => {
-  const drafts = createDrafts(
-    phone.storage.native,
-    {
-      getSnapshot: () => ({
-        snapshot: connected('account-a'),
-        busy: false,
-        failed: false,
-      }),
-      subscribe: () => () => undefined,
-    },
-    { native: present(phone.storage.sync, 'Draft sync'), delay: 60_000 },
-  );
+const writer = async (phone: Phone) => {
+  const drafts = createDrafts(phone.storage.native, phone.registration, {
+    native: present(phone.storage.sync, 'Draft sync'),
+    delay: 60_000,
+  });
   await drafts.load();
   await drafts.sync();
   return drafts;
-};
-
-// Controlled interruptions at the external write boundary, shared by the named recovery cases.
-const interruptUpdate = async (
-  phone: Awaited<ReturnType<typeof device>>,
-  mac: Awaited<ReturnType<typeof device>>,
-  {
-    server,
-    id,
-    action,
-    outcome,
-  }: Readonly<{
-    server: ReturnType<typeof createSyntheticProductSync>;
-    id: string;
-    action: 'discard' | 'edit';
-    outcome: 'lost reply' | 'failed confirmation save' | 'competing update';
-  }>,
-) => {
-  await (action === 'discard'
-    ? phone.drafts.discard(id)
-    : phone.drafts.update(
-        { ...phone.draft(id), subject: 'After' },
-        phone.draft(id),
-      ));
-  if (outcome === 'lost reply') {
-    server.loseNextReply();
-  } else if (outcome === 'competing update') {
-    await mac.drafts.update(
-      { ...mac.draft(id), subject: 'Independent' },
-      mac.draft(id),
-    );
-    await mac.drafts.sync();
-  }
-};
-
-const confirmation = (
-  phone: Awaited<ReturnType<typeof device>>,
-  outcome: string,
-) => {
-  if (outcome === 'failed confirmation save') {
-    phone.storage.failNextCommit('locked');
-  }
 };
 
 const changeHeld = async (
@@ -89,6 +40,51 @@ const changeHeld = async (
   }
 };
 
+// Holds the next push before it reaches the server; `confirmed` runs before its reply returns.
+const holdNextPush = (phone: Phone, confirmed?: () => void) => {
+  const sync = present(phone.storage.sync, 'Draft sync');
+  const gate = pauseGate();
+  const push = sync.pushDraft;
+  vi.spyOn(sync, 'pushDraft').mockImplementationOnce(async (...args) => {
+    await gate.pass();
+    const result = await push(...args);
+    confirmed?.();
+    return result;
+  });
+  return { started: gate.reached, release: gate.open };
+};
+
+// Controlled interruptions at the external write boundary, shared by the named recovery cases.
+const interruptUpdate = async (
+  phone: Phone,
+  mac: Phone,
+  {
+    server,
+    id,
+    action,
+    outcome,
+  }: Readonly<{
+    server: ReturnType<typeof createSyntheticProductSync>;
+    id: string;
+    action: 'discard' | 'edit';
+    outcome: 'lost reply' | 'failed confirmation save' | 'competing update';
+  }>,
+) => {
+  await changeHeld(phone.drafts, id, action);
+  if (outcome === 'lost reply') {
+    server.loseNextReply();
+  } else if (outcome === 'competing update') {
+    await retitle(mac, id, 'Independent');
+    await mac.drafts.sync();
+  }
+};
+
+const confirmation = (phone: Phone, outcome: string) => {
+  if (outcome === 'failed confirmation save') {
+    phone.storage.failNextCommit('locked');
+  }
+};
+
 describe('draft publication recovery', () => {
   it.each([
     { action: 'discard', expected: [] },
@@ -103,15 +99,9 @@ describe('draft publication recovery', () => {
       const server = createSyntheticProductSync();
       const phone = await device(server);
       const id = present(await phone.drafts.create(alex), 'a Draft');
-      await phone.drafts.update(
-        { ...phone.draft(id), subject: 'Before' },
-        phone.draft(id),
-      );
+      await retitle(phone, id, 'Before');
       await phone.drafts.sync();
-      await phone.drafts.update(
-        { ...phone.draft(id), subject: 'Attempted' },
-        phone.draft(id),
-      );
+      await retitle(phone, id, 'Attempted');
       const held = vi
         .spyOn(present(phone.storage.sync, 'Draft sync'), 'pushDraft')
         .mockRejectedValueOnce(
@@ -140,33 +130,19 @@ describe('draft publication recovery', () => {
     const phone = await device(server);
     const id = present(await phone.drafts.create(alex), 'a Draft');
     await phone.drafts.sync();
-    await phone.drafts.update(
-      { ...phone.draft(id), subject: 'In flight' },
-      phone.draft(id),
-    );
-    const sync = present(phone.storage.sync, 'Draft sync');
-    const started = Promise.withResolvers<undefined>();
-    const release = Promise.withResolvers<undefined>();
-    const push = sync.pushDraft;
-    const held = vi
-      .spyOn(sync, 'pushDraft')
-      .mockImplementationOnce(async (...args) => {
-        started.resolve(undefined);
-        await release.promise;
-        return push(...args);
-      });
+    await retitle(phone, id, 'In flight');
+    const { started, release } = holdNextPush(phone);
     const passing = phone.drafts.sync();
     try {
-      await started.promise;
+      await started;
       server.setReachable(false);
       const other = await writer(phone);
       await other.discard(id);
       server.setReachable(true);
       await other.sync();
     } finally {
-      release.resolve(undefined);
+      release();
       await passing;
-      held.mockRestore();
     }
     await phone.relaunch();
     await phone.drafts.sync();
@@ -184,27 +160,22 @@ describe('draft publication recovery', () => {
     const phone = await device(server);
     const id = present(await phone.drafts.create(alex), 'a Draft');
     await phone.drafts.sync();
-    await phone.drafts.update(
-      { ...phone.draft(id), subject: 'First' },
-      phone.draft(id),
-    );
+    await retitle(phone, id, 'First');
     const sync = present(phone.storage.sync, 'Draft sync');
-    const started = Promise.withResolvers<undefined>();
-    const release = Promise.withResolvers<undefined>();
+    const gate = pauseGate();
     const push = sync.pushDraft;
     const held = vi
       .spyOn(sync, 'pushDraft')
       .mockImplementationOnce(async (...args) => {
         const result = await push(...args);
-        started.resolve(undefined);
-        await release.promise;
+        await gate.pass();
         return result;
       });
     const passing = phone.drafts.sync();
     let first: string | undefined = undefined;
     let second: string | undefined = undefined;
     try {
-      await started.promise;
+      await gate.reached;
       first = present(
         server.get('account-a', `draft.${id}`),
         'first record',
@@ -223,7 +194,7 @@ describe('draft publication recovery', () => {
       // A local CAS rebase learns the newer floor before the earlier reply arrives.
       await phone.drafts.create(alex);
     } finally {
-      release.resolve(undefined);
+      gate.open();
       await passing;
       held.mockRestore();
     }
@@ -254,37 +225,27 @@ describe('draft publication recovery', () => {
     const server = createSyntheticProductSync();
     const phone = await device(server);
     const id = present(await phone.drafts.create(alex), 'a Draft');
-    await phone.drafts.update(
-      { ...phone.draft(id), subject: 'Before' },
-      phone.draft(id),
-    );
+    await retitle(phone, id, 'Before');
     await phone.drafts.sync();
-    await phone.drafts.update(
-      { ...phone.draft(id), subject: 'First in flight' },
-      phone.draft(id),
-    );
+    await retitle(phone, id, 'First in flight');
     const sync = present(phone.storage.sync, 'Draft sync');
-    const first = Promise.withResolvers<undefined>();
-    const second = Promise.withResolvers<undefined>();
-    const releaseFirst = Promise.withResolvers<undefined>();
-    const releaseSecond = Promise.withResolvers<undefined>();
+    const firstGate = pauseGate();
+    const secondGate = pauseGate();
     const push = sync.pushDraft;
     const held = vi
       .spyOn(sync, 'pushDraft')
       .mockImplementationOnce(async (...args) => {
-        first.resolve(undefined);
-        await releaseFirst.promise;
+        await firstGate.pass();
         return push(...args);
       })
       .mockImplementationOnce(async (...args) => {
-        second.resolve(undefined);
-        await releaseSecond.promise;
+        await secondGate.pass();
         return push(...args);
       });
     const passing = phone.drafts.sync();
     let following: Promise<void> | undefined = undefined;
     try {
-      await first.promise;
+      await firstGate.reached;
       server.setReachable(false);
       const other = await writer(phone);
       const before = present(
@@ -294,14 +255,14 @@ describe('draft publication recovery', () => {
       await other.update({ ...before, subject: 'Second in flight' }, before);
       server.setReachable(true);
       following = other.sync();
-      await second.promise;
+      await secondGate.reached;
       await changeHeld(other, id, 'edit');
       server.loseNextReply();
-      releaseFirst.resolve(undefined);
+      firstGate.open();
       await passing;
     } finally {
-      releaseFirst.resolve(undefined);
-      releaseSecond.resolve(undefined);
+      firstGate.open();
+      secondGate.open();
       await Promise.all([passing, following]);
       held.mockRestore();
     }
@@ -330,16 +291,7 @@ describe('draft publication recovery', () => {
     );
     await phone.drafts.sync();
     await mac.drafts.sync();
-    phone.storage.addFile('file:///late.txt', 'late file bytes');
-    const late = phone.drafts.prepare({ name: 'late.txt', type: 'text/plain' });
-    await phone.drafts.update(
-      { ...phone.draft(id), attachments: [late] },
-      phone.draft(id),
-    );
-    await phone.drafts.importAsset(late, {
-      kind: 'file',
-      uri: 'file:///late.txt',
-    });
+    await attachNotes(phone, id, 'late file bytes');
     const record = () =>
       server.open(
         present(server.get('account-a', `draft.${id}`), 'the record').sealed,
@@ -360,7 +312,7 @@ describe('draft publication recovery', () => {
     await phone.drafts.discard(id);
     phone.storage.releaseUploads();
     await passing;
-    expect(record()).not.toContain('late.txt');
+    expect(record()).not.toContain('notes.txt');
 
     await phone.drafts.sync();
     await mac.drafts.sync();
@@ -391,37 +343,20 @@ describe('draft publication recovery', () => {
       const phone = await device(server);
       const mac = await device(server);
       const id = present(await phone.drafts.create(alex), 'a Draft');
-      await phone.drafts.update(
-        { ...phone.draft(id), subject: 'Before' },
-        phone.draft(id),
-      );
+      await retitle(phone, id, 'Before');
       await phone.drafts.sync();
       await mac.drafts.sync();
-      await phone.drafts.update(
-        { ...phone.draft(id), subject: 'In flight' },
-        phone.draft(id),
-      );
-      const sync = present(phone.storage.sync, 'Draft sync');
-      const started = Promise.withResolvers<undefined>();
-      const release = Promise.withResolvers<undefined>();
-      const push = sync.pushDraft;
-      const held = vi
-        .spyOn(sync, 'pushDraft')
-        .mockImplementationOnce(async (...args) => {
-          started.resolve(undefined);
-          await release.promise;
-          const result = await push(...args);
-          confirmation(phone, outcome);
-          return result;
-        });
+      await retitle(phone, id, 'In flight');
+      const { started, release } = holdNextPush(phone, () => {
+        confirmation(phone, outcome);
+      });
       const passing = phone.drafts.sync();
       try {
-        await started.promise;
+        await started;
         await interruptUpdate(phone, mac, { server, id, action, outcome });
       } finally {
-        release.resolve(undefined);
+        release();
         await passing;
-        held.mockRestore();
       }
       await phone.relaunch();
       await phone.drafts.sync();
@@ -450,10 +385,7 @@ describe('draft publication recovery', () => {
       server.get('account-a', `draft.${id}`),
       'confirmed record',
     ).sealed;
-    await phone.drafts.update(
-      { ...phone.draft(id), subject: 'Still local' },
-      phone.draft(id),
-    );
+    await retitle(phone, id, 'Still local');
     phone.storage.failNextCommit('locked');
     await phone.drafts.sync();
     expect(server.get('account-a', `draft.${id}`)?.sealed).toBe(before);
@@ -474,15 +406,9 @@ describe('draft publication recovery', () => {
       server.get('account-a', `draft.${id}`),
       'first record',
     ).sealed;
-    await phone.drafts.update(
-      { ...phone.draft(id), subject: 'Confirmed' },
-      phone.draft(id),
-    );
+    await retitle(phone, id, 'Confirmed');
     await phone.drafts.sync();
-    await phone.drafts.update(
-      { ...phone.draft(id), subject: 'Unconfirmed' },
-      phone.draft(id),
-    );
+    await retitle(phone, id, 'Unconfirmed');
     server.loseNextReply();
     await phone.drafts.sync();
     const pending = present(
@@ -497,10 +423,7 @@ describe('draft publication recovery', () => {
     ]);
     expect(server.get('account-a', `draft.${id}`)?.sealed).toBe(first);
     server.replace('account-a', `draft.${id}`, pending);
-    await phone.drafts.update(
-      { ...phone.draft(id), subject: 'After' },
-      phone.draft(id),
-    );
+    await retitle(phone, id, 'After');
     await phone.drafts.sync();
     const mac = await device(server);
     await mac.drafts.sync();
@@ -515,19 +438,13 @@ describe('draft publication recovery', () => {
     const server = createSyntheticProductSync();
     const phone = await device(server);
     const id = present(await phone.drafts.create(alex), 'a Draft');
-    await phone.drafts.update(
-      { ...phone.draft(id), subject: 'Published' },
-      phone.draft(id),
-    );
+    await retitle(phone, id, 'Published');
     server.loseNextReply();
     await phone.drafts.sync();
     const mac = await device(server);
     await mac.drafts.discard(id);
     await mac.drafts.sync();
-    await phone.drafts.update(
-      { ...phone.draft(id), subject: 'Divergent edit' },
-      phone.draft(id),
-    );
+    await retitle(phone, id, 'Divergent edit');
     await phone.drafts.sync();
     await phone.relaunch();
     await phone.drafts.sync();
@@ -554,20 +471,10 @@ describe('draft publication recovery', () => {
     server.setReachable(false);
     const other = await writer(phone);
     server.setReachable(true);
-    const sync = present(phone.storage.sync, 'Draft sync');
-    const started = Promise.withResolvers<undefined>();
-    const release = Promise.withResolvers<undefined>();
-    const push = sync.pushDraft;
-    const held = vi
-      .spyOn(sync, 'pushDraft')
-      .mockImplementationOnce(async (...args) => {
-        started.resolve(undefined);
-        await release.promise;
-        return push(...args);
-      });
+    const { started, release } = holdNextPush(phone);
     const passing = phone.drafts.sync();
     try {
-      await started.promise;
+      await started;
       const before = present(
         ready(other.getSnapshot()).drafts.find((draft) => draft.id === id),
         'other Draft',
@@ -575,17 +482,15 @@ describe('draft publication recovery', () => {
       await other.update({ ...before, subject: 'Second' }, before);
       await other.sync();
     } finally {
-      release.resolve(undefined);
+      release();
       await passing;
-      held.mockRestore();
     }
-    const retained = 'First';
     const localCopy = present(
       phone.list().find((draft) => draft.conflict === true),
       'local copy',
     );
     expect({ subject: localCopy.subject, editing }).toStrictEqual({
-      subject: retained,
+      subject: 'First',
       editing: localCopy.id,
     });
     await phone.relaunch();
@@ -608,7 +513,7 @@ describe('draft publication recovery', () => {
       copy: copy.subject,
     }).toStrictEqual({
       original: 'Second',
-      copy: retained,
+      copy: 'First',
     });
   });
 
@@ -619,10 +524,7 @@ describe('draft publication recovery', () => {
     const earlier = present(await phone.drafts.create(alex), 'earlier Draft');
     await phone.drafts.sync();
     const id = present(await phone.drafts.create(alex), 'new Draft');
-    await phone.drafts.update(
-      { ...phone.draft(id), subject: 'First' },
-      phone.draft(id),
-    );
+    await retitle(phone, id, 'First');
     server.setReachable(false);
     const other = await writer(phone);
     const before = present(

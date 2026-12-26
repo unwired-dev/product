@@ -78,7 +78,7 @@ const Settings = Schema.Struct({
   ),
 });
 export type NotificationSettings = typeof Settings.Type;
-export type BadgeChoice = NotificationSettings['badge'];
+type BadgeChoice = NotificationSettings['badge'];
 export type SoundChoice = NotificationSettings['sound'];
 const decodeSettings = Schema.decodeUnknownEffect(Settings);
 
@@ -335,7 +335,7 @@ const inboxUnread = (
 
 // Generic content unless this device chose previews. Without a title the system shows the
 // application's name.
-export const notificationContent = (
+const notificationContent = (
   t: Translate,
   previews: boolean,
   { sender, address, subject }: ArrivedMessage,

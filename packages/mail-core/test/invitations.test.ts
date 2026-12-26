@@ -1,5 +1,8 @@
 import type { GmailInbox } from '@private-email/mail-core/inbox-store';
-import type { ResponseState } from '@private-email/mail-core/invitations';
+import type {
+  InvitationTime,
+  ResponseState,
+} from '@private-email/mail-core/invitations';
 import type { BodyDocument } from '@private-email/mail-core/message-body';
 
 import { english } from '@private-email/localization';
@@ -18,7 +21,8 @@ import { calendarPart } from '@private-email/mail-core/message-body';
 import { createSyntheticGmail } from '@private-email/mail-core/testing/gmail-mailbox';
 import { createSyntheticGraph } from '@private-email/mail-core/testing/graph-mailbox';
 
-import { splitOffsets } from './hermes-fixture.ts';
+import { omitNamedGroups, splitOffsets } from './hermes-fixture.ts';
+import { pauseGate } from './pause-gate-fixture.ts';
 
 const me = 'alex@example.invalid';
 
@@ -92,7 +96,21 @@ const withoutAttachments = (
   },
 });
 
-// The organizer's next revision of the invitation `invited` delivers.
+const inviteFile = {
+  filename: 'invite.ics',
+  mimeType: 'text/calendar',
+  bytes: [...Buffer.from(calendar(meeting))],
+};
+
+// The invitation `invited` delivers.
+const receivedInvitation = {
+  from: 'Lena Fischer <lena@northwind.example>',
+  subject: 'Invitation: Q4 roadmap review',
+  headers: { 'Message-ID': '<invite-1@northwind.example>' },
+  content: { text: 'Join us.', attachments: [inviteFile] },
+};
+
+// The organizer's next revision of that invitation.
 const updatedInvitation = {
   from: 'Lena Fischer <lena@northwind.example>',
   subject: 'Updated invitation: Q4 roadmap review',
@@ -123,17 +141,11 @@ async function invited(
 ) {
   const gmail = createSyntheticGmail();
   const id = gmail.deliver({
-    from: 'Lena Fischer <lena@northwind.example>',
-    subject: 'Invitation: Q4 roadmap review',
-    headers: { 'Message-ID': '<invite-1@northwind.example>' },
+    ...receivedInvitation,
     content: {
       text: 'Join us.',
       attachments: [
-        {
-          filename: 'invite.ics',
-          mimeType: 'text/calendar',
-          bytes: [...Buffer.from(calendar(event))],
-        },
+        { ...inviteFile, bytes: [...Buffer.from(calendar(event))] },
       ],
     },
   });
@@ -180,28 +192,14 @@ async function relaunched(
 describe('meeting invitations', () => {
   it('reads an invitation when the host omits named capture groups', () => {
     expect.hasAssertions();
-    const nativeExec = RegExp.prototype.exec;
-    const spy = vi
-      .spyOn(RegExp.prototype, 'exec')
-      .mockImplementation(function withoutNamedGroups(this: RegExp, input) {
-        const result = nativeExec.call(this, input);
-        // oxlint-disable-next-line vitest/no-conditional-in-test -- Only matches carry groups to remove.
-        if (result !== null) {
-          delete result.groups;
-        }
-        return result;
-      });
-    try {
-      expect(invitationOf(documentOf(calendar(meeting)), me)).toMatchObject({
-        kind: 'invited',
-        details: {
-          organizer: { address: 'lena@northwind.example' },
-          start: { at: Date.UTC(2026, 10, 6, 13), allDay: false },
-        },
-      });
-    } finally {
-      spy.mockRestore();
-    }
+    omitNamedGroups();
+    expect(invitationOf(documentOf(calendar(meeting)), me)).toMatchObject({
+      kind: 'invited',
+      details: {
+        organizer: { address: 'lena@northwind.example' },
+        start: { at: Date.UTC(2026, 10, 6, 13), allDay: false },
+      },
+    });
   });
 
   it('reads one meeting for the mailbox the invitation names', () => {
@@ -635,22 +633,15 @@ describe('meeting invitations', () => {
     expect.hasAssertions();
     const { join } = Array.prototype;
     let joinedCharacters = 0;
-    const spy = vi
-      .spyOn(Array.prototype, 'join')
-      .mockImplementation(function countJoinedCharacters(
-        this: unknown[],
-        separator?: string,
-      ) {
+    vi.spyOn(Array.prototype, 'join').mockImplementation(
+      function countJoinedCharacters(this: unknown[], separator?: string) {
         const result = join.call(this, separator);
         joinedCharacters += result.length;
         return result;
-      });
-    try {
-      expect(invitationOf(documentOf(input), me)?.kind).toBe('invited');
-      expect(joinedCharacters).toBeLessThanOrEqual(input.length);
-    } finally {
-      spy.mockRestore();
-    }
+      },
+    );
+    expect(invitationOf(documentOf(input), me)?.kind).toBe('invited');
+    expect(joinedCharacters).toBeLessThanOrEqual(input.length);
   });
 
   it('reads a message’s first calendar part, whether or not it is a named file', () => {
@@ -1068,16 +1059,14 @@ describe('meeting invitations', () => {
     const gmail = createSyntheticGmail();
     const id = gmail.deliver({ subject: 'Updated invitation' });
     gmail.archive(id);
-    const lookup = Promise.withResolvers<undefined>();
-    const answered = Promise.withResolvers<undefined>();
+    const gate = pauseGate();
     const native: NativeGmail = {
       ...gmail.native,
       gmailRequest: async (path, query, request) => {
         const reply = gmail.native.gmailRequest(path, query, request);
         // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the lookup's answer is held.
         if (path === `messages/${id}`) {
-          answered.resolve(undefined);
-          await lookup.promise;
+          await gate.pass();
         }
         return reply;
       },
@@ -1085,10 +1074,10 @@ describe('meeting invitations', () => {
     const inbox = createInboxStore(native);
     await inbox.load();
     const found = inbox.findMessage(id);
-    await answered.promise;
+    await gate.reached;
     gmail.remove(id);
     const synchronized = inbox.load();
-    lookup.resolve(undefined);
+    gate.open();
     await Promise.all([found, synchronized]);
 
     expect(inbox.getSnapshot()).toMatchObject({ kind: 'ready' });
@@ -1454,6 +1443,47 @@ describe('meeting invitations', () => {
     close();
   });
 
+  it.each([
+    [{ status: 400 }, 'unknown'],
+    [{ code: 'mailbox-invalidated' }, 'unknown'],
+    [{ status: 401 }, 'authentication'],
+  ] as const)(
+    'keeps asking after an unknown delivery when responding again fails with %o',
+    async (failure, kind) => {
+      expect.hasAssertions();
+      const { gmail, id, invitation, responses, close } = await invited();
+      gmail.failSend({ lost: true });
+      await responses.respond(invitation, 'accepted', english);
+      const unknown = responses.state(invitation);
+      gmail.failSend(failure);
+      await responses.respondAgain(invitation, 'declined', english);
+
+      expect(responses.state(invitation).kind).toBe(kind);
+
+      await responses.respond(invitation, 'declined', english);
+
+      // Failing again resolves the first delivery no more than failing once.
+      gmail.failSend(failure);
+      await responses.respondAgain(invitation, 'declined', english);
+      responses.signedIn(invitation);
+      await responses.respond(invitation, 'declined', english);
+
+      expect(gmail.sends).toHaveLength(1);
+      expect(responses.state(invitation)).toStrictEqual(unknown);
+
+      close();
+      const later = await relaunched(gmail, id);
+
+      expect(later.responses.state(invitation)).toStrictEqual(unknown);
+
+      await later.responses.respondAgain(invitation, 'declined', english);
+
+      expect(gmail.sends).toHaveLength(2);
+
+      later.close();
+    },
+  );
+
   it('restores unknown delivery when saving the confirmation fails and checks it without resending', async () => {
     expect.hasAssertions();
     let refuseConfirmation: () => void = () => undefined;
@@ -1487,8 +1517,7 @@ describe('meeting invitations', () => {
 
   it('keeps a confirmed response when a quick second response follows a refused one', async () => {
     expect.hasAssertions();
-    const restoring = Promise.withResolvers<undefined>();
-    const proceed = Promise.withResolvers<undefined>();
+    const gate = pauseGate();
     let held = -1;
     const { gmail, id, invitation, responses, close } = await invited(
       (native) => ({
@@ -1497,8 +1526,7 @@ describe('meeting invitations', () => {
           held -= 1;
           // oxlint-disable-next-line vitest/no-conditional-in-test -- Hold only the refused response's restore at the storage boundary.
           if (held === 0) {
-            restoring.resolve(undefined);
-            await proceed.promise;
+            await gate.pass();
           }
           return native.commitMailbox(...commit);
         },
@@ -1508,9 +1536,9 @@ describe('meeting invitations', () => {
     gmail.failSend({ status: 400 }, { status: 400 });
     held = 2;
     const declining = responses.respond(invitation, 'declined', english);
-    await restoring.promise;
+    await gate.reached;
     const retrying = responses.respond(invitation, 'tentative', english);
-    proceed.resolve(undefined);
+    gate.open();
     await Promise.all([declining, retrying]);
     close();
 
@@ -1553,8 +1581,7 @@ describe('meeting invitations', () => {
 
   it('does not resurrect a removed response when a concurrent synchronization rebases', async () => {
     expect.hasAssertions();
-    const reading = Promise.withResolvers<undefined>();
-    const proceed = Promise.withResolvers<undefined>();
+    const gate = pauseGate();
     let hold = false;
     const { gmail, id, inbox, invitation, responses, close } = await invited(
       (native) => ({
@@ -1563,8 +1590,7 @@ describe('meeting invitations', () => {
           // oxlint-disable-next-line vitest/no-conditional-in-test -- Hold only the next history request at the provider boundary.
           if (hold && path === 'history') {
             hold = false;
-            reading.resolve(undefined);
-            await proceed.promise;
+            await gate.pass();
           }
           return native.gmailRequest(path, query, scope);
         },
@@ -1573,9 +1599,9 @@ describe('meeting invitations', () => {
     await responses.respond(invitation, 'accepted', english);
     hold = true;
     const loading = inbox.load();
-    await reading.promise;
+    await gate.reached;
     await inbox.recordResponse(invitation, undefined);
-    proceed.resolve(undefined);
+    gate.open();
     await loading;
     close();
 
@@ -1685,6 +1711,27 @@ describe('meeting invitations', () => {
     close();
   });
 
+  it('shows the delivered response again after signing in to change it', async () => {
+    expect.hasAssertions();
+    const { gmail, invitation, responses, close } = await invited();
+    await responses.respond(invitation, 'accepted', english);
+    gmail.failSend({ status: 401 });
+    await responses.respond(invitation, 'declined', english);
+
+    responses.signedIn(invitation);
+
+    expect(responses.state(invitation)).toMatchObject({
+      kind: 'sent',
+      choice: 'accepted',
+    });
+
+    await responses.respond(invitation, 'accepted', english);
+
+    expect(gmail.sends).toHaveLength(1);
+
+    close();
+  });
+
   it.each([
     [401, 'authentication', expect.objectContaining({ text: 'Join us.' })],
     [{ code: 'locked' }, 'current', undefined],
@@ -1693,20 +1740,7 @@ describe('meeting invitations', () => {
     async (failure, sync, source) => {
       expect.hasAssertions();
       const gmail = createSyntheticGmail();
-      const id = gmail.deliver({
-        from: 'Lena Fischer <lena@northwind.example>',
-        subject: 'Invitation: Q4 roadmap review',
-        content: {
-          text: 'Join us.',
-          attachments: [
-            {
-              filename: 'invite.ics',
-              mimeType: 'text/calendar',
-              bytes: [...Buffer.from(calendar(meeting))],
-            },
-          ],
-        },
-      });
+      const id = gmail.deliver(receivedInvitation);
       const inbox = createInboxStore(withoutAttachments(gmail.native, failure));
       await inbox.load();
       const close = inbox.retainMessage(id);
@@ -1723,20 +1757,11 @@ describe('meeting invitations', () => {
   it('lists the attachments of a message whose calendar part cannot decode', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail();
-    const bytes = [...Buffer.from(calendar(meeting))];
     const id = gmail.deliver({
-      from: 'Lena Fischer <lena@northwind.example>',
-      subject: 'Invitation',
+      ...receivedInvitation,
       content: {
-        text: 'Join us.',
-        attachments: [
-          {
-            filename: 'invite.ics',
-            mimeType: 'text/calendar',
-            bytes,
-            size: bytes.length + 1,
-          },
-        ],
+        ...receivedInvitation.content,
+        attachments: [{ ...inviteFile, size: inviteFile.bytes.length + 1 }],
       },
     });
     const inbox = createInboxStore(gmail.native);
@@ -1756,18 +1781,11 @@ describe('meeting invitations', () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail();
     const id = gmail.deliver({
-      from: 'Lena Fischer <lena@northwind.example>',
-      subject: 'Invitation',
+      ...receivedInvitation,
       content: {
         html: '<p>Join us.</p><img src="cid:logo">',
         images: [{ contentId: 'logo', mimeType: 'image/png', bytes: [1] }],
-        attachments: [
-          {
-            filename: 'invite.ics',
-            mimeType: 'text/calendar',
-            bytes: [...Buffer.from(calendar(meeting))],
-          },
-        ],
+        attachments: [inviteFile],
       },
     });
     const native = { ...withoutAttachments(gmail.native, 503) };
@@ -1802,20 +1820,7 @@ describe('meeting invitations', () => {
   it('shows the invitation once Gmail can send it after an earlier open failed', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail();
-    const id = gmail.deliver({
-      from: 'Lena Fischer <lena@northwind.example>',
-      subject: 'Invitation: Q4 roadmap review',
-      content: {
-        text: 'Join us.',
-        attachments: [
-          {
-            filename: 'invite.ics',
-            mimeType: 'text/calendar',
-            bytes: [...Buffer.from(calendar(meeting))],
-          },
-        ],
-      },
-    });
+    const id = gmail.deliver(receivedInvitation);
     const failing = withoutAttachments(gmail.native, 503);
     const native = { ...gmail.native };
     const inbox = createInboxStore(native);
@@ -1840,20 +1845,7 @@ describe('meeting invitations', () => {
   it('hides a shown invitation when its cached calendar retry discovers mailbox-revoked', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail();
-    const id = gmail.deliver({
-      from: 'Lena Fischer <lena@northwind.example>',
-      subject: 'Invitation',
-      content: {
-        text: 'Join us.',
-        attachments: [
-          {
-            filename: 'invite.ics',
-            mimeType: 'text/calendar',
-            bytes: [...Buffer.from(calendar(meeting))],
-          },
-        ],
-      },
-    });
+    const id = gmail.deliver(receivedInvitation);
     const native = { ...withoutAttachments(gmail.native, 503) };
     const inbox = createInboxStore(native);
     await inbox.load();
@@ -1892,37 +1884,13 @@ describe('meeting invitations', () => {
   });
 
   describe('card text shared by the Mac, iPhone and iPad readers', () => {
-    const utc = (options: Intl.DateTimeFormatOptions) =>
-      new Intl.DateTimeFormat('en-US', { ...options, timeZone: 'UTC' });
     // Pinned to UTC so the expected text doesn't depend on the test machine's time zone.
-    const formats = {
-      ...createInvitationFormats('en-US'),
-      day: utc({
-        weekday: 'short',
-        day: 'numeric',
-        month: 'short',
-        year: 'numeric',
-      }),
-      time: utc({ hour: 'numeric', minute: '2-digit' }),
-      weekday: utc({ weekday: 'short' }),
-      dayMonth: utc({ day: 'numeric', month: 'short' }),
-      date: utc({ day: 'numeric', month: 'short', year: 'numeric' }),
-      year: utc({ year: 'numeric' }),
-      earlierDay: utc({ weekday: 'short', day: 'numeric', month: 'short' }),
-    };
-    const organizer = {
-      name: 'Lena Fischer',
-      address: 'lena@northwind.example',
-    };
-    const when = (
-      start: { at: number; allDay: boolean },
-      end?: { at: number; allDay: boolean },
-    ) =>
-      invitationWhen(english, formats, {
-        organizer,
-        start,
-        ...(end === undefined ? {} : { end }),
-      } as Parameters<typeof invitationWhen>[2]).replaceAll('\u202F', ' ');
+    const formats = createInvitationFormats('en-US', 'UTC');
+    const when = (start: InvitationTime, end: InvitationTime) =>
+      invitationWhen(english, formats, { start, end }).replaceAll(
+        '\u202F',
+        ' ',
+      );
 
     it('reads an all-day end as exclusive', () => {
       expect.hasAssertions();
@@ -1963,11 +1931,6 @@ describe('meeting invitations', () => {
 
     it('names the first meeting when a clock change moves only a later end', () => {
       expect.hasAssertions();
-      const prague = (options: Intl.DateTimeFormatOptions) =>
-        new Intl.DateTimeFormat('en-US', {
-          ...options,
-          timeZone: 'Europe/Prague',
-        });
       const { details } = offered(
         calendar([
           ...meeting.map((line) =>
@@ -1982,17 +1945,7 @@ describe('meeting invitations', () => {
       expect(
         invitationWhen(
           english,
-          {
-            ...formats,
-            day: prague({
-              weekday: 'short',
-              day: 'numeric',
-              month: 'short',
-              year: 'numeric',
-            }),
-            time: prague({ hour: 'numeric', minute: '2-digit' }),
-            weekday: prague({ weekday: 'short' }),
-          },
+          createInvitationFormats('en-US', 'Europe/Prague'),
           details,
         ).replaceAll('\u202F', ' '),
       ).toBe('Sun, Mar 21, 2027, 1:30 AM–3:30 AM');

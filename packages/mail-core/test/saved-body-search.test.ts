@@ -9,6 +9,8 @@ import { createSyntheticImap } from '../src/testing/imap-mailbox.ts';
 
 type Listed = Readonly<{
   id: string;
+  sender: string;
+  address: string;
   subject: string;
   receivedAt: string;
   unread: boolean;
@@ -16,9 +18,6 @@ type Listed = Readonly<{
 }>;
 
 const listed = (state: GmailInboxState | ImapFolderView): readonly Listed[] =>
-  state.kind === 'ready' ? state.messages : [];
-
-const readyMessages = (state: GmailInboxState) =>
   state.kind === 'ready' ? state.messages : [];
 
 const idOf = (messages: readonly Listed[], subject: string) => {
@@ -31,26 +30,27 @@ const idOf = (messages: readonly Listed[], subject: string) => {
 
 // The saved results of `query` among one connection's listed messages, as Search shows them.
 const search = async (
-  inbox: Parameters<typeof savedBodyMatches>[0][number]['mailbox']['inbox'],
-  messages: readonly Listed[],
+  {
+    inbox,
+    messages,
+  }: Readonly<{
+    inbox: Parameters<typeof savedBodyMatches>[0][number]['mailbox']['inbox'];
+    messages: readonly Listed[];
+  }>,
   query: string,
+  timeZone = 'UTC',
 ) => {
-  const listing = messages.map((message) => ({
-    ...message,
-    sender: '',
-    address: '',
-  }));
   const mailbox = {
     id: 'connection',
     profile: 'default',
-    state: { kind: 'ready', messages: listing },
+    state: { kind: 'ready', messages },
     inbox,
   };
-  const entries = listing.map((message) => ({ mailbox, message }));
+  const entries = messages.map((message) => ({ mailbox, message }));
   const found = await savedBodyMatches(
     entries,
-    searchMessages(entries, query, 'UTC'),
-    { query, timeZone: 'UTC' },
+    searchMessages(entries, query, timeZone),
+    { query, timeZone },
   );
   return found.map(({ message }) => message.subject);
 };
@@ -96,25 +96,23 @@ describe('searching saved bodies', () => {
 
     // A body that is not saved matches by its subject alone.
     await expect(
-      search(inbox, messages, 'cafe receipt'),
+      search({ inbox, messages }, 'cafe receipt'),
     ).resolves.toStrictEqual(['Lunch', 'Styled']);
-    await expect(search(inbox, messages, 'receipt')).resolves.toStrictEqual([
-      'Lunch',
-      'Receipt',
-      'Styled',
-    ]);
+    await expect(search({ inbox, messages }, 'receipt')).resolves.toStrictEqual(
+      ['Lunch', 'Receipt', 'Styled'],
+    );
     // Markup is not body text.
-    await expect(search(inbox, messages, 'style')).resolves.toStrictEqual([
+    await expect(search({ inbox, messages }, 'style')).resolves.toStrictEqual([
       'Styled',
     ]);
     // The reader shows the HTML, whose words the plain alternative may leave out.
-    await expect(search(inbox, messages, 'lisbon')).resolves.toStrictEqual([
+    await expect(search({ inbox, messages }, 'lisbon')).resolves.toStrictEqual([
       'Formatted',
     ]);
 
     // A closed Inbox answers nothing.
     inbox.forget();
-    await expect(inbox.searchBodies([lunch], ['cafe'])).resolves.toStrictEqual(
+    await expect(inbox.searchBodies([lunch], ['CAFE'])).resolves.toStrictEqual(
       new Set(),
     );
   });
@@ -154,28 +152,14 @@ describe('searching saved bodies', () => {
     await inbox.load();
     await inbox.readMessage(studio);
     await inbox.readMessage(workshop);
-    const mailbox = {
-      id: 'connection',
-      profile: 'default',
-      state: inbox.getSnapshot(),
-      inbox,
-    };
-    const entries = readyMessages(inbox.getSnapshot()).map((message) => ({
-      mailbox,
-      message,
-    }));
-    const search = async (query: string, timeZone: string) => {
-      const found = await savedBodyMatches(
-        entries,
-        searchMessages(entries, query, timeZone),
-        { query, timeZone },
-      );
-      return found.map(({ message }) => message.subject);
-    };
+    const messages = listed(inbox.getSnapshot());
     const results = async (queries: readonly string[], timeZone: string) =>
       Object.fromEntries(
         await Promise.all(
-          queries.map(async (query) => [query, await search(query, timeZone)]),
+          queries.map(async (query) => [
+            query,
+            await search({ inbox, messages }, query, timeZone),
+          ]),
         ),
       );
     const expected = {
@@ -226,24 +210,7 @@ describe('searching saved bodies', () => {
     });
     await inbox.load();
     await inbox.readMessage(receipt);
-    const mailbox = {
-      id: 'connection',
-      profile: 'default',
-      state: inbox.getSnapshot(),
-      inbox,
-    };
-    const entries = readyMessages(inbox.getSnapshot()).map((message) => ({
-      mailbox,
-      message,
-    }));
-    const search = async (query: string) => {
-      const found = await savedBodyMatches(
-        entries,
-        searchMessages(entries, query, 'UTC'),
-        { query, timeZone: 'UTC' },
-      );
-      return found.map(({ message }) => message.subject);
-    };
+    const messages = listed(inbox.getSnapshot());
     const expected = {
       // The subject alone, ignoring case: not the sender's name, nor the saved body.
       'SUBJECT:invoice': ['Studio invoice', 'Invoice 2026-114'],
@@ -262,7 +229,7 @@ describe('searching saved bodies', () => {
       Promise.all(
         Object.keys(expected).map(async (query) => [
           query,
-          await search(query),
+          await search({ inbox, messages }, query),
         ]),
       ).then(Object.fromEntries),
     ).resolves.toStrictEqual(expected);
@@ -276,9 +243,9 @@ describe('searching saved bodies', () => {
     );
     const logs = vi.spyOn(console, 'error').mockReturnValue(undefined);
 
-    await expect(search(inbox, messages, 'receipt')).resolves.toStrictEqual([
-      'Receipt',
-    ]);
+    await expect(search({ inbox, messages }, 'receipt')).resolves.toStrictEqual(
+      ['Receipt'],
+    );
     expect(logs).toHaveBeenCalledWith(
       expect.any(String),
       'Saved bodies could not be searched:',
@@ -401,20 +368,20 @@ describe('searching saved bodies', () => {
     release();
 
     await expect(
-      search(inbox, messages, 'cafe receipt'),
+      search({ inbox, messages }, 'cafe receipt'),
     ).resolves.toStrictEqual(['Lunch']);
 
     // Once its body is only an exclusion marker, it no longer matches.
-    vi.spyOn(imap.native, 'listMessageBodies').mockResolvedValue({
+    vi.spyOn(imap.native, 'listMessageBodies').mockResolvedValueOnce({
       stored: [lunch],
       excluded: [lunch],
     });
     await expect(
-      search(inbox, messages, 'cafe receipt'),
+      search({ inbox, messages }, 'cafe receipt'),
     ).resolves.toStrictEqual([]);
 
     inbox.forget();
-    await expect(inbox.searchBodies([lunch], ['cafe'])).resolves.toStrictEqual(
+    await expect(inbox.searchBodies([lunch], ['CAFE'])).resolves.toStrictEqual(
       new Set(),
     );
   });

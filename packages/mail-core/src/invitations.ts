@@ -87,7 +87,7 @@ export type Invitation = Readonly<{
 // What a received message's calendar part offers: nothing, a response the owning mailbox can
 // send, a meeting that names only other addresses, a cancelled meeting, a series update that
 // doesn't say which of its meetings it changes, or an invitation Unwired cannot read.
-export type InvitationOffer =
+type InvitationOffer =
   | Invitation
   | Readonly<{
       kind: 'elsewhere';
@@ -809,6 +809,13 @@ export function invitationReply(
     .join('\r\n')}\r\n`;
 }
 
+// A response that may have reached the organizer.
+type UnknownDelivery = Readonly<{
+  kind: 'unknown' | 'checking';
+  choice: InvitationChoice;
+  boundary: string;
+}>;
+
 // Where a response to one invitation stands on this device. `unknown` and `checking` keep the
 // sent message's boundary, which finds its Sent copy. `older` is a revision older than one this
 // device answered, and `removed` one whose mailbox left Unwired while sending; neither can respond.
@@ -826,16 +833,17 @@ export type ResponseState =
         | 'sending'
         | 'refused'
         | 'removed'
-        | 'offline'
-        | 'authentication';
+        | 'offline';
       choice: InvitationChoice;
     }>
-  | Readonly<{ kind: 'sent'; choice: InvitationChoice; at: number }>
   | Readonly<{
-      kind: 'unknown' | 'checking';
+      kind: 'authentication';
       choice: InvitationChoice;
-      boundary: string;
-    }>;
+      // An earlier delivery that is still unknown, which signing in shows again.
+      unresolved?: UnknownDelivery;
+    }>
+  | Readonly<{ kind: 'sent'; choice: InvitationChoice; at: number }>
+  | UnknownDelivery;
 
 // The plain text a response carries beside its calendar reply, in the person's language.
 type ResponseInbox = Pick<
@@ -906,6 +914,28 @@ const answeredRevision = ({
   ...(recurrenceWallClock === undefined ? {} : { recurrenceWallClock }),
   zoned: true,
 });
+
+// The earlier delivery of `state` that is still unknown, which a refused sign-in keeps.
+const unresolvedOf = (state: ResponseState) => {
+  if (state.kind === 'authentication') {
+    return state.unresolved;
+  }
+  return state.kind === 'unknown' ? state : undefined;
+};
+
+// Where a further response leaves an earlier delivery that is still unknown: one that was not sent
+// resolves nothing.
+const stillUnresolved = (
+  state: ResponseState,
+  unresolved: UnknownDelivery,
+): ResponseState => {
+  if (state.kind === 'authentication') {
+    return { ...state, unresolved };
+  }
+  return state.kind === 'refused' || state.kind === 'offline'
+    ? unresolved
+    : state;
+};
 
 // The record that restores `state` after relaunch; other states are not recorded. It keeps the
 // time it answered, so a later revision can say what changed, and the message it answered, which
@@ -1126,8 +1156,12 @@ function createInvitationResponses(
 ) {
   const states = new Map<string, ResponseState>();
   const listeners = new Set<() => void>();
-  const set = (invitation: Invitation, state: ResponseState) => {
-    states.set(keyOf(invitation), state);
+  const set = (invitation: Invitation, state: ResponseState | undefined) => {
+    if (state === undefined) {
+      states.delete(keyOf(invitation));
+    } else {
+      states.set(keyOf(invitation), state);
+    }
     for (const listener of listeners) {
       listener();
     }
@@ -1178,7 +1212,10 @@ function createInvitationResponses(
     again: boolean,
   ) => {
     const current = stateOf(invitation);
-    if (!answerable(current, chosen.choice, again)) {
+    // An earlier delivery that is still unknown stays so until a response is sent or found, so every
+    // further choice needs the person to confirm.
+    const unresolved = unresolvedOf(current);
+    if (!answerable(unresolved ?? current, chosen.choice, again)) {
       return;
     }
     // An address the Outbox would refuse is not sent directly either.
@@ -1187,12 +1224,7 @@ function createInvitationResponses(
         sendableAddress,
       )
     ) {
-      set(
-        invitation,
-        current.kind === 'unknown'
-          ? current
-          : { kind: 'refused', choice: chosen.choice },
-      );
+      set(invitation, unresolved ?? { kind: 'refused', choice: chosen.choice });
       return;
     }
     const received = receivedOf(invitation.message);
@@ -1215,13 +1247,7 @@ function createInvitationResponses(
     } as const;
     // A response that cannot be recorded is not sent, so a relaunch never offers it as unanswered.
     if (!(await record(invitation, responseOf(invitation, pending)))) {
-      // An earlier delivery that is still unknown stays unknown, since nothing new was sent.
-      set(
-        invitation,
-        current.kind === 'unknown'
-          ? current
-          : { kind: 'refused', choice: chosen.choice },
-      );
+      set(invitation, unresolved ?? { kind: 'refused', choice: chosen.choice });
       return;
     }
     const outcome = await inbox
@@ -1238,7 +1264,10 @@ function createInvitationResponses(
       // Unless Gmail confirmed it, nothing was sent, so the earlier record is restored.
       await record(invitation, responseOf(invitation, state) ?? previous);
     }
-    set(invitation, state);
+    set(
+      invitation,
+      unresolved === undefined ? state : stillUnresolved(state, unresolved),
+    );
   };
   return {
     subscribe: (listener: () => void) => {
@@ -1277,10 +1306,12 @@ function createInvitationResponses(
       choice: InvitationChoice,
       t: Translate,
     ) => send(invitation, { choice, t }, true),
-    // Lets the person respond again once the mailbox is signed in after Gmail refused authorization.
+    // Lets the person respond again once the mailbox is signed in after Gmail refused authorization,
+    // from the response recorded before it, if any.
     signedIn: (invitation: Invitation) => {
-      if (stateOf(invitation).kind === 'authentication') {
-        set(invitation, unanswered);
+      const current = stateOf(invitation);
+      if (current.kind === 'authentication') {
+        set(invitation, current.unresolved);
       }
     },
     // Looks in Sent for a response whose delivery is unknown; it stays unknown unless found.
@@ -1307,7 +1338,7 @@ function createInvitationResponses(
   };
 }
 
-export type InvitationResponses = ReturnType<typeof createInvitationResponses>;
+type InvitationResponses = ReturnType<typeof createInvitationResponses>;
 
 const responsesByInbox = new WeakMap<ResponseInbox, InvitationResponses>();
 
@@ -1563,9 +1594,7 @@ function createImapInvitationResponses(
   };
 }
 
-export type ImapInvitationResponses = ReturnType<
-  typeof createImapInvitationResponses
->;
+type ImapInvitationResponses = ReturnType<typeof createImapInvitationResponses>;
 
 const imapResponsesByInbox = new WeakMap<object, ImapInvitationResponses>();
 
@@ -1595,7 +1624,7 @@ export const invitationChoiceKeys = {
 export const organizerName = ({ organizer }: InvitationDetails) =>
   organizer.name ?? organizer.address;
 
-export type InvitationFormats = Readonly<{
+type InvitationFormats = Readonly<{
   day: Intl.DateTimeFormat;
   allDay: Intl.DateTimeFormat;
   time: Intl.DateTimeFormat;
@@ -1750,7 +1779,7 @@ export function invitationRepeats(
 }
 
 // Which meetings an unanswered response answers, for a weekly series or one meeting of a series.
-export function invitationScope(
+function invitationScope(
   t: Translate,
   formats: InvitationFormats,
   { start, starts, recurrence }: InvitationDetails,
@@ -2068,7 +2097,7 @@ export const imapServer = (
   };
 };
 
-export const invitationStatus = <K extends Kind>(
+const invitationStatus = <K extends Kind>(
   state: Extract<ResponseState, { readonly kind: K }>,
   context: StatusContext,
 ): InvitationStatus => statuses[state.kind](state, context);

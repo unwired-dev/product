@@ -11,7 +11,5 @@ export default extendOxfmtConfig({
     '.patterns/jsdoc.md',
     // Preserve the frozen Custom Category reference outputs.
     'tools/system-category-benchmark/custom/golden-v1.json',
-    // Agent tools such as graft and turbo rewrite their managed AGENTS.md blocks.
-    '**/AGENTS.md',
   ],
 });

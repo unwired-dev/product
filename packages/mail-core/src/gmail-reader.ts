@@ -80,6 +80,7 @@ import {
   mailingListOf,
   mixedContent,
   unescapeHtml,
+  withoutComments,
 } from './message-body.ts';
 
 // The newest Sent messages read for a message whose handoff had no answer.
@@ -196,15 +197,59 @@ const changedVacation = (
   ]);
 };
 
-// Each part has one way to match, so a header without angle brackets fails in linear time; the
-// name is trimmed below, so it may keep the space before the address (#3329).
-const mailbox = /^\s*(?!\s)"?(?<name>[^"<]*)(?:"\s*)?<(?<address>[^<>]+)>\s*$/u;
+// The address in the angle brackets that end a From header, whatever its display name holds.
+const bracketed = /<(?<address>[^<>]+)>\s*$/u;
+// A quoted part of a display name. It always matches from its opening quote, to the end of the name
+// when it never closes, so a name takes linear time (#3329).
+const quoted = /"(?<text>(?:\\.|[^"\\])*)(?:"|\\?$)/gsu;
+
+// Closed quoted names separate nothing; one that never closes may hide a mailbox, so its text counts.
+const withoutQuotedNames = (text: string) =>
+  text.replaceAll(quoted, (match, name: string) =>
+    match === `"${name}"` ? '""' : match,
+  );
+
+// Whether the text before the last address of the From header `from`, given without comments, holds
+// another mailbox: one in brackets, or a bare address before a separator. Only an `@` with space
+// before it can belong to a name, such as `Company @ Work`, and only when no quoted text stands
+// before that space, as in `"maya" @localhost`. A comment or folded line can leave the space in an
+// address too, so the name must have neither.
+const namesAnotherMailbox = (before: string, from: string) => {
+  const outside = withoutQuotedNames(before);
+  const separator = Math.max(
+    outside.lastIndexOf(','),
+    outside.lastIndexOf(';'),
+    0,
+  );
+  const listed = outside.slice(0, separator);
+  return (
+    /<[^<>@]*@[^<>]*>/u.test(outside) ||
+    /\S@|""\s*@|@\s*(?:\[|[^\s,;@]+\s*\.\S)/u.test(listed) ||
+    (listed.includes('@') &&
+      (listed.includes('\n') || !withoutQuotedNames(from).startsWith(listed)))
+  );
+};
 
 const sender = (from: string) => {
+  // A comment, as in `"Maya" <maya@example.com> (work)`, may follow the address or stand for the name.
+  const uncommented = withoutComments(from, ' ').trim();
+  const whole = uncommented === '' ? from.trim() : uncommented;
   // Positional captures: Hermes leaves `groups` unset on some named-group results.
-  const [, named, bracketed] = mailbox.exec(from) ?? [];
-  const address = (bracketed ?? from).trim();
-  const name = named?.trim() ?? '';
+  const match = bracketed.exec(from) ?? bracketed.exec(uncommented);
+  // A header with several mailboxes has no one sender to name or block, so it is kept whole.
+  if (
+    match === null ||
+    namesAnotherMailbox(whole.replace(bracketed, ''), from.trim())
+  ) {
+    return { sender: whole, address: whole };
+  }
+  const address = match[1]?.trim() ?? '';
+  const name = match.input
+    .slice(0, match.index)
+    .replaceAll(quoted, (_, text: string) =>
+      text.replaceAll(/\\(?<char>.)/gsu, '$1'),
+    )
+    .trim();
   return { sender: name === '' ? address : name, address };
 };
 

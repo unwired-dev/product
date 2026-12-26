@@ -24,7 +24,7 @@ import { instantAt, wallClock } from './wall-clock.ts';
 // A Send Reminder: the Draft it belongs to, the Mail Profile that owns that Draft, the instant it is
 // due in milliseconds since the epoch and the time zone it was set in. It carries no Draft content
 // and never authorizes delivery.
-export const SendReminderSchema = Schema.Struct({
+const SendReminderSchema = Schema.Struct({
   draft: Schema.NonEmptyString,
   profile: Schema.NonEmptyString,
   dueAt: Schema.Int,

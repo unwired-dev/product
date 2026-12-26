@@ -1,47 +1,29 @@
 import assert from 'node:assert/strict';
-import { deflateSync } from 'node:zlib';
 
 import type { ImapInbox } from '../src/imap-inbox.ts';
+import type { GmailInbox } from '../src/inbox-store.ts';
 
 import { createImapInbox } from '../src/imap-inbox.ts';
 import { createBodyLoads, createInboxStore } from '../src/inbox-store.ts';
+import { forwardedAttachments } from '../src/responses.ts';
 import { createSyntheticGmail } from '../src/testing/gmail-mailbox.ts';
 import { createSyntheticImap } from '../src/testing/imap-mailbox.ts';
+import { png } from './remote-content-fixture.ts';
 
 // A complete 16 Mi-pixel PNG, small on the wire but large when a reader decodes it.
-const u32 = (value: number) => {
-  const bytes = Buffer.alloc(4);
-  bytes.writeUInt32BE(value);
-  return bytes;
-};
-/* oxlint-disable no-bitwise -- PNG fixtures require their binary CRC. */
-const chunk = (type: string, data: Buffer) => {
-  const content = Buffer.concat([Buffer.from(type), data]);
-  let crc = 4_294_967_295;
-  for (const byte of content) {
-    crc ^= byte;
-    for (let bit = 0; bit < 8; bit += 1) {
-      crc = (crc >>> 1) ^ ((crc & 1) === 0 ? 0 : 3_988_292_384);
-    }
-  }
-  return Buffer.concat([
-    u32(data.length),
-    content,
-    u32((crc ^ 4_294_967_295) >>> 0),
-  ]);
-};
-/* oxlint-enable no-bitwise */
-const image = Buffer.concat([
-  Buffer.from('\u0089PNG\r\n\u001A\n', 'latin1'),
-  chunk(
-    'IHDR',
-    Buffer.concat([u32(4096), u32(4096), Buffer.from([8, 6, 0, 0, 0])]),
-  ),
-  chunk('IDAT', deflateSync(Buffer.alloc(5))),
-  chunk('IEND', Buffer.alloc(0)),
-]).toString('base64');
+const image = png(4096, 4096);
 
-const cached = (id: string, copies: number) => ({
+const report = {
+  locator: '0.1',
+  name: 'report.pdf',
+  mimeType: 'application/pdf',
+  size: 5,
+};
+const cached = (
+  id: string,
+  copies: number,
+  attachments: ReadonlyArray<typeof report> = [],
+) => ({
   document: JSON.stringify({
     version: 2,
     id,
@@ -59,6 +41,7 @@ const cached = (id: string, copies: number) => ({
       ],
       refused: [],
     },
+    attachments,
   }),
 });
 const photo = 'https://images.example/photo.png';
@@ -77,14 +60,58 @@ const firstId = (inbox: ImapInbox) => {
   assert.ok(message);
   return message.id;
 };
-const rich = (inbox: ImapInbox, id: string, reader?: symbol) => {
+const rich = (
+  inbox: Pick<ImapInbox | GmailInbox, 'messageBody'>,
+  id: string,
+  reader?: symbol,
+) => {
   const state = inbox.messageBody(id, reader);
   assert.equal(state?.kind, 'ready');
   assert.ok(state.presentation.rich);
   return state.presentation.rich;
 };
 
+// Two listed messages, each an image that takes half the budget and a file, in one store.
+const twoPhotos = {
+  Gmail: async () => {
+    const gmail = createSyntheticGmail();
+    const ids = [gmail.deliver({}), gmail.deliver({})] as const;
+    gmail.native.openMessageBody = (_scope, id) =>
+      Promise.resolve(cached(id, 1, [report]));
+    const inbox = createInboxStore(gmail.native);
+    await inbox.load();
+    return { inbox, ids };
+  },
+  IMAP: async () => {
+    const imap = createSyntheticImap();
+    imap.deliver('INBOX', { subject: 'Older' });
+    imap.deliver('INBOX', { subject: 'Newer' });
+    vi.spyOn(imap.native, 'openMessageBody').mockImplementation((_scope, id) =>
+      Promise.resolve(cached(id, 1, [report])),
+    );
+    const inbox = createImapInbox(imap.native);
+    await inbox.load();
+    const state = inbox.getSnapshot();
+    assert.equal(state.kind, 'ready');
+    const [newer, older] = state.messages;
+    assert.ok(newer && older);
+    return { inbox, ids: [older.id, newer.id] as const };
+  },
+};
+
 describe('imap reader image and lifetime boundaries', () => {
+  // An Inbox whose one message shows an image that takes half the budget.
+  const photoInbox = async (shared = createBodyLoads()) => {
+    const imap = createSyntheticImap();
+    imap.deliver('INBOX', { subject: 'Photo' });
+    vi.spyOn(imap.native, 'openMessageBody').mockImplementation((_scope, id) =>
+      Promise.resolve(cached(id, 1)),
+    );
+    const inbox = createImapInbox(imap.native, { shared });
+    await inbox.load();
+    return { imap, inbox, id: firstId(inbox) };
+  };
+
   it('updates the owning Inbox after a body read reports mailbox-revoked', async () => {
     expect.hasAssertions();
     const imap = createSyntheticImap();
@@ -155,14 +182,7 @@ describe('imap reader image and lifetime boundaries', () => {
     const closeGmail = gmailInbox.retainMessage(gmailId);
     await gmailInbox.readMessage(gmailId);
 
-    const imap = createSyntheticImap();
-    imap.deliver('INBOX', { subject: 'Photo' });
-    vi.spyOn(imap.native, 'openMessageBody').mockImplementation((_scope, id) =>
-      Promise.resolve(cached(id, 1)),
-    );
-    const inbox = createImapInbox(imap.native, { shared });
-    await inbox.load();
-    const id = firstId(inbox);
+    const { inbox, id } = await photoInbox(shared);
     const first = Symbol('first window');
     const second = Symbol('second window');
     const closeFirst = inbox.retainMessage(id, first);
@@ -210,14 +230,7 @@ describe('imap reader image and lifetime boundaries', () => {
     const closeOlder = gmailInbox.retainMessage(older);
     await gmailInbox.readMessage(older);
 
-    const imap = createSyntheticImap();
-    imap.deliver('INBOX', { subject: 'Photo' });
-    vi.spyOn(imap.native, 'openMessageBody').mockImplementation((_scope, id) =>
-      Promise.resolve(cached(id, 1)),
-    );
-    const inbox = createImapInbox(imap.native, { shared });
-    await inbox.load();
-    const id = firstId(inbox);
+    const { inbox, id } = await photoInbox(shared);
     const first = Symbol('first window');
     const second = Symbol('second window');
     const closeFirst = inbox.retainMessage(id, first);
@@ -285,14 +298,7 @@ describe('imap reader image and lifetime boundaries', () => {
       await gmailInbox.readMessage(first);
       await gmailInbox.readMessage(second);
 
-      const imap = createSyntheticImap();
-      imap.deliver('INBOX', { subject: 'Photo' });
-      vi.spyOn(imap.native, 'openMessageBody').mockImplementation(
-        (_scope, id) => Promise.resolve(cached(id, 1)),
-      );
-      const inbox = createImapInbox(imap.native, { shared });
-      await inbox.load();
-      const id = firstId(inbox);
+      const { inbox, id } = await photoInbox(shared);
       const closeImap = inbox.retainMessage(id);
       await inbox.readMessage(id);
       expect(rich(inbox, id).document).not.toContain('data:image/png');
@@ -326,31 +332,49 @@ describe('imap reader image and lifetime boundaries', () => {
       Promise.resolve(remoteBody(id));
     const gmailInbox = createInboxStore(gmail.native, { shared });
     await gmailInbox.load();
-    const imap = createSyntheticImap();
-    imap.deliver('INBOX', { subject: 'Photo' });
+    const { imap, inbox, id: imapId } = await photoInbox(shared);
     imap.serveRemote(photo, { data: image });
-    vi.spyOn(imap.native, 'openMessageBody').mockImplementation((_scope, id) =>
-      Promise.resolve(cached(id, 1)),
-    );
-    const inbox = createImapInbox(imap.native, { shared });
-    await inbox.load();
-    const imapId = firstId(inbox);
     const closeHolder = gmailInbox.retainMessage(gmailId);
     await gmailInbox.readMessage(gmailId);
     await gmailInbox.loadRemoteImages(gmailId, [photo], true);
     const closeWaiting = inbox.retainMessage(imapId);
     await inbox.readMessage(imapId);
-    const before = inbox.messageBody(imapId);
-    assert.equal(before?.kind, 'ready');
-    expect(before.presentation.rich?.document).not.toContain('data:image/png');
+    expect(rich(inbox, imapId).document).not.toContain('data:image/png');
 
     gmailInbox.forgetRemoteImages(gmailId);
-    const after = inbox.messageBody(imapId);
-    assert.equal(after?.kind, 'ready');
-    expect(after.presentation.rich?.document).toContain('data:image/png');
+    expect(rich(inbox, imapId).document).toContain('data:image/png');
     closeHolder();
     closeWaiting();
   });
+
+  it.each(['Gmail', 'IMAP'] as const)(
+    "shows another %s message's images while a forwarded message waits for its files",
+    async (provider) => {
+      expect.hasAssertions();
+      const {
+        inbox,
+        ids: [forwarded, other],
+      } = await twoPhotos[provider]();
+      const first = Symbol('first window');
+      const second = Symbol('second window');
+      const closeFirst = inbox.retainMessage(forwarded, first);
+      await inbox.readMessage(forwarded);
+      const { release } = await forwardedAttachments(inbox, {
+        mailbox: 'connection',
+        id: forwarded,
+        keep: true,
+      });
+      const closeSecond = inbox.retainMessage(other, second);
+      await inbox.readMessage(other);
+      expect(rich(inbox, other, second).document).toContain('data:image/png');
+      // The forwarded message stays read after its window closes, until its files are given up.
+      closeFirst();
+      expect(inbox.messageBody(forwarded)?.kind).toBe('ready');
+      release();
+      expect(inbox.messageBody(forwarded)).toBeUndefined();
+      closeSecond();
+    },
+  );
 
   it('retries the surviving legacy readers with their reduced image cost', async () => {
     expect.hasAssertions();
@@ -364,14 +388,7 @@ describe('imap reader image and lifetime boundaries', () => {
     const closeGmail = gmailInbox.retainMessage(gmailId);
     await gmailInbox.readMessage(gmailId);
 
-    const imap = createSyntheticImap();
-    imap.deliver('INBOX', { subject: 'Photo' });
-    vi.spyOn(imap.native, 'openMessageBody').mockImplementation((_scope, id) =>
-      Promise.resolve(cached(id, 1)),
-    );
-    const inbox = createImapInbox(imap.native, { shared });
-    await inbox.load();
-    const id = firstId(inbox);
+    const { inbox, id } = await photoInbox(shared);
     const closeFirst = inbox.retainMessage(id);
     const closeSecond = inbox.retainMessage(id);
     await inbox.readMessage(id);
@@ -385,14 +402,7 @@ describe('imap reader image and lifetime boundaries', () => {
   /* oxlint-disable vitest/max-expects -- One waiting-reader journey proves identity, notification and admission order. */
   it('keeps unchanged waiting presentations while admitting windows in order', async () => {
     expect.hasAssertions();
-    const imap = createSyntheticImap();
-    imap.deliver('INBOX', { subject: 'Photo' });
-    vi.spyOn(imap.native, 'openMessageBody').mockImplementation((_scope, id) =>
-      Promise.resolve(cached(id, 1)),
-    );
-    const inbox = createImapInbox(imap.native);
-    await inbox.load();
-    const id = firstId(inbox);
+    const { inbox, id } = await photoInbox();
     const first = Symbol('first');
     const second = Symbol('second');
     const third = Symbol('third');
@@ -429,14 +439,7 @@ describe('imap reader image and lifetime boundaries', () => {
 
   it('gives a waiting reader the reservation released by a rich-view failure', async () => {
     expect.hasAssertions();
-    const imap = createSyntheticImap();
-    imap.deliver('INBOX', { subject: 'Photo' });
-    vi.spyOn(imap.native, 'openMessageBody').mockImplementation((_scope, id) =>
-      Promise.resolve(cached(id, 1)),
-    );
-    const inbox = createImapInbox(imap.native);
-    await inbox.load();
-    const id = firstId(inbox);
+    const { inbox, id } = await photoInbox();
     const first = Symbol('first');
     const second = Symbol('second');
     const third = Symbol('third');
