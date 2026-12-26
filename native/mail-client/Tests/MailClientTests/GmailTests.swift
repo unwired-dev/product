@@ -504,6 +504,8 @@ private func snapshot(_ inbox: MailboxWorker.Inbox) async throws -> MailboxWorke
     ("real@example.org <\(address)>", "real@example.org"),
     ("Company @ Work, Inc. <\(address)>", "Company @ Work, Inc."),
     ("Company @ St. Marks, London <\(address)>", "Company @ St. Marks, London"),
+    ("Company @ St. Marks, London\r\n <\(address)>", "Company @ St. Marks, London"),
+    ("Company @Work, Inc. <\(address)>", "Company @Work, Inc."),
   ]
   let several = [
     "\"Company\" <real@example.org>, \(other)", "Company <real@example.org>, \(other) (work)",
@@ -513,6 +515,13 @@ private func snapshot(_ inbox: MailboxWorker.Inbox) async throws -> MailboxWorke
     "real (a) @ (b) example (c).org, \(other)", "real (a) @ (b) example (c).org \"x, \(other)",
     "\"Company <real@example.org>, \(other)", "Company (work <real@example.org>, \(other)",
     "Company <real@example.org> \(other)",
+    // A domain literal, or a space or comment after the `@` or a dot of the domain.
+    "real@[IPv6:2001:db8::1], \(other)", "real(comment)@[IPv6:2001:db8::1], \(other)",
+    "real @ [192.0.2.1], \(other)", "real@\r\n [192.0.2.1], \(other)",
+    "real@\r\n example.\r\n org, \(other)", "real@ example. org, \(other)",
+    "real(a)@example.(b) org, \(other)", "real @\r\n example.\r\n org, \(other)",
+    "real(comment)@localhost, \(other)",
+    "real(comment)@[IPv6:2001:db8::1], \"Acme <support>\" <other@example.org>",
   ]
   let gmail = Gmail(count: 1)
   let worker = await gmail.worker()

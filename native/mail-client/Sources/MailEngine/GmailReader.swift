@@ -128,13 +128,17 @@ struct GmailReader: Sendable {
       } else {
         let quoted = #/(?s)"(?:\\.|[^"\\])*"/#.matchingSemantics(.unicodeScalar)
         let outside = before.replacing(quoted, with: "\"\"")
-        let listed = outside.unicodeScalars.lastIndex { $0 == "," || $0 == ";" }
-        // A comment or a folded line can leave space around a bare address's `@`. Only a dotted
-        // domain then tells it from a name such as `Company @ Work`.
+        let separator = outside.unicodeScalars.lastIndex { $0 == "," || $0 == ";" }
+        let listed = outside[..<(separator ?? outside.startIndex)]
+        // Only an `@` with space before it can belong to a name, such as `Company @ Work`. A comment
+        // or folded line can leave that space in an address too, so the name must have neither.
         several =
           outside.contains(#/<[^<>@]*@[^<>]*>/#.matchingSemantics(.unicodeScalar))
-          || outside[..<(listed ?? outside.startIndex)].contains(
-            #/\S@\S|@\s*[^\s,;@]+\s*\.\S/#.matchingSemantics(.unicodeScalar))
+          || listed.contains(
+            #/\S@|@\s*(?:\[|[^\s,;@]+\s*\.\S)/#.matchingSemantics(.unicodeScalar))
+          || listed.unicodeScalars.contains("@")
+            && (listed.unicodeScalars.contains("\n")
+              || !from.replacing(quoted, with: "\"\"").hasPrefix(listed))
       }
       if several { return (whole, whole) }
       let address = match.2.trimmingCharacters(in: .whitespacesAndNewlines)
