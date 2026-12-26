@@ -2098,8 +2098,9 @@ type ConfirmMicrosoftGraphRouteArgs = Readonly<{
   trustedDeviceId: Id<'trustedDevices'>;
 }>;
 
-type MicrosoftGraphNotificationDigest = Readonly<{
+type MicrosoftGraphWakeupArgs = Readonly<{
   clientStateDigest: string;
+  routeId: string;
   subscriptionId: string;
 }>;
 
@@ -2359,12 +2360,9 @@ type ConfirmedMicrosoftGraphWakeupArgs = Readonly<{
   subscriptionId: string | undefined;
 }>;
 
-function matchesMicrosoftGraphWakeupSubscription(
+function isConfirmedMicrosoftGraphWakeup(
   wakeup: Doc<'microsoftGraphWakeupStates'>,
-  args: Pick<
-    ConfirmedMicrosoftGraphWakeupArgs,
-    'clientStateDigest' | 'subscriptionId'
-  >,
+  args: ConfirmedMicrosoftGraphWakeupArgs,
 ): boolean {
   return (
     wakeup.clientStateDigest === args.clientStateDigest &&
@@ -2381,7 +2379,7 @@ async function activateConfirmedMicrosoftGraphWakeup(
     return;
   }
   if (
-    matchesMicrosoftGraphWakeupSubscription(stagedWakeup, args) ||
+    isConfirmedMicrosoftGraphWakeup(stagedWakeup, args) ||
     args.activateMismatchedWakeup
   ) {
     await ctx.db.patch('microsoftGraphWakeupStates', stagedWakeup._id, {
@@ -2528,7 +2526,7 @@ function isActiveMicrosoftGraphRoute(
 
 function matchesMicrosoftGraphSubscription(
   route: Doc<'mailProviderConnections'>,
-  args: MicrosoftGraphNotificationDigest,
+  args: MicrosoftGraphWakeupArgs,
 ): boolean {
   return (
     route.microsoftClientStateDigest === args.clientStateDigest &&
@@ -2557,58 +2555,79 @@ function canStageMicrosoftGraphSubscription(
   );
 }
 
-async function microsoftGraphWakeupRoute(
-  ctx: MutationCtx,
-  id: string,
-): Promise<Doc<'mailProviderConnections'> | null> {
-  const routeId = ctx.db.normalizeId('mailProviderConnections', id);
-  const route =
-    routeId === null
-      ? null
-      : await ctx.db.get('mailProviderConnections', routeId);
-  return route === null ||
-    (await productAccountDeletionIsFenced(ctx, route.productAccountId))
-    ? null
-    : route;
+function acceptsMicrosoftGraphWakeup(
+  route: Doc<'mailProviderConnections'> | null,
+  args: MicrosoftGraphWakeupArgs,
+  now: number,
+): boolean {
+  const matchesActiveSubscription =
+    isActiveMicrosoftGraphRoute(route, now) &&
+    matchesMicrosoftGraphSubscription(route, args);
+  return (
+    matchesActiveSubscription ||
+    canStageMicrosoftGraphSubscription(route, args.clientStateDigest)
+  );
 }
 
-async function enqueueMicrosoftGraphWakeup(
+// fallow-ignore-next-line complexity -- Wakeup acceptance keeps subscription and account-deletion fences in one transaction.
+async function acceptedMicrosoftGraphWakeupRoute(
   ctx: MutationCtx,
-  route: Doc<'mailProviderConnections'>,
-  notification: MicrosoftGraphNotificationDigest,
-): Promise<void> {
-  const now = Date.now();
-  const existing = await microsoftGraphWakeupState(ctx, route._id);
-  const pending = { attemptCount: 0, pendingAt: now };
-  // One wakeup covers the whole mailbox, so a staged notification joins the active subscription's.
-  if (
-    existing !== null &&
-    (matchesMicrosoftGraphWakeupSubscription(existing, notification) ||
-      isClaimableMicrosoftGraphWakeup(route, existing, now))
-  ) {
-    await ctx.db.patch('microsoftGraphWakeupStates', existing._id, pending);
-    return;
+  args: MicrosoftGraphWakeupArgs,
+  now: number,
+): Promise<Id<'mailProviderConnections'> | null> {
+  const routeId = ctx.db.normalizeId('mailProviderConnections', args.routeId);
+  if (routeId === null) {
+    return null;
   }
-  // A wakeup staged for another subscription may have no delivery left to reuse.
+  const route = await ctx.db.get('mailProviderConnections', routeId);
+  if (
+    route === null ||
+    !acceptsMicrosoftGraphWakeup(route, args, now) ||
+    (await productAccountDeletionIsFenced(ctx, route.productAccountId))
+  ) {
+    return null;
+  }
+  return routeId;
+}
+
+async function enqueueMicrosoftGraphWakeupForRoute(
+  ctx: MutationCtx,
+  args: MicrosoftGraphWakeupArgs,
+): Promise<{ accepted: boolean }> {
+  const now = Date.now();
+  const routeId = await acceptedMicrosoftGraphWakeupRoute(ctx, args, now);
+  if (routeId === null) {
+    return { accepted: false };
+  }
+  const existing = await microsoftGraphWakeupState(ctx, routeId);
   if (existing !== null) {
-    await ctx.db.delete('microsoftGraphWakeupStates', existing._id);
+    await ctx.db.patch('microsoftGraphWakeupStates', existing._id, {
+      attemptCount: 0,
+      clientStateDigest: args.clientStateDigest,
+      pendingAt: now,
+      subscriptionId: args.subscriptionId,
+    });
+    return { accepted: true };
   }
   await ctx.db.insert('microsoftGraphWakeupStates', {
-    ...pending,
-    ...notification,
-    routeId: route._id,
+    attemptCount: 0,
+    clientStateDigest: args.clientStateDigest,
+    pendingAt: now,
+    routeId,
     scheduledAt: now,
+    subscriptionId: args.subscriptionId,
   });
   await ctx.scheduler.runAfter(
     1000,
     internal.apns.deliverMicrosoftGraphWakeup,
-    { routeId: route._id, scheduledAt: now },
+    { routeId, scheduledAt: now },
   );
+  return { accepted: true };
 }
 
 export const maxMicrosoftGraphNotificationsPerRequest = 100;
 
-// One webhook request's notifications for its route, in one transaction and at most one delivery.
+// One webhook request's notifications for its route, in one transaction.
 export const enqueueMicrosoftGraphWakeups = internalMutation({
   args: {
     notifications: v.array(
@@ -2620,26 +2639,15 @@ export const enqueueMicrosoftGraphWakeups = internalMutation({
     if (notifications.length > maxMicrosoftGraphNotificationsPerRequest) {
       throw new Error('Too many Microsoft Graph notifications');
     }
-    const route = await microsoftGraphWakeupRoute(ctx, routeId);
-    if (route === null) {
-      return { accepted: 0 };
+    let accepted = 0;
+    for (const notification of notifications) {
+      const result = await enqueueMicrosoftGraphWakeupForRoute(ctx, {
+        ...notification,
+        routeId,
+      });
+      accepted += result.accepted ? 1 : 0;
     }
-    const isRouteActive = isActiveMicrosoftGraphRoute(route, Date.now());
-    const isActive = (notification: MicrosoftGraphNotificationDigest) =>
-      isRouteActive && matchesMicrosoftGraphSubscription(route, notification);
-    const accepted = notifications.filter(
-      (notification) =>
-        isActive(notification) ||
-        canStageMicrosoftGraphSubscription(
-          route,
-          notification.clientStateDigest,
-        ),
-    );
-    const notification = accepted.find(isActive) ?? accepted.at(-1);
-    if (notification !== undefined) {
-      await enqueueMicrosoftGraphWakeup(ctx, route, notification);
-    }
-    return { accepted: accepted.length };
+    return { accepted };
   },
   returns: v.object({ accepted: v.number() }),
 });

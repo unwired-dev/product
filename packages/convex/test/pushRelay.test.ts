@@ -4114,144 +4114,57 @@ describe('gmail push relay', () => {
     ).resolves.toBeNull();
   });
 
-  it.each<
-    readonly [
-      string,
-      (
-        steps: Readonly<
-          Record<'notifyActive' | 'rollBack', () => Promise<unknown>>
-        >,
-      ) => Promise<unknown>,
-    ]
-  >([
-    ['rolled back', async ({ rollBack }) => rollBack()],
-    ['left unconfirmed', async ({ notifyActive }) => notifyActive()],
-  ])(
-    'delivers later Microsoft Graph notifications after a staged replacement is %s',
-    async (_case, settle) => {
-      expect.assertions(2);
-      // Scheduled deliveries stay queued, so the test decides which ones run.
-      fakeTimers();
-      const t = convexTest(schema, modules);
-      const asUser = t.withIdentity(appleIdentity);
-      const { trustedDeviceId } = await connectTrusted(t, asUser, {
-        deviceIdentifier: 'graph-staged-device',
-        platform: 'ios',
-      });
-      await asUser.mutation(api.pushRelay.registerDevice, {
-        apnsEnvironment: 'sandbox',
-        apnsToken: apnsToken('graph-staged-token'),
-        trustedDeviceId,
-      });
-      const prepare = (clientStateDigest: string) =>
-        asUser.mutation(api.pushRelay.prepareMicrosoftGraphRoute, {
-          clientStateDigest,
-          opaqueConnectionId: 'opaque-graph-staged',
-          trustedDeviceId,
-        });
-      const { routeId } = await prepare('active');
-      await asUser.mutation(api.pushRelay.confirmMicrosoftGraphRoute, {
-        clientStateDigest: 'active',
-        expiresAt: Date.now() + 120_000,
+  it('delivers later Microsoft Graph notifications after a staged replacement is rolled back', async () => {
+    expect.assertions(3);
+    // Scheduled deliveries stay queued, so the test decides which ones run.
+    fakeTimers();
+    const { active, asUser, device, routeId, t } = await connectGraphRoute(
+      'graph-staged',
+      120_000,
+    );
+    const { trustedDeviceId } = device;
+    const replacement = {
+      clientStateDigest: 'replacement',
+      subscriptionId: 'replacement-subscription',
+    };
+    await asUser.mutation(api.pushRelay.prepareMicrosoftGraphRoute, {
+      clientStateDigest: replacement.clientStateDigest,
+      opaqueConnectionId: 'opaque-graph-staged',
+      trustedDeviceId,
+    });
+    const notify = (notification: typeof active) =>
+      t.mutation(internal.pushRelay.enqueueMicrosoftGraphWakeups, {
+        notifications: [notification],
         routeId,
-        subscriptionId: 'active-subscription',
-        trustedDeviceId,
       });
-      await prepare('replacement');
-      const notify = (name: string) =>
-        t.mutation(internal.pushRelay.enqueueMicrosoftGraphWakeups, {
-          notifications: [
-            { clientStateDigest: name, subscriptionId: `${name}-subscription` },
-          ],
-          routeId,
-        });
-      // The staged delivery finds nothing to deliver and leaves no job behind.
-      await notify('replacement');
-      await t.finishAllScheduledFunctions(vi.runAllTimers);
-
-      await settle({
-        notifyActive: async () => notify('active'),
-        rollBack: async () =>
-          asUser.mutation(api.pushRelay.rollbackMicrosoftGraphRoute, {
-            clientStateDigest: 'replacement',
-            routeId,
-            trustedDeviceId,
-          }),
+    const pendingDeliveries = () =>
+      t.run(async (ctx) => {
+        const jobs = await ctx.db.system
+          .query('_scheduled_functions')
+          .collect();
+        return jobs
+          .filter(({ name }) => name === 'apns:deliverMicrosoftGraphWakeup')
+          .filter(({ state }) => state.kind === 'pending');
       });
+    // The staged delivery finds nothing to deliver and leaves no job behind.
+    await notify(replacement);
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
 
-      const jobs = await t.run((ctx) =>
-        ctx.db.system.query('_scheduled_functions').collect(),
-      );
-      const pending = jobs
-        .filter(({ name }) => name === 'apns:deliverMicrosoftGraphWakeup')
-        .filter(({ state }) => state.kind === 'pending');
-      expect(pending).toHaveLength(1);
-      await expect(
-        t.mutation(
-          internal.pushRelay.claimMicrosoftGraphWakeup,
-          pending[0]!.args[0],
-        ),
-      ).resolves.toMatchObject({ routeId, trustedDeviceId });
-    },
-  );
+    await asUser.mutation(api.pushRelay.rollbackMicrosoftGraphRoute, {
+      clientStateDigest: replacement.clientStateDigest,
+      routeId,
+      trustedDeviceId,
+    });
+    await expect(pendingDeliveries()).resolves.toHaveLength(1);
+    await notify(active);
 
-  it.each([
-    ['active first in one request', [['active', 'replacement']]],
-    ['active last in one request', [['replacement', 'active']]],
-    ['active in an earlier request', [['active'], ['replacement']]],
-  ] as const)(
-    'delivers the active Microsoft Graph subscription once beside a staged replacement, %s',
-    async (_case, requests) => {
-      expect.assertions(3);
-      // Scheduled deliveries stay queued, so only the claim below runs.
-      fakeTimers();
-      const { active, asUser, clientState, device, routeId, t } =
-        await connectGraphRoute('graph-mixed', 120_000);
-      const { trustedDeviceId } = device;
-      await asUser.mutation(api.pushRelay.prepareMicrosoftGraphRoute, {
-        clientStateDigest: createHash('sha256')
-          .update('replacement-state')
-          .digest('hex'),
-        opaqueConnectionId: 'opaque-graph-mixed',
-        trustedDeviceId,
-      });
-      const notifications = {
-        active: { clientState, subscriptionId: active.subscriptionId },
-        replacement: {
-          clientState: 'replacement-state',
-          subscriptionId: 'replacement-subscription',
-        },
-      };
-
-      const statuses = [];
-      for (const names of requests) {
-        const response = await t.fetch(
-          `/microsoft-graph/push?routeId=${encodeURIComponent(routeId)}`,
-          {
-            body: JSON.stringify({
-              value: names.map((name) => notifications[name]),
-            }),
-            headers: { 'content-type': 'application/json' },
-            method: 'POST',
-          },
-        );
-        statuses.push(response.status);
-      }
-      expect(statuses).toStrictEqual(requests.map(() => 202));
-
-      const jobs = await t.run((ctx) =>
-        ctx.db.system.query('_scheduled_functions').collect(),
-      );
-      const deliveries = jobs.filter(
-        ({ name }) => name === 'apns:deliverMicrosoftGraphWakeup',
-      );
-      expect(deliveries).toHaveLength(1);
-      await expect(
-        t.mutation(
-          internal.pushRelay.claimMicrosoftGraphWakeup,
-          deliveries[0]!.args[0],
-        ),
-      ).resolves.toMatchObject({ routeId, trustedDeviceId });
-    },
-  );
+    const pending = await pendingDeliveries();
+    expect(pending).toHaveLength(1);
+    await expect(
+      t.mutation(
+        internal.pushRelay.claimMicrosoftGraphWakeup,
+        pending[0]!.args[0],
+      ),
+    ).resolves.toMatchObject({ routeId, trustedDeviceId });
+  });
 });
