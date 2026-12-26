@@ -610,28 +610,28 @@ func respondingAgainAfterUnknownDeliveryNeedsConsent(provider: DeliveryProvider)
   let response = InvitationResponse()
   await response.update(reader: reader, in: scene, choice: .accepted)
   let unknown = try #require(response.status)
-  guard case .unknown = unknown else { Issue.record("Delivery is known"); return }
+  guard case .unknown(let first) = unknown else { Issue.record("Delivery is known"); return }
 
   await response.update(reader: reader, in: scene, choice: .accepted)
   #expect(vault.submissions.count == 1 && response.status == unknown)
 
   // Nothing is known about the first response when the second one fails.
   vault.access = .authorizationRequired
-  await response.update(reader: reader, in: scene, choice: .accepted, again: true)
+  await response.update(reader: reader, in: scene, choice: .accepted, again: first)
   #expect(vault.submissions.count == 1)
   #expect(response.status == unknown && response.failure == nil)
   vault.access = .verified
   vault.answer = .response(GmailReply(status: 400, body: ""))
-  await response.update(reader: reader, in: scene, choice: .accepted, again: true)
+  await response.update(reader: reader, in: scene, choice: .accepted, again: first)
   #expect(vault.submissions.count == 2)
   #expect(response.status == unknown && response.failure == nil)
 
   vault.answer = .response(GmailReply(status: 200, body: #"{"id":"sent"}"#))
-  await response.update(reader: reader, in: scene, choice: .accepted, again: true)
+  await response.update(reader: reader, in: scene, choice: .accepted, again: first)
   #expect(vault.submissions.count == 3)
   guard case .sent = response.status else { Issue.record("The second response failed"); return }
   // Consent to an alert that is out of date repeats nothing.
-  await response.update(reader: reader, in: scene, choice: .accepted, again: true)
+  await response.update(reader: reader, in: scene, choice: .accepted, again: first)
   #expect(vault.submissions.count == 3)
 }
 
@@ -644,10 +644,47 @@ func respondingAgainAfterUnknownDeliveryNeedsConsent(provider: DeliveryProvider)
   let reader = try #require(scene.inbox.presentation)
   let response = InvitationResponse()
   await response.update(reader: reader, in: scene, choice: .accepted)
-  #expect(vault.submissions.count == 1)
+  guard case .unknown(let first) = response.status else {
+    Issue.record("Delivery is known"); return
+  }
   scene.inbox.select(nil)
-  await response.update(reader: reader, in: scene, choice: .accepted, again: true)
+  await response.update(reader: reader, in: scene, choice: .accepted, again: first)
   #expect(vault.submissions.count == 1)
+}
+
+@Test(.hangLimit) @MainActor func consentRepeatsOnlyTheResponseItWasGivenFor() async throws {
+  let vault = DeliveryFixture()
+  vault.answer = .unknown
+  let worker = MailboxWorker(mailbox: Letters(calendar: invitation), profile: "personal")
+  let (scene, observing) = try await openFirst(worker, vault: vault, catalog: InterfaceCatalog())
+  defer { observing.cancel() }
+  let reader = try #require(scene.inbox.presentation)
+  let asked = InvitationResponse()
+  let other = InvitationResponse()
+  await asked.update(reader: reader, in: scene, choice: .accepted)
+  guard case .unknown(let first) = asked.status else {
+    Issue.record("Delivery is known"); return
+  }
+
+  // Another window repeats the response, and that delivery is unknown too.
+  await other.update(reader: reader, in: scene, choice: .accepted, again: first)
+  guard case .unknown(let second) = other.status else {
+    Issue.record("Delivery is known"); return
+  }
+  #expect(vault.submissions.count == 2 && second != first)
+  await asked.update(reader: reader, in: scene, choice: .accepted, again: first)
+  #expect(vault.submissions.count == 2 && asked.status == other.status)
+
+  // Another window finds that response, and the person changes it there.
+  vault.evidence = [try #require(second.boundary)]
+  await other.update(reader: reader, in: scene, check: true)
+  vault.answer = .response(GmailReply(status: 200, body: #"{"id":"sent"}"#))
+  await other.update(reader: reader, in: scene, choice: .declined)
+  #expect(vault.submissions.count == 3)
+  await asked.update(reader: reader, in: scene, choice: .accepted, again: second)
+  #expect(vault.submissions.count == 3 && asked.status == other.status)
+  guard case .sent(let answer) = asked.status else { Issue.record("Nothing was sent"); return }
+  #expect(answer.choice == .declined)
 }
 
 @Test @MainActor func invitationListsGuestsWithoutTheOrganizer() throws {

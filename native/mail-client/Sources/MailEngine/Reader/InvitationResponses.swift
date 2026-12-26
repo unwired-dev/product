@@ -172,9 +172,9 @@ extension OutboxProcessor {
     return .unanswered
   }
 
+  /// `again` is the unknown response that the person agreed to repeat. The consent covers no other.
   public func respond(
-    _ choice: InvitationChoice, to reader: MessageReader,
-    confirmRepeat: @MainActor () async -> Bool = { false }
+    _ choice: InvitationChoice, to reader: MessageReader, again: InvitationRecord? = nil
   ) async throws -> InvitationStatus {
     guard let context = reader.context, let event = reader.invitation else { return .unavailable }
     let key = [
@@ -183,6 +183,7 @@ extension OutboxProcessor {
     guard responding.insert(key).inserted else { throw DraftFailure.busy }
     defer { responding.remove(key) }
     let status = try await invitationStatus(reader)
+    if let again, status != .unknown(again) || again.choice != choice { return status }
     var previous: InvitationRecord?
     switch status {
     case .unavailable, .receiveOnly, .older: return status
@@ -205,7 +206,7 @@ extension OutboxProcessor {
       guard answer.choice != choice else { return status }
       previous = answer
     case .unknown(let answer):
-      guard await confirmRepeat() else { return status }
+      guard again != nil else { return status }
       previous = answer
     default: break
     }
