@@ -109,6 +109,40 @@ struct GmailReader: Sendable {
       return String(seconds.dropLast()) + String(format: ".%03lldZ", milliseconds % 1000)
     }
 
+    // As `sender` in gmail-reader.ts. A header with several mailboxes has no one sender to name or
+    // block, so it is kept whole. Match scalars, so a combining mark cannot hide a delimiter.
+    private static func sender(_ header: String) -> (name: String, address: String) {
+      let from = header.trimmingCharacters(in: .whitespacesAndNewlines)
+      let uncommented = MIMEHeaders.unfolded(from)?.trimmingCharacters(in: .whitespacesAndNewlines)
+      let whole = uncommented.flatMap { $0.isEmpty ? nil : $0 } ?? from
+      let bracketed = #/(?s)(.*)<([^<>]+)>/#.matchingSemantics(.unicodeScalar)
+      // A comment may follow the address or be part of the name.
+      guard let match = from.wholeMatch(of: bracketed) ?? whole.wholeMatch(of: bracketed) else {
+        return (whole, whole)
+      }
+      let before = whole.wholeMatch(of: bracketed)?.1 ?? whole[...]
+      let several: Bool
+      if uncommented == nil {
+        // A quote or comment that never closes may hide a mailbox.
+        several = before.unicodeScalars.contains("@")
+      } else {
+        let quoted = #/(?s)"(?:\\.|[^"\\])*"/#.matchingSemantics(.unicodeScalar)
+        let outside = before.replacing(quoted, with: "\"\"")
+        let listed = outside.unicodeScalars.lastIndex { $0 == "," || $0 == ";" }
+        // A comment or a folded line can leave space around a bare address's `@`. Only a dotted
+        // domain then tells it from a name such as `Company @ Work`.
+        several =
+          outside.contains(#/<[^<>@]*@[^<>]*>/#.matchingSemantics(.unicodeScalar))
+          || outside[..<(listed ?? outside.startIndex)].contains(
+            #/\S@\S|@\s*[^\s,;@]+\s*\.\S/#.matchingSemantics(.unicodeScalar))
+      }
+      if several { return (whole, whole) }
+      let address = match.2.trimmingCharacters(in: .whitespacesAndNewlines)
+      let name = match.1.replacing(#/\\(.)|"/#.matchingSemantics(.unicodeScalar)) { $0.1 ?? "" }
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+      return (name.isEmpty ? address : name, address)
+    }
+
     func row(for expected: String) throws -> InboxMessage {
       guard id == expected else { throw MailboxFailure.unavailable }
       let received = try Self.receivedAt(internalDate)
@@ -116,12 +150,7 @@ struct GmailReader: Sendable {
       func header(_ key: String) -> String {
         headers.first { $0.name.lowercased() == key }?.value ?? ""
       }
-      let from = header("from").trimmingCharacters(in: .whitespaces)
-      var name = "", address = from
-      if let bracket = from.firstIndex(of: "<"), from.hasSuffix(">") {
-        name = from[..<bracket].trimmingCharacters(in: CharacterSet(charactersIn: " \"\t"))
-        address = from[bracket...].dropFirst().dropLast().trimmingCharacters(in: .whitespaces)
-      }
+      let from = Self.sender(header("from"))
       let labels = labelIds ?? []
       var recipients = [String]()
       if labels.contains("SENT") {
@@ -134,7 +163,7 @@ struct GmailReader: Sendable {
       }
       let list = header("list-id").firstMatch(of: #/<([^<>\s]+)>/#)?.1
       return InboxMessage(
-        id: id, thread: threadId, sender: name.isEmpty ? address : name, address: address,
+        id: id, thread: threadId, sender: from.name, address: from.address,
         subject: header("subject"),
         preview: Self.decoded(snippet ?? ""),
         receivedAt: received,

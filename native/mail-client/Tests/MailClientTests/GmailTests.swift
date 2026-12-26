@@ -1,6 +1,6 @@
 import Foundation
 import MailDomain
-import MailEngine
+@testable import MailEngine
 import Synchronization
 import Testing
 
@@ -482,6 +482,80 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
 private func snapshot(_ inbox: MailboxWorker.Inbox) async throws -> MailboxWorker.Snapshot {
   var updates = inbox.snapshots.makeAsyncIterator()
   return try #require(await updates.next())
+}
+
+// The cases of gmail-inbox.test.ts.
+@Test func findsTheAddressABlockMatchesBehindAnyDisplayName() async throws {
+  let address = "maya@example.org"
+  let other = "Other <other@example.org>"
+  let named = [
+    (#""Maya \"MC\" Chen" <\#(address)>"#, #"Maya "MC" Chen"#),
+    ("\"Studio <support>\" <\(address)>", "Studio <support>"),
+    ("Maya \"MC\" Chen <\(address)>", "Maya MC Chen"),
+    ("\"Maya\" (work) <\(address)>", "Maya (work)"),
+    ("\"Maya\" <\(address)> (work)", "Maya"),
+    ("\(address) (Maya Chen)", address),
+    ("\"Maya <\(address)>", "Maya"),
+    ("<\(address)>", address),
+    // A comma in a name, a quoted name or a comment separates nothing.
+    ("\"Company, real@example.org\" <\(address)>", "Company, real@example.org"),
+    ("Company (a, real@example.org) <\(address)>", "Company (a, real@example.org)"),
+    ("Company, Other <\(address)>", "Company, Other"),
+    ("real@example.org <\(address)>", "real@example.org"),
+    ("Company @ Work, Inc. <\(address)>", "Company @ Work, Inc."),
+    ("Company @ St. Marks, London <\(address)>", "Company @ St. Marks, London"),
+  ]
+  let several = [
+    "\"Company\" <real@example.org>, \(other)", "Company <real@example.org>, \(other) (work)",
+    "real@example.org, \(other)", "real@example.org; \(other)",
+    "real@example.org (a, b), \(other)", "\"real\"@example.org, \(other)",
+    "real(comment)@example.org, \(other)", "real@\r\n example.org, \(other)",
+    "real (a) @ (b) example (c).org, \(other)", "real (a) @ (b) example (c).org \"x, \(other)",
+    "\"Company <real@example.org>, \(other)", "Company (work <real@example.org>, \(other)",
+    "Company <real@example.org> \(other)",
+  ]
+  let gmail = Gmail(count: 1)
+  let worker = await gmail.worker()
+  let inbox = try await worker.open(profile: "personal")
+  try await worker.refresh()
+  let headers = named.map(\.0) + several
+  for (index, from) in headers.enumerated() {
+    await gmail.deliver("\(index + 2)", from: from, subject: "")
+  }
+  try await worker.refresh()
+  let rows = Dictionary(
+    uniqueKeysWithValues: try await snapshot(inbox).rows.map { ($0.message.id, $0.message) })
+  for (index, (from, name)) in named.enumerated() {
+    let row = try #require(rows["\(index + 2)"])
+    #expect(row.sender == name)
+    #expect(try BlockedSenders.normalize(row.address, domain: false) == address, "\(from)")
+  }
+  for (index, from) in several.enumerated() {
+    let row = try #require(rows["\(named.count + index + 2)"])
+    #expect(row.sender == row.address)
+    #expect(throws: SyncFailure.rejected, "\(from)") {
+      try BlockedSenders.normalize(row.address, domain: false)
+    }
+  }
+}
+
+// A scan that starts again from each delimiter would take minutes.
+@Test(
+  .hangLimit,
+  arguments: [
+    "<", "<@", "<a>", "\"", "\\\"", "(", "()", "@", "@ ", "@a ", "a@", ",", " ", "a", "\r\n ",
+  ])
+func readsALongSenderHeaderInOnePass(part: String) async throws {
+  let gmail = Gmail(count: 1)
+  let worker = await gmail.worker()
+  let inbox = try await worker.open(profile: "personal")
+  let filler = String(repeating: part, count: 200_000 / part.utf8.count)
+  let headers = [filler + " <a@example.org>", filler + ", <a@example.org>", "\"" + filler, filler]
+  for (index, from) in headers.enumerated() {
+    await gmail.deliver("\(index + 2)", from: from, subject: "")
+  }
+  try await worker.refresh()
+  #expect(try await snapshot(inbox).rows.count == headers.count + 1)
 }
 
 @Test func expiredHistoryRetainsCacheAndCommitsArrivalsOnce() async throws {
