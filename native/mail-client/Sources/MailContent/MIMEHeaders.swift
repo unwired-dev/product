@@ -17,8 +17,9 @@ package struct MIMEHeaders {
     unfolded(value) ?? joined(value)
   }
 
-  private static func joined(_ value: String) -> String {
-    value.replacing(#/\r?\n[ \t]+/#, with: " ")
+  /// Joins folded lines. Matches scalars: "\r\n" is one character.
+  static func joined(_ value: String) -> String {
+    value.replacing(#/\r?\n[ \t]+/#.matchingSemantics(.unicodeScalar), with: " ")
   }
 
   // A malformed filename parameter cannot turn a forwarded message into a file.

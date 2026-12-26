@@ -238,7 +238,7 @@ func gmailRequiredReadsPauseBackfillOnQuota(download: Bool) async throws {
 }
 
 @Test(arguments: [
-  (#"text/html; charset="windows-1250";"#, "attachment; filename=My File.pdf"),
+  ("text/html;\r\n charset=\"windows-1250\";", "attachment;\r\n\tfilename=My File.pdf"),
   ("text/html;; charset=windows-1250; charset=utf-8", "attachment; filename=scan(1).pdf;"),
 ])
 func gmailMalformedParametersKeepTheBodyAndFile(type: String, disposition: String) async throws {
