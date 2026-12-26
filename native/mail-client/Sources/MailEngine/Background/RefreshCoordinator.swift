@@ -69,10 +69,6 @@ import Synchronization
   /// The workers that the next runtime can keep, with their requests, failures and history.
   public var reusable: [MailboxWorker] { outbox.vault.isCurrent ? all : [] }
 
-  /// The Drafts and Outbox that the next runtime keeps while their access is current. Another Outbox
-  /// would offer Try Again for a message whose provider has not answered this one yet.
-  public var reusableDrafts: DraftRepository? { outbox.vault.isCurrent ? drafts : nil }
-
   /// Retires the `previous` runtime, except for the workers that this one keeps.
   public init(
     outbox: OutboxProcessor, workers: [MailboxWorker],
@@ -339,7 +335,9 @@ import Synchronization
         defer { _ = requested.withLock { $0.remove(id) } }
         do {
           try await worker.scheduledRefresh { self.requested.withLock { $0.contains(id) } }
-          progress[id]?.syncFailure = nil
+          // The server can still refuse older mail.
+          let failure = await worker.reportedFailure
+          progress[id]?.syncFailure = failure
         } catch {
           if pendingSignal[id] == nil {
             progress[id]?.syncFailure = error as? MailboxFailure ?? .unavailable

@@ -282,7 +282,7 @@ extension AppleSession {
   public static func imapLogin(_ repair: IMAPRepair, password: String, smtpPassword: String = "")
     -> IMAPLogin
   {
-    IMAPLogin(repair.setup) { operations, account, _ in
+    IMAPLogin(repair.setup, repairs: repair.id) { operations, account, _ in
       guard let session = operations as? AppleSession else { throw SessionFailure.unavailable }
       // The command that runs this holds the installation gate, so the servers cannot change after
       // this check. The password may only go to those the person saw.

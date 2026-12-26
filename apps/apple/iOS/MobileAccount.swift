@@ -2430,7 +2430,7 @@
       #if REGISTRATION
         guard case .account(let account) = state else { return }
         let login = AppleSession.imapLogin(repair, password: password, smtpPassword: smtpPassword)
-        signInIMAP(account) { try await $0.repairIMAP(login, of: repair.id, for: account.account) }
+        signInIMAP(account) { try await $0.repairIMAP(login, for: account.account) }
       #else
         // The pilot's server takes a moment, then refuses every password.
         imapFailure = nil

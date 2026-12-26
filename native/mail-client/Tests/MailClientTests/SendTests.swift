@@ -1307,14 +1307,17 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
   #expect(vault.claims == [entry.id] && vault.submissions == [entry.message])
 }
 
-// A new password replaces the runtime while Gmail has not answered another mailbox's message.
-@Test(.hangLimit) @MainActor func aReplacedRuntimeKeepsAnUnansweredSubmission() async throws {
+// A new password replaces the runtime while Gmail has not answered another mailbox's message. A
+// failed restoration drops the runtime before the next one starts.
+@Test(.hangLimit, arguments: [false, true]) @MainActor
+func aReplacedRuntimeKeepsAnUnansweredSubmission(dropped: Bool) async throws {
   let vault = DeliveryFixture()
   let entry = try await vault.admit()
-  func runtime(replacing previous: RefreshCoordinator? = nil) throws -> RefreshCoordinator {
+  let outbox = try DraftRepository(vault).outbox()
+  func runtime(replacing previous: RefreshCoordinator? = nil) -> RefreshCoordinator {
     RefreshCoordinator(
-      outbox: try (previous?.reusableDrafts ?? DraftRepository(vault)).outbox(), workers: [],
-      replacing: previous, hold: { _ in false }, release: {}, route: { _ in nil },
+      outbox: outbox, workers: [], replacing: previous, hold: { _ in false }, release: {},
+      route: { _ in nil },
       reconcile: { _ in })
   }
   let (submitted, submit) = AsyncStream.makeStream(of: Void.self)
@@ -1323,11 +1326,12 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
     submit.finish()
     for await _ in answered {}
   }
-  let first = try runtime()
+  let first = runtime()
   let activation = Task { await first.resumeDelivery(foreground: true) }
   for await _ in submitted {}
 
-  let second = try runtime(replacing: first)
+  if dropped { first.retire() }
+  let second = runtime(replacing: dropped ? nil : first)
   defer { second.retire() }
   let takeover = Task { await second.resumeDelivery(foreground: true) }
   try await Task.sleep(for: .milliseconds(100))
@@ -1360,10 +1364,6 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
   let next = try await vault.admit()
   await second.outbox.processDue()
   #expect(vault.submissions == [entry.message, next.message])
-
-  // Another account or set of mailboxes needs its own.
-  vault.isCurrent = false
-  #expect(second.reusableDrafts == nil)
 }
 
 @Test(.hangLimit) @MainActor func backgroundDeliveryOutlastsAFailedOutboxRead()
@@ -1465,7 +1465,7 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
     -> RefreshCoordinator
   {
     RefreshCoordinator(
-      outbox: try (previous?.reusableDrafts ?? DraftRepository(vault)).outbox(), workers: [],
+      outbox: try previous?.outbox ?? DraftRepository(vault).outbox(), workers: [],
       replacing: previous,
       hold: { _ in
         holds.append(name)

@@ -288,9 +288,11 @@ import SwiftUI
             self?.refresh?.retire()
             self?.refresh = nil
             AppleSession.withdrawNotifications(connection)
+            guard connection == nil else { return }
+            self?.coordinator?.accountEnded()
             // Losing the account, also from another device, turns reporting off right after this
             // call. An open page then shows it.
-            if connection == nil { Task { errorReporting.refresh() } }
+            Task { errorReporting.refresh() }
           })
         guard adapter == nil else { return }
         adapter = opened
@@ -488,9 +490,9 @@ import SwiftUI
           }
           let stores = try stores(session, adapter)
           if refresh?.matches(account: account, scopes: stores.map(\.scope)) == true { return }
-          let drafts =
-            try refresh?.reusableDrafts
-            ?? DraftRepository(adapter.drafts(account: account))
+          let drafts = try coordinator.drafts {
+            try DraftRepository(adapter.drafts(account: account))
+          }
           let policy = NotificationPolicy(
             adapter, account: account, drafts: drafts, failed: reporting.record
           ) { [catalog] in
@@ -573,7 +575,7 @@ import SwiftUI
     /// Whether the runtime misses a new password. After another change it cannot keep its Outbox, so
     /// a running activation first waits for the answers to the messages that it is sending.
     private var outdated: Bool {
-      guard let refresh, refresh.reusableDrafts != nil, let adapter,
+      guard let refresh, refresh.drafts.isCurrent, let adapter,
         case .account(let session) = try? adapter.state(),
         let stores = try? stores(session, adapter)
       else { return false }

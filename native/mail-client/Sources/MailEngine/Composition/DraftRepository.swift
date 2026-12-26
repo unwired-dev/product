@@ -31,6 +31,9 @@ struct Recovery: Codable {
   }
   private let automaticSync: Bool
 
+  /// False once the account, its mailboxes or their Profiles changed.
+  public var isCurrent: Bool { (vault as? any DeliveryOperations)?.isCurrent != false }
+
   // The account retains this processor across window and foreground changes.
   public func outbox() throws -> OutboxProcessor {
     if let processor { return processor }
@@ -139,7 +142,7 @@ struct Recovery: Codable {
   {
     try Set(drafts.map(\.connection)).filter {
       do { return try vault.profile($0) == profile } catch DraftFailure.stale
-        where (vault as? any DeliveryOperations)?.isCurrent != false
+        where isCurrent
       { return false }
     }
   }
@@ -191,9 +194,7 @@ struct Recovery: Codable {
       previous?[edit.id] = Recovery(version: edit, base: base, token: token)
     } catch {
       // The device can unlock before a write that failed while it was locked returns.
-      if error as? SessionFailure == .locked
-        || (vault as? any DeliveryOperations)?.isCurrent == false
-      {
+      if error as? SessionFailure == .locked || !isCurrent {
         return false
       }
       await offerCheckpoint(of: base.id)

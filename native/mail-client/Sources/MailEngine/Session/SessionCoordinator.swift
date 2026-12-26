@@ -30,10 +30,27 @@ extension IMAPLogin {
   private let vault: any SessionOperations
   private let waits: GmailWaits
   public let refusals = RefusedMail()
+  private var drafts: DraftRepository?
 
   public init(_ vault: any SessionOperations, waits: GmailWaits = GmailWaits()) {
     self.vault = vault
     self.waits = waits
+  }
+
+  /// The account's Drafts and Outbox, which `open` replaces only when their access has ended. A
+  /// runtime can end before the next one starts, and another Outbox would offer Try Again for a
+  /// message whose provider has not answered this one yet.
+  public func drafts(_ open: () throws -> DraftRepository) rethrows -> DraftRepository {
+    if let drafts, drafts.isCurrent { return drafts }
+    let opened = try open()
+    drafts = opened
+    return opened
+  }
+
+  /// Forgets what belongs to an account that ended, also when it ended outside a command.
+  public func accountEnded() {
+    refusals.clear()
+    drafts = nil
   }
 
   private func perform(
@@ -46,8 +63,6 @@ extension IMAPLogin {
     do {
       try Task.checkCancellation()
       let state = try vault.state()
-      // Every way to end an account leads here before the next one starts.
-      if case .account = state {} else { refusals.clear() }
       if case .removing(let pending, let acknowledged) = state {
         if acknowledged { return try await purge(pending) }
         try vault.forgetAccess()
@@ -67,6 +82,7 @@ extension IMAPLogin {
 
   private func purge(_ operation: Removal) async throws -> SessionState {
     try await vault.purge(operation)
+    accountEnded()
     return .signedOut(operation)
   }
 
@@ -249,11 +265,12 @@ extension IMAPLogin {
 
   /// Saves a new password for a connected mailbox. Unlike a first connection's, a refusal is not
   /// kept as the setup reason: the mailbox stays, still waiting for its password.
-  public func repairIMAP(
-    _ login: IMAPLogin, of connection: MailboxScope.Connection.ID, for account: MailboxScope.Account
-  ) async throws -> SessionState {
+  public func repairIMAP(_ login: IMAPLogin, for account: MailboxScope.Account) async throws
+    -> SessionState
+  {
     try await perform { state in
-      guard case .account(let current) = state, current.account == account, !current.pendingDevice
+      guard let connection = login.repairs, case .account(let current) = state,
+        current.account == account, !current.pendingDevice
       else {
         throw SessionFailure.invalidIdentity
       }

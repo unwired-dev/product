@@ -866,16 +866,17 @@ extension PrivateInboxTests {
 }
 
 @MainActor private func imapRuntime(
-  _ adapter: AppleSession, _ mailboxes: AppleMailbox..., refusals: RefusedMail,
+  _ adapter: AppleSession, _ session: SessionCoordinator, _ mailboxes: AppleMailbox...,
   replacing previous: RefreshCoordinator? = nil
 ) throws -> RefreshCoordinator {
-  let drafts =
-    try previous?.reusableDrafts
-    ?? DraftRepository(adapter.drafts(account: mailboxes[0].scope.account))
+  let drafts = try session.drafts {
+    try DraftRepository(adapter.drafts(account: mailboxes[0].scope.account))
+  }
   return RefreshCoordinator(
     outbox: try drafts.outbox(),
     workers: mailboxes.map { MailboxWorker(mailbox: $0, profile: "default") }, replacing: previous,
-    refusals: refusals, hold: { _ in false }, release: {}, route: { _ in nil }, reconcile: { _ in })
+    refusals: session.refusals, hold: { _ in false }, release: {}, route: { _ in nil },
+    reconcile: { _ in })
 }
 
 @Test @MainActor func imapPasswordRefusedAfterStart() async throws {
@@ -915,7 +916,7 @@ extension PrivateInboxTests {
     for: account)
   let id = try saved().id
   let mailbox = try adapter.mailbox(account: account, connection: id, profile: "default")
-  let runtime = try imapRuntime(adapter, mailbox, refusals: session.refusals)
+  let runtime = try imapRuntime(adapter, session, mailbox)
   defer { runtime.retire() }
   #expect(await runtime.handleWake(.foreground) == .synchronized)
   #expect(runtime.access(try saved()) == .verified)
@@ -934,17 +935,16 @@ extension PrivateInboxTests {
   #expect(mail?.contains("Synthetic Sender") == true)
   await #expect(throws: SessionFailure.smtpRefused) {
     try await session.repairIMAP(
-      AppleSession.imapLogin(repair, password: "wrong"), of: id, for: account)
+      AppleSession.imapLogin(repair, password: "wrong"), for: account)
   }
   #expect(try store.saved().connection(id.rawValue)?.credential == Data("original".utf8))
   #expect(try await mailbox.read().document == mail)
 
   smtp.failure = nil
   _ = try await session.repairIMAP(
-    AppleSession.imapLogin(repair, password: "second"), of: id, for: account)
+    AppleSession.imapLogin(repair, password: "second"), for: account)
   let repaired = try adapter.mailbox(account: account, connection: id, profile: "default")
-  let second = try imapRuntime(
-    adapter, repaired, refusals: session.refusals, replacing: runtime)
+  let second = try imapRuntime(adapter, session, repaired, replacing: runtime)
   defer { second.retire() }
   // A message that another mailbox is sending keeps its Outbox.
   #expect(second.drafts === runtime.drafts)
@@ -970,22 +970,22 @@ extension PrivateInboxTests {
   // The new password answers that refusal, although the message waits for the person's retry.
   smtp.failure = nil
   _ = try await session.repairIMAP(
-    AppleSession.imapLogin(repair, password: "third"), of: id, for: account)
+    AppleSession.imapLogin(repair, password: "third"), for: account)
   let third = try imapRuntime(
-    adapter, adapter.mailbox(account: account, connection: id, profile: "default"),
-    refusals: session.refusals, replacing: second)
+    adapter, session, adapter.mailbox(account: account, connection: id, profile: "default"),
+    replacing: second)
   defer { third.retire() }
   await third.resumeDelivery(foreground: true)
   #expect(try await third.outbox.list(profile: "default").map(\.problem) == [.authorization])
   #expect(third.access(try saved()) == .verified)
 
-  // Removing another mailbox on another device drops the runtime without a replacement. The next
-  // one does not ask for the new password again.
+  // Removing another mailbox on another device, or a failed restoration, drops the runtime without
+  // a replacement. The next one keeps the Outbox and does not ask for the new password again.
   third.retire()
   let later = try imapRuntime(
-    adapter, adapter.mailbox(account: account, connection: id, profile: "default"),
-    refusals: session.refusals)
+    adapter, session, adapter.mailbox(account: account, connection: id, profile: "default"))
   defer { later.retire() }
+  #expect(later.outbox === third.outbox)
   #expect(later.access(try saved()) == .verified)
   await later.resumeDelivery(foreground: true)
   #expect(try await later.outbox.list(profile: "default").map(\.problem) == [.authorization])
@@ -1007,8 +1007,8 @@ extension PrivateInboxTests {
   try adapter.forgetAccess()
   _ = try await session.restore()
   let restored = try imapRuntime(
-    adapter, adapter.mailbox(account: account, connection: id, profile: "default"),
-    refusals: session.refusals, replacing: later)
+    adapter, session, adapter.mailbox(account: account, connection: id, profile: "default"),
+    replacing: later)
   defer { restored.retire() }
   #expect(try saved().access == .verified)
   #expect(restored.access(try saved()) == .authorizationRequired)
@@ -1022,13 +1022,13 @@ extension PrivateInboxTests {
     for: account)
   guard case .account(let both) = try adapter.state() else { throw SessionFailure.unavailable }
   let other = try #require(both.mailboxes.first { $0.id != id }).id
-  #expect(restored.reusable.isEmpty && restored.reusableDrafts == nil)
+  #expect(restored.reusable.isEmpty)
   let fourth = try imapRuntime(
-    adapter, adapter.mailbox(account: account, connection: id, profile: "default"),
+    adapter, session, adapter.mailbox(account: account, connection: id, profile: "default"),
     adapter.mailbox(account: account, connection: other, profile: "default"),
-    refusals: session.refusals,
     replacing: restored)
   defer { fourth.retire() }
+  #expect(fourth.outbox !== restored.outbox)
   #expect(fourth.access(try saved()) == .authorizationRequired)
   await fourth.resumeDelivery(foreground: true)
   #expect(fourth.access(try saved()) == .authorizationRequired)
@@ -1044,15 +1044,15 @@ extension PrivateInboxTests {
   let logins = (imap.requests().count, smtp.logins().count)
   await #expect(throws: SessionFailure.unavailable) {
     try await session.repairIMAP(
-      AppleSession.imapLogin(repair, password: "secret"), of: id, for: account)
+      AppleSession.imapLogin(repair, password: "secret"), for: account)
   }
   #expect((imap.requests().count, smtp.logins().count) == logins)
   #expect(try store.saved().connection(id.rawValue)?.credential == Data("original".utf8))
 
   // The next account does not inherit what this one's servers refused.
   #expect(session.refusals.needsPassword(mailbox.scope.connection))
-  try await store.purge()
-  _ = try await session.restore()
+  fixture.backend.revoked.insert(try #require(store.saved().product?.trustedDeviceId))
+  #expect(try await session.restore() == .signedOut(.revoked))
   #expect(!session.refusals.needsPassword(mailbox.scope.connection))
 }
 
@@ -1103,7 +1103,7 @@ extension PrivateInboxTests {
   #expect(repair.setup == setup && repair.separateSMTPPassword)
   await #expect(throws: SessionFailure.imapRefused) {
     try await session.repairIMAP(
-      AppleSession.imapLogin(repair, password: "wrong"), of: connection, for: account)
+      AppleSession.imapLogin(repair, password: "wrong"), for: account)
   }
   guard case .account(let refused) = try adapter.state() else {
     Issue.record("Missing refused account")
@@ -1114,7 +1114,7 @@ extension PrivateInboxTests {
   imap.failure = nil
   guard
     case .account(let repaired) = try await session.repairIMAP(
-      AppleSession.imapLogin(repair, password: "replacement"), of: connection, for: account)
+      AppleSession.imapLogin(repair, password: "replacement"), for: account)
   else {
     Issue.record("Missing repaired account")
     return

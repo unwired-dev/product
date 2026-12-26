@@ -1043,6 +1043,32 @@ func idleRefreshesReminderPreferencesBeforeReconciliation() async throws {
   #expect(reconciled)
 }
 
+// The server still answers for the newest mail when it refuses the password for older mail.
+@Test(.hangLimit) @MainActor func aRefusalOfTheHistoryNeedsThePassword() async throws {
+  let vault = DeliveryFixture()
+  let store = IMAPFixture(account: vault.accountID)
+  await store.beforeRequest {
+    if case .history = $0 { throw MailboxFailure.authorizationRequired }
+  }
+  let mailbox = SessionMailbox(id: store.scope.connection.id, consent: nil, access: .verified)
+  var access: (() -> SessionMailbox.Access)?
+  var duringWake = [SessionMailbox.Access?]()
+  let runtime = RefreshCoordinator(
+    outbox: vault.reopen(), workers: [MailboxWorker(mailbox: store, profile: "personal")],
+    hold: { _ in false }, release: {}, route: { _ in nil },
+    refreshReminderPreferences: { duringWake.append(access?()) }, reconcile: { _ in })
+  defer { runtime.retire() }
+  access = { runtime.access(mailbox) }
+  await runtime.resumeDelivery(foreground: true)
+  await runtime.retry(mailbox.id)
+  #expect(runtime.access(mailbox) == .authorizationRequired)
+
+  // The next pass for new mail succeeds, but the older mail still needs the password.
+  #expect(await runtime.handleWake(.foreground) == .synchronized)
+  #expect(duringWake.last == .authorizationRequired)
+  #expect(runtime.access(mailbox) == .authorizationRequired)
+}
+
 @Test(.hangLimit) func imapResetSearchAndCancellation() async throws {
   let store = IMAPFixture()
   let worker = MailboxWorker(mailbox: store, profile: "personal", now: { 1_000 })

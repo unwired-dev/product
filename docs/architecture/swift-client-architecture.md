@@ -531,6 +531,7 @@ Accounts opens the [repair form](../imap-mailboxes.md#first-mailbox-and-provider
 adds what synchronization and the Outbox learned since, so Email Accounts reads that.
 `SessionCoordinator.refusals` keeps which messages a server refused for the password and
 which of them a new password answered, because runtimes come and go while the account stays.
+The end of the account clears it.
 The login is refused unless the saved mailbox still equals the `IMAPRepair` the form showed.
 The Swift Mac Settings has no repair form yet.
 
@@ -986,8 +987,8 @@ vault rechecks device trust, the Gmail grant and execution permission at
 submission. A lost claim reply repeats the claim. A durable handoff without a
 saved answer goes to [Sent reconciliation](../../native/mail-client/Sources/MailEngine/Delivery/DeliveryReconciler.swift).
 The same processor keeps a live answer in memory after a refused write and
-retries saving it without another submission. A runtime that replaces another one
-after a new password keeps this processor through `RefreshCoordinator.reusableDrafts`.
+retries saving it without another submission. The next runtime
+keeps this processor through `SessionCoordinator.drafts`, also after a failed restoration.
 Adding, removing or moving a mailbox ends its access. If the account releases that
 processor, its replacement can only reconcile the durable handoff. Saving
 an unknown outcome also triggers its first Sent check. [Scheduled Send](../adr/outbox.md#adr-0076-deliver-scheduled-sends-from-any-trusted-device-or-the-provider)

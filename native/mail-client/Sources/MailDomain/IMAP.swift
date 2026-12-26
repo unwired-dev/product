@@ -48,16 +48,19 @@ public struct IMAPRepair: Sendable, Equatable, Identifiable {
 /// passwords directly to the adapter that will verify the reviewed endpoints.
 public struct IMAPLogin {
   package let setup: IMAPSetup
+  /// The connected mailbox that gets a new password, or nil for a new mailbox.
+  package let repairs: MailboxScope.Connection.ID?
   package let connect:
     @MainActor (any SessionOperations, MailboxScope.Account, String) async throws -> Void
 
   package init(
-    _ setup: IMAPSetup,
+    _ setup: IMAPSetup, repairs: MailboxScope.Connection.ID? = nil,
     connect:
       @escaping @MainActor (any SessionOperations, MailboxScope.Account, String) async throws ->
       Void
   ) {
     self.setup = setup
+    self.repairs = repairs
     self.connect = connect
   }
 }
