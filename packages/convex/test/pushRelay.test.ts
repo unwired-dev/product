@@ -5176,4 +5176,76 @@ describe('gmail push relay', () => {
       ),
     ).resolves.toBeNull();
   });
+
+  it.each(['rolled back', 'left unconfirmed'])(
+    'delivers later Microsoft Graph notifications after a staged replacement is %s',
+    async (outcome) => {
+      expect.assertions(2);
+      // Scheduled deliveries stay queued, so the test decides which ones run.
+      vi.useFakeTimers();
+      onTestFinished(() => {
+        vi.useRealTimers();
+      });
+      const t = convexTest(schema, modules);
+      const asUser = t.withIdentity(appleIdentity);
+      const { trustedDeviceId } = await connectTrusted(t, asUser, {
+        deviceIdentifier: 'graph-staged-device',
+        platform: 'ios',
+      });
+      await asUser.mutation(api.pushRelay.registerDevice, {
+        apnsEnvironment: 'sandbox',
+        apnsToken: apnsToken('graph-staged-token'),
+        trustedDeviceId,
+      });
+      const prepare = (clientStateDigest: string) =>
+        asUser.mutation(api.pushRelay.prepareMicrosoftGraphRoute, {
+          clientStateDigest,
+          opaqueConnectionId: 'opaque-graph-staged',
+          trustedDeviceId,
+        });
+      const { routeId } = await prepare('active');
+      await asUser.mutation(api.pushRelay.confirmMicrosoftGraphRoute, {
+        clientStateDigest: 'active',
+        expiresAt: Date.now() + 120_000,
+        routeId,
+        subscriptionId: 'active-subscription',
+        trustedDeviceId,
+      });
+      await prepare('replacement');
+      const notify = (name: string) =>
+        t.mutation(internal.pushRelay.enqueueMicrosoftGraphWakeups, {
+          notifications: [
+            { clientStateDigest: name, subscriptionId: `${name}-subscription` },
+          ],
+          routeId,
+        });
+      // The staged delivery finds nothing to deliver and leaves no job behind.
+      await notify('replacement');
+      await t.finishAllScheduledFunctions(vi.runAllTimers);
+
+      await (outcome === 'rolled back'
+        ? asUser.mutation(api.pushRelay.rollbackMicrosoftGraphRoute, {
+            clientStateDigest: 'replacement',
+            routeId,
+            trustedDeviceId,
+          })
+        : notify('active'));
+
+      const jobs = await t.run((ctx) =>
+        ctx.db.system.query('_scheduled_functions').collect(),
+      );
+      const pending = jobs.filter(
+        ({ name, state }) =>
+          name === 'apns:deliverMicrosoftGraphWakeup' &&
+          state.kind === 'pending',
+      );
+      expect(pending).toHaveLength(1);
+      await expect(
+        t.mutation(
+          internal.pushRelay.claimMicrosoftGraphWakeup,
+          pending[0]!.args[0],
+        ),
+      ).resolves.toMatchObject({ routeId, trustedDeviceId });
+    },
+  );
 });

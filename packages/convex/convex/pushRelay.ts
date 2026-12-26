@@ -2472,12 +2472,15 @@ type ConfirmedMicrosoftGraphWakeupArgs = Readonly<{
   clientStateDigest: string | undefined;
   now: number;
   routeId: Id<'mailProviderConnections'>;
-  subscriptionId: string;
+  subscriptionId: string | undefined;
 }>;
 
-function isConfirmedMicrosoftGraphWakeup(
+function matchesMicrosoftGraphWakeupSubscription(
   wakeup: Doc<'microsoftGraphWakeupStates'>,
-  args: ConfirmedMicrosoftGraphWakeupArgs,
+  args: Pick<
+    ConfirmedMicrosoftGraphWakeupArgs,
+    'clientStateDigest' | 'subscriptionId'
+  >,
 ): boolean {
   return (
     wakeup.clientStateDigest === args.clientStateDigest &&
@@ -2494,7 +2497,7 @@ async function activateConfirmedMicrosoftGraphWakeup(
     return;
   }
   if (
-    isConfirmedMicrosoftGraphWakeup(stagedWakeup, args) ||
+    matchesMicrosoftGraphWakeupSubscription(stagedWakeup, args) ||
     args.activateMismatchedWakeup
   ) {
     await ctx.db.patch('microsoftGraphWakeupStates', stagedWakeup._id, {
@@ -2566,10 +2569,22 @@ export const rollbackMicrosoftGraphRoute = mutation({
       id: args.trustedDeviceId,
     });
     if (route.microsoftPendingClientStateDigest === args.clientStateDigest) {
+      const now = Date.now();
       await ctx.db.patch('mailProviderConnections', args.routeId, {
         microsoftPendingClientStateDigest: undefined,
-        updatedAt: Date.now(),
+        updatedAt: now,
       });
+      const wakeup = await microsoftGraphWakeupState(ctx, args.routeId);
+      if (wakeup?.clientStateDigest === args.clientStateDigest) {
+        // The staged wakeup may have replaced one for the subscription that stays active.
+        await activateConfirmedMicrosoftGraphWakeup(ctx, {
+          activateMismatchedWakeup: true,
+          clientStateDigest: route.microsoftClientStateDigest,
+          now,
+          routeId: args.routeId,
+          subscriptionId: route.microsoftSubscriptionId,
+        });
+      }
       return { rolledBack: true };
     }
     if (
@@ -2703,22 +2718,27 @@ async function enqueueMicrosoftGraphWakeupForRoute(
     return { accepted: false };
   }
   const existing = await microsoftGraphWakeupState(ctx, routeId);
-  if (existing !== null) {
-    await ctx.db.patch('microsoftGraphWakeupStates', existing._id, {
-      attemptCount: 0,
-      clientStateDigest: args.clientStateDigest,
-      pendingAt: now,
-      subscriptionId: args.subscriptionId,
-    });
-    return { accepted: true };
-  }
-  await ctx.db.insert('microsoftGraphWakeupStates', {
+  const wakeup = {
     attemptCount: 0,
     clientStateDigest: args.clientStateDigest,
     pendingAt: now,
+    subscriptionId: args.subscriptionId,
+  };
+  if (
+    existing !== null &&
+    matchesMicrosoftGraphWakeupSubscription(existing, args)
+  ) {
+    await ctx.db.patch('microsoftGraphWakeupStates', existing._id, wakeup);
+    return { accepted: true };
+  }
+  // A wakeup staged for another subscription may have no delivery left to reuse.
+  if (existing !== null) {
+    await ctx.db.delete('microsoftGraphWakeupStates', existing._id);
+  }
+  await ctx.db.insert('microsoftGraphWakeupStates', {
+    ...wakeup,
     routeId,
     scheduledAt: now,
-    subscriptionId: args.subscriptionId,
   });
   await ctx.scheduler.runAfter(
     1000,
