@@ -488,7 +488,9 @@ import SwiftUI
           }
           let stores = try stores(session, adapter)
           if refresh?.matches(account: account, scopes: stores.map(\.scope)) == true { return }
-          let drafts = DraftRepository(try adapter.drafts(account: account))
+          let drafts =
+            try refresh?.reusableDrafts
+            ?? DraftRepository(adapter.drafts(account: account))
           let policy = NotificationPolicy(
             adapter, account: account, drafts: drafts, failed: reporting.record
           ) { [catalog] in
@@ -567,9 +569,11 @@ import SwiftUI
       activate()
     }
 
-    /// Whether the runtime misses a mailbox that was just added or got a new password.
+    /// Whether the runtime misses a new password. After another change it cannot keep its Outbox, so
+    /// a running activation first waits for the answers to the messages that it is sending.
     private var outdated: Bool {
-      guard let refresh, let adapter, case .account(let session) = try? adapter.state(),
+      guard let refresh, refresh.reusableDrafts != nil, let adapter,
+        case .account(let session) = try? adapter.state(),
         let stores = try? stores(session, adapter)
       else { return false }
       return !refresh.matches(account: session.account, scopes: stores.map(\.scope))

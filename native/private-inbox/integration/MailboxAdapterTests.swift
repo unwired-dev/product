@@ -866,12 +866,15 @@ extension PrivateInboxTests {
 }
 
 @MainActor private func imapRuntime(
-  _ adapter: AppleSession, _ mailbox: AppleMailbox, replacing previous: RefreshCoordinator? = nil
+  _ adapter: AppleSession, _ mailboxes: AppleMailbox...,
+  replacing previous: RefreshCoordinator? = nil
 ) throws -> RefreshCoordinator {
-  let drafts = DraftRepository(try adapter.drafts(account: mailbox.scope.account))
+  let drafts =
+    try previous?.reusableDrafts
+    ?? DraftRepository(adapter.drafts(account: mailboxes[0].scope.account))
   return RefreshCoordinator(
     outbox: try drafts.outbox(),
-    workers: [MailboxWorker(mailbox: mailbox, profile: "default")], replacing: previous,
+    workers: mailboxes.map { MailboxWorker(mailbox: $0, profile: "default") }, replacing: previous,
     hold: { _ in false }, release: {}, route: { _ in nil }, reconcile: { _ in })
 }
 
@@ -897,14 +900,15 @@ extension PrivateInboxTests {
   let account = signedIn.account
   let recovery = try #require(adapter.backupPrompt(account: account).recovery)
   _ = try await session.synchronize(.confirmBackup(String(recovery.suffix(4))), for: account)
-  func setup(smtpHost: String) -> IMAPSetup {
+  func setup(smtpHost: String, name: String = "alex") -> IMAPSetup {
     IMAPSetup(
-      address: "alex@example.invalid", host: "imap.example.invalid", port: 993,
-      username: "alex", smtpHost: smtpHost, smtpPort: 465, startTLS: false, smtpUsername: "")
+      address: name + "@example.invalid", host: "imap.example.invalid", port: 993,
+      username: name, smtpHost: smtpHost, smtpPort: 465, startTLS: false, smtpUsername: "")
   }
   func saved() throws -> SessionMailbox {
     guard case .account(let current) = try adapter.state() else { throw SessionFailure.unavailable }
-    return try #require(current.mailboxes.first)
+    return try #require(
+      try current.mailboxes.first { try adapter.mailboxAddress($0.id) == "alex@example.invalid" })
   }
   _ = try await session.connectIMAP(
     AppleSession.imapLogin(setup(smtpHost: "smtp.example.invalid"), password: "original"),
@@ -940,6 +944,8 @@ extension PrivateInboxTests {
   let repaired = try adapter.mailbox(account: account, connection: id, profile: "default")
   let second = try imapRuntime(adapter, repaired, replacing: runtime)
   defer { second.retire() }
+  // A message that another mailbox is sending keeps its Outbox.
+  #expect(second.drafts === runtime.drafts)
   #expect(second.access(try saved()) == .verified)
   #expect(try await repaired.read().document == mail)
 
@@ -982,8 +988,24 @@ extension PrivateInboxTests {
   await third.resumeDelivery(foreground: true)
   #expect(third.access(try saved()) == .authorizationRequired)
 
-  // The mailbox is removed and added again with another SMTP server while its form is open.
+  // Another mailbox replaces every worker, but this one's password is still refused.
   smtp.failure = nil
+  _ = try await session.connectIMAP(
+    AppleSession.imapLogin(
+      setup(smtpHost: "smtp.example.invalid", name: "sam"), password: "other"),
+    for: account)
+  guard case .account(let both) = try adapter.state() else { throw SessionFailure.unavailable }
+  let other = try #require(both.mailboxes.first { $0.id != id }).id
+  #expect(third.reusable.isEmpty && third.reusableDrafts == nil)
+  let fourth = try imapRuntime(
+    adapter, adapter.mailbox(account: account, connection: id, profile: "default"),
+    adapter.mailbox(account: account, connection: other, profile: "default"), replacing: third)
+  defer { fourth.retire() }
+  #expect(fourth.access(try saved()) == .authorizationRequired)
+  await fourth.resumeDelivery(foreground: true)
+  #expect(fourth.access(try saved()) == .authorizationRequired)
+
+  // The mailbox is removed and added again with another SMTP server while its form is open.
   try await store.removeMailbox(id.rawValue)
   _ = try await session.synchronize(for: account)
   #expect(try adapter.imapRepair(id) == nil)

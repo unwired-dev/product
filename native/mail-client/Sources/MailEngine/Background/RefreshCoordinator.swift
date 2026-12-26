@@ -66,11 +66,15 @@ import Synchronization
   public private(set) var progress = [MailboxScope.Connection.ID: MailboxProjection.Coverage]()
   // Messages that wait because a mail server refused the password.
   private var refusedMail = [OutboxEntry]()
-  // Those refused before the runtime got a new password's worker. They can stay in the Outbox.
+  // Those refused before their mailbox got a new password. They can stay in the Outbox.
   private var answered = Set<Draft.ID>()
 
   /// The workers that the next runtime can keep, with their requests, failures and history.
   public var reusable: [MailboxWorker] { outbox.vault.isCurrent ? all : [] }
+
+  /// The Drafts and Outbox that the next runtime keeps while their access is current. Another Outbox
+  /// would offer Try Again for a message whose provider has not answered this one yet.
+  public var reusableDrafts: DraftRepository? { outbox.vault.isCurrent ? drafts : nil }
 
   /// Retires the `previous` runtime, except for the workers that this one keeps.
   public init(
@@ -102,11 +106,16 @@ import Synchronization
       new.flatMap { [.idle($0.scope.connection.id), .backfill($0.scope.connection.id)] })
     self.previous = previous?.passing()
     if let previous {
+      refusedMail = previous.refusedMail
+      // A new password starts a new generation. Other changes can replace every worker too.
+      let renewed = all.map(\.scope).filter { scope in
+        !previous.all.contains {
+          $0.scope.connection.id == scope.connection.id && $0.scope.generation == scope.generation
+        }
+      }.map(\.connection.id)
       answered = previous.answered.union(
-        previous.refusedMail.filter { entry in
-          entry.state == .failed
-            && new.contains { $0.scope.connection.id == entry.draft.connection }
-        }.map(\.id))
+        refusedMail.filter { $0.state == .failed && renewed.contains($0.draft.connection) }
+          .map(\.id))
     }
     outbox.activeMailbox = { [all] scope in all.first { $0.scope == scope } }
     outbox.repository.syncWarningsChanged = { [weak self] in self?.outgoingChanged?() }
@@ -218,7 +227,8 @@ import Synchronization
     }
     resuming -= 1
     if let saved { pending(saved.revision, saved.document) }
-    if !active && resuming == 0 && (saved == nil || outbox.readFailed) {
+    // The next runtime can have taken over this Outbox, which only it may pause.
+    if !active && !retired && resuming == 0 && (saved == nil || outbox.readFailed) {
       expire()
     } else {
       // A foreground call that overlapped this one could not release the time itself.

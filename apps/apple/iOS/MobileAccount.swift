@@ -661,6 +661,7 @@
       #endif
       .onChange(of: state) { before, now in
         guard !sameAccount(before, now) else { return }
+        if case .account = now {} else { repairingIMAP = nil }
         failed = false
         recovery = ""
         emptyRecovery = false

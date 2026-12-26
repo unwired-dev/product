@@ -97,6 +97,7 @@ import Testing
   var afterClaim: (() throws -> Void)?
   var onRequest: (() -> Void)?
   var submissions = [FrozenMessage]()
+  var beforeAnswer: (() async -> Void)?
   var answer = Submission.response(GmailReply(status: 200, body: #"{"id":"sent"}"#))
   var evidence = [String]()
   // Replaces Gmail's Sent list, or one message's metadata.
@@ -188,6 +189,7 @@ import Testing
     if let prepared { sentDrafts.append(prepared) }
     submissions.append(message)
     onRequest?()
+    await beforeAnswer?()
     return answer
   }
 
@@ -1303,6 +1305,65 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
   async let concurrent = runtime.resumeDelivery(foreground: true)
   _ = await (activation, concurrent)
   #expect(vault.claims == [entry.id] && vault.submissions == [entry.message])
+}
+
+// A new password replaces the runtime while Gmail has not answered another mailbox's message.
+@Test(.hangLimit) @MainActor func aReplacedRuntimeKeepsAnUnansweredSubmission() async throws {
+  let vault = DeliveryFixture()
+  let entry = try await vault.admit()
+  func runtime(replacing previous: RefreshCoordinator? = nil) throws -> RefreshCoordinator {
+    RefreshCoordinator(
+      outbox: try (previous?.reusableDrafts ?? DraftRepository(vault)).outbox(), workers: [],
+      replacing: previous, hold: { _ in false }, release: {}, route: { _ in nil },
+      reconcile: { _ in })
+  }
+  let (submitted, submit) = AsyncStream.makeStream(of: Void.self)
+  let (answered, answer) = AsyncStream.makeStream(of: Void.self)
+  vault.beforeAnswer = {
+    submit.finish()
+    for await _ in answered {}
+  }
+  let first = try runtime()
+  let activation = Task { await first.resumeDelivery(foreground: true) }
+  for await _ in submitted {}
+
+  let second = try runtime(replacing: first)
+  defer { second.retire() }
+  let takeover = Task { await second.resumeDelivery(foreground: true) }
+  try await Task.sleep(for: .milliseconds(100))
+  // Try Again could send the message twice now.
+  let sending = try #require(try await second.outbox.list(profile: "personal").first)
+  #expect(sending.state == .sending && vault.checks == 0)
+  await #expect(throws: DraftFailure.unavailable) {
+    try await second.outbox.retry(sending, profile: "personal", acknowledgingUnknown: true)
+  }
+
+  // The first runtime cannot read the Outbox when it ends. It must not pause the second one's.
+  var locked = false
+  func checkLock() {
+    vault.beforeRead = {
+      checkLock()
+      if locked { throw MailboxFailure.locked }
+    }
+  }
+  checkLock()
+  vault.interrupt = {
+    locked = $0.contains("\"sentAt\"")
+    return false
+  }
+  answer.finish()
+  _ = await (activation.value, takeover.value)
+  vault.interrupt = nil
+  locked = false
+  #expect(try await second.outbox.list(profile: "personal").isEmpty)
+  #expect(vault.submissions == [entry.message] && vault.checks == 0)
+  let next = try await vault.admit()
+  await second.outbox.processDue()
+  #expect(vault.submissions == [entry.message, next.message])
+
+  // Another account or set of mailboxes needs its own.
+  vault.isCurrent = false
+  #expect(second.reusableDrafts == nil)
 }
 
 @Test(.hangLimit) @MainActor func backgroundDeliveryOutlastsAFailedOutboxRead()

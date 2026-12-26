@@ -41,7 +41,8 @@ contacted, and its saved password stays as it was. When the server refuses the s
 password, at a start or while the mailbox synchronizes, **Email Accounts** says so on the
 mailbox's row, and **Enter the Password…** opens a form for the new one. The row does the
 same while the Outbox holds a message that the SMTP server refused for its password. A
-message refused before the new password does not count, until the app starts again.
+message refused before its mailbox got the new password does not count, until the app
+starts again.
 The form shows the address but cannot change it or the servers, which its notes name. It
 closes when the mailbox is removed or replaced, and the password is refused before any server
 is contacted if the saved servers are no longer those. A mailbox whose SMTP server has its own password also asks
