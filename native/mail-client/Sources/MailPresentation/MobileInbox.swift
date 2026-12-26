@@ -40,6 +40,31 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
       [.foregroundColor: UIColor.label.withAlphaComponent(0.85), .font: font], for: .normal)
   }()
 
+  extension MobileScene {
+    enum Page { case list, reader, settings }
+
+    /// The pages over Mailboxes in iPhone's one stack: the list and the reader, or Settings over
+    /// either.
+    var pages: [Page] {
+      get {
+        var pages = [Page]()
+        if !showsMailboxes {
+          pages.append(.list)
+          if inbox.selected != nil { pages.append(.reader) }
+        }
+        if account, UIDevice.current.userInterfaceIdiom == .phone { pages.append(.settings) }
+        return pages
+      }
+      set {
+        // Going back is all SwiftUI does here. A cover or a message out of sight stays.
+        let left = Set(pages).subtracting(newValue)
+        if left.contains(.settings) { account = false }
+        if left.contains(.reader) { inbox.select(nil) }
+        if left.contains(.list) { showsMailboxes = true }
+      }
+    }
+  }
+
   private extension MobileScene {
     var presentsSettingsCover: Bool {
       account && (!compact || UIDevice.current.userInterfaceIdiom == .pad)

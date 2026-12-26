@@ -1,0 +1,45 @@
+import Synchronization
+import XCTest
+
+final class PilotLaunchTests: XCTestCase {
+  /// #4724: on a busy CPU, SwiftUI kept rebuilding the iPhone stack for seconds before it drew the
+  /// Inbox.
+  @MainActor func testTheInboxOpensOnABusyCPU() throws {
+    // iPad and a wide iPhone in landscape show columns, not the stack.
+    try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone)
+    XCUIDevice.shared.orientation = .portrait
+    let app = XCUIApplication()
+    app.launchArguments = ["-AppleLanguages", "(en)", "-interfaceLanguage", "en"]
+    let message = app.buttons.matching(
+      NSPredicate(format: "label CONTAINS %@", "Lisbon weekend — final plan")
+    ).firstMatch
+    // The first launch also seeds the mailboxes.
+    app.launch()
+    XCTAssertTrue(message.waitForExistence(timeout: 60))
+    app.terminate()
+    defer { app.terminate() }
+
+    let busy = Busy()
+    busy.start()
+    defer { busy.stop() }
+    let start = ContinuousClock.now
+    app.launch()
+    XCTAssertTrue(message.waitForExistence(timeout: 60))
+    let elapsed = ContinuousClock.now - start
+    print("LAUNCH busy \(elapsed)")
+    XCTAssertLessThan(elapsed, .seconds(6))
+  }
+}
+
+/// Takes the CPU with 150 threads, as the measurements in #4724 did.
+private final class Busy: Sendable {
+  private let running = Atomic(true)
+
+  func start() {
+    for _ in 0..<150 {
+      Thread.detachNewThread { while self.running.load(ordering: .relaxed) {} }
+    }
+  }
+
+  func stop() { running.store(false, ordering: .relaxed) }
+}
