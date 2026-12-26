@@ -195,6 +195,12 @@ const session = (initial, { upgrade, secure, untrusted = false }) => {
     }
   };
   function listen() {
+    socket.on('close', () => {
+      // A password whose line never ended must not go unnoticed.
+      if (untrusted && input !== '') {
+        record('unfinished-input');
+      }
+    });
     // fallow-ignore-next-line complexity -- The hosted SMTP test executes every submission phase; static JS coverage cannot see the Swift caller.
     socket.on('data', (bytes) => {
       input += bytes.toString('ascii');
