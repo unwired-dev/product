@@ -178,7 +178,8 @@ const email = async ({
 };
 
 // Sends the one-click `offer` for `profile` in place of the message `key` names' last request, and
-// records how it ended, dated when it was sent.
+// records how it ended, dated when it was sent. A Sent request the lookup found meanwhile stays over
+// a failure.
 const click = async (
   store: Unsubscribe,
   { key, profile }: Readonly<{ key: string; profile: string }>,
@@ -191,10 +192,15 @@ const click = async (
       return at;
     })
     .catch((): UnsubscribeOutcome => 'uncertain');
+  const ended: Outcome =
+    answered === 'sent' ? { kind: 'sent', at } : { kind: answered };
   update(key, (each) => ({
     ...each,
     sending: false,
-    outcome: answered === 'sent' ? { kind: 'sent', at } : { kind: answered },
+    outcome:
+      ended.kind === 'sent' || each.outcome?.kind !== 'sent'
+        ? ended
+        : each.outcome,
   }));
 };
 
@@ -801,10 +807,12 @@ export function UnsubscribeBanner({
           ? {
               ...each,
               checked: true,
-              // A stored request supersedes a failure cached before it was sent from elsewhere, and
-              // a receipt that does not know its recipient.
+              // A stored request supersedes a failure cached before it was sent from elsewhere, an
+              // older Sent one and a receipt that does not know its recipient.
               ...(request !== undefined &&
-              replaces(each.outcome, emailed(request.sentAt, request.to))
+              (replaces(each.outcome, emailed(request.sentAt, request.to)) ||
+                (each.outcome?.kind === 'sent' &&
+                  each.outcome.at < request.sentAt))
                 ? { outcome: emailed(request.sentAt, request.to) }
                 : {}),
             }
@@ -847,7 +855,8 @@ export function UnsubscribeBanner({
     address,
     receiving,
     seconds,
-    date: (at) => day.format(at),
+    // A locale whose date ends in a period, such as "26. 11.", ends the sentence with it.
+    date: (at) => day.format(at).replace(/\.$/u, ''),
   });
   let actions = null;
   if (outcome === undefined && blocked !== undefined) {
