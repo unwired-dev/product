@@ -333,7 +333,7 @@ async function connectGraphRoute(name: string, lifetimeMs: number) {
       trustedDeviceId,
     });
   await confirm();
-  return { active, clientState, confirm, device, routeId, t };
+  return { active, asUser, clientState, confirm, device, routeId, t };
 }
 
 describe('gmail push relay', () => {
@@ -4190,6 +4190,66 @@ describe('gmail push relay', () => {
         t.mutation(
           internal.pushRelay.claimMicrosoftGraphWakeup,
           pending[0]!.args[0],
+        ),
+      ).resolves.toMatchObject({ routeId, trustedDeviceId });
+    },
+  );
+
+  it.each([
+    ['active first in one request', [['active', 'replacement']]],
+    ['active last in one request', [['replacement', 'active']]],
+    ['active in an earlier request', [['active'], ['replacement']]],
+  ] as const)(
+    'delivers the active Microsoft Graph subscription once beside a staged replacement, %s',
+    async (_case, requests) => {
+      expect.assertions(3);
+      // Scheduled deliveries stay queued, so only the claim below runs.
+      fakeTimers();
+      const { active, asUser, clientState, device, routeId, t } =
+        await connectGraphRoute('graph-mixed', 120_000);
+      const { trustedDeviceId } = device;
+      await asUser.mutation(api.pushRelay.prepareMicrosoftGraphRoute, {
+        clientStateDigest: createHash('sha256')
+          .update('replacement-state')
+          .digest('hex'),
+        opaqueConnectionId: 'opaque-graph-mixed',
+        trustedDeviceId,
+      });
+      const notifications = {
+        active: { clientState, subscriptionId: active.subscriptionId },
+        replacement: {
+          clientState: 'replacement-state',
+          subscriptionId: 'replacement-subscription',
+        },
+      };
+
+      const statuses = [];
+      for (const names of requests) {
+        const response = await t.fetch(
+          `/microsoft-graph/push?routeId=${encodeURIComponent(routeId)}`,
+          {
+            body: JSON.stringify({
+              value: names.map((name) => notifications[name]),
+            }),
+            headers: { 'content-type': 'application/json' },
+            method: 'POST',
+          },
+        );
+        statuses.push(response.status);
+      }
+      expect(statuses).toStrictEqual(requests.map(() => 202));
+
+      const jobs = await t.run((ctx) =>
+        ctx.db.system.query('_scheduled_functions').collect(),
+      );
+      const deliveries = jobs.filter(
+        ({ name }) => name === 'apns:deliverMicrosoftGraphWakeup',
+      );
+      expect(deliveries).toHaveLength(1);
+      await expect(
+        t.mutation(
+          internal.pushRelay.claimMicrosoftGraphWakeup,
+          deliveries[0]!.args[0],
         ),
       ).resolves.toMatchObject({ routeId, trustedDeviceId });
     },
