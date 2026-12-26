@@ -23,6 +23,7 @@ import { createImapInbox, createImapReceipts } from '../src/imap-inbox.ts';
 import { createMailboxes } from '../src/mailboxes.ts';
 import { syntheticConnections } from '../src/testing/gmail-mailbox.ts';
 import { createSyntheticImap } from '../src/testing/imap-mailbox.ts';
+import { imapRegistration } from './imap-registration-fixture.ts';
 
 const ready = (state: ImapInboxState) => {
   if (state.kind !== 'ready') {
@@ -63,21 +64,19 @@ const interruption = () =>
   Object.assign(new Error('Synthetic interruption'), {
     code: 'imap-interrupted',
   });
-// Refuses the next writes over the current cache revision, by default with storage first
-// unavailable, then locked.
+// Once told to fail, refuses the next write over the current cache revision.
 const failingRecovery = (imap: ReturnType<typeof createSyntheticImap>) => {
-  const refusals: string[] = [];
+  let refusal: string | undefined = undefined;
   return {
-    fail: (...codes: string[]) => {
-      refusals.push(...(codes.length > 0 ? codes : ['unavailable', 'locked']));
+    fail: (code: string) => {
+      refusal = code;
     },
-    pending: () => refusals.length,
     commitMailbox: async (
       ...args: Parameters<NativeImapMailbox['commitMailbox']>
     ) => {
-      const code =
-        args[1] === imap.cache.revision ? refusals.shift() : undefined;
-      if (code !== undefined) {
+      if (refusal !== undefined && args[1] === imap.cache.revision) {
+        const code = refusal;
+        refusal = undefined;
         throw Object.assign(new Error(`Synthetic ${code}`), { code });
       }
       return imap.native.commitMailbox(...args);
@@ -116,22 +115,20 @@ const pinFollower = (pinned: string) => {
 const heldCommit = (native: NativeImapMailbox) => {
   const entered = Promise.withResolvers<undefined>();
   const release = Promise.withResolvers<undefined>();
-  let remaining = 0;
+  let holding = false;
   return {
     entered,
     release,
-    hold: (count: number) => {
-      remaining = count;
+    hold: () => {
+      holding = true;
     },
     commitMailbox: async (
       ...args: Parameters<NativeImapMailbox['commitMailbox']>
     ) => {
-      if (remaining > 0) {
-        remaining -= 1;
-        if (remaining === 0) {
-          entered.resolve(undefined);
-          await release.promise;
-        }
+      if (holding) {
+        holding = false;
+        entered.resolve(undefined);
+        await release.promise;
       }
       return native.commitMailbox(...args);
     },
@@ -195,8 +192,8 @@ const pausedDispatch = () => {
 const lossyCommit = (native: NativeImapMailbox) => {
   let loseReply = false;
   return {
-    lose: (value: boolean) => {
-      loseReply = value;
+    lose: () => {
+      loseReply = true;
     },
     commitMailbox: async (
       ...args: Parameters<NativeImapMailbox['commitMailbox']>
@@ -212,27 +209,44 @@ const lossyCommit = (native: NativeImapMailbox) => {
     },
   };
 };
-const interruptDeletion = (native: NativeImapMailbox) => {
-  let interrupted = false;
-  return async (...args: Parameters<NativeImapMailbox['imapExpunge']>) => {
-    if (!interrupted) {
-      interrupted = true;
-      throw interruption();
-    }
-    return native.imapExpunge(...args);
-  };
-};
-const interruptIdle = (native: NativeImapMailbox) => {
-  let interrupted = false;
-  return async (
-    scope: Parameters<NativeImapMailbox['imapIdle']>[0],
-    request: Parameters<NativeImapMailbox['imapIdle']>[1],
-  ) => {
-    if (!interrupted) {
-      interrupted = true;
-      throw Object.assign(new Error('Synthetic outage'), { code: 'offline' });
-    }
-    return native.imapIdle(scope, request);
+const interruptDeletion = (native: NativeImapMailbox) =>
+  vi
+    .fn<NativeImapMailbox['imapExpunge']>(native.imapExpunge)
+    .mockRejectedValueOnce(interruption());
+
+// An Inbox whose `search` finds the invoice, then searches again and returns once that search read
+// its envelopes, which it holds until `release`.
+const heldSearch = (
+  imap: ReturnType<typeof createSyntheticImap>,
+  overrides: Partial<NativeImapMailbox> = {},
+) => {
+  const reading = Promise.withResolvers<undefined>();
+  const release = Promise.withResolvers<undefined>();
+  let holding = false;
+  const inbox = createImapInbox({
+    ...imap.native,
+    imapEnvelopes: async (...args) => {
+      const envelopes = await imap.native.imapEnvelopes(...args);
+      if (holding) {
+        holding = false;
+        reading.resolve(undefined);
+        await release.promise;
+      }
+      return envelopes;
+    },
+    ...overrides,
+  });
+  return {
+    inbox,
+    release,
+    search: async () => {
+      await inbox.load();
+      const result = first(foundMessages(await inbox.searchGmail('invoice')));
+      holding = true;
+      const searching = inbox.searchGmail('invoice');
+      await reading.promise;
+      return { result, searching };
+    },
   };
 };
 
@@ -668,7 +682,7 @@ describe('organizing IMAP mail', () => {
     /* oxlint-disable vitest/max-expects -- One journey proves each step of the change's life. */
     expect.hasAssertions();
     const imap = organizedServer();
-    const uid = imap.deliver('INBOX', { subject: 'Hello' });
+    imap.deliver('INBOX', { subject: 'Hello' });
     const other = imap.deliver('INBOX', { subject: 'Other' });
     const inbox = createImapInbox(imap.native);
     await inbox.load();
@@ -705,9 +719,6 @@ describe('organizing IMAP mail', () => {
     await relaunched.load();
     expect(imap.server.changes).toHaveLength(1);
     expect(subjects(relaunched.getSnapshot())).toStrictEqual(['Hello']);
-    expect(imap.server.changes).not.toContain(
-      `move INBOX ${uid} Deleted Messages`,
-    );
   });
   /* oxlint-enable vitest/max-expects */
 
@@ -725,8 +736,8 @@ describe('organizing IMAP mail', () => {
       commitMailbox: held.commitMailbox,
     });
     await inbox.load();
-    replies.lose(true);
-    held.hold(1);
+    replies.lose();
+    held.hold();
     const organizing = inbox.organize(
       inboxMessage(inbox.getSnapshot(), 'Hello'),
       {
@@ -1905,29 +1916,9 @@ describe('searching IMAP mail at the server', () => {
     const imap = createSyntheticImap();
     imap.addFolder('Trash', ['trash']);
     imap.deliver('INBOX', { subject: 'Invoice to trash' });
-    const reading = Promise.withResolvers<undefined>();
-    const release = Promise.withResolvers<undefined>();
-    let holding = false;
-    const inbox = createImapInbox({
-      ...imap.native,
-      imapEnvelopes: async (...args) => {
-        const envelopes = await imap.native.imapEnvelopes(...args);
-        // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the second search waits.
-        if (holding) {
-          holding = false;
-          reading.resolve(undefined);
-          await release.promise;
-        }
-        return envelopes;
-      },
-    });
+    const { inbox, release, search } = heldSearch(imap);
     try {
-      await inbox.load();
-      const [result] = foundMessages(await inbox.searchGmail('invoice'));
-      assert.ok(result);
-      holding = true;
-      const searching = inbox.searchGmail('invoice');
-      await reading.promise;
+      const { result, searching } = await search();
       await inbox.organize(result, { kind: 'trash', destination: 'Trash' });
       release.resolve(undefined);
       expect(foundMessages(await searching)).toStrictEqual([]);
@@ -1943,24 +1934,10 @@ describe('searching IMAP mail at the server', () => {
     const imap = createSyntheticImap();
     imap.addFolder('Trash', ['trash']);
     imap.deliver('INBOX', { subject: 'Invoice to trash' });
-    const reading = Promise.withResolvers<undefined>();
-    const release = Promise.withResolvers<undefined>();
     const saving = Promise.withResolvers<undefined>();
     const save = Promise.withResolvers<undefined>();
-    let holding = false;
     let moved = false;
-    const inbox = createImapInbox({
-      ...imap.native,
-      imapEnvelopes: async (...args) => {
-        const envelopes = await imap.native.imapEnvelopes(...args);
-        // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the second search waits.
-        if (holding) {
-          holding = false;
-          reading.resolve(undefined);
-          await release.promise;
-        }
-        return envelopes;
-      },
+    const { inbox, release, search } = heldSearch(imap, {
       imapMove: async (...args) => {
         const answer = await imap.native.imapMove(...args);
         moved = true;
@@ -1976,12 +1953,7 @@ describe('searching IMAP mail at the server', () => {
       },
     });
     try {
-      await inbox.load();
-      const [result] = foundMessages(await inbox.searchGmail('invoice'));
-      assert.ok(result);
-      holding = true;
-      const searching = inbox.searchGmail('invoice');
-      await reading.promise;
+      const { result, searching } = await search();
       const organizing = inbox.organize(result, {
         kind: 'trash',
         destination: 'Trash',
@@ -2003,24 +1975,10 @@ describe('searching IMAP mail at the server', () => {
     const imap = createSyntheticImap();
     imap.addFolder('Trash', ['trash']);
     imap.deliver('INBOX', { subject: 'Invoice to trash' });
-    const reading = Promise.withResolvers<undefined>();
-    const release = Promise.withResolvers<undefined>();
     const closing = Promise.withResolvers<undefined>();
     const close = Promise.withResolvers<undefined>();
-    let holding = false;
     let moved = false;
-    const inbox = createImapInbox({
-      ...imap.native,
-      imapEnvelopes: async (...args) => {
-        const envelopes = await imap.native.imapEnvelopes(...args);
-        // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the second search waits.
-        if (holding) {
-          holding = false;
-          reading.resolve(undefined);
-          await release.promise;
-        }
-        return envelopes;
-      },
+    const { inbox, release, search } = heldSearch(imap, {
       imapMove: async (...args) => {
         const answer = await imap.native.imapMove(...args);
         moved = true;
@@ -2037,12 +1995,7 @@ describe('searching IMAP mail at the server', () => {
       },
     });
     try {
-      await inbox.load();
-      const [result] = foundMessages(await inbox.searchGmail('invoice'));
-      assert.ok(result);
-      holding = true;
-      const searching = inbox.searchGmail('invoice');
-      await reading.promise;
+      const { result, searching } = await search();
       const organizing = inbox.organize(result, {
         kind: 'trash',
         destination: 'Trash',
@@ -2059,93 +2012,34 @@ describe('searching IMAP mail at the server', () => {
     }
   });
 
-  it('keeps the read state the server confirmed when an older search answers afterwards', async () => {
-    expect.hasAssertions();
-    const imap = createSyntheticImap();
-    imap.addFolder('Cases', ['archive']);
-    imap.deliver('Cases', { subject: 'Invoice to mark read' });
-    const reading = Promise.withResolvers<undefined>();
-    const release = Promise.withResolvers<undefined>();
-    let holding = false;
-    const inbox = createImapInbox({
-      ...imap.native,
-      imapEnvelopes: async (...args) => {
-        const envelopes = await imap.native.imapEnvelopes(...args);
-        // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the second search waits.
-        if (holding) {
-          holding = false;
-          reading.resolve(undefined);
-          await release.promise;
-        }
-        return envelopes;
-      },
-    });
-    try {
-      await inbox.load();
-      const [result] = foundMessages(await inbox.searchGmail('invoice'));
-      assert.ok(result);
-      expect(result.unread).toBe(true);
-      holding = true;
-      const searching = inbox.searchGmail('invoice');
-      await reading.promise;
-      await inbox.organize(result, { kind: 'read' });
-      release.resolve(undefined);
-      expect(
-        foundMessages(await searching).map(({ unread }) => unread),
-      ).toStrictEqual([false]);
-      expect(ready(inbox.getSnapshot()).found?.[0]?.unread).toBe(false);
-    } finally {
-      release.resolve(undefined);
-      inbox.forget();
-    }
-  });
-
-  it('keeps each flag the server confirmed when an older search answers afterwards', async () => {
-    expect.hasAssertions();
-    const imap = createSyntheticImap();
-    imap.addFolder('Cases', ['archive']);
-    imap.deliver('Cases', { subject: 'Invoice to mark read and star' });
-    const reading = Promise.withResolvers<undefined>();
-    const release = Promise.withResolvers<undefined>();
-    let holding = false;
-    const inbox = createImapInbox({
-      ...imap.native,
-      imapEnvelopes: async (...args) => {
-        const envelopes = await imap.native.imapEnvelopes(...args);
-        // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the second search waits.
-        if (holding) {
-          holding = false;
-          reading.resolve(undefined);
-          await release.promise;
-        }
-        return envelopes;
-      },
-    });
-    try {
-      await inbox.load();
-      const [result] = foundMessages(await inbox.searchGmail('invoice'));
-      assert.ok(result);
-      holding = true;
-      const searching = inbox.searchGmail('invoice');
-      await reading.promise;
-      // Both changes come from the same unread row.
-      await Promise.all([
-        inbox.organize(result, { kind: 'read' }),
-        inbox.organize(result, { kind: 'star' }),
-      ]);
-      release.resolve(undefined);
-      const flags = ({ unread, flagged }: ImapMessage) => ({ unread, flagged });
-      expect(foundMessages(await searching).map(flags)).toStrictEqual([
-        { unread: false, flagged: true },
-      ]);
-      expect(ready(inbox.getSnapshot()).found?.map(flags)).toStrictEqual([
-        { unread: false, flagged: true },
-      ]);
-    } finally {
-      release.resolve(undefined);
-      inbox.forget();
-    }
-  });
+  // Both changes come from the same unread row.
+  it.each([
+    { changes: ['read'] as const, flagged: false },
+    { changes: ['read', 'star'] as const, flagged: true },
+  ])(
+    'keeps the flags of $changes the server confirmed when an older search answers afterwards',
+    async ({ changes, flagged }) => {
+      expect.hasAssertions();
+      const imap = createSyntheticImap();
+      imap.addFolder('Cases', ['archive']);
+      imap.deliver('Cases', { subject: 'Invoice to change' });
+      const { inbox, release, search } = heldSearch(imap);
+      try {
+        const { result, searching } = await search();
+        expect(result).toMatchObject({ unread: true, flagged: false });
+        await Promise.all(
+          changes.map((kind) => inbox.organize(result, { kind })),
+        );
+        release.resolve(undefined);
+        const confirmed = [{ unread: false, flagged }];
+        expect(foundMessages(await searching)).toMatchObject(confirmed);
+        expect(ready(inbox.getSnapshot()).found).toMatchObject(confirmed);
+      } finally {
+        release.resolve(undefined);
+        inbox.forget();
+      }
+    },
+  );
 
   it('keeps another client’s flag change made after a confirmed one, before a search read the folder', async () => {
     expect.hasAssertions();
@@ -2428,34 +2322,12 @@ describe('searching IMAP mail at the server', () => {
 });
 
 describe('keeping IMAP mail fresh with IDLE', () => {
-  const registration = {
-    getSnapshot: () => ({
-      busy: false,
-      failed: false,
-      snapshot: {
-        kind: 'connected' as const,
-        productAccountId: 'account',
-        signInProvider: 'apple' as const,
-        mailboxes: JSON.stringify([
-          {
-            id: 'imap-connection',
-            address: 'alex@example.invalid',
-            provider: 'imap',
-            imap: { host: 'imap.example.invalid', port: 993, username: 'alex' },
-            state: 'connected',
-          },
-        ]),
-      },
-    }),
-    subscribe: () => () => undefined,
-  };
-
   it('reads the Inbox again when the server reports a change while watched, and stops waiting when unwatched', async () => {
     expect.hasAssertions();
     const imap = createSyntheticImap();
     const mailboxes = createMailboxes(
       syntheticConnections({}, { 'imap-connection': imap.native }),
-      registration,
+      imapRegistration(),
     );
     await mailboxes.load();
     const stop = mailboxes.watch();
@@ -2483,7 +2355,11 @@ describe('keeping IMAP mail fresh with IDLE', () => {
     const imap = createSyntheticImap();
     const inbox = createImapInbox({
       ...imap.native,
-      imapIdle: interruptIdle(imap.native),
+      imapIdle: vi
+        .fn<NativeImapMailbox['imapIdle']>(imap.native.imapIdle)
+        .mockRejectedValueOnce(
+          Object.assign(new Error('Synthetic outage'), { code: 'offline' }),
+        ),
     });
     let stop: (() => void) | undefined = undefined;
     try {

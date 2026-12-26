@@ -56,6 +56,19 @@ const opened = async (imap: Imap, removed?: () => void) => {
   return inbox;
 };
 
+// `count` delivered messages in an opened Inbox.
+const inboxOf = async (count: number) => {
+  const imap = createImap();
+  fill(imap, 'INBOX', count);
+  return { imap, inbox: await opened(imap) };
+};
+
+// Waits until the server confirmed every change.
+const settled = (inbox: Inbox) =>
+  vi.waitFor(() => {
+    expect(ready(inbox.getSnapshot()).pending).toBe(0);
+  });
+
 // Starts a saved search of the folder and waits for its whole downloaded history.
 const searched = async (inbox: Inbox, folder: string) => {
   const end = inbox.searchHistory(folder);
@@ -197,9 +210,7 @@ describe('saved search of IMAP downloaded history', () => {
 
   it('skips downloaded rows with a mismatched folder, UIDVALIDITY or message ID', async () => {
     expect.hasAssertions();
-    const imap = createImap();
-    fill(imap, 'INBOX', 201);
-    const inbox = await opened(imap);
+    const { imap, inbox } = await inboxOf(201);
     const reads = imap.server.reads.length;
     const end = await searched(inbox, 'INBOX');
     const expected = ready(inbox.getSnapshot()).messages;
@@ -252,9 +263,7 @@ describe('saved search of IMAP downloaded history', () => {
 
   it('lists each remaining message once when downloaded IMAP segments overlap', async () => {
     expect.hasAssertions();
-    const imap = createImap();
-    fill(imap, 'INBOX', 502);
-    const inbox = await opened(imap);
+    const { imap, inbox } = await inboxOf(502);
     const reads = imap.server.reads.length;
     const end = await searched(inbox, 'INBOX');
     const expected = ready(inbox.getSnapshot());
@@ -317,9 +326,7 @@ describe('saved search of IMAP downloaded history', () => {
 
   it('keeps Mark as Read and Archive on a history row when the search runs again', async () => {
     expect.hasAssertions();
-    const imap = createImap();
-    fill(imap, 'INBOX', 250);
-    const inbox = await opened(imap);
+    const { imap, inbox } = await inboxOf(250);
     let end = await searched(inbox, 'INBOX');
     const read = inboxRow(inbox, 'INBOX 10');
     const archived = inboxRow(inbox, 'INBOX 20');
@@ -333,9 +340,7 @@ describe('saved search of IMAP downloaded history', () => {
 
     await inbox.organize(read, { kind: 'read' });
     await inbox.organize(archived, { kind: 'archive', destination: 'Archive' });
-    await vi.waitFor(() => {
-      expect(ready(inbox.getSnapshot()).pending).toBe(0);
-    });
+    await settled(inbox);
     expect(inboxRow(inbox, 'INBOX 10').unread).toBe(false);
     expect(subjects(ready(inbox.getSnapshot()).messages)).toStrictEqual(
       range('INBOX', 249, 0).filter((subject) => subject !== 'INBOX 20'),
@@ -619,13 +624,9 @@ describe('saved search of IMAP downloaded history', () => {
 
   it('keeps Mark as Read on a cached row in its downloaded row once newer mail evicts it', async () => {
     expect.hasAssertions();
-    const imap = createImap();
-    fill(imap, 'INBOX', 250);
-    const inbox = await opened(imap);
+    const { imap, inbox } = await inboxOf(250);
     await inbox.organize(inboxRow(inbox, 'INBOX 240'), { kind: 'read' });
-    await vi.waitFor(() => {
-      expect(ready(inbox.getSnapshot()).pending).toBe(0);
-    });
+    await settled(inbox);
     for (let index = 0; index < 200; index += 1) {
       imap.deliver('INBOX', { subject: `Newer ${index}` });
     }
@@ -641,9 +642,7 @@ describe('saved search of IMAP downloaded history', () => {
 
   it('keeps a history row an open reader shows after its search ends, settled, until the reader closes', async () => {
     expect.hasAssertions();
-    const imap = createImap();
-    fill(imap, 'INBOX', 250);
-    const inbox = await opened(imap);
+    const { inbox } = await inboxOf(250);
     const end = await searched(inbox, 'INBOX');
     const row = inboxRow(inbox, 'INBOX 10');
     const { id } = row;
@@ -652,9 +651,7 @@ describe('saved search of IMAP downloaded history', () => {
     end();
     expect(inbox.message(id)?.subject).toBe('INBOX 10');
     await inbox.organize(row, { kind: 'read' });
-    await vi.waitFor(() => {
-      expect(ready(inbox.getSnapshot()).pending).toBe(0);
-    });
+    await settled(inbox);
     expect(inbox.message(id)?.unread).toBe(false);
     close();
     expect(inbox.message(id)).toBeUndefined();
@@ -662,9 +659,7 @@ describe('saved search of IMAP downloaded history', () => {
 
   it('keeps a row settled while the search reads another segment in the history it lists', async () => {
     expect.hasAssertions();
-    const imap = createImap();
-    fill(imap, 'INBOX', 800);
-    const inbox = await opened(imap);
+    const { imap, inbox } = await inboxOf(800);
     const read = imap.native.openMailboxSegment;
     const started = Promise.withResolvers<undefined>();
     const resume = Promise.withResolvers<undefined>();
@@ -681,9 +676,7 @@ describe('saved search of IMAP downloaded history', () => {
     const retried = inbox.showOlder('INBOX', Infinity);
     await started.promise;
     await inbox.organize(inboxRow(inbox, 'INBOX 400'), { kind: 'read' });
-    await vi.waitFor(() => {
-      expect(ready(inbox.getSnapshot()).pending).toBe(0);
-    });
+    await settled(inbox);
 
     const lengths: number[] = [];
     const unsubscribe = inbox.subscribe(() => {
@@ -700,9 +693,7 @@ describe('saved search of IMAP downloaded history', () => {
 
   it('keeps a body opened from a history row, which reopens offline after a synchronization and relaunch', async () => {
     expect.hasAssertions();
-    const imap = createImap();
-    fill(imap, 'INBOX', 250);
-    const inbox = await opened(imap);
+    const { imap, inbox } = await inboxOf(250);
     let end = await searched(inbox, 'INBOX');
     const { id } = inboxRow(inbox, 'INBOX 10');
     const close = inbox.retainMessage(id, Symbol('reader'));
@@ -731,9 +722,7 @@ describe('saved search of IMAP downloaded history', () => {
 
   it('keeps a body saved while its message was listed once it reopens from history', async () => {
     expect.hasAssertions();
-    const imap = createImap();
-    fill(imap, 'INBOX', 250);
-    const inbox = await opened(imap);
+    const { imap, inbox } = await inboxOf(250);
     const { id } = inboxRow(inbox, 'INBOX 240');
     const close = inbox.retainMessage(id, Symbol('reader'));
     await inbox.readMessage(id);
@@ -765,9 +754,7 @@ describe('saved search of IMAP downloaded history', () => {
 
   it('lets a kept history body go once its message leaves the folder’s history', async () => {
     expect.hasAssertions();
-    const imap = createImap();
-    fill(imap, 'INBOX', 250);
-    const inbox = await opened(imap);
+    const { imap, inbox } = await inboxOf(250);
     const end = await searched(inbox, 'INBOX');
     const archived = inboxRow(inbox, 'INBOX 10');
     const expunged = inboxRow(inbox, 'INBOX 20');
@@ -777,9 +764,7 @@ describe('saved search of IMAP downloaded history', () => {
       expect(imap.bodies.has(id)).toBe(true);
     }
     await inbox.organize(archived, { kind: 'archive', destination: 'Archive' });
-    await vi.waitFor(() => {
-      expect(ready(inbox.getSnapshot()).pending).toBe(0);
-    });
+    await settled(inbox);
     // The move's answer takes the body out of the history's record at once.
     expect(imap.cache.document).not.toContain(archived.id);
     expect(imap.cache.document).toContain(expunged.id);
@@ -801,9 +786,7 @@ describe('saved search of IMAP downloaded history', () => {
 
   it('drops the body and keeps a moved row out of search when its segment becomes readable again', async () => {
     expect.hasAssertions();
-    const imap = createImap();
-    fill(imap, 'INBOX', 250);
-    const inbox = await opened(imap);
+    const { imap, inbox } = await inboxOf(250);
     const end = await searched(inbox, 'INBOX');
     const row = inboxRow(inbox, 'INBOX 10');
     inbox.retainMessage(row.id, Symbol('reader'));
@@ -815,9 +798,7 @@ describe('saved search of IMAP downloaded history', () => {
       .mockRejectedValue(new Error('Synthetic damaged segment'));
 
     await inbox.organize(row, { kind: 'archive', destination: 'Archive' });
-    await vi.waitFor(() => {
-      expect(ready(inbox.getSnapshot()).pending).toBe(0);
-    });
+    await settled(inbox);
     expect(imap.cache.document).not.toContain(row.id);
 
     segments.mockRestore();
@@ -831,9 +812,7 @@ describe('saved search of IMAP downloaded history', () => {
 
   it('keeps a body whose download ends after its search, which marked it read', async () => {
     expect.hasAssertions();
-    const imap = createImap();
-    fill(imap, 'INBOX', 250);
-    const inbox = await opened(imap);
+    const { imap, inbox } = await inboxOf(250);
     const end = await searched(inbox, 'INBOX');
     const row = inboxRow(inbox, 'INBOX 10');
     const { started, resume } = holdDownload(imap);
@@ -858,9 +837,7 @@ describe('saved search of IMAP downloaded history', () => {
 
   it('keeps a body whose download ends after an expunge check rewrote its segment', async () => {
     expect.hasAssertions();
-    const imap = createImap();
-    fill(imap, 'INBOX', 250);
-    const inbox = await opened(imap);
+    const { imap, inbox } = await inboxOf(250);
     const end = await searched(inbox, 'INBOX');
     const { id } = inboxRow(inbox, 'INBOX 10');
     const neighbor = inboxRow(inbox, 'INBOX 20');
@@ -885,9 +862,7 @@ describe('saved search of IMAP downloaded history', () => {
 
   it('keeps a body whose download ends while its search rereads the segment an expunge check rewrote', async () => {
     expect.hasAssertions();
-    const imap = createImap();
-    fill(imap, 'INBOX', 250);
-    const inbox = await opened(imap);
+    const { imap, inbox } = await inboxOf(250);
     const end = await searched(inbox, 'INBOX');
     const { id } = inboxRow(inbox, 'INBOX 10');
     const neighbor = inboxRow(inbox, 'INBOX 20');
@@ -946,9 +921,7 @@ describe('saved search of IMAP downloaded history', () => {
 
   it('keeps no body for a row an expunge check dropped while its download waited to be kept', async () => {
     expect.hasAssertions();
-    const imap = createImap();
-    fill(imap, 'INBOX', 250);
-    const inbox = await opened(imap);
+    const { imap, inbox } = await inboxOf(250);
     const end = await searched(inbox, 'INBOX');
     const row = inboxRow(inbox, 'INBOX 20');
     // Downloaded before the message leaves the server.
@@ -1038,9 +1011,7 @@ describe('saved search of IMAP downloaded history', () => {
 
   it('stops pending and queued history reads when the last search closes, even if another starts', async () => {
     expect.hasAssertions();
-    const imap = createImap();
-    fill(imap, 'INBOX', 501);
-    const inbox = await opened(imap);
+    const { imap, inbox } = await inboxOf(501);
     const reads = imap.server.reads.length;
     const { segments, started, resume } = holdNextSegment(imap);
     const end = inbox.searchHistory('INBOX');
@@ -1073,9 +1044,7 @@ describe('saved search of IMAP downloaded history', () => {
 
   it('searches past an unavailable segment and recovers it locally on retry', async () => {
     expect.hasAssertions();
-    const imap = createImap();
-    fill(imap, 'INBOX', 1300);
-    const inbox = await opened(imap);
+    const { imap, inbox } = await inboxOf(1300);
     const reads = imap.server.reads.length;
     // The Apple bridge reports a damaged segment as unavailable. Fail the middle of three.
     const read = imap.native.openMailboxSegment;
@@ -1120,9 +1089,7 @@ describe('paging through downloaded IMAP history', () => {
     for (const subject of ['INBOX 50', 'INBOX 0']) {
       await writer.organize(inboxRow(writer, subject), { kind: 'read' });
     }
-    await vi.waitFor(() => {
-      expect(ready(writer.getSnapshot()).pending).toBe(0);
-    });
+    await settled(writer);
 
     const { started, resume } = holdNextSegment(imap);
     imap.cache.generation = 'generation-2';
@@ -1145,9 +1112,7 @@ describe('paging through downloaded IMAP history', () => {
 
   it('keeps the page when another window replaces the segment again during refresh', async () => {
     expect.hasAssertions();
-    const imap = createImap();
-    fill(imap, 'INBOX', 205);
-    const inbox = await opened(imap);
+    const { imap, inbox } = await inboxOf(205);
     await inbox.showOlder('INBOX', 3);
     const selected = inboxRow(inbox, 'INBOX 4');
     const writer = createImapInbox(imap.native);
@@ -1161,9 +1126,7 @@ describe('paging through downloaded IMAP history', () => {
       kind: 'archive',
       destination: 'Archive',
     });
-    await vi.waitFor(() => {
-      expect(ready(writer.getSnapshot()).pending).toBe(0);
-    });
+    await settled(writer);
 
     imap.server.failure = 'offline';
     resume.resolve(undefined);
@@ -1177,9 +1140,7 @@ describe('paging through downloaded IMAP history', () => {
 
   it('starts with the newest arrivals outside the cache across download passes', async () => {
     expect.hasAssertions();
-    const imap = createImap();
-    fill(imap, 'INBOX', 250);
-    const inbox = await opened(imap);
+    const { imap, inbox } = await inboxOf(250);
     fill(imap, 'INBOX', 220);
     await inbox.load();
     await vi.waitFor(() => {
@@ -1198,9 +1159,7 @@ describe('paging through downloaded IMAP history', () => {
 
   it('fills a page past a message waiting to move offline', async () => {
     expect.hasAssertions();
-    const imap = createImap();
-    fill(imap, 'INBOX', 205);
-    const inbox = await opened(imap);
+    const { imap, inbox } = await inboxOf(205);
     const end = await searched(inbox, 'INBOX');
     imap.server.failure = 'offline';
     await inbox.organize(inboxRow(inbox, 'INBOX 4'), {
@@ -1255,9 +1214,7 @@ describe('paging through downloaded IMAP history', () => {
 
   it('retries a failed Inbox page without losing recent messages', async () => {
     expect.hasAssertions();
-    const imap = createImap();
-    fill(imap, 'INBOX', 205);
-    const inbox = await opened(imap);
+    const { imap, inbox } = await inboxOf(205);
     const recent = ready(inbox.getSnapshot()).messages;
     vi.spyOn(imap.native, 'openMailboxSegment')
       .mockResolvedValueOnce({ document: null })

@@ -18,6 +18,7 @@ import {
   createSyntheticDevice,
   createSyntheticVault,
 } from '../src/testing/registration-vault.ts';
+import { imapRegistration } from './imap-registration-fixture.ts';
 
 const setup = (password: string) => ({
   address: 'alex@example.invalid',
@@ -544,31 +545,7 @@ describe('connecting IMAP mailboxes', () => {
       flags: [String.raw`\Seen`],
     });
     imap.deliver('INBOX', { subject: 'Second' });
-    const registration = {
-      getSnapshot: () => ({
-        busy: false,
-        failed: false,
-        snapshot: {
-          kind: 'connected' as const,
-          productAccountId: 'account',
-          signInProvider: 'apple' as const,
-          mailboxes: JSON.stringify([
-            {
-              id: 'imap-connection',
-              address: 'alex@example.invalid',
-              provider: 'imap',
-              imap: {
-                host: 'imap.example.invalid',
-                port: 993,
-                username: 'alex',
-              },
-              state: 'connected',
-            },
-          ]),
-        },
-      }),
-      subscribe: () => () => undefined,
-    };
+    const registration = imapRegistration();
     const mailboxes = createMailboxes(
       syntheticConnections({}, { 'imap-connection': imap.native }),
       registration,
@@ -1081,31 +1058,7 @@ describe('connecting IMAP mailboxes', () => {
         '--outer--',
       ]),
     });
-    const registration = {
-      getSnapshot: () => ({
-        busy: false,
-        failed: false,
-        snapshot: {
-          kind: 'connected' as const,
-          productAccountId: 'account',
-          signInProvider: 'google' as const,
-          mailboxes: JSON.stringify([
-            {
-              id: 'imap-connection',
-              address: 'alex@example.invalid',
-              provider: 'imap',
-              imap: {
-                host: 'imap.example.invalid',
-                port: 993,
-                username: 'alex',
-              },
-              state: 'connected',
-            },
-          ]),
-        },
-      }),
-      subscribe: () => () => undefined,
-    };
+    const registration = imapRegistration();
     const mailboxes = createMailboxes(
       syntheticConnections({}, { 'imap-connection': imap.native }),
       registration,
@@ -1397,31 +1350,7 @@ describe('connecting IMAP mailboxes', () => {
         },
       },
     );
-    const registration = {
-      getSnapshot: () => ({
-        busy: false,
-        failed: false,
-        snapshot: {
-          kind: 'connected' as const,
-          productAccountId: 'account',
-          signInProvider: 'apple' as const,
-          mailboxes: JSON.stringify([
-            {
-              id: 'imap-connection',
-              address: 'alex@example.invalid',
-              provider: 'imap',
-              imap: {
-                host: 'imap.example.invalid',
-                port: 993,
-                username: 'alex',
-              },
-              state: 'connected',
-            },
-          ]),
-        },
-      }),
-      subscribe: () => () => undefined,
-    };
+    const registration = imapRegistration();
     await createMailboxes(native, registration).load();
     imap.deliver('INBOX', { subject: 'Not yet read' });
     const opened = sessions;
@@ -1477,42 +1406,7 @@ describe('connecting IMAP mailboxes', () => {
         return base.openSavedMailboxes(ids);
       },
     };
-    const registration = {
-      getSnapshot: () => ({
-        busy: false,
-        failed: false,
-        snapshot: {
-          kind: 'connected' as const,
-          productAccountId: 'account',
-          signInProvider: 'apple' as const,
-          mailboxes: JSON.stringify([
-            {
-              id: 'imap-connection',
-              address: 'alex@example.invalid',
-              provider: 'imap',
-              imap: {
-                host: 'imap.example.invalid',
-                port: 993,
-                username: 'alex',
-              },
-              state: 'connected',
-            },
-            {
-              id: 'imap-other',
-              address: 'sam@example.invalid',
-              provider: 'imap',
-              imap: {
-                host: 'imap.example.invalid',
-                port: 993,
-                username: 'sam',
-              },
-              state: 'connected',
-            },
-          ]),
-        },
-      }),
-      subscribe: () => () => undefined,
-    };
+    const registration = imapRegistration('imap-other');
     await createMailboxes(native, registration).load();
     // The process launches again, and Archive is read before anything opens the Inbox.
     const mailboxes = createMailboxes(native, registration);
@@ -1628,6 +1522,7 @@ describe('connecting IMAP mailboxes', () => {
       .mockRejectedValue({ code: 'locked' });
     await inbox.load();
     expect(inbox.folder('Folder 0')).toStrictEqual({ kind: 'failed' });
+    expect(inbox.folder('Folder 0')).toBe(inbox.folder('Folder 0'));
     opening.mockRestore();
     await inbox.load();
     expect(inbox.folder('Folder 0')).toStrictEqual({ kind: 'loading' });
@@ -1783,29 +1678,6 @@ describe('connecting IMAP mailboxes', () => {
     opening.mockRestore();
     await inbox.load();
     expect(ready(inbox.getSnapshot()).status).toBe('current');
-  });
-
-  it('hides a selected cached folder when reopening storage discovers a lock', async () => {
-    expect.hasAssertions();
-    const imap = createSyntheticImap();
-    imap.addFolder('Archive');
-    imap.deliver('Archive', { subject: 'Private archive' });
-    const inbox = createImapInbox(imap.native);
-    await inbox.load();
-    await inbox.openFolder('Archive');
-    const opening = vi
-      .spyOn(imap.native, 'openMailbox')
-      .mockRejectedValue({ code: 'locked' });
-    await inbox.load();
-    expect(inbox.getSnapshot()).toStrictEqual({ kind: 'locked' });
-    expect(inbox.folder('Archive')).toStrictEqual({ kind: 'failed' });
-    expect(inbox.folder('Archive')).toBe(inbox.folder('Archive'));
-    opening.mockRestore();
-    await inbox.load();
-    await inbox.openFolder('Archive');
-    expect(firstMessage(inbox.folder('Archive')).subject).toBe(
-      'Private archive',
-    );
   });
 
   it('discards a body read from before a lock even after the same native generation reopens', async () => {

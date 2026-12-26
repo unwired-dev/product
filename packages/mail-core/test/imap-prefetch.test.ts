@@ -5,6 +5,8 @@ import { createMailboxes } from '@private-email/mail-core/mailboxes';
 import { syntheticConnections } from '@private-email/mail-core/testing/gmail-mailbox';
 import { createSyntheticImap } from '@private-email/mail-core/testing/imap-mailbox';
 
+import { imapRegistration } from './imap-registration-fixture.ts';
+
 const now = Date.UTC(2026, 9, 20, 12);
 const day = 24 * 60 * 60 * 1000;
 
@@ -109,31 +111,7 @@ const prefetched = async () => {
   const setup = recentInbox();
   const mailboxes = createMailboxes(
     syntheticConnections({}, { 'imap-connection': setup.imap.native }),
-    {
-      getSnapshot: () => ({
-        busy: false,
-        failed: false,
-        snapshot: {
-          kind: 'connected' as const,
-          productAccountId: 'account',
-          signInProvider: 'apple' as const,
-          mailboxes: JSON.stringify([
-            {
-              id: 'imap-connection',
-              address: 'alex@example.invalid',
-              provider: 'imap',
-              imap: {
-                host: 'imap.example.invalid',
-                port: 993,
-                username: 'alex',
-              },
-              state: 'connected',
-            },
-          ]),
-        },
-      }),
-      subscribe: () => () => undefined,
-    },
+    imapRegistration(),
   );
   onTestFinished(() => {
     for (const { inbox } of mailboxes.getConnections()) {
@@ -187,7 +165,6 @@ describe('imap recent-body prefetch', () => {
     } finally {
       release.resolve(undefined);
       inbox.forget();
-      vi.useRealTimers();
     }
   });
 
@@ -223,7 +200,6 @@ describe('imap recent-body prefetch', () => {
       } finally {
         release.resolve(undefined);
         inbox.forget();
-        vi.useRealTimers();
       }
     },
   );

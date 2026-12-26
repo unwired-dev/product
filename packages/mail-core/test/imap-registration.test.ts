@@ -105,11 +105,11 @@ describe('decoding IMAP connections and repairing iCloud Mail', () => {
   });
 
   it.each([
-    { username: 'alex', code: 'imap-refused', logins: 2 },
-    { username: 'alex', code: 'imap-offline', logins: 1 },
+    { code: 'imap-refused', logins: 2 },
+    { code: 'imap-offline', logins: 1 },
   ])(
-    'keeps iCloud setup resumable after $code for $username with $logins login attempts',
-    async ({ username, code, logins }) => {
+    'keeps iCloud setup resumable after $code with $logins login attempts',
+    async ({ code, logins }) => {
       expect.hasAssertions();
       const device = createSyntheticDevice();
       const store = createRegistration(createSyntheticVault(device).vault);
@@ -119,7 +119,7 @@ describe('decoding IMAP connections and repairing iCloud Mail', () => {
         address: 'alex@icloud.example.invalid',
         host: 'imap.mail.me.com',
         port: 993,
-        username,
+        username: 'alex',
         password: device.imap.password,
         smtp,
       });

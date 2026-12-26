@@ -40,42 +40,40 @@ const snapshot = (smtp: boolean): RegistrationSnapshot => ({
   ]),
 });
 
-const calendar = (sequence: number) =>
-  [
-    'BEGIN:VCALENDAR',
-    'VERSION:2.0',
-    'METHOD:REQUEST',
-    'BEGIN:VEVENT',
-    'UID:roadmap-42@northwind.example',
-    `SEQUENCE:${sequence.toString()}`,
-    'SUMMARY:Q4 roadmap review',
-    'DTSTART:20261106T130000Z',
-    'DTEND:20261106T140000Z',
-    'ORGANIZER;CN=Lena Fischer:mailto:lena@northwind.example',
-    `ATTENDEE;CN=Alex;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:${work.address}`,
-    'END:VEVENT',
-    'END:VCALENDAR',
-  ].join('\r\n');
+const calendar = [
+  'BEGIN:VCALENDAR',
+  'VERSION:2.0',
+  'METHOD:REQUEST',
+  'BEGIN:VEVENT',
+  'UID:roadmap-42@northwind.example',
+  'SEQUENCE:2',
+  'SUMMARY:Q4 roadmap review',
+  'DTSTART:20261106T130000Z',
+  'DTEND:20261106T140000Z',
+  'ORGANIZER;CN=Lena Fischer:mailto:lena@northwind.example',
+  `ATTENDEE;CN=Alex;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:${work.address}`,
+  'END:VEVENT',
+  'END:VCALENDAR',
+].join('\r\n');
 
-const invitationMessage = (sequence: number) =>
-  [
-    'From: Lena Fischer <lena@northwind.example>',
-    `To: ${work.address}`,
-    'Subject: Invitation: Q4 roadmap review',
-    `Message-ID: <invite-${sequence.toString()}@northwind.example>`,
-    'MIME-Version: 1.0',
-    'Content-Type: multipart/alternative; boundary="alt"',
-    '',
-    '--alt',
-    'Content-Type: text/plain; charset=utf-8',
-    '',
-    'Please join.',
-    '--alt',
-    'Content-Type: text/calendar; charset=utf-8; method=REQUEST',
-    '',
-    calendar(sequence),
-    '--alt--',
-  ].join('\r\n');
+const invitationMessage = [
+  'From: Lena Fischer <lena@northwind.example>',
+  `To: ${work.address}`,
+  'Subject: Invitation: Q4 roadmap review',
+  'Message-ID: <invite-2@northwind.example>',
+  'MIME-Version: 1.0',
+  'Content-Type: multipart/alternative; boundary="alt"',
+  '',
+  '--alt',
+  'Content-Type: text/plain; charset=utf-8',
+  '',
+  'Please join.',
+  '--alt',
+  'Content-Type: text/calendar; charset=utf-8; method=REQUEST',
+  '',
+  calendar,
+  '--alt--',
+].join('\r\n');
 
 const clock = { now: 0 };
 const later = (milliseconds: number) => {
@@ -87,15 +85,14 @@ const later = (milliseconds: number) => {
 async function invited({
   smtp = true,
   sent = true,
-  sequence = 2,
-}: Readonly<{ smtp?: boolean; sent?: boolean; sequence?: number }> = {}) {
+}: Readonly<{ smtp?: boolean; sent?: boolean }> = {}) {
   const server = createSyntheticImap({ address: work.address });
   if (sent) {
     server.addFolder('Sent', ['sent']);
   }
   const uid = server.deliver('INBOX', {
     subject: 'Invitation: Q4 roadmap review',
-    raw: invitationMessage(sequence),
+    raw: invitationMessage,
   });
   const phone = await device(createSyntheticProductSync(), account, 'phone');
   phone.change(snapshot(smtp));

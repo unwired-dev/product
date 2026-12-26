@@ -132,9 +132,9 @@ describe('imap body-cache pruning', () => {
     await inbox.readMessage(id);
     release();
     imap.expunge('INBOX', gone);
-    const pruning = vi
-      .spyOn(imap.native, 'retainMessageBodies')
-      .mockRejectedValueOnce({ code: 'conflict' });
+    vi.spyOn(imap.native, 'retainMessageBodies').mockRejectedValueOnce({
+      code: 'conflict',
+    });
     await inbox.load();
     expect(inbox.getSnapshot()).toMatchObject({
       kind: 'ready',
@@ -144,27 +144,22 @@ describe('imap body-cache pruning', () => {
     expect(imap.bodies.has(id)).toBe(true);
     await inbox.load();
     expect(imap.bodies.has(id)).toBe(false);
-    pruning.mockRestore();
   });
 
   it.each([
     {
       code: 'locked',
       state: { kind: 'locked' },
-      folder: { kind: 'failed' },
-      body: undefined,
       removals: 0,
     },
     {
       code: 'mailbox-revoked',
       state: { kind: 'failed' },
-      folder: { kind: 'failed' },
-      body: undefined,
       removals: 1,
     },
   ])(
     'recovers access when pruning a selected folder rejects with $code',
-    async ({ code, state, folder, body, removals }) => {
+    async ({ code, state, removals }) => {
       expect.hasAssertions();
       const imap = createSyntheticImap();
       imap.addFolder('Archive');
@@ -180,15 +175,14 @@ describe('imap body-cache pruning', () => {
       const message = firstMessage(inbox.folder('Archive'));
       const release = inbox.retainMessage(message.id);
       await inbox.readMessage(message.id);
-      const pruning = vi
-        .spyOn(imap.native, 'retainMessageBodies')
-        .mockRejectedValueOnce({ code });
+      vi.spyOn(imap.native, 'retainMessageBodies').mockRejectedValueOnce({
+        code,
+      });
       await inbox.openFolder('Archive');
       expect(inbox.getSnapshot()).toMatchObject(state);
-      expect(inbox.folder('Archive')).toMatchObject(folder);
-      expect(inbox.messageBody(message.id)?.kind).toBe(body);
+      expect(inbox.folder('Archive')).toMatchObject({ kind: 'failed' });
+      expect(inbox.messageBody(message.id)).toBeUndefined();
       expect(removed).toBe(removals);
-      pruning.mockRestore();
       release();
     },
   );
