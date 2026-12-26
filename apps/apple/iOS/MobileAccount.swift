@@ -2738,7 +2738,7 @@
         Button(text("onboarding.back")) { dismiss() }
           .buttonStyle(QuietButton(colors: colors, regular: true))
       } confirm: {
-        IMAPSignIn(busy: busy, enabled: form.setup != nil) {
+        IMAPSignIn(regular: regular, busy: busy, enabled: form.setup != nil) {
           // A sender whose fields are hidden signs in as the incoming account.
           if !ownSender { form.smtpPassword = "" }
           connect(form)
@@ -2873,7 +2873,7 @@
         Button(text("onboarding.back")) { dismiss() }
           .buttonStyle(QuietButton(colors: colors, regular: true))
       } confirm: {
-        IMAPSignIn(busy: busy, enabled: !password.isEmpty) {
+        IMAPSignIn(regular: regular, busy: busy, enabled: !password.isEmpty) {
           connect(password, smtpPassword)
           password = ""
           smtpPassword = ""
@@ -2914,22 +2914,37 @@
   }
 
   private struct IMAPSignIn: View {
+    let regular: Bool
     let busy: Bool
     let enabled: Bool
     let action: () -> Void
     private let colors = AccountColors()
 
     var body: some View {
-      if busy {
-        ProgressView().accessibilityLabel(text("imap.connecting"))
+      if busy, !regular {
+        spinner
       } else {
-        Button(action: action) {
+        let button = Button(action: action) {
           // The system otherwise picks a dark label on the accent.
           Text(text("imap.signIn")).fontWeight(.semibold)
-            .foregroundStyle(
-              enabled ? AnyShapeStyle(colors.accentOnFill) : AnyShapeStyle(.primary))
+            .foregroundStyle(enabled ? colors.accentOnFill : colors.disabledText)
+            .padding(.horizontal, regular && enabled ? 2 : 0)
         }.tint(colors.accent).disabled(!enabled)
+        Group {
+          if regular, !enabled {
+            // The system would fade the disabled label below the token's contrast.
+            button.buttonStyle(QuietButton(colors: colors, regular: true))
+          } else {
+            button
+          }
+        }
+        // The hidden button keeps Cancel in its place beside the spinner.
+        .opacity(busy ? 0 : 1).overlay { if busy { spinner } }
       }
+    }
+
+    private var spinner: some View {
+      ProgressView().accessibilityLabel(text("imap.connecting"))
     }
   }
 
@@ -2943,7 +2958,7 @@
 
   private struct FormPresentation: ViewModifier {
     let regular: Bool
-    // The iPad sheet that adds the first mailbox. Other forms keep the system's width and corners.
+    // The iPad sheet that adds the first mailbox.
     var setup = false
     let height: CGFloat
     @Environment(\.colorScheme) private var scheme
@@ -2952,9 +2967,9 @@
     func body(content: Content) -> some View {
       content
         // A scroll view has no ideal height, so the fitted sheet takes the form's.
-        .frame(idealWidth: setup ? 575 : nil, idealHeight: height)
-        .presentationSizing(.form.fitted(horizontal: setup, vertical: true))
-        .presentationCornerRadius(setup ? 25.3 : nil)
+        .frame(idealWidth: regular ? (setup ? 575 : 598) : nil, idealHeight: height)
+        .presentationSizing(.form.fitted(horizontal: regular, vertical: true))
+        .presentationCornerRadius(regular ? 25.3 : nil)
         .presentationBackground {
           if regular {
             // The frame's glass shows the dimmed page through it. The sheet's own glass does not.
@@ -3119,7 +3134,7 @@
         .background(regular ? colors.content : .clear, in: .rect(cornerRadius: 8))
         .overlay {
           RoundedRectangle(cornerRadius: 8)
-            .strokeBorder(regular ? colors.rule : .clear, lineWidth: 0.5)
+            .strokeBorder(regular ? colors.rule : .clear, lineWidth: MailScale.ipadList)
         }
         .frame(minHeight: 44).contentShape(Rectangle())
       }
@@ -3148,7 +3163,7 @@
             RoundedRectangle(cornerRadius: 8)
               .strokeBorder(
                 invalid ? colors.destructive : focused ? colors.accent : colors.rule,
-                lineWidth: invalid || focused ? 2 : 0.5)
+                lineWidth: invalid || focused ? 2 : MailScale.ipadList)
           }
           .frame(minHeight: 44).contentShape(Rectangle()).onTapGesture { focused = true }
           .onAppear { if focuses { focused = true } }
