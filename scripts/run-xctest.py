@@ -14,21 +14,10 @@ import threading
 import time
 
 bundle, limit, command = sys.argv[1], int(sys.argv[2]), sys.argv[3:]
-signals = (signal.SIGHUP, signal.SIGINT, signal.SIGTERM)
-
-
-def interrupt(received, _):
-    ignore_signals()
-    sys.exit(128 + received)
-
-
-def ignore_signals():
-    for number in signals:
-        signal.signal(number, signal.SIG_IGN)
-
-
-for number in signals:
-    signal.signal(number, interrupt)
+# A handler that raised could end this script before it stops the command.
+received = []
+for number in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+    signal.signal(number, lambda number, _: received.append(number))
 # Only file access: a journey answers the Contacts prompt itself.
 prompt = re.compile(r'AUTHREQ_PROMPTING: .*service=(kTCCServiceSystemPolicy\w+).*' + re.escape(bundle))
 services = []
@@ -60,14 +49,13 @@ log = subprocess.Popen(
 test = subprocess.Popen(command, start_new_session=True)
 threading.Thread(target=watch, daemon=True).start()
 deadline = time.monotonic() + limit
-try:
-    while (status := test.poll()) is None and not services and time.monotonic() < deadline:
-        time.sleep(0.2)
-finally:
-    ignore_signals()
-    log.terminate()
-    # Also after a normal exit, for the children it left.
-    stop()
+while (status := test.poll()) is None and not (services or received) and time.monotonic() < deadline:
+    time.sleep(0.2)
+log.terminate()
+# Also after a normal exit, for the children it left.
+stop()
+if received:
+    sys.exit(128 + received[0])
 if status is None and not services:
     status = 124
     print(f'Stopped the test run: it did not finish within {limit} s. '
