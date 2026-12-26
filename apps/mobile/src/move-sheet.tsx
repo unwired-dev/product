@@ -469,7 +469,7 @@ export function MoveSheet({
   onClose,
 }: {
   readonly open: boolean;
-  readonly message: Readonly<{ sender: string; subject: string }>;
+  readonly message: Readonly<{ id: string; sender: string; subject: string }>;
   readonly destinations: readonly Destination[];
   // Shown when no destination can be chosen.
   readonly empty?: string | undefined;
@@ -484,17 +484,20 @@ export function MoveSheet({
   const provider = useProviderName();
   const { width, height } = useWindowDimensions();
   const { bottom } = useSafeAreaInsets();
+  // A choice belongs to the message's id: marking it read or a sync while the sheet dismisses makes
+  // another object for the same message.
+  const { id: messageId } = message;
   const pending = useRef<
-    Readonly<{ message: typeof message; id: string }> | undefined
+    Readonly<{ messageId: string; id: string }> | undefined
   >(undefined);
-  const owner = useRef<typeof message | undefined>(undefined);
+  const owner = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
-    owner.current = message;
+    owner.current = messageId;
     return () => {
       owner.current = undefined;
       pending.current = undefined;
     };
-  }, [message]);
+  }, [messageId]);
   // The sheet keeps itself above the keyboard; searching in landscape leaves it little height.
   const [searching, setSearching] = useState(false);
   const landscapeKeyboard = searching && width > height;
@@ -511,10 +514,10 @@ export function MoveSheet({
   const needle = query.trim().toLocaleLowerCase();
   const shown = rowsFor(destinations, needle);
   const choose = (id: string) => {
-    if (!open || owner.current !== message || pending.current !== undefined) {
+    if (!open || owner.current !== messageId || pending.current !== undefined) {
       return;
     }
-    pending.current = { message, id };
+    pending.current = { messageId, id };
     onClose();
   };
   const account = mailbox?.address ?? provider;
@@ -539,8 +542,8 @@ export function MoveSheet({
           pending.current = undefined;
           if (
             !open &&
-            owner.current === message &&
-            selected?.message === message
+            owner.current === messageId &&
+            selected?.messageId === messageId
           ) {
             onMove(selected.id);
           }

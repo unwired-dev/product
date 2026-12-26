@@ -1,3 +1,4 @@
+import type * as SwiftUI from '@expo/ui/swift-ui';
 import type {
   MarkRead,
   NativeInboxPreferences,
@@ -21,6 +22,7 @@ import {
   ReadingPreferencesContext,
 } from '../src/mark-read.tsx';
 import { MessageDetail, ThreadView } from '../src/message-detail.tsx';
+import { ReplySheet } from '../src/reply-sheet.tsx';
 
 // oxlint-disable-next-line vitest/prefer-import-in-mock -- Jest's host adapter boundary.
 jest.mock('../src/private-storage.ts', () => ({
@@ -95,6 +97,7 @@ const choose = async (label: RegExp, title: string) => {
 const mailbox = async (provider: 'gmail' | 'imap') => {
   if (provider === 'imap') {
     const imap = createSyntheticImap({ address: 'alex@example.invalid' });
+    imap.addFolder('Receipts');
     const uid = imap.deliver('INBOX', { subject: 'Report', body: 'Numbers.' });
     const inbox = createImapInbox(imap.native);
     await inbox.load();
@@ -102,6 +105,7 @@ const mailbox = async (provider: 'gmail' | 'imap') => {
       inbox,
       id: `7.${uid}.INBOX`,
       read: () => imap.server.changes.includes(`read INBOX ${uid}`),
+      changes: imap.server.changes,
     };
   }
   const gmail = createSyntheticGmail();
@@ -115,6 +119,7 @@ const mailbox = async (provider: 'gmail' | 'imap') => {
       gmail.modifies.some(
         (change) => change.id === id && change.remove.includes('UNREAD'),
       ),
+    changes: [],
   };
 };
 
@@ -315,4 +320,84 @@ describe('opening a message with each Mark as Read choice', () => {
       });
     },
   );
+
+  // SwiftUI reports a sheet's dismissal only after its animation, when the test calls `dismissed`.
+  const slowSheet = () => {
+    let onDismissed: (() => void) | undefined = undefined;
+    const sheet = jest
+      .spyOn(
+        jest.requireMock<typeof SwiftUI>('@expo/ui/swift-ui'),
+        'BottomSheet',
+      )
+      .mockImplementation(({ children, onDismiss }) => {
+        onDismissed = onDismiss;
+        return <>{children}</>;
+      });
+    return {
+      dismissed: async () => {
+        await act(async () => {
+          onDismissed?.();
+        });
+      },
+      restore: () => {
+        sheet.mockRestore();
+      },
+    };
+  };
+
+  it('moves the message chosen in the Move sheet when it is marked read while the sheet dismisses', async () => {
+    expect.hasAssertions();
+    const sheet = slowSheet();
+    const initial = AppState.currentState;
+    // The person is using Unwired.
+    AppState.currentState = 'active';
+    try {
+      const reader = await open('imap', 'afterTwoSeconds');
+      await wait(1900);
+      await fireEvent.press(screen.getByRole('button', { name: 'Folders' }));
+      await fireEvent.press(
+        screen.getByRole('button', { name: 'Move to Receipts' }),
+      );
+      await wait(200);
+      const read = reader.read();
+      await sheet.dismissed();
+      await wait(0);
+      expect({ read, changes: reader.changes }).toStrictEqual({
+        read: true,
+        changes: ['read INBOX 1', 'move INBOX 1 Receipts'],
+      });
+    } finally {
+      AppState.currentState = initial;
+      jest.useRealTimers();
+      sheet.restore();
+    }
+  });
+
+  it('keeps a Reply sheet choice when its message is marked read while the sheet dismisses, not when another message replaces it', async () => {
+    expect.hasAssertions();
+    const sheet = slowSheet();
+    const responses: string[] = [];
+    const draw = (id: string, isOpen: boolean) => (
+      <ReplySheet
+        open={isOpen}
+        message={{ id, sender: 'Ana', subject: 'Report' }}
+        onResponse={(kind) => {
+          responses.push(`${id} ${kind}`);
+        }}
+        onClose={() => undefined}
+      />
+    );
+    try {
+      for (const after of ['first', 'second']) {
+        const app = await render(draw('first', true));
+        await fireEvent.press(screen.getByRole('button', { name: 'Reply' }));
+        await app.rerender(draw(after, false));
+        await sheet.dismissed();
+        await app.unmount();
+      }
+      expect(responses).toStrictEqual(['first reply']);
+    } finally {
+      sheet.restore();
+    }
+  });
 });
