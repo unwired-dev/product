@@ -1087,6 +1087,43 @@ private final class Receiver: URLProtocol, @unchecked Sendable {
   }
 }
 
+@Test @MainActor func retryShowsANewerSignatureBeforeAnEditReplacesIt() async throws {
+  let server = DeliveryFixture().server
+  var stored: (body: [Draft.Block], revision: Double) = (Draft.paragraphs("First"), 1)
+  let settings = WritingSettings(
+    preferences: PreferenceStore(ScenarioPreferences(), account: server.scope.account),
+    templates: TemplateFixture().store
+  ) { _, _ in
+    (String(decoding: try JSONEncoder().encode(stored.body), as: UTF8.self), stored.revision)
+  }
+  var offline = true
+  // As in the vault, a save replaces only the revision that it names.
+  let perform: SignatureEditor.Perform = { command in
+    guard case .signature(_, _, let body?, let revision) = command, !offline else {
+      throw SessionFailure.offline
+    }
+    guard revision == stored.revision else { throw SyncFailure.changed }
+    stored = (body, stored.revision + 1)
+  }
+  let worker = MailboxWorker(mailbox: server, profile: "personal")
+  let editor = SignatureEditor(settings)
+  editor.select(WritingSettings.Identity(InboxConnection(address: "a@b.c", worker: worker) {}))
+  editor.document.text = AttributedString("Mine")
+  await editor.save(perform: perform)?.value
+  #expect(editor.failed && editor.document.blocks.text == "First")
+
+  offline = false
+  stored = (Draft.paragraphs("Second device"), 2)
+  editor.refresh()
+  await editor.retry(perform: perform)?.value
+  #expect(stored.body.text == "Second device")
+  #expect(editor.failed && editor.document.blocks.text == "Second device")
+
+  await editor.retry(perform: perform)?.value
+  #expect(stored.body.text == "Mine" && stored.revision == 3)
+  #expect(!editor.failed && editor.document.blocks.text == "Mine")
+}
+
 #if os(macOS)
   @Test(.hangLimit) @MainActor func previewLengthRetriesWithoutChangingReading()
     async throws
