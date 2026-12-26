@@ -2,6 +2,7 @@ import { inspect } from 'node:util';
 
 import type { GmailInboxState, GmailMessage } from '../src/inbox-store.ts';
 
+import { blockedAddress } from '../src/blocked-senders.ts';
 import { gmailAction } from '../src/gmail-actions.ts';
 import { createInboxStore, threadMessages } from '../src/inbox-store.ts';
 import { createSyntheticGmail } from '../src/testing/gmail-mailbox.ts';
@@ -173,6 +174,11 @@ describe('synchronizing a Gmail Inbox', () => {
     const gmail = createSyntheticGmail({ messages: 0 });
     gmail.deliver({ from: `Maya${spaces}<maya@example.invalid>` });
     gmail.deliver({ from: `Oliver${spaces}x` });
+    // Escaped quotes that never close.
+    const quotes = 50_000;
+    gmail.deliver({
+      from: `"${String.raw`\"`.repeat(quotes)}\\<oliver@example.invalid>`,
+    });
     const inbox = createInboxStore(gmail.native);
     await inbox.load();
     expect(
@@ -181,8 +187,92 @@ describe('synchronizing a Gmail Inbox', () => {
         address,
       })),
     ).toStrictEqual([
+      { sender: '"'.repeat(quotes), address: 'oliver@example.invalid' },
       { sender: `Oliver${spaces}x`, address: `Oliver${spaces}x` },
       { sender: 'Maya', address: 'maya@example.invalid' },
+    ]);
+  });
+
+  it('finds the address a block matches behind any display name', async () => {
+    expect.hasAssertions();
+    const address = 'maya@example.invalid';
+    const senders = [
+      [String.raw`"Maya \"MC\" Chen" <${address}>`, 'Maya "MC" Chen'],
+      [`"Studio <support>" <${address}>`, 'Studio <support>'],
+      [`Maya "MC" Chen <${address}>`, 'Maya MC Chen'],
+      [`"Maya" (work) <${address}>`, 'Maya (work)'],
+      [`"Maya" <${address}> (work)`, 'Maya'],
+      [`${address} (Maya Chen)`, address],
+      [`"Maya <${address}>`, 'Maya'],
+    ] as const;
+    const gmail = createSyntheticGmail({ messages: 0 });
+    for (const [from] of senders) {
+      gmail.deliver({ from });
+    }
+    const inbox = createInboxStore(gmail.native);
+    await inbox.load();
+    expect(
+      ready(inbox.getSnapshot()).messages.map((message) => ({
+        sender: message.sender,
+        blocked: blockedAddress(message.address),
+      })),
+    ).toStrictEqual(
+      senders.map(([, sender]) => ({ sender, blocked: address })).toReversed(),
+    );
+  });
+
+  it('names no single address to block for a sender header with several mailboxes', async () => {
+    expect.hasAssertions();
+    const other = 'Other <other@example.invalid>';
+    const several = [
+      `"Company" <real@example.invalid>, ${other}`,
+      `Company <real@example.invalid>, ${other} (work)`,
+      `real@example.invalid, ${other}`,
+      `real@example.invalid; ${other}`,
+      `real@example.invalid (a, b), ${other}`,
+      `"real"@example.invalid, ${other}`,
+      `real(comment)@example.invalid, ${other}`,
+      `real@\r\n example.invalid, ${other}`,
+      `real (a) @ (b) example (c).invalid, ${other}`,
+      `"Company <real@example.invalid>, ${other}`,
+      `Company (work <real@example.invalid>, ${other}`,
+      `Company <real@example.invalid> ${other}`,
+      // A domain literal, or a space or comment after the `@` or a dot of the domain.
+      `real(comment)@[IPv6:2001:db8::1], ${other}`,
+      `real @ [192.0.2.1], ${other}`,
+      `real@\r\n example.\r\n invalid, ${other}`,
+      `real@ example. invalid, ${other}`,
+      `real(a)@example.(b) invalid, ${other}`,
+      `real @\r\n example.\r\n invalid, ${other}`,
+      `real(comment)@localhost, ${other}`,
+      `"real" @localhost, ${other}`,
+      `"real" @ localhost; ${other}`,
+      `real(comment)@[IPv6:2001:db8::1], "Acme <support>" ${other.slice(6)}`,
+    ];
+    // A comma in a name, a quoted name or a comment separates nothing.
+    const single = [
+      `"Company, real@example.invalid" ${other.slice(6)}`,
+      `Company (a, real@example.invalid) ${other.slice(6)}`,
+      `Company, Other ${other.slice(6)}`,
+      `real@example.invalid ${other.slice(6)}`,
+      `Company @ Work, Inc. ${other.slice(6)}`,
+      `Company @ St. Marks, London ${other.slice(6)}`,
+      `Company @ St. Marks, London\r\n ${other.slice(6)}`,
+      `Company @Work, Inc. ${other.slice(6)}`,
+    ];
+    const gmail = createSyntheticGmail({ messages: 0 });
+    for (const from of [...several, ...single]) {
+      gmail.deliver({ from });
+    }
+    const inbox = createInboxStore(gmail.native);
+    await inbox.load();
+    expect(
+      ready(inbox.getSnapshot())
+        .messages.map((message) => blockedAddress(message.address))
+        .toReversed(),
+    ).toStrictEqual([
+      ...several.map(() => undefined),
+      ...single.map(() => 'other@example.invalid'),
     ]);
   });
 

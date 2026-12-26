@@ -1234,6 +1234,47 @@ describe('meeting invitations', () => {
     close();
   });
 
+  it.each([
+    [{ status: 400 }, 'unknown'],
+    [{ code: 'mailbox-invalidated' }, 'unknown'],
+    [{ status: 401 }, 'authentication'],
+  ] as const)(
+    'keeps asking after an unknown delivery when responding again fails with %o',
+    async (failure, kind) => {
+      expect.hasAssertions();
+      const { gmail, id, invitation, responses, close } = await invited();
+      gmail.failSend({ lost: true });
+      await responses.respond(invitation, 'accepted', english);
+      const unknown = responses.state(invitation);
+      gmail.failSend(failure);
+      await responses.respondAgain(invitation, 'declined', english);
+
+      expect(responses.state(invitation).kind).toBe(kind);
+
+      await responses.respond(invitation, 'declined', english);
+
+      // Failing again resolves the first delivery no more than failing once.
+      gmail.failSend(failure);
+      await responses.respondAgain(invitation, 'declined', english);
+      responses.signedIn(invitation);
+      await responses.respond(invitation, 'declined', english);
+
+      expect(gmail.sends).toHaveLength(1);
+      expect(responses.state(invitation)).toStrictEqual(unknown);
+
+      close();
+      const later = await relaunched(gmail, id);
+
+      expect(later.responses.state(invitation)).toStrictEqual(unknown);
+
+      await later.responses.respondAgain(invitation, 'declined', english);
+
+      expect(gmail.sends).toHaveLength(2);
+
+      later.close();
+    },
+  );
+
   it('restores unknown delivery when saving the confirmation fails and checks it without resending', async () => {
     expect.hasAssertions();
     let refuseConfirmation: () => void = () => undefined;
@@ -1457,6 +1498,27 @@ describe('meeting invitations', () => {
 
     expect(gmail.sends).toHaveLength(1);
     expect(responses.state(invitation)).toMatchObject({ kind: 'sent' });
+
+    close();
+  });
+
+  it('shows the delivered response again after signing in to change it', async () => {
+    expect.hasAssertions();
+    const { gmail, invitation, responses, close } = await invited();
+    await responses.respond(invitation, 'accepted', english);
+    gmail.failSend({ status: 401 });
+    await responses.respond(invitation, 'declined', english);
+
+    responses.signedIn(invitation);
+
+    expect(responses.state(invitation)).toMatchObject({
+      kind: 'sent',
+      choice: 'accepted',
+    });
+
+    await responses.respond(invitation, 'accepted', english);
+
+    expect(gmail.sends).toHaveLength(1);
 
     close();
   });

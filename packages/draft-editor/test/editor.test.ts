@@ -33,6 +33,7 @@ import { AllSelection, NodeSelection, TextSelection } from '@tiptap/pm/state';
 import { CellSelection, TableMap } from '@tiptap/pm/tables';
 import * as Arr from 'effect/Array';
 import * as Fn from 'effect/Function';
+import * as EffectSchema from 'effect/Schema';
 
 import type { Command, Update } from '../src/messages.ts';
 
@@ -320,6 +321,13 @@ describe('the Tiptap evaluation page', () => {
     expect(page).toMatch(
       /\.draft-focused-cell \{ outline: 2px solid #3A3D44; outline-offset: -2px; \}/u,
     );
+  });
+
+  it('bundles no schema library', () => {
+    expect.hasAssertions();
+    // Every schema carries this identifier, which survives minification.
+    expect(EffectSchema.String).toHaveProperty('~effect/Schema/Schema');
+    expect(pageHtml()).not.toContain('~effect/Schema');
   });
 
   it('keeps any case of `</script` and `<!--` in its script from ending or escaping the element', () => {

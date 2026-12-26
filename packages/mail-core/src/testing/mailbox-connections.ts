@@ -172,21 +172,25 @@ export function syntheticConnections(
         request,
       ) ?? missing(),
     openRemoteContent: (mailbox, resource) =>
-      of(mailbox.connection)?.openRemoteContent(mailbox, resource) ?? missing(),
-    touchRemoteContent: (mailbox, resource) =>
-      of(mailbox.connection)?.touchRemoteContent(mailbox, resource) ??
-      missing(),
-    fetchRemoteContent: (mailbox, url, request) =>
-      of(mailbox.connection)?.fetchRemoteContent(mailbox, url, request) ??
-      missing(),
-    cancelRemoteContent: (mailbox, session, finished) =>
-      of(mailbox.connection)?.cancelRemoteContent(mailbox, session, finished) ??
-      missing(),
-    commitRemoteContent: (mailbox, resource, admission) =>
-      of(mailbox.connection)?.commitRemoteContent(
+      (server(mailbox.connection) ?? of(mailbox.connection))?.openRemoteContent(
         mailbox,
         resource,
-        admission,
       ) ?? missing(),
+    touchRemoteContent: (mailbox, resource) =>
+      (
+        server(mailbox.connection) ?? of(mailbox.connection)
+      )?.touchRemoteContent(mailbox, resource) ?? missing(),
+    fetchRemoteContent: (mailbox, url, request) =>
+      (
+        server(mailbox.connection) ?? of(mailbox.connection)
+      )?.fetchRemoteContent(mailbox, url, request) ?? missing(),
+    cancelRemoteContent: (mailbox, session, finished) =>
+      (
+        server(mailbox.connection) ?? of(mailbox.connection)
+      )?.cancelRemoteContent(mailbox, session, finished) ?? missing(),
+    commitRemoteContent: (mailbox, resource, admission) =>
+      (
+        server(mailbox.connection) ?? of(mailbox.connection)
+      )?.commitRemoteContent(mailbox, resource, admission) ?? missing(),
   };
 }

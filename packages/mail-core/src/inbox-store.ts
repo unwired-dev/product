@@ -5170,18 +5170,23 @@ export function createInboxStore(
         viewBodies.get(reader) ?? (body?.kind === 'ready' ? loadingBody : body)
       );
     },
-    // Visible readers keep their body while other windows open additional mail.
-    retainMessage: (id: string, reader?: symbol) => {
+    // Visible readers keep their body while other windows open additional mail. A `hold` keeps it
+    // without showing it, so it takes none of the image budget.
+    retainMessage: (id: string, reader?: symbol | 'hold') => {
       const retainedOwner = owner;
       endedReaders.delete(id);
       readers.set(id, (readers.get(id) ?? 0) + 1);
       if (reader === undefined) {
         legacyReaders.set(id, (legacyReaders.get(id) ?? 0) + 1);
-      } else {
+      } else if (reader !== 'hold') {
         viewReaders.set(reader, id);
       }
       const document = documents.get(id);
-      if (document !== undefined && bodies.get(id)?.kind === 'ready') {
+      if (
+        reader !== 'hold' &&
+        document !== undefined &&
+        bodies.get(id)?.kind === 'ready'
+      ) {
         if (reader === undefined) {
           setBody(id, {
             kind: 'ready',
@@ -5206,7 +5211,9 @@ export function createInboxStore(
           return;
         }
         released = true;
-        releaseReader(id, reader);
+        if (reader !== 'hold') {
+          releaseReader(id, reader);
+        }
         const count = (readers.get(id) ?? 1) - 1;
         if (count <= 0) {
           readers.delete(id);

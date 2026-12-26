@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 
 import type { ImapInbox } from '../src/imap-inbox.ts';
+import type { GmailInbox } from '../src/inbox-store.ts';
 
 import { createImapInbox } from '../src/imap-inbox.ts';
 import { createBodyLoads, createInboxStore } from '../src/inbox-store.ts';
+import { forwardedAttachments } from '../src/responses.ts';
 import { createSyntheticGmail } from '../src/testing/gmail-mailbox.ts';
 import { createSyntheticImap } from '../src/testing/imap-mailbox.ts';
 import { png } from './remote-content-fixture.ts';
@@ -11,7 +13,17 @@ import { png } from './remote-content-fixture.ts';
 // A complete 16 Mi-pixel PNG, small on the wire but large when a reader decodes it.
 const image = png(4096, 4096);
 
-const cached = (id: string, copies: number) => ({
+const report = {
+  locator: '0.1',
+  name: 'report.pdf',
+  mimeType: 'application/pdf',
+  size: 5,
+};
+const cached = (
+  id: string,
+  copies: number,
+  attachments: ReadonlyArray<typeof report> = [],
+) => ({
   document: JSON.stringify({
     version: 2,
     id,
@@ -29,6 +41,7 @@ const cached = (id: string, copies: number) => ({
       ],
       refused: [],
     },
+    attachments,
   }),
 });
 const photo = 'https://images.example/photo.png';
@@ -47,11 +60,43 @@ const firstId = (inbox: ImapInbox) => {
   assert.ok(message);
   return message.id;
 };
-const rich = (inbox: ImapInbox, id: string, reader?: symbol) => {
+const rich = (
+  inbox: Pick<ImapInbox | GmailInbox, 'messageBody'>,
+  id: string,
+  reader?: symbol,
+) => {
   const state = inbox.messageBody(id, reader);
   assert.equal(state?.kind, 'ready');
   assert.ok(state.presentation.rich);
   return state.presentation.rich;
+};
+
+// Two listed messages, each an image that takes half the budget and a file, in one store.
+const twoPhotos = {
+  Gmail: async () => {
+    const gmail = createSyntheticGmail();
+    const ids = [gmail.deliver({}), gmail.deliver({})] as const;
+    gmail.native.openMessageBody = (_scope, id) =>
+      Promise.resolve(cached(id, 1, [report]));
+    const inbox = createInboxStore(gmail.native);
+    await inbox.load();
+    return { inbox, ids };
+  },
+  IMAP: async () => {
+    const imap = createSyntheticImap();
+    imap.deliver('INBOX', { subject: 'Older' });
+    imap.deliver('INBOX', { subject: 'Newer' });
+    vi.spyOn(imap.native, 'openMessageBody').mockImplementation((_scope, id) =>
+      Promise.resolve(cached(id, 1, [report])),
+    );
+    const inbox = createImapInbox(imap.native);
+    await inbox.load();
+    const state = inbox.getSnapshot();
+    assert.equal(state.kind, 'ready');
+    const [newer, older] = state.messages;
+    assert.ok(newer && older);
+    return { inbox, ids: [older.id, newer.id] as const };
+  },
 };
 
 describe('imap reader image and lifetime boundaries', () => {
@@ -301,6 +346,35 @@ describe('imap reader image and lifetime boundaries', () => {
     closeHolder();
     closeWaiting();
   });
+
+  it.each(['Gmail', 'IMAP'] as const)(
+    "shows another %s message's images while a forwarded message waits for its files",
+    async (provider) => {
+      expect.hasAssertions();
+      const {
+        inbox,
+        ids: [forwarded, other],
+      } = await twoPhotos[provider]();
+      const first = Symbol('first window');
+      const second = Symbol('second window');
+      const closeFirst = inbox.retainMessage(forwarded, first);
+      await inbox.readMessage(forwarded);
+      const { release } = await forwardedAttachments(inbox, {
+        mailbox: 'connection',
+        id: forwarded,
+        keep: true,
+      });
+      const closeSecond = inbox.retainMessage(other, second);
+      await inbox.readMessage(other);
+      expect(rich(inbox, other, second).document).toContain('data:image/png');
+      // The forwarded message stays read after its window closes, until its files are given up.
+      closeFirst();
+      expect(inbox.messageBody(forwarded)?.kind).toBe('ready');
+      release();
+      expect(inbox.messageBody(forwarded)).toBeUndefined();
+      closeSecond();
+    },
+  );
 
   it('retries the surviving legacy readers with their reduced image cost', async () => {
     expect.hasAssertions();

@@ -2039,6 +2039,71 @@ describe('searching IMAP mail at the server', () => {
     }
   });
 
+  it('keeps the current matches of a search that ends as the app reopens the same mailbox', async () => {
+    expect.hasAssertions();
+    const imap = organizedServer();
+    imap.deliver('Projects', { subject: 'Invoice found only by search' });
+    imap.deliver('INBOX', { subject: 'Invoice at a retired identity' });
+    imap.cache.owner = 'owner-1';
+    let reopening = false;
+    const inbox = createImapInbox({
+      ...imap.native,
+      imapClose: async (...args) => {
+        await imap.native.imapClose(...args);
+        // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the search's own session ends in a restore.
+        if (reopening) {
+          reopening = false;
+          // A foreground restore renews the generation of the same mailbox.
+          imap.cache.generation = 'generation-2';
+          // The server renumbered the Inbox since the search read it.
+          imap.renumber('INBOX');
+          await inbox.load();
+        }
+      },
+    });
+    try {
+      await inbox.load();
+      reopening = true;
+      await expect(inbox.searchGmail('invoice')).resolves.toMatchObject({
+        kind: 'found',
+        messages: [{ subject: 'Invoice found only by search' }],
+        // The renumbered Inbox was not searched as it is now.
+        limited: true,
+      });
+      expect(ready(inbox.getSnapshot()).found).toHaveLength(1);
+    } finally {
+      inbox.forget();
+    }
+  });
+
+  it.each([
+    { how: 'a refresh', generation: 'generation-1' },
+    { how: 'a reopen of the same mailbox', generation: 'generation-2' },
+  ])(
+    'drops the search results of a renumbered folder after $how',
+    async ({ generation }) => {
+      expect.hasAssertions();
+      const imap = organizedServer();
+      imap.deliver('Projects', { subject: 'Invoice found only by search' });
+      imap.deliver('INBOX', { subject: 'Invoice at a retired identity' });
+      imap.cache.owner = 'owner-1';
+      const inbox = createImapInbox(imap.native);
+      try {
+        await inbox.load();
+        await inbox.searchGmail('invoice');
+        expect(ready(inbox.getSnapshot()).found).toHaveLength(2);
+        imap.cache.generation = generation;
+        imap.renumber('INBOX');
+        await inbox.load();
+        expect(
+          ready(inbox.getSnapshot()).found?.map(({ subject }) => subject),
+        ).toStrictEqual(['Invoice found only by search']);
+      } finally {
+        inbox.forget();
+      }
+    },
+  );
+
   it('shows a flag change to a search result at once, before the server confirms it', async () => {
     expect.hasAssertions();
     const imap = organizedServer();
@@ -2276,6 +2341,24 @@ describe('searching IMAP mail at the server', () => {
       [2, 0],
     );
   });
+
+  it.each(['imap-interrupted', 'imap-rejected', 'imap-unsupported'])(
+    'names the native code %s when it logs a failed search',
+    async (code) => {
+      expect.hasAssertions();
+      const logs = vi.spyOn(console, 'error').mockReturnValue(undefined);
+      const imap = organizedServer();
+      const inbox = createImapInbox(imap.native);
+      await inbox.load();
+      vi.spyOn(imap.native, 'imapSearch').mockRejectedValueOnce({ code });
+      await inbox.searchGmail('invoice');
+      expect(logs).toHaveBeenCalledWith(
+        expect.any(String),
+        'IMAP search failed:',
+        `code ${code}`,
+      );
+    },
+  );
 });
 
 describe('keeping IMAP mail fresh with IDLE', () => {

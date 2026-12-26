@@ -399,7 +399,7 @@ export async function forwardedAttachments(
   const downloadable = listed.filter(({ state }) => state.kind !== 'oversized');
   // The message stays read until each file's first download is held, or no Draft took the file,
   // also once its reader closed.
-  const reading = inbox.retainMessage(id);
+  const reading = inbox.retainMessage(id, 'hold');
   let left = downloadable.length;
   const settle = () => {
     left -= 1;
@@ -480,7 +480,7 @@ export async function forwardedAttachments(
     // in its place, with no other file of the same name, type and size, it is not downloaded.
     const again = async (progress?: DownloadProgress) => {
       const current = inboxOf?.() ?? inbox;
-      const retained = current.retainMessage(id);
+      const retained = current.retainMessage(id, 'hold');
       try {
         await current.readMessage(id);
         const alike = (current.messageAttachments(id) ?? []).filter(

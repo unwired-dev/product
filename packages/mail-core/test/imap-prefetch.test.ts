@@ -217,6 +217,36 @@ describe('imap recent-body prefetch', () => {
     );
   });
 
+  it.each([
+    `filename="report.txt"; filename*=UTF-8''`,
+    'filename="=?UTF-8?B?A?="',
+  ])(
+    'leaves an inline file on demand when its name decodes to nothing: %s',
+    async (parameters) => {
+      expect.hasAssertions();
+      const { imap } = recentInbox();
+      const uid = imap.deliver('INBOX', {
+        subject: 'Report',
+        raw: rawWith(
+          'Report',
+          `Content-Type: text/plain\r\nContent-Disposition: inline; ${parameters}`,
+          'Report file',
+        ),
+        received: now - 60_000,
+      });
+      const inbox = createImapInbox(imap.native);
+      onTestFinished(() => {
+        inbox.forget();
+      });
+      await inbox.load();
+      await vi.waitFor(() => {
+        expect(imap.tiers.size).toBe(4);
+      });
+      expect(imap.tiers.get(`7.${uid}.INBOX`)).toBe('excluded');
+      expect(imap.server.reads).not.toContain(`message INBOX ${uid}`);
+    },
+  );
+
   it('opens prefetched bodies offline and reads nothing again at the next synchronization', async () => {
     expect.hasAssertions();
     const { imap, inbox, ids } = await prefetched();

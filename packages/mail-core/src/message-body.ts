@@ -225,16 +225,28 @@ const commentEnd = (value: string, from: number) => {
   return depth === 0 ? at : undefined;
 };
 
-// Parenthesis offsets outside quoted strings, found in one pass. A quoted string that never closes
-// is ordinary text, and so is every later quote its scan consumed as an escape: rescanning from
-// those would be quadratic in sender-controlled text.
-function* commentDelimiters(value: string) {
+// The comments, stray parentheses and semicolons outside quoted strings, found in one pass, each with
+// the offset after it; a stray parenthesis and a comment that never closes have none. A quoted
+// string that never closes is ordinary text, and so is every later quote its scan consumed as an
+// escape: rescanning from those would be quadratic in sender-controlled text.
+function* headerDelimiters(value: string) {
   const quoted = /"(?:\\.|[^"\\])*/uy;
   let unterminated = -1;
+  let unclosed = false;
   for (let at = 0; at < value.length; at += 1) {
-    if (value[at] === '(' || value[at] === ')') {
-      yield at;
-    } else if (value[at] === '"' && at > unterminated) {
+    const character = value[at];
+    if (character === ';') {
+      yield { at, end: at + 1 };
+    } else if (character === ')') {
+      yield { at, end: undefined };
+    } else if (character === '(') {
+      const end: number | undefined = unclosed
+        ? undefined
+        : commentEnd(value, at + 1);
+      unclosed = end === undefined;
+      yield { at, end };
+      at = (end ?? at + 1) - 1;
+    } else if (character === '"' && at > unterminated) {
       quoted.lastIndex = at;
       quoted.exec(value);
       if (value[quoted.lastIndex] === '"') {
@@ -252,14 +264,12 @@ function* commentDelimiters(value: string) {
 export const withoutComments = (value: string, separator = '') => {
   let from = 0;
   let output = '';
-  for (const delimiter of commentDelimiters(value)) {
-    if (delimiter >= from) {
-      const end =
-        value[delimiter] === '(' ? commentEnd(value, delimiter + 1) : undefined;
+  for (const { at, end } of headerDelimiters(value)) {
+    if (value[at] !== ';') {
       if (end === undefined) {
         return '';
       }
-      output += value.slice(from, delimiter) + separator;
+      output += value.slice(from, at) + separator;
       from = end;
     }
   }
@@ -637,6 +647,43 @@ export function receivedAttachments(payload: GmailPart) {
 
 const mimeToken = "[!#$%&'*+.^_`|~0-9A-Za-z-]+";
 
+// A header split at each `;` outside its quoted strings and comments.
+const headerSegments = (value: string) => {
+  const segments: string[] = [];
+  let start = 0;
+  for (const { at, end } of headerDelimiters(value)) {
+    if (value[at] === ';' && end !== undefined) {
+      segments.push(value.slice(start, at));
+      start = end;
+    }
+  }
+  return [...segments, value.slice(start)];
+};
+
+const looseParameter =
+  /^\s*(?<name>[^\s=("]+)\s*=\s*(?:"(?<quoted>(?:[^"\\]|\\.)*)"|(?<token>[^;\s]+))/u;
+
+// A header's parameters by lower-cased name as `headerParameters` separates them, but read as far
+// as they go where senders break the grammar, such as an unquoted name that is not ASCII.
+export const looseParameters = (value: string) => {
+  const parameters = new Map<string, string>();
+  for (const segment of headerSegments(value).slice(1)) {
+    // Positional, since packaged hosts can drop named capture groups.
+    const [, name = '', quoted, token = ''] =
+      looseParameter.exec(segment) ??
+      looseParameter.exec(withoutComments(segment)) ??
+      [];
+    const key = name.toLowerCase();
+    if (key !== '' && !parameters.has(key)) {
+      parameters.set(
+        key,
+        quoted?.replaceAll(/\\(?<escaped>.)/gu, '$1') ?? token,
+      );
+    }
+  }
+  return parameters;
+};
+
 // A header's parameters by lower-cased name, read structurally after its leading token: comments
 // are removed and quoted values are consumed whole, so a name inside another parameter's value or
 // a longer name that ends in it never matches. The first occurrence of a name wins.
@@ -698,19 +745,11 @@ export const partBytes = (data: string, size: number | undefined) => {
     : bytes.success;
 };
 
-// Gmail returns part bytes in the part's own charset. Legacy charsets decode through the bundled
-// WHATWG decoder, never a host decoder that may only know UTF-8. UTF-8 and a label the bundled
-// decoder cannot decode, such as a multi-byte CJK charset, decode as UTF-8, with replacement
-// characters for invalid sequences.
-const decodeText = (
-  data: string,
-  charset: string,
-  size: number | undefined,
-) => {
-  const bytes = partBytes(data, size);
-  if (bytes === undefined) {
-    return undefined;
-  }
+// Legacy charsets decode through the bundled WHATWG decoder, never a host decoder that may only know
+// UTF-8. UTF-8 and a label the bundled decoder cannot decode, such as a multi-byte CJK charset,
+// decode as UTF-8, with replacement characters for invalid sequences.
+// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Decoded bytes are only read.
+export const decodeCharset = (bytes: Uint8Array, charset: string) => {
   const encoding = normalizeEncoding(charset);
   // oxlint-disable-next-line unicorn/text-encoding-identifier-case -- WHATWG names UTF-8 `utf-8`.
   if (encoding !== null && encoding !== 'utf-8') {
@@ -721,6 +760,16 @@ const decodeText = (
     }
   }
   return new TextDecoder().decode(bytes);
+};
+
+// Gmail returns part bytes in the part's own charset.
+const decodeText = (
+  data: string,
+  charset: string,
+  size: number | undefined,
+) => {
+  const bytes = partBytes(data, size);
+  return bytes === undefined ? undefined : decodeCharset(bytes, charset);
 };
 
 class InvalidBodyEncoding extends Schema.TaggedError<
