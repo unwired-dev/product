@@ -19,12 +19,11 @@ import {
   toggleMark,
 } from '../src/semantic-document.ts';
 import { syntheticConnections } from '../src/testing/gmail-mailbox.ts';
-import { alex, connected, device } from './draft-sync-fixture.ts';
+import { alex, attachNotes, connected, device } from './draft-sync-fixture.ts';
 import { present } from './expectations.ts';
 import {
   account,
   addressed,
-  attachNotes,
   controlledClock,
   sender,
   sharedAccount,
@@ -374,7 +373,7 @@ describe('sending a Draft through the Outbox', () => {
     try {
       const mac = await device(server, account, 'mac');
       const id = await addressed(sending);
-      await attachNotes(sending, id);
+      await attachNotes(sending, id, 'notes');
       await sending.drafts.sync();
       await mac.drafts.sync();
       const original = sending.draft(id);
@@ -926,7 +925,7 @@ describe('sending a Draft through the Outbox', () => {
     const sending = await sender(server, gmail, 'phone');
     phone = sending;
     const id = await addressed(sending);
-    const notes = await attachNotes(sending, id);
+    const notes = await attachNotes(sending, id, 'notes');
     gmail.failSend({ status: 400, body: '{}' }, { status: 400, body: '{}' });
     await sending.outbox.send(() => sending.draft(id));
     const [admitted] = sending.drafts.getOutbox();

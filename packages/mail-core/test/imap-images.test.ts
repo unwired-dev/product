@@ -64,7 +64,7 @@ describe('imap reader image and lifetime boundaries', () => {
     );
     const inbox = createImapInbox(imap.native, { shared });
     await inbox.load();
-    return { inbox, id: firstId(inbox) };
+    return { imap, inbox, id: firstId(inbox) };
   };
 
   it('updates the owning Inbox after a body read reports mailbox-revoked', async () => {
@@ -287,15 +287,8 @@ describe('imap reader image and lifetime boundaries', () => {
       Promise.resolve(remoteBody(id));
     const gmailInbox = createInboxStore(gmail.native, { shared });
     await gmailInbox.load();
-    const imap = createSyntheticImap();
-    imap.deliver('INBOX', { subject: 'Photo' });
+    const { imap, inbox, id: imapId } = await photoInbox(shared);
     imap.serveRemote(photo, { data: image });
-    vi.spyOn(imap.native, 'openMessageBody').mockImplementation((_scope, id) =>
-      Promise.resolve(cached(id, 1)),
-    );
-    const inbox = createImapInbox(imap.native, { shared });
-    await inbox.load();
-    const imapId = firstId(inbox);
     const closeHolder = gmailInbox.retainMessage(gmailId);
     await gmailInbox.readMessage(gmailId);
     await gmailInbox.loadRemoteImages(gmailId, [photo], true);

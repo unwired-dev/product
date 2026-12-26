@@ -2480,11 +2480,7 @@ describe('storing Drafts', () => {
 
   it('discards a Draft after another store saved a newer revision', async () => {
     expect.hasAssertions();
-    const session = account(connected('account-a'));
-    const storage = createSyntheticDrafts(session.productAccount);
-    const first = createDrafts(storage.native, session.registration);
-    await first.load();
-    const discarded = present(await first.create(alex), 'discarded Draft');
+    const { session, storage, drafts: first, id: discarded } = await opened();
     const second = createDrafts(storage.native, session.registration);
     await second.load();
     // The first store saves again, so the second store's revision is stale.
@@ -2643,11 +2639,7 @@ describe('storing Drafts', () => {
     'publishes %s after the single stale-deletion retry and keeps the Draft retryable',
     async (code, save) => {
       expect.hasAssertions();
-      const session = account(connected('account-a'));
-      const storage = createSyntheticDrafts(session.productAccount);
-      const first = createDrafts(storage.native, session.registration);
-      await first.load();
-      const id = present(await first.create(alex), 'Draft');
+      const { session, storage, drafts: first, id } = await opened();
       let failAfterRebase = false;
       const second = createDrafts(
         {
@@ -2907,11 +2899,7 @@ describe('storing Drafts', () => {
     'rebases abandoned deletion without losing concurrent content ($subject)',
     async ({ subject, retained }) => {
       expect.hasAssertions();
-      const session = account(connected('account-a'));
-      const storage = createSyntheticDrafts(session.productAccount);
-      const first = createDrafts(storage.native, session.registration);
-      await first.load();
-      const id = present(await first.create(alex), 'Draft id');
+      const { session, storage, drafts: first, id } = await opened();
       const second = createDrafts(storage.native, session.registration);
       await second.load();
       const empty = present(draftOf(second.getSnapshot(), id), 'other editor');

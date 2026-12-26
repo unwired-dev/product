@@ -11,12 +11,11 @@ import type {
 import { createDrafts } from '../src/drafts.ts';
 import { createOutbox, outboxCopy, undoSendWindow } from '../src/outbox.ts';
 import { plainText, textOf } from '../src/semantic-document.ts';
-import { connected } from './draft-sync-fixture.ts';
+import { attachNotes, connected } from './draft-sync-fixture.ts';
 import { present } from './expectations.ts';
 import {
   account,
   addressed,
-  attachNotes,
   conflictingSent,
   controlledClock,
   sender,
@@ -224,7 +223,7 @@ describe('recovering Outbox outcomes and late Send refusals', () => {
     });
     try {
       const id = await addressed(sending);
-      await attachNotes(sending, id);
+      await attachNotes(sending, id, 'notes');
 
       await expect(outbox.send(() => sending.draft(id))).resolves.toBe(
         'sender',
@@ -278,7 +277,7 @@ describe('recovering Outbox outcomes and late Send refusals', () => {
     let outbox: ReturnType<typeof createOutbox> | undefined = undefined;
     try {
       const id = await addressed(sending);
-      await attachNotes(sending, id);
+      await attachNotes(sending, id, 'notes');
       outbox = createOutbox({
         drafts: {
           ...sending.drafts,

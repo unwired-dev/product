@@ -2012,8 +2012,8 @@ describe('microsoft downloaded history in lists and search', () => {
     });
   });
 
-  it('keeps a revealed row read when another folder caches a stale copy of it', async () => {
-    expect.hasAssertions();
+  // Projects, shown to its end, lists `moved` while the Inbox's cache keeps a stale copy of it.
+  const staleCopy = async () => {
     const graph = createGraph();
     const projects = graph.createFolder('Projects');
     const moved = defined(delivered(graph, 1, 'inbox').at(0));
@@ -2030,6 +2030,12 @@ describe('microsoft downloaded history in lists and search', () => {
     await inbox.load();
     await waitForRow(graph, { folder: projects, id: moved });
     await inbox.showOlder(projects, Infinity);
+    return { graph, projects, moved, reads, inbox };
+  };
+
+  it('keeps a revealed row read when another folder caches a stale copy of it', async () => {
+    expect.hasAssertions();
+    const { projects, moved, reads, inbox } = await staleCopy();
     const row = defined(
       listOf(inbox, projects)?.messages.find(({ id }) => id === moved),
     );
@@ -2122,22 +2128,7 @@ describe('microsoft downloaded history in lists and search', () => {
 
   it('keeps a body opened from a folder history while another folder caches a stale copy', async () => {
     expect.hasAssertions();
-    const graph = createGraph();
-    const projects = graph.createFolder('Projects');
-    const moved = defined(delivered(graph, 1, 'inbox').at(0));
-    delivered(graph, 260, projects);
-    const reads = deltaReads(graph, projects, () => {
-      graph.move(moved, projects);
-    });
-    const inbox = createInbox(reads.native);
-    await inbox.load();
-    await inbox.openView(projects);
-    await backfilled(inbox);
-    // Moved in Outlook once the Inbox's round ended, so its cache keeps a stale copy.
-    reads.arm();
-    await inbox.load();
-    await waitForRow(graph, { folder: projects, id: moved });
-    await inbox.showOlder(projects, Infinity);
+    const { graph, moved, inbox } = await staleCopy();
     await inbox.readMessage(moved);
 
     // The Inbox's next round drops its stale copy; Projects' history keeps the body.

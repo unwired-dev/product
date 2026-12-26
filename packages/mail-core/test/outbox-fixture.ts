@@ -169,28 +169,6 @@ export async function addressed(
   return id;
 }
 
-// Gives the Draft one imported file, notes.txt, and returns it.
-export async function attachNotes(
-  phone: Readonly<{
-    draft: Device['draft'];
-    drafts: Readonly<
-      Pick<Device['drafts'], 'importAsset' | 'prepare' | 'update'>
-    >;
-    storage: Readonly<Pick<Device['storage'], 'addFile'>>;
-  }>,
-  id: string,
-) {
-  const draft = phone.draft(id);
-  phone.storage.addFile('file:///notes.txt', 'notes');
-  const notes = phone.drafts.prepare({ name: 'notes.txt', type: 'text/plain' });
-  await phone.drafts.update({ ...draft, attachments: [notes] }, draft);
-  await phone.drafts.importAsset(notes, {
-    kind: 'file',
-    uri: 'file:///notes.txt',
-  });
-  return notes;
-}
-
 type Gmail = ReturnType<typeof sharedAccount>['gmail'];
 
 // A second Sent copy with the marker of the admitted message, which makes the evidence that Gmail
