@@ -464,7 +464,9 @@ for (const [scenario, platform, expected, workflowRevision] of [
             'artifacts/testflight/signing-tools/scripts',
           );
           mkdirSync(tools, { recursive: true });
-          const copied = [
+          // Live App Store Connect keys are loaded: the older checkout's copies must not run.
+          // `exit 99` fails in zsh, Ruby and as a module.
+          for (const name of [
             'testflight.zsh',
             'testflight-env.mjs',
             'archive-inventory.mjs',
@@ -472,21 +474,14 @@ for (const [scenario, platform, expected, workflowRevision] of [
             'notice-files.mjs',
             'native-licence-inventory.mjs',
             'archive-findings.mjs',
-          ];
-          for (const name of copied) {
-            cpSync(path.join(root, 'scripts', name), path.join(tools, name));
+            'testflight-notes.rb',
+          ]) {
+            const source = path.join(checkout, 'scripts', name);
+            cpSync(source, path.join(tools, name));
+            writeFileSync(source, 'exit 99\n');
           }
-          // Live App Store Connect keys are loaded: notes run from the tools copy.
-          cpSync(
-            path.join(checkout, 'scripts/testflight-notes.rb'),
-            path.join(tools, 'testflight-notes.rb'),
-          );
           // The wrapper is covered separately; exercise the workflow's actual upload command.
           writeFileSync(path.join(tools, 'testflight-signing.zsh'), '"$@"\n');
-          // Fails in zsh, Ruby and as a module: the older checkout's copies must not run.
-          for (const name of [...copied, 'testflight-notes.rb']) {
-            writeFileSync(path.join(checkout, 'scripts', name), 'exit 99\n');
-          }
           const workflow = readFileSync(
             path.join(root, '.github/workflows/testflight.yml'),
             'utf8',

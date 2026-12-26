@@ -261,7 +261,7 @@ for (let y = 0; y < height; y += 1) {
 // Always sample the original un-interpolated capture so color readings never
 // report blended resampled pixels.
 const ratio = scaleFrame && scaleApp ? scaleApp / scaleFrame : 1;
-const compare = (unit, x, y, frameFactor, appFactor) => {
+const compare = (unit, { x, y }, [frameFactor, appFactor]) => {
   const f = readPixel(framePng, x * frameFactor, y * frameFactor);
   const a = readPixel(appPng, x * appFactor, y * appFactor);
   return {
@@ -281,8 +281,8 @@ const compare = (unit, x, y, frameFactor, appFactor) => {
 };
 
 const samples = [
-  ...pxSamples.map(({ x, y }) => compare('px', x, y, 1, ratio)),
-  ...ptSamples.map(({ x, y }) => compare('pt', x, y, scaleFrame, scaleApp)),
+  ...pxSamples.map((point) => compare('px', point, [1, ratio])),
+  ...ptSamples.map((point) => compare('pt', point, [scaleFrame, scaleApp])),
 ];
 
 const outDir = path.resolve(values.out);

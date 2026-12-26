@@ -1,4 +1,5 @@
 require 'fileutils'
+require 'open3'
 require 'tmpdir'
 require_relative 'testflight-notes'
 
@@ -142,5 +143,13 @@ Dir.mktmpdir('testflight-notes-', scratchpad) do |directory|
   rescue RuntimeError => error
     assert(error.message == 'App Store Connect request failed (HTTP 403)', 'Sensitive response included in error')
   end
+  # The command names our own refusals, but not parser errors, which can quote their input.
+  script = File.join(__dir__, 'testflight-notes.rb')
+  _, reason, status = Open3.capture3('ruby', script, 'tvos', '0.1.0', '202610031234', commit)
+  assert(!status.success? && reason == "TestFlight notes failed: Invalid notes platform\n", 'Refusal reason not reported')
+  garbage = File.join(directory, 'garbage.p8')
+  File.write(garbage, 'synthetic garbage key')
+  _, reason, status = Open3.capture3({ 'ASC_KEY_PATH' => garbage }, 'ruby', script, 'macos', '0.1.0', '202610031234', commit)
+  assert(!status.success? && reason.start_with?('TestFlight notes failed; inspect'), 'Key error was not kept generic')
   puts 'Passed TestFlight notes contracts: JWT, create/update, qualification notes, platform/build scoping, processing rejection, timeout, read retries and HTTP failure'
 end

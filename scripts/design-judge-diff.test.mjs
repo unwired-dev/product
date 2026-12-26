@@ -41,7 +41,7 @@ function paintRect({ width, height, bg, rect = null }) {
   return PNG.sync.write(png);
 }
 
-function diff(frame, app, out, scaleApp, ...options) {
+function diff({ frame, app, out, scaleApp }, ...options) {
   return spawnSync(
     process.execPath,
     [
@@ -101,14 +101,11 @@ test('writes diff artifacts, tight diff bounds and sRGB samples for aligned imag
   );
 
   const result = diff(
-    framePath,
-    appPath,
-    outDir,
-    2,
+    { frame: framePath, app: appPath, out: outDir, scaleApp: 2 },
     '--sample',
-    '5,7',
+    '5, 7',
     '--sample-pt',
-    '2.5,3.5',
+    '2.5, 3.5',
     '--json',
   );
   assert.equal(result.status, 0, result.stderr);
@@ -150,7 +147,10 @@ test('resamples scale-mismatched captures and flags resampled in the report', (t
     paintRect({ width: 30, height: 30, bg: [240, 240, 240, 255] }),
   );
 
-  const result = diff(framePath, appPath, outDir, 3, '--json');
+  const result = diff(
+    { frame: framePath, app: appPath, out: outDir, scaleApp: 3 },
+    '--json',
+  );
   assert.equal(result.status, 0, result.stderr);
   const report = parseJson(result.stdout);
   assert.equal(report.exactSizeMatch, false);
@@ -178,12 +178,22 @@ test('rejects incompatible point viewports and samples original un-interpolated 
     tallAppPath,
     paintRect({ width: 30, height: 45, bg: [255, 255, 255, 255] }),
   );
-  const mismatch = diff(framePath, tallAppPath, outDir, 3);
+  const mismatch = diff({
+    frame: framePath,
+    app: tallAppPath,
+    out: outDir,
+    scaleApp: 3,
+  });
   assert.equal(mismatch.status, 1);
   assert.match(mismatch.stderr, /incompatible viewports/u);
 
   // Equal pixel dimensions with conflicting declared scales (20x20 @2x = 10pt vs @3x = 6.67pt) must fail.
-  const samePxDiffScale = diff(framePath, framePath, outDir, 3);
+  const samePxDiffScale = diff({
+    frame: framePath,
+    app: framePath,
+    out: outDir,
+    scaleApp: 3,
+  });
   assert.equal(samePxDiffScale.status, 1);
   assert.match(samePxDiffScale.stderr, /incompatible viewports/u);
 
@@ -201,12 +211,9 @@ test('rejects incompatible point viewports and samples original un-interpolated 
   }
   writeFileSync(bwAppPath, PNG.sync.write(bw));
   const sampled = diff(
-    framePath,
-    bwAppPath,
-    outDir,
-    3,
+    { frame: framePath, app: bwAppPath, out: outDir, scaleApp: 3 },
     '--sample',
-    '5,5',
+    '5, 5',
     '--json',
   );
   assert.equal(sampled.status, 0, sampled.stderr);
@@ -225,7 +232,12 @@ test('rejects incompatible point viewports and samples original un-interpolated 
   rmSync(path.join(outDir, 'report.json'), { force: true });
   symlinkSync(outsideDiff, path.join(outDir, 'diff.png'));
   symlinkSync(outsideReport, path.join(outDir, 'report.json'));
-  const rerun = diff(framePath, bwAppPath, outDir, 3);
+  const rerun = diff({
+    frame: framePath,
+    app: bwAppPath,
+    out: outDir,
+    scaleApp: 3,
+  });
   assert.equal(rerun.status, 0, rerun.stderr);
   assert.equal(readFileSync(outsideDiff, 'utf8'), 'keep-diff');
   assert.equal(readFileSync(outsideReport, 'utf8'), 'keep-report');

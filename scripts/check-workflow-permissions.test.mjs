@@ -82,13 +82,14 @@ test('fails on checkouts that keep their credentials, quoted or not', (t) => {
   );
 });
 
-test('checks the pins and checkouts of local actions', (t) => {
-  const action = (uses) => `name: Probe
+const action = (uses) => `name: Probe
 runs:
   using: composite
   steps:
     - uses: ${uses}
 `;
+
+test('checks the pins and checkouts of local actions', (t) => {
   assert.equal(
     check(t, {
       'ci.yml': workflow({ step: '- uses: ./.github/actions/pinned' }),

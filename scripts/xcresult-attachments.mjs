@@ -140,7 +140,7 @@ function exportXcresult(xcresultPath, tempExportDir) {
     return true;
   } catch (error) {
     stderr.write(
-      `xcresult-attachments: xcrun export failed: ${error.stderr?.trim() || error.message}\n`,
+      `xcresult-attachments: xcrun export failed: ${String(error.stderr ?? '').trim() || error.message}\n`,
     );
     return false;
   }

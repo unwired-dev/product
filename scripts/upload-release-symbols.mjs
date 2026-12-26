@@ -287,7 +287,7 @@ function prepareArtifacts(request) {
 }
 
 function runUpload(cli, command, context) {
-  const kind = command[3];
+  const { 3: kind } = command;
   const result = run(cli, command.slice(1), context.env);
   const outputText = redact(combinedOutput(result), context.key);
   process.stderr.write(outputText);
