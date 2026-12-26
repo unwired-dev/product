@@ -439,14 +439,10 @@ extension GmailMailboxAccess {
     guard provider == .gmail, Self.validMessage(id) else {
       throw PrivateInboxError.mailboxInvalidated
     }
-    // Gmail wraps the message in JSON as base64url, a third larger than its bytes.
-    let encodedLimit = 4 * ((40 * 1024 * 1024 + 2) / 3)
     return try await perform(preflight: false) {
-      let result = try await GmailTransport.$limit.withValue(encodedLimit + 1024 * 1024) {
-        try await store.gmail(
-          path: "messages/\(id)", query: [.init(name: "format", value: "raw")],
-          connection: connection, address: owner.address, generation: generation, gate: gate)
-      }
+      let result = try await store.gmail(
+        path: "messages/\(id)", query: [.init(name: "format", value: "raw")],
+        connection: connection, address: owner.address, generation: generation, gate: gate)
       struct Message: Decodable { let id, raw: String }
       guard let status = result["status"] as? Int, let text = result["body"] as? String else {
         throw PrivateInboxError.unavailable
@@ -454,7 +450,7 @@ extension GmailMailboxAccess {
       guard status == 200 else { throw SourceRefusal(status: status, body: text) }
       guard
         let message = try? JSONDecoder().decode(Message.self, from: Data(text.utf8)),
-        message.id == id, message.raw.utf8.count <= encodedLimit
+        message.id == id, message.raw.utf8.count <= 4 * ((40 * 1024 * 1024 + 2) / 3)
       else { throw PrivateInboxError.unavailable }
       guard let bytes = Data(base64URLEncoded: message.raw), bytes.count <= 40 * 1024 * 1024 else {
         throw PrivateInboxError.unavailable

@@ -1965,9 +1965,7 @@ size and availability. Listing makes no separate attachment request; prefetch ne
 requests attachments. Gmail can include small attachment bytes in the full MIME
 response required to open a body. Every Gmail Inbox response, including an attachment
 download, is refused once it exceeds 40 MiB while it is received, separately from the
-25 MiB attachment download limit below. A message's original source, which the Swift
-client reads, may reach 40 MiB itself; Gmail sends it as base64url, so that response
-may be a third larger. The encrypted body cache retains only
+25 MiB attachment download limit below. The encrypted body cache retains only
 attachment descriptors.
 
 A Message Row draws `paperclip` in secondary text colour before its time when the
