@@ -3139,7 +3139,9 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
   }
 
   /// Regions pad the hour differently. The interface never does, in any list or header.
-  @Test(arguments: [("en_GB", ":"), ("de_DE", ":"), ("cs_CZ", ":"), ("en_FI", ".")])
+  @Test(arguments: [
+    ("en_GB", ":"), ("de_DE", ":"), ("cs_CZ", ":"), ("en_FI", "."), ("en_HU", ":"),
+  ])
   @MainActor func messageTimesLeaveTheHourUnpaddedInTheChosenLanguage(
     region: String, separator: String
   ) throws {

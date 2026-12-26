@@ -102,22 +102,20 @@ extension InterfaceCatalog {
   /// The hour and minute, without the leading zero that some regions write.
   public func clock(_ date: Date, zone: TimeZone = .current) -> String {
     let calendar = override == nil ? Calendar.current : locale.calendar
-    var clock = date.formatted(
-      Date.FormatStyle(locale: locale, calendar: calendar, timeZone: zone).hour().minute())
-    let zero = 0.formatted(.number.locale(locale))
-    // A region that writes 0:05 keeps the only digit of its hour.
-    if clock.hasPrefix(zero), clock.dropFirst(zero.count).first?.isNumber == true {
-      clock.removeFirst(zero.count)
-    }
-    return clock
+    return clock(date, on: Date.FormatStyle(calendar: calendar, timeZone: zone))
   }
 
   /// A day with its time, joined as the region writes them, around the same hour as `clock`.
   public func clock(_ date: Date, on day: Date.FormatStyle) -> String {
-    let day = day.locale(locale)
-    let time = Date.FormatStyle(locale: locale, calendar: day.calendar, timeZone: day.timeZone)
-    return date.formatted(day.hour().minute()).replacing(
-      date.formatted(time.hour().minute()), with: clock(date, zone: day.timeZone))
+    var text = date.formatted(day.locale(locale).hour().minute().attributedStyle)
+    let zero = 0.formatted(.number.locale(locale))
+    // A region that writes 0:05 keeps the only digit of its hour.
+    if let hour = text.runs[\.dateField].first(where: { $0.0 == .hour })?.1,
+      text.characters[hour].count > 1, text.characters[hour].starts(with: zero)
+    {
+      text.characters.remove(at: hour.lowerBound)
+    }
+    return String(text.characters)
   }
 
   func rowDate(_ date: Date, now: Date, calendar: Calendar = .autoupdatingCurrent) -> (
