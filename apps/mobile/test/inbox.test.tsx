@@ -1149,13 +1149,16 @@ describe('connected Gmail Inbox', () => {
         screen.getByLabelText('Search senders and subjects'),
         'zagreb',
       );
-      // Once the mail server search answers, the result is listed twice: saved, then the server's.
+      // Once the mail server search answers, its copy follows the saved row, under a heading.
       await waitFor(() => {
-        const rows = screen.getAllByRole('button', {
-          name: /Flight to Zagreb/u,
-        });
-        expect(rows).toHaveLength(2);
-        expect(rows[0]).toBeVisible();
+        const [saved, heading, server, ...others] = screen.getAllByText(
+          /^(?:Flight to Zagreb|From mail servers)$/u,
+        );
+        expect(saved).toHaveTextContent('Flight to Zagreb');
+        expect(saved).toBeVisible();
+        expect(heading).toHaveTextContent('From mail servers');
+        expect(server).toHaveTextContent('Flight to Zagreb');
+        expect(others).toStrictEqual([]);
       });
       expect(
         screen.queryByRole('button', { name: /Lunch in Split/u }),
@@ -3541,14 +3544,11 @@ describe('connected Gmail Inbox', () => {
         screen.getByRole('radio', { name: 'All Mailboxes' }),
       );
     });
-    // Once the mail server search answers, the result is listed twice: saved, then the server's.
-    await waitFor(() => {
-      expect(
-        screen.getAllByRole('button', { name: /Lunch on Friday/u }),
-      ).toHaveLength(2);
-    });
+    // The mail servers' copy of this message may be listed too, without this label.
     await fireEvent.press(
-      screen.getAllByRole('button', { name: /Lunch on Friday/u })[0]!,
+      await screen.findByRole('button', {
+        name: /Lunch on Friday.*Saved on this device/u,
+      }),
     );
     expect(screen.getByRole('button', { name: 'Archive' })).toBeVisible();
     expect(menuSections(screen.getByLabelText('More')).flat()).not.toContain(
