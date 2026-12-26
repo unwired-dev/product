@@ -381,7 +381,8 @@
       #expect(try await companions(in: state) == ["1.9.All"])
     }
 
-    @Test func aMessageGoneBeforeItsMoveToTrashDoesNotCountAsThere() async throws {
+    @Test(arguments: [true, false])
+    func aMessageGoneBeforeItsMoveToTrashCountsAsThereOnlyIfCopied(copied: Bool) async throws {
       let message = saved(2, "INBOX", at: 8, "8")
       var state = state(of: [
         ("INBOX", nil, [saved(1, "INBOX", at: 1, "1"), message]), ("Trash", "trash", []),
@@ -389,11 +390,12 @@
       ])
       let item = IMAPState.Intent(
         id: UUID().uuidString, action: .init(kind: .trash, destination: "Trash"), message: message,
-        attempts: 0, owner: .init(IMAPFixture().scope, profile: "personal"))
+        attempts: copied ? 1 : 0, copied: copied ? .init(uidValidity: 1, uid: 8) : nil,
+        owner: .init(IMAPFixture().scope, profile: "personal"))
       state.pending = [item]
       #expect(try await companions(in: state) == [])
       state.finish(.init(item: item, absent: true, moved: nil))
-      #expect(try await companions(in: state) == ["1.8.All"])
+      #expect(try await companions(in: state) == (copied ? [] : ["1.8.All"]))
     }
 
     @Test func aVirtualCopyWaitsForAllOfTrash() async throws {

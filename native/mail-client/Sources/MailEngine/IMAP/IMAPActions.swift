@@ -142,13 +142,16 @@ extension IMAPState {
     let item = settlement.item
     let id = item.message.id
     if settlement.departed { partialCopies?.removeAll { $0.from.utf8.elementsEqual(id.utf8) } }
-    let target = settlement.moved.flatMap { copy in
+    let target = (settlement.moved ?? item.copied).flatMap { copy in
       item.action.destination.map { "\(copy.uidValidity).\(copy.uid).\($0)" }
     }
     if settlement.departed {
       arrivals?.removeAll { $0.id == id }
-      if !settlement.absent, let folder = item.action.destination {
+      if !settlement.absent, item.action.destination != nil {
         relocations = (relocations ?? []) + [.init(from: id, to: target)]
+      }
+      // A copy made before the source was gone did reach its folder.
+      if !settlement.absent || item.copied != nil, let folder = item.action.destination {
         var message = item.message
         // Only Sent keeps these.
         message.recipients = nil
@@ -238,36 +241,12 @@ extension IMAPReader {
       guard selected.uidValidity > 0 else { throw MailboxFailure.unavailable }
       guard selected.uidValidity == source.uidValidity else { return .refused }
       let reply: Flags = try await session.read(.flags([source.uid]))
-      guard let current = reply.flags.first(where: { $0.uid == source.uid }) else {
-        return try await departed(item, session)
-      }
+      guard let current = reply.flags.first(where: { $0.uid == source.uid }) else { return .absent }
       if current.flags.contains(where: { $0.lowercased() == "\\deleted" }) {
         throw MailboxFailure.unavailable
       }
       return .partial
     }
-  }
-
-  // The source is gone, which finishes the move if its recorded copy is still there.
-  private func departed(_ item: IMAPState.Intent, _ session: Session) async throws -> Outcome {
-    guard let copy = item.copied, let destination = item.action.destination,
-      try await holds(copy, in: destination, session) == true
-    else { return .absent }
-    return .applied(copy)
-  }
-
-  /// Whether a folder still holds a copy. Nil without proof either way: renumbering invalidates the
-  /// UID without proving the copy is gone, and a copy marked for deletion may not stay.
-  private func holds(_ copy: IMAPState.Copy, in folder: String, _ session: Session) async throws
-    -> Bool?
-  {
-    do {
-      let target: Selected = try await session.read(.examine(folder))
-      guard target.uidValidity == copy.uidValidity else { return nil }
-      let reply: Flags = try await session.read(.flags([copy.uid]))
-      guard let current = reply.flags.first(where: { $0.uid == copy.uid }) else { return false }
-      return current.flags.contains { $0.lowercased() == "\\deleted" } ? nil : true
-    } catch is IMAPFailure { return nil }
   }
 
   // Commit a move attempt only once SELECT and LIST have confirmed its target.
@@ -308,9 +287,13 @@ extension IMAPReader {
         if let copy = item.copied {
           if !capabilities.contains("UIDPLUS") { destinationValid = false }
           if destinationValid {
-            let held = try await holds(copy, in: destination, session)
-            missingCopy = held == false
-            destinationValid = held == true
+            do {
+              let target: Selected = try await session.read(.examine(destination))
+              let current = target.uidValidity == copy.uidValidity ? try await flags(copy.uid) : nil
+              // Renumbering invalidates the UID without proving the copy is gone.
+              missingCopy = target.uidValidity == copy.uidValidity && current == nil
+              destinationValid = current?.contains { $0.lowercased() == "\\deleted" } == false
+            } catch IMAPFailure.missingFolder { destinationValid = false }
           }
         } else if !destinationValid || capabilities.isDisjoint(with: ["MOVE", "UIDPLUS"]) {
           return .refused
@@ -319,7 +302,7 @@ extension IMAPReader {
       let selected: Selected = try await session.read(.select(message.folder))
       guard selected.uidValidity == message.uidValidity else { return .refused }
       guard let source = try await flags(message.uid) else {
-        return try await departed(item, session)
+        return item.copied == nil || !destinationValid ? .absent : .applied(item.copied)
       }
       let draft = protectDrafts && source.contains { $0.lowercased() == "\\draft" }
       if draft {
