@@ -16,6 +16,8 @@ const modules = import.meta.glob('../convex/**/*.ts');
 
 export type Backend = TestConvex<typeof schema>;
 export type Client = ReturnType<Backend['withIdentity']>;
+// The writer context convex-test hands to `t.run`.
+export type WriterCtx = Parameters<Parameters<Backend['run']>[0]>[0];
 type Connection = FunctionReturnType<typeof api.productAccount.connect>;
 type TrustedConnection = Extract<Connection, { trustedDeviceId: unknown }>;
 type PendingConnection = Extract<Connection, { pendingDeviceId: unknown }>;

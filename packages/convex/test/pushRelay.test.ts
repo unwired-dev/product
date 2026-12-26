@@ -8,13 +8,11 @@ import { convexTest } from 'convex-test';
 import * as Schema from 'effect/Schema';
 
 import type { DataModel, Doc, Id } from '../convex/_generated/dataModel.js';
-import type { MutationCtx, QueryCtx } from '../convex/_generated/server.js';
-import type { Backend, Client } from './devices.js';
+import type { Backend, Client, WriterCtx } from './devices.js';
 
 import { api, internal } from '../convex/_generated/api.js';
 import { decodeGmailPushEnvelope } from '../convex/gmailPushPayload.js';
 import { opaqueGmailConnectionId } from '../convex/gmailRouting.js';
-import { gmailRecipients } from '../convex/pushRelay.js';
 import schema from '../convex/schema.js';
 import {
   apnsToken,
@@ -238,11 +236,13 @@ function verifyMatchingWatch(
 }
 
 function gmailRecipientsFor(t: Backend, emailAddress: string) {
-  return t.run((ctx) => gmailRecipients(ctx, routingDigest(emailAddress)));
+  return t.query(internal.pushRelay.resolveGmailRecipients, {
+    routingDigest: routingDigest(emailAddress),
+  });
 }
 
 async function matchingConnection(
-  ctx: QueryCtx,
+  ctx: WriterCtx,
   device: Readonly<{
     productAccountId: Id<'productAccounts'>;
     trustedDeviceId: Id<'trustedDevices'>;
@@ -262,7 +262,7 @@ async function matchingConnection(
 
 // Inserts one device with a Gmail route, in the proof state that a test needs.
 async function insertGmailRoute(
-  ctx: MutationCtx,
+  ctx: WriterCtx,
   route: Readonly<{
     apns?: Partial<Doc<'trustedDevices'>>;
     emailAddress: string;
@@ -1172,13 +1172,10 @@ describe('gmail push relay', () => {
     });
 
     await expect(
-      t.run((ctx) =>
-        gmailRecipients(
-          ctx,
-          routingDigest('legacy-route@example.com'),
-          'legacy-route@example.com',
-        ),
-      ),
+      t.query(internal.pushRelay.resolveGmailRecipients, {
+        emailAddress: 'legacy-route@example.com',
+        routingDigest: routingDigest('legacy-route@example.com'),
+      }),
     ).resolves.toStrictEqual([
       {
         apnsEnvironment: 'production',
@@ -2542,7 +2539,6 @@ describe('gmail push relay', () => {
     expect.assertions(1);
 
     const now = Date.now();
-    const digest = routingDigest('crowded-digest@example.com');
     const t = convexTest(schema, modules);
     const { trustedDeviceId: newestDeviceId } = await t.run(async (ctx) => {
       const productAccountId = await ctx.db.insert('productAccounts', {
@@ -2584,7 +2580,7 @@ describe('gmail push relay', () => {
     });
 
     await expect(
-      t.run((ctx) => gmailRecipients(ctx, digest)),
+      gmailRecipientsFor(t, 'crowded-digest@example.com'),
     ).resolves.toStrictEqual([
       expect.objectContaining({ trustedDeviceId: newestDeviceId }),
     ]);
@@ -3715,7 +3711,7 @@ describe('gmail push relay', () => {
     readonly [
       string,
       (
-        ctx: MutationCtx,
+        ctx: WriterCtx,
         productAccountId: Id<'productAccounts'>,
       ) => Promise<unknown>,
     ]

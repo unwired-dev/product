@@ -385,7 +385,7 @@ async function legacyGmailRecipient(
 }
 
 // fallow-ignore-next-line complexity
-export async function gmailRecipients(
+async function gmailRecipients(
   ctx: QueryCtx | MutationCtx,
   routingDigest: string,
   emailAddress?: string,
@@ -1805,6 +1805,16 @@ export const verifyGmailWatchForIdentity = internalMutation({
   },
   /* oxlint-enable complexity */
   returns: gmailPushVerificationResponseValidator,
+});
+
+export const resolveGmailRecipients = internalQuery({
+  args: {
+    emailAddress: v.optional(v.string()),
+    routingDigest: v.string(),
+  },
+  handler: async (ctx, args) =>
+    gmailRecipients(ctx, args.routingDigest, args.emailAddress),
+  returns: v.array(apnsRecipientValidator),
 });
 
 export const revalidateGmailRecipients = internalQuery({
