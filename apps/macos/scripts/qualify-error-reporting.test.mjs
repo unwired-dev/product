@@ -23,8 +23,9 @@ const tools = {
   defaults:
     'case $1 in read) cat "$BASE/dialog" ;; write) printf %s "$4" >"$BASE/dialog" ;; esac',
   node: 'exec sleep 30',
-  python3:
-    'app="$(dirname "$4")/Cleanup.app/Contents/MacOS"; mkdir -p "$app"; printf \'#!/bin/sh\\ntouch "$BASE/cleaned"\\n\' >"$app/cleanup"; chmod +x "$app/cleanup"; echo dev.unwired.mock.test',
+  python3: String.raw`app="$(dirname "$4")/Cleanup.app/Contents/MacOS"; mkdir -p "$app"
+printf '#!/bin/sh\ntouch "$BASE/cleaned"\n' >"$app/cleanup"; chmod +x "$app/cleanup"
+echo dev.unwired.mock.test`,
   swiftc: '',
 };
 const info = `<?xml version="1.0"?><plist version="1.0"><dict>
