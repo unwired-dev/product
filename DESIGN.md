@@ -1103,8 +1103,10 @@ decides for what cannot be customized in a provided control:
   behind a sheet and colors an alert's destructive button. The frames show a blue
   or graphite highlight, an even dim and `status/destructive`
   ([#4291](https://github.com/unwired-dev/product/issues/4291)).
-- **Alert cards:** the system's two-button alert has leading text and Cancel beside
-  the action, on a card about 260pt wide on the Mac and 320pt on iPhone and iPad.
+- **Alert cards:** the system's two-button alert has leading text, on a card about
+  260pt wide on the Mac and 320pt on iPhone and iPad. The Mac puts Cancel beside the
+  action. iPhone and iPad do too when both labels are short; a long label, such as
+  **Respond Again**, stacks the buttons with Cancel last.
   The frames, such as Remove Profile (467:56241, 469:23549), center the text and
   stack the buttons. No API changes the card. The owner approved the system's
   card and the iPhone and iPad From menu's system greys below on 2026-12-20. Their frames are on the
