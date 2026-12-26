@@ -117,6 +117,10 @@
       "dup:3cc8eb80:2",
       "dup:660fb0f0:2",
       "dup:b194b3fe:2",
+      // Try Again only once Gmail's named time has come.
+      "dup:56f55010:2",
+      "dup:d0526329:2",
+      "dup:4cafca0f:2",
       "dup:16102102:2",
       // The IMAP and Gmail bodies on iPhone and iPad, which now share the assistance row.
       "dup:9daa7f6b:2",

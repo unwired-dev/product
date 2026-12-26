@@ -563,18 +563,15 @@ export function SyncStatusCapsule({
           the paused one, which hugs its text, in other text: fresh hosts measure it again. A
           percentage that ticks keeps its button. */}
       <CapsuleStatus
-        key={`${fontScale} ${width} ${said.kind === 'paused' ? said.spoken : said.kind} ${said.percent === undefined} ${retryable.length === 0}`}
+        key={`${fontScale} ${width} ${said.kind === 'paused' ? said.spoken : said.kind} ${said.percent === undefined} ${retryable.length > 0}`}
         said={said}
         onShowDetails={() => {
           setDetails(true);
         }}
-        onTryAgain={
-          retryable.length === 0
-            ? undefined
-            : () => {
-                void tryAgain(retryable);
-              }
-        }
+        retryable={retryable.length > 0}
+        onTryAgain={() => {
+          void tryAgain(retryable);
+        }}
       />
     </Animated.View>
   );
@@ -717,12 +714,14 @@ function CapsuleButton({
 function CapsuleStatus({
   said,
   onShowDetails,
+  retryable,
   onTryAgain,
 }: {
   readonly said: Shown;
   readonly onShowDetails: () => void;
-  // Undefined while no mailbox needing attention can be tried again yet.
-  readonly onTryAgain: (() => void) | undefined;
+  // False while no mailbox needing attention can be tried again yet.
+  readonly retryable: boolean;
+  readonly onTryAgain: () => void;
 }) {
   const { t, settings } = useLocalization();
   const colors = usePalette();
@@ -775,7 +774,7 @@ function CapsuleStatus({
           </Text>
         </View>
       </CapsuleButton>
-      {onTryAgain === undefined ? null : (
+      {retryable && (
         <CapsuleButton
           hugs
           modifiers={[spokenLabel(t('syncStatus.tryAgain'))]}
