@@ -2213,7 +2213,7 @@ describe('searching IMAP mail at the server', () => {
     try {
       await inbox.load();
       reopening = true;
-      expect(await inbox.searchGmail('invoice')).toMatchObject({
+      await expect(inbox.searchGmail('invoice')).resolves.toMatchObject({
         kind: 'found',
         messages: [{ subject: 'Invoice found only by search' }],
         // The renumbered Inbox was not searched as it is now.
