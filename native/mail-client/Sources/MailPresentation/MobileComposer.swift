@@ -346,8 +346,8 @@
           refusals += 1
         } label: { enabled in
           FilledSymbol(symbol: "arrow.up", enabled: enabled)
-            .accessibilityLabel(catalog.text("drafts.send"))
         }
+        .accessibilityLabel(catalog.text("drafts.send"))
       }
       .padding(.horizontal, MailSpacing.l).padding(.top, placement == .sheet ? 17 : 6)
       .padding(.bottom, 6)
@@ -1703,6 +1703,8 @@
         prompt: Text(people.isEmpty ? label("addRecipients") : "")
           .foregroundStyle(MailColors(scheme: scheme).secondary), field: $field
       )
+      // The prompt names the field only while it has no recipients.
+      .accessibilityLabel(name)
       .autocorrectionDisabled().textInputAutocapitalization(.never).keyboardType(.emailAddress)
       .frame(minHeight: height).id(role)
       // Delete in an empty field chooses the last recipient, then removes it.
