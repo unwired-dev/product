@@ -89,8 +89,10 @@ separately.
   **Responding as**; **Invited** still lists every invited address. The card takes the highest earlier
   SEQUENCE this device answered for the opened address and shows the update only
   when that answer was confirmed and its start or end differs. An unknown delivery
-  there, or a record saved before #1834 without a time, shows the plain unanswered
-  card rather than an older answer that may no longer stand. A revision that
+  there, or a record saved before #1834 without a time or before
+  [#4717](https://github.com/unwired-dev/product/issues/4717) with a time that may be
+  misread, shows the plain unanswered card rather than an older answer that may no
+  longer stand. A revision that
   changes only other details is unchanged.
 - The approved frames name the organizer by first name in **{organizer} changed
   the time**, **Ask {organizer} to send it again** and **{organizer} invited
