@@ -1149,9 +1149,20 @@ describe('connected Gmail Inbox', () => {
         screen.getByLabelText('Search senders and subjects'),
         'zagreb',
       );
-      await expect(
-        screen.findByRole('button', { name: /Flight to Zagreb/u }),
-      ).resolves.toBeVisible();
+      // Once the mail server search answers, its copy follows the saved row, under a heading.
+      await waitFor(() => {
+        const rows = screen.getAllByRole('button', {
+          name: /Flight to Zagreb/u,
+        });
+        expect(rows).toHaveLength(2);
+        const [saved, heading, server] = screen.getAllByText(
+          /^(?:Flight to Zagreb|From mail servers)$/u,
+        );
+        expect(rows[0]).toContainElement(saved!);
+        expect(heading).toHaveTextContent('From mail servers');
+        expect(rows[1]).toContainElement(server!);
+        expect(rows[0]).toBeVisible();
+      });
       expect(
         screen.queryByRole('button', { name: /Lunch in Split/u }),
       ).toBeNull();
@@ -1223,9 +1234,9 @@ describe('connected Gmail Inbox', () => {
     await screen.findByRole('button', { name: /Saved Inbox message/u });
     const field = screen.getByLabelText('Search senders and subjects');
     await fireEvent(field, 'focus');
-    await fireEvent.changeText(field, 'Saved');
     // Gmail answers the search with Not Found, a failure the app can't name.
     gmail.fail({ status: 404 });
+    await fireEvent.changeText(field, 'Saved');
     await expect(
       screen.findByText(
         'The mail server search didn’t finish. Mail saved on this device is still shown. Choose Try Again to search again.',
@@ -1428,7 +1439,6 @@ describe('connected Gmail Inbox', () => {
     await screen.findByRole('button', { name: /Saved Inbox message/u });
     const field = screen.getByLabelText('Search senders and subjects');
     await fireEvent(field, 'focus');
-    await fireEvent.changeText(field, 'Studio archive');
     const request = gmail.native.gmailRequest;
     let release: () => void = () => undefined;
     // oxlint-disable-next-line promise/avoid-new -- Hold Gmail's answer until the query has changed.
@@ -1445,6 +1455,7 @@ describe('connected Gmail Inbox', () => {
       answers.push(answer);
       return answer;
     };
+    await fireEvent.changeText(field, 'Studio archive');
     expect(screen.getByText('Searching alex@example.invalid…')).toBeVisible();
     // Once typing pauses, the search for the first query is held while the next one is typed.
     await waitFor(() => {
@@ -1861,9 +1872,13 @@ describe('connected Gmail Inbox', () => {
       expect(gmail.labelsOf(lunch)).toContain('INBOX');
     });
     expect(gmail.labelsOf(lisbon)).toContain('INBOX');
-    await expect(
-      screen.findByRole('button', { name: /Tickets for Lisbon/u }),
-    ).resolves.toBeOnTheScreen();
+    // The returned row mounts a fresh view once its motion settles, so a row found earlier may
+    // already be gone.
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: /Tickets for Lisbon/u }),
+      ).toBeOnTheScreen();
+    });
   });
 
   it('selects every message with a hardware keyboard’s Command-A and ends selecting with its Escape, only while selecting and uncovered', async () => {
@@ -3532,8 +3547,11 @@ describe('connected Gmail Inbox', () => {
         screen.getByRole('radio', { name: 'All Mailboxes' }),
       );
     });
+    // The mail servers' copy of this message may be listed too, without this label.
     await fireEvent.press(
-      await screen.findByRole('button', { name: /Lunch on Friday/u }),
+      await screen.findByRole('button', {
+        name: /Lunch on Friday.*Saved on this device/u,
+      }),
     );
     expect(screen.getByRole('button', { name: 'Archive' })).toBeVisible();
     expect(menuSections(screen.getByLabelText('More')).flat()).not.toContain(
