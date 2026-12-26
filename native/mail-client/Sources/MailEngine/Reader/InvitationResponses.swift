@@ -187,7 +187,9 @@ extension OutboxProcessor {
       let calendar = try? await context.worker.cachedBody(message, readOnly: true)?.calendar,
       let answered = try? Invitation(calendar)
     else { return false }
+    // An answer to one meeting does not cover a series that starts with it.
     return answered.organizer.lowercased() == event.organizer.lowercased()
+      && answered.weeklyStarts == event.weeklyStarts
   }
 
   /// `again` is the unknown response that the person agreed to repeat. The consent covers no other.

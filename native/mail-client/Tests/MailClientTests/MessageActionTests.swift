@@ -847,6 +847,7 @@ func unknownDeliveryFollowsAnotherWindow(query: String, checking: Bool) async th
     ("mailto:pat@example.org", "mailto:sam@example.org", false, false),
     ("20261103T120000", "20261104T120000", false, false),
     ("PT1H", "PT2H", false, false),
+    ("DURATION:PT1H", "DURATION:PT1H\nRRULE:FREQ=WEEKLY;COUNT=4", false, false),
     ("ATTENDEE;RSVP=TRUE", "ATTENDEE", true, false),
   ]) @MainActor
 func consentRepeatsOnlyTheSameMeeting(

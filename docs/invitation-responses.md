@@ -302,7 +302,7 @@ mail server** for a reviewed provider, **The mail server** for any other.
   asked about. If the response saved on this device has changed since, as from another
   window, it sends nothing and shows the current one. **Cancel** also shows it.
   Another meeting can use the same UID, so the card offers **Respond Again…** only for the
-  message that the response answered, or for one with the same start, end and organizer. The
+  message that the response answered, or for one with the same start, end, weekly series and organizer. The
   saved response does not name the organizer: the client reads it from the answered message on
   this device. When it cannot, as for older records, the card offers only **Check Again**.
   Otherwise the open card shows such a change at the mailbox's next update. An update that
