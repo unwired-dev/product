@@ -1151,9 +1151,11 @@ describe('connected Gmail Inbox', () => {
       );
       // Once the mail server search answers, the result is listed twice: saved, then the server's.
       await waitFor(() => {
-        expect(
-          screen.getAllByRole('button', { name: /Flight to Zagreb/u }),
-        ).toHaveLength(2);
+        const rows = screen.getAllByRole('button', {
+          name: /Flight to Zagreb/u,
+        });
+        expect(rows).toHaveLength(2);
+        expect(rows[0]).toBeVisible();
       });
       expect(
         screen.queryByRole('button', { name: /Lunch in Split/u }),
