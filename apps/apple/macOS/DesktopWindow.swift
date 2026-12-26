@@ -19,6 +19,8 @@ import SwiftUI
   private(set) var profile: String?
   #if REGISTRATION
     var registering = false
+    /// Whether Continue left Welcome or Back returned to it. Nil until the person chooses.
+    var welcomed: Bool?
   #endif
   private var working = false
   private var closed = false
