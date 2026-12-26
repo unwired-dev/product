@@ -687,6 +687,28 @@ func respondingAgainAfterUnknownDeliveryNeedsConsent(provider: DeliveryProvider)
   #expect(answer.choice == .declined)
 }
 
+@Test(.hangLimit) @MainActor func cancellingARepeatShowsWhatChangedMeanwhile() async throws {
+  let vault = DeliveryFixture()
+  vault.answer = .unknown
+  let worker = MailboxWorker(mailbox: Letters(calendar: invitation), profile: "personal")
+  let (scene, observing) = try await openFirst(worker, vault: vault, catalog: InterfaceCatalog())
+  defer { observing.cancel() }
+  let reader = try #require(scene.inbox.presentation)
+  let asked = InvitationResponse()
+  let other = InvitationResponse()
+  await asked.update(reader: reader, in: scene, choice: .accepted)
+  guard case .unknown(let first) = asked.status else {
+    Issue.record("Delivery is known"); return
+  }
+  asked.asking = first
+  vault.evidence = [try #require(first.boundary)]
+  await other.update(reader: reader, in: scene, check: true)
+  await asked.cancelRepeat(reader: reader, in: scene)
+  guard case .sent = asked.status else { Issue.record("The confirmation is missing"); return }
+  #expect(asked.status == other.status && asked.asking == nil)
+  #expect(vault.submissions.count == 1)
+}
+
 @Test @MainActor func invitationListsGuestsWithoutTheOrganizer() throws {
   let event = try Invitation(invitation)
   let organizer = event.organizer.uppercased()

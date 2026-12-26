@@ -227,6 +227,12 @@ struct InvitationNotice: Equatable {
     }
   }
 
+  /// Cancelling the alert sends nothing, and shows what changed while it was open.
+  func cancelRepeat(reader: MessageReader, in scene: MobileScene) async {
+    asking = nil
+    await update(reader: reader, in: scene)
+  }
+
   /// `again` is the unknown response that the person agreed to repeat.
   func update(
     reader: MessageReader, in scene: MobileScene, choice: InvitationChoice? = nil,
@@ -461,7 +467,9 @@ extension InvitationChoice {
           presenting: response.asking
         ) { answer in
           Button(title("respondAgainConfirm")) { update(answer.choice, again: answer) }
-          Button(catalog.text("common.cancel"), role: .cancel) {}
+          Button(catalog.text("common.cancel"), role: .cancel) {
+            Task { await response.cancelRepeat(reader: reader, in: scene) }
+          }
         } message: { answer in
           Text(
             title(

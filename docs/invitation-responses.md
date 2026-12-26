@@ -297,7 +297,7 @@ mail server** for a reviewed provider, **The mail server** for any other.
   **Cancel**. Closing the message dismisses the alert without sending.
   In the Swift client, **Respond Again** repeats only the unknown response that the alert
   asked about. If another window or device has changed the response since, it sends nothing
-  and shows the current one.
+  and shows the current one. **Cancel** also shows it.
   The approved frames (716:235467, 716:218588) title it **Respond Again?**. Both
   clients keep the Mac frame's **Respond again?** (1889:151907), one shared string.
   The frames also fill **Respond Again** in graphite. The system's
