@@ -13,7 +13,7 @@ import {
 } from '@private-email/contracts/productSync';
 import { ConvexError, v } from 'convex/values';
 
-import type { Doc } from './_generated/dataModel.js';
+import type { Doc, Id } from './_generated/dataModel.js';
 import type { MutationCtx } from './_generated/server.js';
 import type { AuthenticatedProductAccount } from './productAccountAuth.js';
 
@@ -65,6 +65,28 @@ function requireInitialized(account: AuthenticatedProductAccount): void {
   }
 }
 
+// A Trusted Device of the same account that has not been removed.
+async function liveTrustedDevice(
+  ctx: MutationCtx,
+  productAccountId: Id<'productAccounts'>,
+  trustedDeviceId: Id<'trustedDevices'>,
+): Promise<Doc<'trustedDevices'> | null> {
+  const [device, revocation] = await Promise.all([
+    ctx.db.get('trustedDevices', trustedDeviceId),
+    ctx.db
+      .query('revokedTrustedDevices')
+      .withIndex('by_productAccountId_and_trustedDeviceId', (q) =>
+        q
+          .eq('productAccountId', productAccountId)
+          .eq('trustedDeviceId', trustedDeviceId),
+      )
+      .first(),
+  ]);
+  return device?.productAccountId === productAccountId && revocation === null
+    ? device
+    : null;
+}
+
 // An open request another device of the same account can still approve or decline.
 // fallow-ignore-next-line complexity -- Every unusable request fails closed with the same unavailable response.
 async function openRequest(
@@ -92,15 +114,15 @@ async function approvalStillTrusted(
   pendingDevice: Readonly<Doc<'pendingDevices'>>,
 ): Promise<boolean> {
   const { approval } = pendingDevice;
-  if (approval?.keyVersion !== newestProductSyncKeyEpoch(account)) {
-    return false;
-  }
-  // Removing a Trusted Device deletes its row.
-  const approver = await ctx.db.get(
-    'trustedDevices',
-    approval.approvedByTrustedDeviceId,
+  return (
+    approval !== undefined &&
+    approval.keyVersion === newestProductSyncKeyEpoch(account) &&
+    (await liveTrustedDevice(
+      ctx,
+      account.productAccountId,
+      approval.approvedByTrustedDeviceId,
+    )) !== null
   );
-  return approver?.productAccountId === account.productAccountId;
 }
 
 const trustedProofArgs = {
