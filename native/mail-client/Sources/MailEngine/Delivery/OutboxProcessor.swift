@@ -11,8 +11,10 @@ import MailDomain
   // Keep a second account lifetime from replacing a prepared Outlook
   // draft between the native upload and the durable handoff.
   private static var preparing = Set<String>()
-  package let repository: DraftRepository
+  public let repository: DraftRepository
   let vault: any DeliveryOperations
+  /// False once the account, its mailboxes or their Profiles changed.
+  public var isCurrent: Bool { vault.isCurrent }
   let now: () -> Double
   var confirming = Set<[String]>()
   var confirmedMessages = Set<[String]>()

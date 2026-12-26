@@ -522,8 +522,18 @@ Only a refusal of the iCloud address’s local part on the reviewed server
 permits one retry with the full address. When no usable mailbox exists,
 the session remembers the setup failure across restarts. An unclassified
 server failure after sign-in uses `imap-offline`. An existing connection
-requires explicit password repair. On iPhone and iPad, **Add a Mailbox** opens
-the iCloud Mail or Other IMAP Account form. The password repair screen is still pending.
+requires explicit password repair: read its saved endpoints with
+`AppleSession.imapRepair`, bind the new password to them with `imapLogin` and pass
+that to `SessionCoordinator.repairIMAP`. On iPhone and iPad, **Add a Mailbox** opens
+the iCloud Mail or Other IMAP Account form, and **Enter the Password…** in Email
+Accounts opens the [repair form](../imap-mailboxes.md#first-mailbox-and-provider-choice).
+`SessionMailbox.access` is what the last restoration saved. `RefreshCoordinator.access`
+adds what synchronization and the Outbox learned since, so Email Accounts reads that.
+`SessionCoordinator.refusals` keeps which messages a server refused for the password and
+which of them a new password answered, because runtimes come and go while the account stays.
+The end of the account clears it.
+The login is refused unless the saved mailbox still equals the `IMAPRepair` the form showed.
+The Swift Mac Settings has no repair form yet.
 
 Open the assigned Profile through `AppleSession.mailbox`. The shared worker
 uses [IMAPReader](../../native/mail-client/Sources/MailEngine/IMAP/IMAPReader.swift)
@@ -932,7 +942,8 @@ The Mac application owns execution through last-window close. Its poll
 survives a locked Keychain and restores the account after unlock. Mobile
 drops the poll on suspension. Only activation and bounded delivery time
 resume the [Outbox](#gmail-outbox).
-Expiry pauses new handoffs before returning time. A push or Inbox task
+Expiry pauses new handoffs before returning time. It ends only the time of the
+runtime that took it, not that of one that replaced it. A push or Inbox task
 cannot start delivery. If one replaces the runtime while the app is open, the
 new runtime continues delivery and observation. The host reuses the maintained
 [refresh](../../apps/mobile/src/freshness.ts) and [delivery](../../apps/mobile/src/delivery.ts)
@@ -976,7 +987,9 @@ vault rechecks device trust, the Gmail grant and execution permission at
 submission. A lost claim reply repeats the claim. A durable handoff without a
 saved answer goes to [Sent reconciliation](../../native/mail-client/Sources/MailEngine/Delivery/DeliveryReconciler.swift).
 The same processor keeps a live answer in memory after a refused write and
-retries saving it without another submission. If the account releases that
+retries saving it without another submission. `SessionCoordinator.outbox`
+keeps this processor for the next runtime, also after a failed restoration.
+Adding, removing or moving a mailbox ends its access. If the account releases that
 processor, its replacement can only reconcile the durable handoff. Saving
 an unknown outcome also triggers its first Sent check. [Scheduled Send](../adr/outbox.md#adr-0076-deliver-scheduled-sends-from-any-trusted-device-or-the-provider)
 has separate authority and cannot execute this queue.
@@ -1167,7 +1180,8 @@ the device and filters, and checks that the highlighted command stays in view.
 The [sign-in UI test](../../apps/apple/Tests/PilotSignInTests.swift) runs on
 iPhone and iPad. It returns from Sign In to Welcome, then signs in and checks that
 Add This Device replaces Sign In. It launches with `-MobileFixture signin`, which
-opens the `signin` fixture below without another project.
+opens the `signin` fixture below without another project. With `-MobileFixture password`
+it also enters a new password for a refused IMAP mailbox, which the sample server refuses.
 The [composer accessibility test](../../apps/apple/Tests/PilotComposerAccessibilityTests.swift)
 audits the composer for controls without a name, before and after it has a recipient.
 Run one test with `-only-testing:PilotReadingTests/<class>`, the

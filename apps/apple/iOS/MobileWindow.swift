@@ -247,7 +247,9 @@
       /// Sends the `outbox` fixture's messages. The other fixtures cannot send.
       private static var runtime: RefreshCoordinator?
 
-      init(settings: Bool = false) { self.settings = settings || Self.mode == "settings" }
+      init(settings: Bool = false) {
+        self.settings = settings || ["settings", "password"].contains(Self.mode)
+      }
 
       static func fixtures(mode: String, directory: URL, identifier: String) async throws
         -> [InboxConnection]
@@ -303,7 +305,7 @@
             #if REGISTRATION
               account
             #else
-              MobileAccount.fixture("settings")
+              MobileAccount.fixture(Self.mode == "password" ? "password" : "settings")
             #endif
           } render: { rich, fallback in
             IsolatedDocument(rich: rich, fallback: fallback)

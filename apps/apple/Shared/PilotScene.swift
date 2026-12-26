@@ -288,9 +288,11 @@ import SwiftUI
             self?.refresh?.retire()
             self?.refresh = nil
             AppleSession.withdrawNotifications(connection)
+            guard connection == nil else { return }
+            self?.coordinator?.accountEnded()
             // Losing the account, also from another device, turns reporting off right after this
             // call. An open page then shows it.
-            if connection == nil { Task { errorReporting.refresh() } }
+            Task { errorReporting.refresh() }
           })
         guard adapter == nil else { return }
         adapter = opened
@@ -488,9 +490,11 @@ import SwiftUI
           }
           let stores = try stores(session, adapter)
           if refresh?.matches(account: account, scopes: stores.map(\.scope)) == true { return }
-          let drafts = DraftRepository(try adapter.drafts(account: account))
+          let outbox = try coordinator.outbox {
+            try DraftRepository(adapter.drafts(account: account))
+          }
           let policy = NotificationPolicy(
-            adapter, account: account, drafts: drafts, failed: reporting.record
+            adapter, account: account, drafts: outbox.repository, failed: reporting.record
           ) { [catalog] in
             catalog.text($0, values: $1)
           }
@@ -504,10 +508,10 @@ import SwiftUI
                   await policy.arrived($0, in: store.scope)
                 }, waits: gmailWaits)
           }
-          let outbox = try drafts.outbox()
           gmailWaits.keep(stores.map(\.scope))
           refresh = RefreshCoordinator(
-            outbox: outbox, workers: workers, replacing: refresh, hold: adapter.holdDelivery,
+            outbox: outbox, workers: workers, replacing: refresh,
+            refusals: coordinator.refusals, hold: adapter.holdDelivery,
             release: adapter.releaseDelivery, route: adapter.pushRoute,
             refreshReminderPreferences: {
               await policy.refreshReminderPreferences { profile in
@@ -565,6 +569,16 @@ import SwiftUI
       activation?.cancel()
       activation = nil
       activate()
+    }
+
+    /// Whether the runtime misses a new password. After another change it cannot keep its Outbox, so
+    /// a running activation first waits for the answers to the messages that it is sending.
+    private var outdated: Bool {
+      guard let refresh, refresh.outbox.isCurrent, let adapter,
+        case .account(let session) = try? adapter.state(),
+        let stores = try? stores(session, adapter)
+      else { return false }
+      return !refresh.matches(account: session.account, scopes: stores.map(\.scope))
     }
 
     private func refreshForeground(restoring: Bool) {
@@ -656,7 +670,8 @@ import SwiftUI
       defer {
         refreshAssistance()
         window = nil
-        if active { activate() }
+        // A running activation can still serve the mailboxes from before the operation.
+        if active { if outdated { reactivate() } else { activate() } }
       }
       return try await operation(coordinator)
     }

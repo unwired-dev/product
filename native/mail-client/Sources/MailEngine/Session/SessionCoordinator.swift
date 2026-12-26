@@ -29,10 +29,28 @@ extension IMAPLogin {
 @MainActor public final class SessionCoordinator {
   private let vault: any SessionOperations
   private let waits: GmailWaits
+  public let refusals = RefusedMail()
+  private var outbox: OutboxProcessor?
 
   public init(_ vault: any SessionOperations, waits: GmailWaits = GmailWaits()) {
     self.vault = vault
     self.waits = waits
+  }
+
+  /// The account's Outbox, which one with the Drafts from `open` replaces only when its access has
+  /// ended. A runtime can end before the next one starts, and only this Outbox knows of an answer
+  /// that is still to come or was not saved. Another one would offer Try Again for that message.
+  public func outbox(_ open: () throws -> DraftRepository) throws -> OutboxProcessor {
+    if let outbox, outbox.isCurrent { return outbox }
+    let opened = try open().outbox()
+    outbox = opened
+    return opened
+  }
+
+  /// Forgets what belongs to an account that ended, also when it ended outside a command.
+  public func accountEnded() {
+    refusals.clear()
+    outbox = nil
   }
 
   private func perform(
@@ -64,6 +82,7 @@ extension IMAPLogin {
 
   private func purge(_ operation: Removal) async throws -> SessionState {
     try await vault.purge(operation)
+    accountEnded()
     return .signedOut(operation)
   }
 
@@ -240,6 +259,25 @@ extension IMAPLogin {
         }
         return try vault.state()
       }
+      return try await synchronizeIfAvailable()
+    }
+  }
+
+  /// Saves a new password for a connected mailbox. Unlike a first connection's, a refusal is not
+  /// kept as the setup reason: the mailbox stays, still waiting for its password.
+  public func repairIMAP(_ login: IMAPLogin, for account: MailboxScope.Account) async throws
+    -> SessionState
+  {
+    try await perform { state in
+      guard let connection = login.repairs, case .account(let current) = state,
+        current.account == account, !current.pendingDevice
+      else {
+        throw SessionFailure.invalidIdentity
+      }
+      try await vault.retryCleanup()
+      guard try await confirmSetup(current) != nil else { return try vault.state() }
+      try await login.connect(vault, account, login.setup.username)
+      refusals.answer(connection)
       return try await synchronizeIfAvailable()
     }
   }

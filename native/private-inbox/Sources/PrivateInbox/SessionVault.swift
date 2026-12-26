@@ -280,26 +280,44 @@ extension SessionVault {
       smtp: outgoing, smtpPassword: smtpPassword)
   }
 
-  // A password repair can renew only this connection's already reviewed
-  // endpoints. Legacy receive-only accounts still need full endpoint setup.
+  public struct IMAPServers {
+    public let address, host, username, smtpHost, smtpUsername: String
+    public let port, smtpPort: Int
+    public let startTLS, separateSMTPPassword: Bool
+    public let epoch: String?
+  }
+
+  /// The servers `repairIMAP` signs in to. Nil for a mailbox it cannot repair.
+  public func imapServers(_ connection: String) throws -> IMAPServers? {
+    guard let mailbox = try store.saved().connection(connection), let imap = mailbox.imap,
+      let smtp = mailbox.smtp
+    else { return nil }
+    return IMAPServers(
+      address: mailbox.receipt.address, host: imap.host, username: imap.username,
+      smtpHost: smtp.host, smtpUsername: smtp.username, port: imap.port, smtpPort: smtp.port,
+      startTLS: smtp.startTLS, separateSMTPPassword: mailbox.smtpCredential != nil,
+      epoch: mailbox.epoch)
+  }
+
+  // SessionCoordinator holds the installation gate here too. A password repair can renew
+  // only this connection's already reviewed endpoints. Legacy receive-only accounts still
+  // need full endpoint setup.
   public func repairIMAP(
     account: String, connection: String, profile: String,
     password: String, smtpPassword: String?
   ) async throws {
-    try await gate.perform {
-      let saved = try store.saved()
-      guard let product = saved.product, product.productAccountId == account,
-        product.pending != true,
-        saved.accountRemoval == nil, let mailbox = saved.connection(connection),
-        mailbox.receipt.mailProvider == .imap, let imap = mailbox.imap, let smtp = mailbox.smtp,
-        try store.profile(of: mailbox, saved: saved) == profile,
-        mailbox.smtpCredential == nil || smtpPassword != nil
-      else { throw PrivateInboxError.mailboxInvalidated }
-      try await store.requireTrustedDevice(product)
-      try Task.checkCancellation()
-      _ = try await store.connectImap(
-        address: mailbox.receipt.address, account: imap, password: password,
-        smtp: smtp, smtpPassword: smtpPassword)
-    }
+    let saved = try store.saved()
+    guard let product = saved.product, product.productAccountId == account,
+      product.pending != true,
+      saved.accountRemoval == nil, let mailbox = saved.connection(connection),
+      mailbox.receipt.mailProvider == .imap, let imap = mailbox.imap, let smtp = mailbox.smtp,
+      try store.profile(of: mailbox, saved: saved) == profile,
+      mailbox.smtpCredential == nil || smtpPassword != nil
+    else { throw PrivateInboxError.mailboxInvalidated }
+    try await store.requireTrustedDevice(product)
+    try Task.checkCancellation()
+    _ = try await store.connectImap(
+      address: mailbox.receipt.address, account: imap, password: password,
+      smtp: smtp, smtpPassword: smtpPassword)
   }
 }

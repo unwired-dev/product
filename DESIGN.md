@@ -1220,8 +1220,11 @@ decides for what cannot be customized in a provided control:
   (70:10332, 70:10711) draw it. A Mail Profile without an Icon shows its first letter. The system draws
   the sheet's dim, rim and shadow: the shadow is broader and fainter than the frames' (75:15681,
   75:18875). It also draws iPhone's Back, which is centred at y84 for the frames' y88
-  (60:2905, 61:14441), with a larger chevron and its own glass. Add a Mailbox from Settings fills the
-  window, where the frames draw the same sheet. The IMAP form adds an incoming Username row, and its iPad
+  (60:2905, 61:14441), with a larger chevron and its own glass. On iPhone the system also places
+  the IMAP forms' sheet, its bar and what the bar holds (3208:831, 3208:1090): the sheet starts at
+  y62 for y58, Back, the title and Sign In are centred at y100 for y107, Sign In ends at x386 for
+  x373, and the grabber is 60 × 4pt and fainter for 36 × 5pt in `text/secondary`. Add a Mailbox
+  from Settings fills the window, where the frames draw the same sheet. The IMAP form adds an incoming Username row, and its iPad
   fields are 36pt high in 44pt rows, so that each is a 44pt target. The footers of the
   page that waits for approval use `text/secondary`, which has more contrast than the
   frames' grey.

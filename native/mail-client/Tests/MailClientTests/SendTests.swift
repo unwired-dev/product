@@ -1,3 +1,4 @@
+@testable import AppleAdapters
 import Foundation
 import MailContent
 import MailDomain
@@ -97,6 +98,7 @@ import Testing
   var afterClaim: (() throws -> Void)?
   var onRequest: (() -> Void)?
   var submissions = [FrozenMessage]()
+  var beforeAnswer: (() async -> Void)?
   var answer = Submission.response(GmailReply(status: 200, body: #"{"id":"sent"}"#))
   var evidence = [String]()
   // Replaces Gmail's Sent list, or one message's metadata.
@@ -188,6 +190,7 @@ import Testing
     if let prepared { sentDrafts.append(prepared) }
     submissions.append(message)
     onRequest?()
+    await beforeAnswer?()
     return answer
   }
 
@@ -1325,6 +1328,108 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
   #expect(vault.claims == [entry.id] && vault.submissions == [entry.message])
 }
 
+@MainActor private func syntheticSession() -> SessionCoordinator {
+  let store = RegistrationStore(
+    keys: DeviceKeychain(service: "dev.unwired.send.tests"), deployment: "", clientID: "",
+    provider: NativeGoogleRegistrationProvider(clientID: "", presentation: { nil }),
+    connect: { _, _, _ in throw RegistrationError.unavailable })
+  return SessionCoordinator(AppleSession(SessionVault(store)))
+}
+
+// Only the processor knows that the SMTP server accepted the message. A failed restoration then
+// drops the runtime.
+@Test(.hangLimit) @MainActor func aFailedRestorationKeepsAnAcceptanceThatWasNotSaved()
+  async throws
+{
+  let vault = DeliveryFixture()
+  vault.provider = .imap
+  let entry = try await vault.admit()
+  let session = syntheticSession()
+  func runtime() throws -> RefreshCoordinator {
+    RefreshCoordinator(
+      outbox: try session.outbox { DraftRepository(vault) }, workers: [],
+      hold: { _ in false }, release: {}, route: { _ in nil }, reconcile: { _ in })
+  }
+  vault.interrupt = { [weak vault] _ in vault?.submissions.isEmpty == false }
+  var current: RefreshCoordinator? = try runtime()
+  weak let outbox = current?.outbox
+  await current?.resumeDelivery(foreground: true)
+  #expect(vault.submissions == [entry.message])
+  current?.retire()
+  current = nil
+  vault.interrupt = nil
+
+  current = try runtime()
+  await current?.resumeDelivery(foreground: true)
+  #expect(try await current?.outbox.list(profile: "personal").map(\.state) == [.filing])
+  #expect(vault.submissions == [entry.message])
+
+  current?.retire()
+  current = nil
+  #expect(outbox != nil)
+  session.accountEnded()
+  #expect(outbox == nil)
+}
+
+// A new password replaces the runtime while Gmail has not answered another mailbox's message. A
+// failed restoration drops the runtime before the next one starts.
+@Test(.hangLimit, arguments: [false, true]) @MainActor
+func aReplacedRuntimeKeepsAnUnansweredSubmission(dropped: Bool) async throws {
+  let vault = DeliveryFixture()
+  let entry = try await vault.admit()
+  let session = syntheticSession()
+  func runtime(replacing previous: RefreshCoordinator? = nil) throws -> RefreshCoordinator {
+    RefreshCoordinator(
+      outbox: try session.outbox { DraftRepository(vault) }, workers: [],
+      replacing: previous, hold: { _ in false }, release: {}, route: { _ in nil },
+      reconcile: { _ in })
+  }
+  let (submitted, submit) = AsyncStream.makeStream(of: Void.self)
+  let (answered, answer) = AsyncStream.makeStream(of: Void.self)
+  vault.beforeAnswer = {
+    submit.finish()
+    for await _ in answered {}
+  }
+  let first = try runtime()
+  let activation = Task { await first.resumeDelivery(foreground: true) }
+  for await _ in submitted {}
+
+  if dropped { first.retire() }
+  let second = try runtime(replacing: dropped ? nil : first)
+  defer { second.retire() }
+  let takeover = Task { await second.resumeDelivery(foreground: true) }
+  try await Task.sleep(for: .milliseconds(100))
+  // Try Again could send the message twice now.
+  let sending = try #require(try await second.outbox.list(profile: "personal").first)
+  #expect(sending.state == .sending && vault.checks == 0)
+  await #expect(throws: DraftFailure.unavailable) {
+    try await second.outbox.retry(sending, profile: "personal", acknowledgingUnknown: true)
+  }
+
+  // The first runtime cannot read the Outbox when it ends. It must not pause the second one's.
+  var locked = false
+  func checkLock() {
+    vault.beforeRead = {
+      checkLock()
+      if locked { throw MailboxFailure.locked }
+    }
+  }
+  checkLock()
+  vault.interrupt = {
+    locked = $0.contains("\"sentAt\"")
+    return false
+  }
+  answer.finish()
+  _ = await (activation.value, takeover.value)
+  vault.interrupt = nil
+  locked = false
+  #expect(try await second.outbox.list(profile: "personal").isEmpty)
+  #expect(vault.submissions == [entry.message] && vault.checks == 0)
+  let next = try await vault.admit()
+  await second.outbox.processDue()
+  #expect(vault.submissions == [entry.message, next.message])
+}
+
 @Test(.hangLimit) @MainActor func backgroundDeliveryOutlastsAFailedOutboxRead()
   async throws
 {
@@ -1413,6 +1518,77 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
   await opened.resumeDelivery(foreground: true)
   #expect(await waiting.value)
   #expect(vault.submissions == [entry.message] && releases == 2)
+}
+
+// The system or the app's own limit ends a background call that still waits for Gmail.
+@Test(.hangLimit) @MainActor func endingABackgroundCallEndsOnlyItsOwnTime() async throws {
+  let vault = DeliveryFixture()
+  _ = try await vault.admit()
+  var holds = [String]()
+  func runtime(_ name: String, replacing previous: RefreshCoordinator? = nil) throws
+    -> RefreshCoordinator
+  {
+    RefreshCoordinator(
+      outbox: try previous?.outbox ?? DraftRepository(vault).outbox(), workers: [],
+      replacing: previous,
+      hold: { _ in
+        holds.append(name)
+        return true
+      }, release: { holds.removeAll { $0 == name } }, route: { _ in nil }, reconcile: { _ in })
+  }
+  func background(_ runtime: RefreshCoordinator) async -> (
+    call: Task<Bool, Never>, answer: () -> Void
+  ) {
+    let (submitted, submit) = AsyncStream.makeStream(of: Void.self)
+    let (answered, answer) = AsyncStream.makeStream(of: Void.self)
+    vault.beforeAnswer = {
+      submit.finish()
+      for await _ in answered {}
+    }
+    let call = Task { await runtime.resumeDelivery(foreground: false) }
+    for await _ in submitted {}
+    return (call, { answer.finish() })
+  }
+
+  // Its time ends before `cancel` returns, because the app must stop right after it.
+  let first = try runtime("first")
+  let expired = await background(first)
+  #expect(holds == ["first"])
+  expired.call.cancel()
+  #expect(holds.isEmpty)
+  expired.answer()
+  #expect(await !expired.call.value)
+
+  // The app opens during another call and takes over that time.
+  _ = try await vault.admit()
+  let opened = await background(first)
+  let foreground = Task { await first.resumeDelivery(foreground: true) }
+  try await waitUntil { first.active }
+  opened.call.cancel()
+  #expect(holds == ["first"])
+  opened.answer()
+  _ = await (opened.call.value, foreground.value)
+  first.suspend()
+  #expect(holds.isEmpty)
+
+  // It opens again during a call, and a new password replaces the runtime. The person leaves
+  // the app again before that call ends, with a message left to send.
+  _ = try await vault.admit()
+  let next = try await vault.admit()
+  let retired = await background(first)
+  let second = try runtime("second", replacing: first)
+  defer { second.retire() }
+  let takeover = Task { await second.resumeDelivery(foreground: true) }
+  try await waitUntil { second.active }
+  _ = try await second.drafts.create(vault.draft(), profile: "personal")
+  #expect(holds == ["second"])
+  second.suspend()
+  retired.call.cancel()
+  #expect(holds == ["second"])
+  retired.answer()
+  #expect(await !retired.call.value)
+  _ = await takeover.value
+  #expect(vault.submissions.last == next.message && holds.isEmpty)
 }
 
 // Adding, removing or moving a mailbox replaces the runtime while a person writes.

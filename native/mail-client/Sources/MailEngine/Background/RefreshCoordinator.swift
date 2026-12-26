@@ -1,10 +1,11 @@
 import Foundation
 import MailDomain
+import Observation
 import Synchronization
 
 /// Retained by the account, never by a scene. A wake is permission to refresh
 /// metadata only. The Outbox owns the sole delivery timer and durable deadlines.
-@MainActor public final class RefreshCoordinator {
+@MainActor @Observable public final class RefreshCoordinator {
   public enum Wake: Sendable { case foreground, background, push(String) }
   public enum Result: Sendable { case synchronized, ignored, failed }
   public enum Action: Sendable { case archive, read }
@@ -44,12 +45,12 @@ import Synchronization
   nonisolated private let requested = Mutex(Set<MailboxScope.Connection.ID>())
   // The runtime that this one replaced, while its passes for kept workers may still run.
   private var previous: RefreshCoordinator?
-  private enum Observation: Hashable {
+  private enum Observer: Hashable {
     case idle(MailboxScope.Connection.ID), backfill(MailboxScope.Connection.ID)
   }
-  private var observers = [Observation: Task<Void, Never>]()
+  private var observers = [Observer: Task<Void, Never>]()
   // Work that the next runtime continues. History that stopped at a failure waits for a person.
-  private var continuing = Set<Observation>()
+  private var continuing = Set<Observer>()
   private var retired = false
   public private(set) var active = false
   private var held = false
@@ -63,14 +64,15 @@ import Synchronization
   private var reconciling: Task<Void, Never>?
   private var dirty = false
   public private(set) var progress = [MailboxScope.Connection.ID: MailboxProjection.Coverage]()
+  private let refusals: RefusedMail
 
   /// The workers that the next runtime can keep, with their requests, failures and history.
-  public var reusable: [MailboxWorker] { outbox.vault.isCurrent ? all : [] }
+  public var reusable: [MailboxWorker] { outbox.isCurrent ? all : [] }
 
   /// Retires the `previous` runtime, except for the workers that this one keeps.
   public init(
     outbox: OutboxProcessor, workers: [MailboxWorker],
-    replacing previous: RefreshCoordinator? = nil,
+    replacing previous: RefreshCoordinator? = nil, refusals: RefusedMail = RefusedMail(),
     hold: @escaping (@escaping @MainActor () -> Void) -> Bool,
     release: @escaping () -> Void, route: @escaping (String) -> MailboxScope.Connection.ID?,
     refreshReminderPreferences: @escaping () async -> Void = {},
@@ -82,6 +84,7 @@ import Synchronization
     self.outbox = outbox
     all = workers.filter { $0.scope.account.id == outbox.repository.vault.accountID }
     self.workers = all.filter { !$0.quarantined }
+    self.refusals = refusals
     self.hold = hold
     self.release = release
     self.retryDelay = retryDelay
@@ -106,6 +109,18 @@ import Synchronization
     }
   }
 
+  /// How a saved mailbox can be used now. Synchronizing or sending can find that a mail server no
+  /// longer accepts the password, which the saved access shows only after the next restoration.
+  public func access(_ mailbox: SessionMailbox) -> SessionMailbox.Access {
+    guard mailbox.consent == nil,
+      let worker = all.first(where: { $0.scope.connection.id == mailbox.id })
+    else { return mailbox.access }
+    let refused =
+      progress[mailbox.id]?.syncFailure == .authorizationRequired
+      || refusals.needsPassword(worker.scope.connection)
+    return refused ? .authorizationRequired : mailbox.access
+  }
+
   public func retire() { retire(keeping: []) }
 
   // The requests of kept workers finish.
@@ -113,7 +128,7 @@ import Synchronization
     retired = true
     continuing.formUnion(observers.keys)
     suspend()
-    expire()
+    finishHold()
     cancelPasses(keeping: kept)
     reconciling?.cancel()
   }
@@ -135,6 +150,7 @@ import Synchronization
     guard !retired, number >= revision, let entries = try? document.entries else { return }
     revision = number
     queued = entries.contains { $0.state != .failed && $0.state != .unknown }
+    refusals.update(entries)
     settleHold()
   }
 
@@ -153,6 +169,8 @@ import Synchronization
 
   /// Called synchronously before returning background time to the OS.
   public func expire() {
+    // The next runtime can have taken over this Outbox, which only it may pause.
+    guard !retired else { return }
     spent = true
     finishHold()
   }
@@ -165,7 +183,18 @@ import Synchronization
   }
 
   // APNs and background Inbox refresh reach this only through `continueForeground`.
+  /// Cancelling a background call, on the main actor, ends its time before `cancel` returns. The
+  /// runtime that replaced this one, or the app once it opened, keeps its own.
   @discardableResult public func resumeDelivery(foreground: Bool) async -> Bool {
+    if foreground { return await deliver(foreground: true) }
+    return await withTaskCancellationHandler {
+      await deliver(foreground: false)
+    } onCancel: {
+      MainActor.assumeIsolated { if !active { expire() } }
+    }
+  }
+
+  private func deliver(foreground: Bool) async -> Bool {
     guard !retired, !Task.isCancelled else { return false }
     if foreground {
       active = true
@@ -299,12 +328,16 @@ import Synchronization
         }
         var status = progress[id] ?? .init(scope: scope)
         status.refreshing = true
-        status.syncFailure = nil
+        // A new pass does not mean that the server accepts the password again.
+        if status.syncFailure != .authorizationRequired { status.syncFailure = nil }
         progress[id] = status
         // The pass answers everyone who joins it. A signal's later pass is automatic work again.
         defer { _ = requested.withLock { $0.remove(id) } }
         do {
           try await worker.scheduledRefresh { self.requested.withLock { $0.contains(id) } }
+          // The server can still refuse older mail.
+          let failure = await worker.reportedFailure
+          progress[id]?.syncFailure = failure
         } catch {
           if pendingSignal[id] == nil {
             progress[id]?.syncFailure = error as? MailboxFailure ?? .unavailable
@@ -333,7 +366,7 @@ import Synchronization
 
   // A cache-only start can end IDLE or backfill. The next poll restarts only finished work.
   private func observe(
-    _ key: Observation, priority: TaskPriority? = nil,
+    _ key: Observer, priority: TaskPriority? = nil,
     _ work: @escaping @MainActor () async -> Void
   ) {
     continuing.remove(key)
@@ -361,7 +394,7 @@ import Synchronization
   }
 
   private func observe(
-    _ worker: MailboxWorker, _ wanted: Set<Observation>? = nil, stepped: @escaping () -> Void = {}
+    _ worker: MailboxWorker, _ wanted: Set<Observer>? = nil, stepped: @escaping () -> Void = {}
   ) {
     let id = worker.scope.connection.id
     if worker.imap != nil, wanted?.contains(.idle(id)) != false {
