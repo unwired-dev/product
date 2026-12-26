@@ -217,6 +217,7 @@ function admissionConflicts(
   args: Readonly<AdmissionArguments>,
 ) {
   return [
+    existing.state === 'active',
     existing.trustedDeviceId === args.trustedDeviceId,
     existing.revision === args.revision,
     existing.dueAt === args.dueAt,
@@ -850,8 +851,14 @@ export const cancel = mutation({
     if (schedule.scheduledFunctionId !== undefined) {
       await ctx.scheduler.cancel(schedule.scheduledFunctionId);
     }
+    // The cancelled record refuses a late retry of its admission until the due time refuses it too.
+    const scheduledFunctionId = await ctx.scheduler.runAt(
+      Math.max(schedule.dueAt, now + dayMilliseconds),
+      internal.scheduledSend.deleteCancelled,
+      { scheduleDocumentId: schedule._id },
+    );
     await ctx.db.patch('scheduledSends', schedule._id, {
-      scheduledFunctionId: undefined,
+      scheduledFunctionId,
       editExpiresAt: undefined,
       editOwnerTrustedDeviceId: undefined,
       claimAuthorizationGeneration: undefined,
@@ -865,6 +872,21 @@ export const cancel = mutation({
     return true;
   },
   returns: v.boolean(),
+});
+
+export const deleteCancelled = internalMutation({
+  args: { scheduleDocumentId: v.id('scheduledSends') },
+  handler: async (ctx, args) => {
+    const schedule = await ctx.db.get(
+      'scheduledSends',
+      args.scheduleDocumentId,
+    );
+    if (schedule?.state === 'cancelled') {
+      await ctx.db.delete('scheduledSends', schedule._id);
+    }
+    return null;
+  },
+  returns: v.null(),
 });
 
 export const reschedule = mutation({

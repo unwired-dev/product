@@ -290,6 +290,46 @@ describe('scheduled Send admission', () => {
     expect(repeated).toStrictEqual(first);
   });
 
+  it('refuses a repeated admission after cancellation and then deletes the record', async () => {
+    expect.assertions(4);
+    vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const { asUser, device, payload, t } = await fixture();
+    const dueAt = Date.now() + 48 * 60 * 60 * 1000;
+    const args = {
+      deadlineAt: dueAt + 24 * 60 * 60 * 1000,
+      dueAt,
+      encryptedPayloadIdentifier: payload.payloadIdentifier,
+      encryptedPayloadUpdatedAt: payload.updatedAt,
+      revision: 1,
+      scheduleId: 'schedule-001',
+      trustedDeviceId: device.trustedDeviceId,
+    };
+    await asUser.mutation(api.scheduledSend.admit, args);
+    await expect(
+      asUser.mutation(api.scheduledSend.cancel, {
+        revision: 1,
+        scheduleId: 'schedule-001',
+        trustedDeviceId: device.trustedDeviceId,
+      }),
+    ).resolves.toBe(true);
+
+    vi.setSystemTime(dueAt - 2 * 60 * 1000);
+    await expect(
+      asUser.mutation(api.scheduledSend.admit, args),
+    ).rejects.toThrow('Scheduled Send admission conflicts with its revision');
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    await expect(
+      t.run((ctx) => ctx.db.query('scheduledSends').collect()),
+    ).resolves.toStrictEqual([]);
+    // By then the due time itself refuses the repeated admission.
+    await expect(
+      asUser.mutation(api.scheduledSend.admit, args),
+    ).rejects.toThrow('Invalid Scheduled Send admission');
+  });
+
   it('moves a delivery that missed the 24-hour start deadline to Needs Attention', async () => {
     expect.assertions(2);
     const { asUser, device, payload, t } = await fixture();
