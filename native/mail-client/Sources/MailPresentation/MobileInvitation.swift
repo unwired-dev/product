@@ -544,6 +544,7 @@ extension InvitationChoice {
         .padding(14).background(colors.commandField, in: .rect(cornerRadius: compact ? 16 : 10))
         .task { await response.refresh(reader: reader, in: scene) }
         .task(id: response.underWay) { await response.follow(reader: reader, in: scene) }
+        .tint(colors.primary)
         .alert(
           title("respondAgainTitle"),
           isPresented: Binding(
@@ -561,6 +562,8 @@ extension InvitationChoice {
                 "choice": title(answer.choice.label), "name": summary.organizer,
               ]))
         }
+        // Colors the alert's Cancel, which the system draws opaque. The card keeps the reader's tint.
+        .tint(.primary)
       }
     }
 
