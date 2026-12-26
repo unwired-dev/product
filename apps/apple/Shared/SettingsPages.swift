@@ -437,8 +437,10 @@
       }
       if editor.failed {
         Text(catalog.text("signatures.changeFailed"))
-        Button(catalog.text("common.retry")) { editor.retry(perform: perform) }
-          .disabled(editor.saving)
+        Button(catalog.text("common.retry")) {
+          editor.retry(perform: perform, exited: { !visible })
+        }
+        .disabled(editor.saving)
       }
     }
 
@@ -448,9 +450,7 @@
     }
 
     private func save(selecting next: WritingSettings.Identity? = nil) {
-      editor.save(selecting: next, perform: perform) {
-        if !visible { model.exitFailure = "signatures.changeFailed" }
-      }
+      editor.save(selecting: next, perform: perform, exited: { !visible })
     }
   }
 

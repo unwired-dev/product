@@ -1109,19 +1109,43 @@ private final class Receiver: URLProtocol, @unchecked Sendable {
   let editor = SignatureEditor(settings)
   editor.select(WritingSettings.Identity(InboxConnection(address: "a@b.c", worker: worker) {}))
   editor.document.text = AttributedString("Mine")
-  await editor.save(perform: perform)?.value
+  await editor.save(perform: perform, exited: { false })?.value
   #expect(editor.failed && editor.document.blocks.text == "First")
 
   offline = false
   stored = (Draft.paragraphs("Second device"), 2)
   editor.refresh()
-  await editor.retry(perform: perform)?.value
+  await editor.retry(perform: perform, exited: { false })?.value
   #expect(stored.body.text == "Second device")
   #expect(editor.failed && editor.document.blocks.text == "Second device")
 
-  await editor.retry(perform: perform)?.value
+  await editor.retry(perform: perform, exited: { false })?.value
   #expect(stored.body.text == "Mine" && stored.revision == 3)
   #expect(!editor.failed && editor.document.blocks.text == "Mine")
+}
+
+@Test(arguments: [false, true]) @MainActor func signatureRetryReportsAFailureAfterItsPageIsLeft(
+  _ leaveDuringRetry: Bool
+) async throws {
+  let server = DeliveryFixture().server
+  let settings = WritingSettings(
+    preferences: PreferenceStore(ScenarioPreferences(), account: server.scope.account),
+    templates: TemplateFixture().store
+  ) { _, _ in (nil, 1) }
+  let worker = MailboxWorker(mailbox: server, profile: "personal")
+  let editor = SignatureEditor(settings)
+  editor.select(WritingSettings.Identity(InboxConnection(address: "a@b.c", worker: worker) {}))
+  editor.document.text = AttributedString("Mine")
+  var visible = true
+  await editor.save(perform: { _ in throw SyncFailure.rejected }, exited: { !visible })?.value
+  #expect(editor.failed && settings.exitFailure == nil)
+  let retry = editor.retry(
+    perform: { _ in
+      visible = !leaveDuringRetry
+      throw SyncFailure.rejected
+    }, exited: { !visible })
+  await retry?.value
+  #expect(settings.exitFailure == (leaveDuringRetry ? "signatures.changeFailed" : nil))
 }
 
 #if os(macOS)

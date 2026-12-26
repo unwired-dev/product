@@ -44,14 +44,16 @@ import SwiftUI
 
   /// Saves the refused edit over the signature shown since the refusal. A newer one refuses the
   /// edit again and is shown first.
-  @discardableResult public func retry(perform: @escaping Perform) -> Task<Void, Never>? {
+  @discardableResult public func retry(
+    perform: @escaping Perform, exited: @escaping () -> Bool
+  ) -> Task<Void, Never>? {
     guard original != nil else {
       reload(keeping: refused)
       return nil
     }
     if !dirty, let refused { document = refused }
     if !dirty { select(selected) }
-    return save(perform: perform)
+    return save(perform: perform, exited: exited)
   }
 
   private func reload(keeping edit: SettingsDocument?) {
@@ -60,9 +62,10 @@ import SwiftUI
     if edit != nil { failed = true }
   }
 
+  /// The account reports a save that fails after its page has `exited`.
   @discardableResult public func save(
     selecting next: WritingSettings.Identity? = nil, perform: @escaping Perform,
-    refusing: @escaping () -> Void = {}
+    exited: @escaping () -> Bool
   ) -> Task<Void, Never>? {
     guard !saving else { return nil }
     guard let selected, let original, dirty else {
@@ -84,7 +87,7 @@ import SwiftUI
         }
       } catch {
         reload(keeping: document)
-        refusing()
+        if exited() { model.exitFailure = "signatures.changeFailed" }
       }
     }
   }
