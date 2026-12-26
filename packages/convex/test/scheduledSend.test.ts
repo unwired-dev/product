@@ -614,6 +614,26 @@ describe('scheduled Send cross-device claims', () => {
     ).resolves.toStrictEqual({ status: 'unavailable' });
   });
 
+  it('refuses a claim after the delivery deadline', async () => {
+    expect.assertions(2);
+    const fixture = await claimFixture();
+    await fixture.t.run(async (ctx) => {
+      await ctx.db.patch('scheduledSends', fixture.schedule._id, {
+        deadlineAt: Date.now() - 1,
+      });
+    });
+
+    await expect(
+      fixture.asUser.mutation(api.scheduledSend.claim, fixture.originClaim),
+    ).resolves.toStrictEqual({ status: 'unavailable' });
+    await expect(
+      fixture.asUser.query(api.scheduledSend.status, {
+        scheduleId: 'schedule-001',
+        trustedDeviceId: fixture.device.trustedDeviceId,
+      }),
+    ).resolves.toMatchObject({ state: 'needs-attention' });
+  });
+
   it('invalidates a pre-handoff claim when its authorization rotates and permits failover', async () => {
     expect.assertions(4);
     const fixture = await claimFixture();
