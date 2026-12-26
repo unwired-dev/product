@@ -318,11 +318,11 @@ const syncStatusOf = (
     const limits = attention.map(({ state }) => limitOf(state));
     const [only] = limits;
     // Locked or failed storage needs attention that Gmail's pause would not say.
-    const storage = shown.some(
+    const storage = shown.filter(
       ({ state }) => state.kind === 'locked' || state.kind === 'failed',
-    );
-    if (storage || !limits.every((limit) => limit !== undefined)) {
-      return { kind: 'attention', count: attention.length };
+    ).length;
+    if (storage > 0 || !limits.every((limit) => limit !== undefined)) {
+      return { kind: 'attention', count: attention.length + storage };
     }
     return limits.length === 1 && only?.until !== undefined
       ? { kind: 'paused', count: 1, until: only.until }

@@ -23,6 +23,7 @@ describe('settings › Notifications on the Mac', () => {
     const announce = jest.mocked(AccessibilityInfo.announceForAccessibility);
     announce.mockClear();
     let refused = ['default'];
+    const asked: unknown[] = [];
     const device = {
       authorization: 'authorized',
       previews: false,
@@ -39,7 +40,8 @@ describe('settings › Notifications on the Mac', () => {
         setNotificationPreviews: read,
         setNotificationBadge: read,
         setNotificationSound: read,
-        setNotificationProfile: async (_owner, profile) => {
+        setNotificationProfile: async (owner, profile, on) => {
+          asked.push([owner, profile, on]);
           refuseWhen(refused.includes(profile));
           device.badgeSoundOff = [...device.badgeSoundOff, profile];
           return read();
@@ -85,8 +87,17 @@ describe('settings › Notifications on the Mac', () => {
     refused = [];
     await fireEvent.press(screen.getByRole('button', { name: 'Try Again' }));
     expect({
+      asked,
       on: primary().props.value,
       unsaved: screen.queryAllByText(unsaved).length,
-    }).toStrictEqual({ on: false, unsaved: 0 });
+    }).toStrictEqual({
+      asked: [
+        ['account-1', 'default', false],
+        ['account-1', 'work', false],
+        ['account-1', 'default', false],
+      ],
+      on: false,
+      unsaved: 0,
+    });
   });
 });

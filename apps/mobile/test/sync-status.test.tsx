@@ -69,7 +69,7 @@ describe('sync Status capsule', () => {
       expect.hasAssertions();
       await paused({ kind });
       expect(
-        screen.getByRole('button', { name: '1 account needs attention' }),
+        screen.getByRole('button', { name: '2 accounts need attention' }),
       ).toBeOnTheScreen();
     },
   );
@@ -78,7 +78,7 @@ describe('sync Status capsule', () => {
     expect.hasAssertions();
     await pausedAt(Date.parse(until) - 1, { kind: 'locked' });
     expect(
-      screen.getByRole('button', { name: '1 account needs attention' }),
+      screen.getByRole('button', { name: '2 accounts need attention' }),
     ).toBeOnTheScreen();
     expect(screen.queryByRole('button', { name: 'Try Again' })).toBeNull();
     await pausedAt(Date.parse(until), { kind: 'locked' });

@@ -450,7 +450,8 @@ export function createNotifications(
         () => native.setNotificationSound(sound),
         'The New Mail Sound choice could not be saved:',
       ),
-    // Resolves false when this device could not save the choice.
+    // Resolves false when this device could not save the choice. One dropped because its Product
+    // Account left first resolves true: there is nothing to try again under the next account.
     setProfileBadgeSound: (owner: string, profile: string, on: boolean) =>
       runLogged(
         settled(

@@ -318,6 +318,13 @@ extension PrivateInboxTests {
     #expect(google.gmailRequests.isEmpty)
     #expect(try store.saved().connection(id) == nil)
     #expect(try store.saved().pushRouteRemovals == [relayConnection])
+    // Adding the other provider's mailbox leaves Gmail's removal queued.
+    _ = try await store.signInMailbox(nil, suggest: true, provider: .microsoftGraph)
+    _ = try await store.verifyMailbox()
+    try store.storeMailbox()
+    #expect(try store.saved().connection(microsoftId) != nil)
+    #expect(try store.saved().pushRouteRemovals == [relayConnection])
+    _ = try await store.flowRemoveMailbox(microsoftId)
     relay.unreachable = []
     relay.requests = []
     try await store.routeMailboxes(device: nil, topic: topic, now: 0)

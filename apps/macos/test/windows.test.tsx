@@ -1571,7 +1571,7 @@ describe('mac window selection with the shared mock mailbox', () => {
       | 'open'
       | 'commit'
       | undefined;
-    const refusedReads: 'next'[] = [];
+    const refusedReads: Array<'next'> = [];
     let owner = 'account-1';
     const store = () =>
       createInboxPreferences(
