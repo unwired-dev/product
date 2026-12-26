@@ -2,6 +2,7 @@
 
 An unanswered prompt blocks the volume for every process on the Mac, even after the app
 exits (#4763). Usage: run-xctest.py <app bundle ID> <time limit in seconds> <command...>
+Exits 124 at the time limit and 125 on a prompt, otherwise as the command did.
 """
 import contextlib
 import os
@@ -13,8 +14,21 @@ import threading
 import time
 
 bundle, limit, command = sys.argv[1], int(sys.argv[2]), sys.argv[3:]
-for number in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
-    signal.signal(number, lambda received, _: sys.exit(128 + received))
+signals = (signal.SIGHUP, signal.SIGINT, signal.SIGTERM)
+
+
+def interrupt(received, _):
+    ignore_signals()
+    sys.exit(128 + received)
+
+
+def ignore_signals():
+    for number in signals:
+        signal.signal(number, signal.SIG_IGN)
+
+
+for number in signals:
+    signal.signal(number, interrupt)
 # Only file access: a journey answers the Contacts prompt itself.
 prompt = re.compile(r'AUTHREQ_PROMPTING: .*service=(kTCCServiceSystemPolicy\w+).*' + re.escape(bundle))
 services = []
@@ -50,15 +64,16 @@ try:
     while (status := test.poll()) is None and not services and time.monotonic() < deadline:
         time.sleep(0.2)
 finally:
+    ignore_signals()
     log.terminate()
-    if test.returncode is None:
-        stop()
+    # Also after a normal exit, for the children it left.
+    stop()
 if status is None and not services:
     status = 124
     print(f'Stopped the test run: it did not finish within {limit} s. '
           'Check the screen for an unanswered prompt.', file=sys.stderr)
 if services:
-    status = 1
+    status = 125
     print(f'Stopped the test run: {bundle} raised a privacy prompt ({services[0]}) that can block '
           'this Mac until it is closed. Close it as docs/agents/native-validation.md '
           'describes under "Keep Mac test apps off external drives".', file=sys.stderr)

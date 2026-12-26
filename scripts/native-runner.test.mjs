@@ -33,6 +33,8 @@ const scenarios = [
   ['no-results', 1, 1],
   ['assertion-with-connection-log', 1, 1],
   ['assertion-with-infrastructure-error', 1, 1],
+  // An infrastructure retry must not hide a prompt.
+  ['prompt-with-connection-log', 1, 1],
   ['socket', 0, 3],
   ['disconnect', 0, 3],
   ['zero', 0, 3],
@@ -112,6 +114,12 @@ if (command === 'xcrun' && args[1] === 'create') { fs.appendFileSync(path.join(b
 if (command === 'xcrun' && args[1] === 'shutdown' && scenario === 'already-shut-down') { console.error('Unable to shutdown device in current state: Shutdown'); process.exit(149); }
 if (command === 'xcrun' && args[1] === 'shutdown' && scenario === 'shutdown-failure') { console.error('Unable to shutdown device in current state: Booted'); process.exit(1); }
 if (command === 'xcrun' && args[1] === 'delete') { fs.appendFileSync(path.join(base, 'deleted'), args[2] + '\\n'); if (scenario === 'delete-failure') process.exit(1); }
+if (command === 'log' && scenario === 'prompt-with-connection-log') {
+  while (!fs.existsSync(path.join(base, 'attempts'))) await new Promise((resolve) => setTimeout(resolve, 50));
+  const runs = path.join(base, 'artifacts/expo-bootstrap');
+  const { bundleIdentifier } = JSON.parse(fs.readFileSync(path.join(runs, fs.readdirSync(runs)[0], 'ownership.json'), 'utf8'));
+  console.log('AUTHREQ_PROMPTING: msgID=173.225, service=kTCCServiceSystemPolicyRemovableVolumes, subject=Sub:{' + bundleIdentifier + '}');
+}
 if (command === 'xcodebuild' && args[0] === 'build-for-testing') {
   const dd = args[args.indexOf('-derivedDataPath') + 1];
   const products = path.join(dd, 'Build/Products');
@@ -127,6 +135,10 @@ if (command === 'xcodebuild' && args[0] === 'test-without-building') {
     // The runner started run-xctest.py, which started this command.
     process.kill(Number(spawnSync('ps', ['-o', 'ppid=', '-p', String(process.ppid)]).stdout), 'SIGTERM');
     process.exit(143);
+  }
+  if (scenario === 'prompt-with-connection-log') {
+    console.log('testmanagerd connection interrupted');
+    await new Promise(() => setInterval(() => {}, 1000));
   }
   if (scenario === 'no-results') process.exit(0);
   if (scenario === 'multiple-tests') { console.log('Executed 2 tests, with 0 failures'); process.exit(0); }

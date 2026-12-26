@@ -378,8 +378,8 @@ const macScenarios = [
   // Another journey holds the lock until this runner reports that it waits.
   ['contended', 0, 0, successLog, 0, false, true],
   // The app asks for a removable volume and nobody answers, so XCTest never finishes.
-  ['prompt', 1, 0, '', 0, false],
-  // The cached probe build is a link to a removable volume.
+  ['prompt', 125, 0, '', 0, false],
+  // The cached probe build is a link to another volume; /dev is one on every host.
   ['removable', 1, 0, '', 0, false],
 ];
 
@@ -526,7 +526,7 @@ if (command === 'xcodebuild') {
             .slice(0, 24);
           mkdirSync(path.join(directory, 'probe-cache'));
           symlinkSync(
-            '/Volumes/Synthetic drive/probes',
+            '/dev/probes',
             path.join(directory, `probe-cache/macos-${build}`),
           );
         }
@@ -557,7 +557,7 @@ if (command === 'xcodebuild') {
         if (scenario === 'removable') {
           assert.match(
             result.stderr,
-            /Refusing to run .* removable volume: \/Volumes\/Synthetic drive/u,
+            /Refusing to run .* outside the internal disk: \/dev\/probes/u,
           );
           assert.equal(existsSync(path.join(directory, 'build-calls')), false);
           return;
@@ -757,30 +757,44 @@ test('build selection resolves only explicit test scenarios and production keeps
   assert.notEqual(invalid.status, 0);
 });
 
-test('a hung test command and its children stop at the time limit', () => {
-  const directory = workspace();
-  try {
-    writeFileSync(path.join(directory, 'bin/log'), '#!/bin/sh\n', {
-      mode: 0o755,
-    });
-    const started = Date.now();
-    const result = run(directory, [
-      'python3',
-      path.join(root, 'scripts/run-xctest.py'),
-      'dev.unwired.mock.synthetic',
-      '1',
-      'sh',
-      '-c',
-      // The child ignores the first signal and holds this test's output pipe open.
-      `(trap '' TERM; sleep 60) & wait`,
-    ]);
-    assert.equal(result.status, 124, result.stderr);
-    assert.ok(Date.now() - started < 30_000);
-    assert.match(result.stderr, /did not finish within 1 s/u);
-  } finally {
-    rmSync(directory, { recursive: true, force: true });
-  }
-});
+// A child ignores the first signal and holds this test's output pipe open.
+for (const [name, script, status] of [
+  ['at its time limit', `(trap '' TERM; sleep 60) & wait`, 124],
+  ['after it exits', `(trap '' TERM; sleep 60) & exit 65`, 65],
+  [
+    'despite a second signal',
+    // The parent of this command is run-xctest.py.
+    `(trap '' TERM; kill -TERM $PPID; sleep 1; kill -TERM $PPID; sleep 60) & trap '' TERM; wait`,
+    143,
+  ],
+]) {
+  test(`a test command and its children stop ${name}`, () => {
+    const directory = workspace();
+    try {
+      writeFileSync(path.join(directory, 'bin/log'), '#!/bin/sh\n', {
+        mode: 0o755,
+      });
+      const started = Date.now();
+      const result = run(directory, [
+        'python3',
+        path.join(root, 'scripts/run-xctest.py'),
+        'dev.unwired.mock.synthetic',
+        '3',
+        'sh',
+        '-c',
+        script,
+      ]);
+      assert.equal(result.status, status, result.stderr);
+      assert.ok(Date.now() - started < 30_000);
+      assert.equal(
+        /did not finish within 3 s/u.test(result.stderr),
+        status === 124,
+      );
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+}
 
 test(
   'cleanup helper rejects another session before removing its storage',

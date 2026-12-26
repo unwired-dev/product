@@ -17,14 +17,16 @@ keep_mac_test_host() {
 }
 
 require_internal_disk() {
-  local item resolved
-  for item; do
-    # Unlike ${item:A}, this follows a link when the path below it does not exist yet.
-    resolved=$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$item") || return 1
-    [[ "$resolved" != /Volumes/* ]] || {
-      print -u2 "Refusing to run a Mac test app from a removable volume: $resolved"
-      print -u2 'Its privacy prompt would block that volume. Use a directory on the internal disk.'
-      return 1
-    }
-  done
+  # The volume, not the path, because /Volumes has other names. A path that does not exist
+  # yet will be on the volume of its nearest parent.
+  python3 -c '
+import os, sys
+for item in sys.argv[1:]:
+    path = os.path.realpath(item)
+    while not os.path.exists(path):
+        path = os.path.dirname(path)
+    if os.stat(path).st_dev != os.stat("/var").st_dev:
+        sys.exit(f"Refusing to run a Mac test app outside the internal disk: {os.path.realpath(item)}\n"
+                 "Its privacy prompt could block that volume. Use a directory on the internal disk.")
+' "$@"
 }
