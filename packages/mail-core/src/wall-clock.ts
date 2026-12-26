@@ -42,6 +42,9 @@ export const wallClock = (timeZone: string) =>
 export const instantAt = (clock: (at: number) => number, wall: number) => {
   const offsetAt = (at: number) => clock(at) - at;
   const before = wall - offsetAt(wall - day);
+  if (clock(before) === wall) {
+    return before;
+  }
   const after = wall - offsetAt(wall + day);
-  return clock(before) !== wall && clock(after) === wall ? after : before;
+  return clock(after) === wall ? after : before;
 };
