@@ -527,6 +527,9 @@ requires explicit password repair: read its saved endpoints with
 that to `SessionCoordinator.repairIMAP`. On iPhone and iPad, **Add a Mailbox** opens
 the iCloud Mail or Other IMAP Account form, and **Enter the Password…** in Email
 Accounts opens the [repair form](../imap-mailboxes.md#first-mailbox-and-provider-choice).
+`SessionMailbox.access` is what the last restoration saved. `RefreshCoordinator.access`
+adds what synchronization and the Outbox learned since, so Email Accounts reads that.
+The login is refused unless the saved mailbox still equals the `IMAPRepair` the form showed.
 The Swift Mac Settings has no repair form yet.
 
 Open the assigned Profile through `AppleSession.mailbox`. The shared worker

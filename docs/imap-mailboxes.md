@@ -38,9 +38,13 @@ form in a sheet, and **Sign In** connects. **Username** under **Outgoing (SMTP)*
 **Same as incoming** until the person chooses **Other…**, which adds the SMTP user name
 and password. A mailbox that is already connected is refused before any server is
 contacted, and its saved password stays as it was. When the server refuses the saved
-password, **Email Accounts** says so on the mailbox's row, and **Enter the Password…**
-opens a form for the new one. The form shows the address but cannot change it or the
-servers, which its notes name. A mailbox whose SMTP server has its own password also asks
+password, at a start or while the mailbox synchronizes, **Email Accounts** says so on the
+mailbox's row, and **Enter the Password…** opens a form for the new one. The row does the
+same while the Outbox holds a message that the SMTP server refused for its password. A
+message refused before the new password does not count, until the app starts again.
+The form shows the address but cannot change it or the servers, which its notes name. It
+closes when the mailbox is removed or replaced, and the password is refused before any server
+is contacted if the saved servers are no longer those. A mailbox whose SMTP server has its own password also asks
 for that one; left empty, it is the same as the incoming password. Both servers must accept
 before anything is saved, and a refusal keeps the mailbox and its saved mail. A mailbox
 saved before SMTP shows the status without the action, because this client cannot add the

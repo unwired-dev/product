@@ -865,6 +865,140 @@ extension PrivateInboxTests {
   #expect(try adapter.imapRepair(connection) == nil)
 }
 
+@MainActor private func imapRuntime(
+  _ adapter: AppleSession, _ mailbox: AppleMailbox, replacing previous: RefreshCoordinator? = nil
+) throws -> RefreshCoordinator {
+  let drafts = DraftRepository(try adapter.drafts(account: mailbox.scope.account))
+  return RefreshCoordinator(
+    outbox: try drafts.outbox(),
+    workers: [MailboxWorker(mailbox: mailbox, profile: "default")], replacing: previous,
+    hold: { _ in false }, release: {}, route: { _ in nil }, reconcile: { _ in })
+}
+
+@Test @MainActor func imapPasswordRefusedAfterStart() async throws {
+  let fixture = SyncFixture()
+  let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  let service = "dev.unwired.imap.tests.\(UUID().uuidString)"
+  defer {
+    fixture.cleanup()
+    try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+    try? FileManager.default.removeItem(at: folder)
+  }
+  let imap = ControlledImap()
+  imap.sentFolder = true
+  let smtp = ControlledSmtp()
+  let (store, adapter, session) = fixture.device(
+    cache: PrivateInboxStore(directory: folder, service: service, protectedDataAvailable: { true }),
+    imap: imap, smtp: smtp)
+  guard case .account(let signedIn) = try await session.signIn(.google) else {
+    Issue.record("Missing account")
+    return
+  }
+  let account = signedIn.account
+  let recovery = try #require(adapter.backupPrompt(account: account).recovery)
+  _ = try await session.synchronize(.confirmBackup(String(recovery.suffix(4))), for: account)
+  func setup(smtpHost: String) -> IMAPSetup {
+    IMAPSetup(
+      address: "alex@example.invalid", host: "imap.example.invalid", port: 993,
+      username: "alex", smtpHost: smtpHost, smtpPort: 465, startTLS: false, smtpUsername: "")
+  }
+  func saved() throws -> SessionMailbox {
+    guard case .account(let current) = try adapter.state() else { throw SessionFailure.unavailable }
+    return try #require(current.mailboxes.first)
+  }
+  _ = try await session.connectIMAP(
+    AppleSession.imapLogin(setup(smtpHost: "smtp.example.invalid"), password: "original"),
+    for: account)
+  let id = try saved().id
+  let mailbox = try adapter.mailbox(account: account, connection: id, profile: "default")
+  let runtime = try imapRuntime(adapter, mailbox)
+  defer { runtime.retire() }
+  #expect(await runtime.handleWake(.foreground) == .synchronized)
+  #expect(runtime.access(try saved()) == .verified)
+
+  // The server stops accepting the password. Nothing restores the session.
+  imap.failure = .authentication
+  #expect(await runtime.handleWake(.foreground) == .failed)
+  #expect(try saved().access == .verified)
+  #expect(runtime.access(try saved()) == .authorizationRequired)
+  let repair = try #require(try adapter.imapRepair(id))
+
+  // SMTP refuses: the old passwords and the saved mail stay.
+  imap.failure = nil
+  smtp.failure = SmtpFailure.authentication
+  let mail = try await mailbox.read().document
+  #expect(mail?.contains("Synthetic Sender") == true)
+  await #expect(throws: SessionFailure.smtpRefused) {
+    try await session.repairIMAP(AppleSession.imapLogin(repair, password: "wrong"), for: account)
+  }
+  #expect(try store.saved().connection(id.rawValue)?.credential == Data("original".utf8))
+  #expect(try await mailbox.read().document == mail)
+
+  smtp.failure = nil
+  _ = try await session.repairIMAP(
+    AppleSession.imapLogin(repair, password: "second"), for: account)
+  let repaired = try adapter.mailbox(account: account, connection: id, profile: "default")
+  let second = try imapRuntime(adapter, repaired, replacing: runtime)
+  defer { second.retire() }
+  #expect(second.access(try saved()) == .verified)
+  #expect(try await repaired.read().document == mail)
+
+  // Only SMTP refuses the password now, when a message is due.
+  smtp.failure = SmtpFailure.authentication
+  let outbox = second.outbox
+  var draft = Draft(connection: id, from: "alex@example.invalid", updatedAt: 1)
+  draft.to = try JSONDecoder().decode(
+    [Draft.Recipient].self, from: Data(#"[{"address":"to@example.invalid"}]"#.utf8))
+  let revision = try await second.drafts.create(draft, profile: "default")
+  _ = try await outbox.admit(revision, profile: "default")
+  try await expireUndoDelay(adapter.drafts(account: account))
+  store.deliveryAllowed = { true }
+  await second.resumeDelivery(foreground: true)
+  #expect(try await outbox.list(profile: "default").map(\.problem) == [.authorization])
+  #expect(await second.handleWake(.foreground) == .synchronized)
+  #expect(try saved().access == .verified)
+  #expect(second.access(try saved()) == .authorizationRequired)
+
+  // The new password answers that refusal, although the message waits for the person's retry.
+  smtp.failure = nil
+  _ = try await session.repairIMAP(
+    AppleSession.imapLogin(repair, password: "third"), for: account)
+  let third = try imapRuntime(
+    adapter, adapter.mailbox(account: account, connection: id, profile: "default"),
+    replacing: second)
+  defer { third.retire() }
+  await third.resumeDelivery(foreground: true)
+  #expect(try await third.outbox.list(profile: "default").map(\.problem) == [.authorization])
+  #expect(third.access(try saved()) == .verified)
+
+  // The server refuses that password too when the person retries the message.
+  smtp.failure = SmtpFailure.authentication
+  let refused = try #require(try await third.outbox.list(profile: "default").first)
+  let returned = try await third.outbox.undo(refused, profile: "default")
+  let again = try #require(
+    try await third.drafts.list(profile: "default").first { $0.draft == returned })
+  _ = try await third.outbox.admit(again, profile: "default")
+  try await expireUndoDelay(adapter.drafts(account: account))
+  await third.resumeDelivery(foreground: true)
+  #expect(third.access(try saved()) == .authorizationRequired)
+
+  // The mailbox is removed and added again with another SMTP server while its form is open.
+  smtp.failure = nil
+  try await store.removeMailbox(id.rawValue)
+  _ = try await session.synchronize(for: account)
+  #expect(try adapter.imapRepair(id) == nil)
+  _ = try await session.connectIMAP(
+    AppleSession.imapLogin(setup(smtpHost: "other.example.invalid"), password: "original"),
+    for: account)
+  #expect(try saved().id == id)
+  let logins = (imap.requests().count, smtp.logins().count)
+  await #expect(throws: SessionFailure.unavailable) {
+    try await session.repairIMAP(AppleSession.imapLogin(repair, password: "secret"), for: account)
+  }
+  #expect((imap.requests().count, smtp.logins().count) == logins)
+  #expect(try store.saved().connection(id.rawValue)?.credential == Data("original".utf8))
+}
+
 @Test @MainActor func encryptedIMAPRepairAndSMTPFiling() async throws {
   let fixture = SyncFixture()
   let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)

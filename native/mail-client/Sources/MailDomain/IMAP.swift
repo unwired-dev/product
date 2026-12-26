@@ -22,18 +22,22 @@ public struct IMAPSetup: Sendable, Equatable {
   }
 }
 
-/// A saved IMAP mailbox whose password can be entered again. Its servers stay as they are.
+/// A saved IMAP mailbox whose password can be entered again. Its servers stay as they are: a
+/// mailbox that was replaced meanwhile, or has other servers, is no longer equal to it.
 public struct IMAPRepair: Sendable, Equatable, Identifiable {
   public let id: MailboxScope.Connection.ID
+  public let epoch: String?
   public let profile: String
   public let setup: IMAPSetup
   /// SMTP signs in with a password of its own.
   public let separateSMTPPassword: Bool
 
   public init(
-    id: MailboxScope.Connection.ID, profile: String, setup: IMAPSetup, separateSMTPPassword: Bool
+    id: MailboxScope.Connection.ID, epoch: String? = nil, profile: String, setup: IMAPSetup,
+    separateSMTPPassword: Bool
   ) {
     self.id = id
+    self.epoch = epoch
     self.profile = profile
     self.setup = setup
     self.separateSMTPPassword = separateSMTPPassword

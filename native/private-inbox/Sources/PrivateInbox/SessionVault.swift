@@ -284,6 +284,7 @@ extension SessionVault {
     public let address, host, username, smtpHost, smtpUsername: String
     public let port, smtpPort: Int
     public let startTLS, separateSMTPPassword: Bool
+    public let epoch: String?
   }
 
   /// The servers `repairIMAP` signs in to. Nil for a mailbox it cannot repair.
@@ -294,7 +295,8 @@ extension SessionVault {
     return IMAPServers(
       address: mailbox.receipt.address, host: imap.host, username: imap.username,
       smtpHost: smtp.host, smtpUsername: smtp.username, port: imap.port, smtpPort: smtp.port,
-      startTLS: smtp.startTLS, separateSMTPPassword: mailbox.smtpCredential != nil)
+      startTLS: smtp.startTLS, separateSMTPPassword: mailbox.smtpCredential != nil,
+      epoch: mailbox.epoch)
   }
 
   // SessionCoordinator holds the installation gate here too. A password repair can renew

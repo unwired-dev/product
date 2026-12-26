@@ -262,13 +262,15 @@ extension AppleSession {
     }
   }
 
-  /// Nil for a mailbox without a Profile, or one saved before SMTP, which needs its full setup.
+  /// Nil for a mailbox that was removed or has no Profile, or one saved before SMTP, which needs its
+  /// full setup.
   public func imapRepair(_ connection: MailboxScope.Connection.ID) throws -> IMAPRepair? {
-    guard let profile = try assignedProfile(connection),
-      let servers = try read({ try vault.imapServers(connection.rawValue) })
+    // First, because a removed mailbox's Profile cannot be read.
+    guard let servers = try read({ try vault.imapServers(connection.rawValue) }),
+      let profile = try assignedProfile(connection)
     else { return nil }
     return IMAPRepair(
-      id: connection, profile: profile,
+      id: connection, epoch: servers.epoch, profile: profile,
       setup: IMAPSetup(
         address: servers.address, host: servers.host, port: servers.port,
         username: servers.username, smtpHost: servers.smtpHost, smtpPort: servers.smtpPort,
@@ -282,6 +284,9 @@ extension AppleSession {
   {
     IMAPLogin(repair.setup) { operations, account, _ in
       guard let session = operations as? AppleSession else { throw SessionFailure.unavailable }
+      // The command that runs this holds the installation gate, so the servers cannot change after
+      // this check. The password may only go to those the person saw.
+      guard try session.imapRepair(repair.id) == repair else { throw SessionFailure.unavailable }
       let outgoing = smtpPassword.isEmpty ? password : smtpPassword
       try await session.run {
         try await session.vault.repairIMAP(

@@ -567,6 +567,14 @@ import SwiftUI
       activate()
     }
 
+    /// Whether the runtime misses a mailbox that was just added or got a new password.
+    private var outdated: Bool {
+      guard let refresh, let adapter, case .account(let session) = try? adapter.state(),
+        let stores = try? stores(session, adapter)
+      else { return false }
+      return !refresh.matches(account: session.account, scopes: stores.map(\.scope))
+    }
+
     private func refreshForeground(restoring: Bool) {
       guard active, window == nil, activation == nil else { return }
       if restoring { Task { await errorReporting.flush() } }
@@ -656,7 +664,8 @@ import SwiftUI
       defer {
         refreshAssistance()
         window = nil
-        if active { activate() }
+        // A running activation can still serve the mailboxes from before the operation.
+        if active { if outdated { reactivate() } else { activate() } }
       }
       return try await operation(coordinator)
     }

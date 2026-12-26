@@ -656,6 +656,8 @@
       }
       #if REGISTRATION
         .onChange(of: session.mobile.firstRecoveryKey) { dropReplacedKey() }
+        .onChange(of: session.mobile.replacements) { closeReplacedRepair() }
+        .onChange(of: state) { closeReplacedRepair() }
       #endif
       .onChange(of: state) { before, now in
         guard !sameAccount(before, now) else { return }
@@ -2103,6 +2105,17 @@
       }
     }
 
+    /// Adds what the running mailboxes learned since the saved access was last verified.
+    private func current(_ mailbox: SessionMailbox) -> SessionMailbox {
+      #if REGISTRATION
+        SessionMailbox(
+          id: mailbox.id, consent: mailbox.consent,
+          access: session.mobile.runtime?.access(mailbox) ?? mailbox.access)
+      #else
+        mailbox
+      #endif
+    }
+
     /// Nil where a new password alone cannot repair the mailbox.
     private func imapRepair(_ mailbox: SessionMailbox) -> IMAPRepair? {
       guard mailbox.access == .authorizationRequired, mailbox.consent == nil else { return nil }
@@ -2142,7 +2155,7 @@
 
     @ViewBuilder private func emailAccounts(_ account: AccountSession) -> some View {
       group(text("settings.mailboxConnections")) {
-        ForEach(account.mailboxes, id: \.id) { mailbox in
+        ForEach(account.mailboxes.map(current), id: \.id) { mailbox in
           let data = mailboxDetails(mailbox, account)
           let repair = mailbox.access == .authorizationRequired
           let password = imapRepair(mailbox)
@@ -2429,6 +2442,16 @@
       #endif
     }
 
+    #if REGISTRATION
+      /// A form whose mailbox was removed, or added again, names servers that are no longer its own.
+      private func closeReplacedRepair() {
+        guard let repair = repairingIMAP, let adapter = session.adapter else { return }
+        do {
+          if try adapter.imapRepair(repair.id) != repair { repairingIMAP = nil }
+        } catch {}  // A locked device cannot tell.
+      }
+    #endif
+
     private func signInIMAP(
       _ before: AccountSession,
       _ operation: @escaping (SessionCoordinator) async throws -> SessionState
@@ -2555,6 +2578,7 @@
               {
                 _ = settled(.failure(error))
                 session.mobile.update(session)
+                closeReplacedRepair()
               } else {
                 addingIMAP = nil
                 repairingIMAP = nil
@@ -2842,7 +2866,7 @@
               "imap.sendingReview." + (setup.startTLS ? "starttls" : "tls"),
               ["host": setup.smtpHost, "port": String(setup.smtpPort)]))
         }
-        .font(.footnote).lineHeight(regular ? nil : .multiple(factor: 18 / 13))
+        .font(.footnote).lineHeight(.multiple(factor: (regular ? 16 : 18) / 13))
         .foregroundStyle(colors.secondary).padding(.horizontal, regular ? 0 : 16)
       } extra: {
         Button(text("onboarding.back")) { dismiss() }
