@@ -988,24 +988,25 @@ private func consentRepeatsOnlyTheSameMeeting(
   let (scene, observing) = try await openFirst(worker, vault: vault, catalog: InterfaceCatalog())
   defer { observing.cancel() }
   let reader = try #require(scene.inbox.presentation)
-  let response = InvitationResponse()
-  await response.update(reader: reader, in: scene, choice: .accepted)
-  guard case .unknown(let first) = response.status else {
+  guard case .unknown(let first) = try await scene.outbox?.respond(.accepted, to: reader) else {
     Issue.record("Delivery is known"); return
   }
-
-  // The open alert keeps the card from reading, so its first read is the one after Cancel.
-  response.asking = first
+  let response = InvitationResponse()
   var held = false
   let (gate, release) = AsyncStream.makeStream(of: Void.self)
   defer { release.finish() }
   let refreshing = Letters.$duringRead.withValue({
+    guard response.status != nil else { return }
     held = true
     for await _ in gate {}
   }) {
     Task { await response.refresh(reader: reader, in: scene) }
   }
   defer { refreshing.cancel() }
+  // The card's first read ends before the alert opens, so only Cancel can start the held one.
+  try await waitUntil { response.status == .unknown(first) }
+  response.asking = first
+  #expect(!held)
   response.cancelRepeat()
   try await waitUntil { held }
   vault.evidence = [try #require(first.boundary)]
