@@ -33,6 +33,8 @@ restore() {
   rm -f "$run/ax" "$run/inject.dylib"
 }
 trap restore EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 defaults write com.apple.CrashReporter DialogType none
 clang -dynamiclib -fobjc-arc -framework Foundation -framework Security "$tools/inject.m" -o "$run/inject.dylib"
 swiftc -O "$tools/ax.swift" -o "$run/ax"

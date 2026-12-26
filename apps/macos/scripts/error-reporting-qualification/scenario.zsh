@@ -37,6 +37,8 @@ cleanup() {
     "$out/mock-entitlements.plist"
 }
 trap 'code=$?; cleanup || code=1; exit $code' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 control() { curl -sf -m 5 -X POST "http://127.0.0.1:$port/control/capture" -d "$1" > /dev/null; }
 for _ in {1..40}; do control accept && break; sleep 0.25; done
 
