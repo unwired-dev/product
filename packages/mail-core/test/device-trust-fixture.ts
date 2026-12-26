@@ -1,11 +1,10 @@
 /* oxlint-disable typescript/prefer-readonly-parameter-types -- Journey helpers read the mutable synthetic Keychain record shared with each device. */
 import * as Predicate from 'effect/Predicate';
 
-import type { createSyntheticDevice } from '../src/testing/registration-vault.ts';
 import type { RegistrationFlow } from './registration-flow-fixture.ts';
 
 import {
-  createSyntheticDevice as syntheticDevice,
+  createSyntheticDevice,
   createSyntheticProductSyncBackend,
   createSyntheticVault,
 } from '../src/testing/registration-vault.ts';
@@ -80,7 +79,7 @@ export const setup = () => {
     sync.recoveries.get(required(keys().recovery, 'recovery envelope'))?.key;
   const install = () => {
     const shared = {
-      ...syntheticDevice(),
+      ...createSyntheticDevice(),
       google: launched.google,
       apple: launched.apple,
       backend: launched.backend,
