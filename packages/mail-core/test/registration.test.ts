@@ -42,6 +42,22 @@ const connectedTo = (
     },
   ]);
 
+// An IMAP connection that also sends.
+const imapSetup = (password: string) =>
+  ({
+    address: 'imap@example.invalid',
+    host: 'imap.example.invalid',
+    port: 993,
+    username: 'imap',
+    password,
+    smtp: {
+      host: 'smtp.example.invalid',
+      port: 587,
+      security: 'starttls',
+      username: 'imap',
+    },
+  }) as const;
+
 // A Product Account signed in with Google whose suggested Gmail mailbox was then connected.
 const connectedAccount = async (vault: NativeRegistrationVault) => {
   const store = createRegistration(vault);
@@ -138,19 +154,7 @@ describe('product registration', () => {
     const synthetic = await createRegistrationScenario('registration-success');
     const store = createRegistration(synthetic.vault);
     await store.register('google');
-    await store.connectImap({
-      address: 'imap@example.invalid',
-      host: 'imap.example.invalid',
-      port: 993,
-      username: 'imap',
-      password: synthetic.imap.password,
-      smtp: {
-        host: 'smtp.example.invalid',
-        port: 587,
-        security: 'starttls',
-        username: 'imap',
-      },
-    });
+    await store.connectImap(imapSetup(synthetic.imap.password));
     // A Gmail mailbox after the IMAP one comes from the account chooser.
     await store.addMailbox();
     // Both saved mailboxes then need authorization again: the IMAP password and the Gmail grant.
@@ -170,19 +174,7 @@ describe('product registration', () => {
       registration: () => read(),
     });
     await store.register('google');
-    await store.connectImap({
-      address: 'imap@example.invalid',
-      host: 'imap.example.invalid',
-      port: 993,
-      username: 'imap',
-      password: synthetic.imap.password,
-      smtp: {
-        host: 'smtp.example.invalid',
-        port: 587,
-        security: 'starttls',
-        username: 'imap',
-      },
-    });
+    await store.connectImap(imapSetup(synthetic.imap.password));
     const [id = ''] = mailboxesOf(store.getSnapshot().snapshot).map(
       (mailbox) => mailbox.id,
     );
@@ -229,11 +221,9 @@ describe('product registration', () => {
     await synthetic.vault.purge('revoked');
     held.resolve(undefined);
     await Promise.all([removed, resumed]);
-    expect(store.getSnapshot()).toStrictEqual({
-      snapshot: { kind: 'signed-out', notice: 'revoked' },
-      busy: false,
-      failed: false,
-    });
+    expect(store.getSnapshot()).toStrictEqual(
+      settled({ kind: 'signed-out', notice: 'revoked' }),
+    );
     // Signing in again replaces it; this new installation waits for approval.
     await store.register('google');
     await store.resume();
@@ -260,11 +250,9 @@ describe('product registration', () => {
     const removed = store.deviceRemoved();
     held.resolve(undefined);
     await Promise.all([changing, removed]);
-    expect(store.getSnapshot()).toStrictEqual({
-      snapshot: { kind: 'signed-out', notice: 'deleted' },
-      busy: false,
-      failed: false,
-    });
+    expect(store.getSnapshot()).toStrictEqual(
+      settled({ kind: 'signed-out', notice: 'deleted' }),
+    );
   });
 
   it('keeps the mailbox connected when native Product Sync state is unavailable', async () => {
@@ -297,11 +285,7 @@ describe('product registration', () => {
       () => store.addMailbox(),
     ]) {
       await operation();
-      expect(store.getSnapshot()).toStrictEqual({
-        snapshot: connected,
-        busy: false,
-        failed: false,
-      });
+      expect(store.getSnapshot()).toStrictEqual(settled(connected));
     }
     expect(
       registrationScreen(english, store.getSnapshot(), undefined).privateSync,
@@ -410,11 +394,7 @@ describe('product registration', () => {
     const store = createRegistration(synthetic.vault);
     await store.restore();
     await store.register('google');
-    expect(store.getSnapshot()).toStrictEqual({
-      snapshot: { kind: 'signed-out' },
-      busy: false,
-      failed: false,
-    });
+    expect(store.getSnapshot()).toStrictEqual(settled({ kind: 'signed-out' }));
   });
 
   it('verifies a connected account once per store and drops the connected status when verification fails', async () => {
@@ -590,12 +570,8 @@ describe('product registration', () => {
       mailboxes: connectedTo('alex@example.invalid'),
       privateSyncMailboxes: 'alex@example.invalid',
       trustedDevices: JSON.stringify([syntheticCurrentDevice]),
-    };
-    expect(store.getSnapshot()).toStrictEqual({
-      snapshot: linked,
-      busy: false,
-      failed: false,
-    });
+    } as const;
+    expect(store.getSnapshot()).toStrictEqual(settled(linked));
     const relaunched = createRegistration(synthetic.relaunch());
     await relaunched.restore();
     // Apple lists the Trusted Devices again only once its sign-in renews.
@@ -961,11 +937,7 @@ describe('product registration', () => {
     // The other installation unlocks the account's keys with its Recovery Key.
     await other.recoverWithRecoveryKey(recoveryKey);
     await other.addMailbox();
-    const deleted = {
-      snapshot: { kind: 'signed-out', notice: 'deleted' },
-      busy: false,
-      failed: false,
-    } as const;
+    const deleted = settled({ kind: 'signed-out', notice: 'deleted' });
     await current.deleteProductAccount();
     expect(current.getSnapshot()).toStrictEqual(deleted);
     expect(other.getSnapshot().snapshot.kind).toBe('connected');
@@ -1028,11 +1000,7 @@ describe('product registration', () => {
     expect(store.getSnapshot().snapshot).toStrictEqual(snapshot);
     await store.confirmRecoveryKey(recoveryKey.slice(-4));
     await store.signOut();
-    expect(store.getSnapshot()).toStrictEqual({
-      snapshot: { kind: 'signed-out' },
-      busy: false,
-      failed: false,
-    });
+    expect(store.getSnapshot()).toStrictEqual(settled({ kind: 'signed-out' }));
   });
 
   it('keeps an unanswered deletion uncertain when a retry is refused, until a later retry completes it', async () => {

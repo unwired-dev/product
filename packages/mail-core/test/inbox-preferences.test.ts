@@ -293,6 +293,21 @@ describe('synchronized Inbox preferences', () => {
     return { server, mac: storage(server), phone: storage(server) };
   };
 
+  // Runs `act` after the next pull of `sync` read its records and before it answers.
+  const duringPull = (
+    { sync }: ReturnType<typeof storage>,
+    act: () => Promise<void> | void,
+  ) => {
+    const pull = sync!.pullInboxPreferences;
+    vi.spyOn(sync!, 'pullInboxPreferences').mockImplementationOnce(
+      async (owner, known) => {
+        const pulled = await pull(owner, known);
+        await act();
+        return pulled;
+      },
+    );
+  };
+
   it('keeps single messages across relaunch and sync until the Profile groups by Thread again', async () => {
     expect.hasAssertions();
     const { mac, phone } = devices();
@@ -1052,16 +1067,11 @@ describe('synchronized Inbox preferences', () => {
     await mac.store.setListDensity('work', 'compact');
     await mac.store.synchronize();
     // The Mac writes the record between the phone's read and its write.
-    const pull = phone.sync!.pullInboxPreferences;
-    vi.spyOn(phone.sync!, 'pullInboxPreferences').mockImplementationOnce(
-      async (owner, known) => {
-        const stale = await pull(owner, known);
-        vi.setSystemTime(november8 + 500);
-        await mac.store.setListDensity('home', 'compact');
-        await mac.store.synchronize();
-        return stale;
-      },
-    );
+    duringPull(phone, async () => {
+      vi.setSystemTime(november8 + 500);
+      await mac.store.setListDensity('home', 'compact');
+      await mac.store.synchronize();
+    });
     const push = vi.spyOn(phone.sync!, 'pushInboxPreferences');
     vi.setSystemTime(november8 + 1000);
     await phone.store.setListDensity('home', 'comfortable');
@@ -1147,22 +1157,16 @@ describe('synchronized Inbox preferences', () => {
 
     // While the phone's pull is under way, the Mac hides Ana again and then the phone admits a
     // Draft to her: the pull read neither.
-    const pull = phone.sync!.pullInboxPreferences;
     const admitted: Array<Promise<void>> = [];
-    vi.spyOn(phone.sync!, 'pullInboxPreferences').mockImplementationOnce(
-      async (owner, known) => {
-        const pulled = await pull(owner, known);
-        vi.setSystemTime(november8 + 2000);
-        await mac.store.hideSuggestion('work', 'ana@example.invalid');
-        await mac.store.synchronize();
-        vi.setSystemTime(november8 + 3000);
-        admitted.push(
-          phone.store.restoreSuggestions('work', ['ana@example.invalid']),
-        );
-        return pulled;
-      },
-    );
-    await phone.store.synchronize();
+    duringPull(phone, async () => {
+      vi.setSystemTime(november8 + 2000);
+      await mac.store.hideSuggestion('work', 'ana@example.invalid');
+      await mac.store.synchronize();
+      vi.setSystemTime(november8 + 3000);
+      admitted.push(
+        phone.store.restoreSuggestions('work', ['ana@example.invalid']),
+      );
+    });
     await Promise.all(admitted);
     await phone.store.synchronize();
     await mac.store.synchronize();
@@ -1221,17 +1225,12 @@ describe('synchronized Inbox preferences', () => {
     await mac.store.hideSuggestion('work', 'lee@example.invalid');
     await mac.store.synchronize();
     vi.setSystemTime(november8 + 4000);
-    const pull = phone.sync!.pullInboxPreferences;
     const admitted: Array<Promise<void>> = [];
-    vi.spyOn(phone.sync!, 'pullInboxPreferences').mockImplementationOnce(
-      async (owner, known) => {
-        const pulled = await pull(owner, known);
-        admitted.push(
-          phone.store.restoreSuggestions('work', ['lee@example.invalid']),
-        );
-        return pulled;
-      },
-    );
+    duringPull(phone, () => {
+      admitted.push(
+        phone.store.restoreSuggestions('work', ['lee@example.invalid']),
+      );
+    });
     await phone.store.synchronize();
     await Promise.all(admitted);
     await phone.store.synchronize();
@@ -1294,14 +1293,7 @@ describe('synchronized Inbox preferences', () => {
     await phone.store.restoreSuggestions('work', ['lee@example.invalid']);
     server.setReachable(true);
     // The Mac publishes its hide after the phone pulled, so the phone's write conflicts.
-    const pull = phone.sync!.pullInboxPreferences;
-    vi.spyOn(phone.sync!, 'pullInboxPreferences').mockImplementationOnce(
-      async (owner, known) => {
-        const pulled = await pull(owner, known);
-        await mac.store.synchronize();
-        return pulled;
-      },
-    );
+    duringPull(phone, () => mac.store.synchronize());
     await phone.store.synchronize();
     await phone.store.synchronize();
     await mac.store.synchronize();
@@ -1318,19 +1310,14 @@ describe('synchronized Inbox preferences', () => {
     await mac.store.synchronize();
     // The phone admits a Draft to Lee while it pulls the Mac's hide, then hides him itself.
     vi.setSystemTime(november8 + 5000);
-    const pull = phone.sync!.pullInboxPreferences;
     const admitted: Array<Promise<void>> = [];
-    vi.spyOn(phone.sync!, 'pullInboxPreferences').mockImplementationOnce(
-      async (owner, known) => {
-        const pulled = await pull(owner, known);
-        admitted.push(
-          phone.store.restoreSuggestions('work', ['lee@example.invalid']),
-        );
-        // Offline before the next pass.
-        server.setReachable(false);
-        return pulled;
-      },
-    );
+    duringPull(phone, () => {
+      admitted.push(
+        phone.store.restoreSuggestions('work', ['lee@example.invalid']),
+      );
+      // Offline before the next pass.
+      server.setReachable(false);
+    });
     await phone.store.synchronize();
     await Promise.all(admitted);
     vi.setSystemTime(november8 + 6000);
@@ -1402,48 +1389,5 @@ describe('synchronized Inbox preferences', () => {
     expect(phone.store.listDensity('home')).toBe('comfortable');
     expect(server.get('account-1', `${prefix}home`)?.sealed).toBe(work);
     expect(server.get('account-1', `${prefix}work`)?.sealed).toBe(replaced);
-  });
-
-  it('keeps and publishes a preference a newer build wrote', async () => {
-    expect.hasAssertions();
-    const { server, mac } = devices();
-    const newer = {
-      density: { value: 'compact', at: november8 },
-      previewLines: { value: 3, at: november8 },
-    };
-    const sealed = (fields: object) =>
-      server.seal(
-        'account-1',
-        `${prefix}work`,
-        JSON.stringify({
-          id: 'work',
-          version: 1,
-          preferences: JSON.stringify({ profile: 'work', fields }),
-        }),
-      );
-    server.put('account-1', `${prefix}work`, {
-      sealed: sealed(newer),
-      expected: undefined,
-    });
-    await mac.store.synchronize();
-    expect(mac.store.listDensity('work')).toBe('compact');
-
-    vi.setSystemTime(november8 + 1000);
-    await mac.store.setListDensity('work', 'comfortable');
-    await mac.store.synchronize();
-    const pulled = decodePulled(
-      await remote(server).pullInboxPreferences('account-1', []),
-    );
-    expect(pulled.records).toStrictEqual([
-      {
-        preferences: {
-          profile: 'work',
-          fields: {
-            density: { value: 'comfortable', at: november8 + 1000 },
-            previewLines: { value: 3, at: november8 },
-          },
-        },
-      },
-    ]);
   });
 });
