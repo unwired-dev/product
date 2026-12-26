@@ -2400,8 +2400,9 @@ rotate through both and All Inboxes seven times, then open the five bodies twice
 per connection. Use the runner's nearest-rank p95 from mouse release to the
 first successful accessibility query, or from the launch request for launches.
 `PERFORMANCE` reports the last app process's peak physical footprint in bytes.
-Compare the 100 ms stalls in `lifecycle.jsonl` with the preceding launch
-timestamp. Keep the samples and host load with the issue. The app uses the
+The test fails when a stall that starts before a launch's first click blocks
+the main thread for 100 ms or longer after `bootstrap`. Compare any other stalls in `lifecycle.jsonl`
+with the preceding launch timestamp. Keep the samples and host load with the issue. The app uses the
 Release configuration. `DEBUG` adds the synthetic mailbox and the pilot's local
 Draft storage, and also applies to Swift package dependencies. It is not the
 shipping archive, which [excludes the fixture](../apps/apple/check-archives.rb),
