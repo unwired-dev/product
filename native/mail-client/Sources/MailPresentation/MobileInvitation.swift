@@ -272,8 +272,10 @@ struct InvitationNotice: Equatable {
         // Storage can fail after the provider took the response, so its record decides.
         let recorded = try? await scene.outbox?.invitationStatus(reader)
         guard scene.inbox.presentation === reader else { return }
-        // The refusal of a repeated response says nothing about the first one.
+        // The refusal of a repeated response says nothing about the first one, so the card follows
+        // the record again.
         if again != nil {
+          self.choice = nil
           if let recorded { status = recorded }
           return
         }

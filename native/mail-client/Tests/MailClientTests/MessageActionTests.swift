@@ -463,17 +463,19 @@ extension Gmail: GmailSource {
 }
 
 @MainActor private func openFirst(
-  _ worker: MailboxWorker, vault: DeliveryFixture, catalog: InterfaceCatalog
+  _ worker: MailboxWorker, vault: DeliveryFixture, catalog: InterfaceCatalog, query: String = ""
 ) async throws -> (MobileScene, Task<Void, Never>) {
   let scene = MobileScene(
     connections: [InboxConnection(address: "from@example.org", worker: worker) {}],
     drafts: DraftRepository(vault), outbox: vault.reopen(), catalog: catalog,
     transfer: { Letters() })
-  return (scene, try await openFirst(in: scene.inbox))
+  return (scene, try await openFirst(in: scene.inbox, query: query))
 }
 
-@MainActor private func openFirst(in inbox: InboxModel) async throws -> Task<Void, Never> {
-  let observing = Task { await inbox.observe(profile: "personal") }
+@MainActor private func openFirst(
+  in inbox: InboxModel, query: String = ""
+) async throws -> Task<Void, Never> {
+  let observing = Task { await inbox.observe(profile: "personal", query: query) }
   try await waitUntil { inbox.snapshot != nil }
   inbox.select(inbox.snapshot?.rows.first?.id)
   try await waitUntil { inbox.presentation != nil || inbox.readerFailed }
@@ -712,12 +714,14 @@ func respondingAgainAfterUnknownDeliveryNeedsConsent(provider: DeliveryProvider)
   #expect(vault.submissions.count == 1)
 }
 
-@Test(.hangLimit) @MainActor func repeatDuringANewerResponseShowsTheOlderRevision() async throws {
+@Test(.hangLimit) @MainActor func repeatDuringANewerResponseFollowsItsOutcome() async throws {
   let vault = DeliveryFixture()
   vault.answer = .unknown
   let letters = Letters(calendar: invitation)
   let worker = MailboxWorker(mailbox: letters, profile: "personal")
-  let (scene, observing) = try await openFirst(worker, vault: vault, catalog: InterfaceCatalog())
+  // The reader of a search result follows each published commit.
+  let (scene, observing) = try await openFirst(
+    worker, vault: vault, catalog: InterfaceCatalog(), query: "pat")
   defer { observing.cancel() }
   let reader = try #require(scene.inbox.presentation)
   let asked = InvitationResponse()
@@ -730,15 +734,28 @@ func respondingAgainAfterUnknownDeliveryNeedsConsent(provider: DeliveryProvider)
   await letters.reviseInvitation()
   let revised = try await letters.open()
   #expect(revised.invitation?.sequence == 2)
+  let refreshing = Task { await asked.refresh(reader: reader, in: scene) }
+  defer { refreshing.cancel() }
+  var meanwhile: InvitationStatus?
   vault.duringSubmit = {
     await asked.update(reader: reader, in: scene, choice: .accepted, again: first)
+    #expect(asked.failure == nil)
+    meanwhile = asked.status
   }
-  _ = try await scene.outbox?.respond(.declined, to: revised)
-  #expect(vault.submissions.count == 2 && asked.failure == nil)
-  guard case .older(let newer) = asked.status else {
+  vault.answer = .response(GmailReply(status: 400, body: ""))
+  await #expect(throws: DeliveryFailure.refused) {
+    try await scene.outbox?.respond(.declined, to: revised)
+  }
+  #expect(vault.submissions.count == 2)
+  guard case .older(let newer) = meanwhile else {
     Issue.record("The newer response is missing"); return
   }
   #expect(newer.sequence == 2 && newer.choice == .declined)
+
+  // The provider refused the newer response, so the first one stands alone again.
+  _ = try await worker.open(profile: "personal")
+  try await waitUntil { asked.status == .unknown(first) }
+  #expect(asked.failure == nil)
 }
 
 @Test @MainActor func invitationListsGuestsWithoutTheOrganizer() throws {
