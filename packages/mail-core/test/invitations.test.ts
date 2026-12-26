@@ -1,5 +1,8 @@
 import type { GmailInbox } from '@private-email/mail-core/inbox-store';
-import type { ResponseState } from '@private-email/mail-core/invitations';
+import type {
+  InvitationTime,
+  ResponseState,
+} from '@private-email/mail-core/invitations';
 import type { BodyDocument } from '@private-email/mail-core/message-body';
 
 import { english } from '@private-email/localization';
@@ -90,7 +93,21 @@ const withoutAttachments = (
   },
 });
 
-// The organizer's next revision of the invitation `invited` delivers.
+const inviteFile = {
+  filename: 'invite.ics',
+  mimeType: 'text/calendar',
+  bytes: [...Buffer.from(calendar(meeting))],
+};
+
+// The invitation `invited` delivers.
+const receivedInvitation = {
+  from: 'Lena Fischer <lena@northwind.example>',
+  subject: 'Invitation: Q4 roadmap review',
+  headers: { 'Message-ID': '<invite-1@northwind.example>' },
+  content: { text: 'Join us.', attachments: [inviteFile] },
+};
+
+// The organizer's next revision of that invitation.
 const updatedInvitation = {
   from: 'Lena Fischer <lena@northwind.example>',
   subject: 'Updated invitation: Q4 roadmap review',
@@ -119,21 +136,7 @@ async function invited(
   native: (gmail: NativeGmail) => NativeGmail = (gmail) => gmail,
 ) {
   const gmail = createSyntheticGmail();
-  const id = gmail.deliver({
-    from: 'Lena Fischer <lena@northwind.example>',
-    subject: 'Invitation: Q4 roadmap review',
-    headers: { 'Message-ID': '<invite-1@northwind.example>' },
-    content: {
-      text: 'Join us.',
-      attachments: [
-        {
-          filename: 'invite.ics',
-          mimeType: 'text/calendar',
-          bytes: [...Buffer.from(calendar(meeting))],
-        },
-      ],
-    },
-  });
+  const id = gmail.deliver(receivedInvitation);
   const inbox = createInboxStore(native(gmail.native));
   await inbox.load();
   const close = inbox.retainMessage(id);
@@ -1490,20 +1493,7 @@ describe('meeting invitations', () => {
     async (failure, sync, source) => {
       expect.hasAssertions();
       const gmail = createSyntheticGmail();
-      const id = gmail.deliver({
-        from: 'Lena Fischer <lena@northwind.example>',
-        subject: 'Invitation: Q4 roadmap review',
-        content: {
-          text: 'Join us.',
-          attachments: [
-            {
-              filename: 'invite.ics',
-              mimeType: 'text/calendar',
-              bytes: [...Buffer.from(calendar(meeting))],
-            },
-          ],
-        },
-      });
+      const id = gmail.deliver(receivedInvitation);
       const inbox = createInboxStore(withoutAttachments(gmail.native, failure));
       await inbox.load();
       const close = inbox.retainMessage(id);
@@ -1520,20 +1510,11 @@ describe('meeting invitations', () => {
   it('lists the attachments of a message whose calendar part cannot decode', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail();
-    const bytes = [...Buffer.from(calendar(meeting))];
     const id = gmail.deliver({
-      from: 'Lena Fischer <lena@northwind.example>',
-      subject: 'Invitation',
+      ...receivedInvitation,
       content: {
-        text: 'Join us.',
-        attachments: [
-          {
-            filename: 'invite.ics',
-            mimeType: 'text/calendar',
-            bytes,
-            size: bytes.length + 1,
-          },
-        ],
+        ...receivedInvitation.content,
+        attachments: [{ ...inviteFile, size: inviteFile.bytes.length + 1 }],
       },
     });
     const inbox = createInboxStore(gmail.native);
@@ -1553,18 +1534,11 @@ describe('meeting invitations', () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail();
     const id = gmail.deliver({
-      from: 'Lena Fischer <lena@northwind.example>',
-      subject: 'Invitation',
+      ...receivedInvitation,
       content: {
         html: '<p>Join us.</p><img src="cid:logo">',
         images: [{ contentId: 'logo', mimeType: 'image/png', bytes: [1] }],
-        attachments: [
-          {
-            filename: 'invite.ics',
-            mimeType: 'text/calendar',
-            bytes: [...Buffer.from(calendar(meeting))],
-          },
-        ],
+        attachments: [inviteFile],
       },
     });
     const native = { ...withoutAttachments(gmail.native, 503) };
@@ -1599,20 +1573,7 @@ describe('meeting invitations', () => {
   it('shows the invitation once Gmail can send it after an earlier open failed', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail();
-    const id = gmail.deliver({
-      from: 'Lena Fischer <lena@northwind.example>',
-      subject: 'Invitation: Q4 roadmap review',
-      content: {
-        text: 'Join us.',
-        attachments: [
-          {
-            filename: 'invite.ics',
-            mimeType: 'text/calendar',
-            bytes: [...Buffer.from(calendar(meeting))],
-          },
-        ],
-      },
-    });
+    const id = gmail.deliver(receivedInvitation);
     const failing = withoutAttachments(gmail.native, 503);
     const native = { ...gmail.native };
     const inbox = createInboxStore(native);
@@ -1637,20 +1598,7 @@ describe('meeting invitations', () => {
   it('hides a shown invitation when its cached calendar retry discovers mailbox-revoked', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail();
-    const id = gmail.deliver({
-      from: 'Lena Fischer <lena@northwind.example>',
-      subject: 'Invitation',
-      content: {
-        text: 'Join us.',
-        attachments: [
-          {
-            filename: 'invite.ics',
-            mimeType: 'text/calendar',
-            bytes: [...Buffer.from(calendar(meeting))],
-          },
-        ],
-      },
-    });
+    const id = gmail.deliver(receivedInvitation);
     const native = { ...withoutAttachments(gmail.native, 503) };
     const inbox = createInboxStore(native);
     await inbox.load();
@@ -1689,37 +1637,13 @@ describe('meeting invitations', () => {
   });
 
   describe('card text shared by the Mac, iPhone and iPad readers', () => {
-    const utc = (options: Intl.DateTimeFormatOptions) =>
-      new Intl.DateTimeFormat('en-US', { ...options, timeZone: 'UTC' });
     // Pinned to UTC so the expected text doesn't depend on the test machine's time zone.
-    const formats = {
-      ...createInvitationFormats('en-US'),
-      day: utc({
-        weekday: 'short',
-        day: 'numeric',
-        month: 'short',
-        year: 'numeric',
-      }),
-      time: utc({ hour: 'numeric', minute: '2-digit' }),
-      weekday: utc({ weekday: 'short' }),
-      dayMonth: utc({ day: 'numeric', month: 'short' }),
-      date: utc({ day: 'numeric', month: 'short', year: 'numeric' }),
-      year: utc({ year: 'numeric' }),
-      earlierDay: utc({ weekday: 'short', day: 'numeric', month: 'short' }),
-    };
-    const organizer = {
-      name: 'Lena Fischer',
-      address: 'lena@northwind.example',
-    };
-    const when = (
-      start: { at: number; allDay: boolean },
-      end?: { at: number; allDay: boolean },
-    ) =>
-      invitationWhen(english, formats, {
-        organizer,
-        start,
-        ...(end === undefined ? {} : { end }),
-      } as Parameters<typeof invitationWhen>[2]).replaceAll('\u202F', ' ');
+    const formats = createInvitationFormats('en-US', 'UTC');
+    const when = (start: InvitationTime, end: InvitationTime) =>
+      invitationWhen(english, formats, { start, end }).replaceAll(
+        '\u202F',
+        ' ',
+      );
 
     it('reads an all-day end as exclusive', () => {
       expect.hasAssertions();
@@ -1760,11 +1684,6 @@ describe('meeting invitations', () => {
 
     it('names the first meeting when a clock change moves only a later end', () => {
       expect.hasAssertions();
-      const prague = (options: Intl.DateTimeFormatOptions) =>
-        new Intl.DateTimeFormat('en-US', {
-          ...options,
-          timeZone: 'Europe/Prague',
-        });
       const { details } = offered(
         calendar([
           ...meeting.map((line) =>
@@ -1779,17 +1698,7 @@ describe('meeting invitations', () => {
       expect(
         invitationWhen(
           english,
-          {
-            ...formats,
-            day: prague({
-              weekday: 'short',
-              day: 'numeric',
-              month: 'short',
-              year: 'numeric',
-            }),
-            time: prague({ hour: 'numeric', minute: '2-digit' }),
-            weekday: prague({ weekday: 'short' }),
-          },
+          createInvitationFormats('en-US', 'Europe/Prague'),
           details,
         ).replaceAll('\u202F', ' '),
       ).toBe('Sun, Mar 21, 2027, 1:30 AM–3:30 AM');
