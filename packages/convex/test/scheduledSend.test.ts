@@ -13,6 +13,7 @@ import {
   connectTrusted,
   deviceEncryptionPublicKey,
   recoveryVerifier,
+  storeRevocation,
 } from './devices.js';
 
 const modules = import.meta.glob('../convex/**/*.ts');
@@ -1021,16 +1022,7 @@ describe('scheduled Send cross-device claims', () => {
     expect.assertions(2);
     const fixture = await claimFixture();
     await fixture.asUser.mutation(api.scheduledSend.claim, fixture.originClaim);
-    await fixture.t.run(async (ctx) => {
-      await ctx.db.insert('revokedTrustedDevices', {
-        deviceIdentifier: 'origin-device',
-        productAccountId: fixture.device.productAccountId,
-        productSyncKeyEpoch: 1,
-        revokedAt: Date.now(),
-        trustedDeviceId: fixture.device.trustedDeviceId,
-      });
-      await ctx.db.delete('trustedDevices', fixture.device.trustedDeviceId);
-    });
+    await storeRevocation(fixture.t, fixture.device.trustedDeviceId);
 
     await expect(
       fixture.asUser.mutation(api.scheduledSend.claim, fixture.originClaim),

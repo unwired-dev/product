@@ -22,6 +22,7 @@ import {
   preparedRemoval,
   recoveryVerifier,
   replacementRecoveryVerifier,
+  storeRevocation,
 } from './devices.js';
 
 const modules = import.meta.glob('../convex/**/*.ts');
@@ -487,16 +488,7 @@ describe('productAccount.connect', () => {
       platform: 'macos',
       supportsDeviceCredentials: true,
     });
-    await t.run(async (ctx) => {
-      await ctx.db.insert('revokedTrustedDevices', {
-        deviceIdentifier: 'device-revoked',
-        productAccountId: revokedDevice.productAccountId,
-        productSyncKeyEpoch: 1,
-        revokedAt: Date.now(),
-        trustedDeviceId: revokedDevice.trustedDeviceId,
-      });
-      await ctx.db.delete('trustedDevices', revokedDevice.trustedDeviceId);
-    });
+    await storeRevocation(t, revokedDevice.trustedDeviceId);
 
     await expect(
       asUser.query(api.productAccount.listTrustedDevices, {
@@ -3620,16 +3612,7 @@ describe('gmail operational connection registration', () => {
       }),
     ).rejects.toThrow('Reconnect this Trusted Device');
 
-    await t.run(async (ctx) => {
-      await ctx.db.insert('revokedTrustedDevices', {
-        deviceIdentifier: 'device-001',
-        productAccountId: currentDevice.productAccountId,
-        productSyncKeyEpoch: 1,
-        revokedAt: Date.now(),
-        trustedDeviceId: currentDevice.trustedDeviceId,
-      });
-      await ctx.db.delete('trustedDevices', currentDevice.trustedDeviceId);
-    });
+    await storeRevocation(t, currentDevice.trustedDeviceId);
     await expect(
       asUser.mutation(internal.productAccountDeletionData.prepareDeletion, {
         attemptId: 'deletion-attempt-002',

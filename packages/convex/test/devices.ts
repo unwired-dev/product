@@ -101,6 +101,30 @@ export async function connectTrusted(
   };
 }
 
+// The stored state of a removed Trusted Device, without the key rotation a real removal needs.
+export async function storeRevocation(
+  t: Backend,
+  trustedDeviceId: Id<'trustedDevices'>,
+): Promise<void> {
+  await t.run(async (ctx) => {
+    const device = await ctx.db.get('trustedDevices', trustedDeviceId);
+    if (device === null) {
+      throw new Error('Trusted Device required');
+    }
+    await ctx.db.insert('revokedTrustedDevices', {
+      ...(device.credentialDigest === undefined
+        ? {}
+        : { credentialDigest: device.credentialDigest }),
+      deviceIdentifier: device.deviceIdentifier,
+      productAccountId: device.productAccountId,
+      productSyncKeyEpoch: 1,
+      revokedAt: Date.now(),
+      trustedDeviceId,
+    });
+    await ctx.db.delete('trustedDevices', trustedDeviceId);
+  });
+}
+
 // A stand-in for the value a Recovery Key derives to admit a Pending Device, and its digest.
 export const recoveryProof = 'b'.repeat(64);
 export const recoveryVerifier =
@@ -111,7 +135,7 @@ export const replacementRecoveryProof = 'c'.repeat(64);
 export const replacementRecoveryVerifier =
   '52b6419d27bd7f547cee3b92f8c17a908b8a49601ecbec161e5030de1dfe9e0a';
 
-type DeviceProof = Readonly<{
+export type DeviceProof = Readonly<{
   trustedDeviceCredential?: string;
   trustedDeviceId: Id<'trustedDevices'>;
 }>;

@@ -23,6 +23,7 @@ import {
   recoveryVerifier,
   replacementRecoveryProof,
   replacementRecoveryVerifier,
+  storeRevocation,
 } from './devices.js';
 
 const modules = import.meta.glob('../convex/**/*.ts');
@@ -722,16 +723,7 @@ describe('productSync encrypted payloads', () => {
     expect.assertions(2);
 
     const { asUser, connect, t } = await connectAppleDevice();
-    await t.run(async (ctx) => {
-      await ctx.db.insert('revokedTrustedDevices', {
-        deviceIdentifier: 'device-001',
-        productAccountId: connect.productAccountId,
-        productSyncKeyEpoch: 1,
-        revokedAt: Date.now(),
-        trustedDeviceId: connect.trustedDeviceId,
-      });
-      await ctx.db.delete('trustedDevices', connect.trustedDeviceId);
-    });
+    await storeRevocation(t, connect.trustedDeviceId);
 
     const response = await asUser.fetch('/product-sync/recovery-material', {
       body: JSON.stringify({
@@ -1431,16 +1423,7 @@ describe('productSync initialization', () => {
       data: { code: 'TRUSTED_DEVICE_RECONNECT_REQUIRED' },
     });
 
-    await t.run(async (ctx) => {
-      await ctx.db.insert('revokedTrustedDevices', {
-        deviceIdentifier: 'installation-001',
-        productAccountId,
-        productSyncKeyEpoch: 1,
-        revokedAt: Date.now(),
-        trustedDeviceId,
-      });
-      await ctx.db.delete('trustedDevices', trustedDeviceId);
-    });
+    await storeRevocation(t, trustedDeviceId);
     await expect(
       asUser.query(api.productSync.isRecoveryKeyReplaced, {
         ...proof,
