@@ -2,11 +2,9 @@ import PostalMime from 'postal-mime';
 
 import type { Draft } from '../src/drafts.ts';
 
-import {
-  base64Lines,
-  outgoingMessage,
-  plainOf,
-} from '../src/outgoing-message.ts';
+import { outgoingMessage, plainOf } from '../src/outgoing-message.ts';
+import { assembled } from '../src/testing/gmail-mailbox.ts';
+import { present } from './draft-sync-fixture.ts';
 
 const draft = (patch: Partial<Draft> = {}): Draft => ({
   id: 'd1',
@@ -25,13 +23,10 @@ const bytes = new Map([
   ['a1b2c3d4e5', new TextEncoder().encode('x'.repeat(200))],
 ]);
 const assemble = (message: ReturnType<typeof outgoingMessage>) =>
-  message.segments
-    .map((segment) =>
-      'text' in segment
-        ? segment.text
-        : base64Lines(bytes.get(segment.asset.id) ?? new Uint8Array()),
-    )
-    .join('');
+  present(
+    assembled(message.segments, (id) => bytes.get(id)),
+    'the assembled message',
+  );
 const build = (next: Draft) =>
   outgoingMessage(next, { date: Date.UTC(2026, 9, 9, 8, 5, 3), boundary: 'b' });
 

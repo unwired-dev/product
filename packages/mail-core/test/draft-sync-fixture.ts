@@ -7,11 +7,18 @@ import { createSyntheticDrafts } from '../src/testing/drafts.ts';
 
 export const alex = { id: 'connection-alex', address: 'alex@example.invalid' };
 
-export const connected = (productAccountId: string): RegistrationSnapshot => ({
+export const connected = (
+  productAccountId: string,
+  patch: Readonly<{
+    address?: string;
+    epoch?: string | undefined;
+    profile?: string;
+  }> = {},
+): RegistrationSnapshot => ({
   kind: 'connected',
   productAccountId,
   signInProvider: 'google',
-  mailboxes: JSON.stringify([{ ...alex, state: 'connected' }]),
+  mailboxes: JSON.stringify([{ ...alex, state: 'connected', ...patch }]),
 });
 
 export const ready = (state: DraftsState) => {
