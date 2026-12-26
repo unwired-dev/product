@@ -53,6 +53,23 @@ const states = (registration: ReturnType<typeof createRegistration>) => {
   );
 };
 
+// A wake for Alex's mailbox, the only one with a route.
+const wakeAlex = ({ wake }: ReturnType<typeof createFreshness>) =>
+  wake({ provider: 'gmail', routeId: 'route-alex' }, (id) =>
+    new Map([['route-alex', alex]]).get(id),
+  );
+
+// Gmail's refusal of a request over its usage limit.
+const limited = (until: string, status = 429) => ({
+  status,
+  body: JSON.stringify({
+    error: {
+      errors: [{ reason: 'rateLimitExceeded' }],
+      message: `Rate limit exceeded. Retry after ${until}`,
+    },
+  }),
+});
+
 // Loads every mailbox and waits for its Historical Metadata Backfill, which reads in the background.
 const loaded = async (mailboxes: Mailboxes) => {
   await mailboxes.load();
@@ -79,14 +96,8 @@ async function twoMailboxes(messages = 0, connectOther = true) {
   let beforeRead: (() => Promise<void>) | undefined = undefined;
   // Each connection whose grant verification renewed with its provider, in order.
   const verifications: string[] = [];
-  // Each push routing, which renews every verified connection's Gmail watch.
-  let routings = 0;
   const vault: NativeRegistrationVault = {
     ...synthetic.vault,
-    routeMailboxes: () => {
-      routings += 1;
-      return synthetic.vault.routeMailboxes();
-    },
     registration: async () => {
       const hook = beforeRead;
       beforeRead = undefined;
@@ -112,33 +123,33 @@ async function twoMailboxes(messages = 0, connectOther = true) {
   if (connectOther) {
     await registration.addMailbox('gmail', true);
   }
+  // The access native code keeps for each connection.
+  const access = async () => {
+    const { mailboxes } = Schema.decodeUnknownSync(NativeAccess)(
+      await synthetic.vault.registration(),
+    );
+    return Object.fromEntries(
+      mailboxes.map(({ id, access: held }) => [id, held]),
+    );
+  };
   const native = syntheticConnections({
     [alex]: {
       native: {
         ...gmail.alex.native,
         // Native code opens a connection this process has not verified from its cache only.
         openMailbox: async () => {
-          const { mailboxes } = Schema.decodeUnknownSync(NativeAccess)(
-            await synthetic.vault.registration(),
-          );
+          const { [alex]: held } = await access();
           return {
             ...(await gmail.alex.native.openMailbox()),
-            ...(cacheOnly ||
-            !mailboxes.some(
-              ({ id, access }) => id === alex && access === 'verified',
-            )
+            ...(cacheOnly || held !== 'verified'
               ? { availability: 'retry' }
               : {}),
           };
         },
         // Native code saves changes only for a connection this process verified.
         commitMailbox: async (...args) => {
-          const { mailboxes } = Schema.decodeUnknownSync(NativeAccess)(
-            await vault.registration(),
-          );
-          return mailboxes.some(
-            ({ id, access }) => id === alex && access === 'verified',
-          )
+          const { [alex]: held } = await access();
+          return held === 'verified'
             ? gmail.alex.native.commitMailbox(...args)
             : Promise.reject(
                 Object.assign(new Error('Synthetic'), { code: 'unavailable' }),
@@ -160,7 +171,6 @@ async function twoMailboxes(messages = 0, connectOther = true) {
     gmail,
     registration,
     verifications,
-    routings: () => routings,
     // The process ends: native code forgets which connections verified.
     end: () => vault.forgetMailboxAccess(),
     // Another Trusted Device revokes this one.
@@ -174,15 +184,7 @@ async function twoMailboxes(messages = 0, connectOther = true) {
     allowSignIn: () => {
       synthetic.google.refreshFailure = undefined;
     },
-    // The access native code keeps for each connection.
-    access: async () => {
-      const { mailboxes } = Schema.decodeUnknownSync(NativeAccess)(
-        await vault.registration(),
-      );
-      return Object.fromEntries(
-        mailboxes.map(({ id, access }) => [id, access]),
-      );
-    },
+    access,
     // How often native code renewed the Gmail watches, which refreshes each verified grant.
     renewals: () =>
       synthetic.backend.push.filter((step) => step === 'route').length,
@@ -324,17 +326,12 @@ describe('keeping Gmail fresh through application lifecycles', () => {
     await loaded(mailboxes);
     gmail.alex.deliver({ subject: 'Routed arrival' });
     gmail.other.deliver({ subject: 'Unrouted arrival' });
-    const routes = new Map([['route-alex', alex]]);
     beforeVerification(async () => {
       // Verification learns another eligible connection that was absent from this store.
       await addElsewhere();
     });
     const requests = gmail.alex.requests.length;
-    await expect(
-      freshness.wake({ provider: 'gmail', routeId: 'route-alex' }, (id) =>
-        routes.get(id),
-      ),
-    ).resolves.toBe('synchronized');
+    await expect(wakeAlex(freshness)).resolves.toBe('synchronized');
     expect(gmail.other.requests).toHaveLength(0);
     expect(subjects(mailboxes, other)).toStrictEqual([]);
     expect(subjects(mailboxes, alex)).toStrictEqual(['Routed arrival']);
@@ -357,11 +354,7 @@ describe('keeping Gmail fresh through application lifecycles', () => {
     gmail.other.deliver({ subject: 'Not yet read for Other' });
     const otherRequests = gmail.other.requests.length;
     const { mailboxes, freshness } = launch();
-    await expect(
-      freshness.wake({ provider: 'gmail', routeId: 'route-alex' }, (id) =>
-        new Map([['route-alex', alex]]).get(id),
-      ),
-    ).resolves.toBe('synchronized');
+    await expect(wakeAlex(freshness)).resolves.toBe('synchronized');
     expect({
       alex: subjects(mailboxes, alex),
       other: subjects(mailboxes, other),
@@ -398,11 +391,7 @@ describe('keeping Gmail fresh through application lifecycles', () => {
     verifications.length = 0;
     const requests = gmail.alex.requests.length + gmail.other.requests.length;
     const { freshness } = launch();
-    await expect(
-      freshness.wake({ provider: 'gmail', routeId: 'route-alex' }, (id) =>
-        new Map([['route-alex', alex]]).get(id),
-      ),
-    ).resolves.toBe('ignored');
+    await expect(wakeAlex(freshness)).resolves.toBe('ignored');
     expect({
       snapshot: registration.getSnapshot().snapshot,
       verifications,
@@ -422,11 +411,7 @@ describe('keeping Gmail fresh through application lifecycles', () => {
     await loaded(mailboxes);
     verifications.length = 0;
     const renewed = renewals();
-    await expect(
-      freshness.wake({ provider: 'gmail', routeId: 'route-alex' }, (id) =>
-        new Map([['route-alex', alex]]).get(id),
-      ),
-    ).resolves.toBe('synchronized');
+    await expect(wakeAlex(freshness)).resolves.toBe('synchronized');
     expect({
       verifications,
       renewals: renewals() - renewed,
@@ -446,9 +431,7 @@ describe('keeping Gmail fresh through application lifecycles', () => {
     await loaded(mailboxes);
     verifications.length = 0;
     refuseSignIn();
-    await freshness.wake({ provider: 'gmail', routeId: 'route-alex' }, (id) =>
-      new Map([['route-alex', alex]]).get(id),
-    );
+    await wakeAlex(freshness);
     expect({ verifications, access: await access() }).toStrictEqual({
       verifications: [],
       access: { [alex]: 'unverified', [other]: 'unverified' },
@@ -555,24 +538,19 @@ describe('keeping Gmail fresh through application lifecycles', () => {
     const { gmail, launch } = await twoMailboxes();
     const held = Promise.withResolvers<undefined>();
     const request = gmail.other.native.gmailRequest;
-    const holding = vi
-      .spyOn(gmail.other.native, 'gmailRequest')
-      .mockImplementation(async (...args) => {
+    vi.spyOn(gmail.other.native, 'gmailRequest').mockImplementation(
+      async (...args) => {
         await held.promise;
         return request(...args);
-      });
+      },
+    );
     const { mailboxes, freshness } = launch();
     const foreground = mailboxes.load();
     gmail.alex.deliver({ subject: 'Pushed for Alex' });
-    await expect(
-      freshness.wake({ provider: 'gmail', routeId: 'route-alex' }, (id) =>
-        new Map([['route-alex', alex]]).get(id),
-      ),
-    ).resolves.toBe('synchronized');
+    await expect(wakeAlex(freshness)).resolves.toBe('synchronized');
     expect(subjects(mailboxes, alex)).toStrictEqual(['Pushed for Alex']);
     held.resolve(undefined);
     await foreground;
-    holding.mockRestore();
   });
 
   it('wakes only the routed mailbox, keeps nothing from the hint, and ignores unknown and removed routes', async () => {
@@ -706,7 +684,6 @@ describe('keeping Gmail fresh through application lifecycles', () => {
     // A reader the host replaced stops following.
     host.deliver(null);
     await expect(following).resolves.toBeUndefined();
-    output.mockRestore();
   });
 
   it('rechecks a native route after verification removes it without removing the mailbox', async () => {
@@ -776,15 +753,7 @@ describe('keeping Gmail fresh through application lifecycles', () => {
     await loaded(mailboxes);
     const inbox = () =>
       mailboxes.getSnapshot().find(({ id }) => id === alex)?.state;
-    mail.gmail.alex.fail({
-      status: 403,
-      body: JSON.stringify({
-        error: {
-          errors: [{ reason: 'rateLimitExceeded' }],
-          message: 'Rate limit exceeded. Retry after 2026-11-20T13:20:00.000Z',
-        },
-      }),
-    });
+    mail.gmail.alex.fail(limited('2026-11-20T13:20:00.000Z', 403));
     await mailboxes.load();
     expect(inbox()).toMatchObject({ sync: 'retry', limit: { times: 1 } });
     await mail.end();
@@ -823,29 +792,20 @@ describe('keeping Gmail fresh through application lifecycles', () => {
     vi.useFakeTimers();
     try {
       vi.setSystemTime(new Date('2026-11-20T13:00:00.000Z'));
-      const { gmail, registration, verifications, routings, launch } =
+      const { gmail, registration, verifications, renewals, launch } =
         await twoMailboxes(2);
       const { mailboxes, freshness } = launch();
       await loaded(mailboxes);
       const opened = () =>
         mailboxes.getSnapshot().find(({ id }) => id === alex);
-      gmail.alex.fail({
-        status: 429,
-        body: JSON.stringify({
-          error: {
-            errors: [{ reason: 'rateLimitExceeded' }],
-            message:
-              'Rate limit exceeded. Retry after 2026-11-20T13:20:00.000Z',
-          },
-        }),
-      });
+      gmail.alex.fail(limited('2026-11-20T13:20:00.000Z'));
       await mailboxes.load();
       expect(opened()?.state).toMatchObject({ sync: 'retry', limit: {} });
       const requests = gmail.alex.requests.length;
       // Activation, Refresh, unscoped Try Again, Try Again for Other, and a wake routed to Alex.
       const everyPath = async () => {
         verifications.length = 0;
-        const routed = routings();
+        const routed = renewals();
         await registration.resume();
         await freshness.refresh();
         await registration.refreshInbox(mailboxes.load);
@@ -854,7 +814,7 @@ describe('keeping Gmail fresh through application lifecycles', () => {
         expect(verifications).toStrictEqual([other, other, other, other]);
         expect(gmail.alex.requests).toHaveLength(requests);
         // Push routing would renew Alex's watch with Gmail.
-        expect(routings()).toBe(routed);
+        expect(renewals()).toBe(routed);
         // Alex keeps the access this process verified.
         expect(states(registration)).toStrictEqual({
           [alex]: 'connected',
@@ -903,15 +863,7 @@ describe('keeping Gmail fresh through application lifecycles', () => {
       await loaded(mailboxes);
       const inbox = () =>
         mailboxes.getSnapshot().find(({ id }) => id === alex)?.state;
-      mail.gmail.alex.fail({
-        status: 429,
-        body: JSON.stringify({
-          error: {
-            message:
-              'Rate limit exceeded. Retry after 2026-11-20T13:20:00.000Z',
-          },
-        }),
-      });
+      mail.gmail.alex.fail(limited('2026-11-20T13:20:00.000Z'));
       await mailboxes.load();
       const requests = mail.gmail.alex.requests.length;
       mail.refuseSignIn();
@@ -951,12 +903,7 @@ describe('keeping Gmail fresh through application lifecycles', () => {
     const { mailboxes } = mail.launch();
     await loaded(mailboxes);
     const until = new Date(Date.now() + 3_600_000).toISOString();
-    mail.gmail.alex.fail({
-      status: 429,
-      body: JSON.stringify({
-        error: { message: `Rate limit exceeded. Retry after ${until}` },
-      }),
-    });
+    mail.gmail.alex.fail(limited(until));
     await mailboxes.load();
     expect(mailboxes.paused()).toStrictEqual([alex]);
     await mail.registration.removeMailbox(alex);
