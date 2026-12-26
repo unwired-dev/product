@@ -363,7 +363,9 @@ extension Gmail: GmailSource {
 @Test @MainActor func invitationCardNamesTheMeetingsAResponseAnswers() throws {
   let directory = URL(filePath: #filePath).deletingLastPathComponent()
     .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
-  let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
+  let suite = UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { defaults.removePersistentDomain(forName: suite) }
   let catalog = InterfaceCatalog(directory: directory, defaults: defaults, preferred: { ["en"] })
   let prague = try #require(TimeZone(identifier: "Europe/Prague"))
   let source = invitation.replacing("CN=Pat", with: "CN=\"Fischer, Lena\"")
