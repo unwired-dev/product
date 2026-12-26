@@ -891,6 +891,39 @@ describe('scheduled Send cross-device claims', () => {
     ).resolves.toBe(true);
   });
 
+  it('refuses a late release of an earlier edit by the same device', async () => {
+    expect.assertions(3);
+    const fixture = await claimFixture();
+    const editArgs = {
+      revision: 1,
+      scheduleId: 'schedule-001',
+      trustedDeviceId: fixture.device.trustedDeviceId,
+    };
+    const releaseFirst = {
+      ...editArgs,
+      editGeneration: acquiredEditGeneration(
+        await fixture.asUser.mutation(api.scheduledSend.beginEdit, editArgs),
+      ),
+    };
+    await expect(
+      fixture.asUser.mutation(api.scheduledSend.releaseEdit, releaseFirst),
+    ).resolves.toBe(true);
+    await fixture.asUser.mutation(api.scheduledSend.beginEdit, editArgs);
+
+    await expect(
+      fixture.asUser.mutation(api.scheduledSend.releaseEdit, releaseFirst),
+    ).resolves.toBe(false);
+    await expect(
+      fixture.asUser.mutation(
+        api.scheduledSend.claim,
+        claimArgs(
+          fixture.secondAuthorization.authorization,
+          fixture.secondDevice.trustedDeviceId,
+        ),
+      ),
+    ).resolves.toStrictEqual({ status: 'unavailable' });
+  });
+
   it('makes Send Now immediately eligible as a new fenced revision', async () => {
     expect.assertions(3);
     const fixture = await claimFixture();

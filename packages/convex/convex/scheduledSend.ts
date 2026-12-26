@@ -537,7 +537,6 @@ export const claim = mutation({
     const expiresAt = now + claimDurationMilliseconds;
     await ctx.db.patch('scheduledSends', schedule._id, {
       editExpiresAt: undefined,
-      editGeneration: undefined,
       editOwnerTrustedDeviceId: undefined,
       claimAuthorizationGeneration:
         device.scheduledDeliveryAuthorizationGeneration,
@@ -798,7 +797,6 @@ export const releaseEdit = mutation({
     }
     await ctx.db.patch('scheduledSends', schedule._id, {
       editExpiresAt: undefined,
-      editGeneration: undefined,
       editOwnerTrustedDeviceId: undefined,
       updatedAt: Date.now(),
     });
@@ -855,7 +853,6 @@ export const cancel = mutation({
     await ctx.db.patch('scheduledSends', schedule._id, {
       scheduledFunctionId: undefined,
       editExpiresAt: undefined,
-      editGeneration: undefined,
       editOwnerTrustedDeviceId: undefined,
       claimAuthorizationGeneration: undefined,
       claimExpiresAt: undefined,
@@ -939,7 +936,6 @@ export const reschedule = mutation({
     );
     await ctx.db.patch('scheduledSends', schedule._id, {
       editExpiresAt: undefined,
-      editGeneration: undefined,
       editOwnerTrustedDeviceId: undefined,
       claimAuthorizationGeneration: undefined,
       claimExpiresAt: undefined,
@@ -1044,7 +1040,6 @@ export const sendNow = mutation({
       deadlineAt: args.deadlineAt,
       dueAt: args.dueAt,
       editExpiresAt: undefined,
-      editGeneration: undefined,
       editOwnerTrustedDeviceId: undefined,
       encryptedPayloadIdentifier: args.encryptedPayloadIdentifier,
       encryptedPayloadUpdatedAt: args.encryptedPayloadUpdatedAt,
