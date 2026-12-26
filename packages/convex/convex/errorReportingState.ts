@@ -33,7 +33,7 @@ function sameDigest(left: string, right: string): boolean {
   return difference === 0;
 }
 
-async function installation(ctx: MutationCtx, installationId: string) {
+async function installation(ctx: QueryCtx, installationId: string) {
   return ctx.db
     .query('errorReportingInstallations')
     .withIndex('by_installationId', (q) =>
@@ -91,15 +91,6 @@ async function claimCapture(
   return { status: 200, state: record.state, leaseId };
 }
 
-function initialState(command: 'enable' | 'revoke' | 'delete') {
-  if (command === 'enable') {
-    return { kind: 'enabled' as const };
-  }
-  return command === 'delete'
-    ? { kind: 'complete' as const }
-    : { kind: 'disabled' as const };
-}
-
 interface ControlArgs {
   installationId: string;
   credentialDigest: string;
@@ -129,7 +120,8 @@ async function createInstallation(ctx: MutationCtx, args: ControlArgs) {
     credentialDigest: args.credentialDigest,
     generation: args.generation,
     deliveryAttempted: false,
-    state: initialState(args.operation),
+    // The command runs on the new record in this mutation and sets its state.
+    state: { kind: 'enabled' },
   });
   return ctx.db.get('errorReportingInstallations', id);
 }
@@ -251,12 +243,7 @@ export const deletionState = internalQuery({
   args: { installationId: v.string(), now: v.number() },
   returns: v.object({ state: reportingStateValidator, active: v.boolean() }),
   handler: async (ctx, args) => {
-    const record = await ctx.db
-      .query('errorReportingInstallations')
-      .withIndex('by_installationId', (q) =>
-        q.eq('installationId', args.installationId),
-      )
-      .unique();
+    const record = await installation(ctx, args.installationId);
     const all = await leases(ctx, args.installationId);
     return {
       state: record?.state ?? { kind: 'disabled' as const },

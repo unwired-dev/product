@@ -7,7 +7,7 @@ import type { Id } from '../convex/_generated/dataModel.js';
 import type schema from '../convex/schema.js';
 
 import { api } from '../convex/_generated/api.js';
-import { trustedDeviceCredentialDigest } from '../convex/productAccountAuth.js';
+import { sha256Hex } from '../convex/productAccountAuth.js';
 
 type Backend = TestConvex<typeof schema>;
 type Client = ReturnType<Backend['withIdentity']>;
@@ -68,7 +68,7 @@ export async function connectTrusted(
       // A device that predates device credentials proves itself with Product Sign-In alone.
       ...(args.supportsDeviceCredentials === true
         ? {
-            credentialDigest: await trustedDeviceCredentialDigest(
+            credentialDigest: await sha256Hex(
               connection.pendingDeviceCredential,
             ),
           }

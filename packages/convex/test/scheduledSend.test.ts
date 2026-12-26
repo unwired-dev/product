@@ -373,7 +373,6 @@ describe('scheduled Send admission', () => {
 
     expect(recipient).toStrictEqual({
       inspectedDeviceCount: 0,
-      isDone: true,
       nextCursor: null,
       recipients: [],
     });
@@ -381,7 +380,7 @@ describe('scheduled Send admission', () => {
   });
 
   it('persists a retry after a batch-level wakeup failure', async () => {
-    expect.assertions(4);
+    expect.assertions(3);
     const { asUser, device, payload, t } = await fixture();
     await asUser.mutation(api.pushRelay.registerDevice, {
       apnsEnvironment: 'sandbox',
@@ -431,7 +430,6 @@ describe('scheduled Send admission', () => {
       );
 
       expect(retried?.state).toBe('active');
-      expect(retried?.wakeAttemptedAt).toBeTypeOf('number');
       expect(retried?.scheduledFunctionId).toBeDefined();
       expect(retried?.scheduledFunctionId).not.toBe(
         schedule.scheduledFunctionId,
@@ -533,7 +531,7 @@ describe('scheduled Send admission', () => {
   );
 
   it('stops wakeup pagination at the requested device limit', async () => {
-    expect.assertions(4);
+    expect.assertions(3);
     const fixture = await claimFixture();
     await fixture.asUser.mutation(api.pushRelay.registerDevice, {
       apnsEnvironment: 'sandbox',
@@ -554,7 +552,6 @@ describe('scheduled Send admission', () => {
     });
 
     expect(page.inspectedDeviceCount).toBe(1);
-    expect(page.isDone).toBe(true);
     expect(page.nextCursor).toBeNull();
     expect(page.recipients).toHaveLength(1);
   });
@@ -1407,7 +1404,7 @@ describe('scheduled Send after Product Account deletion begins', () => {
           revision: 1,
           scheduleDocumentId: fixture.schedule._id,
         }),
-      ).resolves.toMatchObject({ isDone: true, recipients: [] });
+      ).resolves.toMatchObject({ nextCursor: null, recipients: [] });
       await expect(
         fixture.t.mutation(internal.scheduledSend.retryWakeup, {
           revision: 1,

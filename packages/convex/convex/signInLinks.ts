@@ -12,7 +12,7 @@ import type { MutationCtx } from './_generated/server.js';
 
 import { internalMutation } from './_generated/server.js';
 import {
-  issueTrustedDeviceCredential,
+  issueSecret,
   productAccountDeletedCode,
   productAccountDeletionIsFenced,
   requireAuthenticatedTrustedDevice,
@@ -20,9 +20,9 @@ import {
   requireTrustedDeviceProof,
   signInProviderForIssuer,
   signInProvidersForAccount,
+  sha256Hex,
   throwTrustedDeviceReconnectRequired,
   trustedDeviceCredentialArgs,
-  trustedDeviceCredentialDigest,
 } from './productAccountAuth.js';
 
 // Both identities must be confirmed in one short interactive session.
@@ -105,12 +105,12 @@ export const request = internalMutation({
     }
     await supersedeLinkRequests(ctx, account, args.provider);
     // Link tickets share the device credential's 256-bit secret format; only the digest is stored.
-    const linkTicket = issueTrustedDeviceCredential();
+    const linkTicket = issueSecret();
     await ctx.db.insert('signInLinkRequests', {
       expiresAt: Date.now() + linkRequestLifetimeMilliseconds,
       productAccountId,
       provider: args.provider,
-      ticketDigest: await trustedDeviceCredentialDigest(linkTicket),
+      ticketDigest: await sha256Hex(linkTicket),
       trustedDeviceId,
     });
     return { linkTicket, signInProviders };
@@ -125,7 +125,7 @@ async function pendingLinkRequest(
   if (!/^[0-9a-f]{64}$/u.test(linkTicket)) {
     return null;
   }
-  const ticketDigest = await trustedDeviceCredentialDigest(linkTicket);
+  const ticketDigest = await sha256Hex(linkTicket);
   return ctx.db
     .query('signInLinkRequests')
     .withIndex('by_ticketDigest', (q) => q.eq('ticketDigest', ticketDigest))

@@ -183,27 +183,20 @@ export const pendingDeviceProofArgs = {
   pendingDeviceId: v.id('pendingDevices'),
 };
 
-const trustedDeviceCredentialByteCount = 32;
+const secretByteCount = 32;
 
 function bytesToHex(bytes: Readonly<Uint8Array>): string {
   return [...bytes].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
-export function issueTrustedDeviceCredential(): string {
-  return bytesToHex(
-    crypto.getRandomValues(new Uint8Array(trustedDeviceCredentialByteCount)),
-  );
+export function issueSecret(): string {
+  return bytesToHex(crypto.getRandomValues(new Uint8Array(secretByteCount)));
 }
 
-export async function trustedDeviceCredentialDigest(
-  credential: string,
-): Promise<string> {
+export async function sha256Hex(value: string): Promise<string> {
   return bytesToHex(
     new Uint8Array(
-      await crypto.subtle.digest(
-        'SHA-256',
-        new TextEncoder().encode(credential),
-      ),
+      await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value)),
     ),
   );
 }
@@ -249,8 +242,7 @@ export async function provesCurrentRecoveryKey(
   return (
     account.productSyncRecoveryVerifier !== undefined &&
     recoveryProofPattern.test(recoveryProof) &&
-    (await trustedDeviceCredentialDigest(recoveryProof)) ===
-      account.productSyncRecoveryVerifier
+    (await sha256Hex(recoveryProof)) === account.productSyncRecoveryVerifier
   );
 }
 
@@ -287,6 +279,23 @@ export async function requireProductAccount(
     productSyncKeyEpoch: account.productSyncKeyEpoch,
     productSyncMaterialInitializedAt: account.productSyncMaterialInitializedAt,
   };
+}
+
+export const recoveryPayloadIdentifier = 'product-account-recovery-v1';
+
+export async function findEncryptedPayload(
+  ctx: QueryCtx | MutationCtx,
+  productAccountId: Id<'productAccounts'>,
+  payloadIdentifier: string,
+): Promise<Doc<'encryptedProductSyncPayloads'> | null> {
+  return ctx.db
+    .query('encryptedProductSyncPayloads')
+    .withIndex('by_productAccountId_and_payloadIdentifier', (q) =>
+      q
+        .eq('productAccountId', productAccountId)
+        .eq('payloadIdentifier', payloadIdentifier),
+    )
+    .unique();
 }
 
 export function throwProductSyncKeyRotationRequired(): never {
@@ -355,7 +364,7 @@ export async function requireTrustedDeviceProof(
     if (
       proof.trustedDeviceCredential === undefined ||
       !/^[0-9a-f]{64}$/u.test(proof.trustedDeviceCredential) ||
-      (await trustedDeviceCredentialDigest(proof.trustedDeviceCredential)) !==
+      (await sha256Hex(proof.trustedDeviceCredential)) !==
         trustedDevice.credentialDigest
     ) {
       throwTrustedDeviceReconnectRequired();
@@ -422,7 +431,7 @@ export async function requirePendingDeviceProof(
     pendingDevice.productAccountId !== productAccountId ||
     (proof.allowExpired !== true && pendingDevice.expiresAt <= Date.now()) ||
     !/^[0-9a-f]{64}$/u.test(proof.pendingDeviceCredential) ||
-    (await trustedDeviceCredentialDigest(proof.pendingDeviceCredential)) !==
+    (await sha256Hex(proof.pendingDeviceCredential)) !==
       pendingDevice.credentialDigest
   ) {
     throwPendingDeviceUnavailable();

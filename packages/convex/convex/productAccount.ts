@@ -19,21 +19,23 @@ import { internalMutation, mutation, query } from './_generated/server.js';
 import { opaqueGmailConnectionId } from './gmailRouting.js';
 import {
   enrollmentLifetimeMilliseconds,
+  findEncryptedPayload,
   initialProductSyncKeyEpoch,
   isRecoveryVerifier,
   isSealedKeyRing,
-  issueTrustedDeviceCredential,
+  issueSecret,
   newestProductSyncKeyEpoch,
   pendingDeviceProofArgs,
   productAccountForSignIn,
+  recoveryPayloadIdentifier,
   requireAuthenticatedPendingDevice,
   requireAuthenticatedTrustedDevice,
   requireProductAccount,
   requireProductAccountNotDeleted,
   signInProvidersForAccount,
-  trustedDeviceCredentialArgs,
-  trustedDeviceCredentialDigest,
+  sha256Hex,
   throwTrustedDeviceRevoked,
+  trustedDeviceCredentialArgs,
   x25519KeyPattern,
 } from './productAccountAuth.js';
 
@@ -45,7 +47,6 @@ const pendingDeviceLimitPerProductAccount = 3;
 // Expired Pending Devices removed whenever another one is created.
 const expiredPendingDeviceCleanupLimit = 10;
 const trustedDeviceNameMaximumLength = 80;
-const recoveryPayloadIdentifier = 'product-account-recovery-v1';
 // The replacement opens only schema 3 recovery envelopes; prototype schemas 1 and 2 stay rejected.
 const recoveryWrappedAccountKeySchemaVersion = 3;
 
@@ -124,14 +125,14 @@ async function preserveOrIssueTrustedDeviceCredential(
   if (
     request.presentedCredential !== undefined &&
     trustedDevice.credentialDigest !== undefined &&
-    (await trustedDeviceCredentialDigest(request.presentedCredential)) ===
+    (await sha256Hex(request.presentedCredential)) ===
       trustedDevice.credentialDigest
   ) {
     return request.presentedCredential;
   }
-  const credential = issueTrustedDeviceCredential();
+  const credential = issueSecret();
   await ctx.db.patch('trustedDevices', request.trustedDeviceId, {
-    credentialDigest: await trustedDeviceCredentialDigest(credential),
+    credentialDigest: await sha256Hex(credential),
   });
   return credential;
 }
@@ -399,9 +400,8 @@ async function upsertPendingDevice(
   if (existing !== null && existing.expiresAt > now) {
     if (
       registration.presentedCredential !== undefined &&
-      (await trustedDeviceCredentialDigest(
-        registration.presentedCredential,
-      )) === existing.credentialDigest
+      (await sha256Hex(registration.presentedCredential)) ===
+        existing.credentialDigest
     ) {
       return {
         pendingDeviceCredential: registration.presentedCredential,
@@ -409,10 +409,10 @@ async function upsertPendingDevice(
       };
     }
     // After a lost reply, a new credential voids everything the earlier one could collect.
-    const credential = issueTrustedDeviceCredential();
+    const credential = issueSecret();
     await ctx.db.patch('pendingDevices', existing._id, {
       approval: undefined,
-      credentialDigest: await trustedDeviceCredentialDigest(credential),
+      credentialDigest: await sha256Hex(credential),
       enrollmentPublicKey: undefined,
       recoveryKeyVersion: undefined,
       requestedAt: undefined,
@@ -442,12 +442,12 @@ async function upsertPendingDevice(
     registration.deviceName === undefined
       ? undefined
       : normalizedTrustedDeviceName(registration.deviceName);
-  const credential = issueTrustedDeviceCredential();
+  const credential = issueSecret();
   return {
     pendingDeviceCredential: credential,
     pendingDeviceId: await ctx.db.insert('pendingDevices', {
       createdAt: now,
-      credentialDigest: await trustedDeviceCredentialDigest(credential),
+      credentialDigest: await sha256Hex(credential),
       deviceIdentifier: registration.deviceIdentifier,
       ...(displayName === undefined ? {} : { displayName }),
       expiresAt: now + enrollmentLifetimeMilliseconds,
@@ -982,14 +982,11 @@ async function requireUnchangedKeyRotationSnapshot(
   snapshot: KeyRotationSnapshot,
 ): Promise<Doc<'encryptedProductSyncPayloads'>> {
   const { account, args, envelopes, target } = snapshot;
-  const recovery = await ctx.db
-    .query('encryptedProductSyncPayloads')
-    .withIndex('by_productAccountId_and_payloadIdentifier', (q) =>
-      q
-        .eq('productAccountId', account._id)
-        .eq('payloadIdentifier', recoveryPayloadIdentifier),
-    )
-    .unique();
+  const recovery = await findEncryptedPayload(
+    ctx,
+    account._id,
+    recoveryPayloadIdentifier,
+  );
   if (
     newestProductSyncKeyEpoch(account) !== args.expectedKeyEpoch ||
     recovery === null ||
@@ -1298,9 +1295,7 @@ export const isTrustedDeviceRevoked = query({
           .eq('trustedDeviceId', trustedDeviceId),
       )
       .unique();
-    const digest = await trustedDeviceCredentialDigest(
-      args.trustedDeviceCredential,
-    );
+    const digest = await sha256Hex(args.trustedDeviceCredential);
     if (revocation?.credentialDigest === digest) {
       return true;
     }

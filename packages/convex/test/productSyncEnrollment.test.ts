@@ -5,7 +5,7 @@ import { convexTest } from 'convex-test';
 import type { Id } from '../convex/_generated/dataModel.js';
 
 import { api, internal } from '../convex/_generated/api.js';
-import { trustedDeviceCredentialDigest } from '../convex/productAccountAuth.js';
+import { sha256Hex } from '../convex/productAccountAuth.js';
 import schema from '../convex/schema.js';
 import {
   apnsToken,
@@ -759,7 +759,7 @@ describe('pending device admission', () => {
     const outlivedId = await t.run(async (ctx) =>
       ctx.db.insert('pendingDevices', {
         createdAt: Date.now(),
-        credentialDigest: await trustedDeviceCredentialDigest(
+        credentialDigest: await sha256Hex(
           waiting.proof.pendingDeviceCredential,
         ),
         deviceIdentifier: newcomer.deviceIdentifier,

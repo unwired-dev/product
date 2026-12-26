@@ -19,8 +19,10 @@ import type { AuthenticatedProductAccount } from './productAccountAuth.js';
 
 import { internalMutation, mutation, query } from './_generated/server.js';
 import {
+  findEncryptedPayload,
   newestProductSyncKeyEpoch,
   provesCurrentRecoveryKey,
+  recoveryPayloadIdentifier,
   requireCurrentProductSyncKeyEpoch,
   requireAuthenticatedTrustedDevice,
   requireDeviceEncryptionPublicKey,
@@ -43,7 +45,7 @@ import {
 export const deviceEncryptionKeyBoundErrorCode = 'DEVICE_ENCRYPTION_KEY_BOUND';
 const encryptedProductSyncPayloadPageSize = 100;
 const encryptedProductSyncAtomicMutationLimit = 100;
-const recoveryPayloadIdentifier = 'product-account-recovery-v1';
+
 function requireUnreservedPayloadIdentifier(payloadIdentifier: string): void {
   if (payloadIdentifier === recoveryPayloadIdentifier) {
     throw new Error('Recovery material requires recent authentication');
@@ -92,28 +94,16 @@ function serializePayload(
   };
 }
 
-async function findPayload(
-  ctx: MutationCtx,
-  productAccountId: Doc<'encryptedProductSyncPayloads'>['productAccountId'],
-  payloadIdentifier: string,
-) {
-  return ctx.db
-    .query('encryptedProductSyncPayloads')
-    .withIndex('by_productAccountId_and_payloadIdentifier', (q) =>
-      q
-        .eq('productAccountId', productAccountId)
-        .eq('payloadIdentifier', payloadIdentifier),
-    )
-    .unique();
-}
-
 async function requireRecoveryEnvelope(
   ctx: MutationCtx,
   productAccountId: Id<'productAccounts'>,
 ): Promise<void> {
   if (
-    (await findPayload(ctx, productAccountId, recoveryPayloadIdentifier)) ===
-    null
+    (await findEncryptedPayload(
+      ctx,
+      productAccountId,
+      recoveryPayloadIdentifier,
+    )) === null
   ) {
     throw new Error('Product Sync is not initialized');
   }
@@ -317,7 +307,7 @@ export const initialize = mutation({
       args.trustedDeviceId,
       args.deviceEncryptionPublicKey,
     );
-    const existing = await findPayload(
+    const existing = await findEncryptedPayload(
       ctx,
       account.productAccountId,
       recoveryPayloadIdentifier,
@@ -366,8 +356,11 @@ export const bindDeviceEncryptionKey = mutation({
     const account = await ctx.db.get('productAccounts', productAccountId);
     if (
       account === null ||
-      (await findPayload(ctx, productAccountId, recoveryPayloadIdentifier)) ===
-        null ||
+      (await findEncryptedPayload(
+        ctx,
+        productAccountId,
+        recoveryPayloadIdentifier,
+      )) === null ||
       !(await provesCurrentRecoveryKey(account, args.recoveryProof))
     ) {
       return { bound: false };
@@ -484,7 +477,7 @@ async function findAtomicPayloads(
 }> {
   const existingPayloads = await Promise.all(
     identifiers.map((payloadIdentifier) =>
-      findPayload(ctx, productAccountId, payloadIdentifier),
+      findEncryptedPayload(ctx, productAccountId, payloadIdentifier),
     ),
   );
   return {
@@ -718,7 +711,7 @@ async function writeEncryptedPayloadIfUnchanged(
   }>,
 ): Promise<EncryptedProductSyncPayload> {
   requireCurrentProductSyncKeyEpoch(account, args.encryptedPayload.keyVersion);
-  const existingPayload = await findPayload(
+  const existingPayload = await findEncryptedPayload(
     ctx,
     account.productAccountId,
     args.payloadIdentifier,
@@ -813,15 +806,11 @@ async function getEncryptedPayloadForProductAccount(
   productAccountId: Id<'productAccounts'>,
   payloadIdentifier: string,
 ): Promise<EncryptedProductSyncPayload | null> {
-  const payload = await ctx.db
-    .query('encryptedProductSyncPayloads')
-    .withIndex('by_productAccountId_and_payloadIdentifier', (q) =>
-      q
-        .eq('productAccountId', productAccountId)
-        .eq('payloadIdentifier', payloadIdentifier),
-    )
-    .unique();
-
+  const payload = await findEncryptedPayload(
+    ctx,
+    productAccountId,
+    payloadIdentifier,
+  );
   return payload === null ? null : serializePayload(payload);
 }
 

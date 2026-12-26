@@ -69,7 +69,6 @@ type ScheduledSendWakeupRecipient = StaleTokenRecipient &
 
 type ScheduledSendWakeupPage = Readonly<{
   inspectedDeviceCount: number;
-  isDone: boolean;
   nextCursor: string | null;
   recipients: readonly ScheduledSendWakeupRecipient[];
 }>;
@@ -569,7 +568,7 @@ export const deliverScheduledSendWakeup = internalAction({
                 !isStaleTokenFailure(result.failure),
             );
           }
-          if (page.isDone || page.nextCursor === null) {
+          if (page.nextCursor === null) {
             break;
           }
           cursor = page.nextCursor;
