@@ -16,14 +16,14 @@ const Scenario = Schema.Literals([
 ]);
 
 // The fixed summary every available Mock Mail Session returns; native mock builds return the same.
-export const syntheticSummary = 'Synthetic summary of local mail.';
+const syntheticSummary = 'Synthetic summary of local mail.';
 // The fixed Draft rewrite and reply suggestion; native mock builds return the same.
 export const syntheticRewrite = 'Synthetic rewrite of local mail.';
 export const syntheticReply = 'Synthetic reply to local mail.';
 // The fixed translation, identified source language and target languages every available Mock
 // Mail Session offers; native mock builds return the same.
 export const syntheticTranslation = 'Synthetic translation of local mail.';
-export const syntheticTranslationLanguages = [
+const syntheticTranslationLanguages = [
   { code: 'de', name: 'German' },
   { code: 'es', name: 'Spanish' },
 ];

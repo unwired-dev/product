@@ -268,7 +268,7 @@ type Sync = 'syncing' | 'current' | 'authentication' | 'retry';
 
 // Gmail's usage limit paused synchronization: until the ISO instant Gmail named, or, when it named
 // none, for a wait that grows with each limit in a row. `times` counts today's limits.
-export type GmailLimit = Readonly<{ until?: string; times: number }>;
+type GmailLimit = Readonly<{ until?: string; times: number }>;
 
 // A time Gmail named, as epoch milliseconds, and the usage limits met on `day` until it.
 export type GmailPause = Readonly<{

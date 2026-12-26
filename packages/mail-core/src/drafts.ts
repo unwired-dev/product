@@ -833,7 +833,7 @@ export function addBodyRecipient(
 // The Draft's sending connection on this device: usable, waiting for Gmail or Microsoft
 // authorization, an IMAP connection waiting for its password or for sending to be set up, or
 // removed or renamed. Only a usable connection can be chosen as the sender.
-export type SendingState =
+type SendingState =
   | 'available'
   | 'authorization'
   | 'password'
@@ -1735,7 +1735,7 @@ export interface NativeDrafts {
 
 // 'saving' while an edit waits for storage; 'failed' and 'locked' keep unsaved edits in memory
 // until a later save succeeds.
-export type DraftSave = 'saved' | 'saving' | 'failed' | 'locked';
+type DraftSave = 'saved' | 'saving' | 'failed' | 'locked';
 
 export type DraftsState =
   // No Product Account with an open Inbox on this device.

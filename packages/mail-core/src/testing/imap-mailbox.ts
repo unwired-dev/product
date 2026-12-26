@@ -121,7 +121,7 @@ const historyPageOf = (
 };
 
 // A plain-text message with the headers its envelope reports.
-export const syntheticRaw = (subject: string, body: string) =>
+const syntheticRaw = (subject: string, body: string) =>
   [
     'From: Synthetic Sender <sender@example.invalid>',
     'To: alex@example.invalid',
