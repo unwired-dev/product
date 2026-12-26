@@ -825,7 +825,7 @@ export function Mailboxes({
   // Hiding the selected Unified Mailbox or Pins selects the first row still shown.
   const showOrHide = async (row: Favorite) => {
     // Decided at the press, so Try Again asks for the same again; a second press before the first is
-    // stored takes it back.
+    // stored takes it back, and the first then changes nothing.
     const key = `${profile} ${row}`;
     const press = {
       showing: !(
@@ -835,7 +835,9 @@ export function Mailboxes({
     };
     pressed.current.set(key, press);
     const after = await change((stored) =>
-      showFavorite(stored, row, press.showing),
+      pressed.current.get(key) === press
+        ? showFavorite(stored, row, press.showing)
+        : undefined,
     );
     if (pressed.current.get(key) === press) {
       pressed.current.delete(key);

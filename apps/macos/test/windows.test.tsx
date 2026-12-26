@@ -1571,12 +1571,14 @@ describe('mac window selection with the shared mock mailbox', () => {
       | 'open'
       | 'commit'
       | undefined;
+    const refusedReads: 'next'[] = [];
     let owner = 'account-1';
     const store = () =>
       createInboxPreferences(
         {
           openInboxPreferences: async () => {
             refuseWhen(refusing === 'open');
+            refuseWhen(refusedReads.pop() === 'next');
             return { owner, ...kept };
           },
           commitInboxPreferences: async (writer, revision, document) => {
@@ -1713,7 +1715,23 @@ describe('mac window selection with the shared mock mailbox', () => {
       onClick();
     });
     await waitFor(() => {
-      expect([editRows(), kept.revision]).toStrictEqual([edited, 4]);
+      expect(editRows()).toStrictEqual(edited);
+    });
+    // Also once only the first press's read was refused: its Try Again leaves the second press.
+    refusedReads.push('next');
+    await act(() => {
+      onClick();
+      onClick();
+    });
+    await waitFor(() => {
+      expect(sheetShown()?.buttons).toStrictEqual(['Try Again', 'Cancel']);
+    });
+    const { revision } = kept;
+    await act(() => {
+      chooseSheetButton('Try Again');
+    });
+    await waitFor(() => {
+      expect([editRows(), kept.revision]).toStrictEqual([edited, revision]);
     });
     // From the keyboard, Command-Option-Down and Up move a row two places and back; Down alone
     // does not.
