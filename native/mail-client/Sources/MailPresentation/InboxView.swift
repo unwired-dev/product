@@ -313,6 +313,14 @@ public struct InboxConnection: Identifiable {
   public var id: MailboxScope? { readOnly ? nil : workers.first?.scope }
 }
 
+#if os(iOS)
+  /// A pushed page's closure does not redraw when a model it read changes. A view of its own does.
+  private struct PushedPage<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+    var body: some View { content() }
+  }
+#endif
+
 struct MailWindow<Document: View, Settings: View>: View {
   let model: InboxModel
   let connections: [InboxConnection]
@@ -474,56 +482,50 @@ struct MailWindow<Document: View, Settings: View>: View {
       let attempt: Int
     }
 
-    /// iPhone's one stack: Mailboxes, the list and the reader, or Settings over either.
+    /// Each page is a value in the scene's path. When four `navigationDestination(isPresented:)`
+    /// pushed them, SwiftUI asked for them again and again in the launch's first frame, for seconds
+    /// on a busy CPU (#4724).
     private func stack(_ mobile: MobileScene) -> some View {
-      func settingsShown(over mailboxes: Bool) -> Binding<Bool> {
-        Binding(
-          get: {
-            UIDevice.current.userInterfaceIdiom == .phone && mobile.account
-              && mobile.showsMailboxes == mailboxes
-          },
-          set: { mobile.account = $0 })
-      }
-      return NavigationStack {
+      NavigationStack(path: Bindable(mobile).pages) {
         MobileMailboxes(scene: mobile)
-          .navigationDestination(
-            isPresented: Binding(
-              get: { !mobile.showsMailboxes }, set: { mobile.showsMailboxes = !$0 })
-          ) {
-            list()
-              .navigationTitle(title)
-              .toolbarVisibility(
-                mobile.searching && UIDevice.current.userInterfaceIdiom == .phone
-                  ? .hidden : .automatic,
-                for: .navigationBar
-              )
-              .navigationBarTitleDisplayMode(.inline)
-              .toolbar {
-                ToolbarItem(placement: .principal) {
-                  if UIDevice.current.userInterfaceIdiom == .pad {
-                    CommandInput(scene: mobile)
-                  } else {
-                    VStack(spacing: 0) {
-                      Text(title).font(.headline).lineHeight(.multiple(factor: 22 / 17))
-                        .foregroundStyle(colors.primary)
-                      Text(subtitle).font(.caption).lineHeight(.multiple(factor: 16 / 12))
-                        .foregroundStyle(colors.secondary)
-                    }
-                    .lineLimit(type.isAccessibilitySize ? nil : 1).frame(maxWidth: .infinity)
-                    .accessibilityElement(children: .combine)
-                    .commandHeader(mobile)
-                  }
-                }
+          .navigationDestination(for: MobileScene.Page.self) { page in
+            PushedPage {
+              switch page {
+              case .list: list(mobile)
+              case .reader: detail()
+              case .settings: settings()
               }
-              .navigationDestination(
-                isPresented: Binding(
-                  get: { model.selected != nil }, set: { if !$0 { model.select(nil) } }
-                )
-              ) { detail() }
-              .navigationDestination(isPresented: settingsShown(over: false)) { settings() }
+            }
           }
-          .navigationDestination(isPresented: settingsShown(over: true)) { settings() }
       }
+    }
+
+    private func list(_ mobile: MobileScene) -> some View {
+      list()
+        .navigationTitle(title)
+        .toolbarVisibility(
+          mobile.searching && UIDevice.current.userInterfaceIdiom == .phone
+            ? .hidden : .automatic,
+          for: .navigationBar
+        )
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+          ToolbarItem(placement: .principal) {
+            if UIDevice.current.userInterfaceIdiom == .pad {
+              CommandInput(scene: mobile)
+            } else {
+              VStack(spacing: 0) {
+                Text(title).font(.headline).lineHeight(.multiple(factor: 22 / 17))
+                  .foregroundStyle(colors.primary)
+                Text(subtitle).font(.caption).lineHeight(.multiple(factor: 16 / 12))
+                  .foregroundStyle(colors.secondary)
+              }
+              .lineLimit(type.isAccessibilitySize ? nil : 1).frame(maxWidth: .infinity)
+              .accessibilityElement(children: .combine)
+              .commandHeader(mobile)
+            }
+          }
+        }
     }
 
     /// The iPhone frames call All Inboxes "Inbox" over a subtitle that names it.
