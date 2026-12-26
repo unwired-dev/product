@@ -407,12 +407,9 @@ import SwiftUI
       do { try await adapter?.registerPush(token) } catch { reporting.record(error) }
     }
 
-    /// The catalog key of a mailbox's provider. IMAP at an Apple address is iCloud Mail.
+    /// The catalog key of a mailbox's provider.
     static func providerKey(_ mailbox: SessionMailbox?, address: String) -> String {
-      let domain = address.split(separator: "@").last?.lowercased() ?? ""
-      let icloud = mailbox?.consent == nil && ["icloud.com", "me.com", "mac.com"].contains(domain)
-      return icloud
-        ? "imap.providers.icloud" : "mailProviders." + (mailbox?.consent?.rawValue ?? "imap")
+      InboxConnection.providerKey(mailbox?.consent?.rawValue ?? "imap", address: address)
     }
 
     func stores(_ session: AccountSession, _ adapter: AppleSession) throws -> [AppleMailbox] {

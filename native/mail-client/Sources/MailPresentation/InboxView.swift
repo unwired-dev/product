@@ -286,11 +286,18 @@ public struct InboxConnection: Identifiable {
     reconnect = {}
   }
 
-  /// IMAP at an Apple address is iCloud.
-  var isICloud: Bool {
+  /// The catalog key of a mailbox's provider. IMAP at an Apple address is iCloud Mail.
+  public static func providerKey(_ provider: String, address: String) -> String {
+    isICloud(provider, address: address) ? "imap.providers.icloud" : "mailProviders." + provider
+  }
+
+  private static func isICloud(_ provider: String, address: String) -> Bool {
     let domain = address.split(separator: "@").last?.lowercased() ?? ""
-    return workers.first?.provider == "imap"
-      && ["icloud.com", "me.com", "mac.com"].contains(domain)
+    return provider == "imap" && ["icloud.com", "me.com", "mac.com"].contains(domain)
+  }
+
+  var isICloud: Bool {
+    workers.first.map { Self.isICloud($0.provider, address: address) } ?? false
   }
 
   func name(_ catalog: InterfaceCatalog) -> String {

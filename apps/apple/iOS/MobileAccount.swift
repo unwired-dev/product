@@ -2030,7 +2030,8 @@
         let address =
           scope.flatMap { try? adapter?.identity(in: $0).address }
           ?? (try? drafts?.sender(mailbox.id)?.address)
-        let provider = text("mailProviders." + (mailbox.consent?.rawValue ?? "imap"))
+        let provider = session.providerName(mailbox, address: address ?? "")
+        let imap = mailbox.consent == nil ? "imap-" : ""
         let profile = scope?.profile ?? (try? adapter?.assignedProfile(mailbox.id))
         let name = profiles(account).first { $0.id == profile }?.name ?? ""
         let status: String =
@@ -3131,7 +3132,9 @@
               ForEach(scopes, id: \.self) { scope in
                 if scope != scopes.first { Divider() }
                 let mailbox = account.mailboxes.first { $0.id == scope.connection.id }
-                let provider = text("mailProviders." + (mailbox?.consent?.rawValue ?? "imap"))
+                let session = ApplicationSession.shared
+                let address = try? session.adapter?.identity(in: scope).address
+                let provider = session.providerName(mailbox, address: address ?? "")
                 MailboxNotifications(scope: scope, provider: provider, request: request).padding(
                   .vertical, 10)
               }

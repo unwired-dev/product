@@ -85,6 +85,21 @@ func quietOffSurvivesAnEarlierOnPublishFinishingLast() async throws {
   #expect(try evening("2026-12-26T18:00:00Z") == nil)
 }
 
+@Test @MainActor func imapAtAnAppleAddressIsICloudMail() {
+  let directory = URL(filePath: #filePath).deletingLastPathComponent()
+    .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
+  let catalog = InterfaceCatalog(directory: directory)
+  func name(_ provider: String, _ address: String) -> String {
+    catalog.text(InboxConnection.providerKey(provider, address: address))
+  }
+  for address in ["mara@icloud.com", "mara@me.com", "Mara@Mac.com"] {
+    #expect(name("imap", address) == "iCloud Mail")
+  }
+  #expect(name("imap", "mara@example.org") == "IMAP")
+  #expect(name("imap", "") == "IMAP")
+  #expect(name("gmail", "mara@icloud.com") == "Gmail")
+}
+
 @Test(.hangLimit) @MainActor
 func quietEditsSurviveConfirmationAndAnOlderClientsUnrelatedPublish() async throws {
   let phone = ScenarioPreferences()
