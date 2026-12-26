@@ -4904,7 +4904,7 @@ export function createImapInbox(
             ),
           ),
         );
-        if (!current(scope)) {
+        if (!owns(scope)) {
           return { kind: 'found', messages: [], limited: false } as const;
         }
         const eligible = new Set(

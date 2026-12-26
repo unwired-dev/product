@@ -2188,6 +2188,39 @@ describe('searching IMAP mail at the server', () => {
     }
   });
 
+  it('keeps the matches of a search that ends as the app reopens the same mailbox', async () => {
+    expect.hasAssertions();
+    const imap = organizedServer();
+    imap.deliver('Projects', { subject: 'Invoice found only by search' });
+    imap.cache.owner = 'owner-1';
+    let reopening = false;
+    const inbox = createImapInbox({
+      ...imap.native,
+      imapClose: async (...args) => {
+        await imap.native.imapClose(...args);
+        // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the search's own session ends in a restore.
+        if (reopening) {
+          reopening = false;
+          // A foreground restore renews the generation of the same mailbox.
+          imap.cache.generation = 'generation-2';
+          await inbox.load();
+        }
+      },
+    });
+    try {
+      await inbox.load();
+      reopening = true;
+      expect(
+        foundMessages(await inbox.searchGmail('invoice')).map(
+          ({ subject }) => subject,
+        ),
+      ).toStrictEqual(['Invoice found only by search']);
+      expect(ready(inbox.getSnapshot()).found).toHaveLength(1);
+    } finally {
+      inbox.forget();
+    }
+  });
+
   it('shows a flag change to a search result at once, before the server confirms it', async () => {
     expect.hasAssertions();
     const imap = organizedServer();
