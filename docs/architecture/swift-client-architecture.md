@@ -522,8 +522,12 @@ Only a refusal of the iCloud address’s local part on the reviewed server
 permits one retry with the full address. When no usable mailbox exists,
 the session remembers the setup failure across restarts. An unclassified
 server failure after sign-in uses `imap-offline`. An existing connection
-requires explicit password repair. On iPhone and iPad, **Add a Mailbox** opens
-the iCloud Mail or Other IMAP Account form. The password repair screen is still pending.
+requires explicit password repair: read its saved endpoints with
+`AppleSession.imapRepair`, bind the new password to them with `imapLogin` and pass
+that to `SessionCoordinator.repairIMAP`. On iPhone and iPad, **Add a Mailbox** opens
+the iCloud Mail or Other IMAP Account form, and **Enter the Password…** in Email
+Accounts opens the [repair form](../imap-mailboxes.md#first-mailbox-and-provider-choice).
+The Swift Mac Settings has no repair form yet.
 
 Open the assigned Profile through `AppleSession.mailbox`. The shared worker
 uses [IMAPReader](../../native/mail-client/Sources/MailEngine/IMAP/IMAPReader.swift)
@@ -1167,7 +1171,8 @@ the device and filters, and checks that the highlighted command stays in view.
 The [sign-in UI test](../../apps/apple/Tests/PilotSignInTests.swift) runs on
 iPhone and iPad. It returns from Sign In to Welcome, then signs in and checks that
 Add This Device replaces Sign In. It launches with `-MobileFixture signin`, which
-opens the `signin` fixture below without another project.
+opens the `signin` fixture below without another project. With `-MobileFixture password`
+it also enters a new password for a refused IMAP mailbox, which the sample server refuses.
 The [composer accessibility test](../../apps/apple/Tests/PilotComposerAccessibilityTests.swift)
 audits the composer for controls without a name, before and after it has a recipient.
 Run one test with `-only-testing:PilotReadingTests/<class>`, the

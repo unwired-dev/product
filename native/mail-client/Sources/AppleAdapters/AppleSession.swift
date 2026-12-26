@@ -262,14 +262,32 @@ extension AppleSession {
     }
   }
 
-  public func repairIMAP(
-    account: MailboxScope.Account, connection: MailboxScope.Connection.ID, profile: String,
-    password: String, smtpPassword: String? = nil
-  ) async throws {
-    try await run {
-      try await vault.repairIMAP(
-        account: account.id, connection: connection.rawValue, profile: profile,
-        password: password, smtpPassword: smtpPassword)
+  /// Nil for a mailbox without a Profile, or one saved before SMTP, which needs its full setup.
+  public func imapRepair(_ connection: MailboxScope.Connection.ID) throws -> IMAPRepair? {
+    guard let profile = try assignedProfile(connection),
+      let servers = try read({ try vault.imapServers(connection.rawValue) })
+    else { return nil }
+    return IMAPRepair(
+      id: connection, profile: profile,
+      setup: IMAPSetup(
+        address: servers.address, host: servers.host, port: servers.port,
+        username: servers.username, smtpHost: servers.smtpHost, smtpPort: servers.smtpPort,
+        startTLS: servers.startTLS, smtpUsername: servers.smtpUsername),
+      separateSMTPPassword: servers.separateSMTPPassword)
+  }
+
+  /// A separate SMTP password left empty is the same as the incoming one.
+  public static func imapLogin(_ repair: IMAPRepair, password: String, smtpPassword: String = "")
+    -> IMAPLogin
+  {
+    IMAPLogin(repair.setup) { operations, account, _ in
+      guard let session = operations as? AppleSession else { throw SessionFailure.unavailable }
+      let outgoing = smtpPassword.isEmpty ? password : smtpPassword
+      try await session.run {
+        try await session.vault.repairIMAP(
+          account: account.id, connection: repair.id.rawValue, profile: repair.profile,
+          password: password, smtpPassword: repair.separateSMTPPassword ? outgoing : nil)
+      }
     }
   }
 }

@@ -1,0 +1,5 @@
+---
+'@private-email/apple': patch
+---
+
+On iPhone and iPad, Email Accounts now says when a mail server needs your password again and lets you enter the new one, so the mailbox stays connected.

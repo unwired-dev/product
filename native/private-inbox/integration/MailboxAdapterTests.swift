@@ -862,6 +862,7 @@ extension PrivateInboxTests {
   let access = try #require(adapter.drafts(account: account) as? any DeliveryOperations)
   #expect(try access.sender(connection) == nil)
   #expect(try adapter.mailboxAddress(connection) == address)
+  #expect(try adapter.imapRepair(connection) == nil)
 }
 
 @Test @MainActor func encryptedIMAPRepairAndSMTPFiling() async throws {
@@ -890,7 +891,7 @@ extension PrivateInboxTests {
     address: "alex@example.invalid", host: "imap.example.invalid", port: 993,
     username: "alex", smtpHost: "smtp.example.invalid", smtpPort: 465, startTLS: false,
     smtpUsername: "")
-  let login = AppleSession.imapLogin(setup, password: "original")
+  let login = AppleSession.imapLogin(setup, password: "original", smtpPassword: "outgoing")
   guard case .account(let connected) = try await session.connectIMAP(login, for: account) else {
     Issue.record("Missing IMAP connection")
     return
@@ -906,9 +907,28 @@ extension PrivateInboxTests {
   await #expect(throws: MailboxFailure.authorizationRequired) {
     try await stale.imap(.open, session: nil)
   }
+  _ = try await session.restore()
+  let repair = try #require(try adapter.imapRepair(connection))
+  #expect(repair.setup == setup && repair.separateSMTPPassword)
+  await #expect(throws: SessionFailure.imapRefused) {
+    try await session.repairIMAP(AppleSession.imapLogin(repair, password: "wrong"), for: account)
+  }
+  guard case .account(let refused) = try adapter.state() else {
+    Issue.record("Missing refused account")
+    return
+  }
+  #expect(refused.mailboxes.map(\.access) == [.authorizationRequired])
+  #expect(refused.setupReason == nil)
   imap.failure = nil
-  try await adapter.repairIMAP(
-    account: account, connection: connection, profile: "default", password: "replacement")
+  guard
+    case .account(let repaired) = try await session.repairIMAP(
+      AppleSession.imapLogin(repair, password: "replacement"), for: account)
+  else {
+    Issue.record("Missing repaired account")
+    return
+  }
+  #expect(repaired.mailboxes == [.init(id: connection, consent: nil, access: .verified)])
+  #expect(smtp.logins().last?.1 == "replacement")
   await #expect(throws: MailboxFailure.invalidated) { try await stale.read() }
   let mailbox = try adapter.mailbox(account: account, connection: connection, profile: "default")
   let worker = MailboxWorker(mailbox: mailbox, profile: "default")

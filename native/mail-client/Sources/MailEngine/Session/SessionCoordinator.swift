@@ -244,6 +244,23 @@ extension IMAPLogin {
     }
   }
 
+  /// Saves a new password for a connected mailbox. Unlike a first connection's, a refusal is not
+  /// kept as the setup reason: the mailbox stays, still waiting for its password.
+  public func repairIMAP(_ login: IMAPLogin, for account: MailboxScope.Account) async throws
+    -> SessionState
+  {
+    try await perform { state in
+      guard case .account(let current) = state, current.account == account, !current.pendingDevice
+      else {
+        throw SessionFailure.invalidIdentity
+      }
+      try await vault.retryCleanup()
+      guard try await confirmSetup(current) != nil else { return try vault.state() }
+      try await login.connect(vault, account, login.setup.username)
+      return try await synchronizeIfAvailable()
+    }
+  }
+
   public func authorize(
     _ provider: ConsentProvider, connection: MailboxScope.Connection.ID? = nil,
     chooseAccount: Bool = false

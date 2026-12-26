@@ -22,6 +22,24 @@ public struct IMAPSetup: Sendable, Equatable {
   }
 }
 
+/// A saved IMAP mailbox whose password can be entered again. Its servers stay as they are.
+public struct IMAPRepair: Sendable, Equatable, Identifiable {
+  public let id: MailboxScope.Connection.ID
+  public let profile: String
+  public let setup: IMAPSetup
+  /// SMTP signs in with a password of its own.
+  public let separateSMTPPassword: Bool
+
+  public init(
+    id: MailboxScope.Connection.ID, profile: String, setup: IMAPSetup, separateSMTPPassword: Bool
+  ) {
+    self.id = id
+    self.profile = profile
+    self.setup = setup
+    self.separateSMTPPassword = separateSMTPPassword
+  }
+}
+
 /// Only endpoints are visible to the engine. The form hands its transient
 /// passwords directly to the adapter that will verify the reviewed endpoints.
 public struct IMAPLogin {
