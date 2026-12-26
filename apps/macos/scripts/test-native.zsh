@@ -36,7 +36,7 @@ cleanup() {
   else
     print -u2 "Cleanup failed; retained the signed helper and ownership record: $UNWIRED_TEST_ARTIFACTS"
   fi
-  mv "$host_dir"/*(N) "$UNWIRED_TEST_ARTIFACTS/" && rmdir "$host_dir" || cleanup_exit=1
+  keep_mac_test_host "$host_dir" "$UNWIRED_TEST_ARTIFACTS" || cleanup_exit=1
   return "$cleanup_exit"
 }
 trap 'run_exit=$?; cleanup || run_exit=1; print "{\"exitCode\":$run_exit,\"kind\":\"mock-mail-session\"}" > "$UNWIRED_TEST_ARTIFACTS/result.json"; exit "$run_exit"' EXIT
@@ -112,9 +112,10 @@ for p in sys.argv[2:]:
 print(h.hexdigest()[:24])
 ' "$xcode_version" "$probe_dir/WindowTests.swift" "$probe_dir/create-project.rb")
   probe_cache_root="${UNWIRED_PROBE_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/unwired-mail/probes}"
-  require_internal_disk "$probe_cache_root"
-  mkdir -p "$probe_cache_root"
   probe_derived_data="$probe_cache_root/macos-$probe_hash"
+  # The full path, because any directory in it can be a link to an external drive.
+  require_internal_disk "$probe_derived_data/Build/Products/Debug/WindowProbe-Runner.app"
+  mkdir -p "$probe_cache_root"
 fi
 
 if (( use_probe_cache )); then

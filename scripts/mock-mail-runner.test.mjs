@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import {
   cpSync,
@@ -10,6 +10,7 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -378,7 +379,7 @@ const macScenarios = [
   ['contended', 0, 0, successLog, 0, false, true],
   // The app asks for a removable volume and nobody answers, so XCTest never finishes.
   ['prompt', 1, 0, '', 0, false],
-  // The probe runner would start from a removable volume.
+  // The cached probe build is a link to a removable volume.
   ['removable', 1, 0, '', 0, false],
 ];
 
@@ -517,6 +518,18 @@ if (command === 'xcodebuild') {
         // A dead owner's pid stays in the file, but the kernel released its lock.
         const lock = path.join(directory, 'unwired-mac-journey.lock');
         writeFileSync(lock, '999999\n');
+        if (scenario === 'removable') {
+          // The runner names a build by the Xcode version and two source files, empty here.
+          const build = createHash('sha256')
+            .update('Xcode 27.0\nBuild version 27A0\0\0')
+            .digest('hex')
+            .slice(0, 24);
+          mkdirSync(path.join(directory, 'probe-cache'));
+          symlinkSync(
+            '/Volumes/Synthetic drive/probes',
+            path.join(directory, `probe-cache/macos-${build}`),
+          );
+        }
         const result = await runMacRunner(
           directory,
           [
@@ -529,10 +542,7 @@ if (command === 'xcodebuild') {
               RUBY: path.join(directory, 'bin/ruby'),
               UNWIRED_SIGNING_IDENTITY: 'Synthetic signer',
               UNWIRED_MOCK_PROFILE: path.join(directory, 'profile'),
-              UNWIRED_PROBE_CACHE_DIR:
-                scenario === 'removable'
-                  ? '/Volumes/Synthetic drive/probes'
-                  : path.join(directory, 'probe-cache'),
+              UNWIRED_PROBE_CACHE_DIR: path.join(directory, 'probe-cache'),
               // The runner caches the probe only outside CI; clear CI so these checks run there too.
               ...(['success', 'removable'].includes(scenario) && { CI: '' }),
             },
@@ -747,21 +757,25 @@ test('build selection resolves only explicit test scenarios and production keeps
   assert.notEqual(invalid.status, 0);
 });
 
-test('a hung test command stops at its time limit', () => {
+test('a hung test command and its children stop at the time limit', () => {
   const directory = workspace();
   try {
     writeFileSync(path.join(directory, 'bin/log'), '#!/bin/sh\n', {
       mode: 0o755,
     });
+    const started = Date.now();
     const result = run(directory, [
       'python3',
       path.join(root, 'scripts/run-xctest.py'),
       'dev.unwired.mock.synthetic',
       '1',
-      'sleep',
-      '60',
+      'sh',
+      '-c',
+      // The child ignores the first signal and holds this test's output pipe open.
+      `(trap '' TERM; sleep 60) & wait`,
     ]);
     assert.equal(result.status, 124, result.stderr);
+    assert.ok(Date.now() - started < 30_000);
     assert.match(result.stderr, /did not finish within 1 s/u);
   } finally {
     rmSync(directory, { recursive: true, force: true });

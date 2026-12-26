@@ -37,7 +37,7 @@ cleanup() {
   else
     print -u2 "Cleanup failed; retained the signed helper and ownership record: $run"
   fi
-  mv "$host_dir"/*(N) "$run/" && rmdir "$host_dir" || cleanup_exit=1
+  keep_mac_test_host "$host_dir" "$run" || cleanup_exit=1
   return "$cleanup_exit"
 }
 trap 'run_exit=$?; cleanup || run_exit=1; exit "$run_exit"' EXIT

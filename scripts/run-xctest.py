@@ -3,14 +3,17 @@
 An unanswered prompt blocks the volume for every process on the Mac, even after the app
 exits (#4763). Usage: run-xctest.py <app bundle ID> <time limit in seconds> <command...>
 """
+import contextlib
+import os
 import re
 import signal
 import subprocess
 import sys
 import threading
+import time
 
 bundle, limit, command = sys.argv[1], int(sys.argv[2]), sys.argv[3:]
-for number in (signal.SIGINT, signal.SIGTERM):
+for number in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
     signal.signal(number, lambda received, _: sys.exit(128 + received))
 # Only file access: a journey answers the Contacts prompt itself.
 prompt = re.compile(r'AUTHREQ_PROMPTING: .*service=(kTCCServiceSystemPolicy\w+).*' + re.escape(bundle))
@@ -18,18 +21,21 @@ services = []
 
 
 def stop():
-    test.terminate()
-    try:
+    # A child of xcodebuild that survives it would keep the caller's pipe and locks open.
+    # Darwin denies a signal to a group whose last process is exiting.
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.killpg(test.pid, signal.SIGTERM)
+    with contextlib.suppress(subprocess.TimeoutExpired):
         test.wait(15)
-    except subprocess.TimeoutExpired:
-        test.kill()
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.killpg(test.pid, signal.SIGKILL)
+    test.wait()
 
 
 def watch():
     for line in log.stdout:
         if match := prompt.search(line):
             services.append(match[1])
-            stop()
             return
 
 
@@ -37,18 +43,20 @@ log = subprocess.Popen(
     ['log', 'stream', '--style', 'compact', '--predicate',
      'process == "tccd" AND eventMessage CONTAINS "AUTHREQ_PROMPTING"'],
     stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True)
-test = subprocess.Popen(command)
+test = subprocess.Popen(command, start_new_session=True)
 threading.Thread(target=watch, daemon=True).start()
+deadline = time.monotonic() + limit
 try:
-    status = test.wait(limit)
-except subprocess.TimeoutExpired:
+    while (status := test.poll()) is None and not services and time.monotonic() < deadline:
+        time.sleep(0.2)
+finally:
+    log.terminate()
+    if test.returncode is None:
+        stop()
+if status is None and not services:
     status = 124
     print(f'Stopped the test run: it did not finish within {limit} s. '
           'Check the screen for an unanswered prompt.', file=sys.stderr)
-finally:
-    log.terminate()
-    if test.poll() is None:
-        stop()
 if services:
     status = 1
     print(f'Stopped the test run: {bundle} raised a privacy prompt ({services[0]}) that can block '

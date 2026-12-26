@@ -24,7 +24,9 @@ esac
 # Only the supervised test command receives forwarded TEST_RUNNER_ credentials.
 forwarded=(${(k)parameters[(I)TEST_RUNNER_*]})
 for name in $forwarded; do typeset +x $name; done
-(( $(df -k "$root" | awk 'NR == 2 {print $4}') >= 6 * 1024 * 1024 ))
+build_volume=$root
+[[ "$platform" != macos ]] || build_volume=$(getconf DARWIN_USER_TEMP_DIR)
+(( $(df -k "$build_volume" | awk 'NR == 2 {print $4}') >= 6 * 1024 * 1024 ))
 mkdir -p "$root/artifacts/private-inbox"
 # A caller may pass the empty integration evidence directory it created for this run.
 if (( $# > 1 )); then
