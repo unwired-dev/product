@@ -88,16 +88,12 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages {
   func forgetAnsweredMessage() {
     text = text.replacing(#""message":"m1","#, with: "").replacing(#","message":"m1""#, with: "")
   }
-  // Runs while one read is under way, which then returns the document it started with.
-  private var duringRead: (@MainActor @Sendable () async -> Void)?
-  func holdRead(_ meanwhile: @escaping @MainActor @Sendable () async -> Void) {
-    duringRead = meanwhile
-  }
+  // Runs while a read of the same task is under way, which then returns the document it started
+  // with. The worker reads in tasks of its own.
+  @TaskLocal static var duringRead: (@MainActor @Sendable () async -> Void)?
   func read() async throws(MailboxFailure) -> MailboxDocument {
     let document = try current()
-    let hook = duringRead
-    duringRead = nil
-    await hook?()
+    if let hook = Self.duringRead { await Self.$duringRead.withValue(nil) { await hook() } }
     return document
   }
   private func current() throws(MailboxFailure) -> MailboxDocument {
@@ -780,19 +776,20 @@ func mailboxChangesDoNotDisturbAnInvitationResponse(query: String) async throws 
 // Closing the alert reads the status as a mailbox change does, and returns once the read has ended.
 @Test(.hangLimit) @MainActor func choiceDuringAReadOutlivesItsOlderStatus() async throws {
   let vault = DeliveryFixture()
-  let letters = Letters(calendar: invitation)
-  let worker = MailboxWorker(mailbox: letters, profile: "personal")
+  let worker = MailboxWorker(mailbox: Letters(calendar: invitation), profile: "personal")
   let (scene, observing) = try await openFirst(worker, vault: vault, catalog: InterfaceCatalog())
   defer { observing.cancel() }
   let reader = try #require(scene.inbox.presentation)
   var spoken = [String]()
   let response = InvitationResponse { spoken.append($0) }
   var chosen: InvitationStatus?
-  await letters.holdRead {
+  await Letters.$duringRead.withValue({
+    guard chosen == nil else { return }
     await response.update(reader: reader, in: scene, choice: .accepted)
     chosen = response.status
+  }) {
+    await response.cancelRepeat(reader: reader, in: scene)
   }
-  await response.cancelRepeat(reader: reader, in: scene)
   guard case .sent = chosen else { Issue.record("The choice was lost"); return }
   #expect(response.status == chosen && vault.submissions.count == 1 && spoken.count == 1)
 }
