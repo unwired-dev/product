@@ -403,7 +403,9 @@ for device_type in "${device_types[@]}"; do
           rm -f "$xctestrun_plan" || true
           run_visual_cmd "" "$repo_root/scripts/record-host-load.sh" "$run_dir/host-load.txt" "after $load_label" || true
         else
-          xcodebuild test-without-building -xctestrun "$xctestrun_plan" \
+          # The longest iPad journey takes over an hour on a busy host.
+          python3 "$repo_root/scripts/run-xctest.py" "$active_bundle_id" 10800 \
+            xcodebuild test-without-building -xctestrun "$xctestrun_plan" \
             -destination "platform=iOS Simulator,id=$device_id" \
             -resultBundlePath "$result_bundle" \
             -only-testing:"InboxProbe/InboxTests/$journey" \
@@ -438,7 +440,8 @@ for device_type in "${device_types[@]}"; do
         if grep -Eqi 'XCTAssert[^ ]* failed|Test Case .* failed|Executed [0-9]+ tests?, with [1-9][0-9]* failures?' "$test_log"; then
           assertion_failed=1
         fi
-        if (( attempt == 1 && assertion_failed == 0 )) && {
+        # Nor a run that run-xctest.py stopped at its time limit (124) or a prompt (125).
+        if (( attempt == 1 && assertion_failed == 0 && test_exit != 124 && test_exit != 125 )) && {
           { (( test_exit == 0 )) && grep -Eq 'Executed 0 tests?, with 0 failures' "$test_log"; } ||
           grep -Eqi 'testmanagerd.*(socket.*(missing|not found|failed|unavailable)|failed to (connect|establish)|connection.*(invalid|interrupted|lost))|CoreSimulator.*(disconnected|connection.*invalid|service.*invalid)' "$test_log"
         }; then

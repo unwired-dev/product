@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import {
   cpSync,
@@ -10,9 +10,10 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -26,11 +27,9 @@ const plist = (values) =>
     .map(([key, value]) => `<key>${key}</key><string>${value}</string>`)
     .join('')}</dict></plist>`;
 
-function workspace() {
-  mkdirSync(path.join(root, 'scratchpad'), { recursive: true });
-  const directory = mkdtempSync(
-    path.join(root, 'scratchpad/mock-mail-runner-'),
-  );
+function workspace(parent = path.join(root, 'scratchpad')) {
+  mkdirSync(parent, { recursive: true });
+  const directory = mkdtempSync(path.join(parent, 'mock-mail-runner-'));
   mkdirSync(path.join(directory, 'bin'));
   return directory;
 }
@@ -378,6 +377,10 @@ const macScenarios = [
   ['terminated', 143, 143, '', 0, true],
   // Another journey holds the lock until this runner reports that it waits.
   ['contended', 0, 0, successLog, 0, false, true],
+  // The app asks for a removable volume and nobody answers, so XCTest never finishes.
+  ['prompt', 125, 0, '', 0, false],
+  // The cached probe build is a link to another volume; /dev is one on every host.
+  ['removable', 1, 0, '', 0, false],
 ];
 
 for (const [
@@ -393,7 +396,8 @@ for (const [
     `Mac runner preserves evidence and cleans only its disposable resources: ${scenario}`,
     { timeout: 120_000 },
     async () => {
-      const directory = workspace();
+      // On the internal disk even when the checkout is on a removable volume.
+      const directory = workspace(tmpdir());
       try {
         const scripts = path.join(directory, 'apps/macos/scripts');
         const nativeTests = path.join(directory, 'apps/macos/native-tests');
@@ -411,18 +415,18 @@ for (const [
           path.join(root, 'apps/macos/scripts/test-native.zsh'),
           path.join(scripts, 'test-native.zsh'),
         );
-        cpSync(
-          path.join(root, 'scripts/prepare-mock-app.py'),
-          path.join(sharedScripts, 'prepare-mock-app.py'),
-        );
-        cpSync(
-          path.join(root, 'scripts/record-host-load.sh'),
-          path.join(sharedScripts, 'record-host-load.sh'),
-        );
-        cpSync(
-          path.join(root, 'scripts/mock-mail-scenarios.json'),
-          path.join(sharedScripts, 'mock-mail-scenarios.json'),
-        );
+        for (const file of [
+          'prepare-mock-app.py',
+          'record-host-load.sh',
+          'mock-mail-scenarios.json',
+          'mac-test-host.zsh',
+          'run-xctest.py',
+        ]) {
+          cpSync(
+            path.join(root, 'scripts', file),
+            path.join(sharedScripts, file),
+          );
+        }
         writeFileSync(path.join(sharedScripts, 'cleanup-mock-macos.swift'), '');
         writeFileSync(path.join(nativeTests, 'WindowTests.swift'), '');
         writeFileSync(path.join(nativeTests, 'create-project.rb'), '');
@@ -443,6 +447,16 @@ if (command === 'swiftc') {
   fs.writeFileSync(args[args.indexOf('-o') + 1], '#!${process.execPath}\\nimport fs from "node:fs"; fs.writeFileSync(' + JSON.stringify(path.join(base, 'cleaned')) + ', process.argv[2]); process.exit(${cleanupExit});\\n', { mode: 0o755 });
 }
 if (command === 'getconf') console.log(base + '/');
+if (command === 'log' && ${scenario === 'prompt'}) {
+  while (!fs.existsSync(path.join(base, 'lock-probe'))) await new Promise((resolve) => setTimeout(resolve, 50));
+  const journeys = path.join(base, 'artifacts/macos-inbox');
+  const { bundleIdentifier } = JSON.parse(fs.readFileSync(path.join(journeys, fs.readdirSync(journeys)[0], 'ownership.json'), 'utf8'));
+  // The journey answers the Contacts prompt itself.
+  for (const service of ['kTCCServiceAddressBook', 'kTCCServiceSystemPolicyRemovableVolumes']) {
+    console.log('tccd[410:7d8bf] [com.apple.TCC:access] AUTHREQ_PROMPTING: msgID=173.225, service=' + service + ', subject=Sub:{' + bundleIdentifier + '}');
+  }
+  setInterval(() => {}, 1000);
+}
 if (command === 'security') console.log('<?xml version="1.0"?><plist version="1.0"><dict><key>TeamIdentifier</key><array><string>SYNTHETIC</string></array><key>Entitlements</key><dict><key>com.apple.application-identifier</key><string>LEGACY1234.dev.unwired.mock.*</string></dict></dict></plist>');
 if (command === 'xcodebuild') {
   if (args[0] === '-version') {
@@ -476,7 +490,12 @@ if (command === 'xcodebuild') {
   // Status 2: another process cannot take the journey lock while the test runs.
   const probe = spawnSync('zsh', ['-c', 'zmodload zsh/system; zsystem flock -t 0.1 -f fd "$1"', 'probe', path.join(base, 'unwired-mac-journey.lock')]);
   fs.writeFileSync(path.join(base, 'lock-probe'), String(probe.status));
-  if (${terminate}) { process.kill(process.ppid, 'SIGTERM'); process.exit(143); }
+  if (${terminate}) {
+    // The runner started run-xctest.py, which started this command.
+    process.kill(Number(spawnSync('ps', ['-o', 'ppid=', '-p', String(process.ppid)]).stdout), 'SIGTERM');
+    process.exit(143);
+  }
+  if (${scenario === 'prompt'}) await new Promise(() => setInterval(() => {}, 1000));
   console.log(${JSON.stringify(log)});
   process.exit(${testExit});
 }
@@ -490,6 +509,7 @@ if (command === 'xcodebuild') {
           // record-host-load.sh asks xcrun for booted simulators; the host's can hang (#1596).
           'xcrun',
           'getconf',
+          'log',
         ]) {
           writeFileSync(path.join(directory, 'bin', command), stub, {
             mode: 0o755,
@@ -498,6 +518,18 @@ if (command === 'xcodebuild') {
         // A dead owner's pid stays in the file, but the kernel released its lock.
         const lock = path.join(directory, 'unwired-mac-journey.lock');
         writeFileSync(lock, '999999\n');
+        if (scenario === 'removable') {
+          // The runner names a build by the Xcode version and two source files, empty here.
+          const build = createHash('sha256')
+            .update('Xcode 27.0\nBuild version 27A0\0\0')
+            .digest('hex')
+            .slice(0, 24);
+          mkdirSync(path.join(directory, 'probe-cache'));
+          symlinkSync(
+            '/dev/probes',
+            path.join(directory, `probe-cache/macos-${build}`),
+          );
+        }
         const result = await runMacRunner(
           directory,
           [
@@ -511,8 +543,8 @@ if (command === 'xcodebuild') {
               UNWIRED_SIGNING_IDENTITY: 'Synthetic signer',
               UNWIRED_MOCK_PROFILE: path.join(directory, 'profile'),
               UNWIRED_PROBE_CACHE_DIR: path.join(directory, 'probe-cache'),
-              // The runner caches the probe only outside CI; clear CI so the reuse check runs there too.
-              ...(scenario === 'success' && { CI: '' }),
+              // The runner caches the probe only outside CI; clear CI so these checks run there too.
+              ...(['success', 'removable'].includes(scenario) && { CI: '' }),
             },
             contended,
           },
@@ -522,6 +554,20 @@ if (command === 'xcodebuild') {
           expectedExit,
           result.stdout + result.stderr,
         );
+        if (scenario === 'removable') {
+          assert.match(
+            result.stderr,
+            /Refusing to run .* outside the internal disk: \/dev\/probes/u,
+          );
+          assert.equal(existsSync(path.join(directory, 'build-calls')), false);
+          return;
+        }
+        if (scenario === 'prompt') {
+          assert.match(
+            result.stderr,
+            /raised a privacy prompt \(kTCCServiceSystemPolicyRemovableVolumes\)/u,
+          );
+        }
         assert.equal(result.waitedFor, result.holderPid);
         assert.match(readFileSync(lock, 'utf8'), /^(?!999999\n)\d+\n$/u);
         assert.equal(
@@ -567,6 +613,15 @@ if (command === 'xcodebuild') {
         assert.equal(
           readFileSync(path.join(source, 'Contents/Info.plist'), 'utf8'),
           original,
+        );
+        // The app ran outside the checkout; only its evidence moved back.
+        assert.match(ownership.app, /\/unwired-host\.[^/]+\/Mock\.app$/u);
+        assert.ok(existsSync(path.join(evidence, 'lifecycle.jsonl')));
+        assert.deepEqual(
+          readdirSync(directory).filter((name) =>
+            name.startsWith('unwired-host'),
+          ),
+          [],
         );
         assert.equal(existsSync(path.join(evidence, 'Mock.app')), false);
         assert.equal(
@@ -701,6 +756,45 @@ test('build selection resolves only explicit test scenarios and production keeps
   });
   assert.notEqual(invalid.status, 0);
 });
+
+// A child ignores the first signal and holds this test's output pipe open.
+for (const [name, script, status] of [
+  ['at its time limit', `(trap '' TERM; sleep 60) & wait`, 124],
+  ['after it exits', `(trap '' TERM; sleep 60) & exit 65`, 65],
+  [
+    'despite a second signal',
+    // The parent of this command is run-xctest.py.
+    `(trap '' TERM; kill -TERM $PPID; sleep 1; kill -TERM $PPID; sleep 60) & trap '' TERM; wait`,
+    143,
+  ],
+]) {
+  test(`a test command and its children stop ${name}`, () => {
+    const directory = workspace();
+    try {
+      writeFileSync(path.join(directory, 'bin/log'), '#!/bin/sh\n', {
+        mode: 0o755,
+      });
+      const started = Date.now();
+      const result = run(directory, [
+        'python3',
+        path.join(root, 'scripts/run-xctest.py'),
+        'dev.unwired.mock.synthetic',
+        '3',
+        'sh',
+        '-c',
+        script,
+      ]);
+      assert.equal(result.status, status, result.stderr);
+      assert.ok(Date.now() - started < 30_000);
+      assert.equal(
+        /did not finish within 3 s/u.test(result.stderr),
+        status === 124,
+      );
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+}
 
 test(
   'cleanup helper rejects another session before removing its storage',

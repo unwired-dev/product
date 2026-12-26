@@ -24,7 +24,9 @@ esac
 # Only the supervised test command receives forwarded TEST_RUNNER_ credentials.
 forwarded=(${(k)parameters[(I)TEST_RUNNER_*]})
 for name in $forwarded; do typeset +x $name; done
-(( $(df -k "$root" | awk 'NR == 2 {print $4}') >= 6 * 1024 * 1024 ))
+build_volume=$root
+[[ "$platform" != macos ]] || build_volume=$(getconf DARWIN_USER_TEMP_DIR)
+(( $(df -k "$build_volume" | awk 'NR == 2 {print $4}') >= 6 * 1024 * 1024 ))
 mkdir -p "$root/artifacts/private-inbox"
 # A caller may pass the empty integration evidence directory it created for this run.
 if (( $# > 1 )); then
@@ -33,6 +35,14 @@ if (( $# > 1 )); then
   export UNWIRED_STORAGE_PROBE=${2:A}
 else
   export UNWIRED_STORAGE_PROBE=$(mktemp -d "$root/artifacts/private-inbox/integration.XXXXXX")
+fi
+derived="$UNWIRED_STORAGE_PROBE/DerivedData"
+host_dir=''
+if [[ "$platform" == macos ]]; then
+  # StorageHost runs from its build products. run-stage.py finds it by the probe's name.
+  source "$root/scripts/mac-test-host.zsh"
+  host_dir=$(make_mac_test_host)
+  derived="$host_dir/${UNWIRED_STORAGE_PROBE:t}"
 fi
 owned_device=''
 imap_server=''
@@ -66,7 +76,7 @@ cleanup() {
     fi
   done
   dispose_device || outcome=1
-  $stage_runner cleanup 120 0 rm -rf "$UNWIRED_STORAGE_PROBE/DerivedData" || {
+  $stage_runner cleanup 120 0 rm -rf "${host_dir:-$derived}" || {
     print -u2 'Failed to remove storage probe DerivedData'
     outcome=1
   }
@@ -102,7 +112,7 @@ if [[ "$platform" != macos ]]; then
 fi
 run_stage project "${RUBY:-ruby}" "$root/native/private-inbox/integration/create-project.rb" "$platform"
 xcodebuild=(xcodebuild -project "$UNWIRED_STORAGE_PROBE/StorageProbe.xcodeproj" -scheme StorageProbe
-  -onlyUsePackageVersionsFromResolvedFile -derivedDataPath "$UNWIRED_STORAGE_PROBE/DerivedData")
+  -onlyUsePackageVersionsFromResolvedFile -derivedDataPath "$derived")
 destination='platform=macOS'
 [[ "$platform" == macos ]] || destination='generic/platform=iOS Simulator'
 # Build before booting the simulator. Retry only a SwiftPM binary download timeout,
