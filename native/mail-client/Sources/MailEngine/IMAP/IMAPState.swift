@@ -42,6 +42,69 @@ struct IMAPState: Codable, Sendable {
         && id.utf8.elementsEqual("\(uidValidity).\(uid).\(folder)".utf8)
     }
 
+    /// Whether this is a server's copy of the same message. The React Native app saved no
+    /// Message-ID. The time then tells copies in two folders apart from two messages in one.
+    func repeats(_ other: Self) -> Bool {
+      if id == other.id { return true }
+      guard address == other.address, subject == other.subject else { return false }
+      guard let messageID, let known = other.messageID else {
+        return receivedAt == other.receivedAt && folder != other.folder
+      }
+      return messageID == known
+    }
+
+    /// Whether both name the same Message-ID, which a server can also give to another message.
+    func names(_ other: Self) -> Bool {
+      messageID != nil && messageID == other.messageID && repeats(other)
+    }
+
+    /// The rows of each message together, first by Message-ID. A folder never holds a copy of its
+    /// own mail, so of its rows without one, each message takes one.
+    static func grouped(_ rows: [Self]) -> [[Self]] {
+      var groups = [[Self]]()
+      for row in rows where row.messageID != nil {
+        if let index = groups.firstIndex(where: { $0.contains(where: row.names) }) {
+          groups[index].append(row)
+        } else {
+          groups.append([row])
+        }
+      }
+      let unnamed = Dictionary(grouping: rows.filter { $0.messageID == nil }, by: \.folder)
+      for (_, rows) in unnamed.sorted(by: { $0.key < $1.key }) {
+        let rows = rows.sorted { $0.id < $1.id }
+        let taken = matched(rows, to: groups)
+        for (index, row) in taken { groups[index].append(rows[row]) }
+        let placed = Set(taken.values)
+        groups += rows.indices.filter { !placed.contains($0) }.map { [rows[$0]] }
+      }
+      return groups
+    }
+
+    /// Which of one folder's rows can be a copy of each message, one each and as many as can be.
+    static func matched(_ rows: [Self], to groups: [[Self]]) -> [Int: Int] {
+      let choices = rows.map { row in
+        groups.indices.filter { index in
+          groups[index].contains(where: row.repeats)
+            && !groups[index].contains { $0.folder == row.folder }
+        }
+      }
+      var taken = [Int: Int]()
+      // A row can take a message whose row has another choice.
+      func place(_ row: Int, _ tried: inout Set<Int>) -> Bool {
+        for index in choices[row] where tried.insert(index).inserted {
+          if let other = taken[index], !place(other, &tried) { continue }
+          taken[index] = row
+          return true
+        }
+        return false
+      }
+      for row in rows.indices {
+        var tried = Set<Int>()
+        _ = place(row, &tried)
+      }
+      return taken
+    }
+
     var row: InboxMessage {
       var labels = [folder == "INBOX" ? folder : "imap:" + folder]
       if unread { labels.append("UNREAD") }
@@ -67,6 +130,9 @@ struct IMAPState: Codable, Sendable {
     let whole: Bool?
     let synchronizedAt: String?
     var departures: [Departure]?
+    // Whether each row's flags were read from the server, and history was told of them. Nil from an
+    // older app, whose window could miss a draft flag or what that app then moved there.
+    var flagsRead: Bool?
 
     // The Inbox can lose a UID before history downloads it, or after history prunes it.
     // Keep only its identity, bounded like the window and scoped to this UIDVALIDITY.
@@ -98,13 +164,24 @@ struct IMAPState: Codable, Sendable {
   struct Mailbox: Codable { let name: String; var cache: Cache }
   struct Capabilities: Codable { let moves, idle: Bool }
   struct Relocation: Codable { let from: String; let to: String? }
+  // A message this device moved or copied to a folder: as it was before, and its new ID if the
+  // server said so.
+  struct Arrival: Codable {
+    let folder: String
+    var message: Message
+    let id: String?
+  }
   var version = 1
   var folders = [Folder]()
+  // Whether the last LIST named every folder. Nil before one said so.
+  var listsAll: Bool?
   var mailboxes = [Mailbox]()
   var capabilities: Capabilities?
   var pending: [Intent]?
   var partialCopies: [PartialCopy]?
   var relocations: [Relocation]?
+  // Those of a folder leave once its window or its whole history has been read again.
+  var arrivals: [Arrival]?
   var history: [History]?
   // Moves of this connection's messages into another connection (cross-provider Move).
   var transfers: [Transfer]?
@@ -141,7 +218,8 @@ struct IMAPState: Codable, Sendable {
     {
       for (key, value) in old
       where values[key] == nil
-        && !["pending", "partialCopies", "history", "relocations", "transfers"].contains(key)
+        && !["pending", "partialCopies", "history", "relocations", "arrivals", "transfers"]
+          .contains(key)
       {
         values[key] = value
       }
@@ -151,6 +229,18 @@ struct IMAPState: Codable, Sendable {
 
   func cache(_ folder: String) -> Cache? {
     mailboxes.first { $0.name.utf8.elementsEqual(folder.utf8) }?.cache
+  }
+
+  // An older window can lack the Message-ID of what this device moved. History then knows it, until
+  // it drops the row.
+  mutating func identify(_ departed: [Message]) {
+    arrivals = arrivals?.map { arrival in
+      var arrival = arrival
+      arrival.message.messageID =
+        arrival.message.messageID
+        ?? departed.first { $0.id == arrival.message.id }?.messageID
+      return arrival
+    }
   }
 
   func snapshot() -> InboxState {

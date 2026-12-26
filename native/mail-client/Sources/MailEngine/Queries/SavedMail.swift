@@ -2,6 +2,11 @@ import Foundation
 import MailDomain
 
 extension MailboxProjection.Coverage {
+  fileprivate mutating func missed(_ folder: String) {
+    failedFolders.insert(folder)
+    partial = true
+  }
+
   // History progress describes the provider pass. The scrollable pass can be older
   // during replacement. A query may cover less than the provider has downloaded.
   mutating func measure(_ state: InboxState) {
@@ -52,6 +57,31 @@ extension InboxState {
 }
 
 extension IMAPState {
+  /// Whether all mail of a folder is saved, up to the newest that its window or history knows of.
+  /// History keeps `complete` while it downloads what arrived since, and the window need not reach
+  /// back to where history ends.
+  func holdsAll(_ folder: String) -> Bool {
+    let cache = cache(folder), pass = pass(folder)
+    // An older app did not save what history last saw.
+    if let pass, pass.next == nil { return false }
+    let newest = max(cache?.uidNext ?? 0, UInt64(max(pass?.top ?? 0, pass?.next ?? 0)))
+    // Nor what it moved into the folder since it read the window.
+    if let cache, cache.whole == true, cache.flagsRead == true, cache.uidNext == newest {
+      return true
+    }
+    guard let pass, pass.complete == true, pass.below == pass.above else { return false }
+    return newest <= pass.top
+      || cache?.uidNext == newest && cache?.messages.contains { $0.uid <= pass.top } == true
+  }
+
+  /// The messages moving into these folders, or moved there since they were last read. A move to
+  /// another connection ends in this one's Trash.
+  func moving(into folders: [String]) -> [Message] {
+    (pending ?? []).filter { $0.action.destination.map(folders.contains) == true }.map(\.message)
+      + (transfers ?? []).compactMap { Self.message($0.message) }
+      + (arrivals ?? []).filter { folders.contains($0.folder) }.map(\.message)
+  }
+
   func pass(_ folder: String) -> History? {
     guard let pass = history?.first(where: { $0.folder.utf8.elementsEqual(folder.utf8) }),
       cache(folder).map({ $0.uidValidity == pass.uidValidity }) != false
@@ -80,6 +110,170 @@ extension MailboxWorker {
     return targets.map(\.source)
   }
 
+  /// The other saved messages of an open message's Thread, newest first, on the side it was opened
+  /// from: outside Spam and Trash none of theirs, and in one of those folders only its own. A server's
+  /// copies of one message in several folders count once.
+  func companions(of opened: MailboxProjection.Row, in inbox: Inbox) async throws
+    -> [MailboxProjection.Row]
+  {
+    guard opened.message.thread != nil, !opened.message.isDraft else { return [] }
+    let thread = opened.id.thread.thread
+    var saved = try await saved(.pins, in: inbox, query: nil, pins: [thread], byConversation: true)
+    // A search can find mail in a folder that the server made anew. What was saved of it is gone.
+    if let copy = opened.source.imap {
+      func gone(_ row: IMAPState.Message) -> Bool {
+        row.folder == copy.folder && row.uidValidity < copy.uidValidity
+      }
+      saved.rows.removeAll { $0.source.imap.map(gone) == true }
+      saved.drafts.removeAll(where: gone)
+    }
+    // Part of a Thread would read as all of it.
+    guard let status = saved.coverage.first, !status.partial else {
+      throw MailboxFailure.unavailable
+    }
+    let folder = opened.source.imap?.folder
+    if let folder, status.draftFolders.contains(folder) { return [] }
+    // A folder with both roles is neither Spam nor Trash to `removed`, but still stands apart.
+    func apart(_ row: MailboxProjection.Row) -> Bool {
+      guard let folder = row.source.imap?.folder else { return saved.removed(row) != nil }
+      return folder != "INBOX" && status.protectedFolders.contains(folder)
+    }
+    let side = saved.removed(opened), alone = apart(opened)
+    // \All and \Flagged list the mail of the other folders again, also of Spam and Trash.
+    func virtual(_ row: MailboxProjection.Row) -> Bool {
+      row.source.imap.map { status.virtualFolders.contains($0.folder) } == true
+    }
+    let drafts = Set(saved.drafts.map(\.id))
+    func shows(_ row: MailboxProjection.Row) -> Bool {
+      !drafts.contains(row.message.id) && apart(row) == alone && saved.removed(row) == side
+        // A server can have several Trash or Spam folders.
+        && (!alone || row.source.imap?.folder == folder)
+        && row.source.imap.map({ status.draftFolders.contains($0.folder) }) != true
+    }
+    // A message found only there counts once it is known to be nowhere the Thread leaves out.
+    var elsewhere: [IMAPState.Message]? = []
+    if !alone {
+      let listed = saved.rows.filter { !virtual($0) }.compactMap(\.source.imap)
+      try await requireRoles(of: saved, thread: thread, listed: listed, in: inbox)
+      if saved.rows.contains(where: virtual) {
+        var copies = saved.rows.compactMap(\.source.imap)
+        // Only these can be copies, out of all of Trash.
+        let subjects = Set(copies.map { [$0.address, $0.subject] })
+        elsewhere = try await leftOut(of: saved, in: inbox).map {
+          ($0 + saved.drafts).filter { subjects.contains([$0.address, $0.subject]) }
+        }
+        // What a Message-ID ties to that mail counts as it, and can have the time of a copy that
+        // lacks one.
+        copies.removeAll { $0.messageID == nil }
+        while let left = elsewhere {
+          let same = copies.filter { copy in
+            left.contains {
+              status.virtualFolders.contains(copy.folder) ? copy.repeats($0) : copy.names($0)
+            }
+          }
+          if same.isEmpty { break }
+          elsewhere = left + same
+          let ids = Set(same.map(\.id))
+          copies.removeAll { ids.contains($0.id) }
+        }
+      }
+    }
+    func belongs(_ row: MailboxProjection.Row) -> Bool {
+      guard !alone, virtual(row), let copy = row.source.imap else { return true }
+      guard let elsewhere else { return false }
+      return !elsewhere.contains { left in
+        // Its folder can list that message as another row, by its Message-ID.
+        copy.repeats(left)
+          && (copy.messageID != nil
+            || !elsewhere.contains { $0.folder == copy.folder && $0.names(left) })
+      }
+    }
+    let rows = saved.rows.sorted(by: MailboxProjection.Row.newer).filter {
+      $0.id != opened.id && shows($0) && belongs($0)
+    }
+    // The saved scan can know the opened message's Message-ID from history alone.
+    let enriched = saved.rows.first { $0.id == opened.id } ?? opened
+    // The folder that holds a message stands for its copies in \All and \Flagged.
+    let copies = [enriched.source.imap].compactMap(\.self) + rows.compactMap(\.source.imap)
+    let shown = Set(
+      IMAPState.Message.grouped(copies).filter { !$0.contains { $0.id == opened.message.id } }
+        .compactMap { group in
+          (group.first { !status.virtualFolders.contains($0.folder) } ?? group.first)?.id
+        })
+    return rows.filter { $0.source.imap == nil || shown.contains($0.message.id) }
+  }
+
+  /// A partial LIST keeps the saved mail of a folder it leaves out, but not its role. The Thread's
+  /// mail there could be a draft or in Trash, unless a listed folder holds the same message itself.
+  private func requireRoles(
+    of saved: MailboxProjection, thread: String, listed: [IMAPState.Message], in inbox: Inbox
+  ) async throws {
+    let rows = try await savedMail(of: saved, in: inbox) { imap, _ in
+      let known = Set(imap.folders.map { Data($0.name.utf8) })
+      let kept = imap.mailboxes.map(\.name) + (imap.history ?? []).map(\.folder)
+      return Set(kept).filter { !known.contains(Data($0.utf8)) }.sorted()
+    }
+    let unlisted = rows.filter { $0.message.thread?.rawValue == thread && !$0.message.isDraft }
+    guard !unlisted.isEmpty else { return }
+    // Without a Message-ID, which listed rows are one message is a guess that must not decide here.
+    let messages =
+      IMAPState.Message.grouped(listed.filter { $0.messageID != nil })
+      + listed.filter { $0.messageID == nil }.map { [$0] }
+    for rows in Dictionary(grouping: unlisted.compactMap(\.imap), by: \.folder).values {
+      let open = messages.filter { message in
+        !rows.contains { message.contains(where: $0.names) }
+      }
+      let others = rows.filter { row in
+        !messages.contains { $0.contains(where: row.names) }
+      }
+      guard IMAPState.Message.matched(others, to: open).count == others.count else {
+        throw MailboxFailure.unavailable
+      }
+    }
+  }
+
+  /// The mail that a virtual folder can repeat, but the Thread leaves out: all of Spam, Trash and
+  /// Drafts, whichever Thread it names, and what is on its way there. Nil until all of it is saved,
+  /// and while LIST leaves out a folder, which could be one of these.
+  private func leftOut(of saved: MailboxProjection, in inbox: Inbox) async throws
+    -> [IMAPState.Message]?
+  {
+    var moving: [IMAPState.Message]? = []
+    let rows = try await savedMail(of: saved, in: inbox) { imap, status in
+      let folders = status.folders.filter { $0 != "INBOX" && status.protectedFolders.contains($0) }
+      moving =
+        imap.listsAll == true && folders.allSatisfy(imap.holdsAll)
+        ? imap.moving(into: folders).map { message in
+          var message = message
+          message.messageID = message.messageID ?? saved.moving[message.id]?.messageID
+          return message
+        } : nil
+      return moving == nil ? [] : folders
+    }
+    return moving.map { $0 + rows.compactMap(\.imap) }
+  }
+
+  /// All saved mail of some folders, at the revision of `saved`.
+  private func savedMail(
+    of saved: MailboxProjection, in inbox: Inbox,
+    folders: (IMAPState, MailboxProjection.Coverage) -> [String]
+  ) async throws -> [Row] {
+    let (base, state, initial) = try await savedState(.pins, in: inbox)
+    guard base.revision.number == saved.coverage.first?.revision else {
+      throw MailboxFailure.conflict
+    }
+    guard let imap = state.imap else { return [] }
+    var coverage = initial
+    coverage.folders = folders(imap, initial)
+    guard !coverage.folders.isEmpty else { return [] }
+    coverage.revealed = .max
+    let rows = try await savedRows(
+      state, window: inbox.id, allFolders: true, scan: true, previous: nil, coverage: &coverage)
+    try await validateScan(base)
+    guard !coverage.partial else { throw MailboxFailure.unavailable }
+    return Array(rows.values)
+  }
+
   /// One revision for the requested windows, history, overlays and saved bodies.
   func saved(
     _ view: MailboxSelection, in inbox: Inbox, query: SavedQuery?, pins: Set<String>,
@@ -96,20 +290,26 @@ extension MailboxWorker {
     coverage.revision = base.revision.number
     coverage.revealed = scan ? coverage.pages : min(coverage.pages, pages)
     var departed: String?
+    var result = MailboxProjection()
     var candidates = try await savedRows(
       state, window: inbox.id, allFolders: view == .pins,
       scan: scan, previous: previous, coverage: &coverage
     ) { message in
-      if message.id == match?.id { departed = message.messageID }
+      if message.left == true && message.folder == "INBOX" && message.id == match?.id {
+        departed = message.messageID
+      }
+      guard byConversation else { return }
+      result.moving[message.id] = message
+      if message.draft == true && message.left != true { result.drafts.append(message) }
     }
     if let match {
       candidates = matching(
         match.id, thread: match.thread, in: candidates, imap: state.imap,
         departed: departed, coverage: coverage)
     }
-    var result = MailboxProjection()
     for row in candidates.values {
       let message = row.message
+      if byConversation, message.isDraft, let draft = row.imap { result.drafts.append(draft) }
       if match == nil && view == .pins {
         let key = (byConversation ? message.thread?.rawValue : nil) ?? row.pinKey
         guard pins.contains(key), !message.isDraft else { continue }
@@ -187,7 +387,7 @@ extension MailboxWorker {
   func savedRows(
     _ state: InboxState, window: UUID, allFolders: Bool, scan: Bool,
     previous: MailboxProjection?, coverage: inout MailboxProjection.Coverage,
-    departed: ((IMAPState.Message) -> Void)? = nil
+    hidden: ((IMAPState.Message) -> Void)? = nil
   ) async throws -> [String: Row] {
     let folders = coverage.folders
     var candidates = [String: Row]()
@@ -210,37 +410,70 @@ extension MailboxWorker {
             try Task.checkCancellation()
             do {
               guard let store else { throw MailboxFailure.unavailable }
-              for row in try await pass.page(index, from: store) { saved[row.id] = row }
+              // An unrequested FETCH could save a UID in two segments of the React Native app, which
+              // then corrected one. A copy that left its folder, or else a draft, counts.
+              for var row in try await pass.page(index, from: store) {
+                let other = saved[row.id]
+                if other?.left == true { continue }
+                if other?.draft == true { row.draft = true }
+                saved[row.id] = row
+              }
             } catch MailboxFailure.unavailable, is DecodingError {
-              coverage.failedFolders.insert(folder)
+              coverage.missed(folder)
             }
           }
         }
         for var row in cache?.messages ?? [] {
           // A pre-upgrade window can lack the Message-ID that history has since learned.
           if row.messageID == nil { row.messageID = saved[row.id]?.messageID }
+          // An older app could save a window that missed the draft flag its history has.
+          if cache?.flagsRead != true, row.draft != true, let older = saved[row.id],
+            older.draft == true, older.left != true
+          {
+            hidden?(older)
+          }
           saved[row.id] = row
         }
         for original in saved.values {
-          if original.left == true && folder == "INBOX" { departed?(original) }
-          guard let row = current.visible([original]).first else { continue }
+          guard let row = current.visible([original]).first else {
+            hidden?(original)
+            continue
+          }
           candidates[row.id] = Row(
             window: window, message: row, imap: original, folder: folder,
             searchRevision: coverage.revision)
         }
       }
     } else {
-      func include(_ message: InboxMessage, folder: String?) {
+      // A view that was not read since a message moved can still list it. Trash or Spam then
+      // counts, whatever the order, and of those two the one that could be read.
+      let failed = coverage.failedFolders
+      func place(_ message: InboxMessage) -> Int {
+        if message.inView("TRASH") { return failed.contains("TRASH") ? 2 : 4 }
+        if message.inView("SPAM") { return failed.contains("SPAM") ? 1 : 3 }
+        return 0
+      }
+      // A Microsoft draft keeps its ID when it moves, and one of its folders can be from before the
+      // app asked for drafts. It also keeps it when it is sent, as Sent then shows.
+      var found = [(message: InboxMessage, folder: String?, draft: Bool)]()
+      var unsent = Set<String>(), sent = Set<String>(), draftsInSent = Set<String>()
+      func include(_ saved: InboxMessage, folder: String?) {
+        let message = state.project(saved)
         guard message.left != true, !state.moving(message.id),
           allFolders || folders.contains(where: message.inView)
         else {
           return
         }
-        candidates[message.id] = Row(
-          window: window, message: message, folder: folder,
-          searchRevision: coverage.revision)
+        let draft = saved.draft == true || state.isGraph && saved.isLegacySentDraft
+        if draft { unsent.insert(saved.id) }
+        if saved.inView("SENT") {
+          if draft { draftsInSent.insert(saved.id) } else { sent.insert(saved.id) }
+        }
+        found.append((message, folder, draft))
       }
       var changed = [String: [String: GmailHistory.Change]]()
+      // Older apps saved rows without asking whether they are drafts, which only history knows.
+      var drafts = [String: Set<String>]()
       if scan || coverage.revealed > 0 {
         var histories: [(GmailHistory, String?)] = []
         if let history = state.history { histories.append((history, nil)) }
@@ -258,7 +491,7 @@ extension MailboxWorker {
                 guard let store else { throw MailboxFailure.unavailable }
                 for row in try await segment.read(from: store) { saved[row.id] = row }
               } catch MailboxFailure.unavailable, is DecodingError {
-                coverage.failedFolders.insert(key)
+                coverage.missed(key)
               }
             }
             for change in history.changes { saved[change.id] = change.message }
@@ -275,13 +508,14 @@ extension MailboxWorker {
                   saved[row.id] = row
                 }
               } catch MailboxFailure.unavailable, is DecodingError {
-                coverage.failedFolders.insert(key)
+                coverage.missed(key)
               }
             }
           }
           changed[key] = Dictionary(
             history.changes.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
-          for row in saved.values { include(state.project(row), folder: folder) }
+          if folder != nil { drafts[key] = Set(saved.values.filter(\.isDraft).map(\.id)) }
+          for row in saved.values { include(row, folder: folder) }
         }
       }
       // A folder delta may reach the history before its cached window.
@@ -291,16 +525,31 @@ extension MailboxWorker {
         let overlaid = changed[key]
         for row in rows {
           if let change = overlaid?[row.id] {
-            if let updated = change.message { include(state.project(updated), folder: folder) }
+            if let updated = change.message { include(updated, folder: folder) }
           } else {
+            var row = row
+            if drafts[folder]?.contains(row.id) == true { row.draft = true }
             include(row, folder: folder)
           }
         }
       }
       for saved in state.views ?? [] where !state.isGraph || folders.contains(saved.label) {
-        includeCached(saved.messages.map(state.project), folder: saved.label)
+        includeCached(saved.messages, folder: saved.label)
       }
-      includeCached(state.projected, folder: "INBOX")
+      // A message that a pending change takes out of the Inbox is still saved mail.
+      includeCached(allFolders ? state.projectedWindow : state.projected, folder: "INBOX")
+      sent.subtract(draftsInSent)
+      unsent.subtract(sent)
+      for (message, folder, draft) in found where !draft || !sent.contains(message.id) {
+        if let other = candidates[message.id]?.message, place(other) > place(message) { continue }
+        var message = message
+        if unsent.contains(message.id) { message.draft = true }
+        // A pending change can take it out of the folder, which would then not let its body be read.
+        candidates[message.id] = Row(
+          window: window, message: message,
+          folder: folder.flatMap { message.inView($0) ? $0 : nil },
+          searchRevision: coverage.revision)
+      }
     }
     return candidates
   }

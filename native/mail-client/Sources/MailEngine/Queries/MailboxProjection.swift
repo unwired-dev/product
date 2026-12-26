@@ -68,7 +68,7 @@ public struct MailboxProjection: Sendable {
         message: message.id, receivedAt: message.receivedAt)
     }
 
-    static func newer(_ a: Self, _ b: Self) -> Bool {
+    package static func newer(_ a: Self, _ b: Self) -> Bool {
       if a.message.receivedAt != b.message.receivedAt {
         return a.message.receivedAt > b.message.receivedAt
       }
@@ -118,7 +118,7 @@ public struct MailboxProjection: Sendable {
     public internal(set) var categoryFailure: MailboxFailure?
     var downloading = false
     var pages = 0
-    var revision: Int?
+    package var revision: Int?
     package internal(set) var revealed = 0
     public internal(set) var pending = 0
     // A queued change or cross-provider move waits for the person to retry or discard it.
@@ -138,7 +138,13 @@ public struct MailboxProjection: Sendable {
     var protectedFolders = Set<String>()
     // IMAP's Trash and Spam folders, by name.
     var removedFolders = [String: MailboxSelection.Role]()
+    // IMAP's Drafts folders. A server need not flag what they hold as drafts.
+    var draftFolders = Set<String>()
+    // IMAP folders that list the mail of the others again, also of Spam and Trash.
+    var virtualFolders = Set<String>()
     var graph = false
+    // Whether this read missed saved mail. A failed synchronization alone misses none.
+    var partial = false
   }
 
   public internal(set) var rows = [Row]()
@@ -148,6 +154,10 @@ public struct MailboxProjection: Sendable {
   /// A message opened outside the list, as from a notification, from any saved folder.
   package internal(set) var held = [Row]()
   public internal(set) var coverage = [Coverage]()
+  // What an IMAP scan by conversation read but does not list: every draft, and the messages
+  // that left or are moving away, by ID.
+  var drafts = [IMAPState.Message]()
+  var moving = [String: IMAPState.Message]()
   // Sidebars count these mailboxes, and the Mac keeps their recovery available, without widening
   // the list or sync counts.
   package internal(set) var otherConnections = [Coverage]()
@@ -274,6 +284,7 @@ extension MailboxProjection {
 
   init(inbox: MailboxWorker.Snapshot, profile: String) {
     coverage = [inbox.coverage]
+    coverage[0].revision = inbox.revision.number
     rows = inbox.rows.map { Row($0, scope: inbox.revision.scope, profile: profile) }
   }
 

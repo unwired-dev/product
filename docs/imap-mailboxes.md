@@ -270,7 +270,9 @@ code owns authenticated transport. Reading is read-only and never sets `\Seen`.
   already carries them, so nothing more is requested, and those of mail elsewhere are
   dropped, also when that folder is the server's `\All` folder. A move out of it drops
   them too, also from the message's row in Sent's downloaded history, which is saved
-  with an empty list with the move and goes with that folder's next expunge check. Which
+  with an empty list with the move and goes with that folder's next expunge check. The
+  Swift client also keeps a moved message without its recipients until the folder it went
+  to is read again or is gone. Which
   folder is Sent is what the last folder listing said when the rows are saved to the
   cache or history, or when search results are published; a change of the mark applies
   from the next listing. The list is empty when the message names no address; a Sent row without it

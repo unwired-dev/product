@@ -51,14 +51,12 @@ import WebKit
   }
 
   @Test(.hangLimit) @MainActor
-  func authorizedImagesLoadOnlyNearTheVisibleText() async throws {
-    let stops = (1...200).map { "<p>Lisbon stop \($0)</p>" }.joined()
-    // Newsletters often leave images without a description.
+  func imagesBesideTheScreenLoadOnceScrolledTo() async throws {
+    let cells = (1...80).map { "<td>\($0)</td>" }.joined()
     let body = readerBody(
       html: """
-        <p>Plan</p><img src='https://images.example/near'>
-        <img src='https://images.example/near' alt='Map' width='120' height='60'>\(stops)
-        <img src='https://images.example/far' alt='Tram'>
+        <p>Plan</p><img src='https://images.example/near' alt='Map'>
+        <table><tr>\(cells)<td><img src='https://images.example/beside' alt='Tram'></td></tr></table>
         """, text: nil)
     let images = Images()
     let reader = MessageReader(body: body, sender: nil, transfer: { images }, validate: {})
@@ -76,6 +74,51 @@ import WebKit
     let host = RemoteImageHost()
     defer { host.stop() }
     host.attach(to: view)
+    host.move(to: 0...320)
+    let loaded = Loaded()
+    view.navigationDelegate = loaded
+    view.loadHTMLString(try #require(body.rich).document, baseURL: nil)
+    var finished = loaded.done.stream.makeAsyncIterator()
+    _ = await finished.next()
+    host.update(RemoteImageAccess(reader: reader, policy: .always, consent: false, withdrawals: 0))
+    await host.observe(label: "Image not loaded")
+    try await waitUntil { await images.paths == ["/near"] }
+    // Nothing may ask the other host yet, and no event marks that.
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(await images.paths == ["/near"])
+    _ = try await view.callAsyncJavaScript(
+      "scrollTo(document.documentElement.scrollWidth, 0)", contentWorld: .defaultClient)
+    try await waitUntil { await images.paths == ["/near", "/beside"] }
+  }
+
+  @Test(.hangLimit) @MainActor
+  func authorizedImagesLoadOnlyNearTheVisibleText() async throws {
+    let stops = (1...200).map { "<p>Lisbon stop \($0)</p>" }.joined()
+    // Newsletters often leave images without a description.
+    let body = readerBody(
+      html: """
+        <p>Plan</p><img src='https://images.example/near'>
+        <img src='https://images.example/near' alt='Map' width='120' height='60'>\(stops)
+        <img src='https://images.example/far' alt='Tram'>
+        """, text: nil)
+    let images = Images()
+    let reader = MessageReader(body: body, sender: nil, transfer: { images }, validate: {})
+    let configuration = WKWebViewConfiguration()
+    configuration.websiteDataStore = .nonPersistent()
+    configuration.defaultWebpagePreferences.allowsContentJavaScript = false
+    // The reader shows the document at its whole height and says which part is on the screen.
+    let view = WKWebView(
+      frame: CGRect(x: 0, y: 0, width: 340, height: 20_000), configuration: configuration)
+    let window = NSWindow(
+      contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = view
+    window.orderFrontRegardless()
+    defer { window.close() }
+    let host = RemoteImageHost()
+    defer { host.stop() }
+    host.attach(to: view)
+    host.move(to: 0...320)
     let loaded = Loaded()
     view.navigationDelegate = loaded
     view.loadHTMLString(try #require(body.rich).document, baseURL: nil)
@@ -108,8 +151,25 @@ import WebKit
     try await waitUntil { try await shown() == ["image", "image", "Tram"] }
     #expect(await images.paths == ["/near"])
 
-    _ = try await view.callAsyncJavaScript(
-      "window.scrollTo(0, document.documentElement.scrollHeight)", contentWorld: .defaultClient)
+    // The reader can have moved a quarter of a page since it last said so.
+    let far = try #require(
+      try await view.callAsyncJavaScript(
+        "return document.querySelector('[data-remote=\"2\"]').getBoundingClientRect().top",
+        contentWorld: .defaultClient) as? Double)
+    host.move(to: (far - 600)...(far - 280))
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(await images.paths == ["/near"])
+
+    let end = try #require(
+      try await view.callAsyncJavaScript(
+        "return document.body.getBoundingClientRect().bottom", contentWorld: .defaultClient)
+        as? Double)
+    // A pinch shows another part of the document while the reader stays where it is.
+    view.setMagnification(2, centeredAt: .zero)
+    host.move(to: (end - 320)...end)
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(await images.paths == ["/near"])
+    view.setMagnification(1, centeredAt: .zero)
     try await waitUntil { try await shown() == ["image", "image", "image"] }
     #expect(await images.paths == ["/near", "/far"])
 
@@ -136,10 +196,10 @@ import WebKit
     // An image still decoding when access ends never appears.
     _ = try await view.callAsyncJavaScript(
       """
-      window.scrollTo(0, 0);
       globalThis.decoding = new Promise((resolve) => { globalThis.finishDecoding = resolve; });
       HTMLImageElement.prototype.decode = () => { globalThis.started = true; return decoding; };
       """, contentWorld: .defaultClient)
+    host.move(to: 0...320)
     host.update(RemoteImageAccess(reader: reader, policy: .ask, consent: true, withdrawals: 0))
     func flag(_ script: String) async throws -> Bool {
       try await view.callAsyncJavaScript(script, contentWorld: .defaultClient) as? Bool == true

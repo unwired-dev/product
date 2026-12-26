@@ -8,25 +8,33 @@ extension InboxMessage {
       ?? (try? Date(receivedAt, strategy: .iso8601.time(includingFractionalSeconds: true)))
   }
   var time: String { received?.formatted(date: .omitted, time: .shortened) ?? "" }
-  #if os(macOS)
-    func readerTime(_ catalog: InterfaceCatalog) -> String {
-      guard let received else { return time }
-      let locale = catalog.locale
-      let calendar = catalog.override == nil ? Calendar.current : locale.calendar
-      let style = Date.FormatStyle(locale: locale, calendar: calendar)
-      let clock = catalog.clock(received)
-      if calendar.isDateInToday(received) {
-        return catalog.text("message.today", values: ["time": clock])
-      }
-      if calendar.isDateInYesterday(received) {
-        return catalog.text("message.yesterday", values: ["time": clock])
-      }
-      var date = style.weekday(.abbreviated).month(.abbreviated).day()
-      if !calendar.isDate(received, equalTo: .now, toGranularity: .year) { date = date.year() }
-      return catalog.text(
-        "message.dated", values: ["date": received.formatted(date), "time": clock])
+  /// When a message came, in the reader. The iPhone reader names only the time of a message from
+  /// today, the weekday of one from the last week and the date of an older one.
+  func readerTime(_ catalog: InterfaceCatalog, short: Bool = false) -> String {
+    guard let received else { return time }
+    let locale = catalog.locale
+    let calendar = catalog.override == nil ? Calendar.current : locale.calendar
+    let style = Date.FormatStyle(locale: locale, calendar: calendar)
+    let clock = catalog.clock(received)
+    if calendar.isDateInToday(received) {
+      return short ? clock : catalog.text("message.today", values: ["time": clock])
     }
+    if !short, calendar.isDateInYesterday(received) {
+      return catalog.text("message.yesterday", values: ["time": clock])
+    }
+    let today = calendar.startOfDay(for: .now)
+    if short, let week = calendar.date(byAdding: .day, value: -6, to: today), received >= week {
+      return received.formatted(style.weekday(.abbreviated))
+    }
+    var date = style.month(.abbreviated).day()
+    if !calendar.isDate(received, equalTo: .now, toGranularity: .year) { date = date.year() }
+    if short { return received.formatted(date) }
+    return catalog.text(
+      "message.dated",
+      values: ["date": received.formatted(date.weekday(.abbreviated)), "time": clock])
+  }
 
+  #if os(macOS)
     func listTime(_ catalog: InterfaceCatalog) -> String {
       guard let received, !Calendar.current.isDateInToday(received) else { return time }
       if Calendar.current.isDateInYesterday(received) { return day(catalog) }
@@ -667,15 +675,10 @@ struct MailWindow<Document: View, Settings: View>: View {
   }
 
   @ViewBuilder private func message(narrow: Bool) -> some View {
-    if let message = model.selected?.message {
-      #if os(macOS)
-        let timestamp = message.readerTime(catalog)
-      #else
-        let timestamp = message.time
-      #endif
+    if let message = model.selected?.message, let open = model.open {
       Reader(
-        render: render, model: model, message: message, compact: compact, narrow: narrow,
-        timestamp: timestamp, catalog: catalog
+        render: render, model: model, message: message, open: open, compact: compact,
+        narrow: narrow, catalog: catalog
       )
       .id(model.selection)
     } else {

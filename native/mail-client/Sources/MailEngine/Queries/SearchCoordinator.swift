@@ -37,6 +37,8 @@ public actor SearchCoordinator {
       MailboxScope, UUID, Result<(MailboxWorker.Found, MailboxFailure?), MailboxFailure>)
     case searchAgain, searchMore
     case pins
+    // A read of a message found that its mailbox is locked.
+    case locked(MailboxScope)
   }
 
   // One mail server's part of a live search. A reply that names another one is stale.
@@ -168,6 +170,15 @@ public actor SearchCoordinator {
     revoked = true
     await Windows.shared.revoke(account)
     return .deviceRevoked
+  }
+
+  /// Withdraws a mailbox that a reader found locked, or every window once this device was removed.
+  package func withdraw(_ scope: MailboxScope, after failure: MailboxFailure) async {
+    if failure == .deviceRevoked {
+      _ = await revoke()
+    } else if !closed {
+      observer?.yield(.locked(scope))
+    }
   }
 
   private func check(_ token: UUID) throws {
@@ -472,11 +483,15 @@ public actor SearchCoordinator {
 
   private func superseded(_ scope: MailboxScope, since revision: Int) async -> Bool {
     guard let source = sources[scope] else { return false }
+    let token = request
     do {
       let (saved, _, _) = try await source.worker.savedState(view, in: source.inbox)
       return saved.revision.number > revision
     } catch MailboxFailure.deviceRevoked {
       _ = await revoke()
+      return false
+    } catch MailboxFailure.locked {
+      if request == token { observer?.yield(.locked(scope)) }
       return false
     } catch MailboxFailure.conflict {
       // Another commit overtook this read as well.
@@ -510,20 +525,55 @@ public actor SearchCoordinator {
     }
   }
 
+  /// The other saved messages of an open message's Thread, newest first.
+  package func companions(of row: MailboxProjection.Row) async throws -> [MailboxProjection.Row] {
+    try await read(row) { worker, _, inbox in try await worker.companions(of: row, in: inbox) }
+  }
+
+  /// The body of a message that `companions` read.
+  package func reader(_ row: MailboxProjection.Row) async throws -> ReaderBody {
+    try await read(row) { try await $0.reader($1, in: $2) }
+  }
+
+  /// Opens a message that `companions` read, or follows it to its row there.
+  package func presentation(
+    _ row: MailboxProjection.Row, refreshing previous: MessageReader? = nil,
+    transfer: @escaping @Sendable () -> any RemoteImages
+  ) async throws -> MessageReader {
+    try await read(row) { worker, row, inbox in
+      guard let previous else {
+        return try await worker.presentation(row, in: inbox, transfer: transfer)
+      }
+      try await previous.follow(row, in: inbox)
+      return previous
+    }
+  }
+
   private func read<T: Sendable>(
     _ id: MailboxProjection.ID,
     load: (MailboxWorker, MailboxWorker.Row, MailboxWorker.Inbox) async throws -> T
   ) async throws -> T {
+    guard let row = current.row(id) else { throw MailboxFailure.invalidated }
+    return try await read(row, load: load)
+  }
+
+  private func read<T: Sendable>(
+    _ row: MailboxProjection.Row,
+    load: (MailboxWorker, MailboxWorker.Row, MailboxWorker.Inbox) async throws -> T
+  ) async throws -> T {
     let token = request
-    guard let source = sources[id.thread.scope],
-      let row = current.row(id)
-    else { throw MailboxFailure.invalidated }
+    guard let source = sources[row.id.thread.scope] else { throw MailboxFailure.invalidated }
     do {
       let body = try await load(source.worker, row.source, source.inbox)
       try check(token)
       return body
     } catch MailboxFailure.deviceRevoked {
       throw await revoke()
+    } catch MailboxFailure.locked {
+      // The lock concerns the whole window, also when nobody waits for this message any more.
+      if request == token, !closed { observer?.yield(.locked(row.id.thread.scope)) }
+      try check(token)
+      throw MailboxFailure.locked
     }
   }
 
@@ -1066,6 +1116,7 @@ extension SearchCoordinator {
         let usesSnapshot = filter == nil && view == .inboxes && pages == 0
         var reload: [MailboxScope]
         var changed: MailboxScope?
+        var locked = [MailboxScope]()
         switch update {
         case .observePeers:
           for worker in unlisted {
@@ -1213,6 +1264,10 @@ extension SearchCoordinator {
           reload = Array(sources.keys)
         case .pins:
           reload = Array(sources.keys)
+        case .locked(let scope):
+          // A locked mailbox keeps nothing, even when it can be read again by now.
+          locked = [scope]
+          reload = []
         }
         // An answer that fails can mean the mailbox has locked, so read it again before showing.
         repeat {
@@ -1248,7 +1303,6 @@ extension SearchCoordinator {
             reload.append(status.scope)
           }
         } while !reload.isEmpty
-        var locked = [MailboxScope]()
         if let changed, holding?.scope == changed, try await !locate(token: token) {
           locked.append(changed)
         }

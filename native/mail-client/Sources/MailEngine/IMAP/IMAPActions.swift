@@ -137,14 +137,33 @@ extension IMAPState {
     var departed: Bool { !draft && (absent || item.action.destination != nil) }
   }
 
+  /// The server confirmed a copy of the first pending move. It is in its folder from now on, also
+  /// when its source is never deleted or is found gone.
+  mutating func copied(_ copy: Copy) {
+    guard let item = pending?.first, let folder = item.action.destination else { return }
+    pending?[0].copied = copy
+    arrive(item.message, in: folder, as: "\(copy.uidValidity).\(copy.uid).\(folder)")
+  }
+
+  private mutating func arrive(_ message: Message, in folder: String, as id: String?) {
+    var message = message
+    // Only Sent keeps these.
+    message.recipients = nil
+    message.sentAt = nil
+    if id != nil { arrivals?.removeAll { $0.id == id } }
+    arrivals = (arrivals ?? []) + [.init(folder: folder, message: message, id: id)]
+  }
+
   mutating func finish(_ settlement: Settlement) {
     pending?.removeFirst()
     let item = settlement.item
     let id = item.message.id
     if settlement.departed { partialCopies?.removeAll { $0.from.utf8.elementsEqual(id.utf8) } }
+    if settlement.departed { arrivals?.removeAll { $0.id == id } }
     if settlement.departed, !settlement.absent, let folder = item.action.destination {
       let target = settlement.moved.map { "\($0.uidValidity).\($0.uid).\(folder)" }
       relocations = (relocations ?? []) + [.init(from: id, to: target)]
+      arrive(item.message, in: folder, as: target)
     }
     for i in mailboxes.indices {
       if settlement.absent && mailboxes[i].name == "INBOX" {

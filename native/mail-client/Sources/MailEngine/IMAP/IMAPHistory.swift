@@ -14,10 +14,20 @@ extension IMAPState {
     var total: Int
     var segments: [Segment] = []
     var checking: Int?
+    // The folder's UIDNEXT when it was last read. `top` follows only once a check has ended.
+    var next: UInt32?
     var complete, addressed: Bool?
     var bodies: [String]?
-    // Departures confirmed while an encrypted segment could not be read.
+    // Departures confirmed while an encrypted segment could not be read, or by an expunge check of
+    // one segment. Any segment can hold another copy, so these and `missed` stay until every one
+    // is read.
     var departed: [UInt32]?
+    // Its other changes, oldest first.
+    var missed: [Missed]?
+    struct Missed: Codable {
+      let uid: UInt32
+      let revision: Revision
+    }
 
     var valid: Bool {
       uidValidity > 0 && above > 0 && top >= below && below >= above && total >= 0
@@ -27,6 +37,12 @@ extension IMAPState {
     }
 
     func page(_ index: Int, from store: any GmailHistoryStore) async throws -> [Message] {
+      corrected(try await read(index, from: store))
+    }
+
+    fileprivate func read(_ index: Int, from store: any GmailHistoryStore) async throws
+      -> [Message]
+    {
       guard segments.indices.contains(index) else { return [] }
       let segment = segments[index]
       let text = try await store.segment(segment.name)
@@ -36,22 +52,43 @@ extension IMAPState {
           $0.valid && $0.uidValidity == uidValidity && $0.folder.utf8.elementsEqual(folder.utf8)
         })
       else { throw MailboxFailure.unavailable }
-      guard let departed else { return messages }
-      let gone = Set(departed)
+      return messages
+    }
+
+    fileprivate func corrected(_ messages: [Message]) -> [Message] {
+      let gone = Set(departed ?? [])
+      let missed = Dictionary(grouping: missed ?? [], by: \.uid)
       return messages.map { row in
-        guard gone.contains(row.uid) else { return row }
-        var left = row
-        left.left = true
-        left.recipients = []
-        return left
+        var row = row
+        for change in missed[row.uid] ?? [] { change.revision.apply(to: &row) }
+        if gone.contains(row.uid) { Revision.departed.apply(to: &row) }
+        return row
       }
     }
   }
 
   var names: Set<String> { Set((history ?? []).flatMap { $0.segments.map(\.name) }) }
 
-  enum Revision {
-    case departed, draft, action(Action), flags(Message)
+  enum Revision: Codable, Equatable {
+    case departed, draft, action(Action), flags(unread: Bool, flagged: Bool?, draft: Bool?)
+
+    static func flags(of row: Message) -> Self {
+      .flags(unread: row.unread, flagged: row.flagged, draft: row.draft)
+    }
+
+    func apply(to row: inout Message) {
+      switch self {
+      case .departed:
+        row.left = true
+        row.recipients = []
+      case .draft: row.draft = true
+      case .action(let action): action.apply(to: &row)
+      case .flags(let unread, let flagged, let draft):
+        row.unread = unread
+        row.flagged = flagged
+        row.draft = draft
+      }
+    }
   }
 
   mutating func settleHistory(_ settlement: Settlement, store: any GmailHistoryStore) async throws
@@ -75,29 +112,34 @@ extension IMAPState {
         $0.uidValidity == validity && $0.folder.utf8.elementsEqual(folder.utf8)
       }), var pass = history?[index]
     else { return [:] }
-    var remaining = changes.filter { $0.key < pass.top }
-    for uid in pass.departed ?? [] { remaining[uid] = .departed }
+    // All flags of a row replace what it missed before.
+    var remaining = Dictionary(grouping: pass.missed ?? [], by: \.uid).mapValues {
+      $0.map(\.revision)
+    }
+    for (uid, change) in changes where uid < pass.top {
+      if case .flags = change { remaining[uid] = nil }
+      remaining[uid, default: []].append(change)
+    }
+    for uid in pass.departed ?? [] { remaining[uid] = [.departed] }
     guard !remaining.isEmpty else { return [:] }
-    for (uid, change) in remaining {
-      if case .departed = change { pass.bodies?.removeAll { $0 == "\(validity).\(uid).\(folder)" } }
+    for (uid, changes) in remaining where changes.contains(.departed) {
+      pass.bodies?.removeAll { $0 == "\(validity).\(uid).\(folder)" }
     }
     var files = [String: String]()
     var skipped = false
     var departures = [Message]()
     for page in pass.segments.indices {
-      if remaining.isEmpty { break }
-      var rows: [Message]
-      do { rows = try await pass.page(page, from: store) } catch MailboxFailure.unavailable,
+      let saved: [Message]
+      do { saved = try await pass.read(page, from: store) } catch MailboxFailure.unavailable,
         is DecodingError
       {
         skipped = true
         continue
       }
-      let before = remaining.count
+      var rows = pass.corrected(saved)
       for row in rows.indices {
-        guard let change = remaining.removeValue(forKey: rows[row].uid) else { continue }
-        switch change {
-        case .departed:
+        guard let changes = remaining[rows[row].uid] else { continue }
+        if changes.contains(.departed) {
           // History may know the Message-ID that a pre-upgrade window lacked.
           // Record it at confirmation, before this row becomes a tombstone.
           if folder == "INBOX",
@@ -105,26 +147,22 @@ extension IMAPState {
           {
             departures.append(rows[row])
           }
-          rows[row].left = true
-          rows[row].recipients = []
-        case .draft: rows[row].draft = true
-        case .action(let action): action.apply(to: &rows[row])
-        case .flags(let fresh):
-          rows[row].unread = fresh.unread
-          rows[row].flagged = fresh.flagged
-          rows[row].draft = fresh.draft
+          identify([rows[row]])
         }
+        for change in changes { change.apply(to: &rows[row]) }
       }
-      if remaining.count < before { pass.segments[page] = try History.segment(rows, files: &files) }
+      if rows != saved { pass.segments[page] = try History.segment(rows, files: &files) }
     }
     if !departures.isEmpty, let box = mailboxes.firstIndex(where: { $0.name == "INBOX" }) {
       mailboxes[box].cache.remember(departures)
     }
-    let missing = remaining.compactMap { uid, revision -> UInt32? in
-      if case .departed = revision { return uid }
-      return nil
+    let missing = skipped ? remaining.sorted { $0.key < $1.key } : []
+    let departed = missing.filter { $0.value.contains(.departed) }.map(\.key)
+    let missed = missing.filter { !$0.value.contains(.departed) }.flatMap { uid, changes in
+      changes.map { History.Missed(uid: uid, revision: $0) }
     }
-    pass.departed = skipped && !missing.isEmpty ? missing.sorted() : nil
+    pass.departed = departed.isEmpty ? nil : departed
+    pass.missed = missed.isEmpty ? nil : missed
     history?[index] = pass
     return files
   }
@@ -186,6 +224,11 @@ extension IMAPReader {
       let kept = known.filter { present.contains($0.uid) }
       let removed = known.filter { !present.contains($0.uid) }
       let removedIDs = Set(removed.map(\.id))
+      if !removed.isEmpty {
+        history.departed = Set(history.departed ?? [])
+          .union(removed.map(\.uid).filter { $0 < history.top }).sorted()
+      }
+      state.identify(removed)
       // The window can lag behind history. Retire the same UIDs in both in this commit.
       if !removedIDs.isEmpty,
         let box = state.mailboxes.firstIndex(where: {
@@ -215,6 +258,16 @@ extension IMAPReader {
       let rows = try IMAPState.rows(
         page.messages, folder: folder, validity: page.uidValidity,
         limit: 500, sent: state.folders.retainsRecipients(in: folder))
+      // The window was read before this page. It can only report a later change if it agrees now.
+      if let box = state.mailboxes.firstIndex(where: { $0.name.utf8.elementsEqual(folder.utf8) }) {
+        let drafts = Dictionary(uniqueKeysWithValues: rows.map { ($0.uid, $0.draft) })
+        for index in state.mailboxes[box].cache.messages.indices {
+          let uid = state.mailboxes[box].cache.messages[index].uid
+          if let draft = drafts[uid] { state.mailboxes[box].cache.messages[index].draft = draft }
+        }
+      }
+      let fresh = Set(rows.map(\.uid))
+      history.missed?.removeAll { fresh.contains($0.uid) }
       if !rows.isEmpty {
         history.segments.append(try IMAPState.History.segment(rows, files: &files))
         if rows.first?.recipients != nil { history.addressed = true }
@@ -222,6 +275,7 @@ extension IMAPReader {
       history.below = max(history.above, page.below)
     }
     history.total = page.total
+    history.next = page.uidNext
     var settled = false
     if history.checking == nil && history.below == history.above {
       if page.uidNext > history.top {
@@ -233,6 +287,7 @@ extension IMAPReader {
       } else {
         history.complete = true
         settled = true
+        state.arrivals?.removeAll { $0.folder.utf8.elementsEqual(folder.utf8) }
       }
     }
     state.history = (state.history ?? []) + [history]

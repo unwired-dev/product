@@ -163,11 +163,13 @@ struct IMAPReader: Sendable {
       else { throw MailboxFailure.unavailable }
       var state = original
       state.folders = listing.folders
+      state.listsAll = listing.skippable.isEmpty
       state.capabilities = .init(
         moves: !capabilities.isDisjoint(with: ["MOVE", "UIDPLUS"]),
         idle: capabilities.contains("IDLE"))
       var budget = 1 << 24
       state.mailboxes.removeAll { !listing.retains($0.name, budget: &budget) }
+      state.arrivals?.removeAll { !listing.retains($0.folder, budget: &budget) }
       let listed = Set(listing.folders.map { Data($0.name.utf8) })
       func lostRecipients(_ name: String) -> Bool {
         listed.contains(Data(name.utf8)) && original.folders.retainsRecipients(in: name)
@@ -239,10 +241,15 @@ struct IMAPReader: Sendable {
             changes[old.uid] = .departed; continue
           }
           if row.draft != old.draft || row.unread != old.unread || row.flagged != old.flagged {
-            changes[old.uid] = .flags(row)
+            changes[old.uid] = .flags(of: row)
           }
         }
       }
+      // Nothing compared the other rows with history: those that are back in the window, and all
+      // after an older app or an evicted window.
+      let compared = Set(previous?.flagsRead == true ? previous?.messages.map(\.id) ?? [] : [])
+      for row in observed.merging(merged, uniquingKeysWith: { $1 }).values
+      where !compared.contains(row.id) { changes[row.uid] = .flags(of: row) }
       let messages = merged.values.sorted { $0.uid > $1.uid }.prefix(200).sorted {
         $0.receivedAt > $1.receivedAt
       }
@@ -261,9 +268,16 @@ struct IMAPReader: Sendable {
         uidValidity: selected.uidValidity, uidNext: next,
         messages: messages, whole: whole ? true : nil,
         synchronizedAt: max(started, priorTime ?? started))
+      cache.flagsRead = true
       if folder == "INBOX", let previous, previous.uidValidity == selected.uidValidity {
         cache.departures = previous.departures
         cache.remember(departures)
+      }
+      state.arrivals?.removeAll { $0.folder.utf8.elementsEqual(folder.utf8) }
+      // The window can be evicted before history has downloaded what it lists.
+      for i in (state.history ?? []).indices
+      where state.history?[i].folder.utf8.elementsEqual(folder.utf8) == true {
+        state.history?[i].next = UInt32(clamping: next)
       }
       state.mailboxes.insert(
         .init(name: folder, cache: cache),

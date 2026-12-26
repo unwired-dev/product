@@ -390,10 +390,14 @@ public actor MailboxWorker {
         if folder.removal == "trash" { result.removedFolders[folder.name] = .trash }
         if folder.removal == "junk" { result.removedFolders[folder.name] = .spam }
       }
+      result.draftFolders = Set(
+        folders.filter { $0.name != "INBOX" && $0.roles.contains("drafts") }.map(\.name))
       result.protectedFolders = Set(
         folders.filter {
           $0.roles.contains("trash") || $0.roles.contains("junk") || $0.roles.contains("drafts")
         }.map(\.name))
+      result.virtualFolders = Set(
+        folders.filter { $0.roles.contains("all") || $0.roles.contains("flagged") }.map(\.name))
     }
     result.measure(state)
     return result
@@ -2382,7 +2386,7 @@ extension MailboxWorker {
       }
       try requireHead(expected, current)
       if case .copied(let copy) = outcome {
-        current.pending?[0].copied = copy
+        current.copied(copy)
         return
       }
       if let copy = head.copied, let folder = head.action.destination {
