@@ -132,7 +132,7 @@ Dir.mktmpdir('testflight-notes-', scratchpad) do |directory|
     TestFlightNotes.new('macos', '0.1.0', '202610031234', commit).upload
     raise 'Persistent read failure unexpectedly accepted'
   rescue RuntimeError => error
-    assert(error.message == 'App Store Connect notes request failed (HTTP 503)', 'Persistent read failure not reported')
+    assert(error.message == 'App Store Connect request failed (HTTP 503)', 'Persistent read failure not reported')
   end
   transient = 0
   failure = true
@@ -140,7 +140,7 @@ Dir.mktmpdir('testflight-notes-', scratchpad) do |directory|
     TestFlightNotes.new('macos', '0.1.0', '202610031234', commit).upload
     raise 'HTTP failure unexpectedly accepted'
   rescue RuntimeError => error
-    assert(error.message == 'App Store Connect notes request failed (HTTP 403)', 'Sensitive response included in error')
+    assert(error.message == 'App Store Connect request failed (HTTP 403)', 'Sensitive response included in error')
   end
   puts 'Passed TestFlight notes contracts: JWT, create/update, qualification notes, platform/build scoping, processing rejection, timeout, read retries and HTTP failure'
 end

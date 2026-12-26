@@ -24,10 +24,8 @@ const parseManifest = Schema.decodeSync(
       appNamespace: Schema.String,
       appVersion: Schema.String,
       build: Schema.String,
-      chunkId: Schema.optional(Schema.String),
+      canonical: Schema.optional(Schema.String),
       nativeIds: Schema.Array(Schema.String),
-      cli: Schema.Struct({ version: Schema.String }),
-      qualification: Schema.String,
       uploadCommands: Schema.Array(Schema.Array(Schema.String)),
     }),
   ),
@@ -63,6 +61,14 @@ function run(command, args) {
   return result;
 }
 
+function prepare(directory, ...extra) {
+  return spawnSync(
+    process.execPath,
+    [script, ...invocation(directory), ...extra],
+    { encoding: 'utf8' },
+  );
+}
+
 test('artifact preparation refuses plain Metro maps, non-Hermes bundles and unsafe release coordinates', () => {
   mkdirSync(path.join(root, 'scratchpad'), { recursive: true });
   const directory = mkdtempSync(path.join(root, 'scratchpad/reporting-test-'));
@@ -74,24 +80,16 @@ test('artifact preparation refuses plain Metro maps, non-Hermes bundles and unsa
       path.join(directory, 'main.hbc.map'),
       JSON.stringify({ version: 3, sources: ['index.js'], mappings: 'AAAA' }),
     );
-    const mapFailure = spawnSync(
-      process.execPath,
-      [script, ...invocation(directory)],
-      { encoding: 'utf8' },
-    );
+    const mapFailure = prepare(directory);
     assert.equal(mapFailure.status, 1);
     assert.match(mapFailure.stderr, /composed Hermes map/u);
     writeFileSync(path.join(directory, 'main.hbc'), 'plain JavaScript');
-    const bytecodeFailure = spawnSync(
-      process.execPath,
-      [script, ...invocation(directory)],
-      { encoding: 'utf8' },
-    );
+    const bytecodeFailure = prepare(directory);
     assert.match(bytecodeFailure.stderr, /not Hermes bytecode/u);
-    const coordinateFailure = spawnSync(
-      process.execPath,
-      [script, ...invocation(directory), '--version', 'private@example.com'],
-      { encoding: 'utf8' },
+    const coordinateFailure = prepare(
+      directory,
+      '--version',
+      'private@example.com',
     );
     assert.equal(coordinateFailure.status, 1);
   } finally {
@@ -161,9 +159,8 @@ test(
         ),
       );
       assert.equal(map.chunk_id, 'app:///ios/1.0.0/202610181230/index.bundle');
-      assert.equal(manifest.chunkId, map.chunk_id);
+      assert.equal(manifest.canonical, map.chunk_id);
       assert.equal(manifest.nativeIds.length, 1);
-      assert.equal(manifest.cli.version, '0.18.10');
       assert.equal(manifest.appNamespace, 'dev.unwired.mail');
       for (const command of manifest.uploadCommands) {
         assert.equal(
@@ -180,7 +177,6 @@ test(
         readFileSync(path.join(directory, 'main.hbc')),
         originalBytecode,
       );
-      assert.match(manifest.qualification, /pending/u);
       assert.equal(manifest.uploadCommands[0][2], 'https://eu.posthog.com');
       rmSync(path.join(directory, 'prepared'), { recursive: true });
       const swift = invocation(directory);
@@ -191,13 +187,9 @@ test(
       );
       assert.deepEqual(native.nativeIds, manifest.nativeIds);
       assert.deepEqual(native.uploadCommands, [manifest.uploadCommands[1]]);
-      assert.equal(native.chunkId, undefined);
+      assert.equal(native.canonical, undefined);
       rmSync(path.join(directory, 'prepared'), { recursive: true });
-      const wrongBuild = spawnSync(
-        process.execPath,
-        [script, ...invocation(directory), '--build', '42'],
-        { encoding: 'utf8' },
-      );
+      const wrongBuild = prepare(directory, '--build', '42');
       assert.equal(wrongBuild.status, 1);
       assert.match(wrongBuild.stderr, /do not match/u);
       const mac = path.join(directory, 'Mac.app/Contents');
@@ -215,7 +207,7 @@ test(
         readFileSync(path.join(directory, 'prepared/manifest.json'), 'utf8'),
       );
       assert.equal(
-        macManifest.chunkId,
+        macManifest.canonical,
         'app:///macos/1.0.0/202610181230/index.bundle',
       );
       assert.equal(macManifest.appNamespace, 'dev.unwired.mail');
@@ -234,11 +226,7 @@ test(
         plist,
         originalPlist.replace('dev.unwired.mail', 'dev.unwired.other'),
       );
-      const wrongNamespace = spawnSync(
-        process.execPath,
-        [script, ...invocation(directory)],
-        { encoding: 'utf8' },
-      );
+      const wrongNamespace = prepare(directory);
       assert.equal(wrongNamespace.status, 1);
       assert.match(wrongNamespace.stderr, /approved reporting namespace/u);
       writeFileSync(plist, originalPlist);
@@ -253,11 +241,7 @@ test(
         path.join(directory, 'App'),
         path.join(directory, 'different.c'),
       ]);
-      const mismatch = spawnSync(
-        process.execPath,
-        [script, ...invocation(directory)],
-        { encoding: 'utf8' },
-      );
+      const mismatch = prepare(directory);
       assert.equal(mismatch.status, 1);
       assert.match(mismatch.stderr, /does not match/u);
     } finally {

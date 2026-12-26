@@ -40,31 +40,11 @@ const decodeManifest = Schema.decodeUnknownSync(
   ),
 );
 
-function invalidKey(key) {
-  if (typeof key !== 'string') {
-    return true;
-  }
-  if (!key.startsWith('phx_')) {
-    return true;
-  }
-  if (key !== key.trim()) {
-    return true;
-  }
-  return /\s/u.test(key);
-}
-
-function invalidProject(project) {
-  if (typeof project !== 'string') {
-    return true;
-  }
-  return !/^[0-9]{1,12}$/u.test(project);
-}
-
 export function credentialFailure(env) {
-  if (invalidKey(env.POSTHOG_CLI_API_KEY)) {
+  if (!/^phx_\S*$/u.test(env.POSTHOG_CLI_API_KEY)) {
     return 'POSTHOG_CLI_API_KEY is required; symbol upload cannot be skipped.';
   }
-  if (invalidProject(env.POSTHOG_CLI_PROJECT_ID)) {
+  if (!/^[0-9]{1,12}$/u.test(env.POSTHOG_CLI_PROJECT_ID)) {
     return 'POSTHOG_CLI_PROJECT_ID is required; symbol upload cannot be skipped.';
   }
   if (env.POSTHOG_CLI_HOST !== euHost) {
@@ -73,21 +53,8 @@ export function credentialFailure(env) {
   return null;
 }
 
-function keyPresent(key) {
-  if (typeof key !== 'string') {
-    return false;
-  }
-  return key.length > 0;
-}
-
 export function redact(text, key) {
-  if (typeof text !== 'string') {
-    return '';
-  }
-  if (!keyPresent(key)) {
-    return text;
-  }
-  return text.split(key).join('[redacted]');
+  return key ? text.replaceAll(key, '[redacted]') : text;
 }
 
 export function uploadEnvironment(env) {
@@ -275,27 +242,14 @@ export function planUploads(manifest, outputDirectory, swift = false) {
   return manifest.uploadCommands;
 }
 
-function silentSkip(output) {
-  if (output.includes('No dSYM bundles found')) {
-    return true;
-  }
-  if (output.includes('No dSYMs to upload')) {
-    return true;
-  }
-  return output.includes('nothing was uploaded');
-}
-
 export function uploadSucceeded(kind, status, output) {
-  if (status !== 0) {
-    return false;
-  }
-  if (silentSkip(output)) {
-    return false;
-  }
-  if (kind === 'hermes') {
-    return true;
-  }
-  return output.includes('dSYM upload complete');
+  return (
+    status === 0 &&
+    !/No dSYM bundles found|No dSYMs to upload|nothing was uploaded/u.test(
+      output,
+    ) &&
+    (kind === 'hermes' || output.includes('dSYM upload complete'))
+  );
 }
 
 function plist(file, key) {
@@ -415,22 +369,8 @@ function run(command, args, env) {
   });
 }
 
-function blank(value) {
-  if (typeof value === 'string') {
-    return value;
-  }
-  return '';
-}
-
 function combinedOutput(result) {
-  return `${blank(result.stdout)}${blank(result.stderr)}`;
-}
-
-function supportedPlatform(platform) {
-  if (platform === 'ios') {
-    return true;
-  }
-  return platform === 'macos';
+  return `${result.stdout ?? ''}${result.stderr ?? ''}`;
 }
 
 function readOptions() {
@@ -461,10 +401,7 @@ function requireCredentials() {
 }
 
 function requirePaths(values) {
-  if (!values['evidence-path']) {
-    throw new Error('Symbol upload requires --evidence-path and --cli.');
-  }
-  if (!values.cli) {
+  if (!values['evidence-path'] || !values.cli) {
     throw new Error('Symbol upload requires --evidence-path and --cli.');
   }
   if (!path.isAbsolute(values.cli)) {
@@ -474,28 +411,11 @@ function requirePaths(values) {
 
 function requireCliVersion(cli) {
   const version = run(cli, ['--version'], versionEnvironment(process.env));
-  const failed = version.status !== 0;
-  const mismatch = !cliVersionMatches(combinedOutput(version));
-  if (failed || mismatch) {
+  if (version.status !== 0 || !cliVersionMatches(combinedOutput(version))) {
     throw new Error(
       `PostHog CLI ${cliVersion} is required before symbol upload.`,
     );
   }
-}
-
-function preparationError(stderr, key) {
-  const detail = blank(stderr).trim();
-  if (detail.length > 0) {
-    return redact(detail, key);
-  }
-  return 'Release symbol preparation failed.';
-}
-
-function unfinished(kind) {
-  if (kind === 'hermes') {
-    return 'Hermes source map upload did not finish.';
-  }
-  return 'dSYM upload did not finish.';
 }
 
 function prepareArtifacts(request) {
@@ -522,7 +442,9 @@ function prepareArtifacts(request) {
     versionEnvironment(process.env),
   );
   if (preparation.status !== 0) {
-    throw new Error(preparationError(preparation.stderr, request.key));
+    throw new Error(
+      preparation.stderr?.trim() || 'Release symbol preparation failed.',
+    );
   }
   return decodeManifest(
     readFileSync(path.join(request.output, 'manifest.json'), 'utf8'),
@@ -535,7 +457,9 @@ function runUpload(cli, command, context) {
   const outputText = redact(combinedOutput(result), context.key);
   process.stderr.write(outputText);
   if (!uploadSucceeded(kind, result.status, outputText)) {
-    throw new Error(unfinished(kind));
+    throw new Error(
+      `${kind === 'hermes' ? 'Hermes source map' : 'dSYM'} upload did not finish.`,
+    );
   }
 }
 
@@ -557,7 +481,6 @@ function uploadArchive(values, key, evidence) {
       swift: values.swift,
       inputs,
       output,
-      key,
     });
     uploadPrepared(
       values.cli,
@@ -579,7 +502,7 @@ function uploadArchive(values, key, evidence) {
 
 function openEvidence(values) {
   requirePaths(values);
-  if (!supportedPlatform(values.platform)) {
+  if (!['ios', 'macos'].includes(values.platform)) {
     throw new Error('Symbol upload platform must be ios or macos.');
   }
   return uploadedEvidence(

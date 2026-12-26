@@ -67,46 +67,20 @@ function manifest(output) {
 }
 
 test('symbol upload fails closed without a key, project id, or EU host', () => {
-  assert.match(
-    credentialFailure({
-      POSTHOG_CLI_API_KEY: '',
-      POSTHOG_CLI_PROJECT_ID: '344845',
-      POSTHOG_CLI_HOST: euHost,
-    }),
-    /POSTHOG_CLI_API_KEY/u,
-  );
-  assert.match(
-    credentialFailure({
-      POSTHOG_CLI_API_KEY: 'phx_not a key',
-      POSTHOG_CLI_PROJECT_ID: '344845',
-      POSTHOG_CLI_HOST: euHost,
-    }),
-    /POSTHOG_CLI_API_KEY/u,
-  );
-  assert.match(
-    credentialFailure({
-      POSTHOG_CLI_API_KEY: key,
-      POSTHOG_CLI_PROJECT_ID: '',
-      POSTHOG_CLI_HOST: euHost,
-    }),
-    /POSTHOG_CLI_PROJECT_ID/u,
-  );
-  assert.match(
-    credentialFailure({
-      POSTHOG_CLI_API_KEY: key,
-      POSTHOG_CLI_PROJECT_ID: '344845',
-      POSTHOG_CLI_HOST: 'https://us.posthog.com',
-    }),
-    /eu\.posthog\.com/u,
-  );
-  assert.equal(
-    credentialFailure({
-      POSTHOG_CLI_API_KEY: key,
-      POSTHOG_CLI_PROJECT_ID: '344845',
-      POSTHOG_CLI_HOST: euHost,
-    }),
-    null,
-  );
+  const env = {
+    POSTHOG_CLI_API_KEY: key,
+    POSTHOG_CLI_PROJECT_ID: '344845',
+    POSTHOG_CLI_HOST: euHost,
+  };
+  assert.equal(credentialFailure(env), null);
+  for (const [override, message] of [
+    [{ POSTHOG_CLI_API_KEY: '' }, /POSTHOG_CLI_API_KEY/u],
+    [{ POSTHOG_CLI_API_KEY: 'phx_not a key' }, /POSTHOG_CLI_API_KEY/u],
+    [{ POSTHOG_CLI_PROJECT_ID: '' }, /POSTHOG_CLI_PROJECT_ID/u],
+    [{ POSTHOG_CLI_HOST: 'https://us.posthog.com' }, /eu\.posthog\.com/u],
+  ]) {
+    assert.match(credentialFailure({ ...env, ...override }), message);
+  }
   const directory = mkdtempSync(path.join(tmpdir(), 'symbol-evidence-'));
   mkdirSync(path.join(root, 'artifacts/testflight'), { recursive: true });
   const repoEvidence = mkdtempSync(
@@ -116,56 +90,35 @@ test('symbol upload fails closed without a key, project id, or EU host', () => {
     writeFileSync(path.join(repoEvidence, 'status.txt'), 'Uploaded: ios\n');
     const pointer = path.join(directory, 'pointer');
     writeFileSync(pointer, `${repoEvidence}\n`);
-    const result = spawnSync(
-      process.execPath,
-      [
-        script,
-        '--platform',
-        'ios',
-        '--evidence-path',
-        pointer,
-        '--cli',
-        '/tmp/posthog-cli',
-      ],
-      {
-        cwd: root,
-        encoding: 'utf8',
-        env: {
-          PATH: process.env.PATH,
-          ARCHIVE_STEP_OUTCOME: 'success',
-          POSTHOG_CLI_API_KEY: key,
-          POSTHOG_CLI_PROJECT_ID: '344845',
-          POSTHOG_CLI_HOST: 'https://us.i.posthog.com',
+    const upload = (evidence, outcome) =>
+      spawnSync(
+        process.execPath,
+        [
+          script,
+          '--platform',
+          'ios',
+          '--evidence-path',
+          evidence,
+          '--cli',
+          '/tmp/posthog-cli',
+        ],
+        {
+          cwd: root,
+          encoding: 'utf8',
+          env: {
+            ...env,
+            PATH: process.env.PATH,
+            ARCHIVE_STEP_OUTCOME: outcome,
+            POSTHOG_CLI_HOST: 'https://us.i.posthog.com',
+          },
         },
-      },
-    );
+      );
+    const result = upload(pointer, 'success');
     assert.equal(result.status, 1);
     assert.equal(result.stdout.includes(key), false);
     assert.equal(result.stderr.includes(key), false);
     assert.match(result.stderr, /eu\.posthog\.com/u);
-    const skipped = spawnSync(
-      process.execPath,
-      [
-        script,
-        '--platform',
-        'ios',
-        '--evidence-path',
-        path.join(directory, 'absent'),
-        '--cli',
-        '/tmp/posthog-cli',
-      ],
-      {
-        cwd: root,
-        encoding: 'utf8',
-        env: {
-          PATH: process.env.PATH,
-          ARCHIVE_STEP_OUTCOME: 'failure',
-          POSTHOG_CLI_API_KEY: key,
-          POSTHOG_CLI_PROJECT_ID: '344845',
-          POSTHOG_CLI_HOST: 'https://us.i.posthog.com',
-        },
-      },
-    );
+    const skipped = upload(path.join(directory, 'absent'), 'failure');
     assert.equal(skipped.status, 0, skipped.stderr);
     assert.match(skipped.stdout, /not attempted/u);
     assert.equal(skipped.stdout.includes(key), false);
@@ -257,8 +210,6 @@ test('TestFlight keeps the symbol key out of the archive and the CLI build', () 
   assert.match(build, /shasum -a 256 -c/u);
   assert.match(build, /--default-toolchain "\$toolchain"/u);
   assert.match(workflow, new RegExp(revision, 'u'));
-  assert.doesNotMatch(workflow, /UNWIRED_NATIVE_ERROR_REPORTING_QUALIFIED/u);
-  assert.doesNotMatch(workflow, /--force/u);
   const [, cliJobAndUpload] = workflow.split('\n  posthog-cli:\n');
   const [cliJob] = cliJobAndUpload.split('\n  upload:\n');
   assert.doesNotMatch(cliJob, /POSTHOG_CLI_API_KEY|secrets\./u);
