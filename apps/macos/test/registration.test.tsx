@@ -959,6 +959,107 @@ describe('product registration', () => {
     /* oxlint-enable vitest/max-expects */
   });
 
+  // #3562: verification that starts while a signature is typed, as on activation, keeps taking keys,
+  // and a save still pending keeps the text typed after it.
+  it('keeps taking keys in a signature while the account is verified and an earlier save is pending', async () => {
+    expect.hasAssertions();
+    const { synthetic, setup } = await signedIn();
+    await setup.addMailbox();
+    const vault = synthetic.relaunch();
+    let beforeRead: (() => Promise<void>) | undefined = undefined;
+    const store = createRegistration({
+      ...vault,
+      registration: async () => {
+        const hook = beforeRead;
+        beforeRead = undefined;
+        await hook?.();
+        return vault.registration();
+      },
+    });
+    // Holds the store's next native read until resolved; `entered` once it waits there.
+    const hold = () => {
+      const entered = Promise.withResolvers<undefined>();
+      const held = Promise.withResolvers<undefined>();
+      beforeRead = async () => {
+        entered.resolve(undefined);
+        await held.promise;
+      };
+      return { entered: entered.promise, release: held.resolve };
+    };
+    await render(
+      <MacWindows store={store}>
+        <RegistrationGate
+          store={started(store)}
+          preview={false}>
+          <ConnectedInbox />
+        </RegistrationGate>
+      </MacWindows>,
+    );
+    await openAccount();
+    await settings('Signatures');
+    const page = settingsWindow();
+    await page.findByLabelText('Signature for alex@example.invalid');
+    const editor = () =>
+      page.getByLabelText('Signature for alex@example.invalid');
+    const row = () =>
+      page.getByRole('button', { name: 'alex@example.invalid' });
+    const leave = async () => {
+      await act(async () => {
+        await fireEvent(editor(), 'blur');
+      });
+    };
+    await fireEvent(editor(), 'focus');
+    await fireEvent.changeText(editor(), 'Alex');
+    const verification = hold();
+    let resuming = Promise.resolve();
+    await act(async () => {
+      resuming = store.resume();
+      await verification.entered;
+    });
+    expect(store.getSnapshot().busy).toBe(true);
+    await fireEvent.changeText(editor(), 'Alex Example');
+    expect(within(editor()).getByText('Alex Example')).toBeVisible();
+    await act(async () => {
+      verification.release(undefined);
+      await resuming;
+    });
+    await leave();
+    await waitFor(() => {
+      expect(row()).toHaveAccessibilityValue({ text: 'Alex Example' });
+    });
+
+    // A refused Bold keeps the text typed while it was saving.
+    await fireEvent(editor(), 'focus');
+    await fireEvent(editor(), 'selectionChange', {
+      nativeEvent: { selection: { start: 0, end: 4 } },
+    });
+    synthetic.backend.offline = true;
+    const bold = hold();
+    await fireEvent.press(page.getByRole('button', { name: 'Bold' }));
+    await fireEvent.changeText(editor(), 'Alex Example Ltd');
+    await act(async () => {
+      bold.release(undefined);
+    });
+    await waitFor(() => {
+      expect(store.getSnapshot().signatureFailure).toBeDefined();
+    });
+    expect(within(editor()).getByText(/Example Ltd/u)).toBeVisible();
+    synthetic.backend.offline = false;
+
+    // A clear made before that text's save finishes still clears the signature.
+    const typed = hold();
+    await leave();
+    await fireEvent(editor(), 'focus');
+    await fireEvent.changeText(editor(), '');
+    await leave();
+    await act(async () => {
+      typed.release(undefined);
+    });
+    await waitFor(() => {
+      expect(row()).toHaveAccessibilityValue({ text: 'None' });
+    });
+  });
+
   it('opens saved Gmail mail offline and verifies registration before retrying', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail({ messages: 2 });
