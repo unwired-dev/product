@@ -97,6 +97,7 @@ import {
   InboxWindow as RegisteredWindow,
   PreviewWindow as InboxWindow,
 } from '../src/window.tsx';
+import { deferred } from './deferred.ts';
 import { documentStorage } from './document-storage.ts';
 import {
   chooseSheetButton,
@@ -1969,7 +1970,7 @@ describe('mac window selection with the shared mock mailbox', () => {
       query: 'maya',
       view: { unified: 'TRASH' },
     });
-    const held = Promise.withResolvers<void>();
+    const held = deferred();
     const kept = documentStorage();
     const store = createInboxPreferences(
       {

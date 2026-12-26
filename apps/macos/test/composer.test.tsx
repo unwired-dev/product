@@ -78,6 +78,7 @@ import { AssistanceContext } from '../src/message-summary.tsx';
 import { AccountContext } from '../src/registration-gate.tsx';
 import { Mailboxes } from '../src/sidebar.tsx';
 import { TranslationContext } from '../src/translation.tsx';
+import { deferred } from './deferred.ts';
 import { documentStorage, templateStorage } from './document-storage.ts';
 import { chooseSheetButton, sheetShown } from './native-alert.ts';
 import { appleContacts } from './native-contacts.ts';
@@ -199,18 +200,6 @@ const answer = async (title: 'Save' | 'Don’t Save' | 'Cancel') => {
     chooseSheetButton(title);
   });
 };
-
-// A promise the test settles.
-function deferred() {
-  let settle: (value: unknown) => void = () => undefined;
-  let fail: (reason: unknown) => void = () => undefined;
-  // oxlint-disable-next-line promise/avoid-new -- Hold the native answer until the test settles it.
-  const promise = new Promise<unknown>((resolve, reject) => {
-    settle = resolve;
-    fail = reject;
-  });
-  return { promise, resolve: settle, reject: fail };
-}
 
 // A native model whose answers the test settles, recording each operation and its input.
 function scriptedDraftAssistance() {

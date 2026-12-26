@@ -1012,14 +1012,19 @@ export function SettingsBlock({ children }: { readonly children: ReactNode }) {
 export function useSavedChoice() {
   const { t } = useLocalization();
   const colors = usePalette();
-  const [refused, setRefused] = useState<
-    Readonly<{ write: () => Promise<boolean> }> | undefined
+  // The newest choice, with whether storage refused it: an older one refused later says nothing.
+  const [choice, setChoice] = useState<
+    | Readonly<{ write: () => Promise<boolean>; stored: boolean | undefined }>
+    | undefined
   >(undefined);
   const save = async (write: () => Promise<boolean>) => {
-    // A newer choice takes back the Try Again of an older one.
-    setRefused(undefined);
-    setRefused((await write()) ? undefined : { write });
+    setChoice({ write, stored: undefined });
+    const stored = await write();
+    setChoice((newest) =>
+      newest?.write === write ? { write, stored } : newest,
+    );
   };
+  const refused = choice?.stored === false ? choice : undefined;
   // Each refusal is a new `refused`, so VoiceOver hears it again.
   useOutcomeAnnouncement(
     refused === undefined ? undefined : t('markRead.saveFailed'),

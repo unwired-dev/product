@@ -17,13 +17,17 @@ import {
   InboxPreferencesContext,
   PreviewLinesSettings,
 } from '../src/preview-lines.tsx';
+import { deferred } from './deferred.ts';
 import { chooseMenuItem, menuItems } from './native-menu.ts';
 
 const [message] = fixtureMessages;
 
-// Inbox preferences kept in memory for one signed-in Product Account, without Private Sync. While
-// `refusing`, storage refuses each write; `held` delays one.
-const preferences = (storage?: { refusing: boolean; held?: Promise<void> }) => {
+// Inbox preferences kept in memory for one signed-in Product Account, without Private Sync. Storage
+// refuses the next `refusals` writes, once `held` lets them go.
+const preferences = (storage?: {
+  refusals: number;
+  held?: Promise<unknown>;
+}) => {
   const kept: { revision: number; document: string | null } = {
     revision: 0,
     document: null,
@@ -32,10 +36,11 @@ const preferences = (storage?: { refusing: boolean; held?: Promise<void> }) => {
     openInboxPreferences: () =>
       Promise.resolve({ owner: 'account-1', ...kept }),
     commitInboxPreferences: async (owner, revision, document) => {
-      if (storage?.refusing === true) {
+      await storage?.held;
+      if (storage !== undefined && storage.refusals > 0) {
+        storage.refusals -= 1;
         throw Object.assign(new Error('locked'), { code: 'locked' });
       }
-      await storage?.held;
       Object.assign(kept, { revision: revision + 1, document });
       return { owner, revision: kept.revision };
     },
@@ -60,8 +65,7 @@ describe('settings › Appearance › Message list', () => {
     jest.spyOn(console, 'error').mockReturnValue(undefined);
     const announce = jest.mocked(AccessibilityInfo.announceForAccessibility);
     announce.mockClear();
-    const storage = { refusing: true };
-    const store = preferences(storage);
+    const store = preferences({ refusals: 1 });
     await render(
       <InboxPreferencesContext value={store}>
         <PreviewLinesSettings profiles={['default']} />
@@ -75,17 +79,16 @@ describe('settings › Appearance › Message list', () => {
       'Your change wasn’t saved on this device. Choose Try Again.';
     await expect(screen.findByText(unsaved)).resolves.toBeOnTheScreen();
     expect(announce.mock.calls).toStrictEqual([[unsaved]]);
-    storage.refusing = false;
     await fireEvent.press(screen.getByRole('button', { name: 'Try Again' }));
     expect(store.previewLines('default')).toBe(3);
     expect(screen.queryByText(unsaved)).toBeNull();
   });
 
-  it('takes back Try Again once a newer choice is being saved', async () => {
+  it('takes back Try Again once a newer choice is made, also when the older one is refused later', async () => {
     expect.hasAssertions();
     jest.spyOn(console, 'error').mockReturnValue(undefined);
-    const held = Promise.withResolvers<void>();
-    const storage = { refusing: true, held: held.promise };
+    const held = deferred();
+    const storage: Parameters<typeof preferences>[0] = { refusals: 2 };
     const store = preferences(storage);
     await render(
       <InboxPreferencesContext value={store}>
@@ -102,13 +105,16 @@ describe('settings › Appearance › Message list', () => {
     await expect(
       screen.findByRole('button', { name: 'Try Again' }),
     ).resolves.toBeOnTheScreen();
-    storage.refusing = false;
-    await choose('3 Lines');
+    // The next write is held, then refused once a newer choice waits behind it.
+    storage.held = held.promise;
+    await choose('None');
     expect(screen.queryByRole('button', { name: 'Try Again' })).toBeNull();
+    await choose('3 Lines');
     held.resolve();
     await waitFor(() => {
       expect(store.previewLines('default')).toBe(3);
     });
+    expect(screen.queryByRole('button', { name: 'Try Again' })).toBeNull();
   });
 
   it("sets every Profile's preview lines, which their rows show", async () => {
