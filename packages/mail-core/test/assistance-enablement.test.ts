@@ -127,6 +127,8 @@ describe('mail Assistance Enablement', () => {
     await off;
     await store.setEnabled(account, defaultProfile, true);
     expect(cloud()).toBe(false);
+    // Nor does it give another Profile consent.
+    expect(store.getSnapshot()?.privateCloud).toStrictEqual([]);
 
     await store.setPrivateCloud(account, defaultProfile, true);
     await session.registration.signOut();

@@ -1521,6 +1521,7 @@ describe('connecting IMAP mailboxes', () => {
       .spyOn(imap.native, 'openMailbox')
       .mockRejectedValue({ code: 'locked' });
     await inbox.load();
+    expect(inbox.getSnapshot()).toStrictEqual({ kind: 'locked' });
     expect(inbox.folder('Folder 0')).toStrictEqual({ kind: 'failed' });
     expect(inbox.folder('Folder 0')).toBe(inbox.folder('Folder 0'));
     opening.mockRestore();
