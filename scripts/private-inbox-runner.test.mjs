@@ -389,7 +389,7 @@ if (command === 'node') {
     fs.writeFileSync(ports, '');
     await new Promise((resolve) => setTimeout(resolve, 500));
   }
-  fs.writeFileSync(ports, smtp ? '1234,1235,1236' : '1233');
+  fs.writeFileSync(ports, smtp ? '1234,1235,1236,1237,1238' : '1233');
   process.on('SIGTERM', () => {
     fs.writeFileSync(path.join(directory, smtp ? 'smtp-result.json' : 'result.json'), '{}');
     process.exit(0);
