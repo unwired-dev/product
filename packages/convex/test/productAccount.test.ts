@@ -9,6 +9,7 @@ import { convexTest } from 'convex-test';
 import * as Schema from 'effect/Schema';
 
 import type { Id } from '../convex/_generated/dataModel.js';
+import type { DeviceProof } from './devices.js';
 
 import { api, internal } from '../convex/_generated/api.js';
 import { env } from '../convex/_generated/server.js';
@@ -16,30 +17,32 @@ import { opaqueGmailConnectionId } from '../convex/gmailRouting.js';
 import { gmailLegacyRouteFallbackLimit } from '../convex/productAccount.js';
 import schema from '../convex/schema.js';
 import {
+  appleIdentity,
+  appleIdentityToken,
   connectTrusted,
+  deleteRecentlyAuthenticated,
   deviceEncryptionPublicKey,
+  encryptedPayload,
+  googleIdentity,
   pendingConnection,
+  pendingDeletionRequestId,
   preparedRemoval,
+  recoveryEnvelope,
   recoveryVerifier,
   replacementRecoveryVerifier,
+  requiredTrustedDeviceCredential,
   storeRevocation,
 } from './devices.js';
+import {
+  createGoogleIdentityToken,
+  googleIdentitySigningKey,
+} from './googleIdentity.js';
 
 const modules = import.meta.glob('../convex/**/*.ts');
 const decodeClaims = Schema.decodeSync(
   Schema.fromJsonString(Schema.Struct({ sub: Schema.String })),
 );
 
-const appleIdentity = {
-  issuer: 'https://appleid.apple.com',
-  subject: 'apple-user-001',
-  tokenIdentifier: 'https://appleid.apple.com|apple-user-001',
-};
-
-const {
-  privateKey: googleIdentityPrivateKey,
-  publicKey: googleIdentityPublicKey,
-} = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const { privateKey: appleSignInPrivateKey } = generateKeyPairSync('ec', {
   namedCurve: 'P-256',
 });
@@ -47,12 +50,6 @@ const {
   privateKey: appleIdentityPrivateKey,
   publicKey: appleIdentityPublicKey,
 } = generateKeyPairSync('rsa', { modulusLength: 2048 });
-const googleIdentitySigningKey = {
-  ...googleIdentityPublicKey.export({ format: 'jwk' }),
-  alg: 'RS256',
-  kid: 'google-product-account-test-key',
-  use: 'sig',
-};
 const appleIdentitySigningKey = {
   ...appleIdentityPublicKey.export({ format: 'jwk' }),
   alg: 'RS256',
@@ -60,43 +57,17 @@ const appleIdentitySigningKey = {
   use: 'sig',
 };
 
-function createGoogleIdentityToken(
-  emailAddress: string,
-  providerAccountIdentifier: string,
-): string {
-  const header = Buffer.from(
-    JSON.stringify({
-      alg: 'RS256',
-      kid: 'google-product-account-test-key',
-      typ: 'JWT',
-    }),
-  ).toString('base64url');
-  const claims = Buffer.from(
-    JSON.stringify({
-      aud: 'gmail-client-id',
-      email: emailAddress,
-      email_verified: true,
-      exp: 4_102_444_800,
-      iss: 'accounts.google.com',
-      sub: providerAccountIdentifier,
-    }),
-  ).toString('base64url');
-  const signingInput = `${header}.${claims}`;
-  const signature = sign(
-    'RSA-SHA256',
-    Buffer.from(signingInput),
-    googleIdentityPrivateKey,
-  );
-  return `${signingInput}.${signature.toString('base64url')}`;
-}
-
+// Google signs identity tokens with either form of its issuer.
+const bareIssuer = { claims: { iss: 'accounts.google.com' } };
 const otherIdentityToken = createGoogleIdentityToken(
   'other@example.com',
   'gmail-user-002',
+  bareIssuer,
 );
 const userIdentityToken = createGoogleIdentityToken(
   'user@example.com',
   'gmail-user-001',
+  bareIssuer,
 );
 
 function appleIdToken(
@@ -168,27 +139,6 @@ vi.stubGlobal(
   }),
 );
 
-const encryptedPayload = {
-  algorithm: 'AES-GCM-256' as const,
-  ciphertextBase64: 'Y2lwaGVydGV4dA',
-  keyVersion: 1,
-  nonceBase64: 'bm9uY2U',
-  schemaVersion: 1,
-  tagBase64: 'dGFn',
-};
-
-function appleIdentityToken(issuedAt: number): string {
-  const encode = (value: Readonly<Record<string, unknown>>) =>
-    Buffer.from(JSON.stringify(value), 'utf8').toString('base64url');
-  return `${encode({ alg: 'RS256', kid: 'apple-key-fixture' })}.${encode({
-    aud: 'dev.unwired.mail',
-    exp: issuedAt + 600,
-    iat: issuedAt,
-    iss: appleIdentity.issuer,
-    sub: appleIdentity.subject,
-  })}.signature`;
-}
-
 // Convex omits iat from the identity, so freshness comes only from the bearer token.
 async function postRevocation(
   asUser: ReturnType<ReturnType<typeof convexTest>['withIdentity']>,
@@ -217,21 +167,7 @@ async function revokeTrustedDevice(
   return response.json();
 }
 
-const recoveryEnvelope = {
-  ...encryptedPayload,
-  ciphertextBase64: 'cmVjb3Zlcnk',
-  schemaVersion: 3,
-};
-
-function deviceProof(
-  connection: Readonly<{
-    trustedDeviceCredential?: string;
-    trustedDeviceId: Id<'trustedDevices'>;
-  }>,
-): Readonly<{
-  trustedDeviceCredential?: string;
-  trustedDeviceId: Id<'trustedDevices'>;
-}> {
+function deviceProof(connection: DeviceProof): DeviceProof {
   return {
     trustedDeviceCredential: connection.trustedDeviceCredential,
     trustedDeviceId: connection.trustedDeviceId,
@@ -345,41 +281,6 @@ async function rotationState(
   });
 }
 
-const googleIdentity = {
-  issuer: 'https://accounts.google.com',
-  subject: 'google-user-001',
-  tokenIdentifier: 'https://accounts.google.com|google-user-001',
-};
-
-// Convex omits iat from the identity, so freshness comes only from the bearer token.
-async function deleteRecentlyAuthenticated(
-  asUser: ReturnType<ReturnType<typeof convexTest>['withIdentity']>,
-  args: Readonly<Record<string, unknown>>,
-  {
-    identity = googleIdentity,
-    issuedAt = Math.floor(Date.now() / 1000),
-  }: Readonly<{
-    identity?: Readonly<{ issuer: string; subject: string }>;
-    issuedAt?: number;
-  }> = {},
-): Promise<Response> {
-  const encode = (value: Readonly<Record<string, unknown>>) =>
-    Buffer.from(JSON.stringify(value), 'utf8').toString('base64url');
-  const token = `${encode({ alg: 'RS256' })}.${encode({
-    iat: issuedAt,
-    iss: identity.issuer,
-    sub: identity.subject,
-  })}.signature`;
-  return asUser.fetch('/product-account/delete', {
-    body: JSON.stringify(args),
-    headers: {
-      authorization: `Bearer ${token}`,
-      'content-type': 'application/json',
-    },
-    method: 'POST',
-  });
-}
-
 async function storedAccountData(t: ReturnType<typeof convexTest>) {
   return t.run(async (ctx) => {
     const [accounts, linked, payloads, tombstones] = await Promise.all([
@@ -395,16 +296,6 @@ async function storedAccountData(t: ReturnType<typeof convexTest>) {
       tombstones: tombstones.length,
     };
   });
-}
-
-function pendingDeletionRequestId(result: {
-  requestId?: Id<'productAccountDeletionRequests'>;
-  state: string;
-}): Id<'productAccountDeletionRequests'> {
-  if (result.state !== 'pending' || result.requestId === undefined) {
-    throw new Error('Expected a pending deletion request');
-  }
-  return result.requestId;
 }
 
 // A deletion request past revocation, so its data batches can run.
@@ -424,16 +315,6 @@ async function deletionDeletingData(
     { attemptId: 'deletion-attempt-001', requestId },
   );
   return requestId;
-}
-
-function requiredTrustedDeviceCredential(response: {
-  trustedDeviceCredential?: string;
-}): string {
-  const { trustedDeviceCredential } = response;
-  if (trustedDeviceCredential === undefined) {
-    throw new Error('Expected a Trusted Device Credential');
-  }
-  return trustedDeviceCredential;
 }
 
 describe('productAccount.connect', () => {

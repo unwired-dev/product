@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
 
-import { createHash, createHmac, generateKeyPairSync, sign } from 'node:crypto';
+import { createHash, createHmac, generateKeyPairSync } from 'node:crypto';
 
 import type { TestConvexForDataModel } from 'convex-test';
 
@@ -16,7 +16,11 @@ import { api, internal } from '../convex/_generated/api.js';
 import { decodeGmailPushEnvelope } from '../convex/gmailPushPayload.js';
 import { opaqueGmailConnectionId } from '../convex/gmailRouting.js';
 import schema from '../convex/schema.js';
-import { apnsToken, connectTrusted } from './devices.js';
+import { apnsToken, appleIdentity, connectTrusted } from './devices.js';
+import {
+  createGoogleIdentityToken,
+  googleIdentitySigningKey,
+} from './googleIdentity.js';
 
 const parseJson = Schema.decodeSync(Schema.fromJsonString(Schema.Unknown));
 
@@ -95,61 +99,9 @@ vi.mock('node:http2', async () => {
 
 const modules = import.meta.glob('../convex/**/*.ts');
 
-const appleIdentity = {
-  issuer: 'https://appleid.apple.com',
-  subject: 'apple-user-001',
-  tokenIdentifier: 'https://appleid.apple.com|apple-user-001',
-};
-
-const {
-  privateKey: googleIdentityPrivateKey,
-  publicKey: googleIdentityPublicKey,
-} = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const apnsPrivateKeyPem = generateKeyPairSync('ec', { namedCurve: 'P-256' })
   .privateKey.export({ format: 'pem', type: 'pkcs8' })
   .toString();
-const googleIdentitySigningKey = {
-  ...googleIdentityPublicKey.export({ format: 'jwk' }),
-  alg: 'RS256',
-  kid: 'google-test-key',
-  use: 'sig',
-};
-
-function createGoogleIdentityToken(
-  emailAddress: string,
-  providerAccountIdentifier: string,
-  overrides: Readonly<{
-    claims?: Readonly<Record<string, unknown>>;
-    keyId?: string;
-  }> = {},
-): string {
-  const header = Buffer.from(
-    JSON.stringify({
-      alg: 'RS256',
-      kid: overrides.keyId ?? 'google-test-key',
-      typ: 'JWT',
-    }),
-  ).toString('base64url');
-  const claims = Buffer.from(
-    JSON.stringify({
-      aud: 'gmail-client-id',
-      email: emailAddress,
-      email_verified: true,
-      exp: 4_102_444_800,
-      iss: 'https://accounts.google.com',
-      sub: providerAccountIdentifier,
-      ...overrides.claims,
-    }),
-  ).toString('base64url');
-  const signingInput = `${header}.${claims}`;
-  const signature = sign(
-    'RSA-SHA256',
-    Buffer.from(signingInput),
-    googleIdentityPrivateKey,
-  );
-  return `${signingInput}.${signature.toString('base64url')}`;
-}
-
 const busyIdentityToken = createGoogleIdentityToken(
   'busy@example.com',
   'gmail-user-001',

@@ -15,6 +15,100 @@ type Connection = FunctionReturnType<typeof api.productAccount.connect>;
 type TrustedConnection = Extract<Connection, { trustedDeviceId: unknown }>;
 type PendingConnection = Extract<Connection, { pendingDeviceId: unknown }>;
 
+export const appleIdentity = {
+  issuer: 'https://appleid.apple.com',
+  subject: 'apple-user-001',
+  tokenIdentifier: 'https://appleid.apple.com|apple-user-001',
+};
+
+export const otherAppleIdentity = {
+  issuer: 'https://appleid.apple.com',
+  subject: 'apple-user-002',
+  tokenIdentifier: 'https://appleid.apple.com|apple-user-002',
+};
+
+export const googleIdentity = {
+  issuer: 'https://accounts.google.com',
+  subject: 'google-user-001',
+  tokenIdentifier: 'https://accounts.google.com|google-user-001',
+};
+
+export const encryptedPayload = {
+  algorithm: 'AES-GCM-256' as const,
+  ciphertextBase64: 'Y2lwaGVydGV4dA',
+  keyVersion: 1,
+  nonceBase64: 'bm9uY2U',
+  schemaVersion: 1,
+  tagBase64: 'dGFn',
+};
+
+export const recoveryEnvelope = {
+  ...encryptedPayload,
+  ciphertextBase64: 'cmVjb3Zlcnk',
+  schemaVersion: 3,
+};
+
+export function appleIdentityToken(issuedAt: number): string {
+  const encode = (value: Readonly<Record<string, unknown>>) =>
+    Buffer.from(JSON.stringify(value), 'utf8').toString('base64url');
+  return `${encode({ alg: 'RS256', kid: 'apple-key-fixture' })}.${encode({
+    aud: 'dev.unwired.mail',
+    exp: issuedAt + 600,
+    iat: issuedAt,
+    iss: appleIdentity.issuer,
+    sub: appleIdentity.subject,
+  })}.signature`;
+}
+
+// Convex omits iat from the identity, so freshness comes only from the bearer token.
+export async function deleteRecentlyAuthenticated(
+  asUser: Client,
+  args: Readonly<Record<string, unknown>>,
+  {
+    identity = googleIdentity,
+    issuedAt = Math.floor(Date.now() / 1000),
+  }: Readonly<{
+    identity?: Readonly<{ issuer: string; subject: string }>;
+    issuedAt?: number;
+  }> = {},
+): Promise<Response> {
+  const encode = (value: Readonly<Record<string, unknown>>) =>
+    Buffer.from(JSON.stringify(value), 'utf8').toString('base64url');
+  const token = `${encode({ alg: 'RS256' })}.${encode({
+    iat: issuedAt,
+    iss: identity.issuer,
+    sub: identity.subject,
+  })}.signature`;
+  return asUser.fetch('/product-account/delete', {
+    body: JSON.stringify(args),
+    headers: {
+      authorization: `Bearer ${token}`,
+      'content-type': 'application/json',
+    },
+    method: 'POST',
+  });
+}
+
+export function pendingDeletionRequestId(result: {
+  requestId?: Id<'productAccountDeletionRequests'>;
+  state: string;
+}): Id<'productAccountDeletionRequests'> {
+  if (result.state !== 'pending' || result.requestId === undefined) {
+    throw new Error('Expected a pending deletion request');
+  }
+  return result.requestId;
+}
+
+export function requiredTrustedDeviceCredential(response: {
+  trustedDeviceCredential?: string;
+}): string {
+  const { trustedDeviceCredential } = response;
+  if (trustedDeviceCredential === undefined) {
+    throw new Error('Expected a Trusted Device Credential');
+  }
+  return trustedDeviceCredential;
+}
+
 export function trustedConnection(connection: Connection): TrustedConnection {
   if (!('trustedDeviceId' in connection)) {
     throw new Error('Expected a Trusted Device');

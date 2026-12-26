@@ -10,8 +10,10 @@ import { api, internal } from '../convex/_generated/api.js';
 import schema from '../convex/schema.js';
 import {
   apnsToken,
+  appleIdentity,
   connectTrusted,
   deviceEncryptionPublicKey,
+  encryptedPayload,
   recoveryVerifier,
   storeRevocation,
 } from './devices.js';
@@ -94,21 +96,6 @@ function acquiredEditGeneration(
   }
   return edit.generation;
 }
-
-const appleIdentity = {
-  issuer: 'https://appleid.apple.com',
-  subject: 'apple-user-001',
-  tokenIdentifier: 'https://appleid.apple.com|apple-user-001',
-};
-
-const encryptedPayload = {
-  algorithm: 'AES-GCM-256' as const,
-  ciphertextBase64: 'c2NoZWR1bGVkLXNlbmQ',
-  keyVersion: 1,
-  nonceBase64: 'bm9uY2U',
-  schemaVersion: 1,
-  tagBase64: 'dGFn',
-};
 
 async function fixture() {
   const t = convexTest(schema, modules);

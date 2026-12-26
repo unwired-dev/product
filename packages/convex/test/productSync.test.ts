@@ -18,8 +18,14 @@ import type { Client, DeviceProof } from './devices.js';
 import { api, internal } from '../convex/_generated/api.js';
 import schema from '../convex/schema.js';
 import {
+  appleIdentity,
+  appleIdentityToken,
   connectTrusted,
   deviceEncryptionPublicKey,
+  encryptedPayload,
+  googleIdentity,
+  otherAppleIdentity,
+  recoveryEnvelope,
   recoveryProof,
   recoveryVerifier,
   replacementRecoveryProof,
@@ -29,50 +35,10 @@ import {
 
 const modules = import.meta.glob('../convex/**/*.ts');
 
-const appleIdentity = {
-  issuer: 'https://appleid.apple.com',
-  subject: 'apple-user-001',
-  tokenIdentifier: 'https://appleid.apple.com|apple-user-001',
-};
-
-const otherAppleIdentity = {
-  issuer: 'https://appleid.apple.com',
-  subject: 'apple-user-002',
-  tokenIdentifier: 'https://appleid.apple.com|apple-user-002',
-};
-
-const encryptedPayload = {
-  algorithm: 'AES-GCM-256' as const,
-  ciphertextBase64: 'Y2lwaGVydGV4dA',
-  keyVersion: 1,
-  nonceBase64: 'bm9uY2U',
-  schemaVersion: 1,
-  tagBase64: 'dGFn',
-};
-
-const recoveryEnvelope = {
-  ...encryptedPayload,
-  ciphertextBase64: 'cmVjb3Zlcnk',
-  schemaVersion: 3,
-};
-
 const firstPage = {
   cursor: null,
   numItems: 100,
 };
-
-function appleIdentityToken(issuedAt: number): string {
-  const encode = (value: Readonly<Record<string, unknown>>) =>
-    Buffer.from(JSON.stringify(value), 'utf8').toString('base64url');
-
-  return `${encode({ alg: 'RS256', kid: 'apple-key-fixture' })}.${encode({
-    aud: 'dev.unwired.mail',
-    exp: issuedAt + 600,
-    iat: issuedAt,
-    iss: appleIdentity.issuer,
-    sub: appleIdentity.subject,
-  })}.signature`;
-}
 
 async function postRecoveryMaterial(
   asUser: Client,
@@ -1065,12 +1031,6 @@ describe('productSync encrypted payloads', () => {
 });
 
 describe('productSync initialization', () => {
-  const googleIdentity = {
-    issuer: 'https://accounts.google.com',
-    subject: 'google-user-001',
-    tokenIdentifier: 'https://accounts.google.com|google-user-001',
-  };
-
   async function connectDevice(
     t: ReturnType<typeof convexTest>,
     asUser: ReturnType<ReturnType<typeof convexTest>['withIdentity']>,

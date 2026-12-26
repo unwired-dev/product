@@ -1,5 +1,6 @@
-import { convexTest } from 'convex-test';
 /// <reference types="vite/client" />
+
+import { convexTest } from 'convex-test';
 import { ConvexError } from 'convex/values';
 import * as Schema from 'effect/Schema';
 
@@ -7,7 +8,11 @@ import type { Id } from '../convex/_generated/dataModel.js';
 
 import { api, internal } from '../convex/_generated/api.js';
 import schema from '../convex/schema.js';
-import { connectTrusted } from './devices.js';
+import {
+  connectTrusted,
+  pendingDeletionRequestId,
+  requiredTrustedDeviceCredential,
+} from './devices.js';
 
 const modules = import.meta.glob('../convex/**/*.ts');
 
@@ -106,23 +111,6 @@ function ticket(response: { linkTicket?: string }): string {
   return response.linkTicket;
 }
 
-function pendingRequestId(result: {
-  requestId?: Id<'productAccountDeletionRequests'>;
-  state: string;
-}): Id<'productAccountDeletionRequests'> {
-  if (result.state !== 'pending' || result.requestId === undefined) {
-    throw new Error('Expected a pending deletion request');
-  }
-  return result.requestId;
-}
-
-function credential(response: { trustedDeviceCredential?: string }): string {
-  if (response.trustedDeviceCredential === undefined) {
-    throw new Error('Expected a Trusted Device Credential');
-  }
-  return response.trustedDeviceCredential;
-}
-
 async function registered(
   t: ReturnType<typeof convexTest>,
   account: ReturnType<typeof apple>,
@@ -136,7 +124,7 @@ async function registered(
   return {
     productAccountId: connected.productAccountId,
     proof: {
-      trustedDeviceCredential: credential(connected),
+      trustedDeviceCredential: requiredTrustedDeviceCredential(connected),
       trustedDeviceId: connected.trustedDeviceId,
     },
   };
@@ -581,7 +569,7 @@ describe('linked sign-ins', () => {
         authorizationCode: 'recent-apple-authorization-code',
       },
     );
-    const requestId = pendingRequestId(prepared);
+    const requestId = pendingDeletionRequestId(prepared);
     await linkedUser.mutation(
       internal.productAccountDeletionData.markRevocationComplete,
       { attemptId: 'deletion-attempt-001', requestId },
