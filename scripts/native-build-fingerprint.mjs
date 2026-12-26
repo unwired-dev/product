@@ -177,7 +177,7 @@ if (host === 'mobile') {
   }
   for (const file of [
     'apps/macos/package.json',
-    'apps/macos/react-native.config.js',
+    'apps/macos/react-native.config.cjs',
     'apps/macos/scripts/create-project.rb',
     'apps/macos/scripts/cocoapods-paths.rb',
     'apps/macos/macos/Podfile',
