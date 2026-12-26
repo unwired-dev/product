@@ -164,7 +164,8 @@ struct IMAPState: Codable, Sendable {
   struct Mailbox: Codable { let name: String; var cache: Cache }
   struct Capabilities: Codable { let moves, idle: Bool }
   struct Relocation: Codable { let from: String; let to: String? }
-  // A message this device moved to a folder: as it was before, and its new ID if the server said so.
+  // A message this device moved or copied to a folder: as it was before, and its new ID if the
+  // server said so.
   struct Arrival: Codable {
     let folder: String
     var message: Message

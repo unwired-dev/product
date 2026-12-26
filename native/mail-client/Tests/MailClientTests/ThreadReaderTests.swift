@@ -381,21 +381,30 @@
       #expect(try await companions(in: state) == ["1.9.All"])
     }
 
-    @Test(arguments: [true, false])
-    func aMessageGoneBeforeItsMoveToTrashCountsAsThereOnlyIfCopied(copied: Bool) async throws {
+    /// Another client removes the message before this device's move can.
+    @Test(arguments: [nil, "Spam", "Trash"])
+    func aMessageGoneBeforeItsMoveCountsAsMovedOnlyIfCopied(to copied: String?) async throws {
       let message = saved(2, "INBOX", at: 8, "8")
       var state = state(of: [
         ("INBOX", nil, [saved(1, "INBOX", at: 1, "1"), message]), ("Trash", "trash", []),
-        ("All", "all", [saved(8, "All", at: 8, "8")]),
+        ("Spam", "junk", []), ("All", "all", [saved(8, "All", at: 8, "8")]),
       ])
-      let item = IMAPState.Intent(
-        id: UUID().uuidString, action: .init(kind: .trash, destination: "Trash"), message: message,
-        attempts: copied ? 1 : 0, copied: copied ? .init(uidValidity: 1, uid: 8) : nil,
-        owner: .init(IMAPFixture().scope, profile: "personal"))
+      func move(_ kind: Pending.Change.Kind, to folder: String) -> IMAPState.Intent {
+        .init(
+          id: UUID().uuidString, action: .init(kind: kind, destination: folder), message: message,
+          attempts: 0, owner: .init(IMAPFixture().scope, profile: "personal"))
+      }
+      if let copied {
+        // The server then refuses to delete the source, which ends the move.
+        state.pending = [move(copied == "Spam" ? .spam : .trash, to: copied)]
+        state.copied(.init(uidValidity: 1, uid: 8))
+        state.pending = []
+      }
+      let item = move(.trash, to: "Trash")
       state.pending = [item]
       #expect(try await companions(in: state) == [])
       state.finish(.init(item: item, absent: true, moved: nil))
-      #expect(try await companions(in: state) == (copied ? [] : ["1.8.All"]))
+      #expect(try await companions(in: state) == (copied == nil ? ["1.8.All"] : []))
     }
 
     @Test func aVirtualCopyWaitsForAllOfTrash() async throws {

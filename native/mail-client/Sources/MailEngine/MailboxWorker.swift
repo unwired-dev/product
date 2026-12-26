@@ -2386,7 +2386,7 @@ extension MailboxWorker {
       }
       try requireHead(expected, current)
       if case .copied(let copy) = outcome {
-        current.pending?[0].copied = copy
+        current.copied(copy)
         return
       }
       if let copy = head.copied, let folder = head.action.destination {
