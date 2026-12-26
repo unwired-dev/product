@@ -2225,6 +2225,34 @@ describe('searching IMAP mail at the server', () => {
     }
   });
 
+  it.each([
+    { how: 'a refresh', generation: 'generation-1' },
+    { how: 'a reopen of the same mailbox', generation: 'generation-2' },
+  ])(
+    'drops the search results of a renumbered folder after $how',
+    async ({ generation }) => {
+      expect.hasAssertions();
+      const imap = organizedServer();
+      imap.deliver('Projects', { subject: 'Invoice found only by search' });
+      imap.deliver('INBOX', { subject: 'Invoice at a retired identity' });
+      imap.cache.owner = 'owner-1';
+      const inbox = createImapInbox(imap.native);
+      try {
+        await inbox.load();
+        await inbox.searchGmail('invoice');
+        expect(ready(inbox.getSnapshot()).found).toHaveLength(2);
+        imap.cache.generation = generation;
+        imap.renumber('INBOX');
+        await inbox.load();
+        expect(
+          ready(inbox.getSnapshot()).found?.map(({ subject }) => subject),
+        ).toStrictEqual(['Invoice found only by search']);
+      } finally {
+        inbox.forget();
+      }
+    },
+  );
+
   it('shows a flag change to a search result at once, before the server confirms it', async () => {
     expect.hasAssertions();
     const imap = organizedServer();

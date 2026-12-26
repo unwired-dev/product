@@ -4047,8 +4047,14 @@ export function createImapInbox(
       ) === true
     );
   }
-  // Retires the saved and in-flight downloads of superseded messages once per change.
+  // Retires search results of a UIDVALIDITY the cache replaced, and the saved and in-flight
+  // downloads of superseded messages once per change.
   function retireSuperseded() {
+    for (const [id, message] of found) {
+      if (!hasCurrentUidValidity(message)) {
+        found.delete(id);
+      }
+    }
     let retired = false;
     for (const id of documents.keys()) {
       const shown = attachments.messageAttachments(id) ?? [];
