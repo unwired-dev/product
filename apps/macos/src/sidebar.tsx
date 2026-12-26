@@ -510,12 +510,13 @@ function useFavorites({
       ),
     };
     pressed.current.set(key, press);
-    let newest = false;
-    const after = await change((stored) => {
-      newest = pressed.current.get(key) === press;
-      return newest ? showFavorite(stored, row, press.showing) : undefined;
-    });
-    if (pressed.current.get(key) === press) {
+    const isNewest = () => pressed.current.get(key) === press;
+    const after = await change((stored) =>
+      isNewest() ? showFavorite(stored, row, press.showing) : undefined,
+    );
+    // A second press during the write decides what the window shows.
+    const newest = isNewest();
+    if (newest) {
       pressed.current.delete(key);
     }
     if (

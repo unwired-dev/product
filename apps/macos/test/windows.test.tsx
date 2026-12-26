@@ -2011,6 +2011,60 @@ describe('mac window selection with the shared mock mailbox', () => {
     });
   });
 
+  it('keeps the selected Favorite when a second press takes its hide back during the write', async () => {
+    expect.hasAssertions();
+    const held = deferred();
+    const kept = documentStorage();
+    const store = createInboxPreferences(
+      {
+        openInboxPreferences: kept.open,
+        commitInboxPreferences: async (...write) => {
+          await held.promise;
+          return kept.commit(...write);
+        },
+      },
+      {
+        getSnapshot: () => ({
+          snapshot: {
+            kind: 'connected',
+            productAccountId: 'synthetic-product-account',
+            signInProvider: 'google',
+            mailboxes: '[]',
+          },
+          busy: false,
+          failed: false,
+        }),
+      },
+    );
+    const app = await render(
+      <InboxPreferencesContext value={store}>
+        <Windows
+          first
+          second={false}
+        />
+      </InboxPreferencesContext>,
+    );
+    const trash = 'Trash. In All Mailboxes';
+    await fireEvent.press(await app.findByRole('button', { name: trash }));
+    await chooseFromMenu(
+      contextMenuOf(app.getByRole('button', { name: 'Favorites' })),
+      'Edit Favorites…',
+    );
+    await fireEvent.press(app.getByRole('button', { name: 'Trash' }));
+    // The hide is being written when the second press shows the row again.
+    await act(() => delay(0));
+    await fireEvent.press(app.getByRole('button', { name: 'Trash' }));
+    await act(async () => {
+      held.resolve();
+      await delay(0);
+    });
+    await fireEvent.press(app.getByRole('button', { name: 'Done' }));
+    expect(
+      app.getByRole('button', { name: trash }).props.accessibilityState
+        ?.selected,
+    ).toBe(true);
+  });
+
   /* oxlint-disable vitest/max-expects -- One Saved Search is saved, reopened, renamed and deleted across two windows. */
   it('saves a search, reopens it from either window and renames and deletes it from the sidebar', async () => {
     expect.hasAssertions();
