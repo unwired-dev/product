@@ -73,6 +73,7 @@ import {
 import {
   ArrowKeys,
   ContextMenu,
+  AnnouncedAlert,
   GlassGroup,
   scaledToolbarHeight,
   ToolbarButton,
@@ -366,10 +367,6 @@ function AttachToNewMessage({
   const mounted = useRef(true);
   const attaching = useRef(false);
   const [failed, setFailed] = useState(false);
-  useOutcomeAnnouncement(
-    failed ? t('attachment.attachFailed') : undefined,
-    false,
-  );
   useDraftsNotice();
   // Only open Draft storage and an eligible sender in the reader's Mail Profile can start a new
   // message.
@@ -454,15 +451,10 @@ function AttachToNewMessage({
         </View>
       ) : null}
       {failed ? (
-        <View
-          accessible
-          accessibilityLabel={t('attachment.attachFailed')}
-          accessibilityLiveRegion="polite"
-          accessibilityRole="alert">
-          <Text style={[styles.secondary, { color: colors.textPrimary }]}>
-            {t('attachment.attachFailed')}
-          </Text>
-        </View>
+        <AnnouncedAlert
+          style={[styles.secondary, { color: colors.textPrimary }]}>
+          {t('attachment.attachFailed')}
+        </AnnouncedAlert>
       ) : null}
       {children}
     </AttachContext>

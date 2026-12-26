@@ -670,6 +670,17 @@ function OnlineResults({
   );
 }
 
+// VoiceOver hears why mail servers could not be searched once the search has settled.
+function useFailureAnnouncement(
+  searching: boolean,
+  failure: string | undefined,
+) {
+  useOutcomeAnnouncement(
+    searching || failure === '' ? undefined : failure,
+    true,
+  );
+}
+
 // Below the results: No Results when neither saved mail nor a complete mail server answer matches,
 // which VoiceOver hears once as it appears and which says alone that the mail servers found
 // nothing, as the frames draw it; otherwise the mail server search. iPhone draws No Results
@@ -714,10 +725,7 @@ export function SearchFooter({
     !searchIncomplete(search);
   const title = t('search.noResults');
   useOutcomeAnnouncement(noResults ? title : undefined, true);
-  useOutcomeAnnouncement(
-    search.searching || failure === '' ? undefined : failure,
-    true,
-  );
+  useFailureAnnouncement(search.searching, failure);
   const online = (
     <OnlineResults
       query={query}

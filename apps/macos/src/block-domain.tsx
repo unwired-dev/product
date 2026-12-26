@@ -41,6 +41,32 @@ const styles = StyleSheet.create({
   },
 });
 
+// Why Block stored nothing, which VoiceOver hears as it appears.
+function BlockFailed({ domain }: { readonly domain: string }) {
+  const colors = usePalette();
+  const { t } = useLocalization();
+  const title = t('blockedSenders.blockDomainFailed', { domain });
+  const advice = t('blockedSenders.blockDomainTryAgain');
+  useOutcomeAnnouncement(`${title}. ${advice}`, false);
+  return (
+    <View
+      accessible
+      accessibilityRole="alert">
+      <Label
+        style={[
+          styles.failed,
+          styles.failedTitle,
+          { color: colors.statusWarning },
+        ]}>
+        {title}
+      </Label>
+      <Label style={[styles.failed, { color: colors.textSecondary }]}>
+        {advice}
+      </Label>
+    </View>
+  );
+}
+
 // The Block Domain sheet's content, in its own React root: the domain with its subdomains or
 // alone, the rule that choice makes, Contacts at this domain as an exemption when the person has
 // readable contacts there, then Cancel and Block. Block stores the domain with those choices for
@@ -98,12 +124,6 @@ export function BlockDomainSheet({
   const close = () => {
     windowHost()?.closeSheet(window);
   };
-  useOutcomeAnnouncement(
-    failed
-      ? `${t('blockedSenders.blockDomainFailed', { domain })}. ${t('blockedSenders.blockDomainTryAgain')}`
-      : undefined,
-    false,
-  );
   const block = async () => {
     setSaving(true);
     setFailed(false);
@@ -234,23 +254,7 @@ export function BlockDomainSheet({
         </SettingsGroup>
       )}
       <SettingsGroup footer={t('blockedSenders.blockDomainFooter')} />
-      {failed ? (
-        <View
-          accessible
-          accessibilityRole="alert">
-          <Label
-            style={[
-              styles.failed,
-              styles.failedTitle,
-              { color: colors.statusWarning },
-            ]}>
-            {t('blockedSenders.blockDomainFailed', { domain })}
-          </Label>
-          <Label style={[styles.failed, { color: colors.textSecondary }]}>
-            {t('blockedSenders.blockDomainTryAgain')}
-          </Label>
-        </View>
-      ) : null}
+      {failed ? <BlockFailed domain={domain} /> : null}
       <View style={styles.actions}>
         <Button
           label={t('common.cancel')}

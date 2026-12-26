@@ -430,7 +430,8 @@ function ResponseRow({
   readonly entry: OutboxSnapshotEntry;
   readonly actions: OutboxActions;
   readonly onOpenInvitation: (() => void) | undefined;
-  // The sending connection's provider, which an unsubscribe request's status names.
+  // The provider the status names: the sending connection's for an unsubscribe request, and the
+  // mail server for an Invitation Response.
   readonly provider: Parameters<typeof outboxCopy>[2];
 }) {
   const colors = usePalette();
@@ -441,11 +442,7 @@ function ResponseRow({
     invitation === undefined
       ? draftSummary(t, entry.draft)
       : responseSummary(t, invitation);
-  const { status, unconfirmed } = outboxCopy(
-    t,
-    entry,
-    invitation === undefined ? provider : 'imap',
-  );
+  const { status, unconfirmed } = outboxCopy(t, entry, provider);
   const label = t('outbox.rowLabel', {
     subject,
     recipients,
@@ -551,7 +548,7 @@ export function OutboxRow({
         entry={entry}
         actions={actions}
         onOpenInvitation={onOpenInvitation}
-        provider={provider}
+        provider={entry.invitation === undefined ? provider : 'imap'}
       />
     );
   }
