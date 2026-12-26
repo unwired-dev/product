@@ -1,9 +1,10 @@
 /// <reference types="vite/client" />
 import { createHash } from 'node:crypto';
 
+import type { TestConvex } from 'convex-test';
 import type { FunctionArgs, FunctionReturnType } from 'convex/server';
 
-import { convexTest, type TestConvex } from 'convex-test';
+import { convexTest } from 'convex-test';
 
 import type { Id } from '../convex/_generated/dataModel.js';
 
@@ -52,9 +53,11 @@ export const recoveryEnvelope = {
   schemaVersion: 3,
 };
 
+function encode(value: Readonly<Record<string, unknown>>): string {
+  return Buffer.from(JSON.stringify(value), 'utf8').toString('base64url');
+}
+
 export function appleIdentityToken(issuedAt: number): string {
-  const encode = (value: Readonly<Record<string, unknown>>) =>
-    Buffer.from(JSON.stringify(value), 'utf8').toString('base64url');
   return `${encode({ alg: 'RS256', kid: 'apple-key-fixture' })}.${encode({
     aud: 'dev.unwired.mail',
     exp: issuedAt + 600,
@@ -76,8 +79,6 @@ export async function deleteRecentlyAuthenticated(
     issuedAt?: number;
   }> = {},
 ): Promise<Response> {
-  const encode = (value: Readonly<Record<string, unknown>>) =>
-    Buffer.from(JSON.stringify(value), 'utf8').toString('base64url');
   const token = `${encode({ alg: 'RS256' })}.${encode({
     iat: issuedAt,
     iss: identity.issuer,

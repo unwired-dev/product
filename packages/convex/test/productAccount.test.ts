@@ -9,7 +9,7 @@ import { convexTest } from 'convex-test';
 import * as Schema from 'effect/Schema';
 
 import type { Id } from '../convex/_generated/dataModel.js';
-import type { DeviceProof } from './devices.js';
+import type { Client, DeviceProof } from './devices.js';
 
 import { api, internal } from '../convex/_generated/api.js';
 import { env } from '../convex/_generated/server.js';
@@ -299,23 +299,67 @@ async function storedAccountData(t: ReturnType<typeof convexTest>) {
   });
 }
 
-// A deletion request past revocation, so its data batches can run.
-async function deletionDeletingData(
-  asUser: ReturnType<ReturnType<typeof convexTest>['withIdentity']>,
+// A deletion request with its Apple code, stopped after the last step its options name.
+async function deletionRequest(
+  asUser: Client,
   trustedDeviceId: Id<'trustedDevices'>,
+  {
+    attempted = false,
+    released = false,
+    token,
+  }: Readonly<{ attempted?: boolean; released?: boolean; token?: string }> = {},
 ): Promise<Id<'productAccountDeletionRequests'>> {
+  const attemptId = 'deletion-attempt-001';
   const requestId = pendingDeletionRequestId(
     await asUser.mutation(internal.productAccountDeletionData.prepareDeletion, {
-      attemptId: 'deletion-attempt-001',
+      attemptId,
       authorizationCode: 'recent-apple-authorization-code',
       trustedDeviceId,
     }),
   );
+  if (token !== undefined) {
+    await asUser.mutation(
+      internal.productAccountDeletionData.storeRevocationToken,
+      { attemptId, requestId, token: { kind: 'refresh-token', value: token } },
+    );
+  }
+  if (attempted) {
+    await asUser.mutation(
+      internal.productAccountDeletionData.markRevocationAttemptStarted,
+      { attemptId, requestId },
+    );
+  }
+  if (released) {
+    await asUser.mutation(
+      internal.productAccountDeletionData.releaseDeletionAttempt,
+      { attemptId, requestId },
+    );
+  }
+  return requestId;
+}
+
+// A deletion request past revocation, so its data batches can run.
+async function deletionDeletingData(
+  asUser: Client,
+  trustedDeviceId: Id<'trustedDevices'>,
+): Promise<Id<'productAccountDeletionRequests'>> {
+  const requestId = await deletionRequest(asUser, trustedDeviceId);
   await asUser.mutation(
     internal.productAccountDeletionData.markRevocationComplete,
     { attemptId: 'deletion-attempt-001', requestId },
   );
   return requestId;
+}
+
+async function deleteWithAppleCode(
+  asUser: Client,
+  trustedDeviceId: Id<'trustedDevices'>,
+  authorizationCode: string,
+) {
+  return asUser.action(
+    internal.productAccountDeletion.deleteRecentlyAuthenticatedProductAccount,
+    { authorizationCode, trustedDeviceId },
+  );
 }
 
 describe('productAccount.connect', () => {
@@ -2074,13 +2118,10 @@ describe('gmail operational connection registration', () => {
       const { asUser, device: currentDevice } = await signedInDevice();
 
       await expect(
-        asUser.action(
-          internal.productAccountDeletion
-            .deleteRecentlyAuthenticatedProductAccount,
-          {
-            authorizationCode: 'recent-apple-authorization-code',
-            trustedDeviceId: currentDevice.trustedDeviceId,
-          },
+        deleteWithAppleCode(
+          asUser,
+          currentDevice.trustedDeviceId,
+          'recent-apple-authorization-code',
         ),
       ).resolves.toStrictEqual({ deleted: true });
     } finally {
@@ -2270,13 +2311,10 @@ describe('gmail operational connection registration', () => {
     });
 
     await expect(
-      asUser.action(
-        internal.productAccountDeletion
-          .deleteRecentlyAuthenticatedProductAccount,
-        {
-          authorizationCode: 'recent-apple-authorization-code',
-          trustedDeviceId: currentDevice.trustedDeviceId,
-        },
+      deleteWithAppleCode(
+        asUser,
+        currentDevice.trustedDeviceId,
+        'recent-apple-authorization-code',
       ),
     ).resolves.toStrictEqual({ deleted: true });
     await expect(
@@ -2328,13 +2366,10 @@ describe('gmail operational connection registration', () => {
       }),
     ).rejects.toMatchObject({ data: { code: 'PRODUCT_ACCOUNT_DELETED' } });
     await expect(
-      asUser.action(
-        internal.productAccountDeletion
-          .deleteRecentlyAuthenticatedProductAccount,
-        {
-          authorizationCode: 'retry-after-lost-response',
-          trustedDeviceId: currentDevice.trustedDeviceId,
-        },
+      deleteWithAppleCode(
+        asUser,
+        currentDevice.trustedDeviceId,
+        'retry-after-lost-response',
       ),
     ).resolves.toStrictEqual({ deleted: true });
   });
@@ -2646,13 +2681,10 @@ describe('gmail operational connection registration', () => {
     const fetchCallCount = fetchMock.mock.calls.length;
 
     await expect(
-      asUser.action(
-        internal.productAccountDeletion
-          .deleteRecentlyAuthenticatedProductAccount,
-        {
-          authorizationCode: 'recent-apple-authorization-code',
-          trustedDeviceId: currentDevice.trustedDeviceId,
-        },
+      deleteWithAppleCode(
+        asUser,
+        currentDevice.trustedDeviceId,
+        'recent-apple-authorization-code',
       ),
     ).rejects.toThrow('PRODUCT_ACCOUNT_DELETION_ABORTED');
     expect(fetch).toHaveBeenCalledTimes(fetchCallCount + 2);
@@ -2679,13 +2711,10 @@ describe('gmail operational connection registration', () => {
     );
 
     await expect(
-      asUser.action(
-        internal.productAccountDeletion
-          .deleteRecentlyAuthenticatedProductAccount,
-        {
-          authorizationCode: 'recent-apple-authorization-code',
-          trustedDeviceId: currentDevice.trustedDeviceId,
-        },
+      deleteWithAppleCode(
+        asUser,
+        currentDevice.trustedDeviceId,
+        'recent-apple-authorization-code',
       ),
     ).rejects.toThrow(
       'Apple authorization revocation is temporarily unavailable',
@@ -2716,13 +2745,10 @@ describe('gmail operational connection registration', () => {
       return new Response(null, { status: 200 });
     });
     await expect(
-      asUser.action(
-        internal.productAccountDeletion
-          .deleteRecentlyAuthenticatedProductAccount,
-        {
-          authorizationCode: 'replacement-authorization-code',
-          trustedDeviceId: currentDevice.trustedDeviceId,
-        },
+      deleteWithAppleCode(
+        asUser,
+        currentDevice.trustedDeviceId,
+        'replacement-authorization-code',
       ),
     ).resolves.toStrictEqual({ deleted: true });
   });
@@ -2746,13 +2772,10 @@ describe('gmail operational connection registration', () => {
     }
 
     await expect(
-      asUser.action(
-        internal.productAccountDeletion
-          .deleteRecentlyAuthenticatedProductAccount,
-        {
-          authorizationCode: 'recent-apple-authorization-code',
-          trustedDeviceId: currentDevice.trustedDeviceId,
-        },
+      deleteWithAppleCode(
+        asUser,
+        currentDevice.trustedDeviceId,
+        'recent-apple-authorization-code',
       ),
     ).rejects.toThrow(
       'Apple authorization revocation is temporarily unavailable',
@@ -2774,47 +2797,21 @@ describe('gmail operational connection registration', () => {
     expect.assertions(3);
 
     const { asUser, device: currentDevice, t } = await signedInDevice();
-    const prepared = await asUser.mutation(
-      internal.productAccountDeletionData.prepareDeletion,
-      {
-        attemptId: 'deletion-attempt-001',
-        authorizationCode: 'recent-apple-authorization-code',
-        trustedDeviceId: currentDevice.trustedDeviceId,
-      },
-    );
-    const requestId = pendingDeletionRequestId(prepared);
-    await asUser.mutation(
-      internal.productAccountDeletionData.storeRevocationToken,
-      {
-        attemptId: 'deletion-attempt-001',
-        requestId,
-        token: {
-          kind: 'refresh-token',
-          value: 'already-revoked-refresh-token',
-        },
-      },
-    );
-    await asUser.mutation(
-      internal.productAccountDeletionData.markRevocationAttemptStarted,
-      { attemptId: 'deletion-attempt-001', requestId },
-    );
-    await asUser.mutation(
-      internal.productAccountDeletionData.releaseDeletionAttempt,
-      { attemptId: 'deletion-attempt-001', requestId },
-    );
+    await deletionRequest(asUser, currentDevice.trustedDeviceId, {
+      token: 'already-revoked-refresh-token',
+      attempted: true,
+      released: true,
+    });
     vi.mocked(fetch).mockImplementationOnce(async (input) => {
       expect(input).toBe('https://appleid.apple.com/auth/revoke');
       return Response.json({ error: 'invalid_grant' }, { status: 400 });
     });
 
     await expect(
-      asUser.action(
-        internal.productAccountDeletion
-          .deleteRecentlyAuthenticatedProductAccount,
-        {
-          authorizationCode: 'unused-retry-authorization-code',
-          trustedDeviceId: currentDevice.trustedDeviceId,
-        },
+      deleteWithAppleCode(
+        asUser,
+        currentDevice.trustedDeviceId,
+        'unused-retry-authorization-code',
       ),
     ).resolves.toStrictEqual({ deleted: true });
     await expect(
@@ -2826,26 +2823,10 @@ describe('gmail operational connection registration', () => {
     expect.assertions(5);
 
     const { asUser, device: currentDevice, t } = await signedInDevice();
-    const prepared = await asUser.mutation(
-      internal.productAccountDeletionData.prepareDeletion,
-      {
-        attemptId: 'deletion-attempt-001',
-        authorizationCode: 'recent-apple-authorization-code',
-        trustedDeviceId: currentDevice.trustedDeviceId,
-      },
-    );
-    const requestId = pendingDeletionRequestId(prepared);
-    await asUser.mutation(
-      internal.productAccountDeletionData.storeRevocationToken,
-      {
-        attemptId: 'deletion-attempt-001',
-        requestId,
-        token: { kind: 'refresh-token', value: 'revoked-refresh-token' },
-      },
-    );
-    await asUser.mutation(
-      internal.productAccountDeletionData.markRevocationAttemptStarted,
-      { attemptId: 'deletion-attempt-001', requestId },
+    const requestId = await deletionRequest(
+      asUser,
+      currentDevice.trustedDeviceId,
+      { token: 'revoked-refresh-token', attempted: true },
     );
     await asUser.mutation(
       internal.productAccountDeletionData.markRevocationSucceeded,
@@ -2868,13 +2849,10 @@ describe('gmail operational connection registration', () => {
 
     const fetchCallCount = vi.mocked(fetch).mock.calls.length;
     await expect(
-      asUser.action(
-        internal.productAccountDeletion
-          .deleteRecentlyAuthenticatedProductAccount,
-        {
-          authorizationCode: 'unused-retry-authorization-code',
-          trustedDeviceId: currentDevice.trustedDeviceId,
-        },
+      deleteWithAppleCode(
+        asUser,
+        currentDevice.trustedDeviceId,
+        'unused-retry-authorization-code',
       ),
     ).resolves.toStrictEqual({ deleted: true });
     expect(fetch).toHaveBeenCalledTimes(fetchCallCount);
@@ -2888,25 +2866,10 @@ describe('gmail operational connection registration', () => {
     vi.useFakeTimers();
     try {
       const { asUser, device: currentDevice, t } = await signedInDevice();
-      const prepared = await asUser.mutation(
-        internal.productAccountDeletionData.prepareDeletion,
-        {
-          attemptId: 'deletion-attempt-001',
-          authorizationCode: 'recent-apple-authorization-code',
-          trustedDeviceId: currentDevice.trustedDeviceId,
-        },
-      );
-      const requestId = pendingDeletionRequestId(prepared);
-      await asUser.mutation(
-        internal.productAccountDeletionData.storeRevocationToken,
-        {
-          attemptId: 'deletion-attempt-001',
-          requestId,
-          token: {
-            kind: 'refresh-token',
-            value: 'already-revoked-refresh-token',
-          },
-        },
+      const requestId = await deletionRequest(
+        asUser,
+        currentDevice.trustedDeviceId,
+        { token: 'already-revoked-refresh-token' },
       );
       // Apple is unavailable for the first recovery, which keeps the request for the next one.
       vi.mocked(fetch).mockImplementationOnce(
@@ -2952,22 +2915,10 @@ describe('gmail operational connection registration', () => {
     const errors = vi.spyOn(console, 'error').mockReturnValue();
     try {
       const { asUser, device: currentDevice, t } = await signedInDevice();
-      const prepared = await asUser.mutation(
-        internal.productAccountDeletionData.prepareDeletion,
-        {
-          attemptId: 'deletion-attempt-001',
-          authorizationCode: 'recent-apple-authorization-code',
-          trustedDeviceId: currentDevice.trustedDeviceId,
-        },
-      );
-      const requestId = pendingDeletionRequestId(prepared);
-      await asUser.mutation(
-        internal.productAccountDeletionData.storeRevocationToken,
-        {
-          attemptId: 'deletion-attempt-001',
-          requestId,
-          token: { kind: 'refresh-token', value: 'recovery-refresh-token' },
-        },
+      const requestId = await deletionRequest(
+        asUser,
+        currentDevice.trustedDeviceId,
+        { token: 'recovery-refresh-token' },
       );
       vi.stubEnv('APPLE_SIGN_IN_PRIVATE_KEY', '');
 
@@ -3010,20 +2961,7 @@ describe('gmail operational connection registration', () => {
     vi.useFakeTimers();
     try {
       const { asUser, device: currentDevice, t } = await signedInDevice();
-      const prepared = await asUser.mutation(
-        internal.productAccountDeletionData.prepareDeletion,
-        {
-          attemptId: 'deletion-attempt-001',
-          authorizationCode: 'recent-apple-authorization-code',
-          trustedDeviceId: currentDevice.trustedDeviceId,
-        },
-      );
-      const requestId = pendingDeletionRequestId(prepared);
-
-      await asUser.mutation(
-        internal.productAccountDeletionData.markRevocationComplete,
-        { attemptId: 'deletion-attempt-001', requestId },
-      );
+      await deletionDeletingData(asUser, currentDevice.trustedDeviceId);
       await t.finishAllScheduledFunctions(vi.runAllTimers);
 
       await expect(
@@ -3064,18 +3002,9 @@ describe('gmail operational connection registration', () => {
         });
       }
     });
-    const prepared = await asUser.mutation(
-      internal.productAccountDeletionData.prepareDeletion,
-      {
-        attemptId: 'deletion-attempt-001',
-        authorizationCode: 'recent-apple-authorization-code',
-        trustedDeviceId: currentDevice.trustedDeviceId,
-      },
-    );
-    const requestId = pendingDeletionRequestId(prepared);
-    await asUser.mutation(
-      internal.productAccountDeletionData.markRevocationComplete,
-      { attemptId: 'deletion-attempt-001', requestId },
+    const requestId = await deletionDeletingData(
+      asUser,
+      currentDevice.trustedDeviceId,
     );
 
     await expect(
@@ -3402,22 +3331,12 @@ describe('gmail operational connection registration', () => {
   });
 
   it('resumes committed deletion after cleanup already removed its trusted device', async () => {
-    expect.assertions(3);
+    expect.assertions(2);
 
     const { asUser, device: currentDevice, t } = await signedInDevice();
-    const prepared = await asUser.mutation(
-      internal.productAccountDeletionData.prepareDeletion,
-      {
-        attemptId: 'deletion-attempt-001',
-        authorizationCode: 'recent-apple-authorization-code',
-        trustedDeviceId: currentDevice.trustedDeviceId,
-      },
-    );
-    expect(prepared).toMatchObject({ state: 'pending' });
-    const requestId = pendingDeletionRequestId(prepared);
-    await asUser.mutation(
-      internal.productAccountDeletionData.markRevocationComplete,
-      { attemptId: 'deletion-attempt-001', requestId },
+    const requestId = await deletionDeletingData(
+      asUser,
+      currentDevice.trustedDeviceId,
     );
     await asUser.mutation(internal.productAccountDeletionData.deleteNextBatch, {
       requestId,
@@ -3426,13 +3345,10 @@ describe('gmail operational connection registration', () => {
       t.run(async (ctx) => ctx.db.query('trustedDevices').collect()),
     ).resolves.toStrictEqual([]);
     await expect(
-      asUser.action(
-        internal.productAccountDeletion
-          .deleteRecentlyAuthenticatedProductAccount,
-        {
-          authorizationCode: 'unused-retry-authorization-code',
-          trustedDeviceId: currentDevice.trustedDeviceId,
-        },
+      deleteWithAppleCode(
+        asUser,
+        currentDevice.trustedDeviceId,
+        'unused-retry-authorization-code',
       ),
     ).resolves.toStrictEqual({ deleted: true });
   });
@@ -3442,30 +3358,10 @@ describe('gmail operational connection registration', () => {
     vi.useFakeTimers();
     try {
       const { asUser, device: currentDevice, t } = await signedInDevice();
-      const first = await asUser.mutation(
-        internal.productAccountDeletionData.prepareDeletion,
-        {
-          attemptId: 'deletion-attempt-001',
-          authorizationCode: 'recent-apple-authorization-code',
-          trustedDeviceId: currentDevice.trustedDeviceId,
-        },
-      );
-      const requestId = pendingDeletionRequestId(first);
-      await asUser.mutation(
-        internal.productAccountDeletionData.storeRevocationToken,
-        {
-          attemptId: 'deletion-attempt-001',
-          requestId,
-          token: { kind: 'refresh-token', value: 'apple-refresh-token' },
-        },
-      );
-      await asUser.mutation(
-        internal.productAccountDeletionData.markRevocationAttemptStarted,
-        { attemptId: 'deletion-attempt-001', requestId },
-      );
-      await asUser.mutation(
-        internal.productAccountDeletionData.releaseDeletionAttempt,
-        { attemptId: 'deletion-attempt-001', requestId },
+      const requestId = await deletionRequest(
+        asUser,
+        currentDevice.trustedDeviceId,
+        { token: 'apple-refresh-token', attempted: true, released: true },
       );
       await expect(
         asUser.mutation(
@@ -3504,27 +3400,10 @@ describe('gmail operational connection registration', () => {
     vi.useFakeTimers();
     try {
       const { asUser, device, t } = await signedInDevice();
-      const prepared = await asUser.mutation(
-        internal.productAccountDeletionData.prepareDeletion,
-        {
-          attemptId: 'deletion-attempt-001',
-          authorizationCode: 'recent-apple-authorization-code',
-          trustedDeviceId: device.trustedDeviceId,
-        },
-      );
-      const requestId = pendingDeletionRequestId(prepared);
-      await asUser.mutation(
-        internal.productAccountDeletionData.storeRevocationToken,
-        {
-          attemptId: 'deletion-attempt-001',
-          requestId,
-          token: { kind: 'refresh-token', value: 'apple-refresh-token' },
-        },
-      );
-      await asUser.mutation(
-        internal.productAccountDeletionData.markRevocationAttemptStarted,
-        { attemptId: 'deletion-attempt-001', requestId },
-      );
+      const requestId = await deletionRequest(asUser, device.trustedDeviceId, {
+        token: 'apple-refresh-token',
+        attempted: true,
+      });
 
       vi.setSystemTime(Date.now() + 24 * 60 * 60 * 1000);
       await asUser.mutation(
@@ -3557,19 +3436,9 @@ describe('gmail operational connection registration', () => {
     vi.useFakeTimers();
     try {
       const { asUser, device, t } = await signedInDevice();
-      const prepared = await asUser.mutation(
-        internal.productAccountDeletionData.prepareDeletion,
-        {
-          attemptId: 'deletion-attempt-001',
-          authorizationCode: 'recent-apple-authorization-code',
-          trustedDeviceId: device.trustedDeviceId,
-        },
-      );
-      const requestId = pendingDeletionRequestId(prepared);
-      await asUser.mutation(
-        internal.productAccountDeletionData.releaseDeletionAttempt,
-        { attemptId: 'deletion-attempt-001', requestId },
-      );
+      const requestId = await deletionRequest(asUser, device.trustedDeviceId, {
+        released: true,
+      });
 
       vi.setSystemTime(Date.now() + 24 * 60 * 60 * 1000);
       await asUser.mutation(
@@ -3592,31 +3461,11 @@ describe('gmail operational connection registration', () => {
     vi.useFakeTimers();
     try {
       const { asUser, device, t } = await signedInDevice();
-      const prepared = await asUser.mutation(
-        internal.productAccountDeletionData.prepareDeletion,
-        {
-          attemptId: 'deletion-attempt-001',
-          authorizationCode: 'recent-apple-authorization-code',
-          trustedDeviceId: device.trustedDeviceId,
-        },
-      );
-      const requestId = pendingDeletionRequestId(prepared);
-      await asUser.mutation(
-        internal.productAccountDeletionData.storeRevocationToken,
-        {
-          attemptId: 'deletion-attempt-001',
-          requestId,
-          token: { kind: 'refresh-token', value: 'apple-refresh-token' },
-        },
-      );
-      await asUser.mutation(
-        internal.productAccountDeletionData.markRevocationAttemptStarted,
-        { attemptId: 'deletion-attempt-001', requestId },
-      );
-      await asUser.mutation(
-        internal.productAccountDeletionData.releaseDeletionAttempt,
-        { attemptId: 'deletion-attempt-001', requestId },
-      );
+      const requestId = await deletionRequest(asUser, device.trustedDeviceId, {
+        token: 'apple-refresh-token',
+        attempted: true,
+        released: true,
+      });
 
       vi.setSystemTime(Date.now() + 24 * 60 * 60 * 1000);
       await asUser.mutation(
@@ -3642,23 +3491,9 @@ describe('gmail operational connection registration', () => {
     vi.useFakeTimers();
     try {
       const { asUser, device, t } = await signedInDevice();
-      const prepared = await asUser.mutation(
-        internal.productAccountDeletionData.prepareDeletion,
-        {
-          attemptId: 'deletion-attempt-001',
-          authorizationCode: 'recent-apple-authorization-code',
-          trustedDeviceId: device.trustedDeviceId,
-        },
-      );
-      const requestId = pendingDeletionRequestId(prepared);
-      await asUser.mutation(
-        internal.productAccountDeletionData.storeRevocationToken,
-        {
-          attemptId: 'deletion-attempt-001',
-          requestId,
-          token: { kind: 'refresh-token', value: 'apple-refresh-token' },
-        },
-      );
+      const requestId = await deletionRequest(asUser, device.trustedDeviceId, {
+        token: 'apple-refresh-token',
+      });
 
       vi.setSystemTime(Date.now() + 24 * 60 * 60 * 1000);
       await t.finishAllScheduledFunctions(vi.runAllTimers);
@@ -3773,13 +3608,10 @@ describe('gmail operational connection registration', () => {
     const { asUser, device: currentDevice, t } = await signedInDevice();
     const fetchMock = vi.mocked(fetch);
     const deleteWithCode = (authorizationCode: string) =>
-      asUser.action(
-        internal.productAccountDeletion
-          .deleteRecentlyAuthenticatedProductAccount,
-        {
-          authorizationCode,
-          trustedDeviceId: currentDevice.trustedDeviceId,
-        },
+      deleteWithAppleCode(
+        asUser,
+        currentDevice.trustedDeviceId,
+        authorizationCode,
       );
 
     // Wrong subject or wrong configured audience
