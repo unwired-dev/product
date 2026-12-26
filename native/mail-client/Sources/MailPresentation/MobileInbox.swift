@@ -40,6 +40,29 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
       [.foregroundColor: UIColor.label.withAlphaComponent(0.85), .font: font], for: .normal)
   }()
 
+  extension MobileScene {
+    enum Page { case list, reader, settings }
+
+    /// The pages over Mailboxes in iPhone's one stack: the list and the reader, or Settings over
+    /// either.
+    var pages: [Page] {
+      get {
+        var pages = [Page]()
+        if !showsMailboxes {
+          pages.append(.list)
+          if inbox.selected != nil { pages.append(.reader) }
+        }
+        if account, UIDevice.current.userInterfaceIdiom == .phone { pages.append(.settings) }
+        return pages
+      }
+      set {
+        if account, !newValue.contains(.settings) { account = false }
+        if inbox.selected != nil, !newValue.contains(.reader) { inbox.select(nil) }
+        if showsMailboxes == newValue.contains(.list) { showsMailboxes.toggle() }
+      }
+    }
+  }
+
   private extension MobileScene {
     var presentsSettingsCover: Bool {
       account && (!compact || UIDevice.current.userInterfaceIdiom == .pad)

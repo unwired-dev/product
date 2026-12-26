@@ -314,8 +314,11 @@ public struct InboxConnection: Identifiable {
 }
 
 #if os(iOS)
-  /// A page over Mailboxes in iPhone's stack.
-  private enum MobilePage { case list, reader, settings }
+  /// A pushed page's closure does not redraw when a model it read changes. A view of its own does.
+  private struct PushedPage<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+    var body: some View { content() }
+  }
 #endif
 
 struct MailWindow<Document: View, Settings: View>: View {
@@ -479,31 +482,19 @@ struct MailWindow<Document: View, Settings: View>: View {
       let attempt: Int
     }
 
-    /// iPhone's one stack: Mailboxes, the list and the reader, or Settings over either.
-    ///
-    /// Each page is a value in the path. With `navigationDestination(isPresented:)`, SwiftUI asked
-    /// for the pages again and again in the launch's first frame, for seconds on a busy CPU (#4724).
+    /// Each page is a value in the scene's path. When four `navigationDestination(isPresented:)`
+    /// pushed them, SwiftUI asked for them again and again in the launch's first frame, for seconds
+    /// on a busy CPU (#4724).
     private func stack(_ mobile: MobileScene) -> some View {
-      let path = Binding<[MobilePage]> {
-        var path = [MobilePage]()
-        if !mobile.showsMailboxes {
-          path.append(.list)
-          if model.selected != nil { path.append(.reader) }
-        }
-        if UIDevice.current.userInterfaceIdiom == .phone, mobile.account { path.append(.settings) }
-        return path
-      } set: { path in
-        if mobile.account && !path.contains(.settings) { mobile.account = false }
-        if model.selected != nil && !path.contains(.reader) { model.select(nil) }
-        if mobile.showsMailboxes == path.contains(.list) { mobile.showsMailboxes.toggle() }
-      }
-      return NavigationStack(path: path) {
+      NavigationStack(path: Bindable(mobile).pages) {
         MobileMailboxes(scene: mobile)
-          .navigationDestination(for: MobilePage.self) { page in
-            switch page {
-            case .list: list(mobile)
-            case .reader: detail()
-            case .settings: settings()
+          .navigationDestination(for: MobileScene.Page.self) { page in
+            PushedPage {
+              switch page {
+              case .list: list(mobile)
+              case .reader: detail()
+              case .settings: settings()
+              }
             }
           }
       }
