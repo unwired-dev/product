@@ -92,13 +92,15 @@ async function approvalStillTrusted(
   pendingDevice: Readonly<Doc<'pendingDevices'>>,
 ): Promise<boolean> {
   const { approval } = pendingDevice;
-  return (
-    approval !== undefined &&
-    approval.keyVersion === newestProductSyncKeyEpoch(account) &&
-    // Removing a Trusted Device deletes its row.
-    (await ctx.db.get('trustedDevices', approval.approvedByTrustedDeviceId))
-      ?.productAccountId === account.productAccountId
+  if (approval?.keyVersion !== newestProductSyncKeyEpoch(account)) {
+    return false;
+  }
+  // Removing a Trusted Device deletes its row.
+  const approver = await ctx.db.get(
+    'trustedDevices',
+    approval.approvedByTrustedDeviceId,
   );
+  return approver?.productAccountId === account.productAccountId;
 }
 
 const trustedProofArgs = {

@@ -555,6 +555,28 @@ describe('pending device admission', () => {
     });
   });
 
+  it('voids an approval when its approver signs out, which keeps the key epoch', async () => {
+    expect.hasAssertions();
+
+    const { asUser, newcomer } = await enrollmentAccount();
+    const other = await pendingDevice(asUser, 'installation-003', 'ios');
+    await recover(asUser, other);
+    const approver = await admit(asUser, other);
+    await request(asUser, newcomer);
+    await approve(asUser, approver, { device: newcomer });
+    await asUser.mutation(api.productAccount.unregisterTrustedDevice, {
+      ...approver.proof,
+      deviceIdentifier: approver.deviceIdentifier,
+    });
+
+    await expect(status(asUser, newcomer)).resolves.toStrictEqual({
+      state: 'cancelled',
+    });
+    await expect(complete(asUser, newcomer)).resolves.toStrictEqual({
+      admitted: false,
+    });
+  });
+
   it('declines a request so the device asks again with a new key', async () => {
     expect.hasAssertions();
 
