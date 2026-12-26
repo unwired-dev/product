@@ -169,16 +169,19 @@ test('pre-handoff stops background parallel checks and their descendants when te
   }
   assert.equal(existsSync(started), true);
   child.kill('SIGTERM');
-  const [status] = await once(child, 'close');
+  // The descendant ends by itself after 60 s, so the limit stays below that.
+  const [status] = await once(child, 'exit', {
+    signal: AbortSignal.timeout(30_000),
+  });
   assert.notEqual(status, 0);
   const descendant = Number(readFileSync(started, 'utf8'));
-  const running = () => {
-    try {
-      return process.kill(descendant, 0);
-    } catch {
-      return false;
-    }
-  };
+  // A container without a reaping PID 1 keeps the ended process as a zombie (Z).
+  const running = () =>
+    /^[^Z]/u.test(
+      spawnSync('ps', ['-o', 'stat=', '-p', String(descendant)], {
+        encoding: 'utf8',
+      }).stdout.trim(),
+    );
   t.after(() => running() && process.kill(descendant, 'SIGKILL'));
   const reaped = Date.now() + 2000;
   while (running() && Date.now() < reaped) {
