@@ -954,6 +954,9 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
       try $0.descriptorEpochs?[$0.ring.identifier("mailbox", receipt.account)]
     }
     if next.connection(id) == nil {
+      // Its route's queued removal would delete the one it registers now.
+      let route = Self.relayConnection(account: product.productAccountId, subject: receipt.subject)
+      next.pushRouteRemovals?.removeAll { $0 == route }
       next.connections += [
         MailboxConnection(
           credential: credential, receipt: receipt, imap: imap, smtp: smtp,
