@@ -311,7 +311,11 @@ const syncStatusOf = (
   if (attention.length > 0) {
     const limits = attention.map(({ state }) => limitOf(state));
     const [only] = limits;
-    if (!limits.every((limit) => limit !== undefined)) {
+    // Locked or failed storage needs attention that Gmail's pause would not say.
+    const storage = shown.some(
+      ({ state }) => state.kind === 'locked' || state.kind === 'failed',
+    );
+    if (storage || !limits.every((limit) => limit !== undefined)) {
       return { kind: 'attention', count: attention.length };
     }
     return limits.length === 1 && only?.until !== undefined
@@ -414,14 +418,10 @@ const useWaited = (progressing: boolean) => {
 const inToolbar = (toolbar: Details | undefined, said: Shown) =>
   toolbar !== undefined && said.kind === 'paused';
 
-// Gmail's time as a clock time in the device's current zone: the list's formats name days in UTC.
+// Gmail's time as the list writes times of day.
 const useClockTime = () => {
-  const { settings } = useLocalization();
-  return (iso: string) =>
-    new Intl.DateTimeFormat(settings.locale, {
-      hour: 'numeric',
-      minute: '2-digit',
-    }).format(Date.parse(iso));
+  const { time } = useMessageDateFormats();
+  return (iso: string) => time.format(Date.parse(iso));
 };
 
 type Details = readonly [shown: boolean, show: (shown: boolean) => void];
