@@ -1,4 +1,5 @@
 import type { Draft } from '../src/drafts.ts';
+import type { RegistrationSnapshot } from '../src/registration.ts';
 import type { SyntheticProductSync } from '../src/testing/drafts.ts';
 
 import { createMailboxes } from '../src/mailboxes.ts';
@@ -17,17 +18,53 @@ export type Device = Awaited<ReturnType<typeof device>>;
 
 export const account = 'account-a';
 
-// A Trusted Device that sends through `gmail`, the mailbox every device of the account connects.
-export async function sender(
-  server: Readonly<SyntheticProductSync>,
-  gmail: Parameters<typeof syntheticConnections>[0][string],
-  name: string,
+// Two Standards-Based Mailbox Connections; each has its own IMAP and SMTP server.
+export const work = {
+  id: 'connection-work',
+  address: 'alex@work.example.invalid',
+};
+export const home = {
+  id: 'connection-home',
+  address: 'alex@home.example.invalid',
+};
+
+// An IMAP connection as registration lists it, without a submission server unless `smtp`.
+export const imapListed = (mailbox: Readonly<typeof work>, smtp: boolean) => {
+  const { address: username } = mailbox;
+  return {
+    ...mailbox,
+    provider: 'imap',
+    state: 'connected',
+    imap: { host: 'imap.example.invalid', port: 993, username },
+    ...(smtp
+      ? {
+          smtp: {
+            host: 'smtp.example.invalid',
+            port: 465,
+            security: 'tls',
+            username,
+          },
+        }
+      : {}),
+  };
+};
+export const imapSnapshot = (
+  smtp = true,
+  mailboxes: ReadonlyArray<Readonly<typeof work>> = [work, home],
+): RegistrationSnapshot => ({
+  kind: 'connected',
+  productAccountId: account,
+  signInProvider: 'google',
+  mailboxes: JSON.stringify(mailboxes.map((each) => imapListed(each, smtp))),
+});
+
+// The Outbox of a device that sends through `connections`, disposed once the test finishes.
+export async function sendingFrom(
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- The device's synthetic storage is mutable.
+  phone: Device,
+  connections: Parameters<typeof createMailboxes>[0],
 ) {
-  const phone = await device(server, account, name);
-  const mailboxes = createMailboxes(
-    syntheticConnections({ [alex.id]: gmail }),
-    phone.registration,
-  );
+  const mailboxes = createMailboxes(connections, phone.registration);
   await mailboxes.load();
   const open = () =>
     createOutbox({
@@ -37,6 +74,9 @@ export async function sender(
       claims: phone.storage.delivery,
     });
   let outbox = open();
+  onTestFinished(() => {
+    outbox.dispose();
+  });
   return {
     ...phone,
     mailboxes,
@@ -54,6 +94,38 @@ export async function sender(
     },
   };
 }
+
+// A Trusted Device that sends through `gmail`, the mailbox every device of the account connects.
+export const sender = async (
+  server: Readonly<SyntheticProductSync>,
+  gmail: Parameters<typeof syntheticConnections>[0][string],
+  name: string,
+) =>
+  sendingFrom(
+    await device(server, account, name),
+    syntheticConnections({ [alex.id]: gmail }),
+  );
+
+// The clock every journey of a suite runs on, set to `start` before each test. Call it at the top
+// of the file.
+export const controlledClock = (start: number) => {
+  const clock = { now: start };
+  // oxlint-disable-next-line vitest/no-hooks -- Every journey runs on the same controlled clock.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    clock.now = start;
+    vi.setSystemTime(start);
+  });
+  // oxlint-disable-next-line vitest/no-hooks -- Every journey runs on the same controlled clock.
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+  const later = (milliseconds: number) => {
+    clock.now += milliseconds;
+    vi.setSystemTime(clock.now);
+  };
+  return { clock, later };
+};
 
 // Synthetic Gmail and Product Sync shared by the account's devices. Gmail reads each sent file's
 // bytes from whichever device's Draft storage holds them, as that device's native code would.

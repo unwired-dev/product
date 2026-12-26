@@ -47,27 +47,23 @@ describe('outbox execution opportunities', () => {
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
     const { server, gmail } = sharedAccount();
     const phone = await sender(server, gmail, 'phone');
-    try {
-      const id = await addressed(phone);
-      server.setReachable(false);
-      await phone.outbox.send(() => phone.draft(id));
-      await vi.advanceTimersByTimeAsync(undoSendWindow);
-      expect(phone.drafts.getOutbox()).toMatchObject([
-        { id, state: 'queued', problem: 'offline' },
-      ]);
-      expect(gmail.sends).toHaveLength(0);
+    const id = await addressed(phone);
+    server.setReachable(false);
+    await phone.outbox.send(() => phone.draft(id));
+    await vi.advanceTimersByTimeAsync(undoSendWindow);
+    expect(phone.drafts.getOutbox()).toMatchObject([
+      { id, state: 'queued', problem: 'offline' },
+    ]);
+    expect(gmail.sends).toHaveLength(0);
 
-      server.setReachable(true);
-      // Foreground registration invalidates native scopes while retaining the same connection.
-      gmail.reselect(alex.address);
-      await vi.advanceTimersByTimeAsync(60_000);
-      expect(gmail.sends).toHaveLength(1);
-      expect(phone.drafts.getOutbox()).toStrictEqual([]);
-      await vi.advanceTimersByTimeAsync(30_000);
-      expect(gmail.sends).toHaveLength(1);
-    } finally {
-      phone.outbox.dispose();
-    }
+    server.setReachable(true);
+    // Foreground registration invalidates native scopes while retaining the same connection.
+    gmail.reselect(alex.address);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(gmail.sends).toHaveLength(1);
+    expect(phone.drafts.getOutbox()).toStrictEqual([]);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(gmail.sends).toHaveLength(1);
   });
 
   it('keeps a pre-handoff refusal queued on reopen while mailbox recovery is still reading', async () => {
@@ -114,36 +110,32 @@ describe('outbox execution opportunities', () => {
     expect.hasAssertions();
     const { server, gmail } = sharedAccount();
     const phone = await sender(server, gmail, 'phone');
-    try {
-      const undone = await addressed(phone);
-      await phone.outbox.send(() => phone.draft(undone));
-      phone.outbox.pause();
-      vi.setSystemTime(Date.now() + undoSendWindow - 1);
-      await phone.outbox.process();
-      expect(gmail.sends).toHaveLength(0);
-      await expect(phone.outbox.undo(undone)).resolves.toBe(undone);
+    const undone = await addressed(phone);
+    await phone.outbox.send(() => phone.draft(undone));
+    phone.outbox.pause();
+    vi.setSystemTime(Date.now() + undoSendWindow - 1);
+    await phone.outbox.process();
+    expect(gmail.sends).toHaveLength(0);
+    await expect(phone.outbox.undo(undone)).resolves.toBe(undone);
 
-      const id = await addressed(phone);
-      await phone.outbox.send(() => phone.draft(id));
-      const deadline = present(
-        phone.drafts.getOutbox()[0],
-        'queued intent',
-      ).sendAt;
-      await phone.outbox.resume();
-      expect(phone.drafts.getOutbox()).toMatchObject([
-        { id, state: 'waiting', sendAt: deadline },
-      ]);
-      phone.outbox.pause();
-      vi.setSystemTime(deadline + 60_000);
-      await phone.outbox.process();
-      expect(gmail.sends).toHaveLength(0);
-      await phone.outbox.resume();
-      await phone.outbox.resume();
-      expect(gmail.sends).toHaveLength(1);
-      expect(phone.drafts.getOutbox()).toStrictEqual([]);
-    } finally {
-      phone.outbox.dispose();
-    }
+    const id = await addressed(phone);
+    await phone.outbox.send(() => phone.draft(id));
+    const deadline = present(
+      phone.drafts.getOutbox()[0],
+      'queued intent',
+    ).sendAt;
+    await phone.outbox.resume();
+    expect(phone.drafts.getOutbox()).toMatchObject([
+      { id, state: 'waiting', sendAt: deadline },
+    ]);
+    phone.outbox.pause();
+    vi.setSystemTime(deadline + 60_000);
+    await phone.outbox.process();
+    expect(gmail.sends).toHaveLength(0);
+    await phone.outbox.resume();
+    await phone.outbox.resume();
+    expect(gmail.sends).toHaveLength(1);
+    expect(phone.drafts.getOutbox()).toStrictEqual([]);
   });
 
   it('cancels the wake while paused or disposed and wakes once at the original deadline after resume', async () => {
@@ -151,32 +143,28 @@ describe('outbox execution opportunities', () => {
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
     const { server, gmail } = sharedAccount();
     const phone = await sender(server, gmail, 'phone');
-    try {
-      const id = await addressed(phone);
-      // Draft synchronization keeps its own pending timer; the rest is the Outbox's wake.
-      const others = vi.getTimerCount();
-      await phone.outbox.send(() => phone.draft(id));
-      expect(vi.getTimerCount()).toBe(others + 1);
-      await vi.advanceTimersByTimeAsync(4000);
-      phone.outbox.pause();
-      expect(vi.getTimerCount()).toBe(others);
-      await vi.advanceTimersByTimeAsync(2000);
-      await phone.outbox.resume();
-      expect(vi.getTimerCount()).toBe(others + 1);
-      await vi.advanceTimersByTimeAsync(undoSendWindow - 6001);
-      expect(gmail.sends).toHaveLength(0);
-      await vi.advanceTimersByTimeAsync(1);
-      expect(gmail.sends).toHaveLength(1);
-      expect(vi.getTimerCount()).toBe(others);
+    const id = await addressed(phone);
+    // Draft synchronization keeps its own pending timer; the rest is the Outbox's wake.
+    const others = vi.getTimerCount();
+    await phone.outbox.send(() => phone.draft(id));
+    expect(vi.getTimerCount()).toBe(others + 1);
+    await vi.advanceTimersByTimeAsync(4000);
+    phone.outbox.pause();
+    expect(vi.getTimerCount()).toBe(others);
+    await vi.advanceTimersByTimeAsync(2000);
+    await phone.outbox.resume();
+    expect(vi.getTimerCount()).toBe(others + 1);
+    await vi.advanceTimersByTimeAsync(undoSendWindow - 6001);
+    expect(gmail.sends).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(gmail.sends).toHaveLength(1);
+    expect(vi.getTimerCount()).toBe(others);
 
-      const second = await addressed(phone);
-      await phone.outbox.send(() => phone.draft(second));
-      expect(vi.getTimerCount()).toBe(others + 1);
-      phone.outbox.dispose();
-      expect(vi.getTimerCount()).toBe(others);
-    } finally {
-      phone.outbox.dispose();
-    }
+    const second = await addressed(phone);
+    await phone.outbox.send(() => phone.draft(second));
+    expect(vi.getTimerCount()).toBe(others + 1);
+    phone.outbox.dispose();
+    expect(vi.getTimerCount()).toBe(others);
   });
 
   it.each(['queued', 'unknown'] as const)(
@@ -185,51 +173,47 @@ describe('outbox execution opportunities', () => {
       expect.hasAssertions();
       const { server, gmail } = sharedAccount();
       const phone = await sender(server, gmail, 'phone');
+      const id = await addressed(phone);
+      await phone.outbox.send(() => phone.draft(id));
+      vi.setSystemTime(Date.now() + undoSendWindow);
+      if (state === 'unknown') {
+        gmail.failSend({ lost: true });
+        const submit = gmail.native.gmailSend;
+        gmail.native.gmailSend = async (...args) => {
+          try {
+            return await submit(...args);
+          } finally {
+            phone.outbox.pause();
+          }
+        };
+        await phone.outbox.process();
+        gmail.native.gmailSend = submit;
+      } else {
+        phone.outbox.pause();
+      }
+      phone.outbox.dispose();
+      phone.storage.relaunch();
+      const drafts = createDrafts(phone.storage.native, phone.registration);
+      await drafts.load();
+      expect(drafts.getOutbox()).toMatchObject([
+        { id, state: state === 'queued' ? 'waiting' : 'unknown' },
+      ]);
+      const mailboxes = createMailboxes(
+        syntheticConnections({ [alex.id]: gmail }),
+        phone.registration,
+      );
+      const recovered = createOutbox({
+        drafts,
+        mailboxes,
+        registration: phone.registration,
+        claims: phone.storage.delivery,
+      });
       try {
-        const id = await addressed(phone);
-        await phone.outbox.send(() => phone.draft(id));
-        vi.setSystemTime(Date.now() + undoSendWindow);
-        if (state === 'unknown') {
-          gmail.failSend({ lost: true });
-          const submit = gmail.native.gmailSend;
-          gmail.native.gmailSend = async (...args) => {
-            try {
-              return await submit(...args);
-            } finally {
-              phone.outbox.pause();
-            }
-          };
-          await phone.outbox.process();
-          gmail.native.gmailSend = submit;
-        } else {
-          phone.outbox.pause();
-        }
-        phone.outbox.dispose();
-        phone.storage.relaunch();
-        const drafts = createDrafts(phone.storage.native, phone.registration);
-        await drafts.load();
-        expect(drafts.getOutbox()).toMatchObject([
-          { id, state: state === 'queued' ? 'waiting' : 'unknown' },
-        ]);
-        const mailboxes = createMailboxes(
-          syntheticConnections({ [alex.id]: gmail }),
-          phone.registration,
-        );
-        const recovered = createOutbox({
-          drafts,
-          mailboxes,
-          registration: phone.registration,
-          claims: phone.storage.delivery,
-        });
-        try {
-          await recovered.process();
-          expect(gmail.sends).toHaveLength(1);
-          expect(drafts.getOutbox()).toStrictEqual([]);
-        } finally {
-          recovered.dispose();
-        }
+        await recovered.process();
+        expect(gmail.sends).toHaveLength(1);
+        expect(drafts.getOutbox()).toStrictEqual([]);
       } finally {
-        phone.outbox.dispose();
+        recovered.dispose();
       }
     },
   );
@@ -246,55 +230,49 @@ describe('outbox execution opportunities', () => {
       expect.hasAssertions();
       const { server, gmail } = sharedAccount();
       const phone = await sender(server, gmail, 'phone');
-      try {
-        const id = await addressed(phone);
-        await phone.outbox.send(() => phone.draft(id));
-        const gate = pauseGate();
-        const claims = present(phone.storage.delivery, 'delivery claims');
-        const claim = claims.claimDraftDelivery;
-        const commit = phone.storage.native.commitDrafts;
-        if (boundary === 'handoff') {
-          vi.spyOn(phone.storage.native, 'commitDrafts').mockImplementation(
-            async (...args) => {
-              const reply = await commit(...args);
-              if (args[2].document.includes('"state":"sending"')) {
-                await gate.pass();
-              }
-              return reply;
-            },
-          );
-        } else {
-          vi.spyOn(claims, 'claimDraftDelivery').mockImplementation(
-            async (...args) => {
-              const reply = await claim(...args);
+      const id = await addressed(phone);
+      await phone.outbox.send(() => phone.draft(id));
+      const gate = pauseGate();
+      const claims = present(phone.storage.delivery, 'delivery claims');
+      const claim = claims.claimDraftDelivery;
+      const commit = phone.storage.native.commitDrafts;
+      if (boundary === 'handoff') {
+        vi.spyOn(phone.storage.native, 'commitDrafts').mockImplementation(
+          async (...args) => {
+            const reply = await commit(...args);
+            if (args[2].document.includes('"state":"sending"')) {
               await gate.pass();
-              return reply;
-            },
-          );
-        }
-        vi.setSystemTime(Date.now() + undoSendWindow);
-        const processing = phone.outbox.process();
-        await gate.reached;
-        if (boundary === 'dispose') {
-          phone.outbox.dispose();
-        } else {
-          phone.outbox.pause();
-        }
-        const resuming = resumeEarly
-          ? phone.outbox.resume()
-          : Promise.resolve();
-        gate.open();
-        await processing;
-        await resuming;
-        expect(gmail.sends).toHaveLength(resumeEarly ? 1 : 0);
-        expect(phone.drafts.getOutbox()).toMatchObject(
-          resumeEarly ? [] : [{ id, state: 'queued', claim: 'held' }],
+            }
+            return reply;
+          },
         );
-        await phone.outbox.resume();
-        expect(gmail.sends).toHaveLength(boundary === 'dispose' ? 0 : 1);
-      } finally {
-        phone.outbox.dispose();
+      } else {
+        vi.spyOn(claims, 'claimDraftDelivery').mockImplementation(
+          async (...args) => {
+            const reply = await claim(...args);
+            await gate.pass();
+            return reply;
+          },
+        );
       }
+      vi.setSystemTime(Date.now() + undoSendWindow);
+      const processing = phone.outbox.process();
+      await gate.reached;
+      if (boundary === 'dispose') {
+        phone.outbox.dispose();
+      } else {
+        phone.outbox.pause();
+      }
+      const resuming = resumeEarly ? phone.outbox.resume() : Promise.resolve();
+      gate.open();
+      await processing;
+      await resuming;
+      expect(gmail.sends).toHaveLength(resumeEarly ? 1 : 0);
+      expect(phone.drafts.getOutbox()).toMatchObject(
+        resumeEarly ? [] : [{ id, state: 'queued', claim: 'held' }],
+      );
+      await phone.outbox.resume();
+      expect(gmail.sends).toHaveLength(boundary === 'dispose' ? 0 : 1);
     },
   );
 
@@ -304,35 +282,31 @@ describe('outbox execution opportunities', () => {
       expect.hasAssertions();
       const { server, gmail } = sharedAccount();
       const phone = await sender(server, gmail, 'phone');
-      try {
-        const first = await addressed(phone);
-        const second = await addressed(phone);
-        await phone.outbox.send(() => phone.draft(first));
-        await phone.outbox.send(() => phone.draft(second));
-        if (lost) {
-          gmail.failSend({ lost: true });
-        }
-        const { gate, submit } = holdSubmit(gmail);
-        vi.setSystemTime(Date.now() + undoSendWindow);
-        const processing = phone.outbox.process();
-        await gate.reached;
-        phone.outbox.pause();
-        gate.open();
-        await processing;
-        expect(gmail.sends).toHaveLength(1);
-        expect(phone.drafts.getOutbox()).toMatchObject([
-          ...(lost ? [{ id: first, state: 'unknown' }] : []),
-          { id: second, state: 'waiting' },
-        ]);
-        gmail.native.gmailSend = submit;
-        await phone.outbox.resume();
-        await phone.relaunch();
-        await phone.outbox.process();
-        expect(gmail.sends).toHaveLength(2);
-        expect(phone.drafts.getOutbox()).toStrictEqual([]);
-      } finally {
-        phone.outbox.dispose();
+      const first = await addressed(phone);
+      const second = await addressed(phone);
+      await phone.outbox.send(() => phone.draft(first));
+      await phone.outbox.send(() => phone.draft(second));
+      if (lost) {
+        gmail.failSend({ lost: true });
       }
+      const { gate, submit } = holdSubmit(gmail);
+      vi.setSystemTime(Date.now() + undoSendWindow);
+      const processing = phone.outbox.process();
+      await gate.reached;
+      phone.outbox.pause();
+      gate.open();
+      await processing;
+      expect(gmail.sends).toHaveLength(1);
+      expect(phone.drafts.getOutbox()).toMatchObject([
+        ...(lost ? [{ id: first, state: 'unknown' }] : []),
+        { id: second, state: 'waiting' },
+      ]);
+      gmail.native.gmailSend = submit;
+      await phone.outbox.resume();
+      await phone.relaunch();
+      await phone.outbox.process();
+      expect(gmail.sends).toHaveLength(2);
+      expect(phone.drafts.getOutbox()).toStrictEqual([]);
     },
   );
 
@@ -342,33 +316,29 @@ describe('outbox execution opportunities', () => {
       expect.hasAssertions();
       const { server, gmail } = sharedAccount();
       const phone = await sender(server, gmail, 'phone');
-      try {
-        const id = await addressed(phone);
-        await phone.outbox.send(() => phone.draft(id));
-        const claims = present(phone.storage.delivery, 'claims');
-        const claim = claims.claimDraftDelivery;
-        vi.spyOn(claims, 'claimDraftDelivery').mockImplementation(
-          async (...args) => {
-            const reply = await claim(...args);
-            phone.change(
-              removal === 'connection'
-                ? withoutMailboxes
-                : { kind: 'signed-out' },
-            );
-            return reply;
-          },
-        );
-        vi.setSystemTime(Date.now() + undoSendWindow);
-        await phone.outbox.process();
-        expect(gmail.sends).toHaveLength(0);
-        expect(
-          phone.mailboxes
-            .getConnections()
-            .find(({ id: connection }) => connection === alex.id),
-        ).toBeUndefined();
-      } finally {
-        phone.outbox.dispose();
-      }
+      const id = await addressed(phone);
+      await phone.outbox.send(() => phone.draft(id));
+      const claims = present(phone.storage.delivery, 'claims');
+      const claim = claims.claimDraftDelivery;
+      vi.spyOn(claims, 'claimDraftDelivery').mockImplementation(
+        async (...args) => {
+          const reply = await claim(...args);
+          phone.change(
+            removal === 'connection'
+              ? withoutMailboxes
+              : { kind: 'signed-out' },
+          );
+          return reply;
+        },
+      );
+      vi.setSystemTime(Date.now() + undoSendWindow);
+      await phone.outbox.process();
+      expect(gmail.sends).toHaveLength(0);
+      expect(
+        phone.mailboxes
+          .getConnections()
+          .find(({ id: connection }) => connection === alex.id),
+      ).toBeUndefined();
     },
   );
 
@@ -378,37 +348,27 @@ describe('outbox execution opportunities', () => {
       expect.hasAssertions();
       const { server, gmail } = sharedAccount();
       const phone = await sender(server, gmail, 'phone');
-      try {
-        const mac = await sender(server, gmail, 'mac');
-        try {
-          const id = await addressed(phone);
-          await phone.outbox.send(() => phone.draft(id));
-          gmail.failSend({ lost: true });
-          const { gate } = holdSubmit(gmail);
-          vi.setSystemTime(Date.now() + undoSendWindow);
-          const processing = phone.outbox.process();
-          await gate.reached;
-          phone.change(
-            removal === 'connection'
-              ? withoutMailboxes
-              : { kind: 'signed-out' },
-          );
-          gate.open();
-          await processing;
-          await phone.outbox.process();
-          await expect(
-            mac.storage.delivery?.claimDraftDelivery(account, id),
-          ).resolves.toStrictEqual({ owner: account, claimed: false });
-          expect(gmail.sends).toHaveLength(1);
-          expect([...server.claimsOf(account)]).toStrictEqual([
-            [`draft-delivery.${id}`, 'phone'],
-          ]);
-        } finally {
-          mac.outbox.dispose();
-        }
-      } finally {
-        phone.outbox.dispose();
-      }
+      const mac = await sender(server, gmail, 'mac');
+      const id = await addressed(phone);
+      await phone.outbox.send(() => phone.draft(id));
+      gmail.failSend({ lost: true });
+      const { gate } = holdSubmit(gmail);
+      vi.setSystemTime(Date.now() + undoSendWindow);
+      const processing = phone.outbox.process();
+      await gate.reached;
+      phone.change(
+        removal === 'connection' ? withoutMailboxes : { kind: 'signed-out' },
+      );
+      gate.open();
+      await processing;
+      await phone.outbox.process();
+      await expect(
+        mac.storage.delivery?.claimDraftDelivery(account, id),
+      ).resolves.toStrictEqual({ owner: account, claimed: false });
+      expect(gmail.sends).toHaveLength(1);
+      expect([...server.claimsOf(account)]).toStrictEqual([
+        [`draft-delivery.${id}`, 'phone'],
+      ]);
     },
   );
 });

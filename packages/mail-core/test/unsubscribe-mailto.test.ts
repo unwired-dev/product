@@ -20,7 +20,7 @@ import {
 } from '../src/unsubscribe.ts';
 import { device } from './draft-sync-fixture.ts';
 import { present } from './expectations.ts';
-import { account } from './outbox-fixture.ts';
+import { account, controlledClock, imapListed } from './outbox-fixture.ts';
 
 // The receiving Mailbox Connection of each provider.
 const receiving = {
@@ -43,28 +43,13 @@ const offer = {
 const source = '7.INBOX';
 
 const listed = (provider: Provider, state: string, smtp: boolean) => ({
-  ...receiving[provider],
-  provider: provider === 'graph' ? 'microsoft-graph' : provider,
-  state,
   ...(provider === 'imap'
-    ? {
-        imap: {
-          host: 'imap.example.invalid',
-          port: 993,
-          username: receiving.imap.address,
-        },
-        ...(smtp
-          ? {
-              smtp: {
-                host: 'smtp.example.invalid',
-                port: 465,
-                security: 'tls',
-                username: receiving.imap.address,
-              },
-            }
-          : {}),
-      }
-    : {}),
+    ? imapListed(receiving.imap, smtp)
+    : {
+        ...receiving[provider],
+        provider: provider === 'graph' ? 'microsoft-graph' : provider,
+      }),
+  state,
 });
 
 // A device whose only mailbox is `provider`'s receiving connection.
@@ -202,25 +187,9 @@ const waitingId = (result: MailtoUnsubscribe) => {
   return result.id;
 };
 
-const clock = { now: 0 };
-const later = (milliseconds: number) => {
-  clock.now += milliseconds;
-  vi.setSystemTime(clock.now);
-};
+const { clock, later } = controlledClock(Date.UTC(2026, 10, 25, 12));
 
 describe('a mailto unsubscribe request', () => {
-  // oxlint-disable-next-line vitest/no-hooks -- Every journey runs on the same controlled clock.
-  beforeEach(() => {
-    vi.useFakeTimers({ toFake: ['Date'] });
-    clock.now = Date.UTC(2026, 10, 25, 12);
-    vi.setSystemTime(clock.now);
-  });
-  // oxlint-disable-next-line vitest/no-hooks -- Every journey runs on the same controlled clock.
-  afterEach(() => {
-    vi.useRealTimers();
-    vi.restoreAllMocks();
-  });
-
   it.each(['gmail', 'graph', 'imap'] as const)(
     'sends one message from the receiving %s connection after the Undo Send Window, into Sent',
     async (provider) => {
@@ -408,17 +377,6 @@ describe('a mailto unsubscribe request', () => {
 
 describe('recording a mailto unsubscribe request', () => {
   const listed = { ...offer, identity: 'newsletter.alza.example' };
-  // oxlint-disable-next-line vitest/no-hooks -- Every journey runs on the same controlled clock.
-  beforeEach(() => {
-    vi.useFakeTimers({ toFake: ['Date'] });
-    clock.now = Date.UTC(2026, 10, 25, 12);
-    vi.setSystemTime(clock.now);
-  });
-  // oxlint-disable-next-line vitest/no-hooks -- Every journey runs on the same controlled clock.
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
   // Admits the request from `provider`'s receiving connection, which then waits in the Outbox.
   const start = async (
     phone: Awaited<ReturnType<typeof receiver>>,

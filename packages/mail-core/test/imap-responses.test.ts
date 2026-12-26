@@ -1,15 +1,13 @@
 import assert from 'node:assert/strict';
 
-import type { RegistrationSnapshot } from '@private-email/mail-core/registration';
 import type { ResponseKind } from '@private-email/mail-core/responses';
 
 import { english } from '@private-email/localization';
 import { createComposerNavigation } from '@private-email/mail-core/composer-navigation';
 import { assetsOf, sendingMailboxes } from '@private-email/mail-core/drafts';
 import { createImapInbox } from '@private-email/mail-core/imap-inbox';
-import { createMailboxes } from '@private-email/mail-core/mailboxes';
 import { decodeBodyDocument } from '@private-email/mail-core/message-body';
-import { createOutbox, undoSendWindow } from '@private-email/mail-core/outbox';
+import { undoSendWindow } from '@private-email/mail-core/outbox';
 import {
   defaultProfile,
   mailboxesOf,
@@ -25,37 +23,14 @@ import PostalMime from 'postal-mime';
 
 import { device } from './draft-sync-fixture.ts';
 import { present } from './expectations.ts';
-import { account, write } from './outbox-fixture.ts';
-
-// Two Standards-Based Mailbox Connections; each has its own IMAP and SMTP server.
-const work = { id: 'connection-work', address: 'alex@work.example.invalid' };
-const home = { id: 'connection-home', address: 'alex@home.example.invalid' };
-
-const connection = (
-  mailbox: Readonly<{ id: string; address: string }>,
-  smtp: boolean,
-) => ({
-  ...mailbox,
-  provider: 'imap',
-  state: 'connected',
-  imap: { host: 'imap.example.invalid', port: 993, username: mailbox.address },
-  ...(smtp
-    ? {
-        smtp: {
-          host: 'smtp.example.invalid',
-          port: 465,
-          security: 'tls',
-          username: mailbox.address,
-        },
-      }
-    : {}),
-});
-const snapshot = (smtp = true): RegistrationSnapshot => ({
-  kind: 'connected',
-  productAccountId: account,
-  signInProvider: 'google',
-  mailboxes: JSON.stringify([connection(work, smtp), connection(home, smtp)]),
-});
+import {
+  account,
+  home,
+  imapSnapshot,
+  sendingFrom,
+  work,
+  write,
+} from './outbox-fixture.ts';
 
 const pdf = new TextEncoder().encode('%PDF-1.4\n');
 
@@ -108,15 +83,14 @@ async function answering(
     raw: `References: ${references}\r\n${received}`,
   });
   const phone = await device(server, account, 'phone');
-  phone.change(snapshot(smtp));
-  const mailboxes = createMailboxes(
+  phone.change(imapSnapshot(smtp));
+  const { mailboxes, outbox } = await sendingFrom(
+    phone,
     syntheticConnections(
       {},
       { [work.id]: servers.work.native, [home.id]: servers.home.native },
     ),
-    phone.registration,
   );
-  await mailboxes.load();
   const inbox = present(
     mailboxes
       .getConnections()
@@ -143,14 +117,9 @@ async function answering(
       retained();
     }
   };
+  onTestFinished(release);
   const connections = mailboxesOf(phone.registration.getSnapshot().snapshot);
   const navigation = createComposerNavigation();
-  const outbox = createOutbox({
-    drafts: phone.drafts,
-    mailboxes,
-    registration: phone.registration,
-    claims: phone.storage.delivery,
-  });
   const sender = sendingMailboxes(connections, defaultProfile).find(
     ({ id }) => id === work.id,
   );
@@ -187,10 +156,6 @@ async function answering(
     start,
     send,
     release,
-    dispose: () => {
-      release();
-      outbox.dispose();
-    },
   };
 }
 
@@ -201,34 +166,30 @@ async function reopenOlder(failure?: string) {
   const { id } = reading.message;
   const headersOf = (document: string | undefined) =>
     Option.getOrUndefined(decodeBodyDocument(document))?.headers;
+  await reading.inbox.readMessage(id);
+  const { bodies, server } = reading.servers.work;
+  const { headers: _, ...older } = present(
+    Option.getOrUndefined(decodeBodyDocument(bodies.get(id))),
+    'the saved body',
+  );
+  bodies.set(id, JSON.stringify(older));
+  const relaunched = createImapInbox(reading.servers.work.native, {
+    connection: work.id,
+  });
+  await relaunched.load();
+  const release = relaunched.retainMessage(id, Symbol('reader'));
   try {
-    await reading.inbox.readMessage(id);
-    const { bodies, server } = reading.servers.work;
-    const { headers: _, ...older } = present(
-      Option.getOrUndefined(decodeBodyDocument(bodies.get(id))),
-      'the saved body',
-    );
-    bodies.set(id, JSON.stringify(older));
-    const relaunched = createImapInbox(reading.servers.work.native, {
-      connection: work.id,
-    });
-    await relaunched.load();
-    const release = relaunched.retainMessage(id, Symbol('reader'));
-    try {
-      server.failure = failure;
-      await relaunched.readMessage(id);
-      return {
-        inbox: relaunched.getSnapshot(),
-        body: relaunched.messageBody(id),
-        answered: relaunched.responseSource(id)?.headers,
-        saved: headersOf(bodies.get(id)),
-      };
-    } finally {
-      release();
-      relaunched.forget();
-    }
+    server.failure = failure;
+    await relaunched.readMessage(id);
+    return {
+      inbox: relaunched.getSnapshot(),
+      body: relaunched.messageBody(id),
+      answered: relaunched.responseSource(id)?.headers,
+      saved: headersOf(bodies.get(id)),
+    };
   } finally {
-    reading.dispose();
+    release();
+    relaunched.forget();
   }
 }
 
@@ -248,76 +209,72 @@ describe('answering IMAP mail', () => {
   it('replies from the receiving connection and files the quoted reply in the same Thread', async () => {
     expect.hasAssertions();
     const reading = await answering();
-    try {
-      expect(reading.inbox.responseSource(reading.message.id)).toBeUndefined();
-      await reading.inbox.readMessage(reading.message.id);
-      const id = present(await reading.start('reply'), 'the reply');
-      const reply = reading.draft(id);
-      expect(reply).toMatchObject({
-        connection: work.id,
-        from: work.address,
-        to: [{ name: 'Maya Chen', address: 'maya.desk@example.invalid' }],
-        cc: [],
-        subject: 'Re: Plans',
-      });
-      expect(reply.response).toStrictEqual({
-        kind: 'reply',
-        message: reading.message.id,
-        inReplyTo: '<m2@example.invalid>',
-        references: [
-          '<m0@example.invalid>',
-          '<m1@example.invalid>',
-          '<m2@example.invalid>',
-        ],
-      });
-      expect(plainText(present(reply.quoted, 'the quote'))).toMatch(
-        /^On Tue, 01 Sep 2026 09:00:00 \+0000, Maya Chen <maya@example\.invalid> wrote:\nLunch at noon\?/u,
-      );
-      await reading.drafts.update(write(reply, 'Noon works.'), reply);
-      const { parsed, recipients } = await reading.send(id);
-      expect(recipients).toStrictEqual(['maya.desk@example.invalid']);
-      expect(parsed).toMatchObject({
-        from: { address: work.address },
-        inReplyTo: '<m2@example.invalid>',
-        references:
-          '<m0@example.invalid> <m1@example.invalid> <m2@example.invalid>',
-      });
-      expect(parsed.text).toMatch(/Noon works\.[\s\S]*Lunch at noon\?/u);
-      expect(reading.servers.home.smtp.accepted).toStrictEqual([]);
+    expect(reading.inbox.responseSource(reading.message.id)).toBeUndefined();
+    await reading.inbox.readMessage(reading.message.id);
+    const id = present(await reading.start('reply'), 'the reply');
+    const reply = reading.draft(id);
+    expect(reply).toMatchObject({
+      connection: work.id,
+      from: work.address,
+      to: [{ name: 'Maya Chen', address: 'maya.desk@example.invalid' }],
+      cc: [],
+      subject: 'Re: Plans',
+    });
+    expect(reply.response).toStrictEqual({
+      kind: 'reply',
+      message: reading.message.id,
+      inReplyTo: '<m2@example.invalid>',
+      references: [
+        '<m0@example.invalid>',
+        '<m1@example.invalid>',
+        '<m2@example.invalid>',
+      ],
+    });
+    expect(plainText(present(reply.quoted, 'the quote'))).toMatch(
+      /^On Tue, 01 Sep 2026 09:00:00 \+0000, Maya Chen <maya@example\.invalid> wrote:\nLunch at noon\?/u,
+    );
+    await reading.drafts.update(write(reply, 'Noon works.'), reply);
+    const { parsed, recipients } = await reading.send(id);
+    expect(recipients).toStrictEqual(['maya.desk@example.invalid']);
+    expect(parsed).toMatchObject({
+      from: { address: work.address },
+      inReplyTo: '<m2@example.invalid>',
+      references:
+        '<m0@example.invalid> <m1@example.invalid> <m2@example.invalid>',
+    });
+    expect(parsed.text).toMatch(/Noon works\.[\s\S]*Lunch at noon\?/u);
+    expect(reading.servers.home.smtp.accepted).toStrictEqual([]);
 
-      await reading.inbox.openFolder('Sent');
-      const sent = reading.inbox.folder('Sent');
-      assert.equal(sent.kind, 'ready');
-      const filed = present(sent.messages[0], 'the filed reply');
-      const close = reading.inbox.retainMessage(filed.id);
-      await reading.inbox.readMessage(filed.id);
-      expect(reading.inbox.messageBody(filed.id)).toMatchObject({
-        kind: 'ready',
-        presentation: {
-          rich: {
-            document: expect.stringMatching(
-              /Maya Chen.*wrote:.*Lunch at noon\?/u,
-            ),
-          },
-          withoutQuotedHistory: {
-            readable: { paragraphs: [[{ text: 'Noon works.' }]] },
-          },
+    await reading.inbox.openFolder('Sent');
+    const sent = reading.inbox.folder('Sent');
+    assert.equal(sent.kind, 'ready');
+    const filed = present(sent.messages[0], 'the filed reply');
+    const close = reading.inbox.retainMessage(filed.id);
+    await reading.inbox.readMessage(filed.id);
+    expect(reading.inbox.messageBody(filed.id)).toMatchObject({
+      kind: 'ready',
+      presentation: {
+        rich: {
+          document: expect.stringMatching(
+            /Maya Chen.*wrote:.*Lunch at noon\?/u,
+          ),
         },
-      });
-      close();
-      for (const opened of [reading.message, filed]) {
-        await expect(
-          reading.inbox.savedThread(opened.id),
-        ).resolves.toMatchObject({
+        withoutQuotedHistory: {
+          readable: { paragraphs: [[{ text: 'Noon works.' }]] },
+        },
+      },
+    });
+    close();
+    for (const opened of [reading.message, filed]) {
+      await expect(reading.inbox.savedThread(opened.id)).resolves.toMatchObject(
+        {
           kind: 'read',
           messages: [
             { id: filed.id, thread: '<m0@example.invalid>' },
             { id: reading.message.id },
           ],
-        });
-      }
-    } finally {
-      reading.dispose();
+        },
+      );
     }
   });
   /* oxlint-enable vitest/max-expects */
@@ -327,26 +284,22 @@ describe('answering IMAP mail', () => {
     async (references) => {
       expect.hasAssertions();
       const reading = await answering(true, references);
-      try {
-        await reading.inbox.readMessage(reading.message.id);
-        const id = present(await reading.start('reply'), 'the reply');
-        const reply = reading.draft(id);
-        await reading.drafts.update(write(reply, 'Noon works.'), reply);
-        const { parsed } = await reading.send(id);
-        await reading.inbox.openFolder('Sent');
-        await expect(
-          reading.inbox.savedThread(reading.message.id),
-        ).resolves.toMatchObject({
-          kind: 'read',
-          messages: [{ folder: 'Sent' }, { id: reading.message.id }],
-        });
-        expect(parsed).toMatchObject({
-          inReplyTo: '<m2@example.invalid>',
-          references: '<m1@example.invalid> <m2@example.invalid>',
-        });
-      } finally {
-        reading.dispose();
-      }
+      await reading.inbox.readMessage(reading.message.id);
+      const id = present(await reading.start('reply'), 'the reply');
+      const reply = reading.draft(id);
+      await reading.drafts.update(write(reply, 'Noon works.'), reply);
+      const { parsed } = await reading.send(id);
+      await reading.inbox.openFolder('Sent');
+      await expect(
+        reading.inbox.savedThread(reading.message.id),
+      ).resolves.toMatchObject({
+        kind: 'read',
+        messages: [{ folder: 'Sent' }, { id: reading.message.id }],
+      });
+      expect(parsed).toMatchObject({
+        inReplyTo: '<m2@example.invalid>',
+        references: '<m1@example.invalid> <m2@example.invalid>',
+      });
     },
   );
 
@@ -360,162 +313,140 @@ describe('answering IMAP mail', () => {
       true,
       ['<m0@example.invalid>', ...earlier, '<m1@example.invalid>'].join(' '),
     );
-    try {
-      await reading.inbox.readMessage(reading.message.id);
-      const id = present(await reading.start('replyAll'), 'the reply');
-      const reply = reading.draft(id);
-      expect(reply).toMatchObject({
-        connection: work.id,
-        to: [
-          { name: 'Maya Chen', address: 'maya.desk@example.invalid' },
-          { name: 'Sam Lee', address: 'sam@example.invalid' },
-        ],
-        cc: [{ name: 'Jo', address: 'jo@example.invalid' }],
-        response: { kind: 'replyAll', inReplyTo: '<m2@example.invalid>' },
-      });
-      expect(reply.response).not.toHaveProperty('thread');
+    await reading.inbox.readMessage(reading.message.id);
+    const id = present(await reading.start('replyAll'), 'the reply');
+    const reply = reading.draft(id);
+    expect(reply).toMatchObject({
+      connection: work.id,
+      to: [
+        { name: 'Maya Chen', address: 'maya.desk@example.invalid' },
+        { name: 'Sam Lee', address: 'sam@example.invalid' },
+      ],
+      cc: [{ name: 'Jo', address: 'jo@example.invalid' }],
+      response: { kind: 'replyAll', inReplyTo: '<m2@example.invalid>' },
+    });
+    expect(reply.response).not.toHaveProperty('thread');
 
-      await reading.drafts.update(write(reply, 'See you all.'), reply);
-      const { parsed, recipients } = await reading.send(id);
-      expect(recipients).toStrictEqual([
-        'maya.desk@example.invalid',
-        'sam@example.invalid',
-        'jo@example.invalid',
-      ]);
-      expect(parsed.inReplyTo).toBe('<m2@example.invalid>');
-      expect(parsed.references?.split(/\s+/u)).toStrictEqual([
-        reading.message.thread,
-        ...earlier.slice(1),
-        '<m1@example.invalid>',
-        '<m2@example.invalid>',
-      ]);
-    } finally {
-      reading.dispose();
-    }
+    await reading.drafts.update(write(reply, 'See you all.'), reply);
+    const { parsed, recipients } = await reading.send(id);
+    expect(recipients).toStrictEqual([
+      'maya.desk@example.invalid',
+      'sam@example.invalid',
+      'jo@example.invalid',
+    ]);
+    expect(parsed.inReplyTo).toBe('<m2@example.invalid>');
+    expect(parsed.references?.split(/\s+/u)).toStrictEqual([
+      reading.message.thread,
+      ...earlier.slice(1),
+      '<m1@example.invalid>',
+      '<m2@example.invalid>',
+    ]);
   });
 
   it('forwards the received attachment and sends it', async () => {
     expect.hasAssertions();
     const reading = await answering();
-    try {
-      await reading.inbox.readMessage(reading.message.id);
-      const id = present(await reading.start('forward'), 'the forward');
-      await vi.waitFor(() => {
-        expect(assetsOf(reading.draft(id))).toMatchObject([
-          { name: 'agenda.pdf', state: 'complete' },
-        ]);
-      });
-      const forward = reading.draft(id);
-      expect({
-        ...forward,
-        quoted: plainText(present(forward.quoted, 'the quote')),
-      }).toMatchObject({
-        connection: work.id,
-        to: [],
-        subject: 'Fwd: Plans',
-        response: { kind: 'forward', message: reading.message.id },
-        quoted: expect.stringContaining(
-          '---------- Forwarded message ---------',
-        ),
-      });
+    await reading.inbox.readMessage(reading.message.id);
+    const id = present(await reading.start('forward'), 'the forward');
+    await vi.waitFor(() => {
+      expect(assetsOf(reading.draft(id))).toMatchObject([
+        { name: 'agenda.pdf', state: 'complete' },
+      ]);
+    });
+    const forward = reading.draft(id);
+    expect({
+      ...forward,
+      quoted: plainText(present(forward.quoted, 'the quote')),
+    }).toMatchObject({
+      connection: work.id,
+      to: [],
+      subject: 'Fwd: Plans',
+      response: { kind: 'forward', message: reading.message.id },
+      quoted: expect.stringContaining('---------- Forwarded message ---------'),
+    });
 
-      await reading.drafts.update(
-        {
-          ...write(forward, 'For you.'),
-          to: [{ name: 'Sam Lee', address: 'sam@example.invalid' }],
-        },
-        forward,
-      );
-      const [attachment] = assetsOf(forward);
-      const { raw, parsed } = await reading.send(id);
-      expect(parsed.inReplyTo).toBeUndefined();
-      expect(parsed.html).not.toContain('gmail_quote');
-      expect(parsed.attachments).toMatchObject([{ filename: 'agenda.pdf' }]);
-      // The synthetic SMTP server names each asset in place of its bytes.
-      expect(raw).toContain(`[asset ${present(attachment, 'the asset').id}]`);
-    } finally {
-      reading.dispose();
-    }
+    await reading.drafts.update(
+      {
+        ...write(forward, 'For you.'),
+        to: [{ name: 'Sam Lee', address: 'sam@example.invalid' }],
+      },
+      forward,
+    );
+    const [attachment] = assetsOf(forward);
+    const { raw, parsed } = await reading.send(id);
+    expect(parsed.inReplyTo).toBeUndefined();
+    expect(parsed.html).not.toContain('gmail_quote');
+    expect(parsed.attachments).toMatchObject([{ filename: 'agenda.pdf' }]);
+    // The synthetic SMTP server names each asset in place of its bytes.
+    expect(raw).toContain(`[asset ${present(attachment, 'the asset').id}]`);
   });
 
   it('keeps the forwarded file until the Draft copied it, after the reader closed', async () => {
     expect.hasAssertions();
     const reading = await answering();
-    try {
-      const { savedFiles } = reading.servers.work.files;
-      await reading.inbox.readMessage(reading.message.id);
-      reading.storage.holdImports();
-      const id = present(await reading.start('forward'), 'the forward');
-      // On iPhone the composer replaces the reader, which closes before the copy runs.
-      reading.release();
-      expect(savedFiles.size).toBe(1);
-      reading.storage.releaseImports();
-      await vi.waitFor(() => {
-        expect(assetsOf(reading.draft(id))).toMatchObject([
-          { name: 'agenda.pdf', state: 'complete' },
-        ]);
-      });
-      // Copied, the file goes with its closed reader.
-      await vi.waitFor(() => {
-        expect(savedFiles.size).toBe(0);
-      });
-    } finally {
-      reading.dispose();
-    }
+    const { savedFiles } = reading.servers.work.files;
+    await reading.inbox.readMessage(reading.message.id);
+    reading.storage.holdImports();
+    const id = present(await reading.start('forward'), 'the forward');
+    // On iPhone the composer replaces the reader, which closes before the copy runs.
+    reading.release();
+    expect(savedFiles.size).toBe(1);
+    reading.storage.releaseImports();
+    await vi.waitFor(() => {
+      expect(assetsOf(reading.draft(id))).toMatchObject([
+        { name: 'agenda.pdf', state: 'complete' },
+      ]);
+    });
+    // Copied, the file goes with its closed reader.
+    await vi.waitFor(() => {
+      expect(savedFiles.size).toBe(0);
+    });
   });
 
   it('keeps a file attached to a new message until the Draft copied it, after the reader closed', async () => {
     expect.hasAssertions();
     const reading = await answering();
-    try {
-      const { savedFiles } = reading.servers.work.files;
-      const { id } = reading.message;
-      await reading.inbox.readMessage(id);
-      const { locator } = present(
-        reading.inbox.messageAttachments(id)?.[0],
-        'the attachment',
-      );
-      reading.storage.holdImports();
-      const draft = present(
-        await createComposerNavigation().attachReceived(reading.drafts, {
-          mailbox: work.id,
-          mailboxes: reading.connections,
-          saved: async () => {
-            await reading.inbox.downloadAttachment(id, locator);
-            return reading.inbox.holdAttachmentFile(id, locator);
-          },
-        }),
-        'the new message',
-      );
-      reading.release();
-      expect(savedFiles.size).toBe(1);
-      reading.storage.releaseImports();
-      await vi.waitFor(() => {
-        expect(assetsOf(reading.draft(draft))).toMatchObject([
-          { name: 'agenda.pdf', state: 'complete' },
-        ]);
-      });
-      await vi.waitFor(() => {
-        expect(savedFiles.size).toBe(0);
-      });
-    } finally {
-      reading.dispose();
-    }
+    const { savedFiles } = reading.servers.work.files;
+    const { id } = reading.message;
+    await reading.inbox.readMessage(id);
+    const { locator } = present(
+      reading.inbox.messageAttachments(id)?.[0],
+      'the attachment',
+    );
+    reading.storage.holdImports();
+    const draft = present(
+      await createComposerNavigation().attachReceived(reading.drafts, {
+        mailbox: work.id,
+        mailboxes: reading.connections,
+        saved: async () => {
+          await reading.inbox.downloadAttachment(id, locator);
+          return reading.inbox.holdAttachmentFile(id, locator);
+        },
+      }),
+      'the new message',
+    );
+    reading.release();
+    expect(savedFiles.size).toBe(1);
+    reading.storage.releaseImports();
+    await vi.waitFor(() => {
+      expect(assetsOf(reading.draft(draft))).toMatchObject([
+        { name: 'agenda.pdf', state: 'complete' },
+      ]);
+    });
+    await vi.waitFor(() => {
+      expect(savedFiles.size).toBe(0);
+    });
   });
 
   it('offers no response from a receive-only connection', async () => {
     expect.hasAssertions();
     const reading = await answering(false);
-    try {
-      await reading.inbox.readMessage(reading.message.id);
-      expect(reading.inbox.responseSource(reading.message.id)).toBeDefined();
-      expect(reading.sender).toBeUndefined();
-      expect(
-        sendingMailboxes(reading.connections, defaultProfile),
-      ).toStrictEqual([]);
-    } finally {
-      reading.dispose();
-    }
+    await reading.inbox.readMessage(reading.message.id);
+    expect(reading.inbox.responseSource(reading.message.id)).toBeDefined();
+    expect(reading.sender).toBeUndefined();
+    expect(sendingMailboxes(reading.connections, defaultProfile)).toStrictEqual(
+      [],
+    );
   });
 
   it('reads a body saved before its headers were kept again, so it can be answered', async () => {
@@ -573,14 +504,10 @@ describe('answering IMAP mail', () => {
   it('answers nothing once a new UIDVALIDITY supersedes the opened message', async () => {
     expect.hasAssertions();
     const reading = await answering();
-    try {
-      await reading.inbox.readMessage(reading.message.id);
-      expect(reading.inbox.responseSource(reading.message.id)).toBeDefined();
-      reading.servers.work.renumber('INBOX');
-      await reading.inbox.load();
-      expect(reading.inbox.responseSource(reading.message.id)).toBeUndefined();
-    } finally {
-      reading.dispose();
-    }
+    await reading.inbox.readMessage(reading.message.id);
+    expect(reading.inbox.responseSource(reading.message.id)).toBeDefined();
+    reading.servers.work.renumber('INBOX');
+    await reading.inbox.load();
+    expect(reading.inbox.responseSource(reading.message.id)).toBeUndefined();
   });
 });

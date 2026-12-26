@@ -3,7 +3,6 @@ import PostalMime from 'postal-mime';
 import type { RegistrationSnapshot } from '../src/registration.ts';
 
 import { createDrafts, sendingMailboxes } from '../src/drafts.ts';
-import { createMailboxes } from '../src/mailboxes.ts';
 import { createOutbox, undoSendWindow } from '../src/outbox.ts';
 import { defaultProfile, mailboxesOf } from '../src/registration.ts';
 import { insertImage, textOf } from '../src/semantic-document.ts';
@@ -12,7 +11,12 @@ import { syntheticConnections } from '../src/testing/gmail-mailbox.ts';
 import { createSyntheticGraph } from '../src/testing/graph-mailbox.ts';
 import { device } from './draft-sync-fixture.ts';
 import { present } from './expectations.ts';
-import { account, write } from './outbox-fixture.ts';
+import {
+  account,
+  controlledClock,
+  sendingFrom,
+  write,
+} from './outbox-fixture.ts';
 import { pauseGate } from './pause-gate-fixture.ts';
 
 // One Microsoft Mailbox Connection, sending through Graph.
@@ -29,11 +33,7 @@ const snapshot = (state = 'connected'): RegistrationSnapshot => ({
   ]),
 });
 
-const clock = { now: 0 };
-const later = (milliseconds: number) => {
-  clock.now += milliseconds;
-  vi.setSystemTime(clock.now);
-};
+const { later } = controlledClock(Date.UTC(2026, 9, 12, 12));
 
 // A device whose only mailbox is a Microsoft connection. Graph reads each sent file's bytes from
 // this device's Draft storage, as its native code would.
@@ -45,19 +45,10 @@ async function microsoftSender() {
     address: outlook.address,
     assets: (id, digest) => phone.storage.bytesOf(account, id, digest),
   });
-  const mailboxes = createMailboxes(
+  const sending = await sendingFrom(
+    phone,
     syntheticConnections({ [outlook.id]: graph }),
-    phone.registration,
   );
-  await mailboxes.load();
-  const open = () =>
-    createOutbox({
-      drafts: phone.drafts,
-      mailboxes,
-      registration: phone.registration,
-      claims: phone.storage.delivery,
-    });
-  let outbox = open();
   // A Draft to Sam, with Jo in Bcc.
   const addressed = async (text = 'See you there') => {
     const id = present(await phone.drafts.create(outlook), 'a new Draft');
@@ -73,24 +64,7 @@ async function microsoftSender() {
     );
     return id;
   };
-  return {
-    ...phone,
-    graph,
-    mailboxes,
-    addressed,
-    get drafts() {
-      return phone.drafts;
-    },
-    get outbox() {
-      return outbox;
-    },
-    // A relaunch reopens storage and starts a new Outbox over it.
-    relaunch: async () => {
-      outbox.dispose();
-      await phone.relaunch();
-      outbox = open();
-    },
-  };
+  return Object.assign(sending, { graph, addressed });
 }
 
 // A reply to Sam with an inline chart and a plan holding `contents`, admitted to the Outbox;
@@ -145,114 +119,95 @@ const planSize = 3_500_000;
 const large = (sending: Awaited<ReturnType<typeof microsoftSender>>) =>
   threadedReply(sending, 'p'.repeat(planSize));
 describe('sending Microsoft mail through Graph', () => {
-  // oxlint-disable-next-line vitest/no-hooks -- Every journey runs on the same controlled clock.
-  beforeEach(() => {
-    vi.useFakeTimers({ toFake: ['Date'] });
-    clock.now = Date.UTC(2026, 9, 12, 12);
-    vi.setSystemTime(clock.now);
-  });
-  // oxlint-disable-next-line vitest/no-hooks -- Every journey runs on the same controlled clock.
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
   /* oxlint-disable vitest/max-expects -- Each journey proves one delivery path end to end. */
   it('sends a threaded reply with its files once after the Undo Send Window, claimed by this device', async () => {
     expect.hasAssertions();
     const sending = await microsoftSender();
-    try {
-      expect(
-        sendingMailboxes(
-          mailboxesOf(sending.registration.getSnapshot().snapshot),
-          defaultProfile,
-        ).map(({ address }) => address),
-      ).toStrictEqual([outlook.address]);
-      await threadedReply(sending, 'quarterly plan bytes');
+    expect(
+      sendingMailboxes(
+        mailboxesOf(sending.registration.getSnapshot().snapshot),
+        defaultProfile,
+      ).map(({ address }) => address),
+    ).toStrictEqual([outlook.address]);
+    await threadedReply(sending, 'quarterly plan bytes');
 
-      // Nothing reaches Microsoft during the Undo Send Window.
-      later(undoSendWindow - 1);
-      await sending.outbox.process();
-      expect(sending.graph.sends).toStrictEqual([]);
-      later(1);
-      await sending.outbox.process();
+    // Nothing reaches Microsoft during the Undo Send Window.
+    later(undoSendWindow - 1);
+    await sending.outbox.process();
+    expect(sending.graph.sends).toStrictEqual([]);
+    later(1);
+    await sending.outbox.process();
 
-      const [sent, ...others] = sending.graph.sends;
-      expect(others).toStrictEqual([]);
-      expect(sending.drafts.getOutbox()).toStrictEqual([]);
-      const message = await PostalMime.parse(present(sent, 'a send').raw, {
-        attachmentEncoding: 'utf8',
-      });
-      expect({
-        from: message.from?.address,
-        to: message.to?.map(({ address }) => address),
-        bcc: message.bcc?.map(({ address }) => address),
-        inReplyTo: message.inReplyTo,
-        references: message.references,
-        attachments: message.attachments.map(
-          ({ filename, disposition, content }) => [
-            filename,
-            disposition,
-            content,
-          ],
-        ),
-      }).toStrictEqual({
-        from: outlook.address,
-        to: ['sam@example.invalid'],
-        // Microsoft delivers to Bcc and removes the header from what others receive.
-        bcc: ['jo@example.invalid'],
-        inReplyTo: '<m-1@example.invalid>',
-        references: '<m-0@example.invalid> <m-1@example.invalid>',
-        attachments: [
-          ['chart.png', 'inline', 'chart bytes'],
-          ['plan.pdf', 'attachment', 'quarterly plan bytes'],
+    const [sent, ...others] = sending.graph.sends;
+    expect(others).toStrictEqual([]);
+    expect(sending.drafts.getOutbox()).toStrictEqual([]);
+    const message = await PostalMime.parse(present(sent, 'a send').raw, {
+      attachmentEncoding: 'utf8',
+    });
+    expect({
+      from: message.from?.address,
+      to: message.to?.map(({ address }) => address),
+      bcc: message.bcc?.map(({ address }) => address),
+      inReplyTo: message.inReplyTo,
+      references: message.references,
+      attachments: message.attachments.map(
+        ({ filename, disposition, content }) => [
+          filename,
+          disposition,
+          content,
         ],
-      });
-      // The message names its own Message-ID, which its Sent Items copy keeps.
-      expect(message.messageId).toMatch(/@contoso\.example\.invalid>$/u);
-      expect(sending.graph.requests.map(({ pathname }) => pathname)).toContain(
-        '/v1.0/me/mailFolders/inbox/messages',
-      );
-    } finally {
-      sending.outbox.dispose();
-    }
+      ),
+    }).toStrictEqual({
+      from: outlook.address,
+      to: ['sam@example.invalid'],
+      // Microsoft delivers to Bcc and removes the header from what others receive.
+      bcc: ['jo@example.invalid'],
+      inReplyTo: '<m-1@example.invalid>',
+      references: '<m-0@example.invalid> <m-1@example.invalid>',
+      attachments: [
+        ['chart.png', 'inline', 'chart bytes'],
+        ['plan.pdf', 'attachment', 'quarterly plan bytes'],
+      ],
+    });
+    // The message names its own Message-ID, which its Sent Items copy keeps.
+    expect(message.messageId).toMatch(/@contoso\.example\.invalid>$/u);
+    expect(sending.graph.requests.map(({ pathname }) => pathname)).toContain(
+      '/v1.0/me/mailFolders/inbox/messages',
+    );
   });
 
   it('never sends a lost answer again and confirms it only once Sent Items holds its copy', async () => {
     expect.hasAssertions();
     const sending = await microsoftSender();
-    try {
-      const id = await sending.addressed();
-      await sending.outbox.send(() => sending.draft(id));
-      later(undoSendWindow);
-      // Microsoft accepts the message, files its copy later, and the answer is lost.
-      sending.graph.holdSentCopies();
-      sending.graph.failSend({ lost: true });
-      await sending.outbox.process();
-      expect(sending.drafts.getOutbox()).toMatchObject([
-        { id, state: 'unknown' },
-      ]);
+    const id = await sending.addressed();
+    await sending.outbox.send(() => sending.draft(id));
+    later(undoSendWindow);
+    // Microsoft accepts the message, files its copy later, and the answer is lost.
+    sending.graph.holdSentCopies();
+    sending.graph.failSend({ lost: true });
+    await sending.outbox.process();
+    expect(sending.drafts.getOutbox()).toMatchObject([
+      { id, state: 'unknown' },
+    ]);
 
-      // Accepted is not yet visible: without a copy the outcome stays unknown, through relaunch.
-      await expect(sending.outbox.check(id)).resolves.toBe(false);
-      await sending.relaunch();
-      await sending.outbox.process();
-      expect(sending.drafts.getOutbox()).toMatchObject([
-        { id, state: 'unknown' },
-      ]);
-      sending.graph.fileSentCopies();
-      await expect(sending.outbox.check(id)).resolves.toBe(true);
-      expect(sending.drafts.getOutbox()).toStrictEqual([]);
-      expect(sending.graph.sends).toHaveLength(1);
-      // Sent Items were asked for the message's own Message-ID.
-      const lookup = sending.graph.requests.findLast(({ pathname }) =>
-        pathname.endsWith('/sentitems/messages'),
-      );
-      expect(lookup?.searchParams.get('$filter')).toMatch(
-        /^internetMessageId eq '<.+@contoso\.example\.invalid>'$/u,
-      );
-    } finally {
-      sending.outbox.dispose();
-    }
+    // Accepted is not yet visible: without a copy the outcome stays unknown, through relaunch.
+    await expect(sending.outbox.check(id)).resolves.toBe(false);
+    await sending.relaunch();
+    await sending.outbox.process();
+    expect(sending.drafts.getOutbox()).toMatchObject([
+      { id, state: 'unknown' },
+    ]);
+    sending.graph.fileSentCopies();
+    await expect(sending.outbox.check(id)).resolves.toBe(true);
+    expect(sending.drafts.getOutbox()).toStrictEqual([]);
+    expect(sending.graph.sends).toHaveLength(1);
+    // Sent Items were asked for the message's own Message-ID.
+    const lookup = sending.graph.requests.findLast(({ pathname }) =>
+      pathname.endsWith('/sentitems/messages'),
+    );
+    expect(lookup?.searchParams.get('$filter')).toMatch(
+      /^internetMessageId eq '<.+@contoso\.example\.invalid>'$/u,
+    );
   });
 
   it.each([
@@ -330,177 +285,153 @@ describe('sending Microsoft mail through Graph', () => {
     async ({ failure, entry, sends, sync }) => {
       expect.hasAssertions();
       const sending = await microsoftSender();
-      try {
-        const id = await sending.addressed();
-        await sending.outbox.send(() => sending.draft(id));
-        later(undoSendWindow);
-        sending.graph.failSend(failure);
-        await sending.outbox.process();
-        // The message keeps its connection, and this device stays its Delivery Owner.
-        expect(sending.drafts.getOutbox()).toMatchObject([
-          { id, ...entry, draft: { connection: outlook.id } },
-        ]);
-        // Only a definite refusal before acceptance is sent again, once, after the retry delay.
-        later(30_000);
-        await sending.outbox.process();
-        expect(sending.graph.sends).toHaveLength(sends);
-        // A refused grant asks for Microsoft again, as a refused read does.
-        expect(sending.mailboxes.getSnapshot()[0]?.state).toMatchObject({
-          kind: 'ready',
-          sync,
-        });
-      } finally {
-        sending.outbox.dispose();
-      }
+      const id = await sending.addressed();
+      await sending.outbox.send(() => sending.draft(id));
+      later(undoSendWindow);
+      sending.graph.failSend(failure);
+      await sending.outbox.process();
+      // The message keeps its connection, and this device stays its Delivery Owner.
+      expect(sending.drafts.getOutbox()).toMatchObject([
+        { id, ...entry, draft: { connection: outlook.id } },
+      ]);
+      // Only a definite refusal before acceptance is sent again, once, after the retry delay.
+      later(30_000);
+      await sending.outbox.process();
+      expect(sending.graph.sends).toHaveLength(sends);
+      // A refused grant asks for Microsoft again, as a refused read does.
+      expect(sending.mailboxes.getSnapshot()[0]?.state).toMatchObject({
+        kind: 'ready',
+        sync,
+      });
     },
   );
 
   it('sends a message over Graph’s request limit once, as an Outlook draft its files are attached to', async () => {
     expect.hasAssertions();
     const sending = await microsoftSender();
-    try {
-      const { chart } = await large(sending);
-      later(undoSendWindow);
-      await sending.outbox.process();
+    const { chart } = await large(sending);
+    later(undoSendWindow);
+    await sending.outbox.process();
 
-      const [sent, ...others] = sending.graph.sends;
-      expect(others).toStrictEqual([]);
-      expect(sending.drafts.getOutbox()).toStrictEqual([]);
-      expect(sending.graph.drafts.size).toBe(0);
-      // The draft's MIME carries the envelope and threading headers; its files are attached.
-      const message = await PostalMime.parse(present(sent, 'a send').raw);
-      expect({
-        to: message.to?.map(({ address }) => address),
-        bcc: message.bcc?.map(({ address }) => address),
-        inReplyTo: message.inReplyTo,
-        references: message.references,
-        files: message.attachments.length,
-        html: message.html?.includes(`cid:${chart}`),
-      }).toStrictEqual({
-        to: ['sam@example.invalid'],
-        bcc: ['jo@example.invalid'],
-        inReplyTo: '<m-1@example.invalid>',
-        references: '<m-0@example.invalid> <m-1@example.invalid>',
-        files: 0,
-        html: true,
-      });
-      expect(message.messageId).toMatch(/@contoso\.example\.invalid>$/u);
-      expect(
-        sent?.attachments.map(
-          ({ name, contentType, isInline, contentId, bytes }) => [
-            name,
-            contentType,
-            isInline,
-            contentId,
-            bytes.length,
-          ],
-        ),
-      ).toStrictEqual([
-        ['chart.png', 'image/png', true, chart, 11],
-        ['plan.pdf', 'application/pdf', undefined, undefined, planSize],
-      ]);
-    } finally {
-      sending.outbox.dispose();
-    }
+    const [sent, ...others] = sending.graph.sends;
+    expect(others).toStrictEqual([]);
+    expect(sending.drafts.getOutbox()).toStrictEqual([]);
+    expect(sending.graph.drafts.size).toBe(0);
+    // The draft's MIME carries the envelope and threading headers; its files are attached.
+    const message = await PostalMime.parse(present(sent, 'a send').raw);
+    expect({
+      to: message.to?.map(({ address }) => address),
+      bcc: message.bcc?.map(({ address }) => address),
+      inReplyTo: message.inReplyTo,
+      references: message.references,
+      files: message.attachments.length,
+      html: message.html?.includes(`cid:${chart}`),
+    }).toStrictEqual({
+      to: ['sam@example.invalid'],
+      bcc: ['jo@example.invalid'],
+      inReplyTo: '<m-1@example.invalid>',
+      references: '<m-0@example.invalid> <m-1@example.invalid>',
+      files: 0,
+      html: true,
+    });
+    expect(message.messageId).toMatch(/@contoso\.example\.invalid>$/u);
+    expect(
+      sent?.attachments.map(
+        ({ name, contentType, isInline, contentId, bytes }) => [
+          name,
+          contentType,
+          isInline,
+          contentId,
+          bytes.length,
+        ],
+      ),
+    ).toStrictEqual([
+      ['chart.png', 'image/png', true, chart, 11],
+      ['plan.pdf', 'application/pdf', undefined, undefined, planSize],
+    ]);
   });
 
   it('recovers a send interrupted after part of its files were attached without a second delivery or a leftover draft', async () => {
     expect.hasAssertions();
     const sending = await microsoftSender();
-    try {
-      const { id } = await large(sending);
-      later(undoSendWindow);
-      sending.graph.failPrepare({ after: 1, interrupted: true });
-      await sending.outbox.process();
-      // Nothing was handed off: the message waits with its claim, and the draft stays behind.
-      expect(sending.drafts.getOutbox()).toMatchObject([
-        { id, state: 'queued', claim: 'held' },
-      ]);
-      expect(sending.graph.drafts.size).toBe(1);
-      expect(sending.graph.sends).toStrictEqual([]);
+    const { id } = await large(sending);
+    later(undoSendWindow);
+    sending.graph.failPrepare({ after: 1, interrupted: true });
+    await sending.outbox.process();
+    // Nothing was handed off: the message waits with its claim, and the draft stays behind.
+    expect(sending.drafts.getOutbox()).toMatchObject([
+      { id, state: 'queued', claim: 'held' },
+    ]);
+    expect(sending.graph.drafts.size).toBe(1);
+    expect(sending.graph.sends).toStrictEqual([]);
 
-      await sending.relaunch();
-      await sending.outbox.process();
-      expect(sending.drafts.getOutbox()).toStrictEqual([]);
-      expect(sending.graph.sends).toHaveLength(1);
-      expect(sending.graph.drafts.size).toBe(0);
-    } finally {
-      sending.outbox.dispose();
-    }
+    await sending.relaunch();
+    await sending.outbox.process();
+    expect(sending.drafts.getOutbox()).toStrictEqual([]);
+    expect(sending.graph.sends).toHaveLength(1);
+    expect(sending.graph.drafts.size).toBe(0);
   });
 
   it('never sends a draft again after a lost answer and confirms it from Sent Items', async () => {
     expect.hasAssertions();
     const sending = await microsoftSender();
-    try {
-      const { id } = await large(sending);
-      later(undoSendWindow);
-      sending.graph.holdSentCopies();
-      sending.graph.failSend({ lost: true });
-      await sending.outbox.process();
-      expect(sending.drafts.getOutbox()).toMatchObject([
-        { id, state: 'unknown' },
-      ]);
-      await sending.relaunch();
-      await sending.outbox.process();
-      expect(sending.drafts.getOutbox()).toMatchObject([
-        { id, state: 'unknown' },
-      ]);
-      sending.graph.fileSentCopies();
-      await expect(sending.outbox.check(id)).resolves.toBe(true);
-      expect(sending.graph.sends).toHaveLength(1);
-    } finally {
-      sending.outbox.dispose();
-    }
+    const { id } = await large(sending);
+    later(undoSendWindow);
+    sending.graph.holdSentCopies();
+    sending.graph.failSend({ lost: true });
+    await sending.outbox.process();
+    expect(sending.drafts.getOutbox()).toMatchObject([
+      { id, state: 'unknown' },
+    ]);
+    await sending.relaunch();
+    await sending.outbox.process();
+    expect(sending.drafts.getOutbox()).toMatchObject([
+      { id, state: 'unknown' },
+    ]);
+    sending.graph.fileSentCopies();
+    await expect(sending.outbox.check(id)).resolves.toBe(true);
+    expect(sending.graph.sends).toHaveLength(1);
   });
 
   it('keeps interrupted preparation cleanup through offline Edit and relaunch', async () => {
     expect.hasAssertions();
     const sending = await microsoftSender();
-    try {
-      const { id } = await large(sending);
-      later(undoSendWindow);
-      sending.graph.failPrepare({ after: 1, interrupted: true });
-      await sending.outbox.process();
-      expect(sending.graph.drafts.size).toBe(1);
-      sending.graph.failDiscard({ status: 503 });
-      const edited = await sending.outbox.undo(id);
-      expect(edited).not.toBe(false);
-      await sending.outbox.process();
-      expect(sending.graph.drafts.size).toBe(1);
-      await sending.relaunch();
-      await sending.outbox.process();
-      expect(sending.graph.drafts.size).toBe(0);
-      expect(sending.graph.sends).toStrictEqual([]);
-      expect(sending.drafts.getSnapshot()).toMatchObject({
-        drafts: [{ id: edited }],
-      });
-    } finally {
-      sending.outbox.dispose();
-    }
+    const { id } = await large(sending);
+    later(undoSendWindow);
+    sending.graph.failPrepare({ after: 1, interrupted: true });
+    await sending.outbox.process();
+    expect(sending.graph.drafts.size).toBe(1);
+    sending.graph.failDiscard({ status: 503 });
+    const edited = await sending.outbox.undo(id);
+    expect(edited).not.toBe(false);
+    await sending.outbox.process();
+    expect(sending.graph.drafts.size).toBe(1);
+    await sending.relaunch();
+    await sending.outbox.process();
+    expect(sending.graph.drafts.size).toBe(0);
+    expect(sending.graph.sends).toStrictEqual([]);
+    expect(sending.drafts.getSnapshot()).toMatchObject({
+      drafts: [{ id: edited }],
+    });
   });
 
   it('wakes for a failed preparation cleanup after the retry delay', async () => {
     expect.hasAssertions();
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
     const sending = await microsoftSender();
-    try {
-      const { id } = await large(sending);
-      sending.graph.failPrepare({ after: 1, interrupted: true });
-      await vi.advanceTimersByTimeAsync(undoSendWindow);
-      expect(sending.graph.drafts.size).toBe(1);
-      sending.graph.failDiscard({ status: 503 });
-      await expect(sending.outbox.undo(id)).resolves.not.toBe(false);
-      await vi.advanceTimersByTimeAsync(0);
-      expect(sending.graph.drafts.size).toBe(1);
-      await vi.advanceTimersByTimeAsync(29_999);
-      expect(sending.graph.drafts.size).toBe(1);
-      await vi.advanceTimersByTimeAsync(1);
-      expect(sending.graph.drafts.size).toBe(0);
-      expect(sending.graph.sends).toStrictEqual([]);
-    } finally {
-      sending.outbox.dispose();
-    }
+    const { id } = await large(sending);
+    sending.graph.failPrepare({ after: 1, interrupted: true });
+    await vi.advanceTimersByTimeAsync(undoSendWindow);
+    expect(sending.graph.drafts.size).toBe(1);
+    sending.graph.failDiscard({ status: 503 });
+    await expect(sending.outbox.undo(id)).resolves.not.toBe(false);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sending.graph.drafts.size).toBe(1);
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(sending.graph.drafts.size).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(sending.graph.drafts.size).toBe(0);
+    expect(sending.graph.sends).toStrictEqual([]);
   });
 
   it('cleans a preparation edited while native code was attaching its files', async () => {
@@ -577,35 +508,27 @@ describe('sending Microsoft mail through Graph', () => {
     async ({ failure, entry, sends }) => {
       expect.hasAssertions();
       const sending = await microsoftSender();
-      try {
-        const { id } = await large(sending);
-        later(undoSendWindow);
-        sending.graph.failPrepare({ after: 1, ...failure });
-        await sending.outbox.process();
-        expect(sending.drafts.getOutbox()).toMatchObject([{ id, ...entry }]);
-        expect(sending.graph.drafts.size).toBe(0);
-        later(30_000);
-        await sending.outbox.process();
-        expect(sending.graph.sends).toHaveLength(sends);
-      } finally {
-        sending.outbox.dispose();
-      }
+      const { id } = await large(sending);
+      later(undoSendWindow);
+      sending.graph.failPrepare({ after: 1, ...failure });
+      await sending.outbox.process();
+      expect(sending.drafts.getOutbox()).toMatchObject([{ id, ...entry }]);
+      expect(sending.graph.drafts.size).toBe(0);
+      later(30_000);
+      await sending.outbox.process();
+      expect(sending.graph.sends).toHaveLength(sends);
     },
   );
 
   it('refuses a message whose text alone is over Graph’s request limit at Send', async () => {
     expect.hasAssertions();
     const sending = await microsoftSender();
-    try {
-      const id = await sending.addressed('x'.repeat(1_600_000));
-      await expect(sending.outbox.send(() => sending.draft(id))).resolves.toBe(
-        'too-large',
-      );
-      expect(sending.drafts.getOutbox()).toStrictEqual([]);
-      expect(sending.draft(id).id).toBe(id);
-    } finally {
-      sending.outbox.dispose();
-    }
+    const id = await sending.addressed('x'.repeat(1_600_000));
+    await expect(sending.outbox.send(() => sending.draft(id))).resolves.toBe(
+      'too-large',
+    );
+    expect(sending.drafts.getOutbox()).toStrictEqual([]);
+    expect(sending.draft(id).id).toBe(id);
   });
   /* oxlint-enable vitest/max-expects */
 });
