@@ -1,7 +1,9 @@
 // Synthetic SMTP protocol fixture, used only by the hosted vault test runner on an owned simulator.
-// It reuses the IMAP fixture's synthetic certificate, which only that simulator trusts.
-/* eslint-disable node/no-sync -- Runner evidence must be written before exit. */
+// It reuses the IMAP fixture's synthetic certificate, which only that simulator trusts, and
+// presents a second one that nothing trusts.
+/* eslint-disable node/no-sync -- Certificate setup and runner evidence must finish before announcing readiness or exit. */
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
@@ -15,6 +17,25 @@ const file = (name) => path.join(directory, name);
 const credentials = {
   key: readFileSync(file('server.key')),
   cert: readFileSync(file('server.pem')),
+  minVersion: 'TLSv1.2',
+};
+// Valid for localhost in every way except trust: its self-signed root is installed nowhere. Its
+// key stays in this process.
+const selfSigned = execFileSync(
+  'openssl',
+  [
+    ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1'],
+    ['-subj', '/CN=localhost'],
+    ['-addext', 'basicConstraints=critical,CA:FALSE'],
+    ['-addext', 'subjectAltName=DNS:localhost'],
+    ['-addext', 'extendedKeyUsage=serverAuth'],
+    ['-keyout', '/dev/stdout', '-out', '/dev/stdout'],
+  ].flat(),
+  { stdio: ['ignore', 'pipe', 'ignore'] },
+);
+const untrustedCredentials = {
+  key: selfSigned,
+  cert: selfSigned,
   minVersion: 'TLSv1.2',
 };
 
@@ -32,11 +53,16 @@ const plainUser = (encoded) => {
 };
 
 // One SMTP session. `upgrade` offers STARTTLS on a plaintext connection; `secure` is a TLS one.
+// An `untrusted` session presents the certificate nothing trusts, still offers AUTH, and records
+// STARTTLS and AUTH under its own names.
 // The variation follows the authenticated user name: `refused` fails AUTH, `busy` refuses MAIL
 // FROM for now, `reject` refuses the message after DATA, and `drop` closes the connection once
 // the message's end arrived, before any reply.
 // fallow-ignore-next-line complexity -- Exercised by the hosted native TLS test; the static JS test graph cannot see its real SwiftMail callers.
-const session = (initial, { upgrade, secure }) => {
+const session = (initial, { upgrade, secure, untrusted = false }) => {
+  const certificate = untrusted ? untrustedCredentials : credentials;
+  const record = (operation) =>
+    operations.add(untrusted ? `untrusted-${operation}` : operation);
   let socket = initial;
   let encrypted = secure;
   let user = '';
@@ -78,10 +104,10 @@ const session = (initial, { upgrade, secure }) => {
       write('250 SIZE 1000000');
     } else if (command === 'STARTTLS') {
       assert.ok(upgrade && !encrypted, 'STARTTLS only where offered');
-      operations.add('starttls');
+      record('starttls');
       write('220 Ready to start TLS');
       socket.removeAllListeners('data');
-      socket = new tls.TLSSocket(socket, { isServer: true, ...credentials });
+      socket = new tls.TLSSocket(socket, { isServer: true, ...certificate });
       socket.on('error', () => {
         socket.destroy();
       });
@@ -91,11 +117,11 @@ const session = (initial, { upgrade, secure }) => {
       assert.ok(encrypted, 'A password is sent only inside TLS');
       const login = plainUser(line.slice('AUTH PLAIN '.length));
       if (login.user === 'refused' || login.password !== 'synthetic-password') {
-        operations.add('smtp-refused');
+        record('smtp-refused');
         write('535 5.7.8 Authentication failed');
       } else {
         ({ user } = login);
-        operations.add(upgrade ? 'auth-starttls' : 'auth-tls');
+        record(upgrade ? 'auth-starttls' : 'auth-tls');
         write('235 2.7.0 Authenticated');
       }
     } else if (command.startsWith('MAIL FROM:')) {
@@ -182,8 +208,19 @@ const servers = [
     operations.add('plaintext');
     session(socket, { upgrade: false, secure: false });
   }),
+  // Present the untrusted certificate: a client must leave during the handshake.
+  tls.createServer(untrustedCredentials, (socket) => {
+    session(socket, { upgrade: false, secure: true, untrusted: true });
+  }),
+  net.createServer((socket) => {
+    session(socket, { upgrade: true, secure: false, untrusted: true });
+  }),
 ];
 servers[0].on('tlsClientError', (_error, socket) => {
+  socket.destroy();
+});
+servers[3].on('tlsClientError', (_error, socket) => {
+  operations.add('untrusted-tls');
   socket.destroy();
 });
 let listening = 0;
@@ -225,6 +262,9 @@ process.on('SIGTERM', () => {
     'rejected',
     'smtp-refused',
     'starttls',
+    // Both untrusted servers were reached, and any AUTH there would add another name.
+    'untrusted-starttls',
+    'untrusted-tls',
   ]);
   writeFileSync(
     file('smtp-result.json'),
