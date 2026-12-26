@@ -433,6 +433,7 @@ func filesBeforeTheBodyStayFiles(
 // A name on the wrong header marks a file only when a parameter cannot be read.
 @Test(arguments: [
   "inline; name=body", "inline; name=body;; size=3;", "inline; name=body; x-{id}=1",
+  "inline; name=body; size=1; size=1",
 ])
 func readableHeadersIgnoreANameOnTheWrongOne(disposition: String) throws {
   let parsed = try mime("Content-Disposition: \(disposition)\n\nBODY")

@@ -65,7 +65,7 @@ package struct MIMEHeaders {
       suppliedName ?? dispositions.lazy.compactMap { $0.name("filename") }.first
       ?? types.lazy.compactMap { $0.name("name") }.first
       // On a malformed header, a name still marks a file when it belongs on the other header.
-      ?? (dispositions + types).lazy.filter { !$0.exact }
+      ?? (dispositions + types).lazy.filter(\.malformed)
       .compactMap { $0.name("filename") ?? $0.name("name") }.first
     attached = dispositions.contains { $0.token != "inline" }
     inline = !dispositions.isEmpty && !attached
@@ -94,6 +94,8 @@ package struct MIMEHeaders {
     var parameters: [String: String] = [:]
     /// Whether every parameter could be read and none repeats.
     var exact = true
+    /// Whether a parameter could not be read.
+    var malformed = false
     /// The names, `name` or `filename`, that a malformed parameter mentions.
     var declared: Set<String> = []
 
@@ -122,7 +124,6 @@ package struct MIMEHeaders {
       let named =
         #/(?:^|[^a-z0-9_-])((?:file)?name(?:\*[0-9]*\*?)?)(?:[ \t]|\([^()]*\))*=([^;]*)/#
         .ignoresCase().matchingSemantics(.unicodeScalar)
-      var malformed = false
       while !rest.isEmpty {
         let unread = rest
         let text = try? Self.withoutComments(&rest, until: ";")
