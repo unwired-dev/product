@@ -337,7 +337,7 @@ function ResponseRow({
         accessibilityLabel={t('outbox.rowLabel', {
           subject,
           recipients,
-          status,
+          status: unconfirmed ?? status,
         })}
         style={styles.grow}>
         <View style={styles.responseHeading}>

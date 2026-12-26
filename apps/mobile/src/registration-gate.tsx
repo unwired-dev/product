@@ -58,7 +58,7 @@ import {
   ConnectionOrderSettings,
   useConnectionColorDetail,
 } from './connection-order.tsx';
-import { ArrowKeys, Button, Glass, Notice } from './design.tsx';
+import { AnnouncedAlert, ArrowKeys, Button, Glass, Notice } from './design.tsx';
 import {
   ErrorReportingContext,
   ErrorReportingDestination,
@@ -651,11 +651,10 @@ function SettingsPage({
           <SettingsGroup>
             <SettingsBlock>
               {failed ? (
-                <Text
-                  accessibilityRole="alert"
+                <AnnouncedAlert
                   style={[styles.text, { color: colors.textPrimary }]}>
                   {t('registration.setupFailed')}
-                </Text>
+                </AnnouncedAlert>
               ) : null}
               <PushButtonColumn>
                 {actions.signIn.map(({ offer, provider, label }) => (
@@ -968,11 +967,9 @@ function RegistrationPage({
         <ActivityIndicator accessibilityLabel={t('registration.connecting')} />
       ) : null}
       {failed ? (
-        <Text
-          accessibilityRole="alert"
-          style={[text, { color: colors.textPrimary }]}>
+        <AnnouncedAlert style={[text, { color: colors.textPrimary }]}>
           {t('registration.setupFailed')}
-        </Text>
+        </AnnouncedAlert>
       ) : null}
       {actions.firstMailbox ? (
         <FirstMailbox

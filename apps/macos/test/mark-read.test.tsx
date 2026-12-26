@@ -16,7 +16,7 @@ import {
   screen,
   within,
 } from '@testing-library/react-native';
-import { AppState, View } from 'react-native';
+import { AccessibilityInfo, AppState, View } from 'react-native';
 
 import { InboxProvider } from '../src/mailbox.tsx';
 import {
@@ -32,12 +32,16 @@ jest.mock('../src/private-storage.ts', () => ({
   mailboxes: undefined,
 }));
 
-// Inbox preferences kept in memory for one signed-in Product Account, without Private Sync.
-const preferences = () => {
+// Inbox preferences kept in memory for one signed-in Product Account, without Private Sync. While
+// `refusing`, storage refuses each write.
+const preferences = (storage = { refusing: false }) => {
   const kept = { revision: 0, document: null as string | null };
   const native: NativeInboxPreferences = {
     openInboxPreferences: async () => ({ owner: 'account-1', ...kept }),
     commitInboxPreferences: async (owner, revision, document) => {
+      if (storage.refusing) {
+        throw Object.assign(new Error('locked'), { code: 'locked' });
+      }
       Object.assign(kept, { revision: revision + 1, document });
       return { owner, revision: kept.revision };
     },
@@ -98,6 +102,31 @@ describe('settings › Reading › Mark as Read on the Mac', () => {
       ],
       stored: ['immediately', 'afterTwoSeconds'],
     });
+  });
+
+  it('says and announces each time that a choice was not saved on this device', async () => {
+    expect.hasAssertions();
+    jest.spyOn(console, 'error').mockReturnValue(undefined);
+    const announce = jest.mocked(AccessibilityInfo.announceForAccessibility);
+    announce.mockClear();
+    const storage = { refusing: true };
+    const store = preferences(storage);
+    await render(
+      <ReadingPreferencesContext value={store}>
+        <MarkReadSettings profiles={[]} />
+      </ReadingPreferencesContext>,
+    );
+    await act(store.load);
+    await fireEvent.press(
+      screen.getByRole('button', { name: 'Mark as Read for Primary Profile' }),
+    );
+    await chooseMenuItem('Manually');
+    const unsaved =
+      'Your change wasn’t saved on this device. Choose Try Again.';
+    await expect(screen.findByText(unsaved)).resolves.toBeOnTheScreen();
+    expect(announce.mock.calls).toStrictEqual([[unsaved]]);
+    await fireEvent.press(screen.getByRole('button', { name: 'Try Again' }));
+    expect(announce.mock.calls).toStrictEqual([[unsaved], [unsaved]]);
   });
 
   it('marks an opened message read only as its Profile chose', async () => {

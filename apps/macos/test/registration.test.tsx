@@ -670,11 +670,25 @@ describe('product registration', () => {
     expect(folderChoiceParent()).toBe('settings-window');
     await choose('Spam', 'Bulk Mail');
     await choose('Trash', 'Deleted Messages');
-    await act(async () => {
-      await fireEvent.press(
-        folderChoiceSheet().getByRole('button', { name: 'Save' }),
+    // A save that fails keeps the sheet open, with the reason announced.
+    account.synthetic.backend.offline = true;
+    const save = async () => {
+      await act(async () => {
+        await fireEvent.press(
+          folderChoiceSheet().getByRole('button', { name: 'Save' }),
+        );
+      });
+    };
+    await save();
+    await waitFor(() => {
+      expect(
+        AccessibilityInfo.announceForAccessibility,
+      ).toHaveBeenLastCalledWith(
+        'Couldn’t save your folder choices. Check your connection and try again. Your previous folders are still in use.',
       );
     });
+    account.synthetic.backend.offline = false;
+    await save();
     await waitFor(() => {
       expect(folderChoice()).toBeNull();
     });
@@ -818,6 +832,9 @@ describe('product registration', () => {
     expect(
       page.getByText('Couldn’t save Green. Gmail stays Teal.'),
     ).toBeOnTheScreen();
+    expect(AccessibilityInfo.announceForAccessibility).toHaveBeenLastCalledWith(
+      'Couldn’t save Green. alex@example.invalid stays Teal.',
+    );
     expect(
       page.getByLabelText('Gmail, alex@example.invalid, Teal'),
     ).toBeVisible();
@@ -942,6 +959,9 @@ describe('product registration', () => {
     await expect(
       page.findByText('The accounts couldn’t be reordered'),
     ).resolves.toBeOnTheScreen();
+    expect(AccessibilityInfo.announceForAccessibility).toHaveBeenLastCalledWith(
+      'The accounts couldn’t be reordered',
+    );
     expect(order(defaultProfile)).toStrictEqual([
       'casey@example.invalid',
       'alex@example.invalid',
@@ -1674,6 +1694,39 @@ describe('product registration', () => {
     await expect(
       screen.findByText('After foreground verification'),
     ).resolves.toBeVisible();
+  });
+
+  it('announces a sign-in that could not finish', async () => {
+    expect.hasAssertions();
+    jest.spyOn(console, 'error').mockReturnValue(undefined);
+    const synthetic = await createRegistrationScenario('registration-success');
+    await render(
+      <RegistrationGate
+        store={started(
+          createRegistration({
+            ...synthetic.vault,
+            signInIdentity: () =>
+              Promise.reject(
+                Object.assign(new Error('Synthetic'), { code: 'unavailable' }),
+              ),
+          }),
+        )}
+        preview={false}>
+        {null}
+      </RegistrationGate>,
+    );
+    await continueToSignIn();
+    const announce = jest.mocked(AccessibilityInfo.announceForAccessibility);
+    announce.mockClear();
+    await act(async () => {
+      await fireEvent.press(
+        await screen.findByRole('button', { name: 'Sign in with Google' }),
+      );
+    });
+    const failure =
+      'Setup could not finish. Try again to resume your saved setup.';
+    await expect(screen.findByText(failure)).resolves.toBeVisible();
+    expect(announce.mock.calls).toStrictEqual([[failure]]);
   });
 
   it('turns off the system Sign in with Apple button and Google while a sign-in runs (#1127)', async () => {

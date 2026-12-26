@@ -248,6 +248,7 @@ import { useAllMailboxes, useMailboxList } from './mailbox-state.ts';
 import {
   useComposerNavigation,
   useDrafts,
+  useDraftsNotice,
   useDraftStore,
   useLeaveComposer,
   useLeaveGuard,
@@ -889,6 +890,7 @@ export function useOpenDraft(
 // The Inbox list's Drafts storage status. The Draft rows themselves are list items, so a long
 // list stays virtualized.
 export function DraftList() {
+  useDraftsNotice();
   const store = useDraftStore();
   const state = useDrafts();
   const colors = usePalette();

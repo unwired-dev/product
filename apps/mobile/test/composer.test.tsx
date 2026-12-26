@@ -10130,6 +10130,52 @@ describe('replying to and forwarding from the reader', () => {
     }
   });
 
+  it('announces once that Drafts are locked, and a reply that did not open', async () => {
+    expect.hasAssertions();
+    jest.spyOn(console, 'error').mockReturnValue(undefined);
+    const registration = account(connected(['alex@example.invalid']));
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    const gmail = createSyntheticGmail({ messages: 0 });
+    const message = gmail.deliver({
+      subject: 'Plans',
+      content: { text: 'Reply to me.' },
+    });
+    const drafts = createDrafts(storage.native, registration);
+    const open = jest
+      .spyOn(storage.native, 'openDrafts')
+      .mockRejectedValue(
+        Object.assign(new Error('locked'), { code: 'locked' }),
+      );
+    const announce = jest.mocked(AccessibilityInfo.announceForAccessibility);
+    announce.mockClear();
+    await render(
+      <ReaderApp
+        drafts={drafts}
+        gmail={gmail}
+        message={message}
+        registration={registration}
+      />,
+    );
+    // The list and the reader both show it.
+    const locked = 'Drafts are locked. Unlock your device and try again.';
+    await waitFor(() => {
+      expect(screen.getAllByText(locked)).toHaveLength(2);
+    });
+    expect(announce.mock.calls).toStrictEqual([[locked]]);
+    open.mockRestore();
+    await act(() => drafts.load());
+    // Only the unexpected host rejection is substituted.
+    jest
+      .spyOn(drafts, 'create')
+      .mockRejectedValueOnce(new TypeError('Synthetic host failure'));
+    await press('Reply');
+    await press('Forward');
+    const failure =
+      'The reply or forward didn’t open. Choose Reply or Forward again.';
+    await expect(screen.findByText(failure)).resolves.toBeOnTheScreen();
+    expect(announce.mock.calls).toStrictEqual([[locked], [failure]]);
+  });
+
   it('starts only the first queued response and ignores its old reader callback', async () => {
     expect.hasAssertions();
     const registration = account(connected(['alex@example.invalid']));

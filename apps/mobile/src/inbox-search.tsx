@@ -683,6 +683,7 @@ export function SearchFooter({
   unlisted,
   scopeName,
   folderName,
+  failure,
 }: {
   readonly search: ReturnType<typeof useInboxSearch>;
   // What search widened to every Inbox covers; undefined while that is unknown, so it has not answered.
@@ -693,6 +694,8 @@ export function SearchFooter({
   readonly unlisted: boolean;
   readonly scopeName: string;
   readonly folderName: string | undefined;
+  // Why mail servers could not be searched, as the list says above their results.
+  readonly failure: string | undefined;
 }) {
   const colors = usePalette();
   const { t } = useLocalization();
@@ -711,6 +714,10 @@ export function SearchFooter({
     !searchIncomplete(search);
   const title = t('search.noResults');
   useOutcomeAnnouncement(noResults ? title : undefined, true);
+  useOutcomeAnnouncement(
+    search.searching || failure === '' ? undefined : failure,
+    true,
+  );
   const online = (
     <OnlineResults
       query={query}

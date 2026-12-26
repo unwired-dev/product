@@ -11,6 +11,7 @@ import {
 } from 'react';
 import { Text } from 'react-native';
 
+import { useOutcomeAnnouncement } from './design.tsx';
 import { useLocalization } from './localization.ts';
 import { readingPreferences } from './registration.ts';
 import {
@@ -71,6 +72,12 @@ export function MarkReadSettings({
     const stored = await store.setMarkRead(profile, choice);
     setFailed(stored ? undefined : { profile, choice });
   };
+  // Each refusal is a new `failed`, so VoiceOver hears it again.
+  useOutcomeAnnouncement(
+    failed === undefined ? undefined : t('markRead.saveFailed'),
+    false,
+    failed,
+  );
   const footer = t('markRead.footer');
   return (
     <SettingsGroup

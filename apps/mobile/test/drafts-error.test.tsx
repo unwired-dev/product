@@ -12,6 +12,7 @@ import {
   screen,
   waitFor,
 } from '@testing-library/react-native';
+import { AccessibilityInfo } from 'react-native';
 
 import { DraftList } from '../src/composer.tsx';
 import { InboxProvider } from '../src/mailbox.tsx';
@@ -56,6 +57,9 @@ describe('unopened Drafts', () => {
         screen.findByRole('alert', { name: failed }),
       ).resolves.toBeOnTheScreen();
       expect(screen.getByText(failed)).toBeOnTheScreen();
+      expect(
+        jest.mocked(AccessibilityInfo.announceForAccessibility).mock.calls,
+      ).toStrictEqual([[failed]]);
       owner = 'account-a';
       await fireEvent.press(screen.getByRole('button', { name: 'Try Again' }));
       await waitFor(() => {

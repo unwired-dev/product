@@ -336,7 +336,13 @@ describe('the reader’s mailto: Unsubscribe on the Mac', () => {
     await expect(
       screen.findByRole('button', { name: 'Try Again' }),
     ).resolves.toBeOnTheScreen();
-    await screen.findByRole('button', { name: 'Check Again' });
+    await press('Check Again');
+    // The row's label reads the answer it shows, not the status before the check.
+    await expect(
+      screen.findByLabelText(
+        /Your Sent folder did not confirm this message\. Check it on the mail server\.$/u,
+      ),
+    ).resolves.toBeOnTheScreen();
     const accepted = waiting(mail.imap.smtp.accepted);
     mail.imap.deliver('Sent', {
       subject: 'unsubscribe',

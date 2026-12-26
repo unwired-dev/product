@@ -461,7 +461,8 @@ const savedStatus = (t: Translate, saved: boolean | undefined) => {
   return saved ? t('search.saved') : t('search.download');
 };
 
-// The online section announces its source and each connection's failure before its rows.
+// The online section names its source and each connection's failure, which SearchFooter announces,
+// before its rows.
 function OnlineHeading({
   search,
   several,
@@ -482,7 +483,6 @@ function OnlineHeading({
       {found?.failures.map(({ mailbox, reason }) => (
         <Text
           key={mailbox.id}
-          accessibilityLiveRegion="polite"
           style={[styles.footer, { color: colors.textSecondary }]}>
           {about(
             t,
@@ -1950,6 +1950,15 @@ export function Inbox({
             unlisted={unlisted}
             scopeName={scopeName}
             folderName={folderName}
+            failure={online.found?.failures
+              .map(({ mailbox, reason }) =>
+                about(
+                  t,
+                  several ? mailbox.address : undefined,
+                  t(`search.unavailable.${reason}`),
+                ),
+              )
+              .join(' ')}
           />
         </>
       ) : (

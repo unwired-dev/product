@@ -10,7 +10,12 @@ import type { DomainSender } from './settings-window-client.ts';
 
 import { BlockedSendersContext } from './blocked-senders.tsx';
 import { useContactAddresses } from './contacts.ts';
-import { askInSheet, Button, SFSymbol } from './design.tsx';
+import {
+  askInSheet,
+  Button,
+  SFSymbol,
+  useOutcomeAnnouncement,
+} from './design.tsx';
 import { Label } from './label.tsx';
 import { useLocalization } from './localization.ts';
 import { windowHost } from './settings-window-client.ts';
@@ -93,6 +98,12 @@ export function BlockDomainSheet({
   const close = () => {
     windowHost()?.closeSheet(window);
   };
+  useOutcomeAnnouncement(
+    failed
+      ? `${t('blockedSenders.blockDomainFailed', { domain })}. ${t('blockedSenders.blockDomainTryAgain')}`
+      : undefined,
+    false,
+  );
   const block = async () => {
     setSaving(true);
     setFailed(false);

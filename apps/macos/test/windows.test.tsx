@@ -4410,6 +4410,11 @@ describe('mac windows over a connected Gmail mailbox', () => {
       await expect(
         sheet.findByText('mail.nw-deals.com couldn’t be blocked'),
       ).resolves.toBeVisible();
+      expect(
+        AccessibilityInfo.announceForAccessibility,
+      ).toHaveBeenLastCalledWith(
+        expect.stringContaining('mail.nw-deals.com couldn’t be blocked. '),
+      );
       ok(blockDomainSheet());
       await act(async () => {
         await fireEvent.press(block);

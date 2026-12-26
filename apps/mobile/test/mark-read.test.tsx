@@ -14,7 +14,7 @@ import { defaultProfile } from '@private-email/mail-core/registration';
 import { createSyntheticGmail } from '@private-email/mail-core/testing/gmail-mailbox';
 import { createSyntheticImap } from '@private-email/mail-core/testing/imap-mailbox';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
-import { AppState } from 'react-native';
+import { AccessibilityInfo, AppState } from 'react-native';
 
 import { InboxProvider } from '../src/mailbox.tsx';
 import {
@@ -192,6 +192,8 @@ describe('settings › Reading › Mark as Read', () => {
     );
     await act(store.load);
     storage.refusing = true;
+    const announce = jest.mocked(AccessibilityInfo.announceForAccessibility);
+    announce.mockClear();
     const label = /^Mark as Read for Primary Profile: /u;
     await choose(label, 'Manually');
     const alert = screen.queryByRole('alert', {
@@ -202,11 +204,15 @@ describe('settings › Reading › Mark as Read', () => {
     await fireEvent.press(screen.getByRole('button', { name: 'Try Again' }));
     expect({
       alert: alert !== null,
+      announced: announce.mock.calls,
       unsaved,
       saved: store.markRead(defaultProfile),
       cleared: screen.queryByRole('button', { name: 'Try Again' }),
     }).toStrictEqual({
       alert: true,
+      announced: [
+        ['Your change wasn’t saved on this device. Choose Try Again.'],
+      ],
       unsaved: 'immediately',
       saved: 'manually',
       cleared: null,

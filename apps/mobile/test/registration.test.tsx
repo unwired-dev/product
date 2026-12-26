@@ -1298,6 +1298,39 @@ describe('product registration', () => {
     ).resolves.toBeVisible();
   });
 
+  it('announces a sign-in that could not finish', async () => {
+    expect.hasAssertions();
+    jest.spyOn(console, 'error').mockReturnValue(undefined);
+    const synthetic = await createRegistrationScenario('registration-success');
+    await render(
+      <RegistrationGate
+        store={started(
+          createRegistration({
+            ...synthetic.vault,
+            signInIdentity: () =>
+              Promise.reject(
+                Object.assign(new Error('Synthetic'), { code: 'unavailable' }),
+              ),
+          }),
+        )}
+        preview={false}>
+        {null}
+      </RegistrationGate>,
+    );
+    await continueToSignIn();
+    const announce = jest.mocked(AccessibilityInfo.announceForAccessibility);
+    announce.mockClear();
+    await act(async () => {
+      await fireEvent.press(
+        await screen.findByRole('button', { name: 'Sign in with Google' }),
+      );
+    });
+    const failure =
+      'Setup could not finish. Try again to resume your saved setup.';
+    await expect(screen.findByText(failure)).resolves.toBeVisible();
+    expect(announce.mock.calls).toStrictEqual([[failure]]);
+  });
+
   it('retains setup after declined consent and connects a reselected Gmail account after remount', async () => {
     expect.hasAssertions();
     const synthetic = await createRegistrationScenario('registration-declined');
