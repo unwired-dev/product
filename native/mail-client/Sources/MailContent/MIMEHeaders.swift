@@ -30,6 +30,8 @@ package struct MIMEHeaders {
 
   let type, encoding: String
   let charset, boundary, filename, contentID: String?
+  /// Whether the media type's parameters are all readable and none repeats.
+  let exactType: Bool
   let attached, inline: Bool
   let sender: String?
   let actions: ActionHeaders
@@ -56,6 +58,7 @@ package struct MIMEHeaders {
     else { throw MIMEFailure.malformed }
     type = first.token
     boundary = first.parameters["boundary"]
+    exactType = types.allSatisfy(\.exact)
     charset = first.parameters["charset"]
     filename =
       suppliedName ?? dispositions.lazy.compactMap { $0.name("filename") }.first
@@ -85,14 +88,19 @@ package struct MIMEHeaders {
   private struct Field {
     let token: String
     var parameters: [String: String] = [:]
+    /// Whether every parameter could be read and none repeats.
+    var exact = true
+    /// The names, `name` or `filename`, that a malformed parameter mentions.
+    private var declared: Set<String> = []
 
-    // A name, even in an extended or continued parameter, excludes a body candidate.
+    // A name, even in an extended, continued or malformed parameter, excludes a body candidate.
     func name(_ key: String) -> String? {
       if let value = parameters[key + "*"], let tail = value.range(of: "''") {
         return String(value[tail.upperBound...]).removingPercentEncoding ?? "attachment"
       }
       return parameters[key]
-        ?? (parameters.keys.contains { $0.hasPrefix(key + "*") } ? "attachment" : nil)
+        ?? (declared.contains(key) || parameters.keys.contains { $0.hasPrefix(key + "*") }
+          ? "attachment" : nil)
     }
 
     // A malformed parameter costs only itself, and the first of a repeated name wins. The token
@@ -101,28 +109,38 @@ package struct MIMEHeaders {
       var rest = raw[...]
       token = try Self.withoutComments(&rest, until: ";")
         .trimmingCharacters(in: .whitespaces).lowercased()
+      // Built once per field: a hostile header can hold 100,000 parameters.
+      let parameter =
+        #/[ \t]*([a-zA-Z0-9!#$%&'*+.^_`|~-]+)[ \t]*=[ \t]*(?:"((?:[^"\\]|\\.)*)"|([^; \t"]+))[ \t]*/#
+      let escape = #/\\(.)/#
+      let mention = #/(?:^|[^a-z0-9_-])((?:file)?name)(?![a-z0-9_-])/#
+        .ignoresCase().matchingSemantics(.unicodeScalar)
+      let named =
+        #/(?:^|[^a-z0-9_-])((?:file)?name(?:\*[0-9]*\*?)?)(?:[ \t]|\([^()]*\))*=([^;]*)/#
+        .ignoresCase().matchingSemantics(.unicodeScalar)
       var malformed = false
       while !rest.isEmpty {
         let unread = rest
         let text = try? Self.withoutComments(&rest, until: ";")
         if let text, text.allSatisfy(\.isWhitespace) { continue }
-        if let match = text?.wholeMatch(
-          of:
-            #/[ \t]*([a-zA-Z0-9!#$%&'*+.^_`|~-]+)[ \t]*=[ \t]*(?:"((?:[^"\\]|\\.)*)"|([^; \t"]+))[ \t]*/#
-        ) {
+        if let match = text?.wholeMatch(of: parameter) {
           let key = match.1.lowercased()
+          if parameters[key] != nil { exact = false }
           // As in mail-core, only a charset before any malformed parameter selects the encoding.
           guard parameters[key] == nil, key != "charset" || !malformed else { continue }
           parameters[key] =
-            match.2.map { String($0).replacing(#/\\(.)/#) { String($0.1) } }
-            ?? String(match.3 ?? "")
+            match.2.map { String($0).replacing(escape) { String($0.1) } } ?? String(match.3 ?? "")
           continue
         }
         malformed = true
-        // An unquoted file name keeps its spaces and parentheses, and still excludes a body.
-        if let match = unread.prefixMatch(
-          of: #/[ \t]*((?:file)?name(?:\*[0-9]*\*?)?)[ \t]*=([^;]+)/#.ignoresCase())
-        {
+        exact = false
+        // Unclosed text hides whatever follows it, so look for a name in all of it.
+        let segment = unread[..<rest.startIndex]
+        let names = (text ?? String(segment)).matches(of: mention).map { $0.1.lowercased() }
+        guard !names.isEmpty else { continue }
+        declared.formUnion(names)
+        // An unquoted file name keeps its spaces and parentheses.
+        if let match = segment.firstMatch(of: named) {
           let key = match.1.lowercased()
           let name = match.2.trimmingCharacters(in: CharacterSet(charactersIn: " \t\""))
           if parameters[key] == nil, !name.isEmpty { parameters[key] = name }

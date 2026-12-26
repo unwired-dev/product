@@ -13,6 +13,18 @@ private let id = IMAPMessageID(scope: scope, folder: "INBOX", uidValidity: 7, ui
 let png =
   "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGP4z8AARAwQCgAf7gP9i18U1AAAAABJRU5ErkJggg=="
 
+// Files whose name cannot be read, or only in part. The text in one must never become the body.
+private let unreadableNames = [
+  (type: "", disposition: "inline; filename=", name: "attachment"),
+  (type: "", disposition: "inline; filename*=", name: "attachment"),
+  (type: "", disposition: "inline; filename", name: "attachment"),
+  (type: "", disposition: "inline; filename (name) =", name: "attachment"),
+  (type: "", disposition: "inline; (file) filename=My File.pdf", name: "My File.pdf"),
+  (type: "", disposition: #"inline; size="1; filename=plan.pdf"#, name: "plan.pdf"),
+  (type: "", disposition: "inline; size=(1; filename=plan.pdf", name: "plan.pdf"),
+  (type: "; name=", disposition: "inline", name: "attachment"),
+]
+
 private func mime(_ text: String) throws -> MIMEMessage {
   try MIMEMessage(MIMEInput(message: id, bytes: Data(text.utf8)))
 }
@@ -261,6 +273,39 @@ func gmailMalformedParametersKeepTheBodyAndFile(type: String, disposition: Strin
   #expect(reader.attachments.first?.mimeType == "application/pdf")
 }
 
+@Test(arguments: unreadableNames, ["text/html", "text/plain"])
+func gmailFilesBeforeTheBodyStayFiles(
+  file: (type: String, disposition: String, name: String), type: String
+) async throws {
+  let store = Gmail(count: 1)
+  let worker = await store.worker()
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await snapshots.next()?.rows.first)
+  func part(_ text: String, _ headers: [String: String]) -> [String: Any] {
+    [
+      "mimeType": type, "headers": headers.map { ["name": $0.key, "value": $0.value] },
+      "body": ["size": text.utf8.count, "data": Data(text.utf8).base64EncodedString()],
+    ]
+  }
+  let message: [String: Any] = [
+    "id": "1", "threadId": "1",
+    "payload": [
+      "mimeType": "multipart/mixed",
+      "parts": [
+        part("FILE", ["Content-Type": type + file.type, "Content-Disposition": file.disposition]),
+        part("BODY", ["Content-Type": type]),
+      ],
+    ],
+  ]
+  await store.supplyMessage(
+    String(decoding: try JSONSerialization.data(withJSONObject: message), as: UTF8.self))
+  let reader = try await worker.presentation(row, in: inbox) { Transfer() }
+  #expect(reader.body.plainText == "BODY")
+  #expect(reader.attachments.map(\.name) == [file.name])
+}
+
 @Test func gmailRejectsStaleAndDamagedBodiesBeforeAdmission() async throws {
   let store = Gmail(count: 1)
   let worker = await store.worker()
@@ -331,7 +376,7 @@ func gmailMalformedParametersKeepTheBodyAndFile(type: String, disposition: Strin
     "text/plain; charset=windows-1250; flowed", "inline; size; filename*=UTF-8''My%20 File.pdf",
     "My File.pdf"
   ),
-  ("text/plain; charset=windows-1250; name=", "attachment; filename=", "attachment"),
+  ("text/plain; charset=windows-1250; flowed", "attachment; filename=", "attachment"),
 ])
 func malformedParametersKeepTheBodyAndFile(type: String, disposition: String, name: String) throws {
   let parsed = try mime(
@@ -356,6 +401,29 @@ func malformedParametersKeepTheBodyAndFile(type: String, disposition: String, na
     """)
   #expect(try parsed.presentation().plainText == "Přehled")
   #expect(try parsed.attachments().map(\.name) == [name, "Meeting notes (final).txt"])
+}
+
+@Test(arguments: unreadableNames, ["text/html", "text/plain"])
+func filesBeforeTheBodyStayFiles(
+  file: (type: String, disposition: String, name: String), type: String
+) throws {
+  let parsed = try mime(
+    """
+    Content-Type: multipart/mixed; boundary=b
+
+    --b
+    Content-Type: \(type)\(file.type)
+    Content-Disposition: \(file.disposition)
+
+    FILE
+    --b
+    Content-Type: \(type)
+
+    BODY
+    --b--
+    """)
+  #expect(try parsed.presentation().plainText == "BODY")
+  #expect(try parsed.attachments().map(\.name) == [file.name])
 }
 
 @Test func charsetAfterAMalformedParameterIsNotRead() throws {
