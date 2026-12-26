@@ -366,6 +366,8 @@
     @State private var original: WritingSettings.Signature?
     @State private var document = SettingsDocument(Draft.paragraphs(""))
     @State private var linking = false
+    /// The last edit that did not save. Retry saves it again.
+    @State private var refused: SettingsDocument?
     @State private var failed = false
     @State private var saving = false
 
@@ -427,8 +429,17 @@
       }
       if failed {
         Text(catalog.text("signatures.changeFailed"))
-        Button(catalog.text("common.retry")) { if dirty { save() } else { select(selected) } }
+        Button(catalog.text("common.retry"), action: retry).disabled(saving)
       }
+    }
+
+    private func retry() {
+      if !dirty {
+        // Read the signature again, so the retry replaces its current revision.
+        select(selected)
+        if original != nil, let refused { document = refused }
+      }
+      save()
     }
 
     private func delete() {
@@ -437,6 +448,7 @@
     }
 
     private func select(_ identity: WritingSettings.Identity?) {
+      if identity?.id != selected?.id { refused = nil }
       selected = identity
       original = identity.flatMap { try? model.signature($0) }
       failed = identity != nil && original == nil
@@ -467,7 +479,9 @@
             self.original = try model.signature(selected)
             failed = false
           }
+          refused = nil
         } catch {
+          refused = document
           select(selected)
           failed = true
           if !visible { model.exitFailure = "signatures.changeFailed" }

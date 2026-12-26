@@ -10,6 +10,8 @@ import MailDomain
   private let sync: Sync
   public var offline = false
   public var refuseSave = false
+  /// Another command holds the session gate. Only `beforeAcquire` waits for it.
+  public var busy = false
   public var beforeAcquire: (() async -> Void)?
   public var beforePush: (() async throws -> Void)?
   public var beforeSave: (() async throws -> Void)?
@@ -53,7 +55,9 @@ import MailDomain
     return true
   }
 
-  public func beginPreferences(account: String, profile: String) {}
+  public func beginPreferences(account: String, profile: String) throws {
+    if busy { throw SyncFailure.rejected }
+  }
   public func acquirePreferences(account: String, profile: String) async throws {
     await beforeAcquire?()
     try Task.checkCancellation()

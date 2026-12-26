@@ -1108,6 +1108,21 @@ private final class Receiver: URLProtocol, @unchecked Sendable {
     }
     #expect(try device.open(.reading, account: "account").document == nil)
   }
+
+  @Test(.hangLimit) @MainActor func previewLengthWaitsForTheSessionGate() async throws {
+    let device = ScenarioPreferences()
+    let store = PreferenceStore(device, account: MacInboxFixture.personal.scope.account)
+    let list = WritingSettings(sample: store).list("default")
+    await list.load()
+    device.busy = true
+    device.beforeAcquire = { device.busy = false }
+    list.choose(.previewLines(3))
+    try await waitUntil { list.failed || !device.busy }
+    #expect(!list.failed)
+    try await waitUntil {
+      try await store.selection(.previewLines, profile: "default").choice == .previewLines(3)
+    }
+  }
 #endif
 
 #if os(macOS)
