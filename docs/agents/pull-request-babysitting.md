@@ -21,6 +21,26 @@ repository adds:
   decisions. In T3 Code, link it with `link_pull_request`. A request that says
   the PR must not merge gets a draft instead (convert a reused ready PR back),
   and delivery ends with the report.
+- **Proof artifact**: every PR carries a
+  [pull request artifact](https://docs.github.com/en/pull-requests/reference/pull-request-artifacts)
+  named `proof`, linked from the body's Proof section. For each acceptance
+  criterion, give the check you ran and its observed result; list what you
+  could not verify as deferred, with the reason. The body keeps only a short
+  summary. Publish it once the PR exists:
+
+  ```sh
+  gh extension install github/gh-pr-artifact # once per machine
+  gh pr-artifact publish <pr> --name proof --body-file proof.md --commit <tested full SHA>
+  gh pr-artifact list <pr> --commit all --json name,commitOid,url
+  ```
+
+  Add `--attach <file>` for each screenshot or video the report references.
+  This repository is public and uploads cannot be deleted, so check the report
+  and files for secrets, account details and mail content first. After a push
+  that changes what the report proves, repeat the affected checks and publish
+  again under the same name. If publishing fails, put the full report in the
+  body and report the error. The merger does not check for the artifact.
+
 - **Media and design reference**: a PR that changes what the app shows or says
   (UI or user-facing copy) carries, in the body, screenshots of each touched
   platform (iOS, iPadOS, macOS) in Light and Dark, a short video of the new
@@ -47,8 +67,9 @@ repository adds:
   author blocks automatic merge. Leave it in place and report the blocker.
 - A PR that builds on another unmerged PR is a stacked PR: create and update
   it with the `gh-stack` skill.
-- **Gate**: full-stop's "ready to merge" means full-send's merge gate plus
-  every [automatic merge](#automatic-merge) condition on the head, except that
+- **Gate**: full-stop's "ready to merge" means full-send's merge gate, a
+  `proof` artifact that covers the final diff and every
+  [automatic merge](#automatic-merge) condition on the head, except that
   CodeRabbit need not approve the head: the merger's 2-hour fallback covers
   that once CodeRabbit has approved or requested changes on the PR. A PR with
   no such CodeRabbit review (none, or only comments) is not ready; report it as
