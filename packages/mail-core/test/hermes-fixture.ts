@@ -1,6 +1,6 @@
 // A formatted part as Hermes gives it: GMT+01:00 as "GMT", then "+", "01" and ":00" apart.
 const splitOffset = (
-  part: Intl.DateTimeFormatPart,
+  part: Readonly<Intl.DateTimeFormatPart>,
 ): Intl.DateTimeFormatPart[] => {
   const offset = /^GMT(?<sign>[+-])(?<hours>\d\d):(?<minutes>\d\d)$/u.exec(
     part.value,
