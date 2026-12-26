@@ -488,6 +488,22 @@
     }
   }
 
+  extension Bool {
+    /// Opens a page only while `allowed`, through a binding that SwiftUI can compare.
+    fileprivate subscript(while allowed: Bool) -> Bool {
+      get { self && allowed }
+      set { self = newValue }
+    }
+  }
+
+  /// The root of a page in the navigation stack. With an `if` there instead, SwiftUI on iOS 27.0
+  /// can update the stack without end and freeze the app.
+  private struct PushedPage<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+
+    var body: some View { content() }
+  }
+
   struct MobileAccount: View {
     #if REGISTRATION
       let anchor: UIView
@@ -700,15 +716,40 @@
     }
 
     // Elsewhere the root wraps the stack, so it covers the pushed pages too.
-    @ViewBuilder private func pushed<Content: View>(_ content: Content) -> some View {
-      if inPhoneStack { content.modifier(status) } else { content }
+    private func pushed<Content: View>(_ content: Content) -> some View {
+      PushedPage {
+        if inPhoneStack { content.modifier(status) } else { content }
+      }
     }
 
     private var inPhoneStack: Bool {
       scene != nil && size == .compact && UIDevice.current.userInterfaceIdiom == .phone
     }
 
-    @ViewBuilder private var content: some View {
+    private var signedOut: Bool {
+      switch state {
+      case .signedOut, .interrupted: true
+      default: false
+      }
+    }
+
+    private var settingUp: Bool {
+      guard case .account(let account) = state else { return false }
+      return account.pendingDevice || account.mailboxes.isEmpty
+    }
+
+    // Signing in replaces Welcome and closes these pages in one update. A destination that goes
+    // away with Welcome leaves its page on screen, so the ZStack holds both. A Group would pass
+    // them on to the view that goes away.
+    private var content: some View {
+      ZStack { root }
+        .navigationDestination(isPresented: $signingIn[while: signedOut]) { pushed(signIn) }
+        .navigationDestination(isPresented: $reporting[while: signedOut || settingUp]) {
+          PushedPage { installationPrivacy(signedOut: signedOut) }
+        }
+    }
+
+    @ViewBuilder private var root: some View {
       switch state {
       case .signedOut, .interrupted:
         Welcome(regular: regular) {
@@ -719,8 +760,6 @@
         .toolbarVisibility(.hidden, for: .navigationBar)
         // Welcome is dark in both appearances, so its status bar is too.
         .preferredColorScheme(signingIn || reporting ? nil : .dark)
-        .navigationDestination(isPresented: $signingIn) { pushed(signIn) }
-        .navigationDestination(isPresented: $reporting) { installationPrivacy(signedOut: true) }
       case .removing(let removal, let acknowledged):
         if acknowledged || removal == .revoked {
           MobileRetry(title: text("registration.setupFailed"), symbol: "lock", retry: retry)
@@ -738,10 +777,10 @@
           }
         }
       case .account(let account):
-        if account.pendingDevice || account.mailboxes.isEmpty {
-          Group {
-            if account.pendingDevice { pending(account) } else { connect(account) }
-          }.navigationDestination(isPresented: $reporting) { installationPrivacy(signedOut: false) }
+        if account.pendingDevice {
+          pending(account)
+        } else if account.mailboxes.isEmpty {
+          connect(account)
         } else {
           settings(account).onAppear {
             if scene?.showSendingIdentities == true {
@@ -899,7 +938,7 @@
     }
 
     #if PILOT_TESTING
-      static func fixture(_ mode: String) -> MobileAccount {
+      static func fixture(_ mode: String, retry: @escaping () -> Void = {}) -> MobileAccount {
         if mode == "signout" || mode == "deletion" {
           return MobileAccount(
             state: .removing(mode == "signout" ? .signOut : .deletion, acknowledged: false),
@@ -919,7 +958,7 @@
           pendingDevice: pending, mailboxes: mailboxes, setupReason: nil)
         return MobileAccount(
           state: mode == "signin" ? .signedOut(nil) : .account(account),
-          firstMailbox: { _ in }, retry: {})
+          firstMailbox: { _ in }, retry: retry)
       }
     #endif
 
@@ -2448,6 +2487,8 @@
         }
       #else
         // The isolated pilot has no registration, provider or delivery capabilities.
+        // Its sign-in only moves the `signin` fixture on, as a real one does through `retry`.
+        if case .signedOut = state { return retry() }
         if let settled { _ = settled(.failure(SessionFailure.unavailable)) } else { failed = true }
       #endif
     }
