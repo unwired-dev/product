@@ -204,8 +204,9 @@ const bracketed = /<(?<address>[^<>]+)>\s*$/u;
 const quoted = /"(?<text>(?:\\.|[^"\\])*)(?:"|\\?$)/gsu;
 
 // Whether the text before a From header's last address holds another mailbox: one in brackets, or a
-// bare address before a separator. Closed quoted names separate nothing; one that never closes may
-// hide a mailbox, so its text counts.
+// bare address before a separator. A comment or a folded line can leave space around a bare
+// address's `@`, which only a dotted domain tells from a name such as `Company @ Work`. Closed quoted
+// names separate nothing; one that never closes may hide a mailbox, so its text counts.
 const namesAnotherMailbox = (before: string) => {
   const outside = before.replaceAll(quoted, (match, text: string) =>
     match === `"${text}"` ? '""' : match,
@@ -217,7 +218,7 @@ const namesAnotherMailbox = (before: string) => {
   );
   return (
     /<[^<>@]*@[^<>]*>/u.test(outside) ||
-    /\S@\S/u.test(outside.slice(0, separator))
+    /\S@\S|@\s*[^\s,;@]+\s*\.\S/u.test(outside.slice(0, separator))
   );
 };
 

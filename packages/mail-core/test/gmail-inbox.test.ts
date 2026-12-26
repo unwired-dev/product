@@ -246,6 +246,9 @@ describe('synchronizing a Gmail Inbox', () => {
       `real@example.invalid; ${other}`,
       `real@example.invalid (a, b), ${other}`,
       `"real"@example.invalid, ${other}`,
+      `real(comment)@example.invalid, ${other}`,
+      `real@\r\n example.invalid, ${other}`,
+      `real (a) @ (b) example (c).invalid, ${other}`,
       `"Company <real@example.invalid>, ${other}`,
       `Company (work <real@example.invalid>, ${other}`,
       `Company <real@example.invalid> ${other}`,
@@ -257,6 +260,7 @@ describe('synchronizing a Gmail Inbox', () => {
       `Company, Other ${other.slice(6)}`,
       `real@example.invalid ${other.slice(6)}`,
       `Company @ Work, Inc. ${other.slice(6)}`,
+      `Company @ St. Marks, London ${other.slice(6)}`,
     ];
     const gmail = createSyntheticGmail({ messages: 0 });
     for (const from of [...several, ...single]) {
