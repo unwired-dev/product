@@ -3,7 +3,6 @@ import type {
   NativeMailTemplateSync,
   NativeMailTemplates,
 } from '@private-email/mail-core/mail-templates';
-import type { RegistrationSnapshot } from '@private-email/mail-core/registration';
 import type { SemanticDocument } from '@private-email/mail-core/semantic-document';
 
 import {
@@ -23,6 +22,7 @@ import {
   createSyntheticProductSync,
   syntheticRecords,
 } from '../src/testing/drafts.ts';
+import { storedDocument } from './stored-document-fixture.ts';
 
 const template: MailTemplate = {
   name: 'Invoice reminder',
@@ -294,59 +294,10 @@ const storage = (
     adoptKeyRotation?: () => Promise<unknown>;
   }> = {},
 ) => {
-  const state: {
-    account: string;
-    revision: number;
-    owner?: string;
-    document?: string;
-    commits: number;
-    // Runs before the next commit, as another writer would.
-    before?: () => void;
-    // Holds the next read's reply, as a slow native read would.
-    reading?: Promise<undefined>;
-  } = {
-    account: 'account-1',
-    revision: 0,
-    commits: 0,
-  };
-  const refuse = (code: string) =>
-    Promise.reject(Object.assign(new Error(code), { code }));
+  const { state, open, commit, registration } = storedDocument();
   const native: NativeMailTemplates = {
-    openMailTemplates: async () => {
-      const reply = {
-        owner: state.account,
-        revision: state.revision,
-        document: state.owner === state.account ? state.document : null,
-      };
-      await state.reading;
-      return reply;
-    },
-    commitMailTemplates: (owner, expectedRevision, document) => {
-      state.before?.();
-      state.before = undefined;
-      if (owner !== state.account) {
-        return refuse('mailbox-invalidated');
-      }
-      if (state.revision !== expectedRevision) {
-        return refuse('conflict');
-      }
-      state.commits += 1;
-      Object.assign(state, { revision: expectedRevision + 1, owner, document });
-      return Promise.resolve({ owner, revision: state.revision });
-    },
-  };
-  // Registration as the store reads it: whichever account is signed in now.
-  const registration = {
-    getSnapshot: () => ({
-      snapshot: {
-        kind: 'connected',
-        productAccountId: state.account,
-        signInProvider: 'google',
-        mailboxes: '[]',
-      } satisfies RegistrationSnapshot,
-      busy: false,
-      failed: false,
-    }),
+    openMailTemplates: open,
+    commitMailTemplates: commit,
   };
   const sync = server === undefined ? undefined : remote(server);
   const relaunch = () =>

@@ -2,7 +2,6 @@ import type {
   NativeBlockedSenderSync,
   NativeBlockedSenders,
 } from '@private-email/mail-core/blocked-senders';
-import type { RegistrationSnapshot } from '@private-email/mail-core/registration';
 
 import {
   addressesAtDomain,
@@ -22,6 +21,7 @@ import {
   createSyntheticProductSync,
   syntheticRecords,
 } from '../src/testing/drafts.ts';
+import { storedDocument } from './stored-document-fixture.ts';
 
 const november8 = Date.UTC(2026, 10, 8);
 
@@ -61,64 +61,10 @@ const storage = (
   onTestFinished(() => {
     vi.useRealTimers();
   });
-  const state: {
-    account: string;
-    // `cached` while registration has not verified again, as offline after a relaunch.
-    kind: 'connected' | 'cached';
-    locked: boolean;
-    revision: number;
-    owner?: string;
-    document?: string;
-    commits: number;
-    // Runs before the next commit, as another writer would.
-    before?: () => void;
-  } = {
-    account: 'account-1',
-    kind: 'connected',
-    locked: false,
-    revision: 0,
-    commits: 0,
-  };
-  const refuse = (code: string) =>
-    Promise.reject(Object.assign(new Error(code), { code }));
+  const { state, open, commit, registration } = storedDocument();
   const native: NativeBlockedSenders = {
-    openBlockedSenders: () =>
-      state.locked
-        ? refuse('locked')
-        : Promise.resolve({
-            owner: state.account,
-            revision: state.revision,
-            document: state.owner === state.account ? state.document : null,
-          }),
-    commitBlockedSenders: (owner, expectedRevision, document) => {
-      state.before?.();
-      state.before = undefined;
-      if (state.locked) {
-        return refuse('locked');
-      }
-      if (owner !== state.account) {
-        return refuse('mailbox-invalidated');
-      }
-      if (state.revision !== expectedRevision) {
-        return refuse('conflict');
-      }
-      state.commits += 1;
-      Object.assign(state, { revision: expectedRevision + 1, owner, document });
-      return Promise.resolve({ owner, revision: state.revision });
-    },
-  };
-  // Registration as the store reads it: whichever account is signed in now.
-  const registration = {
-    getSnapshot: () => ({
-      snapshot: {
-        kind: state.kind,
-        productAccountId: state.account,
-        signInProvider: 'google',
-        mailboxes: '[]',
-      } satisfies RegistrationSnapshot,
-      busy: false,
-      failed: false,
-    }),
+    openBlockedSenders: open,
+    commitBlockedSenders: commit,
   };
   const sync = server === undefined ? undefined : remote(server);
   const relaunch = () =>

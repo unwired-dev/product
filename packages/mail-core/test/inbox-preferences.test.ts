@@ -29,6 +29,7 @@ import {
   createSyntheticProductSync,
   syntheticRecords,
 } from '../src/testing/drafts.ts';
+import { storedDocument } from './stored-document-fixture.ts';
 
 const november8 = Date.UTC(2026, 10, 8);
 const prefix = 'profile-inbox-preferences.';
@@ -70,49 +71,16 @@ const storage = (server?: SyntheticProductSync) => {
   onTestFinished(() => {
     vi.useRealTimers();
   });
-  const state: {
-    account: string;
-    locked: boolean;
-    revision: number;
-    owner?: string;
-    document?: string;
-    commits: number;
-    // The registration's Mailbox Connections, as JSON, none once it needs one, and Mail Profiles.
-    mailboxes?: string;
-    profiles: string;
-  } = {
-    account: 'account-1',
-    locked: false,
-    revision: 0,
-    commits: 0,
+  const stored = storedDocument();
+  // The registration's Mailbox Connections, as JSON, none once it needs one, and Mail Profiles.
+  const profile: { mailboxes?: string; profiles: string } = {
     mailboxes: '[]',
     profiles: '[]',
   };
-  const refuse = (code: string) =>
-    Promise.reject(Object.assign(new Error(code), { code }));
+  const state = Object.assign(stored.state, profile);
   const native: NativeInboxPreferences = {
-    openInboxPreferences: () =>
-      state.locked
-        ? refuse('locked')
-        : Promise.resolve({
-            owner: state.account,
-            revision: state.revision,
-            document: state.owner === state.account ? state.document : null,
-          }),
-    commitInboxPreferences: (owner, expectedRevision, document) => {
-      if (state.locked) {
-        return refuse('locked');
-      }
-      if (owner !== state.account) {
-        return refuse('mailbox-invalidated');
-      }
-      if (state.revision !== expectedRevision) {
-        return refuse('conflict');
-      }
-      state.commits += 1;
-      Object.assign(state, { revision: expectedRevision + 1, owner, document });
-      return Promise.resolve({ owner, revision: state.revision });
-    },
+    openInboxPreferences: stored.open,
+    commitInboxPreferences: stored.commit,
   };
   const registration = {
     getSnapshot: () => ({
