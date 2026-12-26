@@ -1456,6 +1456,77 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
   #expect(vault.submissions == [entry.message] && releases == 2)
 }
 
+// The system or the app's own limit ends a background call that still waits for Gmail.
+@Test(.hangLimit) @MainActor func endingABackgroundCallEndsOnlyItsOwnTime() async throws {
+  let vault = DeliveryFixture()
+  _ = try await vault.admit()
+  var holds = [String]()
+  func runtime(_ name: String, replacing previous: RefreshCoordinator? = nil) throws
+    -> RefreshCoordinator
+  {
+    RefreshCoordinator(
+      outbox: try (previous?.reusableDrafts ?? DraftRepository(vault)).outbox(), workers: [],
+      replacing: previous,
+      hold: { _ in
+        holds.append(name)
+        return true
+      }, release: { holds.removeAll { $0 == name } }, route: { _ in nil }, reconcile: { _ in })
+  }
+  func background(_ runtime: RefreshCoordinator) async -> (
+    call: Task<Bool, Never>, answer: () -> Void
+  ) {
+    let (submitted, submit) = AsyncStream.makeStream(of: Void.self)
+    let (answered, answer) = AsyncStream.makeStream(of: Void.self)
+    vault.beforeAnswer = {
+      submit.finish()
+      for await _ in answered {}
+    }
+    let call = Task { await runtime.resumeDelivery(foreground: false) }
+    for await _ in submitted {}
+    return (call, { answer.finish() })
+  }
+
+  // Its time ends before `cancel` returns, because the app must stop right after it.
+  let first = try runtime("first")
+  let expired = await background(first)
+  #expect(holds == ["first"])
+  expired.call.cancel()
+  #expect(holds.isEmpty)
+  expired.answer()
+  #expect(await !expired.call.value)
+
+  // The app opens during another call and takes over that time.
+  _ = try await vault.admit()
+  let opened = await background(first)
+  let foreground = Task { await first.resumeDelivery(foreground: true) }
+  try await waitUntil { first.active }
+  opened.call.cancel()
+  #expect(holds == ["first"])
+  opened.answer()
+  _ = await (opened.call.value, foreground.value)
+  first.suspend()
+  #expect(holds.isEmpty)
+
+  // It opens again during a call, and a new password replaces the runtime. The person leaves
+  // the app again before that call ends, with a message left to send.
+  _ = try await vault.admit()
+  let next = try await vault.admit()
+  let retired = await background(first)
+  let second = try runtime("second", replacing: first)
+  defer { second.retire() }
+  let takeover = Task { await second.resumeDelivery(foreground: true) }
+  try await waitUntil { second.active }
+  _ = try await second.drafts.create(vault.draft(), profile: "personal")
+  #expect(holds == ["second"])
+  second.suspend()
+  retired.call.cancel()
+  #expect(holds == ["second"])
+  retired.answer()
+  #expect(await !retired.call.value)
+  _ = await takeover.value
+  #expect(vault.submissions.last == next.message && holds.isEmpty)
+}
+
 // Adding, removing or moving a mailbox replaces the runtime while a person writes.
 @MainActor private struct WritingWindows {
   let vault = DeliveryFixture()

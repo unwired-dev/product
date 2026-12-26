@@ -509,7 +509,8 @@ import SwiftUI
           let outbox = try drafts.outbox()
           gmailWaits.keep(stores.map(\.scope))
           refresh = RefreshCoordinator(
-            outbox: outbox, workers: workers, replacing: refresh, hold: adapter.holdDelivery,
+            outbox: outbox, workers: workers, replacing: refresh,
+            refusals: coordinator.refusals, hold: adapter.holdDelivery,
             release: adapter.releaseDelivery, route: adapter.pushRoute,
             refreshReminderPreferences: {
               await policy.refreshReminderPreferences { profile in

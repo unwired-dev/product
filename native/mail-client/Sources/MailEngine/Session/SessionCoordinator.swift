@@ -29,6 +29,7 @@ extension IMAPLogin {
 @MainActor public final class SessionCoordinator {
   private let vault: any SessionOperations
   private let waits: GmailWaits
+  public let refusals = RefusedMail()
 
   public init(_ vault: any SessionOperations, waits: GmailWaits = GmailWaits()) {
     self.vault = vault
@@ -45,6 +46,8 @@ extension IMAPLogin {
     do {
       try Task.checkCancellation()
       let state = try vault.state()
+      // Every way to end an account leads here before the next one starts.
+      if case .account = state {} else { refusals.clear() }
       if case .removing(let pending, let acknowledged) = state {
         if acknowledged { return try await purge(pending) }
         try vault.forgetAccess()
@@ -246,9 +249,9 @@ extension IMAPLogin {
 
   /// Saves a new password for a connected mailbox. Unlike a first connection's, a refusal is not
   /// kept as the setup reason: the mailbox stays, still waiting for its password.
-  public func repairIMAP(_ login: IMAPLogin, for account: MailboxScope.Account) async throws
-    -> SessionState
-  {
+  public func repairIMAP(
+    _ login: IMAPLogin, of connection: MailboxScope.Connection.ID, for account: MailboxScope.Account
+  ) async throws -> SessionState {
     try await perform { state in
       guard case .account(let current) = state, current.account == account, !current.pendingDevice
       else {
@@ -257,6 +260,7 @@ extension IMAPLogin {
       try await vault.retryCleanup()
       guard try await confirmSetup(current) != nil else { return try vault.state() }
       try await login.connect(vault, account, login.setup.username)
+      refusals.answer(connection)
       return try await synchronizeIfAvailable()
     }
   }

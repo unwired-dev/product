@@ -64,10 +64,7 @@ import Synchronization
   private var reconciling: Task<Void, Never>?
   private var dirty = false
   public private(set) var progress = [MailboxScope.Connection.ID: MailboxProjection.Coverage]()
-  // Messages that wait because a mail server refused the password.
-  private var refusedMail = [OutboxEntry]()
-  // Those refused before their mailbox got a new password. They can stay in the Outbox.
-  private var answered = Set<Draft.ID>()
+  private let refusals: RefusedMail
 
   /// The workers that the next runtime can keep, with their requests, failures and history.
   public var reusable: [MailboxWorker] { outbox.vault.isCurrent ? all : [] }
@@ -79,7 +76,7 @@ import Synchronization
   /// Retires the `previous` runtime, except for the workers that this one keeps.
   public init(
     outbox: OutboxProcessor, workers: [MailboxWorker],
-    replacing previous: RefreshCoordinator? = nil,
+    replacing previous: RefreshCoordinator? = nil, refusals: RefusedMail = RefusedMail(),
     hold: @escaping (@escaping @MainActor () -> Void) -> Bool,
     release: @escaping () -> Void, route: @escaping (String) -> MailboxScope.Connection.ID?,
     refreshReminderPreferences: @escaping () async -> Void = {},
@@ -91,6 +88,7 @@ import Synchronization
     self.outbox = outbox
     all = workers.filter { $0.scope.account.id == outbox.repository.vault.accountID }
     self.workers = all.filter { !$0.quarantined }
+    self.refusals = refusals
     self.hold = hold
     self.release = release
     self.retryDelay = retryDelay
@@ -105,18 +103,6 @@ import Synchronization
     continuing = (previous?.continuing ?? []).union(
       new.flatMap { [.idle($0.scope.connection.id), .backfill($0.scope.connection.id)] })
     self.previous = previous?.passing()
-    if let previous {
-      refusedMail = previous.refusedMail
-      // A new password starts a new generation. Other changes can replace every worker too.
-      let renewed = all.map(\.scope).filter { scope in
-        !previous.all.contains {
-          $0.scope.connection.id == scope.connection.id && $0.scope.generation == scope.generation
-        }
-      }.map(\.connection.id)
-      answered = previous.answered.union(
-        refusedMail.filter { $0.state == .failed && renewed.contains($0.draft.connection) }
-          .map(\.id))
-    }
     outbox.activeMailbox = { [all] scope in all.first { $0.scope == scope } }
     outbox.repository.syncWarningsChanged = { [weak self] in self?.outgoingChanged?() }
     outbox.retryRefused = { [weak self] in self?.outgoingChanged?() }
@@ -135,10 +121,7 @@ import Synchronization
     else { return mailbox.access }
     let refused =
       progress[mailbox.id]?.syncFailure == .authorizationRequired
-      || refusedMail.contains {
-        $0.draft.connection == mailbox.id && !answered.contains($0.id)
-          && ($0.epoch == nil || $0.epoch == worker.scope.connection.epoch)
-      }
+      || refusals.needsPassword(worker.scope.connection)
     return refused ? .authorizationRequired : mailbox.access
   }
 
@@ -149,7 +132,7 @@ import Synchronization
     retired = true
     continuing.formUnion(observers.keys)
     suspend()
-    expire()
+    finishHold()
     cancelPasses(keeping: kept)
     reconciling?.cancel()
   }
@@ -171,9 +154,7 @@ import Synchronization
     guard !retired, number >= revision, let entries = try? document.entries else { return }
     revision = number
     queued = entries.contains { $0.state != .failed && $0.state != .unknown }
-    refusedMail = entries.filter { $0.problem == .authorization }
-    // A retried message can be refused again.
-    answered.formIntersection(refusedMail.map(\.id))
+    refusals.update(entries)
     settleHold()
   }
 
@@ -192,6 +173,8 @@ import Synchronization
 
   /// Called synchronously before returning background time to the OS.
   public func expire() {
+    // The next runtime can have taken over this Outbox, which only it may pause.
+    guard !retired else { return }
     spent = true
     finishHold()
   }
@@ -204,7 +187,18 @@ import Synchronization
   }
 
   // APNs and background Inbox refresh reach this only through `continueForeground`.
+  /// Cancelling a background call, on the main actor, ends its time before `cancel` returns. The
+  /// runtime that replaced this one, or the app once it opened, keeps its own.
   @discardableResult public func resumeDelivery(foreground: Bool) async -> Bool {
+    if foreground { return await deliver(foreground: true) }
+    return await withTaskCancellationHandler {
+      await deliver(foreground: false)
+    } onCancel: {
+      MainActor.assumeIsolated { if !active { expire() } }
+    }
+  }
+
+  private func deliver(foreground: Bool) async -> Bool {
     guard !retired, !Task.isCancelled else { return false }
     if foreground {
       active = true
@@ -227,8 +221,7 @@ import Synchronization
     }
     resuming -= 1
     if let saved { pending(saved.revision, saved.document) }
-    // The next runtime can have taken over this Outbox, which only it may pause.
-    if !active && !retired && resuming == 0 && (saved == nil || outbox.readFailed) {
+    if !active && resuming == 0 && (saved == nil || outbox.readFailed) {
       expire()
     } else {
       // A foreground call that overlapped this one could not release the time itself.

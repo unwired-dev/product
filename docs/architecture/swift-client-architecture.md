@@ -529,6 +529,8 @@ the iCloud Mail or Other IMAP Account form, and **Enter the Password…** in Ema
 Accounts opens the [repair form](../imap-mailboxes.md#first-mailbox-and-provider-choice).
 `SessionMailbox.access` is what the last restoration saved. `RefreshCoordinator.access`
 adds what synchronization and the Outbox learned since, so Email Accounts reads that.
+`SessionCoordinator.refusals` keeps which messages a server refused for the password and
+which of them a new password answered, because runtimes come and go while the account stays.
 The login is refused unless the saved mailbox still equals the `IMAPRepair` the form showed.
 The Swift Mac Settings has no repair form yet.
 
@@ -939,7 +941,8 @@ The Mac application owns execution through last-window close. Its poll
 survives a locked Keychain and restores the account after unlock. Mobile
 drops the poll on suspension. Only activation and bounded delivery time
 resume the [Outbox](#gmail-outbox).
-Expiry pauses new handoffs before returning time. A push or Inbox task
+Expiry pauses new handoffs before returning time. It ends only the time of the
+runtime that took it, not that of one that replaced it. A push or Inbox task
 cannot start delivery. If one replaces the runtime while the app is open, the
 new runtime continues delivery and observation. The host reuses the maintained
 [refresh](../../apps/mobile/src/freshness.ts) and [delivery](../../apps/mobile/src/delivery.ts)

@@ -81,7 +81,6 @@ struct UnwiredMobile: App {
         if delivery { return await self.session.deliver() ? .synchronized : .failed }
         return await self.session.wake(route: nil)
       } complete: { result in
-        if delivery && result == .failed { self.session.refresh?.expire() }
         task.setTaskCompleted(success: result != .failed)
       }
       task.expirationHandler = { Task { @MainActor in opportunity.finish(.failed) } }
