@@ -1,0 +1,44 @@
+name: Detect changes
+
+# The Native, Mobile and Mac workflows call this to learn which builds a change can affect.
+on:
+  workflow_call:
+    outputs:
+      skip:
+        value: ${{ jobs.changes.outputs.skip }}
+      skip-expo:
+        value: ${{ jobs.changes.outputs.skip-expo }}
+      skip-client:
+        value: ${{ jobs.changes.outputs.skip-client }}
+      skip-storage:
+        value: ${{ jobs.changes.outputs.skip-storage }}
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    name: Detect build changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      skip: ${{ steps.changes.outputs.skip }}
+      skip-expo: ${{ steps.changes.outputs.skip-expo }}
+      skip-client: ${{ steps.changes.outputs.skip-client }}
+      skip-storage: ${{ steps.changes.outputs.skip-storage }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - id: changes
+        env:
+          DRAFT: ${{ github.event.pull_request.draft }}
+          HEAD_REF: ${{ github.head_ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          # Not the pull request's base: a stacked pull request reports the same required checks for
+          # its head as one that targets main, so both must reach the same decision.
+          BASE_SHA: origin/main
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: bash scripts/ci-skip-builds.sh >> "$GITHUB_OUTPUT"

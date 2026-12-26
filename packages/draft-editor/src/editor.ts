@@ -11,9 +11,11 @@ import type { DOMOutputSpec, ResolvedPos } from '@tiptap/pm/model';
 import type { EditorState, Transaction } from '@tiptap/pm/state';
 import type { EditorView } from '@tiptap/pm/view';
 
-import { formatStyleOf } from '@private-email/mail-core/body-display';
+import {
+  formatStyleOf,
+  listLevels,
+} from '@private-email/mail-core/body-display';
 import { vettedHref } from '@private-email/mail-core/link-inspection';
-import { listLevels } from '@private-email/mail-core/semantic-document';
 import { Editor, Extension, Mark, Node } from '@tiptap/core';
 import Blockquote from '@tiptap/extension-blockquote';
 import Bold from '@tiptap/extension-bold';

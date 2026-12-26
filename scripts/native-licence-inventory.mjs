@@ -197,9 +197,9 @@ const swiftList = decode(WorkspaceState, stateFile, read(stateFile))
       location: packageRef.location,
       version: state.checkoutState.version ?? null,
       revision: state.checkoutState.revision,
-      licenceFiles: licenceTexts(checkout)
-        .map(({ file }) => path.basename(file))
-        .toSorted(),
+      licenceFiles: licenceTexts(checkout).map(({ file }) =>
+        path.basename(file),
+      ),
       ...(includeText ? { noticeTexts: licenceTexts(checkout, true) } : {}),
     };
   })

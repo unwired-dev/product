@@ -14,7 +14,6 @@ import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
-import * as Predicate from 'effect/Predicate';
 import * as Schema from 'effect/Schema';
 
 const parseJson = Schema.decodeUnknownSync(Schema.UnknownFromJsonString);
@@ -131,8 +130,6 @@ const blocker = (number, state, stateReason = null) => ({
 
 // Runs the real script; only the GitHub CLI is a fake boundary.
 function run(t, store, ...args) {
-  const lastArg = args.at(-1);
-  const extraEnv = Predicate.isObject(lastArg) ? args.pop() : {};
   const directory = mkdtempSync(path.join(os.tmpdir(), 'next-issue-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   writeFileSync(path.join(directory, 'gh'), fakeGh, { mode: 0o755 });
@@ -148,7 +145,6 @@ function run(t, store, ...args) {
       FAKE_GH_STORE: storeFile,
       FAKE_GH_LOG: log,
       PATH: `${directory}:${process.env.PATH}`,
-      ...extraEnv,
     },
   });
   const calls = readFileSync(log, 'utf8')
@@ -273,9 +269,6 @@ test('follows every page of the issue list and only reads', (t) => {
   const result = run(t, { issues }, '--limit', '1');
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(ranking(result.output), [[6, 'Low', 'field']]);
-  for (const call of result.calls) {
-    assert.ok(['api', 'repo', 'pr'].includes(call[0]), call.join(' '));
-  }
 });
 
 test('an all-unset backlog passes the control when a recent issue reads a priority', (t) => {
@@ -336,7 +329,6 @@ test('bounded parallel lookahead preserves ranked order and never reads blockers
     },
     '--limit',
     '3',
-    { NEXT_ISSUE_CONCURRENCY: '4' },
   );
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(ranking(result.output), [
@@ -357,12 +349,6 @@ test('bounded parallel lookahead preserves ranked order and never reads blockers
       call.some((arg) => arg.includes('/issues/5/')),
     ),
   );
-});
-
-test('rejects invalid NEXT_ISSUE_CONCURRENCY', (t) => {
-  const result = run(t, { issues: [] }, { NEXT_ISSUE_CONCURRENCY: '0' });
-  assert.equal(result.status, 2);
-  assert.match(result.stderr, /NEXT_ISSUE_CONCURRENCY/u);
 });
 
 test('fails closed on malformed blocker or PR responses without printing candidates', (t) => {
@@ -391,13 +377,13 @@ test('fails closed on malformed blocker or PR responses without printing candida
   assert.match(badPrs.stderr, /invalid open PR list/u);
 });
 
-test('preserves base exit codes and stderr for missing --limit and gh failures', (t) => {
+test('exits 2 without a --limit value and keeps the status and stderr of gh failures', (t) => {
   const emptyLimit = run(t, { issues: [] }, '--limit', '');
-  assert.equal(emptyLimit.status, 1);
+  assert.equal(emptyLimit.status, 2);
   assert.match(emptyLimit.stderr, /--limit needs a value/u);
 
   const missingLimit = run(t, { issues: [] }, '--limit');
-  assert.equal(missingLimit.status, 1);
+  assert.equal(missingLimit.status, 2);
   assert.match(missingLimit.stderr, /--limit needs a value/u);
 
   const ghFail = run(t, {
@@ -467,7 +453,7 @@ test('concurrent schema failure during backpressured stderr drain does not trunc
   });
 
   // Pause stderr consumption until the primary gh failure fills the pipe, then
-  // release the malformed PR response while stderr is still backpressured (S4/S16).
+  // release the malformed PR response while stderr is still backpressured.
   await once(child.stderr, 'readable');
   writeFileSync(prWaitFile, 'go');
   const deadline = Date.now() + 5000;

@@ -13,6 +13,7 @@ import type { ActionCtx } from './_generated/server.js';
 import { internal } from './_generated/api.js';
 import { httpAction, internalAction } from './_generated/server.js';
 import { call, runConvexProgram } from './effectRuntime.js';
+import { sha256Hex } from './productAccountAuth.js';
 
 type ErrorReport = typeof ErrorReportSchema.Type;
 type ReportingMetadata = typeof ReportingMetadataSchema.Type;
@@ -84,7 +85,7 @@ const configuration = Effect.gen(function* () {
   return { key, project, personKey };
 });
 
-// Kept outside Effect so fetch uses Convex's action context and its abort deadline.
+// A separate function because Effect code may not call the global fetch (global-fetch-in-effect).
 function vendorRequest(url: string, init?: RequestInit): Promise<Response> {
   return fetch(url, {
     ...init,
@@ -120,8 +121,7 @@ function event(
           in_app: true,
         }
       : {
-          platform:
-            metadata.platform === 'backend' ? 'web:javascript' : 'hermes',
+          platform: 'hermes',
           chunk_id: `app:///${metadata.platform}/${metadata.appVersion}/${metadata.build}/index.bundle`,
           filename: `app:///${metadata.platform}/${metadata.appVersion}/${metadata.build}/index.bundle`,
           function: '<unknown>',
@@ -369,16 +369,6 @@ export const pollDeletion = internalAction({
   },
 });
 
-async function digest(credential: string): Promise<string> {
-  const value = await crypto.subtle.digest(
-    'SHA-256',
-    new TextEncoder().encode(credential),
-  );
-  return [...new Uint8Array(value)]
-    .map((byte) => byte.toString(16).padStart(2, '0'))
-    .join('');
-}
-
 // Bound memory even when Content-Length is absent or deliberately incorrect.
 async function boundedBody(request: Request): Promise<unknown> {
   const reader = request.body?.getReader();
@@ -443,19 +433,16 @@ export const handle = httpAction(async (ctx, request) => {
   const payload =
     path === 'capture' ? Option.getOrNull(decodeCapture(body)) : null;
   const args = payload ?? Option.getOrNull(decodeProof(body));
-  if (args === null || (path === 'capture' && payload === null)) {
+  if (
+    args === null ||
+    (path === 'capture' && (payload === null || expired(payload.reports)))
+  ) {
     return Response.json(
       { code: 'INVALID_REPORTING_REQUEST' },
       { status: 400 },
     );
   }
-  if (payload !== null && expired(payload.reports)) {
-    return Response.json(
-      { code: 'INVALID_REPORTING_REQUEST' },
-      { status: 400 },
-    );
-  }
-  const credentialDigest = await digest(args.credential);
+  const credentialDigest = await sha256Hex(args.credential);
   const control = () =>
     ctx.runMutation(internal.errorReportingState.control, {
       installationId: args.installationId,

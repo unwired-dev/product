@@ -1,4 +1,3 @@
-import type { RegistrationSnapshot } from '@private-email/mail-core/registration';
 import type { NativeSavedSearches } from '@private-email/mail-core/saved-searches';
 
 import { createSavedSearches } from '@private-email/mail-core/saved-searches';
@@ -9,6 +8,7 @@ import {
   createSyntheticProductSync,
   syntheticSavedSearchSync,
 } from '../src/testing/drafts.ts';
+import { storedDocument } from './stored-document-fixture.ts';
 
 const contracts = {
   id: 'search-1',
@@ -26,63 +26,10 @@ const fromMum = {
 // Native storage as the store reads it: one document for the account that wrote it. With `server`,
 // the store also synchronizes through it.
 const storage = (server?: SyntheticProductSync) => {
-  const state: {
-    account: string;
-    // `cached` while registration has not verified again, as offline after a relaunch.
-    kind: 'connected' | 'cached';
-    locked: boolean;
-    revision: number;
-    owner?: string;
-    document?: string;
-    commits: number;
-    // Runs before the next commit, as another writer would.
-    before?: () => void;
-  } = {
-    account: 'account-1',
-    kind: 'connected',
-    locked: false,
-    revision: 0,
-    commits: 0,
-  };
-  const refuse = (code: string) =>
-    Promise.reject(Object.assign(new Error(code), { code }));
+  const { state, open, commit, registration } = storedDocument();
   const native: NativeSavedSearches = {
-    openSavedSearches: () =>
-      state.locked
-        ? refuse('locked')
-        : Promise.resolve({
-            owner: state.account,
-            revision: state.revision,
-            document: state.owner === state.account ? state.document : null,
-          }),
-    commitSavedSearches: (owner, expectedRevision, document) => {
-      state.before?.();
-      state.before = undefined;
-      if (state.locked) {
-        return refuse('locked');
-      }
-      if (owner !== state.account) {
-        return refuse('mailbox-invalidated');
-      }
-      if (state.revision !== expectedRevision) {
-        return refuse('conflict');
-      }
-      state.commits += 1;
-      Object.assign(state, { revision: expectedRevision + 1, owner, document });
-      return Promise.resolve({ owner, revision: state.revision });
-    },
-  };
-  const registration = {
-    getSnapshot: () => ({
-      snapshot: {
-        kind: state.kind,
-        productAccountId: state.account,
-        signInProvider: 'google',
-        mailboxes: '[]',
-      } satisfies RegistrationSnapshot,
-      busy: false,
-      failed: false,
-    }),
+    openSavedSearches: open,
+    commitSavedSearches: commit,
   };
   const sync =
     server === undefined ? undefined : syntheticSavedSearchSync(server);

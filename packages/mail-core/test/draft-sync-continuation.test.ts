@@ -5,7 +5,8 @@ import {
   insertImage,
 } from '../src/semantic-document.ts';
 import { createSyntheticProductSync } from '../src/testing/drafts.ts';
-import { alex, complete, device, present } from './draft-sync-fixture.ts';
+import { alex, attachNotes, complete, device } from './draft-sync-fixture.ts';
+import { present } from './expectations.ts';
 
 describe('continuing synchronized Draft content and files', () => {
   it('automatically publishes a forwarded quoted image after its slow import finishes', async () => {
@@ -148,19 +149,7 @@ describe('continuing synchronized Draft content and files', () => {
     const phone = await device(server);
     const mac = await device(server);
     const id = present(await phone.drafts.create(alex), 'a Draft');
-    phone.storage.addFile('file:///notes.txt', 'notes bytes');
-    const notes = phone.drafts.prepare({
-      name: 'notes.txt',
-      type: 'text/plain',
-    });
-    await phone.drafts.update(
-      { ...phone.draft(id), attachments: [notes] },
-      phone.draft(id),
-    );
-    await phone.drafts.importAsset(notes, {
-      kind: 'file',
-      uri: 'file:///notes.txt',
-    });
+    const notes = await attachNotes(phone, id, 'notes bytes');
     await phone.drafts.sync();
     await mac.drafts.sync();
 
@@ -181,19 +170,7 @@ describe('continuing synchronized Draft content and files', () => {
     const phone = await device(server);
     const mac = await device(server);
     const id = present(await phone.drafts.create(alex), 'a Draft');
-    phone.storage.addFile('file:///notes.txt', 'notes bytes');
-    const notes = phone.drafts.prepare({
-      name: 'notes.txt',
-      type: 'text/plain',
-    });
-    await phone.drafts.update(
-      { ...phone.draft(id), attachments: [notes] },
-      phone.draft(id),
-    );
-    await phone.drafts.importAsset(notes, {
-      kind: 'file',
-      uri: 'file:///notes.txt',
-    });
+    const notes = await attachNotes(phone, id, 'notes bytes');
     await phone.drafts.sync();
     await mac.drafts.sync();
 

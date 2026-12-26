@@ -223,5 +223,8 @@ schedule ID, absolute instant, 24-hour deadline, expected encrypted revision,
 wake ID, admission state, claim owner, generation, phase and timestamps,
 compatible device-authorization generation and terminal or cleanup state.
 Delete the record on delivery, cancellation, conversion to a reminder or account
-deletion. Never expose provider credentials, outcome details or authority to
-deliver to the product backend. Other prototype mechanics are historical.
+deletion. A cancelled record, which holds no message content or recipient, stays
+until its latest due time, and at least a day, so that a repeated admission
+cannot revive it. Never expose provider credentials, outcome details or
+authority to deliver to the product backend. Other prototype mechanics are
+historical.

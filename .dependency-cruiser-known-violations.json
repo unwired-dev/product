@@ -26,7 +26,7 @@
     "from": "packages/convex/test/devices.ts",
     "to": "packages/convex/convex/schema.ts",
     "unresolvedTo": "../convex/schema.js",
-    "dependencyTypes": ["local", "type-only", "import"],
+    "dependencyTypes": ["local", "import"],
     "rule": {
       "severity": "error",
       "name": "tests-through-entrypoints"

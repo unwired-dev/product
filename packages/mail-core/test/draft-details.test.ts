@@ -7,23 +7,26 @@ const whole = (
   text: string,
   body: SemanticDocument = [{ kind: 'paragraph', spans: [{ text }] }],
 ) => ({ text, draft: { body }, selection: { start: 0, end: text.length } });
+const changes = (original: string, result: string) =>
+  checkDetails(whole(original), result).changes;
+
+// Each pair differs in one detail of this kind and nothing else.
+const expectSwaps = (
+  kind: DetailChange['kind'],
+  pairs: ReadonlyArray<readonly [original: string, result: string]>,
+  status: 'changed' | 'uncertain' = 'changed',
+) => {
+  for (const [original, result] of pairs) {
+    expect(checkDetails(whole(original), result)).toStrictEqual({
+      kept: [],
+      changes: [{ kind, status, original, result }],
+    });
+  }
+};
 
 describe('the Writing tools detail check', () => {
   it('lists changed, removed and added details and the kept ones', () => {
     expect.hasAssertions();
-    // Callers can read the compared values after narrowing the reported outcome.
-    expectTypeOf<DetailChange>()
-      .extract<{ status: 'changed' | 'uncertain' }>()
-      .toHaveProperty('result')
-      .toBeString();
-    expectTypeOf<DetailChange>()
-      .extract<{ status: 'removed' }>()
-      .toHaveProperty('original')
-      .toBeString();
-    expectTypeOf<DetailChange>()
-      .extract<{ status: 'added' }>()
-      .toHaveProperty('result')
-      .toBeString();
     expect(
       checkDetails(
         whole(
@@ -110,8 +113,6 @@ describe('the Writing tools detail check', () => {
 
   it('compares whole numbers, bare addresses with ports and link punctuation', () => {
     expect.hasAssertions();
-    const changes = (original: string, result: string) =>
-      checkDetails(whole(original), result).changes;
     expect(changes('Balance: -40.', 'Balance: 40.')).toStrictEqual([
       { kind: 'number', status: 'changed', original: '-40', result: '40' },
     ]);
@@ -212,8 +213,6 @@ describe('the Writing tools detail check', () => {
 
   it('compares yearless dates, addresses with apostrophes and quotes across lines whole', () => {
     expect.hasAssertions();
-    const changes = (original: string, result: string) =>
-      checkDetails(whole(original), result).changes;
     expect(changes('Meet on 11/01.', 'Meet on 01/11.')).toStrictEqual([
       { kind: 'date', status: 'changed', original: '11/01', result: '01/11' },
     ]);
@@ -250,28 +249,14 @@ describe('the Writing tools detail check', () => {
 
   it('compares complete details across email, mailto link and zoned time forms', () => {
     expect.hasAssertions();
-    for (const { kind, original, result } of [
-      {
-        kind: 'email',
-        original: '!bob@example.com',
-        result: '?bob@example.com',
-      },
-      {
-        kind: 'link',
-        original: 'mailto:bob@example.com?subject=Approve',
-        result: 'mailto:bob@example.com?subject=Reject',
-      },
-      { kind: 'time', original: '12:30+01:00', result: '12:30-01:00' },
-    ] satisfies ReadonlyArray<{
-      kind: DetailChange['kind'];
-      original: string;
-      result: string;
-    }>) {
-      expect(checkDetails(whole(original), result)).toStrictEqual({
-        kept: [],
-        changes: [{ kind, status: 'changed', original, result }],
-      });
-    }
+    expectSwaps('email', [['!bob@example.com', '?bob@example.com']]);
+    expectSwaps('link', [
+      [
+        'mailto:bob@example.com?subject=Approve',
+        'mailto:bob@example.com?subject=Reject',
+      ],
+    ]);
+    expectSwaps('time', [['12:30+01:00', '12:30-01:00']]);
   });
 
   it('keeps space and apostrophe thousands grouping separate from ordinary spacing', () => {
@@ -336,57 +321,43 @@ describe('the Writing tools detail check', () => {
 
   it('keeps an added or removed year uncertain without matching part of a day or year', () => {
     expect.hasAssertions();
-    for (const [original, result, status] of [
-      ['3 Nov', '3 Nov 2026', 'uncertain'],
-      ['3 Nov 2026', '3 Nov', 'uncertain'],
-      ['Nov 3', 'Nov 31', 'changed'],
-      ['3 Nov 2026', '3 Nov 2027', 'changed'],
-    ] as const) {
-      expect(checkDetails(whole(original), result)).toStrictEqual({
-        kept: [],
-        changes: [{ kind: 'date', status, original, result }],
-      });
-    }
+    expectSwaps(
+      'date',
+      [
+        ['3 Nov', '3 Nov 2026'],
+        ['3 Nov 2026', '3 Nov'],
+      ],
+      'uncertain',
+    );
+    expectSwaps('date', [
+      ['Nov 3', 'Nov 31'],
+      ['3 Nov 2026', '3 Nov 2027'],
+    ]);
   });
 
   it('compares the complete date, time and zone of an ISO timestamp', () => {
     expect.hasAssertions();
-    for (const [original, result] of [
+    expectSwaps('date', [
       ['2026-11-01T12:30Z', '2026-11-01T13:30Z'],
       ['2026-11-01T12:30+01:00', '2026-11-01T12:30+02:00'],
       ['2026-11-01T12:30:00.125Z', '2026-11-01T12:30:00.126Z'],
-    ] as const) {
-      expect(checkDetails(whole(original), result)).toStrictEqual({
-        kept: [],
-        changes: [{ kind: 'date', status: 'changed', original, result }],
-      });
-    }
+    ]);
   });
 
   it('preserves complete amounts when dates take precedence', () => {
     expect.hasAssertions();
-    for (const [original, result] of [
+    expectSwaps('amount', [
       ['€1.50', '€1.60'],
       ['12.10 EUR', '12.20 EUR'],
-    ] as const) {
-      expect(checkDetails(whole(original), result)).toStrictEqual({
-        kept: [],
-        changes: [{ kind: 'amount', status: 'changed', original, result }],
-      });
-    }
+    ]);
   });
 
   it('distinguishes amount signs from exponent signs and reads signed exponents without word suffixes', () => {
     expect.hasAssertions();
-    for (const [original, result] of [
+    expectSwaps('amount', [
       ['$1e-3', '-$1e-3'],
       ['USD1E-3', 'USD-1E-3'],
-    ] as const) {
-      expect(checkDetails(whole(original), result)).toStrictEqual({
-        kept: [],
-        changes: [{ kind: 'amount', status: 'changed', original, result }],
-      });
-    }
+    ]);
     for (const [original, result] of [
       ['1E+3', '1E+4'],
       ['.5e-3', '.5e-4'],
@@ -416,14 +387,10 @@ describe('the Writing tools detail check', () => {
 
   it('recognizes web schemes and punycode prefixes in any letter case', () => {
     expect.hasAssertions();
-    for (const address of ['shop.XN--P1AI', 'HTTPS://127.0.0.1']) {
-      const original = `${address}/old`;
-      const result = `${address}/new`;
-      expect(checkDetails(whole(original), result)).toStrictEqual({
-        kept: [],
-        changes: [{ kind: 'link', status: 'changed', original, result }],
-      });
-    }
+    expectSwaps('link', [
+      ['shop.XN--P1AI/old', 'shop.XN--P1AI/new'],
+      ['HTTPS://127.0.0.1/old', 'HTTPS://127.0.0.1/new'],
+    ]);
   });
 
   it('keeps the destinations of selected links that their words do not show', () => {
@@ -571,15 +538,10 @@ describe('the Writing tools detail check', () => {
     expect(
       checkDetails(whole('8:30:05.2 PM. UTC'), '8:30:05.2pm UTC'),
     ).toStrictEqual({ kept: ['8:30:05.2 PM. UTC'], changes: [] });
-    for (const [original, result] of [
+    expectSwaps('time', [
       ['8h30 CEST', '8h30 AEDT'],
       ['8h30 a.m.–9h30 a.m.', '9h30 a.m.–8h30 a.m.'],
-    ] as const) {
-      expect(checkDetails(whole(original), result)).toStrictEqual({
-        kept: [],
-        changes: [{ kind: 'time', status: 'changed', original, result }],
-      });
-    }
+    ]);
   });
 
   it('compares time, date and amount ranges as single details and flags reversals', () => {

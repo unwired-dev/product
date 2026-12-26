@@ -1639,16 +1639,27 @@ describe('mac window selection with the shared mock mailbox', () => {
       'Trash Shown',
       'Spam Hidden',
     ];
-    await fireEvent.press(app.getByRole('button', { name: 'Spam' }));
     // All Inboxes stays shown.
     await fireEvent.press(app.getByRole('button', { name: 'All Inboxes' }));
+    await fireEvent.press(app.getByRole('button', { name: 'Spam' }));
     await fireEvent(
       app.getByRole('button', { name: 'Trash' }),
       'accessibilityAction',
       { nativeEvent: { actionName: 'Move Up' } },
     );
+    // Only hiding Spam and moving Trash are stored: a stored All Inboxes press could undo a hide
+    // another device has yet to publish.
     await waitFor(() => {
-      expect(editRows()).toStrictEqual(edited);
+      expect([editRows(), kept.revision]).toStrictEqual([edited, 2]);
+    });
+    // A second press before the first is stored takes it back.
+    const { onClick } = app.getByRole('button', { name: 'Archive' }).props;
+    await act(() => {
+      onClick();
+      onClick();
+    });
+    await waitFor(() => {
+      expect([editRows(), kept.revision]).toStrictEqual([edited, 4]);
     });
     // From the keyboard, Command-Option-Down and Up move a row two places and back; Down alone
     // does not.

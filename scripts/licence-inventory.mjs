@@ -74,9 +74,7 @@ for (const root of roots) {
     name,
     version,
     licence: typeof license === 'string' ? license : null,
-    licenceFiles: noticeFiles(root)
-      .map(({ file }) => file)
-      .toSorted(),
+    licenceFiles: noticeFiles(root).map(({ file }) => file),
     ...(includeText ? { noticeTexts: noticeFiles(root, true) } : {}),
   });
 }

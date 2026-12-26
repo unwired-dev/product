@@ -32,6 +32,7 @@ cat > "$probe/entitlements.plist" <<PLIST
 PLIST
 cp "$UNWIRED_STORAGE_PROFILE" "$app/Contents/embedded.provisionprofile"
 xcrun swiftc -swift-version 6 -parse-as-library -target arm64-apple-macos27.0 \
+  "$root/native/private-inbox/Sources/PrivateInbox/Base64URL.swift" \
   "$root/native/private-inbox/Sources/PrivateInbox/DeviceKeychain.swift" \
   "$root/native/private-inbox/Sources/PrivateInbox/PrivateInboxStore.swift" \
   "$root/native/private-inbox/integration/GmailHistoryStore.swift" \

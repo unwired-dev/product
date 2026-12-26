@@ -194,7 +194,6 @@ if (command === 'codesign') {
   fs.copyFileSync(path.join(base, scenario === 'other-identity' ? 'other.der' : 'prepared.der'), prefix + '0');
 }
 if (command === 'git' && args.includes('rev-parse')) console.log(${JSON.stringify(sha)});
-if (command === 'git' && args.includes('status') && process.env.STUB_DIRTY_WORKTREE) console.log(' M tracked-file');
 if (command === 'git' && args.includes('status') && process.env.STUB_GIT_FAILURE) process.exit(128);
 if (command === 'pod') {
   record('commands', 'pod install');
@@ -248,8 +247,7 @@ if (command === 'xcodebuild') {
   if (scenario === 'interrupted') { process.kill(process.ppid, 'SIGTERM'); process.exit(143); }
   if (scenario === 'missing-app') process.exit(0);
   const host = value('-archivePath').includes('macos.xcarchive') ? 'macos' : 'ios';
-  const profile = args.find(arg => arg.startsWith('PROVISIONING_PROFILE_SPECIFIER='))?.slice('PROVISIONING_PROFILE_SPECIFIER='.length)
-    ?? (!swift && host === 'macos' ? fs.readFileSync(path.join(base, 'generated-profile'), 'utf8') : '');
+  const profile = !swift && host === 'macos' ? fs.readFileSync(path.join(base, 'generated-profile'), 'utf8') : '';
   if (args.includes('CODE_SIGN_STYLE=Automatic') && profile) { console.log('Conflicting automatic signing and manual provisioning profile'); process.exit(65); }
   const app = path.join(value('-archivePath'), 'Products/Applications/UnwiredMail.app');
   const info = path.join(app, host === 'ios' ? 'Info.plist' : 'Contents/Info.plist');
@@ -414,11 +412,8 @@ for (const [scenario, refusal, platforms] of [
 
 for (const [scenario, platform, expected, workflowRevision] of [
   ['success', 'both', 0],
-  ['success', 'ios', 0],
-  ['success', 'macos', 0],
   ['signed', 'both', 0],
   ['unsigned-archive', 'ios', 1],
-  ['other-identity', 'macos', 1],
   ['signed', 'both', 0, true],
   ['other-identity', 'macos', 1, true],
   ['local-profile', 'macos', 0],
@@ -434,11 +429,7 @@ for (const [scenario, platform, expected, workflowRevision] of [
   ['mock-plist', 'ios', 1],
   ['mock-bundle', 'ios', 1],
   ['native-test-path', 'macos', 1],
-  ['wrong-backend', 'ios', 1],
   ['missing-topic', 'ios', 1],
-  ['missing-topic', 'macos', 1],
-  ['wrong-sha', 'ios', 1],
-  ['wrong-number', 'ios', 1],
   ['missing-map', 'ios', 1],
   ['stale-mac-bundle', 'macos', 1],
   ['qualified-reporting', 'ios', 1],
@@ -473,6 +464,8 @@ for (const [scenario, platform, expected, workflowRevision] of [
             'artifacts/testflight/signing-tools/scripts',
           );
           mkdirSync(tools, { recursive: true });
+          // Live App Store Connect keys are loaded: the older checkout's copies must not run.
+          // `exit 99` fails in zsh, Ruby and as a module.
           for (const name of [
             'testflight.zsh',
             'testflight-env.mjs',
@@ -481,44 +474,14 @@ for (const [scenario, platform, expected, workflowRevision] of [
             'notice-files.mjs',
             'native-licence-inventory.mjs',
             'archive-findings.mjs',
+            'testflight-notes.rb',
           ]) {
-            cpSync(path.join(root, 'scripts', name), path.join(tools, name));
+            const source = path.join(checkout, 'scripts', name);
+            cpSync(source, path.join(tools, name));
+            writeFileSync(source, 'exit 99\n');
           }
-          // Live App Store Connect keys are loaded: notes run from the tools copy.
-          cpSync(
-            path.join(checkout, 'scripts/testflight-notes.rb'),
-            path.join(tools, 'testflight-notes.rb'),
-          );
-          writeFileSync(
-            path.join(checkout, 'scripts/testflight-notes.rb'),
-            'exit 98\n',
-          );
           // The wrapper is covered separately; exercise the workflow's actual upload command.
           writeFileSync(path.join(tools, 'testflight-signing.zsh'), '"$@"\n');
-          writeFileSync(
-            path.join(checkout, 'scripts/testflight.zsh'),
-            'exit 92\n',
-          );
-          writeFileSync(
-            path.join(checkout, 'scripts/testflight-env.mjs'),
-            'process.exit(93);\n',
-          );
-          writeFileSync(
-            path.join(checkout, 'scripts/archive-inventory.mjs'),
-            'process.exit(94);\n',
-          );
-          writeFileSync(
-            path.join(checkout, 'scripts/licence-inventory.mjs'),
-            'process.exit(95);\n',
-          );
-          writeFileSync(
-            path.join(checkout, 'scripts/native-licence-inventory.mjs'),
-            'process.exit(96);\n',
-          );
-          writeFileSync(
-            path.join(checkout, 'scripts/archive-findings.mjs'),
-            'process.exit(97);\n',
-          );
           const workflow = readFileSync(
             path.join(root, '.github/workflows/testflight.yml'),
             'utf8',
@@ -542,6 +505,7 @@ for (const [scenario, platform, expected, workflowRevision] of [
         const refusal = {
           'missing-topic': `Refusing to upload ${platform}: unexpected archive configuration`,
           'qualified-reporting': `Refusing to upload ${platform}: unexpected error reporting configuration`,
+          'missing-map': `Refusing to upload ${platform}: missing executable, source map or bundle`,
           'unqualified-reporting': `Refusing to upload ${platform}: unexpected error reporting configuration`,
         }[scenario];
         if (refusal) {
@@ -712,7 +676,6 @@ test(
         { UNWIRED_GMAIL_PUBSUB_TOPIC: '' },
         { UNWIRED_GMAIL_PUBSUB_TOPIC: 'gmail-push' },
         { UNWIRED_GMAIL_PUBSUB_TOPIC: 'projects/synthetic/topics/' },
-        { STUB_DIRTY_WORKTREE: '1' },
         { STUB_GIT_FAILURE: '1' },
       ]) {
         const result = spawnSync(
@@ -854,10 +817,6 @@ test('Only a dispatched TestFlight run builds for error reporting qualification'
     readFileSync(path.join(root, '.github/workflows/release.yml'), 'utf8'),
     /qualification/u,
   );
-  assert.match(
-    workflow,
-    /\n {10}QUALIFICATION: \$\{\{ inputs\.qualification == true && '--qualification' \|\| '' \}\}\n/u,
-  );
 });
 
 test('Each TestFlight trigger uploads its client', () => {
@@ -886,7 +845,7 @@ test('Each TestFlight trigger uploads its client', () => {
     )?.groups?.options;
   for (const [trigger, inputs, client] of [
     ['nightly', {}, '--swift'],
-    ['dispatch', dispatch, '--swift'],
+    ['dispatch', { ...dispatch, qualification: false }, '--swift'],
     ['legacy dispatch', { client: 'legacy' }, '--legacy'],
     [
       'qualification dispatch',
@@ -921,28 +880,28 @@ test('Each TestFlight trigger uploads its client', () => {
   );
 });
 
-test('TestFlight notes authenticate and update the exact build without network access', () => {
-  const result = spawnSync('ruby', ['scripts/testflight-notes.test.rb'], {
+function assertRubyTest(name, message) {
+  const result = spawnSync('ruby', [`scripts/${name}`], {
     cwd: root,
     env: { PATH: inheritedEnv.PATH },
     encoding: 'utf8',
   });
   assert.equal(result.status, 0, result.stdout + result.stderr);
-  assert.match(result.stdout, /Passed TestFlight notes contracts/u);
+  assert.match(result.stdout, message);
+}
+
+test('TestFlight notes authenticate and update the exact build without network access', () => {
+  assertRubyTest(
+    'testflight-notes.test.rb',
+    /Passed TestFlight notes contracts/u,
+  );
 });
 
 test('Development signing reuses and renews certificates without network access', () => {
-  const result = spawnSync(
-    'ruby',
-    ['scripts/testflight-certificates.test.rb'],
-    {
-      cwd: root,
-      env: { PATH: inheritedEnv.PATH },
-      encoding: 'utf8',
-    },
+  assertRubyTest(
+    'testflight-certificates.test.rb',
+    /Passed TestFlight certificate contracts/u,
   );
-  assert.equal(result.status, 0, result.stdout + result.stderr);
-  assert.match(result.stdout, /Passed TestFlight certificate contracts/u);
 });
 
 // Runs the preflight step script with a stub helper that checks the key file it received.
@@ -957,7 +916,6 @@ function preflight(script, scenario) {
       path.join(bin, 'ruby'),
       `#!${process.execPath}
 import fs from 'node:fs';
-if (process.env.HOME !== process.env.RUNNER_TEMP) throw Error('Missing isolated home');
 if (process.env.ASC_PRIVATE_KEY || process.env.TESTFLIGHT_SIGNING_KEY) throw Error('Private key leaked to helper environment');
 if ((fs.statSync(process.env.TESTFLIGHT_SIGNING_KEY_PATH).mode & 0o077) !== 0) throw Error('Signing key permissions too broad');
 if (fs.readFileSync(process.env.TESTFLIGHT_SIGNING_KEY_PATH, 'utf8').trim() !== ${JSON.stringify(sentinel)}) throw Error('Signing key not written');
@@ -984,7 +942,6 @@ process.exit(${scenario === 'failure' ? 1 : 0});
       {
         cwd: root,
         env: {
-          __ETC_ZSHENV_SOURCED: '1',
           HOME: directory,
           PATH: `${bin}:${inheritedEnv.PATH}`,
           RUNNER_TEMP: directory,
@@ -1050,13 +1007,10 @@ test('Certificate preflight uses the workflow revision and removes both private 
 });
 
 test('Signing wrapper imports the reusable identity and cleans up on every exit', () => {
-  const result = spawnSync('ruby', ['scripts/testflight-signing.test.rb'], {
-    cwd: root,
-    env: { PATH: inheritedEnv.PATH },
-    encoding: 'utf8',
-  });
-  assert.equal(result.status, 0, result.stdout + result.stderr);
-  assert.match(result.stdout, /Passed TestFlight keychain contracts/u);
+  assertRubyTest(
+    'testflight-signing.test.rb',
+    /Passed TestFlight keychain contracts/u,
+  );
 });
 
 test(

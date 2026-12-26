@@ -21,7 +21,7 @@ import {
 
 // The registration Mock Mail Session scenarios as presets of the synthetic vault, each one also in
 // scripts/mock-mail-scenarios.json, plus the test-only 'registration-success'.
-export const registrationScenarios = [
+const registrationScenarios = [
   'registration-cancelled',
   'registration-declined',
   'registration-no-gmail',

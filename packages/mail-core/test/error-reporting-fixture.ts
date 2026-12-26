@@ -6,6 +6,26 @@ const metadata = {
   osVersion: '27.0',
   channel: 'qualification',
 };
+
+// A saved queue that holds one report without private details.
+export const queuedId = '93159d67-bd21-41d6-82d1-5cd770af1706';
+export const queuedDocument = (createdAt: number) =>
+  JSON.stringify({
+    version: 1,
+    deletion: 'idle',
+    queue: [
+      {
+        id: queuedId,
+        createdAt,
+        code: 'unhandled-js',
+        name: 'Error',
+        frames: [],
+        causes: [],
+        breadcrumbs: [],
+      },
+    ],
+  });
+
 export function reportingFixture(
   initial: Readonly<{ enabled?: boolean; document?: string }> = {},
 ) {

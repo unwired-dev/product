@@ -1,27 +1,18 @@
 # yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
 
-language: en-US
 early_access: true
-enable_free_tier: true
 
 reviews:
-  slop_detection:
-    enabled: true
-
   auto_apply_labels: true
   profile: assertive
   request_changes_workflow: true
-  high_level_summary: true
   high_level_summary_in_walkthrough: true
   high_level_summary_instructions: |
     Summarize user-visible behavior, privacy and security boundary changes,
     migrations or configuration changes, and the validation performed. Name the
     affected Apple and TypeScript areas. Do not speculate or use marketing copy.
   in_progress_fortune: false
-  poem: false
-  review_status: true
   review_details: true
-  enable_prompt_for_ai_agents: true
 
   # Keep filters exclusion-only: positive entries turn the scope into an
   # allowlist. Unmatched files, including Markdown, are reviewed by default.
@@ -73,11 +64,7 @@ reviews:
       instructions: |
         Check least-privilege permissions, immutable third-party action pins,
         cache safety, secret handling, path filters, and parity with the local
-        validation commands documented in AGENTS.md.
-
-    - path: 'AGENTS.md'
-      instructions: |
-        Verify parity with the local validation commands documented in AGENTS.md.
+        validation commands documented in README.md.
 
     - path: '**/*.md'
       instructions: |
@@ -104,27 +91,12 @@ reviews:
     labels:
       - '!do-not-review'
     ignore_usernames:
-      - 'dependabot[bot]'
       - 'renovate[bot]'
       - 'github-actions[bot]'
 
   tools:
-    github-checks:
-      enabled: true
-      timeout_ms: 900000
     swiftlint:
       enabled: false
-    oxc:
-      enabled: true
-    actionlint:
-      enabled: true
-    zizmor:
-      enabled: true
-    gitleaks:
-      enabled: true
-    osvScanner:
-      enabled: true
 
 chat:
   art: false
-  auto_reply: true

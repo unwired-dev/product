@@ -28,6 +28,7 @@ test(
   'packages exact installed notice text and reports missing parent terms',
   { skip: process.platform !== 'darwin' },
   () => {
+    mkdirSync(path.join(root, 'scratchpad'), { recursive: true });
     const directory = mkdtempSync(path.join(root, 'scratchpad/notices-'));
     try {
       const npm = path.join(directory, 'node_modules/example');
@@ -86,11 +87,15 @@ test(
         'KSCrash, fishhook and Apple vendor terms',
       );
       const output = path.join(directory, 'resources');
-      const result = spawnSync(
-        process.execPath,
-        [script, map, pods, swift, output],
-        { encoding: 'utf8' },
-      );
+      const generate = () =>
+        spawnSync(process.execPath, [script, map, pods, swift, output], {
+          encoding: 'utf8',
+        });
+      const readReport = () =>
+        decode(
+          readFileSync(path.join(output, 'ThirdPartyNotices.json'), 'utf8'),
+        );
+      const result = generate();
       assert.equal(result.status, 0, result.stderr);
       const text = readFileSync(
         path.join(output, 'ThirdPartyNotices.txt'),
@@ -101,32 +106,16 @@ test(
       assert.match(text, /Swift copyright and permission/u);
       assert.match(text, /KSCrash, fishhook and Apple vendor terms/u);
       assert.match(text, /Bundled npm vendor notice/u);
-      const report = decode(
-        readFileSync(path.join(output, 'ThirdPartyNotices.json'), 'utf8'),
-      );
+      const report = readReport();
       assert.deepEqual(report.unresolved, ['npm:example@1.0.0']);
       assert.equal(report.components.length, 3);
       assert.ok(!text.includes(directory));
       write(path.join(npm, 'LICENSE'), 'Main copyright and permission');
-      const resolved = spawnSync(
-        process.execPath,
-        [script, map, pods, swift, output],
-        { encoding: 'utf8' },
-      );
+      const resolved = generate();
       assert.equal(resolved.status, 0, resolved.stderr);
-      assert.deepEqual(
-        decode(
-          readFileSync(path.join(output, 'ThirdPartyNotices.json'), 'utf8'),
-        ).unresolved,
-        [],
-      );
-      for (const suffix of [
-        'Build/Products',
-        'Build/Intermediates.noindex/ArchiveIntermediates/UnwiredMail/BuildProductsPath',
-      ]) {
-        const buildDir = path.join(directory, suffix);
-        mkdirSync(buildDir, { recursive: true });
-        const bundled = spawnSync(
+      assert.deepEqual(readReport().unresolved, []);
+      const bundle = (buildDir, sourcePackages, folder) =>
+        spawnSync(
           '/bin/sh',
           [path.join(root, 'scripts/bundle-third-party-notices.sh')],
           {
@@ -135,15 +124,22 @@ test(
               ...process.env,
               CONFIGURATION: 'Release',
               BUILD_DIR: buildDir,
-              UNWIRED_SOURCE_PACKAGES: '',
+              UNWIRED_SOURCE_PACKAGES: sourcePackages,
               SOURCEMAP_FILE: map,
               PODS_ROOT: pods,
               TARGET_BUILD_DIR: output,
-              UNLOCALIZED_RESOURCES_FOLDER_PATH: 'Fixture.app',
+              UNLOCALIZED_RESOURCES_FOLDER_PATH: folder,
               NODE_BINARY: process.execPath,
             },
           },
         );
+      for (const suffix of [
+        'Build/Products',
+        'Build/Intermediates.noindex/ArchiveIntermediates/UnwiredMail/BuildProductsPath',
+      ]) {
+        const buildDir = path.join(directory, suffix);
+        mkdirSync(buildDir, { recursive: true });
+        const bundled = bundle(buildDir, '', 'Fixture.app');
         assert.equal(bundled.status, 0, bundled.stderr);
         assert.match(
           readFileSync(
@@ -161,46 +157,20 @@ test(
       try {
         const detachedBuildDir = path.join(detachedRoot, 'Build/Products');
         mkdirSync(detachedBuildDir, { recursive: true });
-        const missingOverride = spawnSync(
-          '/bin/sh',
-          [path.join(root, 'scripts/bundle-third-party-notices.sh')],
-          {
-            encoding: 'utf8',
-            env: {
-              ...process.env,
-              CONFIGURATION: 'Release',
-              BUILD_DIR: detachedBuildDir,
-              UNWIRED_SOURCE_PACKAGES: '',
-              SOURCEMAP_FILE: map,
-              PODS_ROOT: pods,
-              TARGET_BUILD_DIR: output,
-              UNLOCALIZED_RESOURCES_FOLDER_PATH: 'DetachedMissing.app',
-              NODE_BINARY: process.execPath,
-            },
-          },
+        const missingOverride = bundle(
+          detachedBuildDir,
+          '',
+          'DetachedMissing.app',
         );
         assert.notEqual(missingOverride.status, 0);
         assert.match(
           missingOverride.stderr,
           /resolved Swift packages not found/u,
         );
-        const detachedBundled = spawnSync(
-          '/bin/sh',
-          [path.join(root, 'scripts/bundle-third-party-notices.sh')],
-          {
-            encoding: 'utf8',
-            env: {
-              ...process.env,
-              CONFIGURATION: 'Release',
-              BUILD_DIR: detachedBuildDir,
-              UNWIRED_SOURCE_PACKAGES: swift,
-              SOURCEMAP_FILE: map,
-              PODS_ROOT: pods,
-              TARGET_BUILD_DIR: output,
-              UNLOCALIZED_RESOURCES_FOLDER_PATH: 'DetachedFixture.app',
-              NODE_BINARY: process.execPath,
-            },
-          },
+        const detachedBundled = bundle(
+          detachedBuildDir,
+          swift,
+          'DetachedFixture.app',
         );
         assert.equal(detachedBundled.status, 0, detachedBundled.stderr);
         assert.match(
@@ -219,18 +189,8 @@ test(
       unknown.object.dependencies[0].packageRef.identity = 'swift-nio-ssl';
       unknown.object.dependencies[0].state.checkoutState.version = '99.0.0';
       write(stateFile, JSON.stringify(unknown));
-      assert.equal(
-        spawnSync(process.execPath, [script, map, pods, swift, output], {
-          encoding: 'utf8',
-        }).status,
-        0,
-      );
-      assert.deepEqual(
-        decode(
-          readFileSync(path.join(output, 'ThirdPartyNotices.json'), 'utf8'),
-        ).unresolved,
-        ['swift:swift-nio-ssl@99.0.0'],
-      );
+      assert.equal(generate().status, 0);
+      assert.deepEqual(readReport().unresolved, ['swift:swift-nio-ssl@99.0.0']);
       write(stateFile, originalState);
       const tools = path.join(directory, 'tools');
       mkdirSync(tools, { recursive: true });
@@ -315,12 +275,7 @@ test(
         ).includes('Guarded terms'),
       );
       write(map, 'invalid json');
-      assert.notEqual(
-        spawnSync(process.execPath, [script, map, pods, swift, output], {
-          encoding: 'utf8',
-        }).status,
-        0,
-      );
+      assert.notEqual(generate().status, 0);
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }

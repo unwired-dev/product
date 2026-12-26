@@ -8,7 +8,6 @@ import {
   windowProfile,
 } from '@private-email/mail-core/profile-windows';
 import {
-  createRegistration,
   defaultProfile,
   mailboxesOf,
   profilesOf,
@@ -16,7 +15,24 @@ import {
 import { createSyntheticGmail } from '@private-email/mail-core/testing/gmail-mailbox';
 import { createTwoProfileRegistration } from '@private-email/mail-core/testing/registration-scenarios';
 
+import { heldActivation } from './registration-flow-fixture.ts';
+
 const work = { id: 'work', name: 'Work' };
+
+// Device preferences as native code keeps them; an unsaved key reads as null.
+const savedPreferences = (
+  entries: ReadonlyArray<readonly [string, string]> = [],
+) => {
+  const saved = new Map(entries);
+  return {
+    preference: (key: string) =>
+      Promise.resolve({ value: saved.get(key) ?? null }),
+    setPreference: (key: string, value: string) => {
+      saved.set(key, value);
+      return Promise.resolve({});
+    },
+  };
+};
 
 describe('window Profiles', () => {
   it('opens a link, then the restored, Startup and Default Profiles it still lists', () => {
@@ -216,19 +232,8 @@ describe('window Profiles', () => {
 
   it('restores the saved window Profile and saves the chosen Startup Profile', async () => {
     expect.hasAssertions();
-    const saved = new Map([['startup-profile:account-a', 'work']]);
-    const setPreference = vi.fn<
-      (key: string, value: string) => Promise<unknown>
-    >((key, value) => {
-      saved.set(key, value);
-      return Promise.resolve({});
-    });
-    const native = {
-      preference: (key: string) =>
-        // oxlint-disable-next-line vitest/no-conditional-in-test -- An unsaved key reads as null.
-        Promise.resolve({ value: saved.get(key) ?? null }),
-      setPreference,
-    };
+    const native = savedPreferences([['startup-profile:account-a', 'work']]);
+    const setPreference = vi.spyOn(native, 'setPreference');
     const choices = createProfileChoices(native);
     expect(choices.getSnapshot('account-a')).toBeUndefined();
     await choices.load('account-a');
@@ -254,16 +259,7 @@ describe('window Profiles', () => {
 
   it('keeps each Product Account’s Startup Profile after another account saves its choice', async () => {
     expect.hasAssertions();
-    const saved = new Map<string, string>();
-    const native = {
-      preference: (key: string) =>
-        // oxlint-disable-next-line vitest/no-conditional-in-test -- An unsaved key reads as null.
-        Promise.resolve({ value: saved.get(key) ?? null }),
-      setPreference: (key: string, value: string) => {
-        saved.set(key, value);
-        return Promise.resolve({});
-      },
-    };
+    const native = savedPreferences();
     const first = createProfileChoices(native);
     const second = createProfileChoices(native);
     await first.load('account-a');
@@ -292,25 +288,8 @@ describe('window Profiles', () => {
     async (_action, retire, names) => {
       expect.hasAssertions();
       const { vault, work: workId } = await createTwoProfileRegistration();
-      let beforeRead: (() => Promise<void>) | undefined = undefined;
-      const store = createRegistration({
-        ...vault,
-        registration: async () => {
-          const hook = beforeRead;
-          beforeRead = undefined;
-          await hook?.();
-          return vault.registration();
-        },
-      });
-      await store.restore();
-      const entered = Promise.withResolvers<undefined>();
-      const release = Promise.withResolvers<undefined>();
-      beforeRead = async () => {
-        entered.resolve(undefined);
-        await release.promise;
-      };
-      const resuming = store.resume();
-      await entered.promise;
+      const { store, hold } = await heldActivation(vault);
+      const { resuming, release } = await hold();
       try {
         const renaming = store.renameProfile(workId, 'Office');
         const creating = store.createProfile('Family');
@@ -318,7 +297,7 @@ describe('window Profiles', () => {
         if (retire) {
           await vault.purge('revoked');
         }
-        release.resolve(undefined);
+        release();
         await Promise.all([resuming, renaming, creating]);
         expect(
           profilesOf(store.getSnapshot().snapshot).map(({ name }) => name),
@@ -329,7 +308,7 @@ describe('window Profiles', () => {
           failed: false,
         });
       } finally {
-        release.resolve(undefined);
+        release();
         await resuming;
       }
     },
@@ -343,28 +322,11 @@ describe('window Profiles', () => {
     async (retire, addresses) => {
       expect.hasAssertions();
       const { vault, work: workId } = await createTwoProfileRegistration();
-      let beforeRead: (() => Promise<void>) | undefined = undefined;
-      const store = createRegistration({
-        ...vault,
-        registration: async () => {
-          const hook = beforeRead;
-          beforeRead = undefined;
-          await hook?.();
-          return vault.registration();
-        },
-      });
-      await store.restore();
+      const { store, hold } = await heldActivation(vault);
       const confirmed = mailboxesOf(store.getSnapshot().snapshot)
         .filter(({ profile }) => profile === workId)
         .map(({ id }) => id);
-      const entered = Promise.withResolvers<undefined>();
-      const release = Promise.withResolvers<undefined>();
-      beforeRead = async () => {
-        entered.resolve(undefined);
-        await release.promise;
-      };
-      const resuming = store.resume();
-      await entered.promise;
+      const { resuming, release } = await hold();
       try {
         const moving = confirmed.map((id) =>
           store.moveMailbox(id, defaultProfile),
@@ -374,7 +336,7 @@ describe('window Profiles', () => {
         if (retire) {
           await vault.purge('revoked');
         }
-        release.resolve(undefined);
+        release();
         await Promise.all([resuming, ...moving, removing]);
         expect(profilesOf(store.getSnapshot().snapshot)).toStrictEqual([]);
         expect(
@@ -384,29 +346,19 @@ describe('window Profiles', () => {
         ).toStrictEqual(addresses);
         expect(store.getSnapshot().profileFailure).toBeUndefined();
       } finally {
-        release.resolve(undefined);
+        release();
         await resuming;
       }
     },
   );
 
-  it('reads a malformed saved choice as none', async () => {
+  it.each([
+    ['malformed', () => Promise.resolve({ value: 5 })],
+    ['unreadable', () => Promise.reject(new Error('locked'))],
+  ] as const)('reads %s saved choices as none', async (_saved, preference) => {
     expect.hasAssertions();
     const choices = createProfileChoices({
-      preference: () => Promise.resolve({ value: 5 }),
-      setPreference: () => Promise.resolve({}),
-    });
-    await choices.load('account-a');
-    expect(choices.getSnapshot('account-a')).toStrictEqual({
-      restored: undefined,
-      startup: undefined,
-    });
-  });
-
-  it('reads an unreadable saved choice as none', async () => {
-    expect.hasAssertions();
-    const choices = createProfileChoices({
-      preference: () => Promise.reject(new Error('locked')),
+      preference,
       setPreference: () => Promise.resolve({}),
     });
     await choices.load('account-a');
