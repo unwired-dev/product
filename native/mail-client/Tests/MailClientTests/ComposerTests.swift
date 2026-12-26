@@ -593,6 +593,77 @@ private let sender = Draft.Sender(
     #expect(model.draft.body[0].spans?.first?.link == "https://example.org/")
   }
 
+  @Test @MainActor func formatMenuIndentsTheSelectedListItemsWithinThreeLevels() async throws {
+    final class KeyWindow: NSWindow {
+      var key = true
+      override var isKeyWindow: Bool { key }
+    }
+    var draft = sender.message()
+    draft.enter("guest@example.org", in: .to, finish: true)
+    draft.body = Draft.paragraphs("Intro\nOne\nTwo\nEnd")
+    for index in 1...2 { draft.body[index].kind = .bulleted }
+    let vault = DraftFixture()
+    var sent: DraftRevision?
+    let model = try await openComposer(vault, draft: draft) { sent = $0 }
+    let view = model.editor.view
+    let window = KeyWindow()
+    window.contentView = view
+    window.makeFirstResponder(view)
+    let menu = NSMenu()
+    for action in [
+      #selector(ListIndentCommands.increaseIndent), #selector(ListIndentCommands.decreaseIndent),
+    ] {
+      menu.addItem(withTitle: "", action: action, keyEquivalent: "").target = view
+    }
+    func enabled() -> [Bool] {
+      menu.update()
+      return menu.items.map(\.isEnabled)
+    }
+    func levels() -> [Int?] { model.draft.body.map(\.indent) }
+    func select(_ range: Range<Int>) { view.setSelectedRange(NSRange(range)) }
+    // Neither works outside a list.
+    select(2..<2)
+    #expect(enabled() == [false, false])
+    // A selection moves only its list items, and stops where the last one's line starts.
+    select(2..<10)
+    #expect(enabled() == [true, false])
+    menu.performActionForItem(at: 0)
+    #expect(levels() == [nil, 1, nil, nil] && enabled() == [true, true])
+    // An item at the last or first level holds back the others.
+    select(7..<11)
+    #expect(enabled() == [true, false])
+    menu.performActionForItem(at: 0)
+    #expect(levels() == [nil, 2, 1, nil] && enabled() == [false, true])
+    view.doCommand(by: #selector(NSResponder.insertTab))
+    #expect(levels() == [nil, 2, 1, nil] && view.string == draft.body.text)
+    view.doCommand(by: #selector(NSResponder.insertBacktab))
+    #expect(levels() == [nil, 1, nil, nil])
+    view.doCommand(by: #selector(NSResponder.insertTab))
+    #expect(levels() == [nil, 2, 1, nil])
+    // One Undo and one Redo step. The test runs in one event, whose changes AppKit joins.
+    let undo = try #require(view.undoManager)
+    undo.removeAllActions()
+    menu.performActionForItem(at: 1)
+    #expect(levels() == [nil, 1, nil, nil])
+    undo.undo()
+    #expect(levels() == [nil, 2, 1, nil] && !undo.canUndo)
+    undo.redo()
+    #expect(levels() == [nil, 1, nil, nil])
+    undo.undo()
+    // The body needs focus and an editable Draft.
+    window.key = false
+    #expect(enabled() == [false, false])
+    window.key = true
+    model.editor.lock(true)
+    #expect(enabled() == [false, false])
+    model.editor.lock(false)
+    // The levels are saved, open again and are sent.
+    await model.perform(.send)
+    let stored = try await DraftRepository(vault).open(id: draft.id, profile: "personal")
+    #expect(stored.value.body.map(\.indent) == [nil, 2, 1, nil])
+    #expect(sent?.draft.body == stored.value.body)
+  }
+
   @Test @MainActor func reopenedDraftShowsItsFormatAndWholeListNumbers() async throws {
     var draft = sender.message()
     draft.body = Draft.paragraphs(Array(repeating: "Item", count: 100).joined(separator: "\n"))
