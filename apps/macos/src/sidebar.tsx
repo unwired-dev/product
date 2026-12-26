@@ -20,8 +20,8 @@ import {
   inboxChoice,
   mailboxSidebar,
   moveFavorite,
+  showFavorite,
   showsFavorite,
-  toggleFavorite,
 } from '@private-email/mail-core/mailboxes';
 import {
   profileMenu,
@@ -467,8 +467,10 @@ function useFavorites(profile: string) {
   return {
     entries,
     // Applies `change` to the stored rows, so an edit made before the last one is read keeps it.
-    // Resolves the rows it stored, or undefined when storage failed.
-    change: async (change: (stored: typeof entries) => typeof entries) =>
+    // Resolves the rows stored now, or undefined when storage failed.
+    change: async (
+      change: (stored: typeof entries) => typeof entries | undefined,
+    ) =>
       (await store.changeFavorites(profile, change))
         ? favoriteRows(store.favorites(profile))
         : undefined,
@@ -623,7 +625,7 @@ function EditFavorites({
   onMove,
 }: {
   readonly rows: ReadonlyArray<Readonly<{ row: Favorite; shown: boolean }>>;
-  readonly onToggle: (row: Favorite) => void;
+  readonly onToggle: (row: Favorite, showing: boolean) => void;
   // Moves `row` to the place `to` gives for its stored place.
   readonly onMove: (row: Favorite, to: (index: number) => number) => void;
 }) {
@@ -666,7 +668,7 @@ function EditFavorites({
             : drag.dy - (to - from) * rowHeight
         }
         onToggle={() => {
-          onToggle(row);
+          onToggle(row, shown);
         }}
         onMove={(by) => {
           setMoved({
@@ -811,8 +813,8 @@ export function Mailboxes({
   const rows = favoriteRows(entries);
   const shownRows = rows.filter(({ shown }) => shown);
   // Hiding the selected Unified Mailbox or Pins selects the first row still shown.
-  const showOrHide = async (row: Favorite) => {
-    const after = await change((stored) => toggleFavorite(stored, row));
+  const showOrHide = async (row: Favorite, showing: boolean) => {
+    const after = await change((stored) => showFavorite(stored, row, !showing));
     if (
       showsFavorite(view, row) &&
       after?.some((entry) => entry.row === row && !entry.shown) === true
@@ -906,8 +908,8 @@ export function Mailboxes({
           {editing ? (
             <EditFavorites
               rows={rows}
-              onToggle={(row) => {
-                void showOrHide(row);
+              onToggle={(row, showing) => {
+                void showOrHide(row, showing);
               }}
               onMove={(row, to) => {
                 void change((stored) =>

@@ -18,7 +18,6 @@ import {
   sectionFolders,
   sectionShown,
   showFavorite,
-  toggleFavorite,
   showFolder,
 } from '@private-email/mail-core/mailboxes';
 import * as Option from 'effect/Option';
@@ -454,7 +453,11 @@ describe('synchronized Inbox preferences', () => {
     // Two edits sent before either is read both stand, and a newer build's row keeps its place.
     const [stored] = await Promise.all([
       mac.store.changeFavorites('work', (entries) =>
-        toggleFavorite([{ row: 'UNREAD', shown: false }, ...entries], 'SPAM'),
+        showFavorite(
+          [{ row: 'UNREAD', shown: false }, ...entries],
+          'SPAM',
+          false,
+        ),
       ),
       mac.store.changeFavorites('work', (entries) =>
         moveFavorite(entries, 'TRASH', 1),
