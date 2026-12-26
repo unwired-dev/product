@@ -110,13 +110,11 @@ export const sender = async (
 // of the file.
 export const controlledClock = (start: number) => {
   const clock = { now: start };
-  // oxlint-disable-next-line vitest/no-hooks -- Every journey runs on the same controlled clock.
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['Date'] });
     clock.now = start;
     vi.setSystemTime(start);
   });
-  // oxlint-disable-next-line vitest/no-hooks -- Every journey runs on the same controlled clock.
   afterEach(() => {
     vi.useRealTimers();
   });
