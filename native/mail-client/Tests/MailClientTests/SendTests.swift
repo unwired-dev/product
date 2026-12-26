@@ -926,6 +926,26 @@ func interruptedHandoffOnlyChecksSent(afterRequest: Bool) async throws {
   #expect(vault.checks == 2 && vault.submissions.count == (afterRequest ? 1 : 0))
 }
 
+// A reader takes the first boundary. A Sent copy proves delivery only when it names one.
+@Test(arguments: [#""; boundary="other"#, #""; boundary=other one; note=""#])
+@MainActor func conflictingSentBoundariesNeitherConfirmNorResend(conflict: String) async throws {
+  let vault = DeliveryFixture()
+  let entry = try await vault.admit()
+  let boundary = try #require(entry.boundary)
+  vault.time = entry.sendAt
+  vault.answer = .unknown
+  vault.evidence = [boundary + conflict]
+  let processor = vault.reopen()
+  defer { processor.pause() }
+  await processor.resume()
+  #expect(try await processor.list(profile: "personal").first?.state == .unknown)
+  #expect(vault.checks == 1 && vault.submissions == [entry.message])
+  vault.evidence.append(boundary)
+  await processor.resume()
+  #expect(try await processor.list(profile: "personal").isEmpty)
+  #expect(vault.checks == 2 && vault.submissions == [entry.message])
+}
+
 @Test @MainActor func queuedWriteWithLostAcknowledgementStillRetriesWhenDue() async throws {
   let vault = DeliveryFixture()
   let entry = try await vault.admit()
