@@ -1084,6 +1084,37 @@ describe('product registration', () => {
     await waitFor(() => {
       expect(row()).toHaveAccessibilityValue({ text: 'None' });
     });
+
+    // Opened again before a save is refused, the editor shows the stored signature again, or the
+    // text typed since.
+    const refuseReopened = async (typeSince: () => Promise<unknown>) => {
+      synthetic.backend.offline = true;
+      const refused = hold();
+      await fireEvent(editor(), 'focus');
+      await fireEvent.changeText(editor(), 'Pat');
+      await leave();
+      await settings('Appearance');
+      await settings('Signatures');
+      expect(within(editor()).getByText('Pat')).toBeVisible();
+      await typeSince();
+      await act(async () => {
+        refused.release();
+      });
+      await waitFor(() => {
+        expect(store.getSnapshot().signatureFailure).toBeDefined();
+      });
+      synthetic.backend.offline = false;
+    };
+    await refuseReopened(() => Promise.resolve());
+    const refused = within(editor()).queryByText('Pat');
+    await refuseReopened(async () => {
+      await fireEvent(editor(), 'focus');
+      await fireEvent.changeText(editor(), 'Pat Example');
+    });
+    expect({
+      refused,
+      typed: within(editor()).queryByText('Pat Example') !== null,
+    }).toStrictEqual({ refused: null, typed: true });
   });
 
   it('opens saved Gmail mail offline and verifies registration before retrying', async () => {

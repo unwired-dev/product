@@ -23,6 +23,7 @@ import {
 import { radius, spacing } from '@private-email/mail-core/theme';
 import {
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
@@ -68,11 +69,14 @@ const sends = ({ provider, smtp }: MailboxConnection) =>
 const stored = (signature: SemanticDocument | undefined) =>
   JSON.stringify(signature ?? null);
 
+const chosenOf = (document: SemanticDocument) =>
+  plainText(document).trim() === '' ? undefined : document;
+
 // Signatures saved but not yet stored, by Product Account and identity, with their unfinished
-// saves: an editor opened again, or left without an edit, shows the newest one.
+// saves and the end of the newest: an editor opened again, or left without an edit, shows it.
 const pending = new Map<
   string,
-  { saves: number; document: SemanticDocument }
+  { saves: number; document: SemanticDocument; ended: Promise<void> }
 >();
 
 // One identity's signature editor: leaving it, or a format or link change, stores the signature
@@ -147,32 +151,50 @@ function SignatureEditor({
       show(next);
     }
   };
-  // The store runs saves in order, across editors, and skips one that changes nothing.
-  const commit = async (next: SemanticDocument) => {
-    const chosen = plainText(next).trim() === '' ? undefined : next;
-    if (ownerOf() !== owner.current) {
-      return;
-    }
-    const key = `${owner.current}/${id}`;
-    const saving = pending.get(key) ?? { saves: 0, document: next };
-    saving.saves += 1;
-    saving.document = next;
-    pending.set(key, saving);
-    await store.chooseSignature(id, chosen);
-    saving.saves -= 1;
-    if (saving.saves === 0) {
-      pending.delete(key);
-    }
-    // A refused save, or one that stored nothing, as when authentication is cancelled. Text typed
-    // since the save stays, and leaving stores it.
+  // After the save of `next` ended. A refused save, or one that stored nothing, as when
+  // authentication is cancelled, shows the stored signature again. Text typed since the save stays,
+  // and leaving stores it.
+  const settle = (next: SemanticDocument) => {
     if (
       stored(documentNow.current) === stored(next) &&
       (store.getSnapshot().signatureFailure === id ||
-        (!focused.current && stored(chosen) !== stored(storedNow())))
+        (!focused.current && stored(chosenOf(next)) !== stored(storedNow())))
     ) {
       restore();
     }
   };
+  // The store runs saves in order, across editors, and skips one that changes nothing.
+  const commit = async (next: SemanticDocument) => {
+    if (ownerOf() !== owner.current) {
+      return;
+    }
+    const key = `${owner.current}/${id}`;
+    const ended = store.chooseSignature(id, chosenOf(next));
+    const saving = pending.get(key) ?? { saves: 0, document: next, ended };
+    saving.saves += 1;
+    saving.document = next;
+    saving.ended = ended;
+    pending.set(key, saving);
+    await ended;
+    saving.saves -= 1;
+    if (saving.saves === 0) {
+      pending.delete(key);
+    }
+    settle(next);
+  };
+  // An editor opened again before a save it shows ended settles with it, after the editor that
+  // made the save.
+  const settled = useEffectEvent(settle);
+  useEffect(() => {
+    const saving = pending.get(`${owner.current}/${id}`);
+    if (saving !== undefined) {
+      const { document: shown, ended } = saving;
+      void (async () => {
+        await ended;
+        settled(shown);
+      })();
+    }
+  }, [id]);
   const leave = () => {
     if (stored(documentNow.current) === stored(editing.current)) {
       restore();

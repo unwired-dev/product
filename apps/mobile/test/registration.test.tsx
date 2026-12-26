@@ -4504,6 +4504,36 @@ describe('product registration', () => {
     await waitFor(() => {
       expect(row()).toHaveAccessibilityValue({ text: 'Pat Example Ltd USA' });
     });
+
+    // Opened again before a save is refused, the editor shows the stored signature again, or the
+    // text typed since.
+    jest.restoreAllMocks();
+    const refuseReopened = async (typeSince: () => Promise<unknown>) => {
+      synthetic.backend.offline = true;
+      const refused = hold();
+      await enter('Lee');
+      await fireEvent.press(row('other@example.invalid'));
+      await fireEvent.press(row());
+      expect(within(editor()).getByText('Lee')).toBeVisible();
+      await typeSince();
+      await act(async () => {
+        refused.resolve(undefined);
+      });
+      await waitFor(() => {
+        expect(store.getSnapshot().signatureFailure).toBeDefined();
+      });
+      synthetic.backend.offline = false;
+    };
+    await refuseReopened(() => Promise.resolve());
+    const restored = within(editor()).queryByText('Pat Example Ltd USA');
+    await refuseReopened(async () => {
+      await fireEvent(editor(), 'focus');
+      await fireEvent.changeText(editor(), 'Lee Example');
+    });
+    expect([
+      restored,
+      within(editor()).queryByText('Lee Example'),
+    ]).not.toContain(null);
   });
 
   it('drops a List density choice storage refused when Settings changes Profile', async () => {
