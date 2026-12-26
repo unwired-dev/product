@@ -1151,14 +1151,17 @@ describe('connected Gmail Inbox', () => {
       );
       // Once the mail server search answers, its copy follows the saved row, under a heading.
       await waitFor(() => {
-        const [saved, heading, server, ...others] = screen.getAllByText(
+        const rows = screen.getAllByRole('button', {
+          name: /Flight to Zagreb/u,
+        });
+        expect(rows).toHaveLength(2);
+        const [saved, heading, server] = screen.getAllByText(
           /^(?:Flight to Zagreb|From mail servers)$/u,
         );
-        expect(saved).toHaveTextContent('Flight to Zagreb');
-        expect(saved).toBeVisible();
+        expect(rows[0]).toContainElement(saved!);
         expect(heading).toHaveTextContent('From mail servers');
-        expect(server).toHaveTextContent('Flight to Zagreb');
-        expect(others).toStrictEqual([]);
+        expect(rows[1]).toContainElement(server!);
+        expect(rows[0]).toBeVisible();
       });
       expect(
         screen.queryByRole('button', { name: /Lunch in Split/u }),
