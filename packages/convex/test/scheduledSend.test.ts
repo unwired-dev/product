@@ -189,6 +189,16 @@ async function claimFixture() {
   };
 }
 
+async function makeDue(
+  fixture: Awaited<ReturnType<typeof claimFixture>>,
+): Promise<void> {
+  await fixture.t.run(async (ctx) => {
+    await ctx.db.patch('scheduledSends', fixture.schedule._id, {
+      dueAt: Date.now() - 1,
+    });
+  });
+}
+
 function claimArgs(
   authorization: string,
   trustedDeviceId: Id<'trustedDevices'>,
@@ -569,6 +579,7 @@ describe('scheduled Send admission', () => {
       scheduleId: 'schedule-001',
       trustedDeviceId: device.trustedDeviceId,
     });
+    const deadlineAt = Date.now() + 30_000;
     const schedule = await t.run(async (ctx) => {
       const stored = await ctx.db
         .query('scheduledSends')
@@ -580,7 +591,7 @@ describe('scheduled Send admission', () => {
         .unique();
       const schedule = requireValue(stored);
       await ctx.db.patch('scheduledSends', schedule._id, {
-        deadlineAt: Date.now() + 30_000,
+        deadlineAt,
         scheduledFunctionId: undefined,
       });
       return schedule;
@@ -590,12 +601,18 @@ describe('scheduled Send admission', () => {
       revision: 1,
       scheduleDocumentId: schedule._id,
     });
-    const retried = await t.run(async (ctx) =>
-      ctx.db.get('scheduledSends', schedule._id),
-    );
+    const retry = await t.run(async (ctx) => {
+      const retried = requireValue(
+        await ctx.db.get('scheduledSends', schedule._id),
+      );
+      return ctx.db.system.get(
+        '_scheduled_functions',
+        retried.scheduledFunctionId!,
+      );
+    });
 
     expect(persisted).toBe(true);
-    expect(retried?.state).toBe('active');
+    expect(retry?.scheduledTime).toBe(deadlineAt);
   });
 });
 
@@ -647,6 +664,7 @@ describe('scheduled Send cross-device claims', () => {
         ),
       ),
     ).resolves.toStrictEqual({ status: 'unavailable' });
+    await makeDue(fixture);
     await expect(
       fixture.asUser.mutation(api.scheduledSend.claim, {
         ...claimArgs(
@@ -658,7 +676,7 @@ describe('scheduled Send cross-device claims', () => {
     ).resolves.toStrictEqual({ status: 'unavailable' });
   });
 
-  it('expires or invalidates only pre-handoff ownership and permits failover', async () => {
+  it('invalidates a pre-handoff claim when its authorization rotates and permits failover', async () => {
     expect.assertions(4);
     const fixture = await claimFixture();
     const firstClaim = await fixture.asUser.mutation(
@@ -725,6 +743,34 @@ describe('scheduled Send cross-device claims', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('lets another device take over a pre-handoff claim once it expires', async () => {
+    expect.assertions(2);
+    vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const fixture = await claimFixture();
+    const claim = await fixture.asUser.mutation(
+      api.scheduledSend.claim,
+      claimArgs(
+        fixture.originAuthorization.authorization,
+        fixture.device.trustedDeviceId,
+      ),
+    );
+    const takeover = claimArgs(
+      fixture.secondAuthorization.authorization,
+      fixture.secondDevice.trustedDeviceId,
+    );
+
+    await expect(
+      fixture.asUser.mutation(api.scheduledSend.claim, takeover),
+    ).resolves.toStrictEqual({ status: 'unavailable' });
+    vi.setSystemTime(claimedExpiry(claim));
+    await expect(
+      fixture.asUser.mutation(api.scheduledSend.claim, takeover),
+    ).resolves.toMatchObject({ generation: 2, status: 'claimed' });
   });
 
   it('keeps provider handoff fenced across rotation, cancellation, and takeover', async () => {
@@ -868,6 +914,7 @@ describe('scheduled Send cross-device claims', () => {
         trustedDeviceId: fixture.secondDevice.trustedDeviceId,
       }),
     ).resolves.toMatchObject({ revision: 2, scheduleId: 'schedule-001' });
+    await makeDue(fixture);
     await expect(
       fixture.asUser.mutation(
         api.scheduledSend.claim,
@@ -961,6 +1008,50 @@ describe('scheduled Send cross-device claims', () => {
     ).resolves.toStrictEqual({ status: 'unavailable' });
   });
 
+  it('ends an edit lease when it expires', async () => {
+    expect.assertions(3);
+    vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const fixture = await claimFixture();
+    const editArgs = {
+      revision: 1,
+      scheduleId: 'schedule-001',
+      trustedDeviceId: fixture.secondDevice.trustedDeviceId,
+    };
+    const edit = await fixture.asUser.mutation(
+      api.scheduledSend.beginEdit,
+      editArgs,
+    );
+    const claim = claimArgs(
+      fixture.originAuthorization.authorization,
+      fixture.device.trustedDeviceId,
+    );
+
+    await expect(
+      fixture.asUser.mutation(api.scheduledSend.claim, claim),
+    ).resolves.toStrictEqual({ status: 'unavailable' });
+    vi.setSystemTime(requireValue(edit.expiresAt ?? null));
+    const dueAt = Date.now() + 3 * 60 * 1000;
+    await expect(
+      fixture.asUser.mutation(api.scheduledSend.reschedule, {
+        deadlineAt: dueAt + 24 * 60 * 60 * 1000,
+        dueAt,
+        editGeneration: acquiredEditGeneration(edit),
+        encryptedPayloadIdentifier: fixture.payload.payloadIdentifier,
+        encryptedPayloadUpdatedAt: fixture.payload.updatedAt,
+        expectedRevision: 1,
+        revision: 2,
+        scheduleId: 'schedule-001',
+        trustedDeviceId: fixture.secondDevice.trustedDeviceId,
+      }),
+    ).rejects.toThrow('Scheduled Send revision is no longer editable');
+    await expect(
+      fixture.asUser.mutation(api.scheduledSend.claim, claim),
+    ).resolves.toMatchObject({ generation: 1, status: 'claimed' });
+  });
+
   it('makes Send Now immediately eligible as a new fenced revision', async () => {
     expect.assertions(3);
     const fixture = await claimFixture();
@@ -1017,7 +1108,7 @@ describe('scheduled Send cross-device claims', () => {
     ).resolves.toBe(false);
   });
 
-  it('rejects stale, foreign, and expired edit transitions', async () => {
+  it('rejects stale and foreign edit transitions', async () => {
     expect.assertions(6);
     const fixture = await claimFixture();
     const edit = await fixture.asUser.mutation(api.scheduledSend.beginEdit, {
@@ -1094,7 +1185,7 @@ describe('scheduled Send cross-device claims', () => {
         trustedDeviceId: fixture.secondDevice.trustedDeviceId,
       }),
     ).rejects.toThrow('Invalid immediate Scheduled Send admission');
-    // oxlint-disable-next-line vitest/max-expects -- One fixture verifies every edit-fence predicate without admitting a valid transition.
+    // oxlint-disable-next-line vitest/max-expects -- One fixture verifies the generation, owner and request-time predicates without admitting a valid transition.
     await expect(
       fixture.asUser.mutation(api.scheduledSend.cancel, {
         editGeneration: editGeneration + 1,
