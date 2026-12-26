@@ -5,7 +5,6 @@ import { createHash, createHmac, generateKeyPairSync } from 'node:crypto';
 import type { TestConvexForDataModel } from 'convex-test';
 
 import { convexTest } from 'convex-test';
-import * as Option from 'effect/Option';
 import * as Schema from 'effect/Schema';
 
 import type { DataModel, Doc, Id } from '../convex/_generated/dataModel.js';
@@ -15,6 +14,7 @@ import type { Backend, Client } from './devices.js';
 import { api, internal } from '../convex/_generated/api.js';
 import { decodeGmailPushEnvelope } from '../convex/gmailPushPayload.js';
 import { opaqueGmailConnectionId } from '../convex/gmailRouting.js';
+import { gmailRecipients } from '../convex/pushRelay.js';
 import schema from '../convex/schema.js';
 import {
   apnsToken,
@@ -176,24 +176,6 @@ function routingDigest(emailAddress: string): string {
   return versionedRoutingDigest(emailAddress, 'gmail-routing-test-key', 1);
 }
 
-const decodeIdentityClaims = Schema.decodeOption(
-  Schema.fromJsonString(Schema.Struct({ sub: Schema.String })),
-);
-
-function opaqueConnectionIdFromIdentityToken(identityToken: string): string {
-  const claimsSegment = identityToken.split('.').at(1);
-  // Invalid proof inputs still need an opaque route argument for auth-first tests.
-  return Option.match(
-    decodeIdentityClaims(
-      Buffer.from(claimsSegment ?? '', 'base64url').toString('utf8'),
-    ),
-    {
-      onNone: () => 'opaque:untrusted',
-      onSome: ({ sub }) => opaqueConnectionId(sub),
-    },
-  );
-}
-
 async function registerGmailConnection(
   client: TestConvexForDataModel<DataModel>,
   args: Readonly<{
@@ -210,6 +192,34 @@ async function registerGmailConnection(
     opaqueConnectionId: opaqueConnectionId(args.providerAccountIdentifier),
     trustedDeviceId: args.trustedDeviceId,
   });
+}
+
+function registerMatchingMailbox(
+  client: Client,
+  trustedDeviceId: Id<'trustedDevices'>,
+) {
+  return registerGmailConnection(client, {
+    emailAddress: 'matching@example.com',
+    providerAccountIdentifier: 'gmail-user-001',
+    trustedDeviceId,
+  });
+}
+
+function verifyMatchingWatch(
+  client: Client,
+  trustedDeviceId: Id<'trustedDevices'>,
+  historyId: string,
+) {
+  return client.action(api.pushRelay.verifyGmailWatch, {
+    gmailIdentityToken: matchingIdentityToken,
+    historyId,
+    opaqueConnectionId: opaqueConnectionId('gmail-user-001'),
+    trustedDeviceId,
+  });
+}
+
+function gmailRecipientsFor(t: Backend, emailAddress: string) {
+  return t.run((ctx) => gmailRecipients(ctx, routingDigest(emailAddress)));
 }
 
 describe('gmail push relay', () => {
@@ -269,8 +279,7 @@ describe('gmail push relay', () => {
     await expect(
       t.action(api.pushRelay.verifyGmailWatch, {
         gmailIdentityToken: 'untrusted-input',
-        opaqueConnectionId:
-          opaqueConnectionIdFromIdentityToken('untrusted-input'),
+        opaqueConnectionId: 'opaque:untrusted',
         historyId: '100',
         trustedDeviceId: connection.trustedDeviceId,
       }),
@@ -513,12 +522,7 @@ describe('gmail push relay', () => {
     vi.stubEnv('GMAIL_ROUTING_PREVIOUS_KEY', 'gmail-routing-test-key');
     vi.stubEnv('GMAIL_ROUTING_PREVIOUS_KEY_VERSION', '1');
     try {
-      await asUser.action(api.pushRelay.verifyGmailWatch, {
-        gmailIdentityToken: matchingIdentityToken,
-        historyId: '100',
-        opaqueConnectionId: opaqueConnectionId('gmail-user-001'),
-        trustedDeviceId: secondDevice.trustedDeviceId,
-      });
+      await verifyMatchingWatch(asUser, secondDevice.trustedDeviceId, '100');
       await expect(
         asUser.query(api.pushRelay.shouldStopGmailWatch, {
           opaqueConnectionId: opaqueConnectionId('gmail-user-001'),
@@ -975,9 +979,7 @@ describe('gmail push relay', () => {
       }),
     ).resolves.toStrictEqual({ clearedRouteCount: 2 });
     await expect(
-      t.query(internal.pushRelay.resolveGmailRecipients, {
-        routingDigest: routingDigest('matching@example.com'),
-      }),
+      gmailRecipientsFor(t, 'matching@example.com'),
     ).resolves.toStrictEqual([
       {
         apnsEnvironment: 'production',
@@ -1051,9 +1053,7 @@ describe('gmail push relay', () => {
         updatedAt: now,
       });
     });
-    const queued = await t.query(internal.pushRelay.resolveGmailRecipients, {
-      routingDigest: routingDigest('queued-removal@example.com'),
-    });
+    const queued = await gmailRecipientsFor(t, 'queued-removal@example.com');
     expect(queued).toHaveLength(1);
 
     await asUser.mutation(api.pushRelay.removeGmailConnection, {
@@ -1096,10 +1096,13 @@ describe('gmail push relay', () => {
     });
 
     await expect(
-      t.query(internal.pushRelay.resolveGmailRecipients, {
-        emailAddress: 'legacy-route@example.com',
-        routingDigest: routingDigest('legacy-route@example.com'),
-      }),
+      t.run((ctx) =>
+        gmailRecipients(
+          ctx,
+          routingDigest('legacy-route@example.com'),
+          'legacy-route@example.com',
+        ),
+      ),
     ).resolves.toStrictEqual([
       {
         apnsEnvironment: 'production',
@@ -1356,19 +1359,8 @@ describe('gmail push relay', () => {
     vi.useFakeTimers();
     try {
       const { asUser, device: connection, t } = await signedInDevice();
-      await registerGmailConnection(asUser, {
-        emailAddress: 'matching@example.com',
-        providerAccountIdentifier: 'gmail-user-001',
-        trustedDeviceId: connection.trustedDeviceId,
-      });
-      await asUser.action(api.pushRelay.verifyGmailWatch, {
-        gmailIdentityToken: matchingIdentityToken,
-        opaqueConnectionId: opaqueConnectionIdFromIdentityToken(
-          matchingIdentityToken,
-        ),
-        historyId: '100',
-        trustedDeviceId: connection.trustedDeviceId,
-      });
+      await registerMatchingMailbox(asUser, connection.trustedDeviceId);
+      await verifyMatchingWatch(asUser, connection.trustedDeviceId, '100');
       await t.mutation(internal.pushRelay.enqueueGmailWakeups, {
         routingDigest: routingDigest('matching@example.com'),
         historyId: '100',
@@ -1390,9 +1382,7 @@ describe('gmail push relay', () => {
         trustedDeviceId: connection.trustedDeviceId,
       });
       await expect(
-        t.query(internal.pushRelay.resolveGmailRecipients, {
-          routingDigest: routingDigest('matching@example.com'),
-        }),
+        gmailRecipientsFor(t, 'matching@example.com'),
       ).resolves.toStrictEqual([]);
       await t.finishAllScheduledFunctions(vi.runAllTimers);
     } finally {
@@ -1406,11 +1396,7 @@ describe('gmail push relay', () => {
     try {
       vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
       const { asUser, device: connection, t } = await signedInDevice();
-      await registerGmailConnection(asUser, {
-        emailAddress: 'matching@example.com',
-        providerAccountIdentifier: 'gmail-user-001',
-        trustedDeviceId: connection.trustedDeviceId,
-      });
+      await registerMatchingMailbox(asUser, connection.trustedDeviceId);
       await asUser.mutation(api.pushRelay.registerDevice, {
         apnsEnvironment: 'production',
         apnsToken: apnsToken('first-apns-token'),
@@ -1424,14 +1410,7 @@ describe('gmail push relay', () => {
         apnsToken: apnsToken('second-apns-token'),
         trustedDeviceId: connection.trustedDeviceId,
       });
-      await asUser.action(api.pushRelay.verifyGmailWatch, {
-        gmailIdentityToken: matchingIdentityToken,
-        opaqueConnectionId: opaqueConnectionIdFromIdentityToken(
-          matchingIdentityToken,
-        ),
-        historyId: '100',
-        trustedDeviceId: connection.trustedDeviceId,
-      });
+      await verifyMatchingWatch(asUser, connection.trustedDeviceId, '100');
 
       await expect(
         t.mutation(internal.pushRelay.enqueueGmailWakeups, {
@@ -1818,11 +1797,7 @@ describe('gmail push relay', () => {
     expect.assertions(3);
 
     const { asUser, device, t } = await signedInDevice();
-    await registerGmailConnection(asUser, {
-      emailAddress: 'matching@example.com',
-      providerAccountIdentifier: 'gmail-user-001',
-      trustedDeviceId: device.trustedDeviceId,
-    });
+    await registerMatchingMailbox(asUser, device.trustedDeviceId);
     await t.run(async (ctx) => {
       const connection = await ctx.db
         .query('mailProviderConnections')
@@ -1848,12 +1823,7 @@ describe('gmail push relay', () => {
     vi.stubEnv('GMAIL_ROUTING_PREVIOUS_KEY_VERSION', '1');
     try {
       await expect(
-        asUser.action(api.pushRelay.verifyGmailWatch, {
-          gmailIdentityToken: matchingIdentityToken,
-          historyId: 'verified-history',
-          opaqueConnectionId: opaqueConnectionId('gmail-user-001'),
-          trustedDeviceId: device.trustedDeviceId,
-        }),
+        verifyMatchingWatch(asUser, device.trustedDeviceId, 'verified-history'),
       ).resolves.toStrictEqual(expect.objectContaining({ verified: true }));
       const route = await t.run((ctx) =>
         ctx.db
@@ -1881,11 +1851,7 @@ describe('gmail push relay', () => {
         platform: 'ios',
       });
       await expect(
-        registerGmailConnection(asUser, {
-          emailAddress: 'matching@example.com',
-          providerAccountIdentifier: 'gmail-user-001',
-          trustedDeviceId: secondDevice.trustedDeviceId,
-        }),
+        registerMatchingMailbox(asUser, secondDevice.trustedDeviceId),
       ).resolves.toStrictEqual(
         expect.objectContaining({
           opaqueConnectionId: opaqueConnectionId('gmail-user-001'),
@@ -1903,11 +1869,7 @@ describe('gmail push relay', () => {
     expect.assertions(1);
 
     const { asUser, device: firstDevice, t } = await signedInDevice();
-    await registerGmailConnection(asUser, {
-      emailAddress: 'matching@example.com',
-      providerAccountIdentifier: 'gmail-user-001',
-      trustedDeviceId: firstDevice.trustedDeviceId,
-    });
+    await registerMatchingMailbox(asUser, firstDevice.trustedDeviceId);
 
     vi.stubEnv('GMAIL_ROUTING_KEY', 'rotated-routing-test-key');
     vi.stubEnv('GMAIL_ROUTING_KEY_VERSION', '2');
@@ -1917,11 +1879,7 @@ describe('gmail push relay', () => {
         platform: 'ios',
       });
       await expect(
-        registerGmailConnection(asUser, {
-          emailAddress: 'matching@example.com',
-          providerAccountIdentifier: 'gmail-user-001',
-          trustedDeviceId: secondDevice.trustedDeviceId,
-        }),
+        registerMatchingMailbox(asUser, secondDevice.trustedDeviceId),
       ).resolves.toStrictEqual(
         expect.objectContaining({
           opaqueConnectionId: opaqueConnectionId('gmail-user-001'),
@@ -1952,11 +1910,7 @@ describe('gmail push relay', () => {
       platform: 'macos',
     });
 
-    await registerGmailConnection(firstUser, {
-      emailAddress: 'matching@example.com',
-      providerAccountIdentifier: 'gmail-user-001',
-      trustedDeviceId: firstConnection.trustedDeviceId,
-    });
+    await registerMatchingMailbox(firstUser, firstConnection.trustedDeviceId);
     await registerGmailConnection(secondUser, {
       emailAddress: 'other@example.com',
       providerAccountIdentifier: 'gmail-user-002',
@@ -1968,23 +1922,15 @@ describe('gmail push relay', () => {
       trustedDeviceId: secondConnection.trustedDeviceId,
     });
 
-    const recipients = await t.query(
-      internal.pushRelay.resolveGmailRecipients,
-      {
-        routingDigest: routingDigest('matching@example.com'),
-      },
-    );
+    const recipients = await gmailRecipientsFor(t, 'matching@example.com');
 
     expect(recipients).toStrictEqual([]);
     await expect(
-      firstUser.action(api.pushRelay.verifyGmailWatch, {
-        gmailIdentityToken: matchingIdentityToken,
-        opaqueConnectionId: opaqueConnectionIdFromIdentityToken(
-          matchingIdentityToken,
-        ),
-        historyId: 'history-123',
-        trustedDeviceId: firstConnection.trustedDeviceId,
-      }),
+      verifyMatchingWatch(
+        firstUser,
+        firstConnection.trustedDeviceId,
+        'history-123',
+      ),
     ).resolves.toStrictEqual(expect.objectContaining({ verified: false }));
     await expect(
       t.mutation(internal.pushRelay.enqueueGmailWakeups, {
@@ -1998,11 +1944,9 @@ describe('gmail push relay', () => {
       trustedDeviceId: firstConnection.trustedDeviceId,
     });
 
-    const verifiedRecipients = await t.query(
-      internal.pushRelay.resolveGmailRecipients,
-      {
-        routingDigest: routingDigest('matching@example.com'),
-      },
+    const verifiedRecipients = await gmailRecipientsFor(
+      t,
+      'matching@example.com',
     );
 
     expect(verifiedRecipients).toStrictEqual([
@@ -2104,11 +2048,7 @@ describe('gmail push relay', () => {
     expect.assertions(1);
 
     const { asUser, device: productConnection, t } = await signedInDevice();
-    await registerGmailConnection(asUser, {
-      emailAddress: 'matching@example.com',
-      providerAccountIdentifier: 'gmail-user-001',
-      trustedDeviceId: productConnection.trustedDeviceId,
-    });
+    await registerMatchingMailbox(asUser, productConnection.trustedDeviceId);
     await t.mutation(internal.pushRelay.enqueueGmailWakeups, {
       routingDigest: routingDigest('matching@example.com'),
       historyId: 'history-first',
@@ -2119,14 +2059,11 @@ describe('gmail push relay', () => {
     });
 
     await expect(
-      asUser.action(api.pushRelay.verifyGmailWatch, {
-        gmailIdentityToken: matchingIdentityToken,
-        opaqueConnectionId: opaqueConnectionIdFromIdentityToken(
-          matchingIdentityToken,
-        ),
-        historyId: 'history-first',
-        trustedDeviceId: productConnection.trustedDeviceId,
-      }),
+      verifyMatchingWatch(
+        asUser,
+        productConnection.trustedDeviceId,
+        'history-first',
+      ),
     ).resolves.toStrictEqual(expect.objectContaining({ verified: true }));
   });
 
@@ -2134,11 +2071,7 @@ describe('gmail push relay', () => {
     expect.assertions(2);
 
     const { asUser, device: productConnection, t } = await signedInDevice();
-    await registerGmailConnection(asUser, {
-      emailAddress: 'matching@example.com',
-      providerAccountIdentifier: 'gmail-user-001',
-      trustedDeviceId: productConnection.trustedDeviceId,
-    });
+    await registerMatchingMailbox(asUser, productConnection.trustedDeviceId);
     const newerProofAt = Date.now() + 1000;
     await t.run(async (ctx) => {
       const connection = await ctx.db
@@ -2187,11 +2120,7 @@ describe('gmail push relay', () => {
     try {
       vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
       const { asUser, device: productConnection, t } = await signedInDevice();
-      await registerGmailConnection(asUser, {
-        emailAddress: 'matching@example.com',
-        providerAccountIdentifier: 'gmail-user-001',
-        trustedDeviceId: productConnection.trustedDeviceId,
-      });
+      await registerMatchingMailbox(asUser, productConnection.trustedDeviceId);
       await asUser.mutation(api.pushRelay.registerDevice, {
         apnsEnvironment: 'production',
         apnsToken: apnsToken('matching-apns-token'),
@@ -2201,14 +2130,11 @@ describe('gmail push relay', () => {
         routingDigest: routingDigest('matching@example.com'),
         historyId: '100',
       });
-      await asUser.action(api.pushRelay.verifyGmailWatch, {
-        gmailIdentityToken: matchingIdentityToken,
-        opaqueConnectionId: opaqueConnectionIdFromIdentityToken(
-          matchingIdentityToken,
-        ),
-        historyId: '100',
-        trustedDeviceId: productConnection.trustedDeviceId,
-      });
+      await verifyMatchingWatch(
+        asUser,
+        productConnection.trustedDeviceId,
+        '100',
+      );
       vi.advanceTimersByTime(1);
       await t.run(async (ctx) => {
         await ctx.db.patch(
@@ -2221,14 +2147,7 @@ describe('gmail push relay', () => {
       });
 
       await expect(
-        asUser.action(api.pushRelay.verifyGmailWatch, {
-          gmailIdentityToken: matchingIdentityToken,
-          opaqueConnectionId: opaqueConnectionIdFromIdentityToken(
-            matchingIdentityToken,
-          ),
-          historyId: '100',
-          trustedDeviceId: productConnection.trustedDeviceId,
-        }),
+        verifyMatchingWatch(asUser, productConnection.trustedDeviceId, '100'),
       ).resolves.toStrictEqual(expect.objectContaining({ verified: false }));
       await expect(
         t.mutation(internal.pushRelay.enqueueGmailWakeups, {
@@ -2247,24 +2166,17 @@ describe('gmail push relay', () => {
     try {
       vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
       const { asUser, device: productConnection, t } = await signedInDevice();
-      await registerGmailConnection(asUser, {
-        emailAddress: 'matching@example.com',
-        providerAccountIdentifier: 'gmail-user-001',
-        trustedDeviceId: productConnection.trustedDeviceId,
-      });
+      await registerMatchingMailbox(asUser, productConnection.trustedDeviceId);
       await asUser.mutation(api.pushRelay.registerDevice, {
         apnsEnvironment: 'production',
         apnsToken: apnsToken('matching-apns-token'),
         trustedDeviceId: productConnection.trustedDeviceId,
       });
-      await asUser.action(api.pushRelay.verifyGmailWatch, {
-        gmailIdentityToken: matchingIdentityToken,
-        opaqueConnectionId: opaqueConnectionIdFromIdentityToken(
-          matchingIdentityToken,
-        ),
-        historyId: '100',
-        trustedDeviceId: productConnection.trustedDeviceId,
-      });
+      await verifyMatchingWatch(
+        asUser,
+        productConnection.trustedDeviceId,
+        '100',
+      );
       vi.advanceTimersByTime(1);
       await t.run(async (ctx) => {
         const connection = await ctx.db
@@ -2321,40 +2233,26 @@ describe('gmail push relay', () => {
       deviceIdentifier: 'device-002',
       platform: 'ios',
     });
-    await registerGmailConnection(firstUser, {
-      emailAddress: 'matching@example.com',
-      providerAccountIdentifier: 'gmail-user-001',
-      trustedDeviceId: firstConnection.trustedDeviceId,
-    });
-    await registerGmailConnection(secondUser, {
-      emailAddress: 'matching@example.com',
-      providerAccountIdentifier: 'gmail-user-001',
-      trustedDeviceId: secondConnection.trustedDeviceId,
-    });
+    await registerMatchingMailbox(firstUser, firstConnection.trustedDeviceId);
+    await registerMatchingMailbox(secondUser, secondConnection.trustedDeviceId);
     await t.mutation(internal.pushRelay.enqueueGmailWakeups, {
       routingDigest: routingDigest('matching@example.com'),
       historyId: 'history-shared',
     });
 
     await expect(
-      firstUser.action(api.pushRelay.verifyGmailWatch, {
-        gmailIdentityToken: matchingIdentityToken,
-        opaqueConnectionId: opaqueConnectionIdFromIdentityToken(
-          matchingIdentityToken,
-        ),
-        historyId: 'history-shared',
-        trustedDeviceId: firstConnection.trustedDeviceId,
-      }),
+      verifyMatchingWatch(
+        firstUser,
+        firstConnection.trustedDeviceId,
+        'history-shared',
+      ),
     ).resolves.toStrictEqual(expect.objectContaining({ verified: true }));
     await expect(
-      secondUser.action(api.pushRelay.verifyGmailWatch, {
-        gmailIdentityToken: matchingIdentityToken,
-        opaqueConnectionId: opaqueConnectionIdFromIdentityToken(
-          matchingIdentityToken,
-        ),
-        historyId: 'history-shared',
-        trustedDeviceId: secondConnection.trustedDeviceId,
-      }),
+      verifyMatchingWatch(
+        secondUser,
+        secondConnection.trustedDeviceId,
+        'history-shared',
+      ),
     ).resolves.toStrictEqual(expect.objectContaining({ verified: true }));
   });
 
@@ -2384,8 +2282,7 @@ describe('gmail push relay', () => {
     await expect(
       asUser.action(api.pushRelay.verifyGmailWatch, {
         gmailIdentityToken: busyIdentityToken,
-        opaqueConnectionId:
-          opaqueConnectionIdFromIdentityToken(busyIdentityToken),
+        opaqueConnectionId: opaqueConnectionId('gmail-user-001'),
         historyId: '1000',
         trustedDeviceId: productConnection.trustedDeviceId,
       }),
@@ -2502,9 +2399,7 @@ describe('gmail push relay', () => {
       });
 
       await expect(
-        t.query(internal.pushRelay.resolveGmailRecipients, {
-          routingDigest: routingDigest('many-pending@example.com'),
-        }),
+        gmailRecipientsFor(t, 'many-pending@example.com'),
       ).resolves.toStrictEqual([
         {
           apnsEnvironment: 'production',
@@ -2792,9 +2687,7 @@ describe('gmail push relay', () => {
     });
 
     await expect(
-      t.query(internal.pushRelay.resolveGmailRecipients, {
-        routingDigest: digest,
-      }),
+      t.run((ctx) => gmailRecipients(ctx, digest)),
     ).resolves.toStrictEqual([
       expect.objectContaining({ trustedDeviceId: newestDeviceId }),
     ]);
@@ -2822,9 +2715,7 @@ describe('gmail push relay', () => {
     await expect(
       asUser.action(api.pushRelay.verifyGmailWatch, {
         gmailIdentityToken: matchingVictimSubjectIdentityToken,
-        opaqueConnectionId: opaqueConnectionIdFromIdentityToken(
-          matchingVictimSubjectIdentityToken,
-        ),
+        opaqueConnectionId: opaqueConnectionId('client-asserted-id'),
         historyId: '1',
         trustedDeviceId: productConnection.trustedDeviceId,
       }),
@@ -2835,9 +2726,7 @@ describe('gmail push relay', () => {
     });
 
     await expect(
-      t.query(internal.pushRelay.resolveGmailRecipients, {
-        routingDigest: routingDigest('victim@example.com'),
-      }),
+      gmailRecipientsFor(t, 'victim@example.com'),
     ).resolves.toStrictEqual([]);
   });
 
@@ -2845,35 +2734,17 @@ describe('gmail push relay', () => {
     expect.assertions(2);
 
     const { asUser, device: productConnection, t } = await signedInDevice();
-    await registerGmailConnection(asUser, {
-      emailAddress: 'matching@example.com',
-      providerAccountIdentifier: 'gmail-user-001',
-      trustedDeviceId: productConnection.trustedDeviceId,
-    });
+    await registerMatchingMailbox(asUser, productConnection.trustedDeviceId);
 
     await expect(
-      asUser.action(api.pushRelay.verifyGmailWatch, {
-        gmailIdentityToken: matchingIdentityToken,
-        opaqueConnectionId: opaqueConnectionIdFromIdentityToken(
-          matchingIdentityToken,
-        ),
-        historyId: '100',
-        trustedDeviceId: productConnection.trustedDeviceId,
-      }),
+      verifyMatchingWatch(asUser, productConnection.trustedDeviceId, '100'),
     ).resolves.toStrictEqual(expect.objectContaining({ verified: false }));
     await t.mutation(internal.pushRelay.enqueueGmailWakeups, {
       routingDigest: routingDigest('matching@example.com'),
       historyId: '101',
     });
     await expect(
-      asUser.action(api.pushRelay.verifyGmailWatch, {
-        gmailIdentityToken: matchingIdentityToken,
-        opaqueConnectionId: opaqueConnectionIdFromIdentityToken(
-          matchingIdentityToken,
-        ),
-        historyId: '100',
-        trustedDeviceId: productConnection.trustedDeviceId,
-      }),
+      verifyMatchingWatch(asUser, productConnection.trustedDeviceId, '100'),
     ).resolves.toStrictEqual(expect.objectContaining({ verified: true }));
   });
 
@@ -2881,48 +2752,23 @@ describe('gmail push relay', () => {
     expect.assertions(3);
 
     const { asUser, device: productConnection, t } = await signedInDevice();
-    await registerGmailConnection(asUser, {
-      emailAddress: 'matching@example.com',
-      providerAccountIdentifier: 'gmail-user-001',
-      trustedDeviceId: productConnection.trustedDeviceId,
-    });
+    await registerMatchingMailbox(asUser, productConnection.trustedDeviceId);
     await t.mutation(internal.pushRelay.enqueueGmailWakeups, {
       routingDigest: routingDigest('matching@example.com'),
       historyId: '200',
     });
     await expect(
-      asUser.action(api.pushRelay.verifyGmailWatch, {
-        gmailIdentityToken: matchingIdentityToken,
-        opaqueConnectionId: opaqueConnectionIdFromIdentityToken(
-          matchingIdentityToken,
-        ),
-        historyId: '150',
-        trustedDeviceId: productConnection.trustedDeviceId,
-      }),
+      verifyMatchingWatch(asUser, productConnection.trustedDeviceId, '150'),
     ).resolves.toStrictEqual(expect.objectContaining({ verified: true }));
     await t.mutation(internal.pushRelay.enqueueGmailWakeups, {
       routingDigest: routingDigest('matching@example.com'),
       historyId: '120',
     });
     await expect(
-      asUser.action(api.pushRelay.verifyGmailWatch, {
-        gmailIdentityToken: matchingIdentityToken,
-        opaqueConnectionId: opaqueConnectionIdFromIdentityToken(
-          matchingIdentityToken,
-        ),
-        historyId: '100',
-        trustedDeviceId: productConnection.trustedDeviceId,
-      }),
+      verifyMatchingWatch(asUser, productConnection.trustedDeviceId, '100'),
     ).resolves.toStrictEqual(expect.objectContaining({ verified: true }));
     await expect(
-      asUser.action(api.pushRelay.verifyGmailWatch, {
-        gmailIdentityToken: matchingIdentityToken,
-        opaqueConnectionId: opaqueConnectionIdFromIdentityToken(
-          matchingIdentityToken,
-        ),
-        historyId: '150',
-        trustedDeviceId: productConnection.trustedDeviceId,
-      }),
+      verifyMatchingWatch(asUser, productConnection.trustedDeviceId, '150'),
     ).resolves.toStrictEqual(expect.objectContaining({ verified: true }));
   });
 
@@ -2941,16 +2787,18 @@ describe('gmail push relay', () => {
       apnsToken: apnsToken('attacker-device-token'),
       trustedDeviceId: productConnection.trustedDeviceId,
     });
-    const verifyVictimWatch = async (gmailIdentityToken: string) =>
+    const verifyVictimWatch = async (
+      gmailIdentityToken: string,
+      providerAccountIdentifier = 'client-asserted-id',
+    ) =>
       asUser.action(api.pushRelay.verifyGmailWatch, {
         gmailIdentityToken,
-        opaqueConnectionId:
-          opaqueConnectionIdFromIdentityToken(gmailIdentityToken),
+        opaqueConnectionId: opaqueConnectionId(providerAccountIdentifier),
         historyId: 'victim-history-id',
         trustedDeviceId: productConnection.trustedDeviceId,
       });
     await expect(
-      verifyVictimWatch(matchingVictimEmailIdentityToken),
+      verifyVictimWatch(matchingVictimEmailIdentityToken, 'gmail-attacker'),
     ).rejects.toThrow('Gmail mailbox ownership proof rejected');
 
     // Proofs for the registered identity that are unverified, expired or malformed fail closed.
@@ -2971,7 +2819,7 @@ describe('gmail push relay', () => {
         victimProof({ claims: { exp: 1_783_999_999 } }),
         `${Buffer.from('not-json').toString('base64url')}.${victimClaims}.${victimSignature}`,
         `${victimHeader}.${victimClaims}.not!base64url`,
-      ].map(verifyVictimWatch),
+      ].map((token) => verifyVictimWatch(token)),
     );
     expect(malformedProofOutcomes).toStrictEqual(
       Array.from({ length: 4 }, () => ({
@@ -3001,9 +2849,7 @@ describe('gmail push relay', () => {
       }),
     ).resolves.toStrictEqual({ recipientCount: 0 });
     await expect(
-      t.query(internal.pushRelay.resolveGmailRecipients, {
-        routingDigest: routingDigest('victim@example.com'),
-      }),
+      gmailRecipientsFor(t, 'victim@example.com'),
     ).resolves.toStrictEqual([]);
     nowSpy.mockRestore();
   });
@@ -3284,16 +3130,10 @@ describe('gmail push relay', () => {
       const { asUser, device, t } = await signedInDevice({
         deviceIdentifier: 'numeric-history-device',
       });
-      await registerGmailConnection(asUser, {
-        emailAddress: 'matching@example.com',
-        providerAccountIdentifier: 'gmail-user-001',
-        trustedDeviceId: device.trustedDeviceId,
-      });
+      await registerMatchingMailbox(asUser, device.trustedDeviceId);
       const proof = {
         gmailIdentityToken: matchingIdentityToken,
-        opaqueConnectionId: opaqueConnectionIdFromIdentityToken(
-          matchingIdentityToken,
-        ),
+        opaqueConnectionId: opaqueConnectionId('gmail-user-001'),
         historyId: '1234567890',
         trustedDeviceId: device.trustedDeviceId,
       };
@@ -3358,8 +3198,7 @@ describe('gmail push relay', () => {
       });
       await asUser.action(api.pushRelay.verifyGmailWatch, {
         gmailIdentityToken: goodIdentityToken,
-        opaqueConnectionId:
-          opaqueConnectionIdFromIdentityToken(goodIdentityToken),
+        opaqueConnectionId: opaqueConnectionId('good-device-gmail'),
         historyId: '100',
         trustedDeviceId: goodDevice.trustedDeviceId,
       });
@@ -3372,9 +3211,9 @@ describe('gmail push relay', () => {
         apnsToken: apnsToken('device-token'),
         trustedDeviceId: goodDevice.trustedDeviceId,
       });
-      const goodRecipients = await t.query(
-        internal.pushRelay.resolveGmailRecipients,
-        { routingDigest: routingDigest('good-device@example.com') },
+      const goodRecipients = await gmailRecipientsFor(
+        t,
+        'good-device@example.com',
       );
       await t.action(internal.apns.deliverQueuedGmailWakeups, {
         historyId: 'history-123',
@@ -3482,8 +3321,9 @@ describe('gmail push relay', () => {
         });
         await asUser.action(api.pushRelay.verifyGmailWatch, {
           gmailIdentityToken: badIdentityToken,
-          opaqueConnectionId:
-            opaqueConnectionIdFromIdentityToken(badIdentityToken),
+          opaqueConnectionId: opaqueConnectionId(
+            rejection.providerAccountIdentifier,
+          ),
           historyId: '100',
           trustedDeviceId: badDevice.trustedDeviceId,
         });
@@ -3499,10 +3339,7 @@ describe('gmail push relay', () => {
 
         const recipients = await Promise.all(
           [rejection.emailAddress, 'good-device@example.com'].map(
-            async (emailAddress) =>
-              t.query(internal.pushRelay.resolveGmailRecipients, {
-                routingDigest: routingDigest(emailAddress),
-              }),
+            async (emailAddress) => gmailRecipientsFor(t, emailAddress),
           ),
         );
         await expect(
@@ -3519,9 +3356,9 @@ describe('gmail push relay', () => {
           apnsToken: apnsToken('replacement-device-token'),
           trustedDeviceId: badDevice.trustedDeviceId,
         });
-        const remainingRecipients = await t.query(
-          internal.pushRelay.resolveGmailRecipients,
-          { routingDigest: routingDigest(rejection.emailAddress) },
+        const remainingRecipients = await gmailRecipientsFor(
+          t,
+          rejection.emailAddress,
         );
         expect({
           badAuthority: apnsMock.requests[0]?.authority,
@@ -3580,8 +3417,7 @@ describe('gmail push relay', () => {
       });
       await asUser.action(api.pushRelay.verifyGmailWatch, {
         gmailIdentityToken,
-        opaqueConnectionId:
-          opaqueConnectionIdFromIdentityToken(gmailIdentityToken),
+        opaqueConnectionId: opaqueConnectionId('stalled-gmail'),
         historyId: '100',
         trustedDeviceId: device.trustedDeviceId,
       });
@@ -3596,9 +3432,7 @@ describe('gmail push relay', () => {
       });
       const delivery = t.action(internal.apns.deliverQueuedGmailWakeups, {
         historyId: 'history-125',
-        recipients: await t.query(internal.pushRelay.resolveGmailRecipients, {
-          routingDigest: routingDigest('stalled@example.com'),
-        }),
+        recipients: await gmailRecipientsFor(t, 'stalled@example.com'),
       });
 
       await vi.waitUntil(() => apnsMock.requests.length > 0);
