@@ -834,16 +834,16 @@ export function Mailboxes({
       ),
     };
     pressed.current.set(key, press);
-    const after = await change((stored) =>
-      pressed.current.get(key) === press
-        ? showFavorite(stored, row, press.showing)
-        : undefined,
-    );
-    if (pressed.current.get(key) !== press) {
-      return;
+    let newest = false;
+    const after = await change((stored) => {
+      newest = pressed.current.get(key) === press;
+      return newest ? showFavorite(stored, row, press.showing) : undefined;
+    });
+    if (pressed.current.get(key) === press) {
+      pressed.current.delete(key);
     }
-    pressed.current.delete(key);
     if (
+      newest &&
       showsFavorite(view, row) &&
       after?.some((entry) => entry.row === row && !entry.shown) === true
     ) {
