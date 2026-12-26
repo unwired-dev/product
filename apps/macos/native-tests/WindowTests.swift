@@ -5231,7 +5231,8 @@ final class WindowTests: XCTestCase {
       app.terminate()
       let start = uptime()
       app.launch()
-      return (start, until(outlook, from: start, and: gmail))
+      // The sidebar joins the window after the list.
+      return (start, until(outlook, from: start, and: gmail, window.buttons["All Inboxes"]))
     }
 
     let views = [
@@ -5277,6 +5278,25 @@ final class WindowTests: XCTestCase {
     print("PERFORMANCE peak footprint bytes \(usage.ri_lifetime_max_phys_footprint)")
     try reportPerformance(
       groups, evidence: evidence, overhead: queryOverhead(gmail), name: "Swift pilot")
+    // #4714: building the first Inbox must not block the main thread.
+    // Only the part of a stall after bootstrap counts: an earlier one can end just past it.
+    struct Event: Decodable {
+      let event: String
+      let uptime, milliseconds: Double
+    }
+    let events = try String(contentsOf: evidence, encoding: .utf8).split(separator: "\n")
+      .map { try JSONDecoder().decode(Event.self, from: Data($0.utf8)) }
+    let launches = events.split(omittingEmptySubsequences: false) { $0.event == "launch" }
+    for launch in launches.dropFirst() {
+      let bootstrap = try XCTUnwrap(
+        launch.first { $0.event == "bootstrap" }?.uptime, "A launch recorded no bootstrap")
+      let click = launch.first { $0.event == "mouse-down" }?.uptime ?? .infinity
+      let stalls = launch.filter {
+        $0.event == "stall" && $0.uptime < click
+          && $0.uptime + $0.milliseconds - max($0.uptime, bootstrap) >= 100
+      }
+      XCTAssertEqual(stalls.map(\.milliseconds), [], "Stall after bootstrap")
+    }
   }
 
   // #626: warm encrypted-cache timings on this Mac for the local-mail budgets, over the
@@ -8707,12 +8727,12 @@ final class WindowTests: XCTestCase {
   // When `shown` exists, every `also` exists and `without` does not, querying as fast as XCUITest
   // answers; a result missing after 10 s fails the journey.
   private func until(
-    _ shown: XCUIElement, from start: Double, and also: XCUIElement? = nil,
+    _ shown: XCUIElement, from start: Double, and also: XCUIElement?...,
     without hidden: XCUIElement? = nil
   ) -> Double {
     var queries = 1
     defer { if queries == 1 { firstQueryResults += 1 } }
-    while !(shown.exists && also?.exists != false && hidden?.exists != true) {
+    while !(shown.exists && also.allSatisfy { $0?.exists != false } && hidden?.exists != true) {
       queries += 1
       if uptime() - start > 10_000 {
         XCTFail("No rendered result within 10 s: \(shown)")
