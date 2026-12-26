@@ -462,6 +462,16 @@ final class BodyEditor: NSObject {
       return changes(range, to: text)
     }
 
+    /// The body with its selected list items moved in or out a level, if they can move.
+    fileprivate func indented(by step: Int) -> [Draft.Block]? {
+      guard let body = current, let selection, view.isEditable else { return nil }
+      return body.indenting(by: step, in: selection)
+    }
+
+    fileprivate func indent(by step: Int) {
+      if let body = indented(by: step) { format(body) }
+    }
+
     func textDidChange(_ notification: Notification) { typed() }
 
     func textViewDidChangeSelection(_ notification: Notification) {
@@ -472,6 +482,14 @@ final class BodyEditor: NSObject {
 
     func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
       if selector == #selector(NSResponder.deleteBackward), deletesMarker() { return true }
+      // Tab moves list items too, and does nothing at the first or last level.
+      let steps = [#selector(NSResponder.insertTab): 1, #selector(NSResponder.insertBacktab): -1]
+      if let step = steps[selector], let body = current, let selection,
+        !body.listItems(in: selection).isEmpty
+      {
+        indent(by: step)
+        return true
+      }
       guard selector == #selector(NSResponder.cancelOperation), let model else { return false }
       if model.cancelWriting() { return true }
       guard model.placement(compact: false) == .dock else { return false }
@@ -503,7 +521,13 @@ final class BodyEditor: NSObject {
     }
   }
 
-  final class DraftTextView: NSTextView {
+  /// The Format menu's list commands, which reach the focused body through the responder chain.
+  @MainActor @objc public protocol ListIndentCommands {
+    func increaseIndent(_ sender: Any?)
+    func decreaseIndent(_ sender: Any?)
+  }
+
+  final class DraftTextView: NSTextView, ListIndentCommands {
     static let ink = NSColor.labelColor
     static let listIndent: CGFloat = 24
     /// The space between a marker and its text.
@@ -551,6 +575,20 @@ final class BodyEditor: NSObject {
             x: line.minX + (style?.headIndent ?? Self.listIndent) - size.width - Self.markerGap,
             y: line.minY + (line.height - size.height) / 2))
       }
+    }
+
+    func increaseIndent(_ sender: Any?) { (delegate as? BodyEditor)?.indent(by: 1) }
+    func decreaseIndent(_ sender: Any?) { (delegate as? BodyEditor)?.indent(by: -1) }
+
+    override func validateMenuItem(_ item: NSMenuItem) -> Bool {
+      let step: Int
+      switch item.action {
+      case #selector(increaseIndent): step = 1
+      case #selector(decreaseIndent): step = -1
+      default: return super.validateMenuItem(item)
+      }
+      // A sheet or popover in front of the composer leaves the body in the chain without focus.
+      return window?.isKeyWindow == true && (delegate as? BodyEditor)?.indented(by: step) != nil
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
