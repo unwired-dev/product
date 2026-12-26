@@ -133,8 +133,8 @@ catalogs:
       specifier: ^4.2.1
       version: 4.2.1
     react-i18next:
-      specifier: 18.0.3
-      version: 18.0.3
+      specifier: 18.0.5
+      version: 18.0.5
     tsrs:
       specifier: 7.1.0-rc.2
       version: 7.1.0-rc.2
@@ -401,7 +401,7 @@ importers:
         version: 19.2.0
       react-i18next:
         specifier: 'catalog:'
-        version: 18.0.3(@types/react@19.2.18)(i18next@27.2.11(typescript@7.0.2))(react@19.2.0)(typescript@7.0.2)
+        version: 18.0.5(@types/react@19.2.18)(i18next@27.2.11(typescript@7.0.2))(react@19.2.0)(typescript@7.0.2)
       react-native:
         specifier: catalog:macos
         version: 0.83.10(@babel/core@7.29.7)(@react-native-community/cli@20.2.0(typescript@7.0.2))(@react-native/metro-config@0.83.10(@babel/core@7.29.7))(@types/react@19.2.18)(react@19.2.0)
@@ -534,7 +534,7 @@ importers:
         version: 19.3.0
       react-i18next:
         specifier: 'catalog:'
-        version: 18.0.3(@types/react@19.3.0)(i18next@27.2.11(typescript@7.0.2))(react@19.3.0)(typescript@7.0.2)
+        version: 18.0.5(@types/react@19.3.0)(i18next@27.2.11(typescript@7.0.2))(react@19.3.0)(typescript@7.0.2)
       react-native:
         specifier: catalog:mobile
         version: 0.88.2(@babel/core@7.29.7)(@react-native-community/cli@20.2.0(typescript@7.0.2))(@react-native/metro-config@0.88.2(@babel/core@7.29.7))(@types/react@19.3.0)(react@19.3.0)
@@ -6408,8 +6408,8 @@ packages:
     peerDependencies:
       react: '>=17.0.0'
 
-  react-i18next@18.0.3:
-    resolution: {integrity: sha512-S84rtVuaKuiRtoCOspbGEaDlFjka+KvK/A5YCOr4LQ41XF3iJOrJ5rqQTD/jJHFVUf6X1i4ZMN5PGGgpz8NN6g==}
+  react-i18next@18.0.5:
+    resolution: {integrity: sha512-XS4NF9IjE5BbQuRrK5kmcr+p3INDvUhOJZTYnrDx6R36onK61f142x9e3b/OmnAaD8c99n61fKe7guovi8Tjmg==}
     engines: {node: '>=22'}
     peerDependencies:
       '@types/react': '*'
@@ -13831,7 +13831,7 @@ snapshots:
     dependencies:
       react: 19.3.0
 
-  react-i18next@18.0.3(@types/react@19.2.18)(i18next@27.2.11(typescript@7.0.2))(react@19.2.0)(typescript@7.0.2):
+  react-i18next@18.0.5(@types/react@19.2.18)(i18next@27.2.11(typescript@7.0.2))(react@19.2.0)(typescript@7.0.2):
     dependencies:
       html-parse-stringify: 4.0.1
       i18next: 27.2.11(typescript@7.0.2)
@@ -13840,7 +13840,7 @@ snapshots:
       '@types/react': 19.2.18
       typescript: 7.0.2
 
-  react-i18next@18.0.3(@types/react@19.3.0)(i18next@27.2.11(typescript@7.0.2))(react@19.3.0)(typescript@7.0.2):
+  react-i18next@18.0.5(@types/react@19.3.0)(i18next@27.2.11(typescript@7.0.2))(react@19.3.0)(typescript@7.0.2):
     dependencies:
       html-parse-stringify: 4.0.1
       i18next: 27.2.11(typescript@7.0.2)
