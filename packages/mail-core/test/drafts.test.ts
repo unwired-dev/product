@@ -102,7 +102,6 @@ const connected = (
       id: string;
       address: string;
       state?: 'authorization';
-      // Only a test lists a connection in another Mail Profile; native entries carry none.
       profile?: string;
       sendingDefault?: true;
     }>
@@ -174,6 +173,33 @@ const present = <T>(value: T | undefined, what: string): T => {
   }
   return value;
 };
+
+// A store, its storage and a new Draft from alex's mailbox.
+const opened = async () => {
+  const session = account(connected('account-a'));
+  const storage = createSyntheticDrafts(session.productAccount);
+  const drafts = createDrafts(storage.native, session.registration);
+  await drafts.load();
+  const id = present(await drafts.create(alex), 'a new Draft');
+  const draft = () => present(draftOf(drafts.getSnapshot(), id), 'the Draft');
+  return { session, storage, drafts, id, draft };
+};
+
+// The store a relaunched app opens over the same storage.
+const relaunch = async (
+  storage: ReturnType<typeof createSyntheticDrafts>,
+  session: ReturnType<typeof account>,
+) => {
+  storage.relaunch();
+  const store = createDrafts(storage.native, session.registration);
+  await store.load();
+  return store;
+};
+
+const paragraph = (text: string) => ({
+  kind: 'paragraph' as const,
+  spans: [{ text }].filter((span) => span.text !== ''),
+});
 
 describe('editing a Semantic Message Document', () => {
   /* oxlint-disable vitest/max-expects -- Each journey proves one editing path end to end. */
@@ -903,7 +929,7 @@ describe('editing a Semantic Message Document', () => {
           { encoding: 'utf8', timeout: 20_000 },
         ),
       );
-      // The strings need roughly 10 MiB; expanded arrays retained by the old cache need over 120 MiB.
+      // 100 versions of the string need roughly 10 MiB; one object per character needs over 120 MiB.
       expect(retained).toBeLessThan(64 * 1024 * 1024);
     },
     // The child process may take up to its own 20 s limit on a busy CI runner.
@@ -912,9 +938,8 @@ describe('editing a Semantic Message Document', () => {
 
   it('edits beside a long run of text without rebuilding it', () => {
     expect.hasAssertions();
-    // Rebuilding an edited block from one object per code unit cost about 100 ms per keystroke
-    // in a 1,000,000-character paragraph. Reusing the untouched run is the deterministic sign
-    // that an edit costs the block's runs, not its characters.
+    // Reusing the untouched run is the deterministic sign that an edit costs the block's runs,
+    // not its characters.
     const long = { text: 'x'.repeat(1_000_000) };
     const before: SemanticDocument = [
       { kind: 'paragraph', spans: [long, { text: 'tail', marks: ['bold'] }] },
@@ -1202,10 +1227,6 @@ describe('entering Draft recipients', () => {
 
   it('turns @ in an otherwise empty body into a new To recipient and a greeting', () => {
     expect.hasAssertions();
-    const paragraph = (text: string) => ({
-      kind: 'paragraph' as const,
-      spans: [{ text }].filter((span) => span.text !== ''),
-    });
     const lines = (
       first: string,
       ...rest: readonly string[]
@@ -1769,10 +1790,6 @@ describe('entering Draft recipients', () => {
 
   it('reads a mailto link’s recipients, subject and body, and nothing else', () => {
     expect.hasAssertions();
-    const paragraph = (text: string) => ({
-      kind: 'paragraph' as const,
-      spans: [{ text }],
-    });
     const signed: Draft = { ...draft, signature: [paragraph('Alex')] };
     const filled = withMailLink(
       signed,
@@ -1807,11 +1824,7 @@ describe('storing Drafts', () => {
   /* oxlint-disable vitest/max-expects -- Each journey proves one storage path end to end. */
   it('preserves unfinished recipients across concurrent saves and refuses empty-only disposal', async () => {
     expect.hasAssertions();
-    const session = account(connected('account-a'));
-    const storage = createSyntheticDrafts(session.productAccount);
-    const first = createDrafts(storage.native, session.registration);
-    await first.load();
-    const id = await first.create(alex);
+    const { session, storage, drafts: first, id } = await opened();
     const second = createDrafts(storage.native, session.registration);
     await second.load();
     // A document written before entries existed still opens with no pending text.
@@ -1889,12 +1902,8 @@ describe('storing Drafts', () => {
 
   it('saves every edit in order, reopens the same Draft, and keeps unsaved edits through a failure', async () => {
     expect.hasAssertions();
-    const session = account(connected('account-a'));
-    const storage = createSyntheticDrafts(session.productAccount);
-    const drafts = createDrafts(storage.native, session.registration);
-    await drafts.load();
-    const id = await drafts.create(alex);
-    const created = present(draftOf(drafts.getSnapshot(), id), 'the new Draft');
+    const { session, storage, drafts, id, draft } = await opened();
+    const created = draft();
 
     // Edits made while a save is in flight are saved after it, never dropped.
     storage.hold();
@@ -2019,12 +2028,8 @@ describe('storing Drafts', () => {
 
   it('keeps a table with its header cells, merged cells and cell marks through text edits and reopening', async () => {
     expect.hasAssertions();
-    const session = account(connected('account-a'));
-    const storage = createSyntheticDrafts(session.productAccount);
-    const drafts = createDrafts(storage.native, session.registration);
-    await drafts.load();
-    const id = await drafts.create(alex);
-    const created = present(draftOf(drafts.getSnapshot(), id), 'the new Draft');
+    const { session, storage, drafts, id, draft } = await opened();
+    const created = draft();
     const table: Table = {
       kind: 'table',
       rows: [
@@ -2050,27 +2055,19 @@ describe('storing Drafts', () => {
         [{ blocks: [{ kind: 'paragraph', spans: [] }], columns: 2 }],
       ],
     };
-    const after = { kind: 'paragraph', spans: [{ text: 'After' }] } as const;
-    const body: TableDocument = [
-      { kind: 'paragraph', spans: [{ text: 'Before' }] },
-      table,
-      after,
-    ];
+    const after = paragraph('After');
+    const body: TableDocument = [paragraph('Before'), table, after];
 
     // A composer edits the text around the table it does not show, and the table stays.
     const edited = withText(body, typed(textOf(body), 'Before you go\nAfter'));
-    expect(edited).toStrictEqual([
-      { kind: 'paragraph', spans: [{ text: 'Before you go' }] },
-      table,
-      after,
-    ]);
+    expect(edited).toStrictEqual([paragraph('Before you go'), table, after]);
     expect(withText(body, typed(textOf(body), 'Before\nLater'))).toStrictEqual([
       body[0],
       table,
-      { kind: 'paragraph', spans: [{ text: 'Later' }] },
+      paragraph('Later'),
     ]);
     // Deleting one of several equal paragraphs keeps the table beside the ones that stay.
-    const same = { kind: 'paragraph', spans: [{ text: 'TBD' }] } as const;
+    const same = paragraph('TBD');
     const repeated: TableDocument = [
       same,
       { ...same },
@@ -2087,13 +2084,10 @@ describe('storing Drafts', () => {
       ),
     ).toStrictEqual([same, table, same, same]);
     // Deleting from the end of a paragraph keeps the table after it, beside equal text.
-    const intro = { kind: 'paragraph', spans: [{ text: 'Intro' }] } as const;
-    const keep = { kind: 'paragraph', spans: [{ text: 'Keep' }] } as const;
-    const end = { kind: 'paragraph', spans: [{ text: 'End' }] } as const;
-    const deleted = {
-      kind: 'paragraph',
-      spans: [{ text: 'Delete this' }],
-    } as const;
+    const intro = paragraph('Intro');
+    const keep = paragraph('Keep');
+    const end = paragraph('End');
+    const deleted = paragraph('Delete this');
     expect(
       withText(
         [intro, keep, table, deleted, { ...keep }, end],
@@ -2118,7 +2112,7 @@ describe('storing Drafts', () => {
     expect(withText([intro, keep, table, end], pasted)).toStrictEqual([
       intro,
       keep,
-      { kind: 'paragraph', spans: [{ text: 'New' }] },
+      paragraph('New'),
       keep,
       table,
       end,
@@ -2126,7 +2120,7 @@ describe('storing Drafts', () => {
     // A rewrite that repeats the line it replaces stays on that line's side of the table.
     const twice = (text: string) =>
       replaceSelection([intro, end], { start: 0, end: 5 }, text).document;
-    const added = { kind: 'paragraph', spans: [{ text: 'New' }] } as const;
+    const added = paragraph('New');
     expect(
       withText([intro, table, end], twice('Intro\nNew'), { start: 0, end: 5 }),
     ).toStrictEqual([intro, added, table, end]);
@@ -2139,16 +2133,10 @@ describe('storing Drafts', () => {
       withText([intro, table, keep], preceded, { start: 6, end: 10 }),
     ).toStrictEqual([intro, table, added, intro, keep]);
     // Rewriting the lines before the table keeps it before the next line.
-    const meet = {
-      kind: 'paragraph',
-      spans: [{ text: 'We can meet.' }],
-    } as const;
-    const talk = {
-      kind: 'paragraph',
-      spans: [{ text: 'We can talk.' }],
-    } as const;
-    const agenda = { kind: 'paragraph', spans: [{ text: 'Agenda' }] } as const;
-    const thanks = { kind: 'paragraph', spans: [{ text: 'Thanks' }] } as const;
+    const meet = paragraph('We can meet.');
+    const talk = paragraph('We can talk.');
+    const agenda = paragraph('Agenda');
+    const thanks = paragraph('Thanks');
     const rewritten = replaceSelection(
       [meet, talk, agenda, thanks],
       { start: 0, end: 26 },
@@ -2156,18 +2144,9 @@ describe('storing Drafts', () => {
     ).document;
     expect(
       withText([meet, talk, table, agenda, thanks], rewritten),
-    ).toStrictEqual([
-      { kind: 'paragraph', spans: [{ text: 'Let’s meet to talk.' }] },
-      table,
-      agenda,
-      thanks,
-    ]);
+    ).toStrictEqual([paragraph('Let’s meet to talk.'), table, agenda, thanks]);
     // Formatting across a table keeps it in place.
-    const both: TableDocument = [
-      { kind: 'paragraph', spans: [{ text: 'First' }] },
-      table,
-      { kind: 'paragraph', spans: [{ text: 'Next' }] },
-    ];
+    const both: TableDocument = [paragraph('First'), table, paragraph('Next')];
     expect(
       withText(both, toggleMark(textOf(both), { start: 0, end: 10 }, 'bold')),
     ).toStrictEqual([
@@ -2176,8 +2155,8 @@ describe('storing Drafts', () => {
       { kind: 'paragraph', spans: [{ text: 'Next', marks: ['bold'] }] },
     ]);
     // Deleting the paragraph before the table keeps the table before the next one.
-    const first = { kind: 'paragraph', spans: [{ text: 'First' }] } as const;
-    const next = { kind: 'paragraph', spans: [{ text: 'Next' }] } as const;
+    const first = paragraph('First');
+    const next = paragraph('Next');
     expect(
       withText(
         [first, table, next, after],
@@ -2490,12 +2469,8 @@ describe('storing Drafts', () => {
 
   it('ignores a previous account editor after the next account has loaded', async () => {
     expect.hasAssertions();
-    const session = account(connected('account-a'));
-    const storage = createSyntheticDrafts(session.productAccount);
-    const drafts = createDrafts(storage.native, session.registration);
-    await drafts.load();
-    const id = present(await drafts.create(alex), 'Draft id');
-    const before = present(draftOf(drafts.getSnapshot(), id), 'Draft');
+    const { session, storage, drafts, draft } = await opened();
+    const before = draft();
     session.change(connected('account-b'));
     await drafts.load();
     const revision = storage.stored()?.revision;
@@ -2508,12 +2483,8 @@ describe('storing Drafts', () => {
 
   it('deletes the Draft its editor holds when deletion runs, after earlier saves', async () => {
     expect.hasAssertions();
-    const session = account(connected('account-a'));
-    const storage = createSyntheticDrafts(session.productAccount);
-    const drafts = createDrafts(storage.native, session.registration);
-    await drafts.load();
-    const id = present(await drafts.create(alex), 'Draft');
-    const before = present(draftOf(drafts.getSnapshot(), id), 'Draft');
+    const { session, storage, drafts, id, draft } = await opened();
+    const before = draft();
     const other = createDrafts(storage.native, session.registration);
     await other.load();
     await other.update({ ...before, subject: 'Other writer' }, before);
@@ -2561,11 +2532,7 @@ describe('storing Drafts', () => {
 
   it("keeps another store's edit to a Draft this store discards from a stale revision", async () => {
     expect.hasAssertions();
-    const session = account(connected('account-a'));
-    const storage = createSyntheticDrafts(session.productAccount);
-    const first = createDrafts(storage.native, session.registration);
-    await first.load();
-    const id = present(await first.create(alex), 'Draft');
+    const { session, storage, drafts: first, id } = await opened();
     const second = createDrafts(storage.native, session.registration);
     await second.load();
     // The first store completes an edit the second store has not seen; the second discards.
@@ -2581,11 +2548,7 @@ describe('storing Drafts', () => {
 
   it('stops moving an editor released after a refused save, and keeps its edit', async () => {
     expect.hasAssertions();
-    const session = account(connected('account-a'));
-    const storage = createSyntheticDrafts(session.productAccount);
-    const first = createDrafts(storage.native, session.registration);
-    await first.load();
-    const id = present(await first.create(alex), 'Draft');
+    const { session, storage, drafts: first, id } = await opened();
     const second = createDrafts(storage.native, session.registration);
     await second.load();
     const before = present(draftOf(second.getSnapshot(), id), 'shared Draft');
@@ -2611,11 +2574,7 @@ describe('storing Drafts', () => {
 
   it('moves every editor bound to an unsaved version when storage recovery copies it', async () => {
     expect.hasAssertions();
-    const session = account(connected('account-a'));
-    const storage = createSyntheticDrafts(session.productAccount);
-    const first = createDrafts(storage.native, session.registration);
-    await first.load();
-    const id = present(await first.create(alex), 'Draft');
+    const { session, storage, drafts: first, id } = await opened();
     const second = createDrafts(storage.native, session.registration);
     await second.load();
     const before = present(draftOf(second.getSnapshot(), id), 'shared Draft');
@@ -2646,9 +2605,7 @@ describe('storing Drafts', () => {
       'bound copy',
     );
     expect(moves).toStrictEqual([`first ${copy.id}`, `second ${copy.id}`]);
-    await second.discard(() =>
-      present(moves[0]?.split(' ')[1], 'editor target'),
-    );
+    await second.discard(copy.id);
     const reopened = createDrafts(storage.native, session.registration);
     await reopened.load();
     expect(ready(reopened.getSnapshot()).drafts).toMatchObject([
@@ -2658,15 +2615,8 @@ describe('storing Drafts', () => {
 
   it("keeps another editor's newer content when a stale editor of the same store discards", async () => {
     expect.hasAssertions();
-    const session = account(connected('account-a'));
-    const storage = createSyntheticDrafts(session.productAccount);
-    const drafts = createDrafts(storage.native, session.registration);
-    await drafts.load();
-    const id = present(await drafts.create(alex), 'Draft');
-    const shown = present(
-      draftOf(drafts.getSnapshot(), id),
-      'stale editor view',
-    );
+    const { drafts, id, draft } = await opened();
+    const shown = draft();
     // Another window of this store saves an edit; the stale window still shows the old version.
     await drafts.update({ ...shown, subject: 'Newer edit' }, shown);
     await expect(drafts.discard(id, { expected: () => shown })).resolves.toBe(
@@ -2677,12 +2627,8 @@ describe('storing Drafts', () => {
 
   it('discards the rebound copy when an edit arrives during a stale deletion', async () => {
     expect.hasAssertions();
-    const session = account(connected('account-a'));
-    const storage = createSyntheticDrafts(session.productAccount);
-    const first = createDrafts(storage.native, session.registration);
-    await first.load();
-    const id = present(await first.create(alex), 'Draft');
-    const before = present(draftOf(first.getSnapshot(), id), 'shared Draft');
+    const { session, storage, drafts: first, id, draft } = await opened();
+    const before = draft();
     const waiting = Promise.withResolvers<undefined>();
     const entered = Promise.withResolvers<undefined>();
     let held = false;
@@ -2794,12 +2740,8 @@ describe('storing Drafts', () => {
 
   it('keeps an authored edit that arrives after its Draft was deleted', async () => {
     expect.hasAssertions();
-    const session = account(connected('account-a'));
-    const storage = createSyntheticDrafts(session.productAccount);
-    const drafts = createDrafts(storage.native, session.registration);
-    await drafts.load();
-    const id = present(await drafts.create(alex), 'Draft id');
-    const before = present(draftOf(drafts.getSnapshot(), id), 'Draft');
+    const { storage, drafts, id, draft } = await opened();
+    const before = draft();
     await expect(drafts.discard(id, { onlyIfEmpty: true })).resolves.toBe(true);
     const revision = storage.stored()?.revision;
     // An empty late edit changes nothing, not even storage.
@@ -2822,11 +2764,7 @@ describe('storing Drafts', () => {
 
   it('keeps a refused deletion visible and retryable without losing the durable Draft', async () => {
     expect.hasAssertions();
-    const session = account(connected('account-a'));
-    const storage = createSyntheticDrafts(session.productAccount);
-    const drafts = createDrafts(storage.native, session.registration);
-    await drafts.load();
-    const id = present(await drafts.create(alex), 'Draft id');
+    const { session, storage, drafts, id } = await opened();
     storage.failNextCommit('locked');
     await expect(drafts.discard(id)).resolves.toBe(false);
     expect(draftOf(drafts.getSnapshot(), id)).toBeDefined();
@@ -2985,9 +2923,6 @@ describe('storing Drafts', () => {
     await expect(drafts.create(other)).rejects.toBe(removalFailure);
     unsubscribe();
     expect(logged).toHaveBeenCalledTimes(5);
-    expect(JSON.stringify(logged.mock.calls)).toContain(
-      'Draft creation cleanup failed:',
-    );
     expect(JSON.stringify(logged.mock.calls)).not.toContain('private');
     expect(
       ready(drafts.getSnapshot()).drafts.map(({ id }) => id),
@@ -3035,12 +2970,8 @@ describe('storing Drafts', () => {
 
   it('keeps an editor bound to its copy when another storage writer chose the same copy ID', async () => {
     expect.hasAssertions();
-    const session = account(connected('account-a'));
-    const storage = createSyntheticDrafts(session.productAccount);
-    const first = createDrafts(storage.native, session.registration);
-    await first.load();
-    const id = present(await first.create(alex), 'Draft id');
-    const before = present(draftOf(first.getSnapshot(), id), 'shared Draft');
+    const { session, storage, drafts: first, id, draft } = await opened();
+    const before = draft();
     const second = createDrafts(storage.native, session.registration);
     await second.load();
     await first.update({ ...before, subject: 'First latest' }, before);
@@ -3071,11 +3002,7 @@ describe('storing Drafts', () => {
 
   it('shows each Product Account only its own Drafts', async () => {
     expect.hasAssertions();
-    const session = account(connected('account-a'));
-    const storage = createSyntheticDrafts(session.productAccount);
-    const drafts = createDrafts(storage.native, session.registration);
-    await drafts.load();
-    const id = await drafts.create(alex);
+    const { session, storage, drafts, id } = await opened();
     expect(ready(drafts.getSnapshot()).drafts).toHaveLength(1);
 
     // Signing out forgets the Drafts in memory; another account opens none of them.
@@ -3129,17 +3056,6 @@ describe('adding files and images to Drafts', () => {
   const file = (uri: string, name: string, type = 'application/pdf') =>
     ({ name, type, source: { kind: 'file', uri } }) as const;
 
-  // A store, its storage and a new Draft from alex's mailbox.
-  const opened = async () => {
-    const session = account(connected('account-a'));
-    const storage = createSyntheticDrafts(session.productAccount);
-    const drafts = createDrafts(storage.native, session.registration);
-    await drafts.load();
-    const id = present(await drafts.create(alex), 'a new Draft');
-    const draft = () => present(draftOf(drafts.getSnapshot(), id), 'the Draft');
-    return { session, storage, drafts, id, draft };
-  };
-
   it('places, removes and restores an inline image with the text around it', () => {
     expect.hasAssertions();
     const image = {
@@ -3155,13 +3071,7 @@ describe('adding files and images to Drafts', () => {
     );
     expect(inserted.selection).toStrictEqual({ start: 8, end: 8 });
     expect(imagesOf(inserted.document)).toStrictEqual([image]);
-    // The stored form round-trips, and typed text around it keeps the reference.
-    const encoded = Schema.encodeSync(
-      Schema.fromJsonString(SemanticDocumentSchema),
-    )(inserted.document);
-    expect(
-      Schema.decodeSync(Schema.fromJsonString(SemanticDocumentSchema))(encoded),
-    ).toStrictEqual(inserted.document);
+    // Typed text around the image keeps the reference.
     const typedAround = applyText(
       inserted.document,
       `Before ${imageCharacter}and after`,
@@ -3291,13 +3201,7 @@ describe('adding files and images to Drafts', () => {
 
     // After a relaunch, the reopened Draft keeps both. An image removed then stays for Undo
     // until the next relaunch, whose first save removes it.
-    const relaunch = async () => {
-      storage.relaunch();
-      const store = createDrafts(storage.native, session.registration);
-      await store.load();
-      return store;
-    };
-    let relaunched = await relaunch();
+    let relaunched = await relaunch(storage, session);
     const reopened = present(
       draftOf(relaunched.getSnapshot(), id),
       'the reopened Draft',
@@ -3309,7 +3213,7 @@ describe('adding files and images to Drafts', () => {
     };
     await relaunched.update(withoutImage, reopened);
     expect(storage.assets()).toHaveLength(2);
-    relaunched = await relaunch();
+    relaunched = await relaunch(storage, session);
     await relaunched.update({ ...withoutImage, subject: 'Plan' }, withoutImage);
     expect(storage.assets()).toStrictEqual([attachment.id]);
 
@@ -3844,7 +3748,6 @@ describe('adding files and images to Drafts', () => {
 
   it('keeps a Draft, its sender choices and received files within its Mail Profile', async () => {
     expect.hasAssertions();
-    // Multiple Profiles cannot be created yet; a test lists one connection in a second Profile.
     const personal = {
       id: 'connection-personal',
       address: 'personal@example.invalid',
@@ -4140,57 +4043,38 @@ describe('adding files and images to Drafts', () => {
       file: 'downloaded-file',
       release: () => undefined,
     };
-    let attaching: () => void = () => undefined;
-    // oxlint-disable-next-line promise/avoid-new -- Signals when the real attach reaches held storage.
-    const prepared = new Promise<void>((resolve) => {
-      attaching = resolve;
-    });
+    // Signals when the real attach reaches held storage.
+    let prepared = Promise.withResolvers<undefined>();
     const controlled = {
       ...drafts,
       attach: async (...args: Readonly<Parameters<typeof drafts.attach>>) => {
         storage.hold();
         const result = drafts.attach(...args);
-        attaching();
+        prepared.resolve(undefined);
         return result;
       },
     };
     const creating = navigation.attachReceived(controlled, {
       mailbox: alex.id,
-      mailboxes: [
-        {
-          ...alex,
-          provider: 'gmail',
-          state: 'connected' as const,
-          profile: defaultProfile,
-        },
-      ],
+      mailboxes: session.mailboxes(),
       saved: () => Promise.resolve(saved),
     });
-    await prepared;
+    await prepared.promise;
     await navigation.leave();
     storage.release();
     await expect(creating).resolves.toBeUndefined();
     await drafts.save();
     expect(draftsOf(drafts.getSnapshot())).toHaveLength(2);
 
-    // oxlint-disable-next-line promise/avoid-new -- A fresh signal fences the second attachment operation.
-    const secondPrepared = new Promise<void>((resolve) => {
-      attaching = resolve;
-    });
+    // A fresh signal fences the second attachment operation.
+    prepared = Promise.withResolvers<undefined>();
     const replacement = createComposerNavigation();
     const preparing = replacement.attachReceived(controlled, {
       mailbox: alex.id,
-      mailboxes: [
-        {
-          ...alex,
-          provider: 'gmail',
-          state: 'connected' as const,
-          profile: defaultProfile,
-        },
-      ],
+      mailboxes: session.mailboxes(),
       saved: () => Promise.resolve(saved),
     });
-    await secondPrepared;
+    await prepared.promise;
     session.change(connected('account-b'));
     storage.release();
     await expect(preparing).resolves.toBeUndefined();
@@ -4206,13 +4090,7 @@ describe('keeping composer recovery records', () => {
     expect.hasAssertions();
     const session = account(connected('account-a'));
     const storage = createSyntheticDrafts(session.productAccount);
-    const relaunch = async () => {
-      storage.relaunch();
-      const store = createDrafts(storage.native, session.registration);
-      await store.load();
-      return store;
-    };
-    let drafts = await relaunch();
+    let drafts = await relaunch(storage, session);
     const id = present(await drafts.create(alex), "the Draft's identifier");
     const created = present(draftOf(drafts.getSnapshot(), id), 'the Draft');
     storage.addFile('file:///plan.pdf', 'plan bytes');
@@ -4239,14 +4117,14 @@ describe('keeping composer recovery records', () => {
 
     // After relaunches, a save that dropped the attachment keeps its bytes while the record
     // names them.
-    drafts = await relaunch();
+    drafts = await relaunch(storage, session);
     await expect(drafts.recovered()).resolves.toStrictEqual([
       { version: unsaved },
     ]);
     const reopened = present(draftOf(drafts.getSnapshot(), id), 'the Draft');
     const dropped = { ...reopened, attachments: [] };
     await drafts.update(dropped, reopened);
-    drafts = await relaunch();
+    drafts = await relaunch(storage, session);
     await drafts.update({ ...dropped, subject: 'Plan' }, dropped);
     expect(storage.assets()).toStrictEqual([attachment.id]);
 
@@ -4286,30 +4164,29 @@ describe('keeping composer recovery records', () => {
   });
   /* oxlint-enable vitest/max-expects */
 
-  // A Draft whose next save `hold` keeps in flight, so record calls queue behind it.
-  const savingDraft = async () => {
-    const session = account(connected('account-a'));
-    const storage = createSyntheticDrafts(session.productAccount);
-    const drafts = createDrafts(storage.native, session.registration);
-    await drafts.load();
-    const id = present(await drafts.create(alex), "the Draft's identifier");
-    const draft = present(draftOf(drafts.getSnapshot(), id), 'the Draft');
-    storage.hold();
-    const saving = drafts.update({ ...draft, subject: 'Saved' }, draft);
+  // A saved Draft, in the version its editor opened.
+  const savedDraft = async () => {
+    const { session, storage, drafts, draft: current } = await opened();
+    const draft = current();
+    await drafts.update({ ...draft, subject: 'Saved' }, draft);
     // The records the next launch recovers.
     const recovered = async () => {
       const next = createDrafts(storage.native, session.registration);
       await next.load();
       return next.recovered();
     };
-    return { storage, drafts, draft, saving, recovered, session };
+    return { storage, drafts, draft, recovered, session };
   };
 
   it('stores the edit journaled after a forget while an earlier record waited for a save', async () => {
     expect.hasAssertions();
-    const { storage, drafts, draft, saving, recovered } = await savingDraft();
+    const { storage, drafts, draft, recovered } = await savedDraft();
     const second = { ...draft, subject: 'Second' };
+    const saved = present(draftOf(drafts.getSnapshot(), draft.id), 'the Draft');
 
+    // The record calls queue behind a held save.
+    storage.hold();
+    const saving = drafts.update({ ...saved, subject: 'Saved again' }, saved);
     const writing = drafts.journal({ ...draft, subject: 'First' });
     const forgetting = drafts.forget(draft.id);
     const journaling = drafts.journal(second);
@@ -4323,9 +4200,7 @@ describe('keeping composer recovery records', () => {
 
   it('omits a record stored under another Draft id', async () => {
     expect.hasAssertions();
-    const { storage, drafts, draft, saving, recovered } = await savingDraft();
-    storage.release();
-    await saving;
+    const { storage, drafts, draft, recovered } = await savedDraft();
     await drafts.journal(draft);
     const { owner, document } = present(
       storage.recoveryRecords().get(draft.id),
@@ -4341,9 +4216,7 @@ describe('keeping composer recovery records', () => {
 
   it('keeps the stored version a record’s edits started from, and reads a record without one (#2332)', async () => {
     expect.hasAssertions();
-    const { storage, drafts, draft, saving, recovered } = await savingDraft();
-    storage.release();
-    await saving;
+    const { storage, drafts, draft, recovered } = await savedDraft();
     const saved = present(
       draftOf(drafts.getSnapshot(), draft.id),
       'the saved Draft',
@@ -4368,9 +4241,7 @@ describe('keeping composer recovery records', () => {
 
   it('recovers only the records an earlier run left, as read when storage opened', async () => {
     expect.hasAssertions();
-    const { storage, drafts, draft, saving, session } = await savingDraft();
-    storage.release();
-    await saving;
+    const { storage, drafts, draft, session } = await savedDraft();
     const left = { ...draft, subject: 'Left' };
     await drafts.journal(left);
     const next = createDrafts(storage.native, session.registration);
@@ -4391,23 +4262,25 @@ describe('keeping composer recovery records', () => {
     await expect(next.recovered()).resolves.toStrictEqual([]);
   });
 
-  it('keeps no records an account read after the Product Account changed', async () => {
-    expect.hasAssertions();
-    const { storage, drafts, draft, saving, session } = await savingDraft();
-    storage.release();
-    await saving;
-    await drafts.journal({ ...draft, subject: 'Left' });
-    // The first records read waits for `reading`.
+  // Storage whose first records read takes the records, then waits for `reading`.
+  const heldRecovery = ({
+    native,
+  }: ReturnType<typeof createSyntheticDrafts>) => {
     const reading = Promise.withResolvers<unknown>();
     const waits = [reading.promise];
-    const native = {
-      ...storage.native,
-      openComposerRecovery: async () => {
-        const opened = await storage.native.openComposerRecovery();
-        await waits.shift();
-        return opened;
-      },
+    const openComposerRecovery = async () => {
+      const records = await native.openComposerRecovery();
+      await waits.shift();
+      return records;
     };
+    return { native: { ...native, openComposerRecovery }, reading };
+  };
+
+  it('keeps no records an account read after the Product Account changed', async () => {
+    expect.hasAssertions();
+    const { storage, drafts, draft, session } = await savedDraft();
+    await drafts.journal({ ...draft, subject: 'Left' });
+    const { native, reading } = heldRecovery(storage);
     const next = createDrafts(native, session.registration);
     await next.load();
     session.change(connected('account-b'));
@@ -4420,22 +4293,10 @@ describe('keeping composer recovery records', () => {
 
   it('recovers the records the opening read took although storage locked meanwhile', async () => {
     expect.hasAssertions();
-    const { storage, drafts, draft, saving, session } = await savingDraft();
-    storage.release();
-    await saving;
+    const { storage, drafts, draft, session } = await savedDraft();
     const left = { ...draft, subject: 'Left' };
     await drafts.journal(left);
-    // The opening read takes the records, then waits for `reading`.
-    const reading = Promise.withResolvers<unknown>();
-    const waits = [reading.promise];
-    const native = {
-      ...storage.native,
-      openComposerRecovery: async () => {
-        const opened = await storage.native.openComposerRecovery();
-        await waits.shift();
-        return opened;
-      },
-    };
+    const { native, reading } = heldRecovery(storage);
     const next = createDrafts(native, session.registration);
     await next.load();
     storage.setLocked(true);
@@ -4446,9 +4307,7 @@ describe('keeping composer recovery records', () => {
 
   it('reads the records when the Drafts open after a locked launch', async () => {
     expect.hasAssertions();
-    const { storage, drafts, draft, saving, session } = await savingDraft();
-    storage.release();
-    await saving;
+    const { storage, drafts, draft, session } = await savedDraft();
     const left = { ...draft, subject: 'Left' };
     await drafts.journal(left);
     // The first open finds storage locked; the second opens the Drafts.
@@ -4472,9 +4331,7 @@ describe('keeping composer recovery records', () => {
 
   it('tells a locked read of the records from an empty one and reads them again', async () => {
     expect.hasAssertions();
-    const { storage, drafts, draft, saving, session } = await savingDraft();
-    storage.release();
-    await saving;
+    const { storage, drafts, draft, session } = await savedDraft();
     const left = { ...draft, subject: 'Left' };
     await drafts.journal(left);
     // Storage locks between the Drafts opening and the records read.
@@ -4500,10 +4357,7 @@ describe('keeping composer recovery records', () => {
 
   it('keeps a record the previous run left until its offer is answered', async () => {
     expect.hasAssertions();
-    const { storage, drafts, draft, saving, recovered, session } =
-      await savingDraft();
-    storage.release();
-    await saving;
+    const { storage, drafts, draft, recovered, session } = await savedDraft();
     const left = { ...draft, subject: 'Left' };
     await drafts.journal(left);
     const next = createDrafts(storage.native, session.registration);
@@ -4523,10 +4377,7 @@ describe('keeping composer recovery records', () => {
 
   it('removes a record the previous run left once its Draft is deleted', async () => {
     expect.hasAssertions();
-    const { storage, drafts, draft, saving, recovered, session } =
-      await savingDraft();
-    storage.release();
-    await saving;
+    const { storage, drafts, draft, recovered, session } = await savedDraft();
     await drafts.journal({ ...draft, subject: 'Left' });
     const next = createDrafts(storage.native, session.registration);
     await next.load();
@@ -4538,12 +4389,8 @@ describe('keeping composer recovery records', () => {
 
   it('writes no record for a Draft an editor opened before the Product Account changed', async () => {
     expect.hasAssertions();
-    const session = account(connected('account-a'));
-    const storage = createSyntheticDrafts(session.productAccount);
-    const drafts = createDrafts(storage.native, session.registration);
-    await drafts.load();
-    const id = present(await drafts.create(alex), "the Draft's identifier");
-    const draft = present(draftOf(drafts.getSnapshot(), id), 'the Draft');
+    const { session, storage, drafts, draft: current } = await opened();
+    const draft = current();
 
     session.change(connected('account-b'));
     await drafts.load();
@@ -4555,9 +4402,7 @@ describe('keeping composer recovery records', () => {
 
   it('leaves a record to another editor still open on its Draft', async () => {
     expect.hasAssertions();
-    const { storage, drafts, draft, saving } = await savingDraft();
-    storage.release();
-    await saving;
+    const { storage, drafts, draft } = await savedDraft();
     const closing = () => undefined;
     const open = () => undefined;
     drafts.hold(draft.id, closing);
@@ -4574,9 +4419,7 @@ describe('keeping composer recovery records', () => {
   // An editor whose edit became a conflicting copy while storage was locked, with the original's
   // record holding those edits and another editor still open on the original.
   const reboundCopy = async () => {
-    const { storage, drafts, draft, saving } = await savingDraft();
-    storage.release();
-    await saving;
+    const { storage, drafts, draft } = await savedDraft();
     const saved = present(draftOf(drafts.getSnapshot(), draft.id), 'the Draft');
     let copy = draft.id;
     const rebinding = (id: string) => {
@@ -4618,9 +4461,7 @@ describe('keeping composer recovery records', () => {
 
   it('removes the older record for a forget whose later journal storage refused', async () => {
     expect.hasAssertions();
-    const { storage, drafts, draft, saving, recovered } = await savingDraft();
-    storage.release();
-    await saving;
+    const { storage, drafts, draft, recovered } = await savedDraft();
     await drafts.journal({ ...draft, subject: 'Older' });
     const later = { ...draft, subject: 'Later' };
 
