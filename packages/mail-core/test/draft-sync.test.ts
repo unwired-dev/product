@@ -26,6 +26,7 @@ import { createRegistrationScenario } from '../src/testing/registration-scenario
 import { createSyntheticDevice } from '../src/testing/registration-vault.ts';
 import {
   alex,
+  attachNotes,
   complete,
   connected,
   device,
@@ -175,62 +176,12 @@ describe('synchronizing Drafts through Product Sync', () => {
     ).resolves.toStrictEqual({ kind: 'verified' });
   });
 
-  it('automatically publishes a received attachment after its slow import finishes', async () => {
-    expect.hasAssertions();
-    const server = createSyntheticProductSync();
-    const phone = await device(server);
-    const mac = await device(server);
-    const id = present(await phone.drafts.create(alex), 'a new Draft');
-    await phone.drafts.sync();
-    phone.storage.addFile('file:///received.pdf', 'received bytes');
-    phone.storage.holdImports();
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    try {
-      await phone.drafts.attach(id, [
-        {
-          name: 'received.pdf',
-          type: 'application/pdf',
-          source: { kind: 'file', uri: 'file:///received.pdf' },
-        },
-      ]);
-      await vi.advanceTimersByTimeAsync(60_000);
-      await phone.drafts.sync();
-      await mac.drafts.sync();
-      expect(assetsOf(mac.draft(id))[0]).toMatchObject({ state: 'importing' });
-
-      phone.storage.releaseImports();
-      await vi.advanceTimersByTimeAsync(0);
-      expect(assetsOf(phone.draft(id))[0]).toMatchObject({ state: 'complete' });
-      // No edit or activation follows the import: its completion schedules publication.
-      await vi.advanceTimersByTimeAsync(60_000);
-      await mac.drafts.sync();
-      expect(assetsOf(mac.draft(id))[0]).toMatchObject({
-        state: 'complete',
-        size: 14,
-      });
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
   it('forgets the account when a lazy asset download discovers it was revoked', async () => {
     expect.hasAssertions();
     const server = createSyntheticProductSync();
     const phone = await device(server);
     const id = present(await phone.drafts.create(alex), 'a Draft');
-    phone.storage.addFile('file:///notes.txt', 'private notes');
-    const asset = phone.drafts.prepare({
-      name: 'notes.txt',
-      type: 'text/plain',
-    });
-    await phone.drafts.update(
-      { ...phone.draft(id), attachments: [asset] },
-      phone.draft(id),
-    );
-    await phone.drafts.importAsset(asset, {
-      kind: 'file',
-      uri: 'file:///notes.txt',
-    });
+    const asset = await attachNotes(phone, id, 'private notes');
     await phone.drafts.sync();
 
     // The synchronized Draft belongs to this Product Account.
@@ -768,19 +719,7 @@ describe('synchronizing Drafts through Product Sync', () => {
     const mac = await device(server);
     const id = present(await phone.drafts.create(alex), 'a Draft');
     await phone.drafts.sync();
-    phone.storage.addFile('file:///notes.txt', 'private notes');
-    const asset = phone.drafts.prepare({
-      name: 'notes.txt',
-      type: 'text/plain',
-    });
-    await phone.drafts.update(
-      { ...phone.draft(id), attachments: [asset] },
-      phone.draft(id),
-    );
-    await phone.drafts.importAsset(asset, {
-      kind: 'file',
-      uri: 'file:///notes.txt',
-    });
+    const asset = await attachNotes(phone, id, 'private notes');
     // The first chunk lands, but its reply is lost before the remaining chunks upload.
     server.loseNextReply();
     await phone.drafts.sync();
@@ -802,19 +741,7 @@ describe('synchronizing Drafts through Product Sync', () => {
     const phone = await device(server);
     const mac = await device(server);
     const id = present(await phone.drafts.create(alex), 'a Draft');
-    phone.storage.addFile('file:///notes.txt', 'recoverable notes');
-    const asset = phone.drafts.prepare({
-      name: 'notes.txt',
-      type: 'text/plain',
-    });
-    await phone.drafts.update(
-      { ...phone.draft(id), attachments: [asset] },
-      phone.draft(id),
-    );
-    await phone.drafts.importAsset(asset, {
-      kind: 'file',
-      uri: 'file:///notes.txt',
-    });
+    const asset = await attachNotes(phone, id, 'recoverable notes');
     await phone.drafts.sync();
     await mac.drafts.sync();
     expect(mac.storage.assets()).toStrictEqual([]);

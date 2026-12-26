@@ -58,15 +58,16 @@ export async function device(
     return store;
   };
   let drafts = await open();
+  const change = (next: RegistrationSnapshot) => {
+    snapshot = next;
+    for (const listener of listeners) {
+      listener();
+    }
+  };
   return {
     storage,
     registration,
-    change: (next: RegistrationSnapshot) => {
-      snapshot = next;
-      for (const listener of listeners) {
-        listener();
-      }
-    },
+    change,
     get drafts() {
       return drafts;
     },
@@ -76,14 +77,8 @@ export async function device(
       drafts = await open();
     },
     reconnect: async () => {
-      snapshot = { kind: 'signed-out' };
-      for (const listener of listeners) {
-        listener();
-      }
-      snapshot = connected(productAccountId);
-      for (const listener of listeners) {
-        listener();
-      }
+      change({ kind: 'signed-out' });
+      change(connected(productAccountId));
       await drafts.load();
       await drafts.sync();
     },
@@ -92,6 +87,24 @@ export async function device(
       present(draftOf(drafts.getSnapshot(), id), `Draft ${id}`),
   };
 }
+
+// Attaches an imported `notes.txt` to a Draft.
+export const attachNotes = async (
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- The device's synthetic storage is mutable.
+  phone: Awaited<ReturnType<typeof device>>,
+  id: string,
+  bytes: string,
+) => {
+  const uri = 'file:///notes.txt';
+  phone.storage.addFile(uri, bytes);
+  const notes = phone.drafts.prepare({ name: 'notes.txt', type: 'text/plain' });
+  await phone.drafts.update(
+    { ...phone.draft(id), attachments: [notes] },
+    phone.draft(id),
+  );
+  await phone.drafts.importAsset(notes, { kind: 'file', uri });
+  return notes;
+};
 
 // The complete asset `id` of a Draft, or a failed test.
 export const complete = (draft: Draft, id: string | undefined) => {
