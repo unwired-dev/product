@@ -32,6 +32,9 @@ public enum InvitationStatus: Sendable, Equatable {
   case unavailable, receiveOnly, unanswered, pending(OutboxEntry)
   case sent(InvitationRecord), unknown(InvitationRecord), older(InvitationRecord), updated(
     InvitationRecord)
+  /// Unknown delivery of a response that may answer another meeting with the same UID. It can be
+  /// checked, but not repeated from this invitation.
+  case unknownElsewhere(InvitationRecord)
 }
 
 extension MailboxStore {
@@ -127,7 +130,7 @@ extension OutboxProcessor {
     let status = try await recordedStatus(event, in: context, from: sender)
     // What may have left stays true when the mailbox needs signing in or the message moved.
     switch status {
-    case .unknown, .older: return status
+    case .unknown, .unknownElsewhere, .older: return status
     case .pending(let entry) where entry.state != .failed: return status
     case .sent, .pending: break
     default: try await reader.requireCurrent()
@@ -163,13 +166,28 @@ extension OutboxProcessor {
     }
     guard let latest else { return .unanswered }
     if latest.sequence == event.sequence {
-      return latest.at == nil ? .unknown(latest) : .sent(latest)
+      if latest.at != nil { return .sent(latest) }
+      return await answers(latest, event, in: context) ? .unknown(latest) : .unknownElsewhere(latest)
     }
     if latest.at != nil, latest.start != nil, latest.start != event.start || latest.end != event.end
     {
       return .updated(latest)
     }
     return .unanswered
+  }
+
+  // The record names no organizer, but the message it answered does while this device keeps its
+  // body. Without that proof the meeting may be another one.
+  private func answers(
+    _ record: InvitationRecord, _ event: Invitation, in context: MessageReader.Context
+  ) async -> Bool {
+    guard let message = record.message else { return false }
+    if message == context.row.message.id { return true }
+    guard record.start == event.start, record.end == event.end,
+      let calendar = try? await context.worker.cachedBody(message, readOnly: true)?.calendar,
+      let answered = try? Invitation(calendar)
+    else { return false }
+    return answered.organizer.lowercased() == event.organizer.lowercased()
   }
 
   /// `again` is the unknown response that the person agreed to repeat. The consent covers no other.
@@ -186,7 +204,7 @@ extension OutboxProcessor {
     if let again, status != .unknown(again) || again.choice != choice { return status }
     var previous: InvitationRecord?
     switch status {
-    case .unavailable, .receiveOnly, .older: return status
+    case .unavailable, .receiveOnly, .older, .unknownElsewhere: return status
     case .pending(let entry) where entry.state != .failed: return status
     case .pending(let failed):
       let (_, history) = try await context.worker.mailbox.invitationHistory()
@@ -274,7 +292,12 @@ extension OutboxProcessor {
 
   public func checkResponse(_ reader: MessageReader) async throws -> InvitationStatus {
     let status = try await invitationStatus(reader)
-    guard case .unknown(let answer) = status, let context = reader.context,
+    let answer: InvitationRecord
+    switch status {
+    case .unknown(let record), .unknownElsewhere(let record): answer = record
+    default: return status
+    }
+    guard let context = reader.context,
       let boundary = answer.boundary, let match = boundary.wholeMatch(of: #/=_([a-z0-9]+)_[a-z]/#)
     else { return status }
     let mailbox = try mailbox(of: context)

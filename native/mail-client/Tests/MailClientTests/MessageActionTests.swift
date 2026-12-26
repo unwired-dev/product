@@ -72,7 +72,35 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages {
     Issue.record("Printing loaded a remote resource")
     return nil
   }
-  func read() throws(MailboxFailure) -> MailboxDocument {
+  private var received: String?
+  /// A newer message that carries `calendar` arrives beside the first one.
+  func receive(_ calendar: String) {
+    received = calendar
+    text = text.replacing(
+      #""messages":["#,
+      with: """
+        "messages":[{"id":"m2","threadId":"t2","sender":"Sam","address":"sam@example.org",
+        "subject":"Copy","preview":"","receivedAt":"1970-01-02T00:00:00.000Z","unread":true,
+        "labels":["INBOX","UNREAD"]},
+        """)
+  }
+  /// Records saved by older versions do not name the message they answered.
+  func forgetAnsweredMessage() {
+    text = text.replacing(#""message":"m1","#, with: "").replacing(#","message":"m1""#, with: "")
+  }
+  // Runs while one read is under way, which then returns the document it started with.
+  private var duringRead: (@MainActor @Sendable () async -> Void)?
+  func holdRead(_ meanwhile: @escaping @MainActor @Sendable () async -> Void) {
+    duringRead = meanwhile
+  }
+  func read() async throws(MailboxFailure) -> MailboxDocument {
+    let document = try current()
+    let hook = duringRead
+    duringRead = nil
+    await hook?()
+    return document
+  }
+  private func current() throws(MailboxFailure) -> MailboxDocument {
     guard !replaced else { throw .invalidated }
     return MailboxDocument(
       revision: .init(scope: scope, number: revision), document: text, cacheOnly: cacheOnly)
@@ -80,12 +108,12 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages {
   func commit(document: String, expectedRevision: MailboxRevision) throws(MailboxFailure)
     -> MailboxRevision
   {
-    guard expectedRevision == (try read()).revision else { throw .conflict }
+    guard expectedRevision == (try current()).revision else { throw .conflict }
     guard writes > 0 else { throw .unavailable }
     writes -= 1
     text = document
     revision += 1
-    return try read().revision
+    return try current().revision
   }
   private var cached: String?
   private(set) var rawReads = 0
@@ -142,7 +170,7 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages {
   func cache(_ document: String, id: String, protectedIDs: [String], revision: MailboxRevision)
     throws(MailboxFailure)
   {
-    guard revision == (try read()).revision else { throw .conflict }
+    guard revision == (try current()).revision else { throw .conflict }
     cached = document
   }
   func save(name: String, bytes: Data, message: String, protecting: Set<String>)
@@ -157,7 +185,7 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages {
     var values: [String: Any] = [
       "version": 2, "id": id, "text": "body <script>", "attachments": [],
     ]
-    values["calendar"] = calendar
+    values["calendar"] = id == "m2" ? received : calendar
     var headers = [
       "messageId": "<meeting@example.org>", "from": "Pat <pat@example.org>",
       "to": "from@example.org", "listUnsubscribePost": "List-Unsubscribe=One-Click",
@@ -483,6 +511,19 @@ extension Gmail: GmailSource {
   return observing
 }
 
+extension Letters {
+  /// Commits, and waits until the open message has followed the published revision.
+  @MainActor fileprivate func publish(
+    _ worker: MailboxWorker, to reader: MessageReader, in scene: MobileScene
+  ) async throws {
+    await commitUnrelated()
+    let revision = await revision
+    _ = try await worker.open(profile: "personal")
+    try await waitUntil { scene.inbox.snapshot?.coverage.first?.revision == revision }
+    try await waitUntil { (try? await reader.requireCurrent()) != nil }
+  }
+}
+
 @Test(.hangLimit) @MainActor
 func followedInvitationReportsARefusedMailbox() async throws {
   let directory = URL(filePath: #filePath).deletingLastPathComponent()
@@ -699,13 +740,7 @@ func mailboxChangesDoNotDisturbAnInvitationResponse(query: String) async throws 
   let refreshing = Task { await response.refresh(reader: reader, in: scene) }
   defer { refreshing.cancel() }
   try await waitUntil { response.status == .unanswered }
-  func publish() async throws {
-    await letters.commitUnrelated()
-    let revision = await letters.revision
-    _ = try await worker.open(profile: "personal")
-    try await waitUntil { scene.inbox.snapshot?.coverage.first?.revision == revision }
-    try await waitUntil { (try? await reader.requireCurrent()) != nil }
-  }
+  func publish() async throws { try await letters.publish(worker, to: reader, in: scene) }
 
   // Nothing about the invitation changed.
   try await publish()
@@ -742,19 +777,55 @@ func mailboxChangesDoNotDisturbAnInvitationResponse(query: String) async throws 
   #expect(answer.choice == .declined && vault.submissions.count == 2 && spoken.count == 3)
 }
 
-@Test(.hangLimit) @MainActor func choiceDuringABackgroundReadIsSent() async throws {
+// Closing the alert reads the status as a mailbox change does, and returns once the read has ended.
+@Test(.hangLimit) @MainActor func choiceDuringAReadOutlivesItsOlderStatus() async throws {
   let vault = DeliveryFixture()
-  let worker = MailboxWorker(mailbox: Letters(calendar: invitation), profile: "personal")
+  let letters = Letters(calendar: invitation)
+  let worker = MailboxWorker(mailbox: letters, profile: "personal")
   let (scene, observing) = try await openFirst(worker, vault: vault, catalog: InterfaceCatalog())
   defer { observing.cancel() }
   let reader = try #require(scene.inbox.presentation)
-  let response = InvitationResponse()
-  let refreshing = Task { await response.refresh(reader: reader, in: scene) }
-  defer { refreshing.cancel() }
-  while response.provider == nil { await Task.yield() }
-  await response.update(reader: reader, in: scene, choice: .accepted)
-  #expect(vault.submissions.count == 1)
-  guard case .sent = response.status else { Issue.record("The choice was lost"); return }
+  var spoken = [String]()
+  let response = InvitationResponse { spoken.append($0) }
+  var chosen: InvitationStatus?
+  await letters.holdRead {
+    await response.update(reader: reader, in: scene, choice: .accepted)
+    chosen = response.status
+  }
+  await response.cancelRepeat(reader: reader, in: scene)
+  guard case .sent = chosen else { Issue.record("The choice was lost"); return }
+  #expect(response.status == chosen && vault.submissions.count == 1 && spoken.count == 1)
+}
+
+// Another organizer can use the same UID, and the record names only the message it answered.
+@Test(
+  .hangLimit,
+  arguments: [
+    ("ATTENDEE;RSVP=TRUE", "ATTENDEE", false, true),
+    ("pat@example.org", "PAT@example.org", false, true),
+    ("mailto:pat@example.org", "mailto:sam@example.org", false, false),
+    ("20261103T120000", "20261104T120000", false, false),
+    ("PT1H", "PT2H", false, false),
+    ("ATTENDEE;RSVP=TRUE", "ATTENDEE", true, false),
+  ]) @MainActor
+func consentRepeatsOnlyTheSameMeeting(
+  part: String, replacement: String, legacy: Bool, same: Bool
+) async throws {
+  let vault = DeliveryFixture()
+  vault.answer = .unknown
+  let letters = Letters(calendar: invitation)
+  let outbox = vault.reopen()
+  _ = try await outbox.respond(.accepted, to: letters.open())
+  await letters.receive(invitation.replacing(part, with: replacement))
+  if legacy { await letters.forgetAnsweredMessage() }
+  let record = try #require(try await letters.invitationHistory().1.first)
+  #expect((record.message == nil) == legacy)
+
+  let copy = try await letters.open()
+  #expect(copy.context?.row.message.id == "m2")
+  #expect((try await outbox.invitationStatus(copy) == .unknown(record)) == same)
+  _ = try await outbox.respond(.accepted, to: copy, again: record)
+  #expect(vault.submissions.count == (same ? 2 : 1))
 }
 
 @Test(.hangLimit) @MainActor func closedMessageDoesNotRespondAgain() async throws {

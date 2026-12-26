@@ -358,7 +358,7 @@ struct InvitationNotice: Equatable {
           return
         }
         switch recorded {
-        case .unknown, .pending:
+        case .unknown, .unknownElsewhere, .pending:
           status = recorded
           return
         case .sent(let answer) where answer.choice == choice:
@@ -437,7 +437,7 @@ struct InvitationNotice: Equatable {
         imap
           ? text("sentDetail_imap", server.merging(["time": time]) { $1 })
           : text("sentDetail", ["provider": provider, "name": summary.organizer, "time": time]))
-    case .unknown(let answer):
+    case .unknown(let answer), .unknownElsewhere(let answer):
       return .init(
         warning, .warning, text("unknown"),
         text("unknownDetail", ["provider": provider, "choice": label(answer.choice)]))
@@ -680,14 +680,15 @@ extension InvitationChoice {
       case (_, .pending(let entry)) where entry.state == .failed && entry.problem != .mailbox:
         choices(nil)
       case (_, .unknown(let answer)): unknown(answer)
+      case (_, .unknownElsewhere): unknown(nil)
       default: EmptyView()
       }
     }
 
-    private func unknown(_ answer: InvitationRecord) -> some View {
+    private func unknown(_ answer: InvitationRecord?) -> some View {
       let buttons = Group {
         Button(title("checkAgain")) { update(check: true) }
-        Button(title("respondAgain")) { response.asking = answer }
+        if let answer { Button(title("respondAgain")) { response.asking = answer } }
       }
       return ViewThatFits(in: .horizontal) {
         HStack(spacing: 8) { buttons }
