@@ -313,6 +313,11 @@ public struct InboxConnection: Identifiable {
   public var id: MailboxScope? { readOnly ? nil : workers.first?.scope }
 }
 
+#if os(iOS)
+  /// A page over Mailboxes in iPhone's stack.
+  private enum MobilePage { case list, reader, settings }
+#endif
+
 struct MailWindow<Document: View, Settings: View>: View {
   let model: InboxModel
   let connections: [InboxConnection]
@@ -475,55 +480,61 @@ struct MailWindow<Document: View, Settings: View>: View {
     }
 
     /// iPhone's one stack: Mailboxes, the list and the reader, or Settings over either.
+    ///
+    /// Each page is a value in the path. With `navigationDestination(isPresented:)`, SwiftUI asked
+    /// for the pages again and again in the launch's first frame, for seconds on a busy CPU (#4724).
     private func stack(_ mobile: MobileScene) -> some View {
-      func settingsShown(over mailboxes: Bool) -> Binding<Bool> {
-        Binding(
-          get: {
-            UIDevice.current.userInterfaceIdiom == .phone && mobile.account
-              && mobile.showsMailboxes == mailboxes
-          },
-          set: { mobile.account = $0 })
+      let path = Binding<[MobilePage]> {
+        var path = [MobilePage]()
+        if !mobile.showsMailboxes {
+          path.append(.list)
+          if model.selected != nil { path.append(.reader) }
+        }
+        if UIDevice.current.userInterfaceIdiom == .phone, mobile.account { path.append(.settings) }
+        return path
+      } set: { path in
+        if mobile.account && !path.contains(.settings) { mobile.account = false }
+        if model.selected != nil && !path.contains(.reader) { model.select(nil) }
+        if mobile.showsMailboxes == path.contains(.list) { mobile.showsMailboxes.toggle() }
       }
-      return NavigationStack {
+      return NavigationStack(path: path) {
         MobileMailboxes(scene: mobile)
-          .navigationDestination(
-            isPresented: Binding(
-              get: { !mobile.showsMailboxes }, set: { mobile.showsMailboxes = !$0 })
-          ) {
-            list()
-              .navigationTitle(title)
-              .toolbarVisibility(
-                mobile.searching && UIDevice.current.userInterfaceIdiom == .phone
-                  ? .hidden : .automatic,
-                for: .navigationBar
-              )
-              .navigationBarTitleDisplayMode(.inline)
-              .toolbar {
-                ToolbarItem(placement: .principal) {
-                  if UIDevice.current.userInterfaceIdiom == .pad {
-                    CommandInput(scene: mobile)
-                  } else {
-                    VStack(spacing: 0) {
-                      Text(title).font(.headline).lineHeight(.multiple(factor: 22 / 17))
-                        .foregroundStyle(colors.primary)
-                      Text(subtitle).font(.caption).lineHeight(.multiple(factor: 16 / 12))
-                        .foregroundStyle(colors.secondary)
-                    }
-                    .lineLimit(type.isAccessibilitySize ? nil : 1).frame(maxWidth: .infinity)
-                    .accessibilityElement(children: .combine)
-                    .commandHeader(mobile)
-                  }
-                }
-              }
-              .navigationDestination(
-                isPresented: Binding(
-                  get: { model.selected != nil }, set: { if !$0 { model.select(nil) } }
-                )
-              ) { detail() }
-              .navigationDestination(isPresented: settingsShown(over: false)) { settings() }
+          .navigationDestination(for: MobilePage.self) { page in
+            switch page {
+            case .list: list(mobile)
+            case .reader: detail()
+            case .settings: settings()
+            }
           }
-          .navigationDestination(isPresented: settingsShown(over: true)) { settings() }
       }
+    }
+
+    private func list(_ mobile: MobileScene) -> some View {
+      list()
+        .navigationTitle(title)
+        .toolbarVisibility(
+          mobile.searching && UIDevice.current.userInterfaceIdiom == .phone
+            ? .hidden : .automatic,
+          for: .navigationBar
+        )
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+          ToolbarItem(placement: .principal) {
+            if UIDevice.current.userInterfaceIdiom == .pad {
+              CommandInput(scene: mobile)
+            } else {
+              VStack(spacing: 0) {
+                Text(title).font(.headline).lineHeight(.multiple(factor: 22 / 17))
+                  .foregroundStyle(colors.primary)
+                Text(subtitle).font(.caption).lineHeight(.multiple(factor: 16 / 12))
+                  .foregroundStyle(colors.secondary)
+              }
+              .lineLimit(type.isAccessibilitySize ? nil : 1).frame(maxWidth: .infinity)
+              .accessibilityElement(children: .combine)
+              .commandHeader(mobile)
+            }
+          }
+        }
     }
 
     /// The iPhone frames call All Inboxes "Inbox" over a subtitle that names it.
