@@ -75,8 +75,10 @@ Each babysitting pass:
   when it is not required.
 - Runs a fresh [Astra review](implementation-review.md#review) on any
   behavior change made while babysitting before pushing it.
-- Never comments to trigger CodeRabbit or Codex: Codex reviews each push on its
-  own, and a comment restarts the merger's 2-hour quiet period.
+- Never comments to trigger CodeRabbit or Codex: a comment restarts the merger's
+  2-hour quiet period. Codex reviews a PR when it opens or is marked ready, not
+  on each push. After the last push, convert the PR to a draft and mark it ready
+  again, so that Codex reviews the final head. This also restarts CI.
 - Ends once it has handled the feedback and gate state available now. The
   watch stays on until the PR merges or closes; also merge `main` when the head
   is behind, because the watch does not report that.
