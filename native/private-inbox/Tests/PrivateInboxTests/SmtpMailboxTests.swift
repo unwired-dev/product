@@ -186,16 +186,7 @@ extension PrivateInboxTests {
   // Sent copies are searched and appended through the real IMAP engine.
   @Test(.enabled(if: ProcessInfo.processInfo.environment["UNWIRED_SMTP_TLS_TEST_PORTS"] != nil))
   func swiftMailSubmitsOverVerifiedTLSAndFilesSentCopies() async throws {
-    let ports = try #require(ProcessInfo.processInfo.environment["UNWIRED_SMTP_TLS_TEST_PORTS"])
-      .split(separator: ",").compactMap { Int($0) }
-    try #require(ports.count == 3)
-    func endpoint(_ port: Int, startTLS: Bool, _ user: String) throws -> SmtpAccount {
-      try JSONDecoder().decode(
-        SmtpAccount.self,
-        from: Data(
-          #"{"host":"localhost","port":\#(port),"startTLS":\#(startTLS),"username":"\#(user)"}"#
-            .utf8))
-    }
+    let ports = try hostedSmtpPorts()
     let provider = SwiftMailSmtp()
     let message = Data(
       "From: alex@example.invalid\r\nTo: sam@example.invalid\r\nSubject: Controlled SMTP\r\n\r\nBody\r\n"
@@ -263,4 +254,35 @@ extension PrivateInboxTests {
       throw error
     }
   }
+
+  // A certificate valid for the host but from no trusted root ends the connection before the
+  // password, over implicit TLS and after STARTTLS. The runner checks that both servers were
+  // reached and received no AUTH.
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["UNWIRED_SMTP_TLS_TEST_PORTS"] != nil))
+  func swiftMailRefusesUntrustedSmtpCertificatesBeforeThePassword() async throws {
+    let ports = try hostedSmtpPorts()
+    for (port, startTLS) in [(ports[3], false), (ports[4], true)] {
+      await #expect(throws: SmtpFailure.insecure) {
+        try await SwiftMailSmtp().verify(
+          endpoint(port, startTLS: startTLS, "synthetic"), password: "synthetic-password")
+      }
+    }
+  }
+}
+
+// The hosted SMTP fixture's ports, in order: implicit TLS, STARTTLS and no STARTTLS, then implicit
+// TLS and STARTTLS with an untrusted certificate.
+private func hostedSmtpPorts() throws -> [Int] {
+  let ports = try #require(ProcessInfo.processInfo.environment["UNWIRED_SMTP_TLS_TEST_PORTS"])
+    .split(separator: ",").compactMap { Int($0) }
+  try #require(ports.count == 5)
+  return ports
+}
+
+private func endpoint(_ port: Int, startTLS: Bool, _ user: String) throws -> SmtpAccount {
+  try JSONDecoder().decode(
+    SmtpAccount.self,
+    from: Data(
+      #"{"host":"localhost","port":\#(port),"startTLS":\#(startTLS),"username":"\#(user)"}"#
+        .utf8))
 }
