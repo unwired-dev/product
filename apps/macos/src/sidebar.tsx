@@ -820,17 +820,26 @@ export function Mailboxes({
   const { entries, change } = useFavorites(profile, confirm);
   const rows = favoriteRows(entries);
   const shownRows = rows.filter(({ shown }) => shown);
+  // Each row's last press that is not stored yet.
+  const pressed = useRef(new Map<string, Readonly<{ showing: boolean }>>());
   // Hiding the selected Unified Mailbox or Pins selects the first row still shown.
   const showOrHide = async (row: Favorite) => {
-    // The stored rows decide, so a second press before the first is stored takes it back; Try Again
-    // asks for the same again.
-    let showing: boolean | undefined = undefined;
-    const after = await change((stored) => {
-      showing ??= favoriteRows(stored).some(
-        (entry) => entry.row === row && !entry.shown,
-      );
-      return showFavorite(stored, row, showing);
-    });
+    // Decided at the press, so Try Again asks for the same again; a second press before the first is
+    // stored takes it back.
+    const key = `${profile} ${row}`;
+    const press = {
+      showing: !(
+        pressed.current.get(key)?.showing ??
+        shownRows.some((entry) => entry.row === row)
+      ),
+    };
+    pressed.current.set(key, press);
+    const after = await change((stored) =>
+      showFavorite(stored, row, press.showing),
+    );
+    if (pressed.current.get(key) === press) {
+      pressed.current.delete(key);
+    }
     if (
       showsFavorite(view, row) &&
       after?.some((entry) => entry.row === row && !entry.shown) === true

@@ -1676,14 +1676,14 @@ describe('mac window selection with the shared mock mailbox', () => {
       });
       refusing = undefined;
     };
-    await refuseSpam('open');
+    await refuseSpam('commit');
     // Under another account, Try Again writes nothing.
     owner = 'account-2';
     await act(() => {
       chooseSheetButton('Try Again');
     });
     owner = 'account-1';
-    await refuseSpam('commit');
+    await refuseSpam('open');
     // Try Again asks to hide Spam again, also once another device hid it.
     await store().changeFavorites(defaultProfile, (stored) =>
       showFavorite(stored, 'SPAM', false),
