@@ -261,18 +261,19 @@ describe('stored Send Reminders', () => {
   });
 });
 
+// Two Trusted Devices of one Product Account sharing Product Sync.
+const devices = () => {
+  const server = createSyntheticProductSync();
+  const mac = storage(server);
+  const phone = storage(server);
+  if (mac.sync === undefined) {
+    throw new Error('The Mac synchronizes through `server`.');
+  }
+  return { server, mac: mac.store, phone: phone.store, macSync: mac.sync };
+};
+const evening = { ...keys, dueAt: tomorrowMorning + 11 * 3_600_000 };
+
 describe('synchronized Send Reminders', () => {
-  // Two Trusted Devices of one Product Account sharing Product Sync.
-  const devices = () => {
-    const server = createSyntheticProductSync();
-    const mac = storage(server);
-    const phone = storage(server);
-    if (mac.sync === undefined) {
-      throw new Error('The Mac synchronizes through `server`.');
-    }
-    return { server, mac: mac.store, phone: phone.store, macSync: mac.sync };
-  };
-  const evening = { ...keys, dueAt: tomorrowMorning + 11 * 3_600_000 };
   // The stored record of `profile`'s reminder for `draft`.
   const recordOf = (profile: string, draft: string) =>
     `send-reminder.${JSON.stringify([profile, draft])}`;
@@ -556,15 +557,10 @@ describe('synchronized Send Reminders', () => {
 });
 
 describe('the device that notifies for a reminder', () => {
-  const devices = () => {
-    const server = createSyntheticProductSync();
-    return { server, mac: storage(server).store, phone: storage(server).store };
-  };
   const notified = async (device: ReturnType<typeof storage>['store']) => {
     const notifying = await device.notifying();
     return notifying?.reminders.map(({ dueAt }) => dueAt);
   };
-  const evening = { ...keys, dueAt: tomorrowMorning + 11 * 3_600_000 };
 
   it('is the one that set it, and stays so on the device that synchronized it', async () => {
     expect.hasAssertions();
@@ -839,8 +835,8 @@ describe('a reminder whose Draft is gone', () => {
     await setImmediate();
   };
 
-  it('is removed after a Discard on another device stopped before removing it, there and on the device that set it', async () => {
-    expect.hasAssertions();
+  // Two devices that synchronized a Draft and the reminder the Mac set for it.
+  const reminded = async () => {
     const server = createSyntheticProductSync();
     const mac = await device(server, 'account-1', 'mac');
     const phone = await device(server, 'account-1', 'phone');
@@ -852,6 +848,12 @@ describe('a reminder whose Draft is gone', () => {
     await macReminders.remind('work', { ...keys, draft: id });
     await macReminders.synchronize();
     await phoneReminders.store.synchronize();
+    return { server, phone, macReminders, phoneReminders, id };
+  };
+
+  it('is removed after a Discard on another device stopped before removing it, there and on the device that set it', async () => {
+    expect.hasAssertions();
+    const { phone, macReminders, phoneReminders, id } = await reminded();
 
     // The phone stores the Discard and stops before removing the reminder.
     await expect(phone.drafts.discard(id)).resolves.toBe(true);
@@ -867,17 +869,8 @@ describe('a reminder whose Draft is gone', () => {
 
   it('is removed after reminder storage refused it and the Discard whose reply was lost was published, once storage opens after a relaunch', async () => {
     expect.hasAssertions();
-    const server = createSyntheticProductSync();
-    const mac = await device(server, 'account-1', 'mac');
-    const phone = await device(server, 'account-1', 'phone');
-    const macReminders = storage(server).store;
-    const phoneReminders = storage(server);
-    const id = present(await mac.drafts.create(alex), 'a new Draft');
-    await mac.drafts.sync();
-    await phone.drafts.sync();
-    await macReminders.remind('work', { ...keys, draft: id });
-    await macReminders.synchronize();
-    await phoneReminders.store.synchronize();
+    const { server, phone, macReminders, phoneReminders, id } =
+      await reminded();
 
     phoneReminders.state.locked = true;
     await expect(phone.drafts.discard(id)).resolves.toBe(true);

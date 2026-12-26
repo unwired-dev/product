@@ -18,6 +18,15 @@ const ready = (state: GmailInboxState) => {
 
 type Inbox = ReturnType<typeof createInboxStore>;
 
+// The loaded Inbox of `graph`.
+const graphInbox = async (graph: {
+  readonly native: ReturnType<typeof createSyntheticGraph>['native'];
+}) => {
+  const inbox = createInboxStore(graph.native, { provider: 'microsoft-graph' });
+  await inbox.load();
+  return inbox;
+};
+
 const threadOf = (inbox: Inbox, id: string) =>
   threadMessages(inbox.getSnapshot(), id).map((message) => message.id);
 
@@ -53,10 +62,7 @@ const microsoftThreadWithEmptyPages = async () => {
   const conversation = 'AAQk-p=';
   const sent = graph.deliver({ conversation, folder: 'sentitems' });
   const opened = graph.deliver({ conversation });
-  const inbox = createInboxStore(graph.native, {
-    provider: 'microsoft-graph',
-  });
-  await inbox.load();
+  const inbox = await graphInbox(graph);
 
   const request = graph.native.graphRequest;
   const read = async (emptyPages: number) => {
@@ -246,10 +252,7 @@ describe('reading the rest of a Thread from its provider', () => {
   it('rejects a Microsoft Thread when message 101 belongs to another Thread', async () => {
     expect.hasAssertions();
     const graph = createSyntheticGraph({ pageSize: 60 });
-    const inbox = createInboxStore(graph.native, {
-      provider: 'microsoft-graph',
-    });
-    await inbox.load();
+    const inbox = await graphInbox(graph);
     for (let index = 0; index < 100; index += 1) {
       graph.deliver({ conversation: 'plan' });
     }
@@ -560,10 +563,7 @@ describe('reading the rest of a Thread from its provider', () => {
     expect.hasAssertions();
     const graph = createSyntheticGraph({ pageSize: 50 });
     const opened = graph.deliver({ conversation: 'AAQk-z=' });
-    const inbox = createInboxStore(graph.native, {
-      provider: 'microsoft-graph',
-    });
-    await inbox.load();
+    const inbox = await graphInbox(graph);
     graph.purge(opened);
 
     await expect(inbox.findThread(opened)).resolves.toBeUndefined();
@@ -635,10 +635,7 @@ describe('reading the rest of a Thread from its provider', () => {
       graph.deliver({ conversation, folder: 'archive' }),
     );
     const sent = graph.deliver({ conversation, folder: 'sentitems' });
-    const inbox = createInboxStore(graph.native, {
-      provider: 'microsoft-graph',
-    });
-    await inbox.load();
+    const inbox = await graphInbox(graph);
 
     // Page two repeats the last message of page one, leaving the reply on page three.
     const request = graph.native.graphRequest;
@@ -698,10 +695,7 @@ describe('reading the rest of a Thread from its provider', () => {
       subject: 'Re: Plan',
       conversation: 'AAQk-x=',
     });
-    const inbox = createInboxStore(graph.native, {
-      provider: 'microsoft-graph',
-    });
-    await inbox.load();
+    const inbox = await graphInbox(graph);
 
     const expectSentReply = async () => {
       await expect(inbox.findThread(latest)).resolves.toBe('complete');
@@ -736,10 +730,7 @@ describe('reading the rest of a Thread from its provider', () => {
     });
     const archived = graph.deliver({ conversation, folder: 'archive' });
     const opened = graph.deliver({ conversation });
-    const inbox = createInboxStore(graph.native, {
-      provider: 'microsoft-graph',
-    });
-    await inbox.load();
+    const inbox = await graphInbox(graph);
 
     // The first page still places the reply in Sent Items.
     onNextThreadContinuation(graph, async () => {
@@ -763,10 +754,7 @@ describe('reading the rest of a Thread from its provider', () => {
     const conversation = 'AAQk-r=';
     const sent = graph.deliver({ folder: 'sentitems', conversation });
     const opened = graph.deliver({ conversation });
-    const inbox = createInboxStore(graph.native, {
-      provider: 'microsoft-graph',
-    });
-    await inbox.load();
+    const inbox = await graphInbox(graph);
     await inbox.findThread(opened);
     expect(threadOf(inbox, opened)).toStrictEqual([opened, sent]);
 
@@ -806,10 +794,7 @@ describe('reading the rest of a Thread from its provider', () => {
   it('keeps a pinned Microsoft Thread when Graph cannot find the next page', async () => {
     expect.hasAssertions();
     const graph = createSyntheticGraph({ pageSize: 2 });
-    const inbox = createInboxStore(graph.native, {
-      provider: 'microsoft-graph',
-    });
-    await inbox.load();
+    const inbox = await graphInbox(graph);
     const conversation = 'plan';
     const read = async () => {
       const status = await inbox.readPinnedThread(conversation);
@@ -863,10 +848,7 @@ describe('reading the rest of a Thread from its provider', () => {
         subject: 'Re: Lunch',
         body: { contentType: 'text', content: 'Noon works.' },
       });
-      const inbox = createInboxStore(graph.native, {
-        provider: 'microsoft-graph',
-      });
-      await inbox.load();
+      const inbox = await graphInbox(graph);
       await inbox.searchGmail('Lunch');
       expect(threadOf(inbox, reply)).toStrictEqual([reply, received]);
       const reader = Symbol('Sent reply');
