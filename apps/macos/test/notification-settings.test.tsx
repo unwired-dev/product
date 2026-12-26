@@ -22,7 +22,7 @@ describe('settings › Notifications on the Mac', () => {
     jest.spyOn(console, 'error').mockReturnValue(undefined);
     const announce = jest.mocked(AccessibilityInfo.announceForAccessibility);
     announce.mockClear();
-    let refusing = true;
+    let refused = ['default'];
     const device = {
       authorization: 'authorized',
       previews: false,
@@ -40,8 +40,8 @@ describe('settings › Notifications on the Mac', () => {
         setNotificationBadge: read,
         setNotificationSound: read,
         setNotificationProfile: async (_owner, profile) => {
-          refuseWhen(refusing);
-          device.badgeSoundOff = [profile];
+          refuseWhen(refused.includes(profile));
+          device.badgeSoundOff = [...device.badgeSoundOff, profile];
           return read();
         },
         setBadgeCount: nothing,
@@ -55,7 +55,7 @@ describe('settings › Notifications on the Mac', () => {
         <NotificationSettings
           button={() => null}
           account="account-1"
-          profiles={[]}
+          profiles={[{ id: 'work', name: 'Work' }]}
           mailboxes={[]}
           store={registration}
         />
@@ -72,9 +72,21 @@ describe('settings › Notifications on the Mac', () => {
     await expect(screen.findByText(unsaved)).resolves.toBeOnTheScreen();
     expect(announce.mock.calls).toStrictEqual([[unsaved]]);
     expect(primary()).toHaveProp('value', true);
-    refusing = false;
+    // Saving another Profile's leaves this one's refusal and its Try Again.
+    await fireEvent(
+      screen.getByRole('switch', { name: 'Badge and sound for Work' }),
+      'valueChange',
+      false,
+    );
+    expect({
+      saved: device.badgeSoundOff,
+      unsaved: screen.queryAllByText(unsaved).length,
+    }).toStrictEqual({ saved: ['work'], unsaved: 1 });
+    refused = [];
     await fireEvent.press(screen.getByRole('button', { name: 'Try Again' }));
-    expect(primary()).toHaveProp('value', false);
-    expect(screen.queryByText(unsaved)).toBeNull();
+    expect({
+      on: primary().props.value,
+      unsaved: screen.queryAllByText(unsaved).length,
+    }).toStrictEqual({ on: false, unsaved: 0 });
   });
 });

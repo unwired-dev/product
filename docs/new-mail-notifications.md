@@ -71,7 +71,7 @@ The settings and navigation below describe the maintained release clients.
   in the system's settings, the group is not shown and the choices are kept. The Mac has the
   same switches ([#2811](https://github.com/unwired-dev/product/issues/2811)); as its design
   shows, while notifications are off there they stay, dimmed, instead of hiding. A choice this
-  device could not save says so below the switches, with **Try Again**.
+  device could not save says so below its own switch, with **Try Again**.
 - **Per Mailbox** has a switch for each Mailbox Connection, named by its provider
   and address. Every connection starts off. Turning one on the first time also asks for permission. The switch is
   a Mail Workflow Preference of the Profile that owns the connection: it

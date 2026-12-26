@@ -141,6 +141,49 @@ function BadgeAndSound({
   );
 }
 
+// One Mail Profile's Badge and sound switch. A refused choice says so below its own switch, so
+// saving another Profile's does not clear it.
+function ProfileSwitch({
+  account,
+  profile,
+  name,
+  device,
+  on,
+  disabled,
+}: {
+  readonly account: string;
+  readonly profile: string;
+  readonly name: string;
+  readonly device: NotificationSettingsStore;
+  readonly on: boolean;
+  readonly disabled: boolean;
+}) {
+  const { t } = useLocalization();
+  const colors = usePalette();
+  const { save, unsaved } = useSavedChoice();
+  return (
+    <>
+      <SettingsRow
+        title={name}
+        subtitle={t('notifications.badgeAndSound')}
+        disabled={disabled}>
+        <Switch
+          accessibilityLabel={t('notifications.badgeAndSoundFor', { name })}
+          disabled={disabled}
+          value={on}
+          trackColor={{ false: colors.fillTrack, true: colors.accentFill }}
+          onValueChange={(next) => {
+            void save(() =>
+              device.setProfileBadgeSound(account, profile, next),
+            );
+          }}
+        />
+      </SettingsRow>
+      {unsaved}
+    </>
+  );
+}
+
 // Each Mail Profile's Badge and sound switch. Until notifications are first allowed the group is
 // not shown; while they are off it stays, dimmed, and the choices are kept.
 function Profiles({
@@ -155,39 +198,22 @@ function Profiles({
   readonly settings: DeviceSettings;
 }) {
   const { t } = useLocalization();
-  const colors = usePalette();
-  const { save, unsaved } = useSavedChoice();
   if (settings === undefined || settings.authorization === 'undetermined') {
     return null;
   }
-  const denied = settings.authorization === 'denied';
   return (
     <SettingsGroup title={t('notifications.profiles')}>
-      {[defaultProfile, ...profiles.map(({ id }) => id)].map((profile) => {
-        const name = profileName(t, profile, profiles);
-        return (
-          <SettingsRow
-            key={profile}
-            title={name}
-            subtitle={t('notifications.badgeAndSound')}
-            disabled={denied}>
-            <Switch
-              accessibilityLabel={t('notifications.badgeAndSoundFor', {
-                name,
-              })}
-              disabled={denied}
-              value={!settings.badgeSoundOff.includes(profile)}
-              trackColor={{ false: colors.fillTrack, true: colors.accentFill }}
-              onValueChange={(on) => {
-                void save(() =>
-                  device.setProfileBadgeSound(account, profile, on),
-                );
-              }}
-            />
-          </SettingsRow>
-        );
-      })}
-      {unsaved}
+      {[defaultProfile, ...profiles.map(({ id }) => id)].map((profile) => (
+        <ProfileSwitch
+          key={profile}
+          account={account}
+          profile={profile}
+          name={profileName(t, profile, profiles)}
+          device={device}
+          on={!settings.badgeSoundOff.includes(profile)}
+          disabled={settings.authorization === 'denied'}
+        />
+      ))}
     </SettingsGroup>
   );
 }
