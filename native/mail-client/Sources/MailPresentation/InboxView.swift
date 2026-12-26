@@ -100,7 +100,7 @@ nonisolated struct InboxDayMarks {
 
 extension InterfaceCatalog {
   /// The hour and minute, without the leading zero that some regions write.
-  func clock(_ date: Date, zone: TimeZone = .current) -> String {
+  public func clock(_ date: Date, zone: TimeZone = .current) -> String {
     let calendar = override == nil ? Calendar.current : locale.calendar
     var clock = date.formatted(
       Date.FormatStyle(locale: locale, calendar: calendar, timeZone: zone).hour().minute())
@@ -110,6 +110,14 @@ extension InterfaceCatalog {
       clock.removeFirst(zero.count)
     }
     return clock
+  }
+
+  /// A day with its time, joined as the region writes them, around the same hour as `clock`.
+  public func clock(_ date: Date, on day: Date.FormatStyle) -> String {
+    let day = day.locale(locale)
+    let time = Date.FormatStyle(locale: locale, calendar: day.calendar, timeZone: day.timeZone)
+    return date.formatted(day.hour().minute()).replacing(
+      date.formatted(time.hour().minute()), with: clock(date, zone: day.timeZone))
   }
 
   func rowDate(_ date: Date, now: Date, calendar: Calendar = .autoupdatingCurrent) -> (

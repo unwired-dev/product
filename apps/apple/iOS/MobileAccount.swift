@@ -22,6 +22,10 @@
 
   var interfaceLocale: Locale { catalog.locale }
 
+  /// The shared clock, which leaves the hour unpadded.
+  func clock(_ date: Date, zone: TimeZone = .current) -> String { catalog.clock(date, zone: zone) }
+  func clock(_ date: Date, on day: Date.FormatStyle) -> String { catalog.clock(date, on: day) }
+
   // A pushed Settings page can remain visible while its parent is offscreen.
   // Resolve the shared palette against the visible control's current traits.
   @dynamicMemberLookup
@@ -1605,7 +1609,7 @@
       if today || calendar.isDateInYesterday(date) {
         return text(
           today ? "revocation.lastActiveToday" : "revocation.lastActiveYesterday",
-          ["time": date.formatted(.dateTime.hour().minute().locale(interfaceLocale))])
+          ["time": clock(date)])
       }
       return text(
         "revocation.lastActive",
@@ -1657,9 +1661,9 @@
                 Divider()
                 deviceRow(
                   "lastActiveLabel",
-                  Date(timeIntervalSince1970: active / 1000).formatted(
-                    Date.FormatStyle(
-                      date: .abbreviated, time: .shortened, locale: interfaceLocale)))
+                  clock(
+                    Date(timeIntervalSince1970: active / 1000),
+                    on: Date.FormatStyle(date: .abbreviated)))
               }
             }
           }

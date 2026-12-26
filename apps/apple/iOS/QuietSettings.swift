@@ -175,20 +175,16 @@
     case .quietEnabled(let enabled):
       return text(enabled ? "notifications.enabled" : "notifications.disabled")
     case .quietStart(let minutes), .quietEnd(let minutes):
-      var style = Date.FormatStyle.dateTime.hour().minute().locale(interfaceLocale)
-      style.timeZone = .gmt
-      return wallTime(minutes).formatted(style)
+      return clock(wallTime(minutes), zone: .gmt)
     case .quietUntil(let until):
       guard let until else { return text("notifications.quiet") }
       let end = Date(timeIntervalSince1970: until / 1000)
       if end <= .now {
         guard comparing, until > 0 else { return text("notifications.notify") }
-        let time = end.formatted(
-          .dateTime.day().month().year().hour().minute().locale(interfaceLocale))
+        let time = clock(end, on: .dateTime.day().month().year())
         return text("notifications.quietUntil", ["time": time])
       }
-      let time = end.formatted(
-        .dateTime.weekday(regular ? .abbreviated : .wide).hour().minute().locale(interfaceLocale))
+      let time = clock(end, on: .dateTime.weekday(regular ? .abbreviated : .wide))
       return text("notifications.quietUntil", ["time": time])
     default: return ""
     }
@@ -270,8 +266,7 @@
           choose(.now.addingTimeInterval(3600))
         }
         if let evening = QuietSettings.evening(after: now, calendar: calendar) {
-          let time = evening.formatted(.dateTime.hour().minute().locale(interfaceLocale))
-          Button(text("notifications.until", ["time": time])) { choose(evening) }
+          Button(text("notifications.until", ["time": clock(evening)])) { choose(evening) }
         }
         if let tomorrow = calendar.date(byAdding: .day, value: 1, to: now),
           let morning = calendar.date(bySettingHour: 8, minute: 0, second: 0, of: tomorrow)
@@ -281,7 +276,7 @@
           }
         }
         if let end, end > now {
-          let time = end.formatted(.dateTime.weekday(.wide).hour().minute().locale(interfaceLocale))
+          let time = clock(end, on: .dateTime.weekday(.wide))
           Toggle(text("notifications.until", ["time": time]), isOn: .constant(true))
         }
       } header: {
@@ -339,10 +334,9 @@
     ) -> some View {
       let date = edit.date.formatted(
         .dateTime.weekday().day().month(.abbreviated).locale(interfaceLocale))
-      let time = edit.date.formatted(.dateTime.hour().minute().locale(interfaceLocale))
       let changed = text(
         edit.offline ? "notifications.changedOffline" : "notifications.changed",
-        ["date": date, "time": time])
+        ["date": date, "time": clock(edit.date)])
       let title = text("notifications.version", ["field": name, "device": device])
       let profile: Bool = if case .quietUntil = choice { true } else { false }
       let row = SettingsRow(

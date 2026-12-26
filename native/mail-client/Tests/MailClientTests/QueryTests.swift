@@ -3165,6 +3165,11 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
         receivedAt: date.ISO8601Format(), labels: [], recipients: nil, attachment: nil, list: nil)
       #expect(catalog.clock(date) == time)
       #expect(catalog.clock(date, zone: .current) == time)
+      let padded = date.formatted(
+        .dateTime.weekday(.wide).hour().minute().locale(Locale(identifier: region)))
+      #expect(
+        catalog.clock(date, on: .dateTime.weekday(.wide))
+          == padded.replacing(/\b0(?=\d[:.]\d\d)/, with: ""))
       #expect(message.readerTime(catalog, short: true) == time)
       #expect(message.listTime(catalog) == time)
       #expect(catalog.rowDate(date, now: date).visible == time)
