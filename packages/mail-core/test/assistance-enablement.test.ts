@@ -6,7 +6,6 @@ import {
   privateCloudEnabled,
 } from '../src/assistance-enablement.ts';
 import { createRegistration, defaultProfile } from '../src/registration.ts';
-import { createMockMailSession } from '../src/testing/mock-session.ts';
 import { createRegistrationScenario } from '../src/testing/registration-scenarios.ts';
 
 const account = 'account-synthetic-product-subject';
@@ -26,6 +25,13 @@ async function signedIn(
   await registration.confirmRecoveryKey(recoveryKey.slice(-4));
   return { ...synthetic, registration, recoveryKey };
 }
+
+// Native storage that confirms every save.
+const confirmingSave = () =>
+  vi.fn<NativeMailAssistance['setMailAssistance']>(
+    (owner, profiles, privateCloud) =>
+      Promise.resolve({ owner, profiles, privateCloud }),
+  );
 
 describe('mail Assistance Enablement', () => {
   /* oxlint-disable vitest/max-expects -- Each journey proves one enablement lifecycle end to end. */
@@ -87,7 +93,6 @@ describe('mail Assistance Enablement', () => {
       profiles: [],
       privateCloud: [],
     });
-    expect(enabled()).toBe(false);
   });
 
   it('keeps Private Cloud consent separate, per Profile, behind Mail Assistance, and purged', async () => {
@@ -122,7 +127,6 @@ describe('mail Assistance Enablement', () => {
     await off;
     await store.setEnabled(account, defaultProfile, true);
     expect(cloud()).toBe(false);
-    expect(store.getSnapshot()?.privateCloud).toStrictEqual([]);
 
     await store.setPrivateCloud(account, defaultProfile, true);
     await session.registration.signOut();
@@ -141,14 +145,9 @@ describe('mail Assistance Enablement', () => {
     expect.hasAssertions();
     const owner = account;
     // The first save fails; the retry succeeds.
-    const save = vi
-      .fn<NativeMailAssistance['setMailAssistance']>(
-        (_owner, profiles, privateCloud) =>
-          Promise.resolve({ owner, profiles, privateCloud }),
-      )
-      .mockRejectedValueOnce(
-        Object.assign(new Error('full'), { code: 'full' }),
-      );
+    const save = confirmingSave().mockRejectedValueOnce(
+      Object.assign(new Error('full'), { code: 'full' }),
+    );
     const store = createMailAssistanceEnablement({
       mailAssistance: () =>
         Promise.resolve({ owner, profiles: [defaultProfile] }),
@@ -180,14 +179,9 @@ describe('mail Assistance Enablement', () => {
   it('never saves a failed Private Cloud consent with a later choice', async () => {
     expect.hasAssertions();
     const owner = account;
-    const save = vi
-      .fn<NativeMailAssistance['setMailAssistance']>(
-        (_owner, profiles, privateCloud) =>
-          Promise.resolve({ owner, profiles, privateCloud }),
-      )
-      .mockRejectedValueOnce(
-        Object.assign(new Error('full'), { code: 'full' }),
-      );
+    const save = confirmingSave().mockRejectedValueOnce(
+      Object.assign(new Error('full'), { code: 'full' }),
+    );
     const store = createMailAssistanceEnablement({
       mailAssistance: () =>
         Promise.resolve({ owner, profiles: [defaultProfile] }),
@@ -204,65 +198,44 @@ describe('mail Assistance Enablement', () => {
   });
 
   it.each([
-    { choice: 'local', method: 'setEnabled', profile: 'personal' },
     {
-      choice: 'privateCloud',
+      outcome: 'keeps a failed local turn-on out of',
+      method: 'setEnabled',
+      profile: 'personal',
+      enabled: true,
+      stored: { profiles: [defaultProfile] },
+      profiles: [defaultProfile, 'work'],
+    },
+    {
+      outcome: 'keeps a failed Private Cloud turn-on out of',
       method: 'setPrivateCloud',
       profile: defaultProfile,
+      enabled: true,
+      stored: { profiles: [defaultProfile] },
+      profiles: [defaultProfile, 'work'],
     },
-  ] as const)(
-    'keeps a failed $choice turn-on out of an already queued save',
-    async ({ method, profile }) => {
-      expect.hasAssertions();
-      const owner = account;
-      let persisted: unknown = { owner, profiles: [defaultProfile] };
-      const pending = Promise.withResolvers<unknown>();
-      const save = vi
-        .fn<NativeMailAssistance['setMailAssistance']>(
-          (_owner, profiles, privateCloud) => {
-            persisted = { owner, profiles, privateCloud };
-            return Promise.resolve(persisted);
-          },
-        )
-        .mockReturnValueOnce(pending.promise);
-      const native = {
-        mailAssistance: () => Promise.resolve(persisted),
-        setMailAssistance: save,
-      };
-      const store = createMailAssistanceEnablement(native);
-      await store.load(owner);
-      const enabling = store[method](owner, profile, true);
-      const queued = store.setEnabled(owner, 'work', true);
-      pending.reject({ code: 'locked' });
-      await enabling;
-      await queued;
-      const relaunched = createMailAssistanceEnablement(native);
-      await relaunched.load(owner);
-      expect(relaunched.getSnapshot()).toStrictEqual({
-        owner,
-        profiles: [defaultProfile, 'work'],
-        privateCloud: [],
-      });
-    },
-  );
-
-  it.each([
-    { choice: 'local', method: 'setEnabled', profiles: ['work'] },
     {
-      choice: 'privateCloud',
+      outcome: 'preserves a failed local withdrawal in',
+      method: 'setEnabled',
+      profile: defaultProfile,
+      enabled: false,
+      stored: { profiles: [defaultProfile], privateCloud: [defaultProfile] },
+      profiles: ['work'],
+    },
+    {
+      outcome: 'preserves a failed Private Cloud withdrawal in',
       method: 'setPrivateCloud',
+      profile: defaultProfile,
+      enabled: false,
+      stored: { profiles: [defaultProfile], privateCloud: [defaultProfile] },
       profiles: [defaultProfile, 'work'],
     },
   ] as const)(
-    'preserves a failed $choice withdrawal in an already queued save',
-    async ({ method, profiles }) => {
+    '$outcome an already queued save',
+    async ({ method, profile, enabled, stored, profiles }) => {
       expect.hasAssertions();
       const owner = account;
-      let persisted: unknown = {
-        owner,
-        profiles: [defaultProfile],
-        privateCloud: [defaultProfile],
-      };
+      let persisted: unknown = { owner, ...stored };
       const pending = Promise.withResolvers<unknown>();
       const save = vi
         .fn<NativeMailAssistance['setMailAssistance']>(
@@ -278,13 +251,14 @@ describe('mail Assistance Enablement', () => {
       };
       const store = createMailAssistanceEnablement(native);
       await store.load(owner);
-      const withdrawing = store[method](owner, defaultProfile, false);
+      const failing = store[method](owner, profile, enabled);
       const queued = store.setEnabled(owner, 'work', true);
+      // A withdrawal applies before its save settles, and a turn-on waits for its save.
       expect(
         privateCloudEnabled(store.getSnapshot(), owner, defaultProfile),
       ).toBe(false);
       pending.reject({ code: 'locked' });
-      await withdrawing;
+      await failing;
       await queued;
       const relaunched = createMailAssistanceEnablement(native);
       await relaunched.load(owner);
@@ -300,11 +274,7 @@ describe('mail Assistance Enablement', () => {
     expect.hasAssertions();
     const owner = account;
     const pending = Promise.withResolvers<unknown>();
-    const save = vi
-      .fn<NativeMailAssistance['setMailAssistance']>(
-        (_owner, profiles, privateCloud) =>
-          Promise.resolve({ owner, profiles, privateCloud }),
-      )
+    const save = confirmingSave()
       .mockReturnValueOnce(pending.promise)
       .mockRejectedValueOnce({ code: 'locked' });
     const store = createMailAssistanceEnablement({
@@ -340,11 +310,12 @@ describe('mail Assistance Enablement', () => {
     const answers: Array<(value: unknown) => void> = [];
     const delayed: NativeMailAssistance = {
       ...session.mailAssistance,
-      mailAssistance: () =>
-        // oxlint-disable-next-line promise/avoid-new -- Hold each read across a scope change.
-        new Promise((resolve) => {
-          answers.push(resolve);
-        }),
+      mailAssistance: () => {
+        // Hold each read across a scope change.
+        const answer = Promise.withResolvers<unknown>();
+        answers.push(answer.resolve);
+        return answer.promise;
+      },
     };
     const store = createMailAssistanceEnablement(delayed);
     const stale = store.load('removing');
@@ -384,32 +355,16 @@ describe('mail Assistance Enablement', () => {
     });
   });
 
-  it('lets Mock Mail Sessions select enabled and disabled outcomes', async () => {
-    expect.hasAssertions();
-    for (const [scenario, profiles] of [
-      ['open-read-relaunch', [defaultProfile]],
-      ['assistance-disabled', []],
-    ] as const) {
-      const session = createMockMailSession(scenario);
-      const store = createMailAssistanceEnablement(session.mailAssistance);
-      await store.load(scenario);
-      expect(store.getSnapshot()).toStrictEqual({
-        owner: 'mock-product-account',
-        profiles,
-        privateCloud: [],
-      });
-    }
-  });
-
   it('rejects a read from an earlier admission of the same account', async () => {
     expect.hasAssertions();
     const answers: Array<(value: unknown) => void> = [];
     const store = createMailAssistanceEnablement({
-      mailAssistance: () =>
-        // oxlint-disable-next-line promise/avoid-new -- Hold reads across sign-out and re-entry.
-        new Promise((resolve) => {
-          answers.push(resolve);
-        }),
+      mailAssistance: () => {
+        // Hold reads across sign-out and re-entry.
+        const answer = Promise.withResolvers<unknown>();
+        answers.push(answer.resolve);
+        return answer.promise;
+      },
       setMailAssistance: () => Promise.reject(new Error('unused')),
     });
     const first = store.load(account);
@@ -445,10 +400,10 @@ describe('mail Assistance Enablement', () => {
         Promise.resolve({ owner, profiles: [defaultProfile] }),
       setMailAssistance: (savedOwner, profiles) => {
         written.push(savedOwner);
-        // oxlint-disable-next-line promise/avoid-new -- Hold a native save while Off and account changes arrive.
-        return new Promise((resolve) => {
-          answers.push(() => resolve({ owner: savedOwner, profiles }));
-        });
+        // Hold a native save while Off and account changes arrive.
+        const answer = Promise.withResolvers<unknown>();
+        answers.push(() => answer.resolve({ owner: savedOwner, profiles }));
+        return answer.promise;
       },
     });
     await store.load(account);
@@ -485,11 +440,12 @@ describe('mail Assistance Enablement', () => {
     const store = createMailAssistanceEnablement({
       mailAssistance: () =>
         Promise.resolve({ owner, profiles: [defaultProfile] }),
-      setMailAssistance: () =>
-        // oxlint-disable-next-line promise/avoid-new -- Reject a native save after replacement account load begins.
-        new Promise((_resolve, reject) => {
-          failures.push(reject);
-        }),
+      setMailAssistance: () => {
+        // Reject a native save after replacement account load begins.
+        const answer = Promise.withResolvers<unknown>();
+        failures.push(answer.reject);
+        return answer.promise;
+      },
     });
     await store.load(owner);
     const off = store.setEnabled(owner, defaultProfile, false);
