@@ -916,10 +916,12 @@ enum GmailTransport {
   @TaskLocal static var submissionAllowed: (@MainActor @Sendable () -> Bool)?
   // Given while a provider read runs, receives how many bytes of its response have arrived.
   @TaskLocal static var progress: (@Sendable (Int) -> Void)?
+  // The most bytes a response may have. Only a read of an original source raises it.
+  @TaskLocal static var limit = 40 * 1024 * 1024
 
   static func send(
     token: String?, url: URL, body: Data?, session: URLSession,
-    limit: Int = 40 * 1024 * 1024, contentType: String = "application/json",
+    limit: Int = GmailTransport.limit, contentType: String = "application/json",
     method: String = "POST", headers: [String: String] = [:]
   ) async throws -> (Int, Data) {
     var request = URLRequest(url: url)

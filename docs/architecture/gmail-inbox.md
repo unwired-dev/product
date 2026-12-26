@@ -527,7 +527,8 @@ or saving clears only the live download attempt and offers explicit reacquisitio
 owner/controller fences preserve replacement work.
 
 The native credentialed transport caps responses at 40 MiB while receiving them,
-including unknown-length responses. TypeScript validates base64url and the exact
+including unknown-length responses. Only the Swift client's read of an original source
+raises the cap, to what a 40 MiB message takes as base64url. TypeScript validates base64url and the exact
 25 MiB-bounded decoded size; native storage independently validates that size.
 Host adapters forward Effect interruption through an opaque request identifier to
 cancel the owning native task and URLSession transfer. Registration refresh checks

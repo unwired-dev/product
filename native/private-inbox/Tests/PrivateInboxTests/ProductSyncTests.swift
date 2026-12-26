@@ -714,6 +714,40 @@ extension PrivateInboxTests {
     #expect(refusal?.status == 429 && refusal?.body == body)
   }
 
+  // Gmail sends the original as base64url inside JSON, a third larger than the message.
+  @Test @MainActor func gmailSourcesReachTheMessageLimit() async throws {
+    let keys = device()
+    let account = "account-synthetic-product-subject"
+    defer { remove(keys, accounts: [account]) }
+    let google = SyntheticGoogleRegistrationProvider()
+    google.scopes = [RegistrationStore.gmailScope]
+    let store = SyntheticProductSyncBackend().store(keys: keys, google: google)
+    _ = try await store.signInIdentity(.google, hint: false)
+    try store.saveIdentity(replacing: true)
+    try await store.connectIdentity(.establish)
+    _ = try store.createKeyRing()
+    try store.recordInitialization(true)
+    _ = try await store.signInMailbox(nil, suggest: false)
+    _ = try await store.verifyGmail()
+    try store.storeMailbox()
+    let id = try #require(try store.load()?.connections.first?.id)
+    let mailbox = try SessionVault(store).mailbox(
+      account: account, connection: id, profile: "default")
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.protocolClasses = [LargestSourceHTTP.self]
+    let session = URLSession(configuration: configuration)
+    defer { session.invalidateAndCancel() }
+    // The real transport answers this request.
+    google.beforeGmail = {
+      do {
+        google.gmailResponse = try await GmailTransport.send(
+          token: "synthetic-access", url: try #require(google.gmailRequests.last), body: nil,
+          session: session)
+      } catch { google.gmailFailure = error }
+    }
+    #expect(try await mailbox.source(id: "42").count == LargestSourceHTTP.size)
+  }
+
   // A mailbox that is removed and added again keeps its connection identifier, but none of the
   // Categories its earlier connection stored.
   @Test @MainActor func messageCategoriesBelongToOneConnectionEpoch() async throws {
@@ -1664,4 +1698,20 @@ extension PrivateInboxTests {
   // - savedAccountPromptsPurgeRevokedDevicesBeforeCancellation and
   //   appleRestoreLearnsOfRevocationFromTheDeviceCredentialAlone: "purges a revoked … device before
   //   any prompt, and skips the check offline"
+}
+
+// Answers a Gmail raw read with the largest message the app accepts.
+private final class LargestSourceHTTP: URLProtocol, @unchecked Sendable {
+  static let size = 40 * 1024 * 1024
+  override static func canInit(with request: URLRequest) -> Bool { true }
+  override static func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+  override func startLoading() {
+    let raw = String(repeating: "A", count: (Self.size * 4 + 2) / 3)
+    let response = HTTPURLResponse(
+      url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!
+    client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+    client?.urlProtocol(self, didLoad: Data(#"{"id":"42","raw":"\#(raw)"}"#.utf8))
+    client?.urlProtocolDidFinishLoading(self)
+  }
+  override func stopLoading() {}
 }
