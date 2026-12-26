@@ -1,5 +1,4 @@
 import { setImmediate } from 'node:timers/promises';
-import { deflateSync } from 'node:zlib';
 
 import {
   labelImagePlaceholders,
@@ -19,6 +18,12 @@ import {
 } from '../src/link-inspection.ts';
 import { SemanticDocumentSchema } from '../src/semantic-document.ts';
 import { createSyntheticGmail } from '../src/testing/gmail-mailbox.ts';
+import {
+  ascii,
+  chunk,
+  pngBytes as png,
+  u32,
+} from './remote-content-fixture.ts';
 
 const parseJson = Schema.decodeSync(
   Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
@@ -43,35 +48,6 @@ const rich = (state: MessageBodyState | undefined) => {
   return state.presentation.rich;
 };
 
-const ascii = (text: string) => [...Buffer.from(text, 'latin1')];
-const u32 = (value: number) => {
-  const bytes = Buffer.alloc(4);
-  bytes.writeUInt32BE(value);
-  return [...bytes];
-};
-/* oxlint-disable no-bitwise -- PNG fixtures require their binary CRC. */
-const crc32 = (bytes: readonly number[]) => {
-  let crc = 4_294_967_295;
-  for (const byte of bytes) {
-    crc ^= byte;
-    for (let bit = 0; bit < 8; bit += 1) {
-      crc = (crc >>> 1) ^ ((crc & 1) === 0 ? 0 : 3_988_292_384);
-    }
-  }
-  return (crc ^ 4_294_967_295) >>> 0;
-};
-/* oxlint-enable no-bitwise */
-const chunk = (type: string, data: readonly number[]) => {
-  const content = [...ascii(type), ...data];
-  return [...u32(data.length), ...content, ...u32(crc32(content))];
-};
-const emptyIdat = [...deflateSync(Buffer.alloc(5))];
-const png = (width: number, height: number) => [
-  ...ascii('\u0089PNG\r\n\u001A\n'),
-  ...chunk('IHDR', [...u32(width), ...u32(height), 8, 6, 0, 0, 0]),
-  ...chunk('IDAT', emptyIdat),
-  ...chunk('IEND', []),
-];
 // Two image descriptors (44) between the header and the trailer (59) make an animation.
 const frame = [44, 0, 0, 0, 0, 2, 0, 2, 0, 0, 2, 2, 68, 1, 0];
 const animatedGif = [

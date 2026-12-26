@@ -36,6 +36,7 @@ import {
   createSyntheticGmail,
   notesText,
 } from '../src/testing/gmail-mailbox.ts';
+import { pngBytes } from './remote-content-fixture.ts';
 
 // Two Mailbox Connections of one Product Account; mail is received in the second.
 const alex = {
@@ -101,35 +102,7 @@ const completed = (asset: Asset | undefined) => {
   return asset;
 };
 
-/* oxlint-disable no-bitwise -- PNG checksums, as in the rich reader tests. */
-const u32 = (value: number) => [
-  (value >>> 24) & 255,
-  (value >>> 16) & 255,
-  (value >>> 8) & 255,
-  value & 255,
-];
-const crc32 = (bytes: readonly number[]) => {
-  let crc = 4_294_967_295;
-  for (const byte of bytes) {
-    crc ^= byte;
-    for (let bit = 0; bit < 8; bit += 1) {
-      crc = (crc >>> 1) ^ ((crc & 1) === 0 ? 0 : 3_988_292_384);
-    }
-  }
-  return (crc ^ 4_294_967_295) >>> 0;
-};
-/* oxlint-enable no-bitwise */
-const ascii = (text: string) => [...text].map((ch) => ch.codePointAt(0) ?? 0);
-const chunk = (type: string, data: readonly number[]) => {
-  const content = [...ascii(type), ...data];
-  return [...u32(data.length), ...content, ...u32(crc32(content))];
-};
-const logo = [
-  ...ascii('\u0089PNG\r\n\u001A\n'),
-  ...chunk('IHDR', [...u32(4), ...u32(3), 8, 6, 0, 0, 0]),
-  ...chunk('IDAT', [...deflateSync(Buffer.alloc((4 * 4 + 1) * 3))]),
-  ...chunk('IEND', []),
-];
+const logo = pngBytes(4, 3, [...deflateSync(Buffer.alloc((4 * 4 + 1) * 3))]);
 const report = [...Buffer.from('%PDF-1.7 synthetic report')];
 
 const headers = {
