@@ -91,6 +91,20 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages {
   func forgetAnsweredMessage() {
     text = text.replacing(#""message":"m1","#, with: "").replacing(#","message":"m1""#, with: "")
   }
+  /// Older builds of the React Native apps read a time in a named zone as UTC, and left no mark.
+  func misreadAnsweredTimes() throws {
+    var fields = try #require(
+      JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
+    var responses = try #require(fields["responses"] as? [[String: Any]])
+    responses[0]["zoned"] = nil
+    for key in ["start", "end"] {
+      var time = try #require(responses[0][key] as? [String: Any])
+      time["at"] = try #require(time["at"] as? Double) - 8 * 3_600_000
+      responses[0][key] = time
+    }
+    fields["responses"] = responses
+    text = String(decoding: try JSONSerialization.data(withJSONObject: fields), as: UTF8.self)
+  }
   // Runs while a read of the same task is under way, which then returns the document it started
   // with. The worker reads in tasks of its own.
   @TaskLocal static var duringRead: (@MainActor @Sendable () async -> Void)?
@@ -843,20 +857,28 @@ func unknownDeliveryFollowsAnotherWindow(query: String, checking: Bool) async th
   #expect(spoken.count == 3 && vault.submissions.count == (checking ? 1 : 2))
 }
 
+private enum SavedAnswer { case current, withoutMessage, misread }
+
 // Another organizer can use the same UID, and the record names only the message it answered.
 @Test(
   .hangLimit,
   arguments: [
-    ("ATTENDEE;RSVP=TRUE", "ATTENDEE", false, true),
-    ("pat@example.org", "PAT@example.org", false, true),
-    ("mailto:pat@example.org", "mailto:sam@example.org", false, false),
-    ("20261103T120000", "20261104T120000", false, false),
-    ("PT1H", "PT2H", false, false),
-    ("DURATION:PT1H", "DURATION:PT1H\nRRULE:FREQ=WEEKLY;COUNT=4", false, false),
-    ("ATTENDEE;RSVP=TRUE", "ATTENDEE", true, false),
-  ]) @MainActor
-func consentRepeatsOnlyTheSameMeeting(
-  part: String, replacement: String, legacy: Bool, same: Bool
+    ("ATTENDEE;RSVP=TRUE", "ATTENDEE", .current, true),
+    ("pat@example.org", "PAT@example.org", .current, true),
+    ("mailto:pat@example.org", "mailto:sam@example.org", .current, false),
+    ("20261103T120000", "20261104T120000", .current, false),
+    ("PT1H", "PT2H", .current, false),
+    ("DURATION:PT1H", "DURATION:PT1H\nRRULE:FREQ=WEEKLY;COUNT=4", .current, false),
+    ("ATTENDEE;RSVP=TRUE", "ATTENDEE", .withoutMessage, false),
+    ("ATTENDEE;RSVP=TRUE", "ATTENDEE", .misread, true),
+    // Another meeting, at the time that the record wrongly holds.
+    (
+      "DTSTART;TZID=Pacific Standard Time:20261103T120000", "DTSTART:20261103T120000Z", .misread,
+      false
+    ),
+  ] as [(String, String, SavedAnswer, Bool)]) @MainActor
+private func consentRepeatsOnlyTheSameMeeting(
+  part: String, replacement: String, saved: SavedAnswer, same: Bool
 ) async throws {
   let vault = DeliveryFixture()
   vault.answer = .unknown
@@ -864,9 +886,13 @@ func consentRepeatsOnlyTheSameMeeting(
   let outbox = vault.reopen()
   _ = try await outbox.respond(.accepted, to: letters.open())
   await letters.receive(invitation.replacing(part, with: replacement))
-  if legacy { await letters.forgetAnsweredMessage() }
+  switch saved {
+  case .current: break
+  case .withoutMessage: await letters.forgetAnsweredMessage()
+  case .misread: try await letters.misreadAnsweredTimes()
+  }
   let record = try #require(try await letters.invitationHistory().1.first)
-  #expect((record.message == nil) == legacy)
+  #expect((record.message == nil) == (saved == .withoutMessage))
 
   let copy = try await letters.open()
   #expect(copy.context?.row.message.id == "m2")

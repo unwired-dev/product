@@ -188,9 +188,9 @@ extension OutboxProcessor {
   ) async -> Bool {
     guard let message = record.message else { return false }
     if message == context.row.message.id { return true }
-    guard record.start == event.start, record.end == event.end,
-      let calendar = try? await context.worker.cachedBody(message, readOnly: true)?.calendar,
-      let answered = try? Invitation(calendar)
+    guard let calendar = try? await context.worker.cachedBody(message, readOnly: true)?.calendar,
+      let answered = try? Invitation(calendar), answered.start == event.start,
+      answered.end == event.end
     else { return false }
     // An answer to one meeting does not cover a series that starts with it.
     return answered.organizer.lowercased() == event.organizer.lowercased()
