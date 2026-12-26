@@ -412,7 +412,7 @@ function Responding({
       return;
     }
     const question = askInSheet(anchor.current, {
-      title: t('invitation.respondAgainTitle'),
+      title: t('invitation.respondAgainTitle', { context: 'mac' }),
       detail: t('invitation.respondAgainDetail', {
         provider,
         choice: t(`invitation.${invitationChoiceKeys[choice]}`),
