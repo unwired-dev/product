@@ -490,11 +490,11 @@ import SwiftUI
           }
           let stores = try stores(session, adapter)
           if refresh?.matches(account: account, scopes: stores.map(\.scope)) == true { return }
-          let drafts = try coordinator.drafts {
+          let outbox = try coordinator.outbox {
             try DraftRepository(adapter.drafts(account: account))
           }
           let policy = NotificationPolicy(
-            adapter, account: account, drafts: drafts, failed: reporting.record
+            adapter, account: account, drafts: outbox.repository, failed: reporting.record
           ) { [catalog] in
             catalog.text($0, values: $1)
           }
@@ -508,7 +508,6 @@ import SwiftUI
                   await policy.arrived($0, in: store.scope)
                 }, waits: gmailWaits)
           }
-          let outbox = try drafts.outbox()
           gmailWaits.keep(stores.map(\.scope))
           refresh = RefreshCoordinator(
             outbox: outbox, workers: workers, replacing: refresh,
@@ -575,7 +574,7 @@ import SwiftUI
     /// Whether the runtime misses a new password. After another change it cannot keep its Outbox, so
     /// a running activation first waits for the answers to the messages that it is sending.
     private var outdated: Bool {
-      guard let refresh, refresh.drafts.isCurrent, let adapter,
+      guard let refresh, refresh.outbox.isCurrent, let adapter,
         case .account(let session) = try? adapter.state(),
         let stores = try? stores(session, adapter)
       else { return false }

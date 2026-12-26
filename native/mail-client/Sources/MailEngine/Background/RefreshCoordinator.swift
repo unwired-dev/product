@@ -67,7 +67,7 @@ import Synchronization
   private let refusals: RefusedMail
 
   /// The workers that the next runtime can keep, with their requests, failures and history.
-  public var reusable: [MailboxWorker] { outbox.vault.isCurrent ? all : [] }
+  public var reusable: [MailboxWorker] { outbox.isCurrent ? all : [] }
 
   /// Retires the `previous` runtime, except for the workers that this one keeps.
   public init(

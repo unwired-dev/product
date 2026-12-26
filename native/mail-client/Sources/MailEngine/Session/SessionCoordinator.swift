@@ -30,27 +30,27 @@ extension IMAPLogin {
   private let vault: any SessionOperations
   private let waits: GmailWaits
   public let refusals = RefusedMail()
-  private var drafts: DraftRepository?
+  private var outbox: OutboxProcessor?
 
   public init(_ vault: any SessionOperations, waits: GmailWaits = GmailWaits()) {
     self.vault = vault
     self.waits = waits
   }
 
-  /// The account's Drafts and Outbox, which `open` replaces only when their access has ended. A
-  /// runtime can end before the next one starts, and another Outbox would offer Try Again for a
-  /// message whose provider has not answered this one yet.
-  public func drafts(_ open: () throws -> DraftRepository) rethrows -> DraftRepository {
-    if let drafts, drafts.isCurrent { return drafts }
-    let opened = try open()
-    drafts = opened
+  /// The account's Outbox, which one with the Drafts from `open` replaces only when its access has
+  /// ended. A runtime can end before the next one starts, and only this Outbox knows of an answer
+  /// that is still to come or was not saved. Another one would offer Try Again for that message.
+  public func outbox(_ open: () throws -> DraftRepository) throws -> OutboxProcessor {
+    if let outbox, outbox.isCurrent { return outbox }
+    let opened = try open().outbox()
+    outbox = opened
     return opened
   }
 
   /// Forgets what belongs to an account that ended, also when it ended outside a command.
   public func accountEnded() {
     refusals.clear()
-    drafts = nil
+    outbox = nil
   }
 
   private func perform(

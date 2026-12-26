@@ -1,3 +1,4 @@
+@testable import AppleAdapters
 import Foundation
 import MailContent
 import MailDomain
@@ -1327,17 +1328,60 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
   #expect(vault.claims == [entry.id] && vault.submissions == [entry.message])
 }
 
+@MainActor private func syntheticSession() -> SessionCoordinator {
+  let store = RegistrationStore(
+    keys: DeviceKeychain(service: "dev.unwired.send.tests"), deployment: "", clientID: "",
+    provider: NativeGoogleRegistrationProvider(clientID: "", presentation: { nil }),
+    connect: { _, _, _ in throw RegistrationError.unavailable })
+  return SessionCoordinator(AppleSession(SessionVault(store)))
+}
+
+// Only the processor knows that the SMTP server accepted the message. A failed restoration then
+// drops the runtime.
+@Test(.hangLimit) @MainActor func aFailedRestorationKeepsAnAcceptanceThatWasNotSaved()
+  async throws
+{
+  let vault = DeliveryFixture()
+  vault.provider = .imap
+  let entry = try await vault.admit()
+  let session = syntheticSession()
+  func runtime() throws -> RefreshCoordinator {
+    RefreshCoordinator(
+      outbox: try session.outbox { DraftRepository(vault) }, workers: [],
+      hold: { _ in false }, release: {}, route: { _ in nil }, reconcile: { _ in })
+  }
+  vault.interrupt = { [weak vault] _ in vault?.submissions.isEmpty == false }
+  var current: RefreshCoordinator? = try runtime()
+  weak let outbox = current?.outbox
+  await current?.resumeDelivery(foreground: true)
+  #expect(vault.submissions == [entry.message])
+  current?.retire()
+  current = nil
+  vault.interrupt = nil
+
+  current = try runtime()
+  await current?.resumeDelivery(foreground: true)
+  #expect(try await current?.outbox.list(profile: "personal").map(\.state) == [.filing])
+  #expect(vault.submissions == [entry.message])
+
+  current?.retire()
+  current = nil
+  #expect(outbox != nil)
+  session.accountEnded()
+  #expect(outbox == nil)
+}
+
 // A new password replaces the runtime while Gmail has not answered another mailbox's message. A
 // failed restoration drops the runtime before the next one starts.
 @Test(.hangLimit, arguments: [false, true]) @MainActor
 func aReplacedRuntimeKeepsAnUnansweredSubmission(dropped: Bool) async throws {
   let vault = DeliveryFixture()
   let entry = try await vault.admit()
-  let outbox = try DraftRepository(vault).outbox()
-  func runtime(replacing previous: RefreshCoordinator? = nil) -> RefreshCoordinator {
+  let session = syntheticSession()
+  func runtime(replacing previous: RefreshCoordinator? = nil) throws -> RefreshCoordinator {
     RefreshCoordinator(
-      outbox: outbox, workers: [], replacing: previous, hold: { _ in false }, release: {},
-      route: { _ in nil },
+      outbox: try session.outbox { DraftRepository(vault) }, workers: [],
+      replacing: previous, hold: { _ in false }, release: {}, route: { _ in nil },
       reconcile: { _ in })
   }
   let (submitted, submit) = AsyncStream.makeStream(of: Void.self)
@@ -1346,12 +1390,12 @@ func aReplacedRuntimeKeepsAnUnansweredSubmission(dropped: Bool) async throws {
     submit.finish()
     for await _ in answered {}
   }
-  let first = runtime()
+  let first = try runtime()
   let activation = Task { await first.resumeDelivery(foreground: true) }
   for await _ in submitted {}
 
   if dropped { first.retire() }
-  let second = runtime(replacing: dropped ? nil : first)
+  let second = try runtime(replacing: dropped ? nil : first)
   defer { second.retire() }
   let takeover = Task { await second.resumeDelivery(foreground: true) }
   try await Task.sleep(for: .milliseconds(100))
