@@ -88,6 +88,8 @@ export default buildOxlintConfig({
           'node/no-sync': 'allow',
           // Conflicts with vitest/prefer-strict-boolean-matchers.
           'vitest/prefer-to-be-falsy': 'allow',
+          // Conflicts with vitest/prefer-called-once.
+          'vitest/prefer-called-times': 'allow',
         },
       },
     ],

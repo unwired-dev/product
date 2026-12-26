@@ -47,7 +47,7 @@ import {
   useConnectionColors,
   useConnectionOrder,
 } from './connection-colors.tsx';
-import { Button, Notice } from './design.tsx';
+import { AnnouncedAlert, Button, Notice } from './design.tsx';
 import {
   ErrorReportingContext,
   ErrorReportingDestination,
@@ -576,11 +576,10 @@ function SettingsPage({
           <SettingsGroup>
             <SettingsBlock>
               {failed ? (
-                <Label
-                  accessibilityRole="alert"
+                <AnnouncedAlert
                   style={[styles.text, { color: colors.textPrimary }]}>
                   {t('registration.setupFailed')}
-                </Label>
+                </AnnouncedAlert>
               ) : null}
               {signIn}
               {actions.retry ? button(t('common.retry'), store.restore) : null}
@@ -753,11 +752,10 @@ function RegistrationPage({
             />
           ) : null}
           {failed ? (
-            <Label
-              accessibilityRole="alert"
+            <AnnouncedAlert
               style={[styles.text, { color: colors.textPrimary }]}>
               {t('registration.setupFailed')}
-            </Label>
+            </AnnouncedAlert>
           ) : null}
           {actions.firstMailbox ? (
             <FirstMailbox

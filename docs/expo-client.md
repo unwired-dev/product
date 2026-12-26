@@ -516,7 +516,9 @@ the default, and Compact for the window's Mail Profile. Compact lets a Thread-li
 row's subject wrap and keeps one preview line at every text size; Comfortable keeps
 the row the core Inbox frames draw. Density is a synchronized Mail Workflow
 Preference: it is stored encrypted on the device and reaches the Profile's other
-Trusted Devices through [Private Sync](private-product-sync.md).
+Trusted Devices through [Private Sync](private-product-sync.md). A choice storage
+refuses shows that it was not saved, with **Try Again**, and so does an alert for a
+refused change in the sidebar's Edit mode.
 
 The default Gmail registration journey checks both pages on iPhone and iPad,
 across a change of the device's appearance and a relaunch

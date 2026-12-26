@@ -14,6 +14,7 @@ import { View } from 'react-native';
 import { InvitationCard } from './invitation.tsx';
 import { styles } from './message-body-styles.ts';
 import {
+  AssistanceRow,
   BodyLoading,
   BodyUnavailable,
   LinkConfirmationContext,
@@ -107,7 +108,7 @@ export function ImapMessageBody({
   }
   return (
     <View style={styles.body}>
-      <View style={styles.assistance}>
+      <AssistanceRow>
         <MessageSummary
           source={inbox}
           id={id}
@@ -119,7 +120,7 @@ export function ImapMessageBody({
           id={id}
           body={body.presentation.readable}
         />
-      </View>
+      </AssistanceRow>
       <InvitationCard
         inbox={inbox}
         id={id}

@@ -6,6 +6,7 @@ import type { RegistrationScenario } from '@private-email/mail-core/testing/regi
 import { english } from '@private-email/localization';
 import { createBlockedSenders } from '@private-email/mail-core/blocked-senders';
 import { ownerOf } from '@private-email/mail-core/drafts';
+import { createInboxPreferences } from '@private-email/mail-core/inbox-preferences';
 import { createInboxStore } from '@private-email/mail-core/inbox-store';
 import { createMailboxes } from '@private-email/mail-core/mailboxes';
 import { createNotifications } from '@private-email/mail-core/notifications';
@@ -44,6 +45,7 @@ import {
   AppState,
   Dimensions,
   StyleSheet,
+  Text,
   TextInput,
   TurboModuleRegistry,
 } from 'react-native';
@@ -54,6 +56,7 @@ import type { MailboxView } from '../src/sidebar.tsx';
 import { BlockedSendersContext } from '../src/blocked-senders.tsx';
 import { CommandPaletteProvider } from '../src/command-palette.tsx';
 import { Inbox } from '../src/inbox.tsx';
+import { InboxPreferencesContext } from '../src/list-density.tsx';
 import { MailboxesContext } from '../src/mailbox-state.ts';
 import { InboxProvider } from '../src/mailbox.tsx';
 import { MessageDetail } from '../src/message-detail.tsx';
@@ -283,6 +286,13 @@ const openDevice = async (name: string) => {
       }),
     );
   });
+};
+
+// A Keychain that is locked refuses the write.
+const refuseWhen = (refusing: boolean) => {
+  if (refusing) {
+    throw Object.assign(new Error('locked'), { code: 'locked' });
+  }
 };
 
 describe('product registration', () => {
@@ -1296,6 +1306,39 @@ describe('product registration', () => {
     await expect(
       screen.findByText('After foreground verification'),
     ).resolves.toBeVisible();
+  });
+
+  it('announces a sign-in that could not finish', async () => {
+    expect.hasAssertions();
+    jest.spyOn(console, 'error').mockReturnValue(undefined);
+    const synthetic = await createRegistrationScenario('registration-success');
+    await render(
+      <RegistrationGate
+        store={started(
+          createRegistration({
+            ...synthetic.vault,
+            signInIdentity: () =>
+              Promise.reject(
+                Object.assign(new Error('Synthetic'), { code: 'unavailable' }),
+              ),
+          }),
+        )}
+        preview={false}>
+        {null}
+      </RegistrationGate>,
+    );
+    await continueToSignIn();
+    const announce = jest.mocked(AccessibilityInfo.announceForAccessibility);
+    announce.mockClear();
+    await act(async () => {
+      await fireEvent.press(
+        await screen.findByRole('button', { name: 'Sign in with Google' }),
+      );
+    });
+    const failure =
+      'Setup could not finish. Try again to resume your saved setup.';
+    await expect(screen.findByText(failure)).resolves.toBeVisible();
+    expect(announce.mock.calls).toStrictEqual([[failure]]);
   });
 
   it('retains setup after declined consent and connects a reselected Gmail account after remount', async () => {
@@ -3925,6 +3968,7 @@ describe('product registration', () => {
       badgeSoundOff: [] as readonly string[],
     };
     const owners: string[] = [];
+    let refusing = true;
     const notifications = createNotifications(
       {
         notificationSettings: () => Promise.resolve({ ...device }),
@@ -3933,10 +3977,11 @@ describe('product registration', () => {
         setNotificationBadge: () => Promise.resolve({ ...device }),
         setNotificationSound: () => Promise.resolve({ ...device }),
         // Only turning a switch off is exercised here.
-        setNotificationProfile: (owner, profile) => {
+        setNotificationProfile: async (owner, profile) => {
+          refuseWhen(refusing);
           owners.push(owner);
           device.badgeSoundOff = [...device.badgeSoundOff, profile];
-          return Promise.resolve({ ...device });
+          return { ...device };
         },
         setBadgeCount: () => Promise.resolve(null),
         openNotificationSettings: () => Promise.resolve(null),
@@ -3969,9 +4014,17 @@ describe('product registration', () => {
       on: primary().props.value,
       detail: screen.getByText('Badge and sound') !== null,
     };
+    // A choice this device could not save says so, and Try Again saves it.
+    jest.spyOn(console, 'error').mockReturnValue(undefined);
     await act(async () => {
       await fireEvent(primary(), 'valueChange', false);
     });
+    const unsaved =
+      'Your change wasn’t saved on this device. Choose Try Again.';
+    expect(screen.getByRole('alert', { name: unsaved })).toBeOnTheScreen();
+    refusing = false;
+    await fireEvent.press(screen.getByRole('button', { name: 'Try Again' }));
+    expect(screen.queryByText(unsaved)).toBeNull();
     const off = {
       value: primary().props.value,
       saved: device.badgeSoundOff,
@@ -4451,6 +4504,98 @@ describe('product registration', () => {
     await waitFor(() => {
       expect(row()).toHaveAccessibilityValue({ text: 'Pat Example Ltd USA' });
     });
+
+    // Opened again before a save is refused, the editor shows the stored signature again, or the
+    // text typed since.
+    jest.restoreAllMocks();
+    const refuseReopened = async (typeSince: () => Promise<unknown>) => {
+      synthetic.backend.offline = true;
+      const refused = hold();
+      await enter('Lee');
+      await fireEvent.press(row('other@example.invalid'));
+      await fireEvent.press(row());
+      expect(within(editor()).getByText('Lee')).toBeVisible();
+      await typeSince();
+      await act(async () => {
+        refused.resolve(undefined);
+      });
+      await waitFor(() => {
+        expect(store.getSnapshot().signatureFailure).toBeDefined();
+      });
+      synthetic.backend.offline = false;
+    };
+    await refuseReopened(() => Promise.resolve());
+    const restored = within(editor()).queryByText('Pat Example Ltd USA');
+    await refuseReopened(async () => {
+      await fireEvent(editor(), 'focus');
+      await fireEvent.changeText(editor(), 'Lee Example');
+    });
+    expect([
+      restored,
+      within(editor()).queryByText('Lee Example'),
+    ]).not.toContain(null);
+  });
+
+  it('drops a List density choice storage refused when Settings changes Profile', async () => {
+    expect.hasAssertions();
+    const { synthetic } = await connectedAccount();
+    const store = createRegistration(synthetic.relaunch());
+    let refusing = true;
+    const preferences = createInboxPreferences(
+      {
+        openInboxPreferences: async () => ({
+          owner: String(ownerOf(store.getSnapshot().snapshot)),
+          revision: 0,
+          document: null,
+        }),
+        commitInboxPreferences: async (owner, revision) => {
+          refuseWhen(refusing);
+          return { owner, revision: revision + 1 };
+        },
+      },
+      store,
+    );
+    // Opens Settings › Appearance for a Profile, as its window's Mailboxes does.
+    function Opener({ profile }: { readonly profile: string }) {
+      const account = useContext(AccountContext);
+      return (
+        <Text
+          onPress={() => {
+            account?.openAccount('appearance', undefined, { profile });
+          }}>
+          {`Open ${profile}`}
+        </Text>
+      );
+    }
+    const open = async (profile: string) => {
+      await fireEvent.press(
+        await screen.findByText(`Open ${profile}`, {
+          includeHiddenElements: true,
+        }),
+      );
+    };
+    await render(
+      <InboxPreferencesContext value={preferences}>
+        <RegistrationGate
+          store={started(store)}
+          preview={false}>
+          <ConnectedInbox />
+          <Opener profile={defaultProfile} />
+          <Opener profile="work" />
+        </RegistrationGate>
+      </InboxPreferencesContext>,
+    );
+    await open(defaultProfile);
+    jest.spyOn(console, 'error').mockReturnValue(undefined);
+    await fireEvent.press(
+      await screen.findByRole('button', { name: 'Compact' }),
+    );
+    refusing = false;
+    const retry = () => screen.queryByRole('button', { name: 'Try Again' });
+    expect(retry()).toBeOnTheScreen();
+    await open('work');
+    expect(screen.getByRole('button', { name: 'Compact' })).toBeOnTheScreen();
+    expect(retry()).toBeNull();
   });
 
   it('opens Settings over the Inbox, which keeps its state for the way back, and closes it on sign-out', async () => {

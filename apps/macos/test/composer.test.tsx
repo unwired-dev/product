@@ -78,6 +78,7 @@ import { AssistanceContext } from '../src/message-summary.tsx';
 import { AccountContext } from '../src/registration-gate.tsx';
 import { Mailboxes } from '../src/sidebar.tsx';
 import { TranslationContext } from '../src/translation.tsx';
+import { deferred } from './deferred.ts';
 import { documentStorage, templateStorage } from './document-storage.ts';
 import { chooseSheetButton, sheetShown } from './native-alert.ts';
 import { appleContacts } from './native-contacts.ts';
@@ -199,18 +200,6 @@ const answer = async (title: 'Save' | 'Don’t Save' | 'Cancel') => {
     chooseSheetButton(title);
   });
 };
-
-// A promise the test settles.
-function deferred() {
-  let settle: (value: unknown) => void = () => undefined;
-  let fail: (reason: unknown) => void = () => undefined;
-  // oxlint-disable-next-line promise/avoid-new -- Hold the native answer until the test settles it.
-  const promise = new Promise<unknown>((resolve, reject) => {
-    settle = resolve;
-    fail = reject;
-  });
-  return { promise, resolve: settle, reject: fail };
-}
 
 // A native model whose answers the test settles, recording each operation and its input.
 function scriptedDraftAssistance() {
@@ -638,6 +627,13 @@ async function journalImmediately(edit: () => Promise<void>, advanceMs = 2500) {
     jest.useRealTimers();
   }
 }
+
+// Storage that is locked refuses the write.
+const refuseWhen = (refusing: boolean) => {
+  if (refusing) {
+    throw Object.assign(new Error('locked'), { code: 'locked' });
+  }
+};
 
 describe('composing Drafts', () => {
   /* oxlint-disable vitest/max-expects -- Each journey proves one composer path end to end. */
@@ -3075,6 +3071,7 @@ describe('composing Drafts', () => {
     ];
     appleContacts.granted = true;
     const kept = { revision: 0, document: null as string | null };
+    let refusing = false;
     const preferences = createInboxPreferences(
       {
         openInboxPreferences: async () => ({
@@ -3082,6 +3079,7 @@ describe('composing Drafts', () => {
           ...kept,
         }),
         commitInboxPreferences: async (owner, revision, document) => {
+          refuseWhen(refusing);
           Object.assign(kept, { revision: revision + 1, document });
           return { owner, revision: kept.revision };
         },
@@ -3145,8 +3143,19 @@ describe('composing Drafts', () => {
 
       // Hidden, the address is no longer suggested in this Profile; the others stay, and the
       // field keeps its text.
+      // While storage refuses to hide it, a sheet says so, and Try Again hides it.
+      jest.spyOn(console, 'error').mockReturnValue(undefined);
+      refusing = true;
       await act(async () => {
         menu.onSelect({ nativeEvent: { id: 'hide\nanders@example.invalid' } });
+      });
+      expect(sheetShown()).toMatchObject({
+        title: 'Your change wasn’t saved on this device. Choose Try Again.',
+        buttons: ['Try Again', 'Cancel'],
+      });
+      refusing = false;
+      await act(async () => {
+        chooseSheetButton('Try Again');
       });
       expect(
         screen.queryByRole('button', {
@@ -7689,6 +7698,51 @@ describe('replying to and forwarding from the reader', () => {
     await drafts.save();
     expect(draftsOf(drafts.getSnapshot())).toHaveLength(1);
     expect(draftsOf(drafts.getSnapshot())[0]?.response?.kind).toBe('forward');
+  });
+
+  it('announces once that Drafts are locked, and a reply that did not open', async () => {
+    expect.hasAssertions();
+    jest.spyOn(console, 'error').mockReturnValue(undefined);
+    const registration = account(connected(['alex@example.invalid']));
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    const gmail = createSyntheticGmail({ messages: 0 });
+    const message = gmail.deliver({
+      subject: 'Plans',
+      content: { text: 'Reply to me.' },
+    });
+    const drafts = createDrafts(storage.native, registration);
+    const open = jest
+      .spyOn(storage.native, 'openDrafts')
+      .mockRejectedValue(
+        Object.assign(new Error('locked'), { code: 'locked' }),
+      );
+    const announce = jest.mocked(AccessibilityInfo.announceForAccessibility);
+    announce.mockClear();
+    await render(
+      <ReaderApp
+        drafts={drafts}
+        gmail={gmail}
+        message={message}
+        registration={registration}
+      />,
+    );
+    // The list and the reader both show it.
+    const locked = 'Drafts are locked. Unlock your device and try again.';
+    await waitFor(() => {
+      expect(screen.getAllByText(locked)).toHaveLength(2);
+    });
+    expect(announce.mock.calls).toStrictEqual([[locked]]);
+    open.mockRestore();
+    await act(() => drafts.load());
+    // Only the unexpected host rejection is substituted.
+    jest
+      .spyOn(drafts, 'create')
+      .mockRejectedValueOnce(new TypeError('Synthetic host failure'));
+    await press('Reply');
+    const failure =
+      'The reply or forward didn’t open. Choose Reply or Forward again.';
+    await expect(screen.findByText(failure)).resolves.toBeOnTheScreen();
+    expect(announce.mock.calls).toStrictEqual([[locked], [failure]]);
   });
   /* oxlint-enable vitest/max-expects */
 });

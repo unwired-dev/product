@@ -22,7 +22,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import type { SettingsDestination } from './settings.tsx';
 
 import { PopUp } from './composer-controls.tsx';
-import { Toast } from './design.tsx';
+import { Toast, useOutcomeAnnouncement } from './design.tsx';
 import { useLocalization } from './localization.ts';
 import { SettingsGroup, SettingsRow, SettingsRowButton } from './settings.tsx';
 import { textStyles, useConnectionPalette, usePalette } from './theme.ts';
@@ -91,6 +91,18 @@ export function ConnectionColorToast({
     store.getSnapshot,
   );
   const mailbox = mailboxes.find(({ id }) => id === chosen?.connection);
+  const open =
+    destination === 'connections' &&
+    chosen !== undefined &&
+    mailbox !== undefined &&
+    colorFailure === chosen.connection;
+  const failed = (connection: string) =>
+    connectionColorFailure(
+      t,
+      { chosen: chosen?.color, current: mailbox?.color },
+      connection,
+    );
+  useOutcomeAnnouncement(open ? failed(mailbox.address) : undefined, false);
   if (
     destination !== 'connections' ||
     chosen === undefined ||
@@ -98,15 +110,9 @@ export function ConnectionColorToast({
   ) {
     return null;
   }
-  const failed = (connection: string) =>
-    connectionColorFailure(
-      t,
-      { chosen: chosen.color, current: mailbox.color },
-      connection,
-    );
   return (
     <Toast
-      open={colorFailure === chosen.connection}
+      open={open}
       symbol="exclamationmark.triangle.fill"
       message={failed(t(`mailProviders.${mailbox.provider}`))}
       messageLabel={failed(mailbox.address)}
@@ -177,9 +183,11 @@ export function ConnectionOrderToast({
   readonly destination: SettingsDestination;
 }) {
   const { t } = useLocalization();
+  const open = destination === 'connections' && failed !== undefined;
+  useOutcomeAnnouncement(open ? t('mailboxes.orderFailed') : undefined, false);
   return (
     <Toast
-      open={destination === 'connections' && failed !== undefined}
+      open={open}
       symbol="exclamationmark.triangle.fill"
       message={t('mailboxes.orderFailed')}
       action={t('common.retry')}

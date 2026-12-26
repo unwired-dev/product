@@ -2,6 +2,7 @@ import type {
   MailboxConnection,
   MailProvider,
 } from '@private-email/mail-core/registration';
+import type { ReactNode } from 'react';
 
 import { createImapInbox } from '@private-email/mail-core/imap-inbox';
 import { createInboxStore } from '@private-email/mail-core/inbox-store';
@@ -9,7 +10,7 @@ import { createSyntheticGmail } from '@private-email/mail-core/testing/gmail-mai
 import { createSyntheticGraph } from '@private-email/mail-core/testing/graph-mailbox';
 import { createSyntheticImap } from '@private-email/mail-core/testing/imap-mailbox';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
-import { AccessibilityInfo } from 'react-native';
+import { AccessibilityInfo, Dimensions, View } from 'react-native';
 
 import { ImapMessageBody } from '../src/imap-message-body.tsx';
 import { OpenMessageContext } from '../src/invitation.tsx';
@@ -238,6 +239,20 @@ async function openedImap(connection: Partial<MailboxConnection>) {
   return { app, settings };
 }
 
+// The SwiftUI host that draws an invitation's responses, and the room it has.
+const responses = async () => {
+  const maybe = await screen.findByRole('button', { name: 'Maybe' });
+  let host = maybe.parent;
+  while (host !== null && host.props.testID !== 'host') {
+    host = host.parent;
+  }
+  const room = host?.parent;
+  if (!host || !room) {
+    throw new Error('Expected the responses’ host');
+  }
+  return { host, room };
+};
+
 describe('meeting invitations in the iPhone and iPad reader', () => {
   it('gives the organizer’s own time beneath the When time', async () => {
     expect.hasAssertions();
@@ -261,6 +276,52 @@ describe('meeting invitations in the iPhone and iPad reader', () => {
       ).resolves.toBeOnTheScreen();
     } finally {
       await app.unmount();
+    }
+  });
+
+  it('returns the stacked responses to one row once a smaller text size fits them', async () => {
+    expect.hasAssertions();
+    const swiftUi =
+      jest.requireMock<Record<string, unknown>>('@expo/ui/swift-ui');
+    const { Host, VStack } = swiftUi;
+    // The native views' measured sizes and column, which the shared mock leaves out.
+    Object.assign(swiftUi, {
+      Host: ({ children, ...props }: { readonly children: ReactNode }) => (
+        <View
+          testID="host"
+          {...props}>
+          {children}
+        </View>
+      ),
+      VStack: ({ children }: { readonly children: ReactNode }) => (
+        <View testID="column">{children}</View>
+      ),
+    });
+    const window = Dimensions.get('window');
+    const { app } = await opened(invitation(me));
+    const resize = (fontScale: number) =>
+      act(() => {
+        Dimensions.set({ window: { ...window, fontScale } });
+      });
+    const measure = async (row: number) => {
+      const { host } = await responses();
+      await fireEvent(host, 'layoutContent', { nativeEvent: { width: row } });
+    };
+    try {
+      await resize(1.35);
+      const { room } = await responses();
+      await fireEvent(room, 'layout', {
+        nativeEvent: { layout: { width: 300 } },
+      });
+      await measure(340);
+      expect(screen.getByTestId('column')).toBeOnTheScreen();
+      await resize(1);
+      await measure(280);
+      expect(screen.queryByTestId('column')).toBeNull();
+    } finally {
+      await app.unmount();
+      Object.assign(swiftUi, { Host, VStack });
+      Dimensions.set({ window });
     }
   });
 

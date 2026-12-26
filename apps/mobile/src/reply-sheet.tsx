@@ -174,7 +174,7 @@ export function ReplySheet({
   onClose,
 }: {
   readonly open: boolean;
-  readonly message: Readonly<{ sender: string; subject: string }>;
+  readonly message: Readonly<{ id: string; sender: string; subject: string }>;
   readonly onResponse: (kind: ResponseKind) => void;
   readonly onClose: () => void;
 }) {
@@ -188,17 +188,20 @@ export function ReplySheet({
   const drawn = (width - 2 * sheetMargin) / width;
   // The sheet fits its content; taller content scrolls inside the tallest detent iOS allows.
   const [height, setHeight] = useState<number>();
+  // A choice belongs to the message's id: marking it read or a sync while the sheet dismisses makes
+  // another object for the same message.
+  const { id: messageId } = message;
   const pending = useRef<
-    Readonly<{ message: typeof message; name: string }> | undefined
+    Readonly<{ messageId: string; name: string }> | undefined
   >(undefined);
-  const owner = useRef<typeof message | undefined>(undefined);
+  const owner = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
-    owner.current = message;
+    owner.current = messageId;
     return () => {
       owner.current = undefined;
       pending.current = undefined;
     };
-  }, [message]);
+  }, [messageId]);
   const thread = use(ThreadActionsContext);
   const actions = thread?.actions ?? [];
   const offered = thread?.offered;
@@ -226,10 +229,10 @@ export function ReplySheet({
     .map((group) => actions.filter((action) => action.group === group))
     .filter((group) => group.length > 0);
   const select = (name: string) => {
-    if (!open || owner.current !== message || pending.current !== undefined) {
+    if (!open || owner.current !== messageId || pending.current !== undefined) {
       return;
     }
-    pending.current = { message, name };
+    pending.current = { messageId, name };
     onClose();
   };
   return (
@@ -249,8 +252,8 @@ export function ReplySheet({
           pending.current = undefined;
           if (
             !open &&
-            owner.current === message &&
-            selected?.message === message
+            owner.current === messageId &&
+            selected?.messageId === messageId
           ) {
             [...tiles, ...actions]
               .find(({ name }) => name === selected.name)

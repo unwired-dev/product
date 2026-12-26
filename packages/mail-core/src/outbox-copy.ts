@@ -7,10 +7,11 @@ import type { MailProvider } from './registration-snapshot.ts';
 // Sent mailbox did not confirm it.
 export type OutboxCheck = 'idle' | 'checking' | 'unconfirmed';
 
-// An Outbox entry as hosts read it. `undo` is 'refused' while an Invitation Response storage
-// refused to take back still waits out its Undo Send Window.
+// An Outbox entry as hosts read it. `undo` is 'refused' while an Invitation Response or
+// unsubscribe request storage refused to take back still waits out its Undo Send Window, and
+// `undoRefusals` counts the refusals, so VoiceOver can say each one.
 export type OutboxSnapshotEntry = OutboxEntry &
-  Readonly<{ check: OutboxCheck; undo?: 'refused' }>;
+  Readonly<{ check: OutboxCheck; undo?: 'refused'; undoRefusals?: number }>;
 
 // The provider whose words a row uses; 'unlisted' when its connection is no longer listed.
 type CopyProvider = MailProvider | 'unlisted';
@@ -101,11 +102,11 @@ const responseStatus = ({
   problem,
   undo,
 }: OutboxSnapshotEntry) => {
-  if (invitation === undefined) {
-    return undefined;
+  if (undo === 'refused') {
+    return 'outbox.invitation.undoRefused';
   }
-  return undo === 'refused'
-    ? 'outbox.invitation.undoRefused'
+  return invitation === undefined
+    ? undefined
     : responseCopy.get(problem === undefined ? state : `${state} ${problem}`);
 };
 

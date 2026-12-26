@@ -2,25 +2,12 @@ import type { MarkRead } from '@private-email/mail-core/inbox-preferences';
 import type { MailProfile } from '@private-email/mail-core/registration';
 
 import { defaultProfile } from '@private-email/mail-core/registration';
-import {
-  createContext,
-  use,
-  useEffect,
-  useState,
-  useSyncExternalStore,
-} from 'react';
+import { createContext, use, useEffect, useSyncExternalStore } from 'react';
 
 import { PopUp } from './composer-controls.tsx';
-import { Label } from './label.tsx';
 import { useLocalization } from './localization.ts';
 import { readingPreferences } from './registration.ts';
-import {
-  settingsButton,
-  SettingsBlock,
-  SettingsGroup,
-  SettingsRow,
-} from './settings.tsx';
-import { textStyles, usePalette } from './theme.ts';
+import { SettingsGroup, SettingsRow, useSavedChoice } from './settings.tsx';
 
 // Each Mail Profile's reading preferences, which tests replace.
 export const ReadingPreferencesContext = createContext(readingPreferences);
@@ -54,7 +41,6 @@ export function MarkReadSettings({
   readonly profiles: readonly MailProfile[];
 }) {
   const { t } = useLocalization();
-  const colors = usePalette();
   const store = use(ReadingPreferencesContext);
   const all = [
     { id: defaultProfile, name: t('profiles.primary') },
@@ -63,14 +49,6 @@ export function MarkReadSettings({
   const waiting = useSyncExternalStore(store.subscribe, () =>
     all.some(({ id }) => store.waiting(id)),
   );
-  // The choice storage refused, which Try Again makes again.
-  const [failed, setFailed] = useState<
-    Readonly<{ profile: string; choice: MarkRead }> | undefined
-  >(undefined);
-  const choose = async (profile: string, choice: MarkRead) => {
-    const stored = await store.setMarkRead(profile, choice);
-    setFailed(stored ? undefined : { profile, choice });
-  };
   const footer = t('markRead.footer');
   return (
     <SettingsGroup
@@ -81,55 +59,44 @@ export function MarkReadSettings({
           key={id}
           profile={id}
           name={name}
-          onChoose={(choice) => {
-            void choose(id, choice);
-          }}
         />
       ))}
-      {failed === undefined ? null : (
-        <SettingsBlock>
-          <Label
-            accessibilityRole="alert"
-            style={[textStyles.body, { color: colors.textPrimary }]}>
-            {t('markRead.saveFailed')}
-          </Label>
-          {settingsButton(false)(t('common.retry'), () =>
-            choose(failed.profile, failed.choice),
-          )}
-        </SettingsBlock>
-      )}
     </SettingsGroup>
   );
 }
 
-// One Mail Profile's Mark as Read pop-up, each choice with the line that explains it.
+// One Mail Profile's Mark as Read pop-up, each choice with the line that explains it. A refused
+// choice says so below its own pop-up, so saving another Profile's does not clear it.
 function ProfileChoice({
   profile,
   name,
-  onChoose,
 }: {
   readonly profile: string;
   readonly name: string;
-  readonly onChoose: (choice: MarkRead) => void;
 }) {
   const { t } = useLocalization();
+  const store = use(ReadingPreferencesContext);
   const selected = useMarkRead(profile) ?? 'immediately';
+  const { save, unsaved } = useSavedChoice();
   return (
-    <SettingsRow title={name}>
-      <PopUp
-        accessibilityLabel={t('markRead.profile', { name })}
-        variant="inline"
-        label={t(`markRead.${selected}`)}
-        items={choices.map((choice) => ({
-          key: choice,
-          title: t(`markRead.${choice}`),
-          subtitle: t(`markRead.${choice}Detail`),
-          checked: choice === selected,
-          run: () => {
-            onChoose(choice);
-          },
-        }))}
-      />
-    </SettingsRow>
+    <>
+      <SettingsRow title={name}>
+        <PopUp
+          accessibilityLabel={t('markRead.profile', { name })}
+          variant="inline"
+          label={t(`markRead.${selected}`)}
+          items={choices.map((choice) => ({
+            key: choice,
+            title: t(`markRead.${choice}`),
+            subtitle: t(`markRead.${choice}Detail`),
+            checked: choice === selected,
+            run: () => {
+              void save(() => store.setMarkRead(profile, choice));
+            },
+          }))}
+        />
+      </SettingsRow>
+      {unsaved}
+    </>
   );
 }

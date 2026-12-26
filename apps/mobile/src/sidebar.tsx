@@ -94,6 +94,7 @@ import {
   NavigationChrome,
   SFSymbol,
   SignInNotice,
+  useStoreOrAsk,
 } from './design.tsx';
 import { BarSpacer, FloatingBar, NewMessageButton } from './inbox-bar.tsx';
 import {
@@ -729,7 +730,9 @@ function FolderRows({
 // The window's Profile's Favorites as its Inbox preferences keep them, which its other Trusted
 // Devices share.
 function useFavorites(profile: string) {
+  const { t } = useLocalization();
   const store = use(InboxPreferencesContext);
+  const storeOrAsk = useStoreOrAsk(t, store, profile);
   const entries = useSyncExternalStore(store.subscribe, () =>
     store.favorites(profile),
   );
@@ -740,7 +743,7 @@ function useFavorites(profile: string) {
     change: async (
       change: (stored: FavoriteEntries) => FavoriteEntries | undefined,
     ) =>
-      (await store.changeFavorites(profile, change))
+      (await storeOrAsk(() => store.changeFavorites(profile, change)))
         ? favoriteRows(store.favorites(profile))
         : undefined,
   };
@@ -1187,10 +1190,13 @@ type Hidden = (
 // All Inboxes. A refused reorder says so.
 function EditConnections({
   entries,
+  storeOrAsk,
   onHidden,
   onDragging,
 }: {
   readonly entries: readonly SidebarEntry[];
+  // Of Mailboxes, which outlives Edit mode: a failed read ends it before the alert asks.
+  readonly storeOrAsk: ReturnType<typeof useStoreOrAsk>;
   readonly onHidden: Hidden;
   readonly onDragging: (dragging: boolean) => void;
 }) {
@@ -1210,7 +1216,12 @@ function EditConnections({
     );
   };
   const showOrHide = async (connection: string, shown: boolean) => {
-    if ((await store.showSection(profile, connection, !shown)) && shown) {
+    if (
+      (await storeOrAsk(() =>
+        store.showSection(profile, connection, !shown),
+      )) &&
+      shown
+    ) {
       leave(connection);
     }
   };
@@ -1221,8 +1232,10 @@ function EditConnections({
     folder: Readonly<{ name: string; shown: boolean }>,
   ) => {
     const { name } = folder;
-    const stored = await store.changeFolders(profile, connection, (folders) =>
-      showFolder(folders, names, { name, shown: !folder.shown }),
+    const stored = await storeOrAsk(() =>
+      store.changeFolders(profile, connection, (folders) =>
+        showFolder(folders, names, { name, shown: !folder.shown }),
+      ),
     );
     const hidden = folderRows(
       sectionFolders(store.sections(profile) ?? {}, connection),
@@ -1309,10 +1322,12 @@ function EditConnections({
                     const seen = orderOf(
                       folderRows(sectionFolders(sections, id), names),
                     );
-                    void store.changeFolders(profile, id, (folders) =>
-                      orderOf(folderRows(folders, names)) === seen
-                        ? moveFolder(folders, names, { name, to })
-                        : undefined,
+                    void storeOrAsk(() =>
+                      store.changeFolders(profile, id, (folders) =>
+                        orderOf(folderRows(folders, names)) === seen
+                          ? moveFolder(folders, names, { name, to })
+                          : undefined,
+                      ),
                     );
                   }}
                   onDragging={onDragging}
@@ -1794,6 +1809,7 @@ export function Mailboxes({
   const read = useReadSections(profile);
   // Edit Favorites, and whether a row is being dragged, while the list must not scroll.
   const { editing, setEditing } = useEditing(read !== undefined);
+  const storeOrAsk = useStoreOrAsk(t, use(InboxPreferencesContext), profile);
   const shown = sidebar.entries.filter(
     ({ id }) => read !== undefined && sectionShown(read, id),
   );
@@ -1806,13 +1822,13 @@ export function Mailboxes({
   const { list, edge, onScroll, onContentSizeChange, onLayout } =
     useEdgeScroll();
   // The window's Profile and selection now, which an Edit write may outlive, even past Done.
-  const latest = useRef({ profile, view });
+  const latest = useRef({ profile, view, viewShown });
   useLayoutEffect(() => {
-    latest.current = { profile, view };
+    latest.current = { profile, view, viewShown };
   });
   const leave: Hidden = (from, hidden, next) => {
-    const { profile: now, view: selected } = latest.current;
-    if (now === from && hidden(selected)) {
+    const { profile: now, view: selected, viewShown: shows } = latest.current;
+    if (now === from && shows && hidden(selected)) {
       onSelect(next);
     }
   };
@@ -1996,6 +2012,7 @@ export function Mailboxes({
               {editing ? (
                 <EditConnections
                   entries={sidebar.entries}
+                  storeOrAsk={storeOrAsk}
                   onHidden={leave}
                   onDragging={setDragging}
                 />

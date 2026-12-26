@@ -1,3 +1,4 @@
+import type { BottomSheet } from '@expo/ui/swift-ui';
 import type {
   MarkRead,
   NativeInboxPreferences,
@@ -13,14 +14,19 @@ import { defaultProfile } from '@private-email/mail-core/registration';
 import { createSyntheticGmail } from '@private-email/mail-core/testing/gmail-mailbox';
 import { createSyntheticImap } from '@private-email/mail-core/testing/imap-mailbox';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
-import { AppState } from 'react-native';
+import { AccessibilityInfo, AppState, View } from 'react-native';
 
+import {
+  InboxPreferencesContext,
+  ListDensitySettings,
+} from '../src/list-density.tsx';
 import { InboxProvider } from '../src/mailbox.tsx';
 import {
   MarkReadSettings,
   ReadingPreferencesContext,
 } from '../src/mark-read.tsx';
 import { MessageDetail, ThreadView } from '../src/message-detail.tsx';
+import { ReplySheet } from '../src/reply-sheet.tsx';
 
 // oxlint-disable-next-line vitest/prefer-import-in-mock -- Jest's host adapter boundary.
 jest.mock('../src/private-storage.ts', () => ({
@@ -95,6 +101,7 @@ const choose = async (label: RegExp, title: string) => {
 const mailbox = async (provider: 'gmail' | 'imap') => {
   if (provider === 'imap') {
     const imap = createSyntheticImap({ address: 'alex@example.invalid' });
+    imap.addFolder('Receipts');
     const uid = imap.deliver('INBOX', { subject: 'Report', body: 'Numbers.' });
     const inbox = createImapInbox(imap.native);
     await inbox.load();
@@ -102,6 +109,7 @@ const mailbox = async (provider: 'gmail' | 'imap') => {
       inbox,
       id: `7.${uid}.INBOX`,
       read: () => imap.server.changes.includes(`read INBOX ${uid}`),
+      changes: imap.server.changes,
     };
   }
   const gmail = createSyntheticGmail();
@@ -115,6 +123,7 @@ const mailbox = async (provider: 'gmail' | 'imap') => {
       gmail.modifies.some(
         (change) => change.id === id && change.remove.includes('UNREAD'),
       ),
+    changes: [],
   };
 };
 
@@ -182,11 +191,13 @@ describe('settings › Reading › Mark as Read', () => {
     const { store, storage } = preferences();
     await render(
       <ReadingPreferencesContext value={store}>
-        <MarkReadSettings profiles={[]} />
+        <MarkReadSettings profiles={[{ id: 'work', name: 'Work' }]} />
       </ReadingPreferencesContext>,
     );
     await act(store.load);
     storage.refusing = true;
+    const announce = jest.mocked(AccessibilityInfo.announceForAccessibility);
+    announce.mockClear();
     const label = /^Mark as Read for Primary Profile: /u;
     await choose(label, 'Manually');
     const alert = screen.queryByRole('alert', {
@@ -194,18 +205,50 @@ describe('settings › Reading › Mark as Read', () => {
     });
     const unsaved = store.markRead(defaultProfile);
     storage.refusing = false;
+    // Saving another Profile's leaves this one's refusal and its Try Again.
+    await choose(/^Mark as Read for Work: /u, 'After 2 Seconds');
     await fireEvent.press(screen.getByRole('button', { name: 'Try Again' }));
     expect({
       alert: alert !== null,
+      announced: announce.mock.calls,
       unsaved,
-      saved: store.markRead(defaultProfile),
+      saved: [store.markRead(defaultProfile), store.markRead('work')],
       cleared: screen.queryByRole('button', { name: 'Try Again' }),
     }).toStrictEqual({
       alert: true,
+      announced: [
+        ['Your change wasn’t saved on this device. Choose Try Again.'],
+      ],
       unsaved: 'immediately',
-      saved: 'manually',
+      saved: ['manually', 'afterTwoSeconds'],
       cleared: null,
     });
+  });
+});
+
+describe('settings › Appearance › List density', () => {
+  it('says a choice was not saved on this device and saves it on Try Again', async () => {
+    expect.hasAssertions();
+    jest.spyOn(console, 'error').mockReturnValue(undefined);
+    const { store, storage } = preferences();
+    await render(
+      <InboxPreferencesContext value={store}>
+        <ListDensitySettings profile={defaultProfile} />
+      </InboxPreferencesContext>,
+    );
+    await act(store.load);
+    storage.refusing = true;
+    const announce = jest.mocked(AccessibilityInfo.announceForAccessibility);
+    announce.mockClear();
+    await fireEvent.press(screen.getByRole('button', { name: 'Compact' }));
+    const unsaved =
+      'Your change wasn’t saved on this device. Choose Try Again.';
+    expect(screen.getByRole('alert', { name: unsaved })).toBeOnTheScreen();
+    expect(announce.mock.calls).toStrictEqual([[unsaved]]);
+    storage.refusing = false;
+    await fireEvent.press(screen.getByRole('button', { name: 'Try Again' }));
+    expect(store.listDensity(defaultProfile)).toBe('compact');
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 });
 
@@ -315,4 +358,86 @@ describe('opening a message with each Mark as Read choice', () => {
       });
     },
   );
+
+  // SwiftUI reports a sheet's dismissal only after its animation, when the test calls `dismissed`.
+  const slowSheet = () => {
+    let onDismissed: (() => void) | undefined = undefined;
+    const sheet = jest
+      .spyOn(
+        jest.requireMock<{ BottomSheet: typeof BottomSheet }>(
+          '@expo/ui/swift-ui',
+        ),
+        'BottomSheet',
+      )
+      .mockImplementation(({ children, onDismiss }) => {
+        onDismissed = onDismiss;
+        return <View>{children}</View>;
+      });
+    return {
+      dismissed: async () => {
+        await act(async () => {
+          onDismissed?.();
+        });
+      },
+      restore: () => {
+        sheet.mockRestore();
+      },
+    };
+  };
+
+  it('moves the message chosen in the Move sheet when it is marked read while the sheet dismisses', async () => {
+    expect.hasAssertions();
+    const sheet = slowSheet();
+    const initial = AppState.currentState;
+    // The person is using Unwired.
+    AppState.currentState = 'active';
+    try {
+      const reader = await open('imap', 'afterTwoSeconds');
+      await wait(1900);
+      await fireEvent.press(screen.getByRole('button', { name: 'Folders' }));
+      await fireEvent.press(
+        screen.getByRole('button', { name: 'Move to Receipts' }),
+      );
+      await wait(200);
+      const read = reader.read();
+      await sheet.dismissed();
+      await wait(0);
+      expect({ read, changes: reader.changes }).toStrictEqual({
+        read: true,
+        changes: ['read INBOX 1', 'move INBOX 1 Receipts'],
+      });
+    } finally {
+      AppState.currentState = initial;
+      jest.useRealTimers();
+      sheet.restore();
+    }
+  });
+
+  it('keeps a Reply sheet choice when its message is marked read while the sheet dismisses, not when another message replaces it', async () => {
+    expect.hasAssertions();
+    const sheet = slowSheet();
+    const responses: string[] = [];
+    const draw = (id: string, isOpen: boolean) => (
+      <ReplySheet
+        open={isOpen}
+        message={{ id, sender: 'Ana', subject: 'Report' }}
+        onResponse={(kind) => {
+          responses.push(`${id} ${kind}`);
+        }}
+        onClose={() => undefined}
+      />
+    );
+    try {
+      for (const after of ['first', 'second']) {
+        const app = await render(draw('first', true));
+        await fireEvent.press(screen.getByRole('button', { name: 'Reply' }));
+        await app.rerender(draw(after, false));
+        await sheet.dismissed();
+        await app.unmount();
+      }
+      expect(responses).toStrictEqual(['first reply']);
+    } finally {
+      sheet.restore();
+    }
+  });
 });

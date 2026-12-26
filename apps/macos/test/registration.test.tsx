@@ -670,11 +670,25 @@ describe('product registration', () => {
     expect(folderChoiceParent()).toBe('settings-window');
     await choose('Spam', 'Bulk Mail');
     await choose('Trash', 'Deleted Messages');
-    await act(async () => {
-      await fireEvent.press(
-        folderChoiceSheet().getByRole('button', { name: 'Save' }),
+    // A save that fails keeps the sheet open, with the reason announced.
+    account.synthetic.backend.offline = true;
+    const save = async () => {
+      await act(async () => {
+        await fireEvent.press(
+          folderChoiceSheet().getByRole('button', { name: 'Save' }),
+        );
+      });
+    };
+    await save();
+    await waitFor(() => {
+      expect(
+        AccessibilityInfo.announceForAccessibility,
+      ).toHaveBeenLastCalledWith(
+        'Couldn’t save your folder choices. Check your connection and try again. Your previous folders are still in use.',
       );
     });
+    account.synthetic.backend.offline = false;
+    await save();
     await waitFor(() => {
       expect(folderChoice()).toBeNull();
     });
@@ -818,6 +832,9 @@ describe('product registration', () => {
     expect(
       page.getByText('Couldn’t save Green. Gmail stays Teal.'),
     ).toBeOnTheScreen();
+    expect(AccessibilityInfo.announceForAccessibility).toHaveBeenLastCalledWith(
+      'Couldn’t save Green. alex@example.invalid stays Teal.',
+    );
     expect(
       page.getByLabelText('Gmail, alex@example.invalid, Teal'),
     ).toBeVisible();
@@ -942,6 +959,9 @@ describe('product registration', () => {
     await expect(
       page.findByText('The accounts couldn’t be reordered'),
     ).resolves.toBeOnTheScreen();
+    expect(AccessibilityInfo.announceForAccessibility).toHaveBeenLastCalledWith(
+      'The accounts couldn’t be reordered',
+    );
     expect(order(defaultProfile)).toStrictEqual([
       'casey@example.invalid',
       'alex@example.invalid',
@@ -957,6 +977,144 @@ describe('product registration', () => {
       ]);
     });
     /* oxlint-enable vitest/max-expects */
+  });
+
+  // #3562: verification that starts while a signature is typed, as on activation, keeps taking keys,
+  // and a save still pending keeps the text typed after it.
+  it('keeps taking keys in a signature while the account is verified and an earlier save is pending', async () => {
+    expect.hasAssertions();
+    const { synthetic, setup } = await signedIn();
+    await setup.addMailbox();
+    const vault = synthetic.relaunch();
+    let beforeRead: (() => Promise<void>) | undefined = undefined;
+    const store = createRegistration({
+      ...vault,
+      registration: async () => {
+        const hook = beforeRead;
+        beforeRead = undefined;
+        await hook?.();
+        return vault.registration();
+      },
+    });
+    // Holds the store's next native read until resolved; `entered` once it waits there.
+    const hold = () => {
+      let release: () => void = () => undefined;
+      // oxlint-disable-next-line promise/avoid-new -- Hold the read until the test releases it.
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      // oxlint-disable-next-line promise/avoid-new -- Tell the test that the read waits.
+      const entered = new Promise<void>((resolve) => {
+        beforeRead = async () => {
+          resolve();
+          await held;
+        };
+      });
+      return { entered, release };
+    };
+    await render(
+      <MacWindows store={store}>
+        <RegistrationGate
+          store={started(store)}
+          preview={false}>
+          <ConnectedInbox />
+        </RegistrationGate>
+      </MacWindows>,
+    );
+    await openAccount();
+    await settings('Signatures');
+    const page = settingsWindow();
+    await page.findByLabelText('Signature for alex@example.invalid');
+    const editor = () =>
+      page.getByLabelText('Signature for alex@example.invalid');
+    const row = () =>
+      page.getByRole('button', { name: 'alex@example.invalid' });
+    const leave = async () => {
+      await act(async () => {
+        await fireEvent(editor(), 'blur');
+      });
+    };
+    await fireEvent(editor(), 'focus');
+    await fireEvent.changeText(editor(), 'Alex');
+    const verification = hold();
+    let resuming = Promise.resolve();
+    await act(async () => {
+      resuming = store.resume();
+      await verification.entered;
+    });
+    expect(store.getSnapshot().busy).toBe(true);
+    await fireEvent.changeText(editor(), 'Alex Example');
+    expect(within(editor()).getByText('Alex Example')).toBeVisible();
+    await act(async () => {
+      verification.release();
+      await resuming;
+    });
+    await leave();
+    await waitFor(() => {
+      expect(row()).toHaveAccessibilityValue({ text: 'Alex Example' });
+    });
+
+    // A refused Bold keeps the text typed while it was saving.
+    await fireEvent(editor(), 'focus');
+    await fireEvent(editor(), 'selectionChange', {
+      nativeEvent: { selection: { start: 0, end: 4 } },
+    });
+    synthetic.backend.offline = true;
+    const bold = hold();
+    await fireEvent.press(page.getByRole('button', { name: 'Bold' }));
+    await fireEvent.changeText(editor(), 'Alex Example Ltd');
+    await act(async () => {
+      bold.release();
+    });
+    await waitFor(() => {
+      expect(store.getSnapshot().signatureFailure).toBeDefined();
+    });
+    expect(within(editor()).getByText(/Example Ltd/u)).toBeVisible();
+    synthetic.backend.offline = false;
+
+    // A clear made before that text's save finishes still clears the signature.
+    const typed = hold();
+    await leave();
+    await fireEvent(editor(), 'focus');
+    await fireEvent.changeText(editor(), '');
+    await leave();
+    await act(async () => {
+      typed.release();
+    });
+    await waitFor(() => {
+      expect(row()).toHaveAccessibilityValue({ text: 'None' });
+    });
+
+    // Opened again before a save is refused, the editor shows the stored signature again, or the
+    // text typed since.
+    const refuseReopened = async (typeSince: () => Promise<unknown>) => {
+      synthetic.backend.offline = true;
+      const refused = hold();
+      await fireEvent(editor(), 'focus');
+      await fireEvent.changeText(editor(), 'Pat');
+      await leave();
+      await settings('Appearance');
+      await settings('Signatures');
+      expect(within(editor()).getByText('Pat')).toBeVisible();
+      await typeSince();
+      await act(async () => {
+        refused.release();
+      });
+      await waitFor(() => {
+        expect(store.getSnapshot().signatureFailure).toBeDefined();
+      });
+      synthetic.backend.offline = false;
+    };
+    await refuseReopened(() => Promise.resolve());
+    const refused = within(editor()).queryByText('Pat');
+    await refuseReopened(async () => {
+      await fireEvent(editor(), 'focus');
+      await fireEvent.changeText(editor(), 'Pat Example');
+    });
+    expect({
+      refused,
+      typed: within(editor()).queryByText('Pat Example') !== null,
+    }).toStrictEqual({ refused: null, typed: true });
   });
 
   it('opens saved Gmail mail offline and verifies registration before retrying', async () => {
@@ -1567,6 +1725,39 @@ describe('product registration', () => {
     await expect(
       screen.findByText('After foreground verification'),
     ).resolves.toBeVisible();
+  });
+
+  it('announces a sign-in that could not finish', async () => {
+    expect.hasAssertions();
+    jest.spyOn(console, 'error').mockReturnValue(undefined);
+    const synthetic = await createRegistrationScenario('registration-success');
+    await render(
+      <RegistrationGate
+        store={started(
+          createRegistration({
+            ...synthetic.vault,
+            signInIdentity: () =>
+              Promise.reject(
+                Object.assign(new Error('Synthetic'), { code: 'unavailable' }),
+              ),
+          }),
+        )}
+        preview={false}>
+        {null}
+      </RegistrationGate>,
+    );
+    await continueToSignIn();
+    const announce = jest.mocked(AccessibilityInfo.announceForAccessibility);
+    announce.mockClear();
+    await act(async () => {
+      await fireEvent.press(
+        await screen.findByRole('button', { name: 'Sign in with Google' }),
+      );
+    });
+    const failure =
+      'Setup could not finish. Try again to resume your saved setup.';
+    await expect(screen.findByText(failure)).resolves.toBeVisible();
+    expect(announce.mock.calls).toStrictEqual([[failure]]);
   });
 
   it('turns off the system Sign in with Apple button and Google while a sign-in runs (#1127)', async () => {

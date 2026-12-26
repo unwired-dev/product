@@ -8,7 +8,7 @@ import { profileName } from '@private-email/mail-core/profile-windows';
 import { defaultProfile } from '@private-email/mail-core/registration';
 import { typography } from '@private-email/mail-core/theme';
 import { createContext, use, useEffect, useSyncExternalStore } from 'react';
-import { AppState, Switch, Text } from 'react-native';
+import { AppState, Switch, Text, View } from 'react-native';
 
 import type { SettingsButton } from './settings.tsx';
 
@@ -20,6 +20,7 @@ import {
   SettingsGroup,
   SettingsRow,
   switchRowHeight,
+  useSavedChoice,
 } from './settings.tsx';
 import { textStyles, usePalette } from './theme.ts';
 
@@ -173,8 +174,49 @@ function BadgeAndSound({
   );
 }
 
-// Each Mail Profile's Badge and sound switch. Until notifications are allowed the group is not
-// shown, and the choices stay until then.
+// One Mail Profile's Badge and sound switch. A refused choice says so below its own switch, so
+// saving another Profile's does not clear it.
+function ProfileSwitch({
+  account,
+  profile,
+  name,
+  device,
+  on,
+}: {
+  readonly account: string;
+  readonly profile: string;
+  readonly name: string;
+  readonly device: NotificationSettingsStore;
+  readonly on: boolean;
+}) {
+  const { t } = useLocalization();
+  const colors = usePalette();
+  const { save, unsaved } = useSavedChoice();
+  return (
+    <>
+      <SettingsRow
+        title={name}
+        subtitle={t('notifications.badgeAndSound')}
+        subtitleTone="detail"
+        minHeight={switchRowHeight}>
+        <Switch
+          accessibilityLabel={t('notifications.badgeAndSoundFor', { name })}
+          value={on}
+          trackColor={{ false: colors.fillTrack, true: colors.accentFill }}
+          onValueChange={(next) => {
+            void save(() =>
+              device.setProfileBadgeSound(account, profile, next),
+            );
+          }}
+        />
+      </SettingsRow>
+      {unsaved}
+    </>
+  );
+}
+
+// Each Mail Profile's Badge and sound switch. Until notifications are allowed the group is hidden,
+// and the choices, with a refused one's Try Again, stay until then.
 function Profiles({
   account,
   profiles,
@@ -187,35 +229,27 @@ function Profiles({
   readonly settings: DeviceSettings;
 }) {
   const { t } = useLocalization();
-  const colors = usePalette();
-  if (settings?.authorization !== 'authorized') {
+  if (settings === undefined) {
     return null;
   }
   return (
-    <SettingsGroup title={t('notifications.profiles')}>
-      {[defaultProfile, ...profiles.map(({ id }) => id)].map((profile) => {
-        const name = profileName(t, profile, profiles);
-        return (
-          <SettingsRow
+    <View
+      style={{
+        display: settings.authorization === 'authorized' ? 'contents' : 'none',
+      }}>
+      <SettingsGroup title={t('notifications.profiles')}>
+        {[defaultProfile, ...profiles.map(({ id }) => id)].map((profile) => (
+          <ProfileSwitch
             key={profile}
-            title={name}
-            subtitle={t('notifications.badgeAndSound')}
-            subtitleTone="detail"
-            minHeight={switchRowHeight}>
-            <Switch
-              accessibilityLabel={t('notifications.badgeAndSoundFor', {
-                name,
-              })}
-              value={!settings.badgeSoundOff.includes(profile)}
-              trackColor={{ false: colors.fillTrack, true: colors.accentFill }}
-              onValueChange={(on) => {
-                void device.setProfileBadgeSound(account, profile, on);
-              }}
-            />
-          </SettingsRow>
-        );
-      })}
-    </SettingsGroup>
+            account={account}
+            profile={profile}
+            name={profileName(t, profile, profiles)}
+            device={device}
+            on={!settings.badgeSoundOff.includes(profile)}
+          />
+        ))}
+      </SettingsGroup>
+    </View>
   );
 }
 

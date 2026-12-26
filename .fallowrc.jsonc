@@ -37,6 +37,45 @@
       "rules": { "introduced-clone-group": "error" },
     },
   ],
+  "duplicates": {
+    // Reviewed mirrors of the Mac and mobile apps, which share no React package.
+    "ignoredClones": [
+      // Bug fixes made in both apps, or ported so that one matches the other: the unsubscribe
+      // banner and its stored request, the sync status's storage check, the Drafts notice's
+      // announcement, Mark as Read, signature typing during verification (#3562), the setup, reader
+      // and Outbox notices, and the settings and notification choices that say a save was refused.
+      "dup:4d4a67d3:2",
+      "dup:fbbe56e0:2",
+      "dup:6f9162e7:2",
+      "dup:77862406:2",
+      "dup:dde895d4:2",
+      "dup:1176991a:2",
+      "dup:b105091a:2",
+      "dup:0be2c39b:2",
+      "dup:dc7308f5:2",
+      "dup:6dacc829:2",
+      "dup:fba1f40f:2",
+      "dup:a8fd3835:2",
+      "dup:4fa331df:2",
+      "dup:83956d94:2",
+      "dup:3cc8eb80:2",
+      "dup:660fb0f0:2",
+      "dup:b194b3fe:2",
+      "dup:bbe5f0fa:2",
+      // Each Profile's Badge and sound switch, with its own refusal.
+      "dup:5540803b:2",
+      "dup:cf5656ee:2",
+      // Try Again only once Gmail's named time has come.
+      "dup:56f55010:2",
+      "dup:d0526329:2",
+      "dup:4cafca0f:2",
+      "dup:16102102:2",
+      // Outbox announcements, with a refused Undo announced at once.
+      "dup:af763c70:2",
+      // The IMAP and Gmail bodies on iPhone and iPad, which now share the assistance row.
+      "dup:9daa7f6b:2",
+    ],
+  },
   // mise installs SwiftLint (.mise.toml).
   "ignoreBinaries": ["swiftlint"],
   "ignoreDependencies": [

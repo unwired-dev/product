@@ -817,6 +817,13 @@ async function journalImmediately(edit: () => Promise<void>) {
   }
 }
 
+// Storage that is locked refuses the write.
+const refuseWhen = (refusing: boolean) => {
+  if (refusing) {
+    throw Object.assign(new Error('locked'), { code: 'locked' });
+  }
+};
+
 describe('composing Drafts', () => {
   /* oxlint-disable vitest/max-expects -- Each journey proves one composer path end to end. */
   it('does not substitute a sender for the selected receive-only mailbox', async () => {
@@ -2426,6 +2433,7 @@ describe('composing Drafts', () => {
     ];
     appleContacts.granted = true;
     const kept = { revision: 0, document: null as string | null };
+    let refusing = false;
     const preferences = createInboxPreferences(
       {
         openInboxPreferences: async () => ({
@@ -2433,6 +2441,7 @@ describe('composing Drafts', () => {
           ...kept,
         }),
         commitInboxPreferences: async (owner, revision, document) => {
+          refuseWhen(refusing);
           Object.assign(kept, { revision: revision + 1, document });
           return { owner, revision: kept.revision };
         },
@@ -2474,7 +2483,21 @@ describe('composing Drafts', () => {
 
       // Hidden, the address is no longer suggested in this Profile; the others stay, and the
       // field keeps its text.
+      // While storage refuses to hide it, an alert says so, and Try Again hides it.
+      jest.spyOn(console, 'error').mockReturnValue(undefined);
+      const alert = jest.spyOn(Alert, 'alert').mockReturnValue(undefined);
+      refusing = true;
       await chooseInMenu(anders, 'Don’t Suggest This Address');
+      await waitFor(() => {
+        expect(alert.mock.calls.map(([title]) => title)).toStrictEqual([
+          'Your change wasn’t saved on this device. Choose Try Again.',
+        ]);
+      });
+      refusing = false;
+      await act(async () => {
+        alert.mock.calls[0]?.[2]?.at(-1)?.onPress?.();
+      });
+      alert.mockRestore();
       await waitFor(() => {
         expect(
           screen.queryByRole('button', {
@@ -2493,6 +2516,74 @@ describe('composing Drafts', () => {
     } finally {
       Object.assign(appleContacts, { granted: false, contacts: [], reads: 0 });
     }
+  });
+
+  it('does not hide a suggestion in another account when Try Again outlives the composer', async () => {
+    expect.hasAssertions();
+    const registration = account(connected(['alex@example.invalid']));
+    const personal = createSyntheticGmail();
+    personal.deliver({ from: 'Anders Berg <anders@example.invalid>' });
+    const written: string[] = [];
+    let refusing = true;
+    let signedIn = 'synthetic-product-account';
+    const preferences = createInboxPreferences(
+      {
+        openInboxPreferences: async () => ({
+          owner: signedIn,
+          revision: 0,
+          document: null,
+        }),
+        commitInboxPreferences: async (owner, revision) => {
+          refuseWhen(refusing);
+          written.push(owner);
+          return { owner, revision: revision + 1 };
+        },
+      },
+      registration,
+    );
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    const app = await render(
+      <ComposePreferencesContext value={preferences}>
+        <App
+          drafts={createDrafts(storage.native, registration)}
+          registration={registration}
+          mailboxes={createMailboxes(
+            syntheticConnections({ [alex]: personal }),
+            registration,
+          )}
+        />
+      </ComposePreferencesContext>,
+    );
+    await press('New Message');
+    await fireEvent.changeText(screen.getByLabelText('To'), 'an');
+    jest.spyOn(console, 'error').mockReturnValue(undefined);
+    const alert = jest.spyOn(Alert, 'alert').mockReturnValue(undefined);
+    await chooseInMenu(
+      await screen.findByRole('button', {
+        name: 'Anders Berg, anders@example.invalid',
+      }),
+      'Don’t Suggest This Address',
+    );
+    await waitFor(() => {
+      expect(alert.mock.calls.map(([title]) => title)).toStrictEqual([
+        'Your change wasn’t saved on this device. Choose Try Again.',
+      ]);
+    });
+    await app.unmount();
+    signedIn = 'other-product-account';
+    registration.change({
+      ...connected(['alex@example.invalid']),
+      productAccountId: signedIn,
+    });
+    refusing = false;
+    await act(async () => {
+      alert.mock.calls[0]?.[2]?.at(-1)?.onPress?.();
+    });
+    alert.mockRestore();
+    expect(written).toStrictEqual([]);
+    expect(preferences.hiddenSuggestions(defaultProfile)).toStrictEqual(
+      new Set(),
+    );
   });
 
   it('suggests Apple Contacts after recent correspondents only once access is granted', async () => {
@@ -10128,6 +10219,52 @@ describe('replying to and forwarding from the reader', () => {
       create.mockRestore();
       await app.unmount();
     }
+  });
+
+  it('announces once that Drafts are locked, and a reply that did not open', async () => {
+    expect.hasAssertions();
+    jest.spyOn(console, 'error').mockReturnValue(undefined);
+    const registration = account(connected(['alex@example.invalid']));
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    const gmail = createSyntheticGmail({ messages: 0 });
+    const message = gmail.deliver({
+      subject: 'Plans',
+      content: { text: 'Reply to me.' },
+    });
+    const drafts = createDrafts(storage.native, registration);
+    const open = jest
+      .spyOn(storage.native, 'openDrafts')
+      .mockRejectedValue(
+        Object.assign(new Error('locked'), { code: 'locked' }),
+      );
+    const announce = jest.mocked(AccessibilityInfo.announceForAccessibility);
+    announce.mockClear();
+    await render(
+      <ReaderApp
+        drafts={drafts}
+        gmail={gmail}
+        message={message}
+        registration={registration}
+      />,
+    );
+    // The list and the reader both show it.
+    const locked = 'Drafts are locked. Unlock your device and try again.';
+    await waitFor(() => {
+      expect(screen.getAllByText(locked)).toHaveLength(2);
+    });
+    expect(announce.mock.calls).toStrictEqual([[locked]]);
+    open.mockRestore();
+    await act(() => drafts.load());
+    // Only the unexpected host rejection is substituted.
+    jest
+      .spyOn(drafts, 'create')
+      .mockRejectedValueOnce(new TypeError('Synthetic host failure'));
+    await press('Reply');
+    await press('Forward');
+    const failure =
+      'The reply or forward didn’t open. Choose Reply or Forward again.';
+    await expect(screen.findByText(failure)).resolves.toBeOnTheScreen();
+    expect(announce.mock.calls).toStrictEqual([[locked], [failure]]);
   });
 
   it('starts only the first queued response and ignores its old reader callback', async () => {

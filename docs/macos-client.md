@@ -625,7 +625,9 @@ window has no Mail Profile, so a choice applies to every Profile, and a Profile
 without a choice of its own follows the default Profile's. Inbox rows also
 follow macOS's sidebar icon size (System Settings › Appearance), read from
 `NSTableViewDefaultSizeMode` at launch: as AppKit's sidebar rows do, a row is
-4pt shorter at Small and 4pt taller at Large than at Medium.
+4pt shorter at Small and 4pt taller at Large than at Medium. A choice storage
+refuses shows that it was not saved, with **Try Again**, and so does a sheet for a
+refused change in Edit Favorites.
 
 ## Reading
 

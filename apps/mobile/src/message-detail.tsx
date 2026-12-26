@@ -73,9 +73,11 @@ import {
 import {
   ArrowKeys,
   ContextMenu,
+  AnnouncedAlert,
   GlassGroup,
   scaledToolbarHeight,
   ToolbarButton,
+  useOutcomeAnnouncement,
 } from './design.tsx';
 import { ErrorReportingContext } from './error-reporting.tsx';
 import { ImapMessageBody } from './imap-message-body.tsx';
@@ -93,6 +95,7 @@ import {
   useComposerNavigation,
   useDraftStore,
   useDrafts,
+  useDraftsNotice,
   useInbox,
   useInboxActions,
   useMailbox,
@@ -364,6 +367,7 @@ function AttachToNewMessage({
   const mounted = useRef(true);
   const attaching = useRef(false);
   const [failed, setFailed] = useState(false);
+  useDraftsNotice();
   // Only open Draft storage and an eligible sender in the reader's Mail Profile can start a new
   // message.
   const mailboxes = account?.mailboxes ?? [];
@@ -447,15 +451,10 @@ function AttachToNewMessage({
         </View>
       ) : null}
       {failed ? (
-        <View
-          accessible
-          accessibilityLabel={t('attachment.attachFailed')}
-          accessibilityLiveRegion="polite"
-          accessibilityRole="alert">
-          <Text style={[styles.secondary, { color: colors.textPrimary }]}>
-            {t('attachment.attachFailed')}
-          </Text>
-        </View>
+        <AnnouncedAlert
+          style={[styles.secondary, { color: colors.textPrimary }]}>
+          {t('attachment.attachFailed')}
+        </AnnouncedAlert>
       ) : null}
       {children}
     </AttachContext>
@@ -576,7 +575,13 @@ function ResponseStatusNotice({
 }) {
   const colors = usePalette();
   const { t } = useLocalization();
-  if (status === undefined || status.id !== id) {
+  const shown = status !== undefined && status.id === id;
+  useOutcomeAnnouncement(
+    shown ? t('message.respondFailed') : undefined,
+    false,
+    status,
+  );
+  if (!shown) {
     return null;
   }
   return (
