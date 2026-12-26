@@ -54,7 +54,7 @@ package struct GmailPart: Decodable, Sendable {
             throw MIMEFailure.limit
           }
           if ["content-type", "content-disposition", "content-id"].contains(key) {
-            fields[key, default: []].append(header.value.replacing(#/\r?\n[ \t]+/#, with: " "))
+            fields[key, default: []].append(MIMEHeaders.joined(header.value))
           } else if depth == 0, key != "content-transfer-encoding" {
             fields[key, default: []].append(header.value)
           }

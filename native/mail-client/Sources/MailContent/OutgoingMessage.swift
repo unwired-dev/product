@@ -286,7 +286,8 @@ private struct Writer {
   return FrozenMessage(segments: writer.segments, size: writer.size, threadId: id)
 }
 
+/// The boundary that identifies a sent message, or `nil` when another reader could see another one.
 package func multipartBoundary(_ value: String) throws -> String? {
   let headers = try MIMEHeaders(["content-type": [value]])
-  return headers.type.hasPrefix("multipart/") ? headers.boundary : nil
+  return headers.type.hasPrefix("multipart/") && headers.exactType ? headers.boundary : nil
 }
