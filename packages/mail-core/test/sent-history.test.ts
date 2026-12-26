@@ -1,15 +1,20 @@
 import assert from 'node:assert/strict';
 
 import type {
-  GmailInboxState,
   NativeGmailMailbox,
+  createInboxStore,
 } from '@private-email/mail-core/inbox-store';
 
 import { gmailAction } from '@private-email/mail-core/gmail-actions';
-import { createInboxStore } from '@private-email/mail-core/inbox-store';
 import { createSyntheticGmail } from '@private-email/mail-core/testing/gmail-mailbox';
 import { createSyntheticGraph } from '@private-email/mail-core/testing/graph-mailbox';
 
+import {
+  createInbox,
+  createMicrosoft,
+  filler,
+  synchronized,
+} from './history-fixture.ts';
 import { pauseGate } from './pause-gate-fixture.ts';
 
 type Inbox = ReturnType<typeof createInboxStore>;
@@ -17,39 +22,6 @@ type Gmail = ReturnType<typeof createSyntheticGmail>;
 type Reads = 'openMailbox' | 'openCachedMailbox' | 'openMailboxSegment';
 type Native = Omit<NativeGmailMailbox, Reads> & Pick<Gmail['native'], Reads>;
 type Segment = Awaited<ReturnType<Native['openMailboxSegment']>>;
-
-const createInbox = (native: Native) => {
-  const inbox = createInboxStore(native);
-  onTestFinished(() => inbox.forget());
-  return inbox;
-};
-const createMicrosoft = (native: Native) => {
-  const inbox = createInboxStore(native, { provider: 'microsoft-graph' });
-  onTestFinished(() => inbox.forget());
-  return inbox;
-};
-
-const historyOf = (state: GmailInboxState) =>
-  state.kind === 'ready' ? state.history : undefined;
-
-const synchronized = async (inbox: Inbox) => {
-  await inbox.load();
-  await vi.waitFor(
-    () => {
-      expect(historyOf(inbox.getSnapshot())?.complete).toBe(true);
-    },
-    { timeout: 60_000 },
-  );
-  return inbox;
-};
-
-const quiet = () => {
-  const logged = vi.spyOn(console, 'error').mockReturnValue(undefined);
-  onTestFinished(() => {
-    logged.mockRestore();
-  });
-  return logged;
-};
 
 const day = (index: number) => Date.UTC(2026, 8, index);
 const sentOn = (index: number) => new Date(day(index)).toISOString();
@@ -78,12 +50,6 @@ const filed = (
   gmail.archive(id);
   return id;
 };
-
-// Newer mail, so the Inbox's cached messages leave older Sent mail to the history segments.
-const filler = (gmail: Gmail, count: number) =>
-  Array.from({ length: count }, (_, index) =>
-    gmail.deliver({ at: day(3) + index * 1000 }),
-  );
 
 // The cache or a segment as it was stored before rows kept recipients.
 const withoutRecipients = <Saved extends Readonly<{ document: string | null }>>(
@@ -363,7 +329,7 @@ describe('the latest saved Gmail Sent message to an address', () => {
     const gmail = createSyntheticGmail();
     filed(gmail, day(1), { To: maya, from: alias });
     const second = filed(gmail, day(2), { To: maya });
-    filler(gmail, 250);
+    filler(gmail, 250, day(3));
     const inbox = await synchronized(createInbox(gmail.native));
     const answers = [await inbox.latestSentTo(maya)];
     gmail.setLabel(second, 'TRASH', true);
@@ -389,7 +355,7 @@ describe('the latest saved Gmail Sent message to an address', () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail();
     filed(gmail, day(1), { To: maya });
-    filler(gmail, 250);
+    filler(gmail, 250, day(3));
     const second = holding(gmail.native, isSecondHistoryPage);
     const inbox = await synchronized(createInbox(second.native));
     gmail.expireHistory();
@@ -469,7 +435,7 @@ describe('the latest saved Gmail Sent message to an address', () => {
     'fails when %s cannot read, and logs no address',
     async (operation) => {
       expect.hasAssertions();
-      const logged = quiet();
+      const logged = vi.spyOn(console, 'error').mockReturnValue(undefined);
       const gmail = createSyntheticGmail();
       filed(gmail, day(1), { To: maya });
       const reads = refusing(gmail.native, operation);
@@ -521,7 +487,7 @@ describe('the latest saved Gmail Sent message to an address', () => {
     'fails when a segment the current document names holds %s',
     async (document) => {
       expect.hasAssertions();
-      quiet();
+      vi.spyOn(console, 'error').mockReturnValue(undefined);
       const gmail = createSyntheticGmail();
       filed(gmail, day(1), { To: maya });
       await synchronized(createInbox(gmail.native));
@@ -537,7 +503,7 @@ describe('the latest saved Gmail Sent message to an address', () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail();
     filed(gmail, day(1), { To: maya });
-    const ids = filler(gmail, 350).slice(0, 250);
+    const ids = filler(gmail, 350, day(3)).slice(0, 250);
     const other = await synchronized(createInbox(gmail.native));
     const reads = interrupting(gmail.native, folding(gmail, other, ids));
     const inbox = createInbox(reads.native);

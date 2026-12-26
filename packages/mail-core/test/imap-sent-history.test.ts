@@ -1,7 +1,8 @@
-import { createImapInbox } from '@private-email/mail-core/imap-inbox';
-import { createSyntheticImap } from '@private-email/mail-core/testing/imap-mailbox';
+import type { createImapInbox } from '@private-email/mail-core/imap-inbox';
+import type { createSyntheticImap } from '@private-email/mail-core/testing/imap-mailbox';
 
 import { listed, ready } from './expectations.ts';
+import { createImap, createServer, opened } from './history-fixture.ts';
 
 type Imap = ReturnType<typeof createSyntheticImap>;
 type Native = Imap['native'];
@@ -20,12 +21,6 @@ const found = (from: string, sentAt: string) => ({
   latest: { from, sentAt },
 });
 
-const createServer = (sentRoles = ['sent']) => {
-  const imap = createSyntheticImap();
-  imap.addFolder('Sent', sentRoles);
-  imap.addFolder('Archive', ['archive']);
-  return imap;
-};
 // A message in Sent, by `me` to Maya unless told otherwise.
 const filed = (
   imap: Imap,
@@ -39,19 +34,6 @@ const filed = (
     received: at,
     ...message,
   });
-const createInbox = (native: Native) => {
-  const inbox = createImapInbox(native);
-  onTestFinished(() => inbox.forget());
-  return inbox;
-};
-const opened = async (native: Native, ...folders: readonly string[]) => {
-  const inbox = createInbox(native);
-  await inbox.load();
-  for (const folder of folders) {
-    await inbox.openFolder(folder);
-  }
-  return inbox;
-};
 // Opened, with every folder's history downloaded.
 const synchronized = async (native: Native, ...folders: readonly string[]) => {
   const inbox = await opened(native, ...folders);
@@ -72,13 +54,6 @@ const archived = async (inbox: Inbox, uid: number) => {
     throw new Error('Expected a Sent message');
   }
   await inbox.organize(message, { kind: 'move', destination: 'Archive' });
-};
-const quiet = () => {
-  const logged = vi.spyOn(console, 'error').mockReturnValue(undefined);
-  onTestFinished(() => {
-    logged.mockRestore();
-  });
-  return logged;
 };
 // What the device saved, as it was stored before rows kept `field`.
 const without = (text: string, field: RegExp) => text.replaceAll(field, '');
@@ -364,7 +339,7 @@ describe('the latest saved IMAP Sent message to an address', () => {
 
   it('fails when openMailboxSegment cannot read, and logs no address', async () => {
     expect.hasAssertions();
-    const logged = quiet();
+    const logged = vi.spyOn(console, 'error').mockReturnValue(undefined);
     const imap = createServer();
     filed(imap, day(1));
     const read = vi.fn<() => Promise<unknown>>();
@@ -384,7 +359,7 @@ describe('the latest saved IMAP Sent message to an address', () => {
 
   it('fails when a segment the current document names holds "unreadable"', async () => {
     expect.hasAssertions();
-    quiet();
+    vi.spyOn(console, 'error').mockReturnValue(undefined);
     const imap = createServer();
     filed(imap, day(1));
     const inbox = await synchronized(imap.native);
@@ -434,7 +409,7 @@ describe('the latest saved IMAP Sent message to an address', () => {
     const imap = createServer();
     filed(imap, day(1));
     const reads = interrupting(imap.native);
-    const closed = createInbox(reads.native);
+    const closed = createImap(reads.native);
     const answers = [await closed.latestSentTo(maya)];
     const inbox = await synchronized(reads.native);
     const forget = vi.fn<() => Promise<void>>(async () => {

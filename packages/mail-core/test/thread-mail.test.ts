@@ -1,17 +1,26 @@
 import assert from 'node:assert/strict';
 
-import type { GmailInboxState } from '@private-email/mail-core/inbox-store';
+import type {
+  GmailInboxState,
+  createInboxStore,
+} from '@private-email/mail-core/inbox-store';
 
 import {
   gmailAction,
   restoreAfter,
 } from '@private-email/mail-core/gmail-actions';
 import { createImapInbox } from '@private-email/mail-core/imap-inbox';
-import { createInboxStore } from '@private-email/mail-core/inbox-store';
 import { createSyntheticGmail } from '@private-email/mail-core/testing/gmail-mailbox';
 import { createSyntheticGraph } from '@private-email/mail-core/testing/graph-mailbox';
 import { createSyntheticImap } from '@private-email/mail-core/testing/imap-mailbox';
 
+import { ready } from './expectations.ts';
+import {
+  createInbox,
+  createMicrosoft,
+  filler,
+  synchronized,
+} from './history-fixture.ts';
 import { pauseGate } from './pause-gate-fixture.ts';
 
 type Gmail = ReturnType<typeof createSyntheticGmail>;
@@ -26,19 +35,6 @@ const ids = (
   answer: Answer | Awaited<ReturnType<ImapInbox['savedThreadMail']>>,
 ) => (answer?.kind === 'read' ? answer.messages.map(({ id }) => id) : answer);
 
-const createInbox = (
-  native: Parameters<typeof createInboxStore>[0],
-  provider?: 'microsoft-graph',
-) => {
-  const inbox = createInboxStore(
-    native,
-    provider === undefined ? {} : { provider },
-  );
-  onTestFinished(() => inbox.forget());
-  return inbox;
-};
-const historyOf = (state: GmailInboxState) =>
-  state.kind === 'ready' ? state.history : undefined;
 // The IDs the shown Inbox lists.
 const inboxIds = (state: GmailInboxState) =>
   state.kind === 'ready' ? state.messages.map(({ id }) => id) : undefined;
@@ -58,17 +54,7 @@ const viewOf = (state: GmailInboxState, label: string) =>
     : undefined;
 // The rows the history's segments hold.
 const historyRows = (inbox: Inbox) =>
-  historyOf(inbox.getSnapshot())?.downloaded ?? 0;
-const synchronized = async (inbox: Inbox) => {
-  await inbox.load();
-  await vi.waitFor(
-    () => {
-      expect(historyOf(inbox.getSnapshot())?.complete).toBe(true);
-    },
-    { timeout: 60_000 },
-  );
-  return inbox;
-};
+  ready(inbox.getSnapshot()).history?.downloaded ?? 0;
 
 // A message in `thread`, archived so only the history keeps it once newer mail fills the Inbox.
 const filed = (gmail: Gmail, at: number, thread: string) => {
@@ -76,10 +62,6 @@ const filed = (gmail: Gmail, at: number, thread: string) => {
   gmail.archive(id);
   return id;
 };
-const filler = (gmail: Gmail, count: number) =>
-  Array.from({ length: count }, (_, index) =>
-    gmail.deliver({ at: day(10) + index * 1000 }),
-  );
 
 describe('the saved Gmail mail of some Threads', () => {
   it('lists every saved message of the Threads, revealed or not, and asks Gmail nothing', async () => {
@@ -94,7 +76,7 @@ describe('the saved Gmail mail of some Threads', () => {
     );
     filed(gmail, day(4), 'other');
     const lone = filed(gmail, day(5), 'lone');
-    filler(gmail, 250);
+    filler(gmail, 250, day(10));
     const inbox = await synchronized(createInbox(gmail.native));
     const requests = gmail.requests.length;
     const answers = [
@@ -161,7 +143,7 @@ describe('the saved Gmail mail of some Threads', () => {
     const gmail = createSyntheticGmail();
     const first = filed(gmail, day(1), 'pinned');
     const second = filed(gmail, day(2), 'pinned');
-    filler(gmail, 250);
+    filler(gmail, 250, day(10));
     const inbox = await synchronized(createInbox(gmail.native));
     gmail.remove(second);
     await inbox.load();
@@ -182,7 +164,7 @@ describe('the saved Gmail mail of some Threads', () => {
     });
     const gmail = createSyntheticGmail();
     filed(gmail, day(1), 'pinned');
-    filler(gmail, 250);
+    filler(gmail, 250, day(10));
     let openSegment = gmail.native.openMailboxSegment;
     const inbox = await synchronized(
       createInbox({
@@ -206,8 +188,7 @@ describe('the saved Gmail mail of some Threads', () => {
 
 type Native = Parameters<typeof createInboxStore>[0];
 
-const graphInbox = (native: Native) =>
-  synchronized(createInbox(native, 'microsoft-graph'));
+const graphInbox = (native: Native) => synchronized(createMicrosoft(native));
 
 // Graph answers the first delta read of `folder` after `refuse()` with a 503.
 const refusingOnce = (native: Native, folder: string) => {

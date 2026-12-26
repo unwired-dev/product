@@ -1,11 +1,18 @@
-import type { GmailInboxState } from '@private-email/mail-core/inbox-store';
+import type {
+  GmailInboxState,
+  createInboxStore,
+} from '@private-email/mail-core/inbox-store';
 
 import { gmailAction } from '@private-email/mail-core/gmail-actions';
-import { createInboxStore } from '@private-email/mail-core/inbox-store';
 import { createSyntheticGraph } from '@private-email/mail-core/testing/graph-mailbox';
 import * as Schema from 'effect/Schema';
 
 import { ready } from './expectations.ts';
+import {
+  backfilled,
+  createMicrosoft as createInbox,
+  synchronized,
+} from './history-fixture.ts';
 import { withNativeHistory } from './native-history-store.ts';
 import { pauseGate } from './pause-gate-fixture.ts';
 
@@ -20,31 +27,11 @@ const createGraph = (folderPageSize?: number) =>
     }),
   );
 
-// Stop background work before the signed storage process's earlier-registered teardown closes it.
-const createInbox = (native: Graph['native']) => {
-  const inbox = createInboxStore(native, { provider: 'microsoft-graph' });
-  onTestFinished(() => inbox.forget());
-  return inbox;
-};
-
 const progress = (inbox: Inbox) => ready(inbox.getSnapshot()).history;
 
-const backfilled = async (inbox: Inbox) => {
-  await vi.waitFor(
-    () => {
-      expect(progress(inbox)?.complete).toBe(true);
-    },
-    { timeout: 60_000, interval: 1 },
-  );
-};
-
 // An Inbox whose history is downloaded.
-const downloadedInbox = async (native: Graph['native']) => {
-  const inbox = createInbox(native);
-  await inbox.load();
-  await backfilled(inbox);
-  return inbox;
-};
+const downloadedInbox = (native: Graph['native']) =>
+  synchronized(createInbox(native));
 
 const untilPaused = async (inbox: Inbox) => {
   await vi.waitFor(() => {

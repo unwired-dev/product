@@ -1,18 +1,18 @@
 import { setImmediate } from 'node:timers/promises';
 
+import type { createInboxStore } from '@private-email/mail-core/inbox-store';
+
 import {
   allMail,
   gmailAction,
   gmailArchive,
 } from '@private-email/mail-core/gmail-actions';
-import {
-  createInboxStore,
-  listedUnread,
-} from '@private-email/mail-core/inbox-store';
+import { listedUnread } from '@private-email/mail-core/inbox-store';
 import { createSyntheticGmail } from '@private-email/mail-core/testing/gmail-mailbox';
 import * as Schema from 'effect/Schema';
 
 import { ready } from './expectations.ts';
+import { backfilled, createInbox, synchronized } from './history-fixture.ts';
 import { withNativeHistory } from './native-history-store.ts';
 import { pauseGate } from './pause-gate-fixture.ts';
 
@@ -20,13 +20,6 @@ const createGmail = () => withNativeHistory(createSyntheticGmail());
 
 type Inbox = ReturnType<typeof createInboxStore>;
 type Gmail = ReturnType<typeof createSyntheticGmail>;
-
-// Stop background work before the signed storage process's earlier-registered teardown closes it.
-const createInbox = (...args: Parameters<typeof createInboxStore>) => {
-  const inbox = createInboxStore(...args);
-  onTestFinished(() => inbox.forget());
-  return inbox;
-};
 
 // The messages a view shows; the Inbox is its own list.
 const shown = (inbox: Inbox, label: string) => {
@@ -51,22 +44,9 @@ const mailbox = (gmail: Gmail, count: number, archived: number) => {
   return delivered.toReversed();
 };
 
-const backfilled = async (inbox: Inbox) => {
-  await vi.waitFor(
-    () => {
-      expect(ready(inbox.getSnapshot()).history?.complete).toBe(true);
-    },
-    { timeout: 60_000, interval: 1 },
-  );
-};
-
 // An Inbox whose history is downloaded.
-const downloadedInbox = async (...args: Parameters<typeof createInbox>) => {
-  const inbox = createInbox(...args);
-  await inbox.load();
-  await backfilled(inbox);
-  return inbox;
-};
+const downloadedInbox = (...args: Parameters<typeof createInbox>) =>
+  synchronized(createInbox(...args));
 
 // The saved mailbox reopened without a network.
 const offlineInbox = async (gmail: Gmail) => {
