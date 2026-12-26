@@ -332,7 +332,11 @@ describe('a mailto unsubscribe request', () => {
       const refused = refusals();
       phone.storage.hold();
       phone.storage.failNextCommit('locked');
+      const commit = vi.spyOn(phone.storage.native, 'commitDrafts');
       const again = phone.outbox.undo(id, 'waiting');
+      await vi.waitFor(() => {
+        expect(commit).toHaveBeenCalledOnce();
+      });
       const undecided = refusals();
       phone.storage.release();
       await again;
