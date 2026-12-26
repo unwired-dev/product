@@ -203,22 +203,29 @@ const bracketed = /<(?<address>[^<>]+)>\s*$/u;
 // when it never closes, so a name takes linear time (#3329).
 const quoted = /"(?<text>(?:\\.|[^"\\])*)(?:"|\\?$)/gsu;
 
-// Whether the text before a From header's last address holds another mailbox: one in brackets, or a
-// bare address before a separator. A comment or a folded line can leave space around a bare
-// address's `@`, which only a dotted domain tells from a name such as `Company @ Work`. Closed quoted
-// names separate nothing; one that never closes may hide a mailbox, so its text counts.
-const namesAnotherMailbox = (before: string) => {
-  const outside = before.replaceAll(quoted, (match, text: string) =>
-    match === `"${text}"` ? '""' : match,
+// Closed quoted names separate nothing; one that never closes may hide a mailbox, so its text counts.
+const withoutQuotedNames = (text: string) =>
+  text.replaceAll(quoted, (match, name: string) =>
+    match === `"${name}"` ? '""' : match,
   );
+
+// Whether the text before the last address of the From header `from`, given without comments, holds
+// another mailbox: one in brackets, or a bare address before a separator. Only an `@` with space
+// before it can belong to a name, such as `Company @ Work`. A comment or folded line can leave that
+// space in an address too, so the name must have neither.
+const namesAnotherMailbox = (before: string, from: string) => {
+  const outside = withoutQuotedNames(before);
   const separator = Math.max(
     outside.lastIndexOf(','),
     outside.lastIndexOf(';'),
     0,
   );
+  const listed = outside.slice(0, separator);
   return (
     /<[^<>@]*@[^<>]*>/u.test(outside) ||
-    /\S@\S|@\s*[^\s,;@]+\s*\.\S/u.test(outside.slice(0, separator))
+    /\S@|@\s*(?:\[|[^\s,;@]+\s*\.\S)/u.test(listed) ||
+    (listed.includes('@') &&
+      (listed.includes('\n') || !withoutQuotedNames(from).startsWith(listed)))
   );
 };
 
@@ -229,7 +236,10 @@ const sender = (from: string) => {
   // Positional captures: Hermes leaves `groups` unset on some named-group results.
   const match = bracketed.exec(from) ?? bracketed.exec(uncommented);
   // A header with several mailboxes has no one sender to name or block, so it is kept whole.
-  if (match === null || namesAnotherMailbox(whole.replace(bracketed, ''))) {
+  if (
+    match === null ||
+    namesAnotherMailbox(whole.replace(bracketed, ''), from.trim())
+  ) {
     return { sender: whole, address: whole };
   }
   const address = match[1]?.trim() ?? '';

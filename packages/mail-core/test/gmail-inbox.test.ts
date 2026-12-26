@@ -252,6 +252,15 @@ describe('synchronizing a Gmail Inbox', () => {
       `"Company <real@example.invalid>, ${other}`,
       `Company (work <real@example.invalid>, ${other}`,
       `Company <real@example.invalid> ${other}`,
+      // A domain literal, or a space or comment after the `@` or a dot of the domain.
+      `real(comment)@[IPv6:2001:db8::1], ${other}`,
+      `real @ [192.0.2.1], ${other}`,
+      `real@\r\n example.\r\n invalid, ${other}`,
+      `real@ example. invalid, ${other}`,
+      `real(a)@example.(b) invalid, ${other}`,
+      `real @\r\n example.\r\n invalid, ${other}`,
+      `real(comment)@localhost, ${other}`,
+      `real(comment)@[IPv6:2001:db8::1], "Acme <support>" ${other.slice(6)}`,
     ];
     // A comma in a name, a quoted name or a comment separates nothing.
     const single = [
@@ -261,6 +270,8 @@ describe('synchronizing a Gmail Inbox', () => {
       `real@example.invalid ${other.slice(6)}`,
       `Company @ Work, Inc. ${other.slice(6)}`,
       `Company @ St. Marks, London ${other.slice(6)}`,
+      `Company @ St. Marks, London\r\n ${other.slice(6)}`,
+      `Company @Work, Inc. ${other.slice(6)}`,
     ];
     const gmail = createSyntheticGmail({ messages: 0 });
     for (const from of [...several, ...single]) {
