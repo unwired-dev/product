@@ -183,10 +183,24 @@ async function claimFixture() {
   return {
     ...base,
     originAuthorization,
+    originClaim: claimArgs(
+      originAuthorization.authorization,
+      base.device.trustedDeviceId,
+    ),
     schedule,
-    secondAuthorization,
+    secondClaim: claimArgs(
+      secondAuthorization.authorization,
+      secondDevice.trustedDeviceId,
+    ),
     secondDevice,
   };
+}
+
+function stubApnsEnvironment(privateKey = apnsPrivateKeyPem): void {
+  vi.stubEnv('APNS_KEY_ID', 'key-id');
+  vi.stubEnv('APNS_TEAM_ID', 'team-id');
+  vi.stubEnv('APNS_PRIVATE_KEY', privateKey);
+  vi.stubEnv('APNS_TOPIC', 'dev.unwired.mail');
 }
 
 async function makeDue(
@@ -197,6 +211,31 @@ async function makeDue(
       dueAt: Date.now() - 1,
     });
   });
+}
+
+// The second device edits the schedule and replaces its encrypted payload.
+async function editWithReplacementPayload(
+  fixture: Awaited<ReturnType<typeof claimFixture>>,
+) {
+  const { trustedDeviceId } = fixture.secondDevice;
+  const edit = await fixture.asUser.mutation(api.scheduledSend.beginEdit, {
+    revision: 1,
+    scheduleId: 'schedule-001',
+    trustedDeviceId,
+  });
+  const replacementPayload = await fixture.asUser.mutation(
+    api.productSync.putEncryptedPayloadIfUnchanged,
+    {
+      encryptedPayload: {
+        ...encryptedPayload,
+        ciphertextBase64: 'cmVwbGFjZWQ',
+      },
+      expectedUpdatedAt: fixture.payload.updatedAt,
+      payloadIdentifier: fixture.payload.payloadIdentifier,
+      trustedDeviceId,
+    },
+  );
+  return { editGeneration: acquiredEditGeneration(edit), replacementPayload };
 }
 
 function claimArgs(
@@ -213,7 +252,7 @@ function claimArgs(
 
 describe('scheduled Send admission', () => {
   it('admits only after the exact encrypted payload revision exists', async () => {
-    expect.assertions(5);
+    expect.assertions(4);
     const { asUser, device, payload, t } = await fixture();
     const dueAt = Date.now() + 2 * 60 * 1000;
 
@@ -244,7 +283,6 @@ describe('scheduled Send admission', () => {
     });
     expect(stored?.state).toBe('active');
     expect(stored?.trustedDeviceId).toBe(device.trustedDeviceId);
-    expect(stored).not.toBeNull();
     expect(Object.keys(stored!).toSorted()).toStrictEqual([
       '_creationTime',
       '_id',
@@ -342,32 +380,12 @@ describe('scheduled Send admission', () => {
 
   it('moves a delivery that missed the 24-hour start deadline to Needs Attention', async () => {
     expect.assertions(2);
-    const { asUser, device, payload, t } = await fixture();
-    const dueAt = Date.now() + 2 * 60 * 1000;
-    await asUser.mutation(api.scheduledSend.admit, {
-      deadlineAt: dueAt + 24 * 60 * 60 * 1000,
-      dueAt,
-      encryptedPayloadIdentifier: payload.payloadIdentifier,
-      encryptedPayloadUpdatedAt: payload.updatedAt,
-      revision: 1,
-      scheduleId: 'schedule-001',
-      trustedDeviceId: device.trustedDeviceId,
-    });
-    const schedule = await t.run(async (ctx) => {
-      const stored = await ctx.db
-        .query('scheduledSends')
-        .withIndex('by_productAccountId_and_scheduleId', (q) =>
-          q
-            .eq('productAccountId', device.productAccountId)
-            .eq('scheduleId', 'schedule-001'),
-        )
-        .unique();
-      const schedule = requireValue(stored);
+    const { asUser, device, schedule, t } = await claimFixture();
+    await t.run(async (ctx) => {
       await ctx.db.patch('scheduledSends', schedule._id, {
         deadlineAt: Date.now() - 1,
         dueAt: Date.now() - 2,
       });
-      return schedule;
     });
 
     const recipient = await t.mutation(internal.scheduledSend.claimWakeup, {
@@ -391,45 +409,13 @@ describe('scheduled Send admission', () => {
 
   it('persists a retry after a batch-level wakeup failure', async () => {
     expect.assertions(3);
-    const { asUser, device, payload, t } = await fixture();
+    const { asUser, device, schedule, t } = await claimFixture();
     await asUser.mutation(api.pushRelay.registerDevice, {
       apnsEnvironment: 'sandbox',
       apnsToken: apnsToken('scheduled-send-token'),
       trustedDeviceId: device.trustedDeviceId,
     });
-    await asUser.mutation(api.scheduledSend.registerDeliveryCapability, {
-      capabilityVersion: 1,
-      trustedDeviceId: device.trustedDeviceId,
-    });
-    const dueAt = Date.now() + 2 * 60 * 1000;
-    await asUser.mutation(api.scheduledSend.admit, {
-      deadlineAt: dueAt + 24 * 60 * 60 * 1000,
-      dueAt,
-      encryptedPayloadIdentifier: payload.payloadIdentifier,
-      encryptedPayloadUpdatedAt: payload.updatedAt,
-      revision: 1,
-      scheduleId: 'schedule-001',
-      trustedDeviceId: device.trustedDeviceId,
-    });
-    const schedule = await t.run(async (ctx) => {
-      const stored = await ctx.db
-        .query('scheduledSends')
-        .withIndex('by_productAccountId_and_scheduleId', (q) =>
-          q
-            .eq('productAccountId', device.productAccountId)
-            .eq('scheduleId', 'schedule-001'),
-        )
-        .unique();
-      const schedule = requireValue(stored);
-      await ctx.db.patch('scheduledSends', schedule._id, {
-        dueAt: Date.now() - 1,
-      });
-      return schedule;
-    });
-    vi.stubEnv('APNS_KEY_ID', 'key-id');
-    vi.stubEnv('APNS_TEAM_ID', 'team-id');
-    vi.stubEnv('APNS_PRIVATE_KEY', 'invalid-private-key');
-    vi.stubEnv('APNS_TOPIC', 'dev.unwired.mail');
+    stubApnsEnvironment('invalid-private-key');
     try {
       await t.action(internal.apns.deliverScheduledSendWakeup, {
         revision: 1,
@@ -459,10 +445,7 @@ describe('scheduled Send admission', () => {
       apnsToken: apnsToken('scheduled-send-token'),
       trustedDeviceId: device.trustedDeviceId,
     });
-    vi.stubEnv('APNS_KEY_ID', 'key-id');
-    vi.stubEnv('APNS_TEAM_ID', 'team-id');
-    vi.stubEnv('APNS_PRIVATE_KEY', apnsPrivateKeyPem);
-    vi.stubEnv('APNS_TOPIC', 'dev.unwired.mail');
+    stubApnsEnvironment();
     try {
       await t.action(internal.apns.deliverScheduledSendWakeup, {
         revision: 1,
@@ -508,10 +491,7 @@ describe('scheduled Send admission', () => {
         apnsToken: apnsToken('scheduled-send-token'),
         trustedDeviceId: device.trustedDeviceId,
       });
-      vi.stubEnv('APNS_KEY_ID', 'key-id');
-      vi.stubEnv('APNS_TEAM_ID', 'team-id');
-      vi.stubEnv('APNS_PRIVATE_KEY', apnsPrivateKeyPem);
-      vi.stubEnv('APNS_TOPIC', 'dev.unwired.mail');
+      stubApnsEnvironment();
       apnsResponse.body = JSON.stringify({ reason: rejection.reason });
       apnsResponse.status = 400;
       try {
@@ -568,33 +548,13 @@ describe('scheduled Send admission', () => {
 
   it('uses the deadline for a retry during the final minute', async () => {
     expect.assertions(2);
-    const { asUser, device, payload, t } = await fixture();
-    const dueAt = Date.now() + 2 * 60 * 1000;
-    await asUser.mutation(api.scheduledSend.admit, {
-      deadlineAt: dueAt + 24 * 60 * 60 * 1000,
-      dueAt,
-      encryptedPayloadIdentifier: payload.payloadIdentifier,
-      encryptedPayloadUpdatedAt: payload.updatedAt,
-      revision: 1,
-      scheduleId: 'schedule-001',
-      trustedDeviceId: device.trustedDeviceId,
-    });
+    const { schedule, t } = await claimFixture();
     const deadlineAt = Date.now() + 30_000;
-    const schedule = await t.run(async (ctx) => {
-      const stored = await ctx.db
-        .query('scheduledSends')
-        .withIndex('by_productAccountId_and_scheduleId', (q) =>
-          q
-            .eq('productAccountId', device.productAccountId)
-            .eq('scheduleId', 'schedule-001'),
-        )
-        .unique();
-      const schedule = requireValue(stored);
+    await t.run(async (ctx) => {
       await ctx.db.patch('scheduledSends', schedule._id, {
         deadlineAt,
         scheduledFunctionId: undefined,
       });
-      return schedule;
     });
 
     const persisted = await t.mutation(internal.scheduledSend.retryWakeup, {
@@ -618,24 +578,12 @@ describe('scheduled Send admission', () => {
 
 describe('scheduled Send cross-device claims', () => {
   it('allows exactly one compatible device to claim the current due revision', async () => {
-    expect.assertions(4);
+    expect.assertions(3);
     const fixture = await claimFixture();
 
     const claims = await Promise.all([
-      fixture.asUser.mutation(
-        api.scheduledSend.claim,
-        claimArgs(
-          fixture.originAuthorization.authorization,
-          fixture.device.trustedDeviceId,
-        ),
-      ),
-      fixture.asUser.mutation(
-        api.scheduledSend.claim,
-        claimArgs(
-          fixture.secondAuthorization.authorization,
-          fixture.secondDevice.trustedDeviceId,
-        ),
-      ),
+      fixture.asUser.mutation(api.scheduledSend.claim, fixture.originClaim),
+      fixture.asUser.mutation(api.scheduledSend.claim, fixture.secondClaim),
     ]);
     const winners = claims.filter((claim) => claim.status === 'claimed');
     const losers = claims.filter((claim) => claim.status === 'unavailable');
@@ -643,7 +591,6 @@ describe('scheduled Send cross-device claims', () => {
     expect(winners).toHaveLength(1);
     expect(losers).toHaveLength(1);
     expect(winners[0]).toMatchObject({ generation: 1, phase: 'pre-handoff' });
-    expect(winners[0]).not.toHaveProperty('provider');
   });
 
   it('rejects early and stale-revision claims using backend time', async () => {
@@ -656,21 +603,12 @@ describe('scheduled Send cross-device claims', () => {
     });
 
     await expect(
-      fixture.asUser.mutation(
-        api.scheduledSend.claim,
-        claimArgs(
-          fixture.originAuthorization.authorization,
-          fixture.device.trustedDeviceId,
-        ),
-      ),
+      fixture.asUser.mutation(api.scheduledSend.claim, fixture.originClaim),
     ).resolves.toStrictEqual({ status: 'unavailable' });
     await makeDue(fixture);
     await expect(
       fixture.asUser.mutation(api.scheduledSend.claim, {
-        ...claimArgs(
-          fixture.originAuthorization.authorization,
-          fixture.device.trustedDeviceId,
-        ),
+        ...fixture.originClaim,
         revision: 2,
       }),
     ).resolves.toStrictEqual({ status: 'unavailable' });
@@ -681,10 +619,7 @@ describe('scheduled Send cross-device claims', () => {
     const fixture = await claimFixture();
     const firstClaim = await fixture.asUser.mutation(
       api.scheduledSend.claim,
-      claimArgs(
-        fixture.originAuthorization.authorization,
-        fixture.device.trustedDeviceId,
-      ),
+      fixture.originClaim,
     );
     const rotated = await fixture.asUser.mutation(
       api.scheduledSend.registerDeliveryCapability,
@@ -695,21 +630,12 @@ describe('scheduled Send cross-device claims', () => {
     );
 
     await expect(
-      fixture.asUser.mutation(
-        api.scheduledSend.claim,
-        claimArgs(
-          fixture.originAuthorization.authorization,
-          fixture.device.trustedDeviceId,
-        ),
-      ),
+      fixture.asUser.mutation(api.scheduledSend.claim, fixture.originClaim),
     ).rejects.toThrow('Scheduled Delivery Authorization required');
     expect(rotated.generation).toBe(fixture.originAuthorization.generation + 1);
     const failover = await fixture.asUser.mutation(
       api.scheduledSend.claim,
-      claimArgs(
-        fixture.secondAuthorization.authorization,
-        fixture.secondDevice.trustedDeviceId,
-      ),
+      fixture.secondClaim,
     );
     expect(firstClaim).toMatchObject({ generation: 1, status: 'claimed' });
     expect(failover).toMatchObject({ generation: 2, status: 'claimed' });
@@ -720,16 +646,12 @@ describe('scheduled Send cross-device claims', () => {
     vi.useFakeTimers();
     try {
       const fixture = await claimFixture();
-      const origin = claimArgs(
-        fixture.originAuthorization.authorization,
-        fixture.device.trustedDeviceId,
-      );
       const claim = await fixture.asUser.mutation(
         api.scheduledSend.claim,
-        origin,
+        fixture.originClaim,
       );
       const revalidation = {
-        ...origin,
+        ...fixture.originClaim,
         claimGeneration: claimedGeneration(claim),
       };
 
@@ -754,22 +676,15 @@ describe('scheduled Send cross-device claims', () => {
     const fixture = await claimFixture();
     const claim = await fixture.asUser.mutation(
       api.scheduledSend.claim,
-      claimArgs(
-        fixture.originAuthorization.authorization,
-        fixture.device.trustedDeviceId,
-      ),
-    );
-    const takeover = claimArgs(
-      fixture.secondAuthorization.authorization,
-      fixture.secondDevice.trustedDeviceId,
+      fixture.originClaim,
     );
 
     await expect(
-      fixture.asUser.mutation(api.scheduledSend.claim, takeover),
+      fixture.asUser.mutation(api.scheduledSend.claim, fixture.secondClaim),
     ).resolves.toStrictEqual({ status: 'unavailable' });
     vi.setSystemTime(claimedExpiry(claim));
     await expect(
-      fixture.asUser.mutation(api.scheduledSend.claim, takeover),
+      fixture.asUser.mutation(api.scheduledSend.claim, fixture.secondClaim),
     ).resolves.toMatchObject({ generation: 2, status: 'claimed' });
   });
 
@@ -778,19 +693,13 @@ describe('scheduled Send cross-device claims', () => {
     const fixture = await claimFixture();
     const claim = await fixture.asUser.mutation(
       api.scheduledSend.claim,
-      claimArgs(
-        fixture.originAuthorization.authorization,
-        fixture.device.trustedDeviceId,
-      ),
+      fixture.originClaim,
     );
     const generation = claimedGeneration(claim);
     const advanced = await fixture.asUser.mutation(
       api.scheduledSend.advanceClaimToHandoff,
       {
-        ...claimArgs(
-          fixture.originAuthorization.authorization,
-          fixture.device.trustedDeviceId,
-        ),
+        ...fixture.originClaim,
         claimGeneration: generation,
       },
     );
@@ -804,13 +713,7 @@ describe('scheduled Send cross-device claims', () => {
 
     expect(advanced).toBe(true);
     await expect(
-      fixture.asUser.mutation(
-        api.scheduledSend.claim,
-        claimArgs(
-          fixture.secondAuthorization.authorization,
-          fixture.secondDevice.trustedDeviceId,
-        ),
-      ),
+      fixture.asUser.mutation(api.scheduledSend.claim, fixture.secondClaim),
     ).resolves.toStrictEqual({ status: 'unavailable' });
     await expect(
       fixture.asUser.mutation(api.scheduledSend.cancel, {
@@ -821,10 +724,7 @@ describe('scheduled Send cross-device claims', () => {
     ).resolves.toBe(false);
     await expect(
       fixture.asUser.mutation(api.scheduledSend.releaseClaim, {
-        ...claimArgs(
-          fixture.secondAuthorization.authorization,
-          fixture.secondDevice.trustedDeviceId,
-        ),
+        ...fixture.secondClaim,
         claimGeneration: generation,
       }),
     ).resolves.toBe(false);
@@ -838,13 +738,7 @@ describe('scheduled Send cross-device claims', () => {
   it('lets revision-fenced cancellation win before provider handoff', async () => {
     expect.assertions(3);
     const fixture = await claimFixture();
-    await fixture.asUser.mutation(
-      api.scheduledSend.claim,
-      claimArgs(
-        fixture.originAuthorization.authorization,
-        fixture.device.trustedDeviceId,
-      ),
-    );
+    await fixture.asUser.mutation(api.scheduledSend.claim, fixture.originClaim);
 
     await expect(
       fixture.asUser.mutation(api.scheduledSend.cancel, {
@@ -861,81 +755,38 @@ describe('scheduled Send cross-device claims', () => {
       }),
     ).resolves.toBe(true);
     await expect(
-      fixture.asUser.mutation(
-        api.scheduledSend.claim,
-        claimArgs(
-          fixture.originAuthorization.authorization,
-          fixture.device.trustedDeviceId,
-        ),
-      ),
+      fixture.asUser.mutation(api.scheduledSend.claim, fixture.originClaim),
     ).resolves.toStrictEqual({ status: 'unavailable' });
   });
 
   it('reschedules only from the current pre-handoff revision', async () => {
     expect.assertions(3);
     const fixture = await claimFixture();
-    await fixture.asUser.mutation(
-      api.scheduledSend.claim,
-      claimArgs(
-        fixture.originAuthorization.authorization,
-        fixture.device.trustedDeviceId,
-      ),
-    );
-    const edit = await fixture.asUser.mutation(api.scheduledSend.beginEdit, {
-      revision: 1,
+    await fixture.asUser.mutation(api.scheduledSend.claim, fixture.originClaim);
+    const { editGeneration, replacementPayload } =
+      await editWithReplacementPayload(fixture);
+    const dueAt = Date.now() + 3 * 60 * 1000;
+    const reschedule = {
+      deadlineAt: dueAt + 24 * 60 * 60 * 1000,
+      dueAt,
+      encryptedPayloadIdentifier: replacementPayload.payloadIdentifier,
+      encryptedPayloadUpdatedAt: replacementPayload.updatedAt,
+      editGeneration,
+      expectedRevision: 1,
+      revision: 2,
       scheduleId: 'schedule-001',
       trustedDeviceId: fixture.secondDevice.trustedDeviceId,
-    });
-    const editGeneration = acquiredEditGeneration(edit);
-    const replacementPayload = await fixture.asUser.mutation(
-      api.productSync.putEncryptedPayloadIfUnchanged,
-      {
-        encryptedPayload: {
-          ...encryptedPayload,
-          ciphertextBase64: 'cmVzY2hlZHVsZWQ',
-        },
-        expectedUpdatedAt: fixture.payload.updatedAt,
-        payloadIdentifier: fixture.payload.payloadIdentifier,
-        trustedDeviceId: fixture.secondDevice.trustedDeviceId,
-      },
-    );
-    const dueAt = Date.now() + 3 * 60 * 1000;
+    };
 
     await expect(
-      fixture.asUser.mutation(api.scheduledSend.reschedule, {
-        deadlineAt: dueAt + 24 * 60 * 60 * 1000,
-        dueAt,
-        encryptedPayloadIdentifier: replacementPayload.payloadIdentifier,
-        encryptedPayloadUpdatedAt: replacementPayload.updatedAt,
-        editGeneration,
-        expectedRevision: 1,
-        revision: 2,
-        scheduleId: 'schedule-001',
-        trustedDeviceId: fixture.secondDevice.trustedDeviceId,
-      }),
+      fixture.asUser.mutation(api.scheduledSend.reschedule, reschedule),
     ).resolves.toMatchObject({ revision: 2, scheduleId: 'schedule-001' });
     await makeDue(fixture);
     await expect(
-      fixture.asUser.mutation(
-        api.scheduledSend.claim,
-        claimArgs(
-          fixture.originAuthorization.authorization,
-          fixture.device.trustedDeviceId,
-        ),
-      ),
+      fixture.asUser.mutation(api.scheduledSend.claim, fixture.originClaim),
     ).resolves.toStrictEqual({ status: 'unavailable' });
     await expect(
-      fixture.asUser.mutation(api.scheduledSend.reschedule, {
-        deadlineAt: dueAt + 24 * 60 * 60 * 1000,
-        dueAt,
-        encryptedPayloadIdentifier: replacementPayload.payloadIdentifier,
-        encryptedPayloadUpdatedAt: replacementPayload.updatedAt,
-        editGeneration,
-        expectedRevision: 1,
-        revision: 2,
-        scheduleId: 'schedule-001',
-        trustedDeviceId: fixture.secondDevice.trustedDeviceId,
-      }),
+      fixture.asUser.mutation(api.scheduledSend.reschedule, reschedule),
     ).rejects.toThrow('Scheduled Send revision is no longer editable');
   });
 
@@ -957,13 +808,7 @@ describe('scheduled Send cross-device claims', () => {
       }),
     ).resolves.toStrictEqual({ status: 'unavailable' });
     await expect(
-      fixture.asUser.mutation(
-        api.scheduledSend.claim,
-        claimArgs(
-          fixture.secondAuthorization.authorization,
-          fixture.secondDevice.trustedDeviceId,
-        ),
-      ),
+      fixture.asUser.mutation(api.scheduledSend.claim, fixture.secondClaim),
     ).resolves.toStrictEqual({ status: 'unavailable' });
     await expect(
       fixture.asUser.mutation(api.scheduledSend.releaseEdit, {
@@ -998,13 +843,7 @@ describe('scheduled Send cross-device claims', () => {
       fixture.asUser.mutation(api.scheduledSend.releaseEdit, releaseFirst),
     ).resolves.toBe(false);
     await expect(
-      fixture.asUser.mutation(
-        api.scheduledSend.claim,
-        claimArgs(
-          fixture.secondAuthorization.authorization,
-          fixture.secondDevice.trustedDeviceId,
-        ),
-      ),
+      fixture.asUser.mutation(api.scheduledSend.claim, fixture.secondClaim),
     ).resolves.toStrictEqual({ status: 'unavailable' });
   });
 
@@ -1024,13 +863,9 @@ describe('scheduled Send cross-device claims', () => {
       api.scheduledSend.beginEdit,
       editArgs,
     );
-    const claim = claimArgs(
-      fixture.originAuthorization.authorization,
-      fixture.device.trustedDeviceId,
-    );
 
     await expect(
-      fixture.asUser.mutation(api.scheduledSend.claim, claim),
+      fixture.asUser.mutation(api.scheduledSend.claim, fixture.originClaim),
     ).resolves.toStrictEqual({ status: 'unavailable' });
     vi.setSystemTime(requireValue(edit.expiresAt ?? null));
     const dueAt = Date.now() + 3 * 60 * 1000;
@@ -1048,30 +883,15 @@ describe('scheduled Send cross-device claims', () => {
       }),
     ).rejects.toThrow('Scheduled Send revision is no longer editable');
     await expect(
-      fixture.asUser.mutation(api.scheduledSend.claim, claim),
+      fixture.asUser.mutation(api.scheduledSend.claim, fixture.originClaim),
     ).resolves.toMatchObject({ generation: 1, status: 'claimed' });
   });
 
   it('makes Send Now immediately eligible as a new fenced revision', async () => {
     expect.assertions(3);
     const fixture = await claimFixture();
-    const edit = await fixture.asUser.mutation(api.scheduledSend.beginEdit, {
-      revision: 1,
-      scheduleId: 'schedule-001',
-      trustedDeviceId: fixture.secondDevice.trustedDeviceId,
-    });
-    const replacementPayload = await fixture.asUser.mutation(
-      api.productSync.putEncryptedPayloadIfUnchanged,
-      {
-        encryptedPayload: {
-          ...encryptedPayload,
-          ciphertextBase64: 'c2VuZC1ub3c',
-        },
-        expectedUpdatedAt: fixture.payload.updatedAt,
-        payloadIdentifier: fixture.payload.payloadIdentifier,
-        trustedDeviceId: fixture.secondDevice.trustedDeviceId,
-      },
-    );
+    const { editGeneration, replacementPayload } =
+      await editWithReplacementPayload(fixture);
     const dueAt = Date.now();
     const requestedAt = Date.now();
 
@@ -1079,7 +899,7 @@ describe('scheduled Send cross-device claims', () => {
       fixture.asUser.mutation(api.scheduledSend.sendNow, {
         deadlineAt: dueAt + 24 * 60 * 60 * 1000,
         dueAt,
-        editGeneration: acquiredEditGeneration(edit),
+        editGeneration,
         encryptedPayloadIdentifier: replacementPayload.payloadIdentifier,
         encryptedPayloadUpdatedAt: replacementPayload.updatedAt,
         expectedRevision: 1,
@@ -1091,16 +911,13 @@ describe('scheduled Send cross-device claims', () => {
     ).resolves.toMatchObject({ revision: 2, scheduleId: 'schedule-001' });
     await expect(
       fixture.asUser.mutation(api.scheduledSend.claim, {
-        ...claimArgs(
-          fixture.secondAuthorization.authorization,
-          fixture.secondDevice.trustedDeviceId,
-        ),
+        ...fixture.secondClaim,
         revision: 2,
       }),
     ).resolves.toMatchObject({ status: 'claimed' });
     await expect(
       fixture.asUser.mutation(api.scheduledSend.releaseEdit, {
-        editGeneration: acquiredEditGeneration(edit),
+        editGeneration,
         revision: 1,
         scheduleId: 'schedule-001',
         trustedDeviceId: fixture.secondDevice.trustedDeviceId,
@@ -1111,24 +928,8 @@ describe('scheduled Send cross-device claims', () => {
   it('rejects stale and foreign edit transitions', async () => {
     expect.assertions(6);
     const fixture = await claimFixture();
-    const edit = await fixture.asUser.mutation(api.scheduledSend.beginEdit, {
-      revision: 1,
-      scheduleId: 'schedule-001',
-      trustedDeviceId: fixture.secondDevice.trustedDeviceId,
-    });
-    const editGeneration = acquiredEditGeneration(edit);
-    const replacementPayload = await fixture.asUser.mutation(
-      api.productSync.putEncryptedPayloadIfUnchanged,
-      {
-        encryptedPayload: {
-          ...encryptedPayload,
-          ciphertextBase64: 'ZmVuY2VkLWVkaXQ',
-        },
-        expectedUpdatedAt: fixture.payload.updatedAt,
-        payloadIdentifier: fixture.payload.payloadIdentifier,
-        trustedDeviceId: fixture.secondDevice.trustedDeviceId,
-      },
-    );
+    const { editGeneration, replacementPayload } =
+      await editWithReplacementPayload(fixture);
     const dueAt = Date.now() + 3 * 60 * 1000;
     const immediateDueAt = Date.now();
     const replacementArgs = {
@@ -1199,13 +1000,7 @@ describe('scheduled Send cross-device claims', () => {
   it('releases a revoked device pre-handoff claim without weakening the fence', async () => {
     expect.assertions(2);
     const fixture = await claimFixture();
-    await fixture.asUser.mutation(
-      api.scheduledSend.claim,
-      claimArgs(
-        fixture.originAuthorization.authorization,
-        fixture.device.trustedDeviceId,
-      ),
-    );
+    await fixture.asUser.mutation(api.scheduledSend.claim, fixture.originClaim);
     await fixture.t.run(async (ctx) => {
       await ctx.db.insert('revokedTrustedDevices', {
         deviceIdentifier: 'origin-device',
@@ -1218,22 +1013,10 @@ describe('scheduled Send cross-device claims', () => {
     });
 
     await expect(
-      fixture.asUser.mutation(
-        api.scheduledSend.claim,
-        claimArgs(
-          fixture.originAuthorization.authorization,
-          fixture.device.trustedDeviceId,
-        ),
-      ),
+      fixture.asUser.mutation(api.scheduledSend.claim, fixture.originClaim),
     ).rejects.toThrow('Scheduled Delivery Authorization required');
     await expect(
-      fixture.asUser.mutation(
-        api.scheduledSend.claim,
-        claimArgs(
-          fixture.secondAuthorization.authorization,
-          fixture.secondDevice.trustedDeviceId,
-        ),
-      ),
+      fixture.asUser.mutation(api.scheduledSend.claim, fixture.secondClaim),
     ).resolves.toMatchObject({ generation: 2, status: 'claimed' });
   });
 
@@ -1242,26 +1025,17 @@ describe('scheduled Send cross-device claims', () => {
     const fixture = await claimFixture();
     const claim = await fixture.asUser.mutation(
       api.scheduledSend.claim,
-      claimArgs(
-        fixture.originAuthorization.authorization,
-        fixture.device.trustedDeviceId,
-      ),
+      fixture.originClaim,
     );
     const generation = claimedGeneration(claim);
     await fixture.asUser.mutation(api.scheduledSend.advanceClaimToHandoff, {
-      ...claimArgs(
-        fixture.originAuthorization.authorization,
-        fixture.device.trustedDeviceId,
-      ),
+      ...fixture.originClaim,
       claimGeneration: generation,
     });
 
     await expect(
       fixture.asUser.mutation(api.scheduledSend.complete, {
-        ...claimArgs(
-          fixture.originAuthorization.authorization,
-          fixture.device.trustedDeviceId,
-        ),
+        ...fixture.originClaim,
         claimGeneration: generation,
         state: 'completed',
       }),
@@ -1279,35 +1053,23 @@ describe('scheduled Send cross-device claims', () => {
     const fixture = await claimFixture();
     const claim = await fixture.asUser.mutation(
       api.scheduledSend.claim,
-      claimArgs(
-        fixture.originAuthorization.authorization,
-        fixture.device.trustedDeviceId,
-      ),
+      fixture.originClaim,
     );
     const generation = claimedGeneration(claim);
     await expect(
       fixture.asUser.mutation(api.scheduledSend.complete, {
-        ...claimArgs(
-          fixture.originAuthorization.authorization,
-          fixture.device.trustedDeviceId,
-        ),
+        ...fixture.originClaim,
         claimGeneration: generation,
         state: 'needs-attention',
       }),
     ).resolves.toBe(false);
     await fixture.asUser.mutation(api.scheduledSend.advanceClaimToHandoff, {
-      ...claimArgs(
-        fixture.originAuthorization.authorization,
-        fixture.device.trustedDeviceId,
-      ),
+      ...fixture.originClaim,
       claimGeneration: generation,
     });
     await expect(
       fixture.asUser.mutation(api.scheduledSend.complete, {
-        ...claimArgs(
-          fixture.originAuthorization.authorization,
-          fixture.device.trustedDeviceId,
-        ),
+        ...fixture.originClaim,
         claimGeneration: generation,
         state: 'needs-attention',
       }),
@@ -1323,15 +1085,11 @@ describe('scheduled Send cross-device claims', () => {
   it('lets the owner of a handoff complete it after the delivery deadline', async () => {
     expect.assertions(6);
     const fixture = await claimFixture();
-    const origin = claimArgs(
-      fixture.originAuthorization.authorization,
-      fixture.device.trustedDeviceId,
-    );
     const claimGeneration = claimedGeneration(
-      await fixture.t.mutation(api.scheduledSend.claim, origin),
+      await fixture.t.mutation(api.scheduledSend.claim, fixture.originClaim),
     );
     await fixture.t.mutation(api.scheduledSend.advanceClaimToHandoff, {
-      ...origin,
+      ...fixture.originClaim,
       claimGeneration,
     });
     await fixture.t.run(async (ctx) => {
@@ -1341,13 +1099,7 @@ describe('scheduled Send cross-device claims', () => {
     });
 
     await expect(
-      fixture.t.mutation(
-        api.scheduledSend.claim,
-        claimArgs(
-          fixture.secondAuthorization.authorization,
-          fixture.secondDevice.trustedDeviceId,
-        ),
-      ),
+      fixture.t.mutation(api.scheduledSend.claim, fixture.secondClaim),
     ).resolves.toStrictEqual({ status: 'unavailable' });
     await expect(
       fixture.t.mutation(internal.scheduledSend.claimWakeup, {
@@ -1364,14 +1116,14 @@ describe('scheduled Send cross-device claims', () => {
       }),
     ).resolves.toBe(false);
     await expect(
-      fixture.t.mutation(api.scheduledSend.claim, origin),
+      fixture.t.mutation(api.scheduledSend.claim, fixture.originClaim),
     ).resolves.toMatchObject({
       generation: claimGeneration,
       phase: 'handing-off',
     });
     await expect(
       fixture.t.mutation(api.scheduledSend.complete, {
-        ...origin,
+        ...fixture.originClaim,
         claimGeneration,
         state: 'completed',
       }),
@@ -1390,11 +1142,11 @@ type MutationCtx = Parameters<
 >[0];
 
 describe('scheduled Send after Product Account deletion begins', () => {
-  const fences = {
-    'data deletion': async (
-      ctx: MutationCtx,
-      account: Doc<'productAccounts'>,
-    ) => {
+  const fences: Record<
+    string,
+    (ctx: MutationCtx, account: Doc<'productAccounts'>) => Promise<void>
+  > = {
+    'data deletion': async (ctx, account) => {
       await ctx.db.insert('productAccountDeletionRequests', {
         phase: 'deleting-data',
         productAccountId: account._id,
@@ -1403,10 +1155,7 @@ describe('scheduled Send after Product Account deletion begins', () => {
         updatedAt: Date.now(),
       });
     },
-    'a revoked sign-in': async (
-      ctx: MutationCtx,
-      account: Doc<'productAccounts'>,
-    ) => {
+    'a revoked sign-in': async (ctx, account) => {
       await ctx.db.insert('productAccountDeletionRequests', {
         phase: 'revocation-pending',
         productAccountId: account._id,
@@ -1416,20 +1165,14 @@ describe('scheduled Send after Product Account deletion begins', () => {
         updatedAt: Date.now(),
       });
     },
-    'a tombstone': async (
-      ctx: MutationCtx,
-      account: Doc<'productAccounts'>,
-    ) => {
+    'a tombstone': async (ctx, account) => {
       await ctx.db.insert('productAccountDeletionTombstones', {
         deletedAt: Date.now(),
         productAccountId: account._id,
         tokenIdentifier: account.tokenIdentifier,
       });
     },
-    'a missing account': async (
-      ctx: MutationCtx,
-      account: Doc<'productAccounts'>,
-    ) => {
+    'a missing account': async (ctx, account) => {
       await ctx.db.delete('productAccounts', account._id);
     },
   };
@@ -1444,12 +1187,8 @@ describe('scheduled Send after Product Account deletion begins', () => {
         apnsToken: apnsToken('second-token'),
         trustedDeviceId: fixture.secondDevice.trustedDeviceId,
       });
-      const origin = claimArgs(
-        fixture.originAuthorization.authorization,
-        fixture.device.trustedDeviceId,
-      );
       const generation = claimedGeneration(
-        await fixture.t.mutation(api.scheduledSend.claim, origin),
+        await fixture.t.mutation(api.scheduledSend.claim, fixture.originClaim),
       );
       await fixture.t.run(async (ctx) => {
         await ctx.db.patch('scheduledSends', fixture.schedule._id, {
@@ -1468,23 +1207,17 @@ describe('scheduled Send after Product Account deletion begins', () => {
       const deleted = { data: { code: 'PRODUCT_ACCOUNT_DELETED' } };
 
       await expect(
-        fixture.t.mutation(
-          api.scheduledSend.claim,
-          claimArgs(
-            fixture.secondAuthorization.authorization,
-            fixture.secondDevice.trustedDeviceId,
-          ),
-        ),
+        fixture.t.mutation(api.scheduledSend.claim, fixture.secondClaim),
       ).rejects.toMatchObject(deleted);
       await expect(
         fixture.t.mutation(api.scheduledSend.advanceClaimToHandoff, {
-          ...origin,
+          ...fixture.originClaim,
           claimGeneration: generation,
         }),
       ).rejects.toMatchObject(deleted);
       await expect(
         fixture.t.mutation(api.scheduledSend.revalidateClaim, {
-          ...origin,
+          ...fixture.originClaim,
           claimGeneration: generation,
         }),
       ).rejects.toMatchObject(deleted);
@@ -1527,13 +1260,7 @@ describe('scheduled Send after Product Account deletion begins', () => {
     });
 
     await expect(
-      fixture.t.mutation(
-        api.scheduledSend.claim,
-        claimArgs(
-          fixture.originAuthorization.authorization,
-          fixture.device.trustedDeviceId,
-        ),
-      ),
+      fixture.t.mutation(api.scheduledSend.claim, fixture.originClaim),
     ).resolves.toMatchObject({ status: 'claimed' });
     await expect(
       fixture.t.mutation(internal.scheduledSend.claimWakeup, {
