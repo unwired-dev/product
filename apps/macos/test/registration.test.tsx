@@ -978,13 +978,19 @@ describe('product registration', () => {
     });
     // Holds the store's next native read until resolved; `entered` once it waits there.
     const hold = () => {
-      const entered = Promise.withResolvers<undefined>();
-      const held = Promise.withResolvers<undefined>();
-      beforeRead = async () => {
-        entered.resolve(undefined);
-        await held.promise;
-      };
-      return { entered: entered.promise, release: held.resolve };
+      let release: () => void = () => undefined;
+      // oxlint-disable-next-line promise/avoid-new -- Hold the read until the test releases it.
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      // oxlint-disable-next-line promise/avoid-new -- Tell the test that the read waits.
+      const entered = new Promise<void>((resolve) => {
+        beforeRead = async () => {
+          resolve();
+          await held;
+        };
+      });
+      return { entered, release };
     };
     await render(
       <MacWindows store={store}>
@@ -1020,7 +1026,7 @@ describe('product registration', () => {
     await fireEvent.changeText(editor(), 'Alex Example');
     expect(within(editor()).getByText('Alex Example')).toBeVisible();
     await act(async () => {
-      verification.release(undefined);
+      verification.release();
       await resuming;
     });
     await leave();
@@ -1038,7 +1044,7 @@ describe('product registration', () => {
     await fireEvent.press(page.getByRole('button', { name: 'Bold' }));
     await fireEvent.changeText(editor(), 'Alex Example Ltd');
     await act(async () => {
-      bold.release(undefined);
+      bold.release();
     });
     await waitFor(() => {
       expect(store.getSnapshot().signatureFailure).toBeDefined();
@@ -1053,7 +1059,7 @@ describe('product registration', () => {
     await fireEvent.changeText(editor(), '');
     await leave();
     await act(async () => {
-      typed.release(undefined);
+      typed.release();
     });
     await waitFor(() => {
       expect(row()).toHaveAccessibilityValue({ text: 'None' });
