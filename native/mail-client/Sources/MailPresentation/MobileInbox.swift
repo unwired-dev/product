@@ -22,15 +22,12 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
   import MailEngine
   import SwiftUI
 
-  // The segmented Picker and an alert's default button ignore tint. Set their native appearance
-  // before the first window renders.
-  @MainActor private let controlAppearance: Void = {
-    let accent = UIColor { @Sendable traits in
+  // The segmented Picker ignores tint. Set its native appearance before the first window renders.
+  @MainActor private let searchAppearance: Void = {
+    let control = UISegmentedControl.appearance()
+    control.selectedSegmentTintColor = UIColor { @Sendable traits in
       UIColor(MailColors(scheme: traits.userInterfaceStyle == .dark ? .dark : .light).accent)
     }
-    UIView.appearance(whenContainedInInstancesOf: [UIAlertController.self]).tintColor = accent
-    let control = UISegmentedControl.appearance()
-    control.selectedSegmentTintColor = accent
     // Like the system's own segment labels, these keep one size at every text size.
     let font = UIFont.systemFont(ofSize: 15)
     control.setTitleTextAttributes(
@@ -83,7 +80,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
       focus: @escaping (ComposerTextView) -> Void,
       sheetGuard: @escaping (_ close: @escaping () -> Void) -> Guard
     ) {
-      _ = controlAppearance
+      _ = searchAppearance
       self.scene = scene
       self.account = account
       self.render = render
