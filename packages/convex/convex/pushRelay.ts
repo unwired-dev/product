@@ -172,17 +172,11 @@ function googleCacheMaxAge(cacheControl: string): string | undefined {
 
 function googleSigningKeyLifetimeMs(response: Response): number {
   const cacheControl = response.headers.get('cache-control') ?? '';
-  const maxAge = googleCacheMaxAge(cacheControl);
   const fallbackSeconds = googleSigningKeyFallbackLifetimeMs / 1000;
-  const secondsByCacheability = new Map<boolean, number>([
-    [true, fallbackSeconds],
-    [false, Number(maxAge ?? fallbackSeconds)],
-  ]);
-  return Math.min(
-    (secondsByCacheability.get(/\bno-(?:cache|store)\b/u.test(cacheControl)) ??
-      fallbackSeconds) * 1000,
-    googleSigningKeyMaximumLifetimeMs,
-  );
+  const seconds = /\bno-(?:cache|store)\b/u.test(cacheControl)
+    ? fallbackSeconds
+    : Number(googleCacheMaxAge(cacheControl) ?? fallbackSeconds);
+  return Math.min(seconds * 1000, googleSigningKeyMaximumLifetimeMs);
 }
 
 function googleSigningKeys(
@@ -387,12 +381,7 @@ async function legacyGmailRecipient(
   ) {
     return null;
   }
-  return apnsRecipientForDevice(ctx, {
-    routeId: connection._id,
-    ownershipVerifiedAt: connection.pushOwnershipVerifiedAt ?? 0,
-    pushVerifiedAt: connection.pushVerifiedAt ?? 0,
-    trustedDeviceId: connection.trustedDeviceId,
-  });
+  return apnsRecipientForDevice(ctx, connection);
 }
 
 // fallow-ignore-next-line complexity
@@ -416,12 +405,7 @@ async function gmailRecipients(
       connection.productAccountId,
     ))
       ? null
-      : await apnsRecipientForDevice(ctx, {
-          routeId: connection._id,
-          ownershipVerifiedAt: connection.pushOwnershipVerifiedAt ?? 0,
-          pushVerifiedAt: connection.pushVerifiedAt ?? 0,
-          trustedDeviceId: connection.trustedDeviceId,
-        });
+      : await apnsRecipientForDevice(ctx, connection);
     if (recipient !== null) {
       recipients.push(recipient);
     }
@@ -463,25 +447,23 @@ async function gmailRecipients(
 
 async function apnsRecipientForDevice(
   ctx: QueryCtx | MutationCtx,
-  request: Readonly<{
-    ownershipVerifiedAt: number;
-    routeId: Id<'mailProviderConnections'>;
-    pushVerifiedAt: number;
-    trustedDeviceId: Id<'trustedDevices'>;
-  }>,
+  connection: Pick<
+    Doc<'mailProviderConnections'>,
+    '_id' | 'pushOwnershipVerifiedAt' | 'pushVerifiedAt' | 'trustedDeviceId'
+  >,
 ): Promise<ApnsRecipient | null> {
-  const device = await ctx.db.get('trustedDevices', request.trustedDeviceId);
+  const device = await ctx.db.get('trustedDevices', connection.trustedDeviceId);
   if (!hasActiveApnsRoute(device)) {
     return null;
   }
   const proofTimestamp = Math.min(
-    request.ownershipVerifiedAt,
-    request.pushVerifiedAt,
+    connection.pushOwnershipVerifiedAt ?? 0,
+    connection.pushVerifiedAt ?? 0,
   );
   if (proofTimestamp <= (device.gmailPushProofsInvalidatedAt ?? 0)) {
     return null;
   }
-  return apnsRecipient(device, request.routeId);
+  return apnsRecipient(device, connection._id);
 }
 
 function apnsRecipient(
@@ -513,32 +495,14 @@ function hasActiveApnsRoute(
   );
 }
 
-function isOtherVerifiedGmailRoute(
-  connection: Doc<'mailProviderConnections'>,
-  trustedDeviceId: Id<'trustedDevices'>,
-): boolean {
-  return (
-    connection.pushOwnershipVerifiedAt !== undefined &&
-    connection.pushVerifiedAt !== undefined &&
-    connection.trustedDeviceId !== trustedDeviceId
-  );
-}
-
 async function isActiveOtherGmailRoute(
   ctx: QueryCtx,
   connection: Doc<'mailProviderConnections'>,
   trustedDeviceId: Id<'trustedDevices'>,
 ): Promise<boolean> {
-  if (!isOtherVerifiedGmailRoute(connection, trustedDeviceId)) {
-    return false;
-  }
-  const device = await ctx.db.get('trustedDevices', connection.trustedDeviceId);
   return (
-    hasActiveApnsRoute(device) &&
-    (connection.pushVerifiedAt ?? 0) >
-      (device.gmailPushProofsInvalidatedAt ?? 0) &&
-    (connection.pushOwnershipVerifiedAt ?? 0) >
-      (device.gmailPushProofsInvalidatedAt ?? 0)
+    connection.trustedDeviceId !== trustedDeviceId &&
+    (await apnsRecipientForDevice(ctx, connection)) !== null
   );
 }
 
@@ -824,9 +788,6 @@ function gmailVerificationPatch(
     pushVerificationHistoryId: request.historyId,
     pushVerificationOwnershipVerifiedAt: request.now,
     pushVerificationRequestedAt: request.now,
-    pushOwnershipVerifiedAt: connection.pushOwnershipVerifiedAt,
-    pushVerifiedHistoryId: connection.pushVerifiedHistoryId,
-    pushVerifiedAt: connection.pushVerifiedAt,
   };
 }
 
@@ -958,10 +919,9 @@ async function verifyPendingGmailConnections(
         pushVerifiedAt: proofUpdatedAt,
       });
       const recipient = await apnsRecipientForDevice(ctx, {
-        routeId: connection._id,
-        ownershipVerifiedAt: proofUpdatedAt,
+        ...connection,
+        pushOwnershipVerifiedAt: proofUpdatedAt,
         pushVerifiedAt: proofUpdatedAt,
-        trustedDeviceId: connection.trustedDeviceId,
       });
       if (recipient !== null) {
         recipients.push(recipient);
@@ -1200,7 +1160,6 @@ async function clearReusedApnsToken(
   request: Readonly<{
     apnsToken: string;
     cleanupStartedAt: number;
-    pushCleanupGeneration: number;
     trustedDeviceId: Id<'trustedDevices'>;
   }>,
 ): Promise<void> {
@@ -1226,7 +1185,6 @@ async function clearReusedApnsToken(
       {
         apnsToken: request.apnsToken,
         cleanupStartedAt: request.cleanupStartedAt,
-        pushCleanupGeneration: request.pushCleanupGeneration,
         trustedDeviceId: request.trustedDeviceId,
       },
     );
@@ -1256,11 +1214,7 @@ export const registerDevice = mutation({
       device,
       args,
     );
-    await clearReusedApnsToken(ctx, {
-      ...args,
-      cleanupStartedAt: now,
-      pushCleanupGeneration,
-    });
+    await clearReusedApnsToken(ctx, { ...args, cleanupStartedAt: now });
     await ctx.db.patch('trustedDevices', args.trustedDeviceId, {
       apnsEnvironment: args.apnsEnvironment,
       apnsToken: args.apnsToken,
@@ -1323,9 +1277,6 @@ export const registerGmailConnection = action({
         const [routing, previousRouting] = yield* call(async () =>
           gmailRoutingDigests(identity.emailAddress),
         );
-        if (routing === undefined) {
-          return yield* proofRejected();
-        }
         while (
           yield* call(async (): Promise<boolean> =>
             ctx.runMutation(
@@ -1410,6 +1361,40 @@ export const clearLegacyGmailSignalsForRegistration = internalMutation({
   returns: v.boolean(),
 });
 
+// An opaque connection belongs to the first Google identity that proved it.
+async function bindGmailIdentity(
+  ctx: MutationCtx,
+  request: Readonly<{
+    opaqueConnectionId: string;
+    productAccountId: Id<'productAccounts'>;
+    providerAccountIdentifier: string;
+  }>,
+): Promise<void> {
+  const { opaqueConnectionId, productAccountId } = request;
+  const identityBindingDigest = await gmailIdentityBindingDigest(
+    productAccountId,
+    request.providerAccountIdentifier,
+  );
+  const binding = await ctx.db
+    .query('gmailOpaqueIdentityBindings')
+    .withIndex('by_productAccountId_and_opaqueConnectionId', (q) =>
+      q
+        .eq('productAccountId', productAccountId)
+        .eq('opaqueConnectionId', opaqueConnectionId),
+    )
+    .unique();
+  if (binding === null) {
+    await ctx.db.insert('gmailOpaqueIdentityBindings', {
+      identityBindingDigest,
+      opaqueConnectionId,
+      productAccountId,
+      updatedAt: Date.now(),
+    });
+  } else if (binding.identityBindingDigest !== identityBindingDigest) {
+    throw new Error('Gmail mailbox ownership proof rejected');
+  }
+}
+
 export const registerGmailConnectionForIdentity = internalMutation({
   args: {
     ...trustedDeviceCredentialArgs,
@@ -1428,10 +1413,6 @@ export const registerGmailConnectionForIdentity = internalMutation({
       ctx,
       args.trustedDeviceId,
       args.trustedDeviceCredential,
-    );
-    const identityBindingDigest = await gmailIdentityBindingDigest(
-      account.productAccountId,
-      args.providerAccountIdentifier,
     );
     const currentConnection = await gmailConnection(ctx, {
       opaqueConnectionId: args.opaqueConnectionId,
@@ -1456,28 +1437,11 @@ export const registerGmailConnectionForIdentity = internalMutation({
     }
 
     const now = Date.now();
-    const identityBinding = await ctx.db
-      .query('gmailOpaqueIdentityBindings')
-      .withIndex('by_productAccountId_and_opaqueConnectionId', (q) =>
-        q
-          .eq('productAccountId', account.productAccountId)
-          .eq('opaqueConnectionId', args.opaqueConnectionId),
-      )
-      .unique();
-    if (
-      identityBinding !== null &&
-      identityBinding.identityBindingDigest !== identityBindingDigest
-    ) {
-      throw new Error('Gmail mailbox ownership proof rejected');
-    }
-    if (identityBinding === null) {
-      await ctx.db.insert('gmailOpaqueIdentityBindings', {
-        identityBindingDigest,
-        opaqueConnectionId: args.opaqueConnectionId,
-        productAccountId: account.productAccountId,
-        updatedAt: now,
-      });
-    }
+    await bindGmailIdentity(ctx, {
+      opaqueConnectionId: args.opaqueConnectionId,
+      productAccountId: account.productAccountId,
+      providerAccountIdentifier: args.providerAccountIdentifier,
+    });
     const existingConnection = currentConnection ?? legacyConnection;
     if (existingConnection === null) {
       const deviceConnections = await gmailConnectionsForDevice(
@@ -1589,13 +1553,13 @@ export const removeGmailConnection = mutation({
         }
       }
     }
-    const deviceConnections = await gmailConnectionsForDevice(
+    const remainingConnection = await gmailConnectionsForDevice(
       ctx,
       account.productAccountId,
       args.trustedDeviceId,
-    ).take(gmailConnectionLimitPerTrustedDevice + 1);
+    ).first();
     return {
-      hasRemainingGmailConnections: deviceConnections.length > 0,
+      hasRemainingGmailConnections: remainingConnection !== null,
       removed: connection !== null,
     };
   },
@@ -1669,9 +1633,6 @@ export const verifyGmailWatch = action({
           gmailRoutingDigests(identity.emailAddress),
         );
         const [currentRouting] = routings;
-        if (currentRouting === undefined) {
-          return yield* proofRejected();
-        }
         return yield* call(
           async (): Promise<
             Infer<typeof gmailPushVerificationResponseValidator>
@@ -1782,33 +1743,11 @@ export const verifyGmailWatchForIdentity = internalMutation({
     ) {
       throw new Error('Gmail mailbox ownership proof rejected');
     }
-    const identityBindingDigest = await gmailIdentityBindingDigest(
-      account.productAccountId,
-      args.providerAccountIdentifier,
-    );
-    const identityBinding = await ctx.db
-      .query('gmailOpaqueIdentityBindings')
-      .withIndex('by_productAccountId_and_opaqueConnectionId', (q) =>
-        q
-          .eq('productAccountId', account.productAccountId)
-          .eq('opaqueConnectionId', opaqueConnectionId),
-      )
-      .unique();
-    if (
-      identityBinding !== null &&
-      identityBinding.identityBindingDigest !== identityBindingDigest
-    ) {
-      throw new Error('Gmail mailbox ownership proof rejected');
-    }
-    const bindingUpdatedAt = Date.now();
-    if (identityBinding === null) {
-      await ctx.db.insert('gmailOpaqueIdentityBindings', {
-        identityBindingDigest,
-        opaqueConnectionId,
-        productAccountId: account.productAccountId,
-        updatedAt: bindingUpdatedAt,
-      });
-    }
+    await bindGmailIdentity(ctx, {
+      opaqueConnectionId,
+      productAccountId: account.productAccountId,
+      providerAccountIdentifier: args.providerAccountIdentifier,
+    });
     const device = account.trustedDevice;
     const routeId = connection._id;
     if (
@@ -1910,12 +1849,7 @@ export const revalidateGmailRecipients = internalQuery({
           ) {
             return null;
           }
-          const current = await apnsRecipientForDevice(ctx, {
-            ownershipVerifiedAt: connection.pushOwnershipVerifiedAt ?? 0,
-            pushVerifiedAt: connection.pushVerifiedAt ?? 0,
-            routeId,
-            trustedDeviceId: connection.trustedDeviceId,
-          });
+          const current = await apnsRecipientForDevice(ctx, connection);
           return current !== null &&
             current.apnsEnvironment === recipient.apnsEnvironment &&
             current.apnsToken === recipient.apnsToken &&
@@ -2029,7 +1963,8 @@ export const continueReusedApnsTokenCleanup = internalMutation({
   args: {
     apnsToken: v.string(),
     cleanupStartedAt: v.number(),
-    pushCleanupGeneration: v.number(),
+    // Unused; continuations queued by an earlier deploy still send it.
+    pushCleanupGeneration: v.optional(v.number()),
     trustedDeviceId: v.id('trustedDevices'),
   },
   handler: async (ctx, args) => {
@@ -2042,14 +1977,7 @@ export const continueReusedApnsTokenCleanup = internalMutation({
       )
       .order('desc')
       .take(2);
-    if (
-      tokenOwners.some(
-        (owner) =>
-          owner._id !== args.trustedDeviceId &&
-          owner.pushCleanupGeneration !== undefined &&
-          (owner.apnsTokenRegisteredAt ?? 0) >= args.cleanupStartedAt,
-      )
-    ) {
+    if (tokenOwners.some((owner) => owner._id !== args.trustedDeviceId)) {
       return null;
     }
     await clearReusedApnsToken(ctx, args);
