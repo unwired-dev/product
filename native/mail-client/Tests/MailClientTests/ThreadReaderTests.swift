@@ -270,10 +270,10 @@
           .init(name: $0.name, roles: $0.role.map { [$0] } ?? [], selectable: true, delimiter: nil)
         }, listsAll: true,
         mailboxes: boxes.map {
-          .init(
-            name: $0.name,
-            cache: .init(
-              uidValidity: 1, uidNext: 9, messages: $0.messages, whole: whole, synchronizedAt: nil))
+          var cache = IMAPState.Cache(
+            uidValidity: 1, uidNext: 9, messages: $0.messages, whole: whole, synchronizedAt: nil)
+          cache.flagsRead = true
+          return .init(name: $0.name, cache: cache)
         })
     }
 
@@ -407,6 +407,17 @@
       #expect(try await companions(in: state) == (copied == nil ? ["1.8.All"] : []))
     }
 
+    @Test func anOlderAppsTrashWindowDoesNotProveACopyIsNotThere() async throws {
+      var state = state(of: [
+        ("INBOX", nil, [saved(1, "INBOX", at: 1, "1")]), ("Trash", "trash", []),
+        ("All", "all", [saved(8, "All", at: 8, "8")]),
+      ])
+      #expect(try await companions(in: state) == ["1.8.All"])
+      // That app could have moved the message there since, and kept no record of it.
+      state.mailboxes[1].cache.flagsRead = nil
+      #expect(try await companions(in: state) == [])
+    }
+
     @Test func aVirtualCopyWaitsForAllOfTrash() async throws {
       var state = state(of: [
         ("INBOX", nil, [saved(1, "INBOX", at: 1, "1")]), ("Trash", "trash", []),
@@ -474,6 +485,7 @@
       // An older app could save the flag in history alone.
       var state = state(of: boxes)
       state.mailboxes[0].cache.messages[1].draft = nil
+      state.mailboxes[0].cache.flagsRead = nil
       state.history = [
         .init(
           folder: "INBOX", uidValidity: 1, top: 9, above: 1, below: 1, total: 1,

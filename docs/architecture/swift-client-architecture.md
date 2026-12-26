@@ -1350,9 +1350,11 @@ A server's `\All` and `\Flagged` folders can repeat what is in Spam, Trash or Dr
 message found only there counts when the last folder list was complete, all mail of Spam,
 Trash and Drafts is saved, up to the newest known, and no saved draft and nothing in those
 folders, or on its way to them, is the same message, under any Thread. The mailbox
-keeps what this device moved into a folder until that folder's window or whole history is read
-again, or the folder is gone, so a failed read does not bring that message back. It keeps no
-recipients. A Gmail or Microsoft message saved both in Trash or Spam and elsewhere, because
+keeps what this device moved or copied into a folder until that folder's window or whole history
+is read again, or the folder is gone, so a failed read does not bring that message back. It keeps
+no recipients. A message already gone when its move ran counts as moved only if the server
+confirmed a copy. A window that an older app read does not prove that all of a folder is saved,
+since that app kept no such record. A Gmail or Microsoft message saved both in Trash or Spam and elsewhere, because
 one of them was not read since it moved, counts as in Trash or Spam. A Microsoft message that
 one saved folder has as a draft stays out in all of them, unless Sent has it as sent. When a search opens a
 message of an IMAP folder that the server has made anew, what was saved of the old one stays out.

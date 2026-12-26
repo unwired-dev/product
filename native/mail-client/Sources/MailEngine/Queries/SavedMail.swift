@@ -65,7 +65,10 @@ extension IMAPState {
     // An older app did not save what history last saw.
     if let pass, pass.next == nil { return false }
     let newest = max(cache?.uidNext ?? 0, UInt64(max(pass?.top ?? 0, pass?.next ?? 0)))
-    if let cache, cache.whole == true, cache.uidNext == newest { return true }
+    // Nor what it moved into the folder since it read the window.
+    if let cache, cache.whole == true, cache.flagsRead == true, cache.uidNext == newest {
+      return true
+    }
     guard let pass, pass.complete == true, pass.below == pass.above else { return false }
     return newest <= pass.top
       || cache?.uidNext == newest && cache?.messages.contains { $0.uid <= pass.top } == true

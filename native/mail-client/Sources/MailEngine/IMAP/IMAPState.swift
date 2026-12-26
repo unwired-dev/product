@@ -131,7 +131,7 @@ struct IMAPState: Codable, Sendable {
     let synchronizedAt: String?
     var departures: [Departure]?
     // Whether each row's flags were read from the server, and history was told of them. Nil from an
-    // older app, whose window could miss a draft flag.
+    // older app, whose window could miss a draft flag or what that app then moved there.
     var flagsRead: Bool?
 
     // The Inbox can lose a UID before history downloads it, or after history prunes it.
