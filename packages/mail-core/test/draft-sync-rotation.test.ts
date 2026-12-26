@@ -8,7 +8,6 @@ import {
 import { alex, connected, device, present } from './draft-sync-fixture.ts';
 
 describe('draft key rotation', () => {
-  // Replaces the native adoption half of ProductSyncTests.draftWritesAtAnOvertakenEpochAdoptBeforeRetrying.
   it('adopts the newer key epoch a refused write names before the next pass retries it', async () => {
     expect.hasAssertions();
     const server = createSyntheticProductSync();

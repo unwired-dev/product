@@ -12,7 +12,6 @@ import { createRegistrationFlow, launch } from './registration-flow-fixture.ts';
 
 describe('registration removal flow', () => {
   /* oxlint-disable vitest/max-expects -- Each journey proves one removal with its refusals and cleanup. */
-  // Replaces AccountRemovalTests.interruptedRemovalNeverReopensAccessAndResumesAcknowledgedCleanup.
   const removals = [
     {
       operation: 'signOut',
@@ -169,7 +168,6 @@ describe('registration removal flow', () => {
     },
   );
 
-  // Replaces AccountRemovalTests.signingOutUnregistersFirstAndAnotherAccountSeesNothingOfTheLast.
   it('signs out only after unregistering and never before the Recovery Key is backed up', async () => {
     expect.hasAssertions();
     const { flow, relaunch, otherDevice, device, backend } = launch();
@@ -246,7 +244,6 @@ describe('registration removal flow', () => {
     });
   });
 
-  // Replaces AccountRemovalTests.appleSignOutAsksAppleAgainForTheSameIdentity.
   it('asks Apple again for the same identity before signing out', async () => {
     expect.hasAssertions();
     const { flow, device, apple, backend } = launch();
@@ -268,7 +265,6 @@ describe('registration removal flow', () => {
     expect(device.record).toBeUndefined();
   });
 
-  // Replaces AccountRemovalTests.expiredPendingDeviceDeletesWithExistingProofOrRenewsMissingProof.
   const pendingDevice = async () => {
     const { flow, otherDevice, backend } = launch();
     await flow.signIn('google');
@@ -311,7 +307,6 @@ describe('registration removal flow', () => {
     });
   });
 
-  // Replaces AccountRemovalTests.deletionNeedsAFreshSignInAndEveryReachableDevicePurges.
   it('deletes only after a fresh sign-in and purges every device that reaches the account', async () => {
     expect.hasAssertions();
     const {
