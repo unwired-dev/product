@@ -244,6 +244,12 @@ const limitOf = (state: InboxMailbox['state']) =>
 export const limited = (state: InboxMailbox['state']) =>
   limitOf(state) !== undefined;
 
+// Gmail named a time that has not come yet.
+const waitsForGmail = (state: InboxMailbox['state'], now: number) => {
+  const until = limitOf(state)?.until;
+  return until !== undefined && now < Date.parse(until);
+};
+
 // A mailbox whose server could not be reached shows the mail saved on this device. One waiting
 // out Gmail's usage limit is paused, not offline.
 export const offline = (state: InboxMailbox['state']) =>
@@ -502,6 +508,10 @@ export function SyncStatusCapsule({
     setRetrying(false);
   };
   const current = status === undefined ? undefined : describe(t, status, clock);
+  // Try Again has nothing to do for a mailbox still waiting for Gmail's time.
+  const retryable = shown.filter(
+    ({ state }) => failed(state) && !waitsForGmail(state, now),
+  );
   const open =
     current !== undefined &&
     (current.kind !== 'progress' || refreshing || retrying || waited);
@@ -553,14 +563,18 @@ export function SyncStatusCapsule({
           the paused one, which hugs its text, in other text: fresh hosts measure it again. A
           percentage that ticks keeps its button. */}
       <CapsuleStatus
-        key={`${fontScale} ${width} ${said.kind === 'paused' ? said.spoken : said.kind} ${said.percent === undefined}`}
+        key={`${fontScale} ${width} ${said.kind === 'paused' ? said.spoken : said.kind} ${said.percent === undefined} ${retryable.length === 0}`}
         said={said}
         onShowDetails={() => {
           setDetails(true);
         }}
-        onTryAgain={() => {
-          void tryAgain(shown.filter(({ state }) => failed(state)));
-        }}
+        onTryAgain={
+          retryable.length === 0
+            ? undefined
+            : () => {
+                void tryAgain(retryable);
+              }
+        }
       />
     </Animated.View>
   );
@@ -707,7 +721,8 @@ function CapsuleStatus({
 }: {
   readonly said: Shown;
   readonly onShowDetails: () => void;
-  readonly onTryAgain: () => void;
+  // Undefined while no mailbox needing attention can be tried again yet.
+  readonly onTryAgain: (() => void) | undefined;
 }) {
   const { t, settings } = useLocalization();
   const colors = usePalette();
@@ -760,15 +775,17 @@ function CapsuleStatus({
           </Text>
         </View>
       </CapsuleButton>
-      <CapsuleButton
-        hugs
-        modifiers={[spokenLabel(t('syncStatus.tryAgain'))]}
-        onPress={onTryAgain}
-        style={[styles.action, styles.tryAgain]}>
-        <Text style={[styles.actionLabel, { color: colors.accentInk }]}>
-          {t('syncStatus.tryAgain')}
-        </Text>
-      </CapsuleButton>
+      {onTryAgain === undefined ? null : (
+        <CapsuleButton
+          hugs
+          modifiers={[spokenLabel(t('syncStatus.tryAgain'))]}
+          onPress={onTryAgain}
+          style={[styles.action, styles.tryAgain]}>
+          <Text style={[styles.actionLabel, { color: colors.accentInk }]}>
+            {t('syncStatus.tryAgain')}
+          </Text>
+        </CapsuleButton>
+      )}
     </View>
   ) : (
     <CapsuleButton

@@ -10,8 +10,11 @@ import { SyncStatusCapsule } from '../src/sync-status.tsx';
 
 const until = '2026-11-24T07:12:00Z';
 
-// The capsule over one Gmail mailbox at its usage limit until 07:12, and others in `states`.
-const paused = async (...states: Array<InboxMailbox['state']>) => {
+// The capsule at `now` over one Gmail mailbox at its usage limit until 07:12, and others in `states`.
+const pausedAt = async (
+  now: number,
+  ...states: Array<InboxMailbox['state']>
+) => {
   const inbox = createInboxStore(createSyntheticGmail().native);
   await inbox.load();
   const ready = inbox.getSnapshot();
@@ -34,12 +37,15 @@ const paused = async (...states: Array<InboxMailbox['state']>) => {
         state,
       }))}
       refreshing={false}
-      now={Date.parse(until)}
+      now={now}
       onTryAgain={() => Promise.resolve()}
       onAuthorize={undefined}
     />,
   );
 };
+
+const paused = (...states: Array<InboxMailbox['state']>) =>
+  pausedAt(Date.parse(until), ...states);
 
 describe('sync Status capsule', () => {
   it('writes Gmail’s time with an unpadded 24-hour clock, as message rows do', async () => {
@@ -67,4 +73,15 @@ describe('sync Status capsule', () => {
       ).toBeOnTheScreen();
     },
   );
+
+  it('offers Try Again beside locked storage only once Gmail’s time has come', async () => {
+    expect.hasAssertions();
+    await pausedAt(Date.parse(until) - 1, { kind: 'locked' });
+    expect(
+      screen.getByRole('button', { name: '1 account needs attention' }),
+    ).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: 'Try Again' })).toBeNull();
+    await pausedAt(Date.parse(until), { kind: 'locked' });
+    expect(screen.getByRole('button', { name: 'Try Again' })).toBeOnTheScreen();
+  });
 });
