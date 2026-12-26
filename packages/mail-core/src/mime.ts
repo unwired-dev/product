@@ -5,7 +5,11 @@ import * as Result from 'effect/Result';
 
 import type { GmailPart } from './message-body.ts';
 
-import { decodeCharset } from './message-body.ts';
+import {
+  decodeCharset,
+  looseParameters,
+  safeFilename,
+} from './message-body.ts';
 
 // A raw RFC 5322 message as the MIME tree the reader already presents for Gmail: each part with
 // its own headers, and each leaf with its transfer-decoded bytes as base64url. Charsets are decoded
@@ -57,18 +61,6 @@ const valueOf = (
   headers: ReadonlyArray<Readonly<{ name: string; value: string }>>,
   name: string,
 ) => headers.find((header) => header.name.toLowerCase() === name)?.value;
-
-// A parameter of a structured header, quoted or not; the reader re-reads headers strictly.
-const parameter = (value: string | undefined, name: string) => {
-  const match = new RegExp(
-    `;\\s*${name}\\s*=\\s*(?:"((?:[^"\\\\]|\\\\.)*)"|([^;\\s]+))`,
-    'iu',
-  ).exec(value ?? '');
-  return match === null
-    ? undefined
-    : // Positional, since packaged hosts can drop named capture groups.
-      (match[1]?.replaceAll(/\\(?<escaped>.)/gu, '$1') ?? match[2]);
-};
 
 const mediaType = (value: string | undefined) =>
   /^\s*(?<type>[^;\s]+)/u.exec(value ?? '')?.[1]?.toLowerCase() ?? 'text/plain';
@@ -150,57 +142,79 @@ const withoutEncodedWords = (text: string) => {
 
 type Section = Readonly<{ text: string; extended: boolean }>;
 
-// A parameter's sections in the first form its header has: RFC 2231's charset and percent-encoding
-// (`name*`), its continuations (`name*0`, `name*1*`), or the plain parameter.
-const sectionsOf = (value: string | undefined, name: string) => {
-  const forms = new Map<string, Section>();
-  // One pass over the header, however many continuations it names.
-  for (const [, section = '', star, quoted, token = ''] of (
-    value ?? ''
-  ).matchAll(
-    new RegExp(
-      `;\\s*${name}(?:\\*(\\d+))?(\\*)?\\s*=\\s*(?:"((?:[^"\\\\]|\\\\.)*)"|([^;\\s]+))`,
-      'giu',
-    ),
-  )) {
-    const extended = star !== undefined;
-    const form = section === '' && extended ? '*' : section;
-    if (!forms.has(form)) {
-      const text = quoted?.replaceAll(/\\(?<escaped>.)/gu, '$1') ?? token;
-      forms.set(form, { text, extended });
+// A parameter's forms in order of preference: RFC 2231's charset and percent-encoding (`name*`), its
+// continuations (`name*0`, `name*1*`), and the plain parameter.
+const formsOf = (parameters: ReadonlyMap<string, string>, name: string) => {
+  const sectionAt = (index: number): Section | undefined => {
+    const text = parameters.get(`${name}*${index}`);
+    const encoded = parameters.get(`${name}*${index}*`);
+    if (text !== undefined) {
+      return { text, extended: false };
     }
-  }
+    return encoded === undefined
+      ? undefined
+      : { text: encoded, extended: true };
+  };
   const continued: Section[] = [];
   for (
-    let section = forms.get('0');
+    let section = sectionAt(0);
     section !== undefined;
-    section = forms.get(String(continued.length))
+    section = sectionAt(continued.length)
   ) {
     continued.push(section);
   }
-  const single =
-    forms.get('*') ?? (continued.length > 0 ? undefined : forms.get(''));
-  return single === undefined ? continued : [single];
+  const extended = parameters.get(`${name}*`);
+  const plain = parameters.get(name);
+  return [
+    extended === undefined ? [] : [{ text: extended, extended: true }],
+    continued,
+    plain === undefined ? [] : [{ text: plain, extended: false }],
+  ];
 };
 
-const fileName = (value: string | undefined, name: string) => {
-  const sections = sectionsOf(value, name);
-  const [first] = sections;
-  if (first === undefined) {
-    return undefined;
-  }
+const decodedName = (sections: readonly Section[]) => {
   if (!sections.some(({ extended }) => extended)) {
     return withoutEncodedWords(sections.map(({ text }) => text).join(''));
   }
   // The first section names the charset, then a language: `UTF-8'en'a%20b.pdf`.
-  const [prefix = '', charset = ''] = first.extended
-    ? (/^(?<charset>[^']*)'[^']*'/u.exec(first.text) ?? [])
-    : [];
+  const [first] = sections;
+  const [prefix = '', charset = ''] =
+    first?.extended === true
+      ? (/^(?<charset>[^']*)'[^']*'/u.exec(first.text) ?? [])
+      : [];
   const bytes = sections
     .map(({ text, extended }) => (extended ? percentDecoded(text) : utf8(text)))
     .join('')
     .slice(prefix.length);
   return decodeCharset(bytesOf(bytes), charset);
+};
+
+// Whether a header names a file in any form, even one whose name cannot be read.
+const names = (parameters: ReadonlyMap<string, string>, name: string) =>
+  [...parameters].some(
+    ([key, text]) =>
+      text !== '' && (key === name || key.startsWith(`${name}*`)),
+  );
+
+// The file name a part's headers give, or an empty one when they name no file. A name that decodes
+// to nothing gives way to the next form; with none left the part still names a file, so it is never
+// read as a body.
+const fileName = (
+  disposition: ReadonlyMap<string, string>,
+  type: ReadonlyMap<string, string>,
+) => {
+  for (const sections of [
+    ...formsOf(disposition, 'filename'),
+    ...formsOf(type, 'name'),
+  ]) {
+    const name = decodedName(sections);
+    if (name !== '') {
+      return name;
+    }
+  }
+  return names(disposition, 'filename') || names(type, 'name')
+    ? safeFilename('')
+    : '';
 };
 
 // The body parts between a multipart entity's delimiter lines; the preamble and epilogue are not
@@ -241,15 +255,13 @@ const describe = (
 ) => {
   const contentType = valueOf(headers, 'content-type');
   const mimeType = mediaType(contentType);
-  const filename =
-    fileName(valueOf(headers, 'content-disposition'), 'filename') ??
-    fileName(contentType, 'name') ??
-    '';
+  const parameters = looseParameters(contentType ?? '');
+  const disposition = valueOf(headers, 'content-disposition') ?? '';
   return {
     mimeType,
-    filename,
+    filename: fileName(looseParameters(disposition), parameters),
     boundary: mimeType.startsWith('multipart/')
-      ? parameter(contentType, 'boundary')
+      ? parameters.get('boundary')
       : undefined,
   };
 };
