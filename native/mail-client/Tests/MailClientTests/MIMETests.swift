@@ -23,6 +23,8 @@ private let unreadableNames = [
   (type: "", disposition: #"inline; size="1; filename=plan.pdf"#, name: "plan.pdf"),
   (type: "", disposition: "inline; size=(1; filename=plan.pdf", name: "plan.pdf"),
   (type: "; name=", disposition: "inline", name: "attachment"),
+  (type: "; filename=My File.txt", disposition: "inline", name: "My File.txt"),
+  (type: "", disposition: "inline; name=My File.txt", name: "My File.txt"),
 ]
 
 private func mime(_ text: String) throws -> MIMEMessage {

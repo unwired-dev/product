@@ -63,6 +63,9 @@ package struct MIMEHeaders {
     filename =
       suppliedName ?? dispositions.lazy.compactMap { $0.name("filename") }.first
       ?? types.lazy.compactMap { $0.name("name") }.first
+      // A malformed name still marks a file when it is on the other header.
+      ?? (dispositions + types).first { !$0.declared.isEmpty }
+      .flatMap { $0.name("filename") ?? $0.name("name") }
     attached = dispositions.contains { $0.token != "inline" }
     inline = !dispositions.isEmpty && !attached
     let transfers = (fields["content-transfer-encoding"] ?? ["7bit"]).map { $0.lowercased() }
@@ -91,7 +94,7 @@ package struct MIMEHeaders {
     /// Whether every parameter could be read and none repeats.
     var exact = true
     /// The names, `name` or `filename`, that a malformed parameter mentions.
-    private var declared: Set<String> = []
+    var declared: Set<String> = []
 
     // A name, even in an extended, continued or malformed parameter, excludes a body candidate.
     func name(_ key: String) -> String? {
