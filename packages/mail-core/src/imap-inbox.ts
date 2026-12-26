@@ -5447,17 +5447,22 @@ export function createImapInbox(
         ? (viewBodies.get(reader) ?? bodies.get(id))
         : undefined;
     },
-    // Visible readers keep their body; the last one to close releases it.
-    retainMessage: (id: string, reader?: symbol) => {
+    // Visible readers keep their body; the last one to close releases it. A `hold` keeps it
+    // without showing it, so it takes none of the image budget.
+    retainMessage: (id: string, reader?: symbol | 'hold') => {
       readers.set(id, (readers.get(id) ?? 0) + 1);
       keepReaderRow(id);
       if (reader === undefined) {
         legacyReaders.set(id, (legacyReaders.get(id) ?? 0) + 1);
-      } else {
+      } else if (reader !== 'hold') {
         viewReaders.set(reader, id);
       }
       const body = documents.get(id);
-      if (body !== undefined && bodies.get(id)?.kind === 'ready') {
+      if (
+        reader !== 'hold' &&
+        body !== undefined &&
+        bodies.get(id)?.kind === 'ready'
+      ) {
         if (reader === undefined) {
           bodies.set(id, present(id, body, legacyReaders.get(id)));
         } else {
@@ -5474,7 +5479,7 @@ export function createImapInbox(
         released = true;
         if (reader === undefined) {
           releaseLegacyReader(id);
-        } else {
+        } else if (reader !== 'hold') {
           viewReaders.delete(reader);
           viewBodies.delete(reader);
           reservations.delete(reader);
