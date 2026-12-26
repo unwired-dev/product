@@ -95,6 +95,30 @@
       "dup:e0dba94f:2",
       "dup:d97bc348:2",
       "dup:f384ecc9:2",
+      // Bug fixes made in both apps, or ported so that one matches the other: the unsubscribe
+      // banner and its stored request, the sync status's storage check, the Drafts notice's
+      // announcement, Mark as Read, signature typing during verification (#3562), the setup, reader
+      // and Outbox notices, and the settings and notification choices that say a save was refused.
+      "dup:4d4a67d3:2",
+      "dup:fbbe56e0:2",
+      "dup:bafded0a:2",
+      "dup:77862406:2",
+      "dup:8823588c:2",
+      "dup:0ee357e8:2",
+      "dup:1176991a:2",
+      "dup:90389f2e:2",
+      "dup:0be2c39b:2",
+      "dup:dc7308f5:2",
+      "dup:6dacc829:2",
+      "dup:fba1f40f:2",
+      "dup:a8fd3835:2",
+      "dup:9c548eca:2",
+      "dup:83956d94:2",
+      "dup:3cc8eb80:2",
+      "dup:660fb0f0:2",
+      "dup:b194b3fe:2",
+      // The IMAP and Gmail bodies on iPhone and iPad, which now share the assistance row.
+      "dup:9daa7f6b:2",
     ],
   },
   "ignoreUnresolvedImports": ["**/_generated/**", "./_generated/dataModel.js"],
