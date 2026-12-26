@@ -31,15 +31,15 @@ par_logs=()
 stop_parallel() {
   local pid
   for pid in ${par_pids[@]+"${par_pids[@]}"}; do
-    kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
+    kill -TERM -- "-$pid" 2>/dev/null
   done
   local deadline=$((SECONDS + 2))
   for pid in ${par_pids[@]+"${par_pids[@]}"}; do
     while kill -0 -- "-$pid" 2>/dev/null && [ "$SECONDS" -lt "$deadline" ]; do
       sleep 0.05
     done
-    kill -KILL -- "-$pid" 2>/dev/null || kill -KILL "$pid" 2>/dev/null || true
-    wait "$pid" 2>/dev/null || true
+    kill -KILL -- "-$pid" 2>/dev/null
+    wait "$pid" 2>/dev/null
   done
   par_pids=()
 }
@@ -112,12 +112,7 @@ if [ ${#failed[@]} -eq 0 ]; then
   printf '\npre-handoff: PASS at %s (base %s)\n' "$head" "$(git rev-parse --short "$base")"
 else
   load_note=$(uptime 2>/dev/null | sed -n 's/.*load averages\{0,1\}: //p')
-  if [ -n "$load_note" ]; then
-    printf '\npre-handoff: FAIL at %s (base %s) [load %s]: %s\n' "$head" "$(git rev-parse --short "$base")" \
-      "$load_note" "$(IFS=';'; printf '%s' "${failed[*]}")"
-  else
-    printf '\npre-handoff: FAIL at %s (base %s): %s\n' "$head" "$(git rev-parse --short "$base")" \
-      "$(IFS=';'; printf '%s' "${failed[*]}")"
-  fi
+  printf '\npre-handoff: FAIL at %s (base %s)%s: %s\n' "$head" "$(git rev-parse --short "$base")" \
+    "${load_note:+ [load $load_note]}" "$(IFS=';'; printf '%s' "${failed[*]}")"
   exit 1
 fi

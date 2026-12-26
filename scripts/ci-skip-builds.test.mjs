@@ -133,38 +133,21 @@ test('skips only the builds that a pull request cannot affect', (t) => {
 
   // Version-bump PRs from the same repository skip macOS jobs only when package.json edits are version-only.
   git('switch', '-q', '--detach', base);
-  const manifestBase = commit([
-    'apps/mobile/package.json',
-    'apps/macos/package.json',
-  ]);
-  for (const manifest of [
-    'apps/mobile/package.json',
-    'apps/macos/package.json',
-  ]) {
+  const manifests = ['apps/mobile/package.json', 'apps/macos/package.json'];
+  const manifestBase = commit(manifests);
+  const writeManifest = (manifest, version, scripts = {}) =>
     writeFileSync(
       path.join(cwd, manifest),
-      `${JSON.stringify(
-        { name: manifest, version: '0.2.0', scripts: { build: 'a' } },
-        null,
-        2,
-      )}\n`,
+      `${JSON.stringify({ name: manifest, version, scripts: { build: 'a', ...scripts } }, null, 2)}\n`,
     );
+  for (const manifest of manifests) {
+    writeManifest(manifest, '0.2.0');
   }
   git('add', '.');
   git('commit', '-qm', 'seed manifests');
   const seededBase = git('rev-parse', 'HEAD');
-  for (const manifest of [
-    'apps/mobile/package.json',
-    'apps/macos/package.json',
-  ]) {
-    writeFileSync(
-      path.join(cwd, manifest),
-      `${JSON.stringify(
-        { name: manifest, version: '0.2.1', scripts: { build: 'a' } },
-        null,
-        2,
-      )}\n`,
-    );
+  for (const manifest of manifests) {
+    writeManifest(manifest, '0.2.1');
   }
   mkdirSync(path.join(cwd, '.changeset'), { recursive: true });
   writeFileSync(path.join(cwd, '.changeset/123-demo.md'), 'note\n');
@@ -190,18 +173,9 @@ test('skips only the builds that a pull request cannot affect', (t) => {
     'fork changeset-release/main PR does not skip macOS jobs',
   );
   // A script or dependency edit in package.json (even a nested "version" key) must not skip macOS jobs.
-  writeFileSync(
-    path.join(cwd, 'apps/mobile/package.json'),
-    `${JSON.stringify(
-      {
-        name: 'apps/mobile/package.json',
-        version: '0.2.1',
-        scripts: { build: 'a', version: 'echo nested' },
-      },
-      null,
-      2,
-    )}\n`,
-  );
+  writeManifest('apps/mobile/package.json', '0.2.1', {
+    version: 'echo nested',
+  });
   git('add', '.');
   git('commit', '-qm', 'add nested version script in manifest');
   const scriptChange = git('rev-parse', 'HEAD');
