@@ -269,10 +269,14 @@ struct InvitationNotice: Equatable {
       guard scene.inbox.presentation === reader, !check else { return }
       let reason = error as? DeliveryFailure
       if let choice, reason == nil || again != nil {
-        // Storage can fail after the provider took the response, so its record decides. The
-        // refusal of a repeated response says nothing about the first one.
+        // Storage can fail after the provider took the response, so its record decides.
         let recorded = try? await scene.outbox?.invitationStatus(reader)
         guard scene.inbox.presentation === reader else { return }
+        // The refusal of a repeated response says nothing about the first one.
+        if again != nil {
+          if let recorded { status = recorded }
+          return
+        }
         switch recorded {
         case .unknown, .pending:
           status = recorded
@@ -280,7 +284,6 @@ struct InvitationNotice: Equatable {
         case .sent(let answer) where answer.choice == choice:
           status = recorded
           return
-        case nil where again != nil: return
         case nil: self.choice = nil
         default: break
         }

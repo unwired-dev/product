@@ -60,6 +60,9 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages {
       .replacing("1970-01-01", with: "1970-01-16")
   }
   func replace() { replaced = true }
+  func reviseInvitation() {
+    calendar = calendar?.replacing("SEQUENCE:1", with: "SEQUENCE:2")
+  }
   private var cacheOnly = false
   func offline() { cacheOnly = true }
   private var writes = Int.max
@@ -707,6 +710,35 @@ func respondingAgainAfterUnknownDeliveryNeedsConsent(provider: DeliveryProvider)
   guard case .sent = asked.status else { Issue.record("The confirmation is missing"); return }
   #expect(asked.status == other.status && asked.asking == nil)
   #expect(vault.submissions.count == 1)
+}
+
+@Test(.hangLimit) @MainActor func repeatDuringANewerResponseShowsTheOlderRevision() async throws {
+  let vault = DeliveryFixture()
+  vault.answer = .unknown
+  let letters = Letters(calendar: invitation)
+  let worker = MailboxWorker(mailbox: letters, profile: "personal")
+  let (scene, observing) = try await openFirst(worker, vault: vault, catalog: InterfaceCatalog())
+  defer { observing.cancel() }
+  let reader = try #require(scene.inbox.presentation)
+  let asked = InvitationResponse()
+  await asked.update(reader: reader, in: scene, choice: .accepted)
+  guard case .unknown(let first) = asked.status else {
+    Issue.record("Delivery is known"); return
+  }
+
+  // Another window answers the changed meeting. The repeat is confirmed before the provider replies.
+  await letters.reviseInvitation()
+  let revised = try await letters.open()
+  #expect(revised.invitation?.sequence == 2)
+  vault.duringSubmit = {
+    await asked.update(reader: reader, in: scene, choice: .accepted, again: first)
+  }
+  _ = try await scene.outbox?.respond(.declined, to: revised)
+  #expect(vault.submissions.count == 2 && asked.failure == nil)
+  guard case .older(let newer) = asked.status else {
+    Issue.record("The newer response is missing"); return
+  }
+  #expect(newer.sequence == 2 && newer.choice == .declined)
 }
 
 @Test @MainActor func invitationListsGuestsWithoutTheOrganizer() throws {
