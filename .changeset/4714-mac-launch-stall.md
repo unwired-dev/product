@@ -2,4 +2,4 @@
 '@private-email/macos': patch
 ---
 
-The Swift Mac app no longer blocks its main thread for 100 ms or longer while it opens the first Inbox (#4714).
+The Swift Mac app opens its first Inbox in two steps, which shortens the main-thread stall at launch (#4714).

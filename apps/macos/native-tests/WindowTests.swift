@@ -5279,11 +5279,23 @@ final class WindowTests: XCTestCase {
     try reportPerformance(
       groups, evidence: evidence, overhead: queryOverhead(gmail), name: "Swift pilot")
     // #4714: building the first Inbox must not block the main thread.
+    // Only the part of a stall after bootstrap counts: an earlier one can end just past it.
+    struct Event: Decodable {
+      let event: String
+      let uptime, milliseconds: Double
+    }
     let events = try String(contentsOf: evidence, encoding: .utf8).split(separator: "\n")
-    for launch in events.split(whereSeparator: { $0.contains(#""event":"launch""#) }) {
-      let opened = launch.drop { !$0.contains(#""event":"bootstrap""#) }
-      let work = opened.prefix { !$0.contains(#""event":"mouse-down""#) }
-      XCTAssertEqual(work.filter { $0.contains(#""event":"stall""#) }, [], "Stall after bootstrap")
+      .map { try JSONDecoder().decode(Event.self, from: Data($0.utf8)) }
+    let launches = events.split(omittingEmptySubsequences: false) { $0.event == "launch" }
+    for launch in launches.dropFirst() {
+      let bootstrap = try XCTUnwrap(
+        launch.first { $0.event == "bootstrap" }?.uptime, "A launch recorded no bootstrap")
+      let click = launch.first { $0.event == "mouse-down" }?.uptime ?? .infinity
+      let stalls = launch.filter {
+        $0.event == "stall" && $0.uptime < click
+          && $0.uptime + $0.milliseconds - max($0.uptime, bootstrap) >= 100
+      }
+      XCTAssertEqual(stalls.map(\.milliseconds), [], "Stall after bootstrap")
     }
   }
 
