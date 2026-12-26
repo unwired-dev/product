@@ -186,16 +186,6 @@ export type SyntheticProductSync = ReturnType<
   typeof createSyntheticProductSync
 >;
 
-const openReminderRecord = Schema.decodeUnknownOption(
-  Schema.fromJsonString(
-    Schema.Struct({
-      id: Schema.String,
-      version: Schema.Finite,
-      reminder: Schema.String,
-    }),
-  ),
-);
-
 // The records under `prefix` that open for `owner` with `decode`, each with its Convex revision,
 // and those of `known` that exist but do not open, as native code pulls them.
 const pulledRecords = <R extends Readonly<{ id: string }>>(
@@ -236,97 +226,85 @@ const pulledRecords = <R extends Readonly<{ id: string }>>(
   };
 };
 
-// Product Sync as native code moves Send Reminder records for `owner`: one record per Draft under
-// an identifier derived from the Draft's.
-export const syntheticSendReminderSync = (
-  server: Readonly<SyntheticProductSync>,
-): NativeSendReminderSync => ({
-  pullSendReminders: (owner, known) => {
-    const refused = server.reach();
-    return refused === undefined
-      ? Promise.resolve(
-          pulledRecords(server, {
-            owner,
-            known,
-            prefix: 'send-reminder.',
-            decode: openReminderRecord,
-          }),
-        )
-      : Promise.reject(refused);
-  },
-  pushSendReminder: async (
-    owner,
-    { id, version, reminder, expectedUpdatedAt },
-  ) => {
-    const refused = server.reach();
-    if (refused !== undefined) {
-      throw refused;
-    }
-    const identifier = `send-reminder.${id}`;
-    return {
-      owner,
-      ...server.put(owner, identifier, {
-        sealed: server.seal(
-          owner,
-          identifier,
-          JSON.stringify({ id, version, reminder }),
-        ),
-        expected: expectedUpdatedAt,
-      }),
-    };
-  },
-});
-
-const openSavedSearchRecord = Schema.decodeUnknownOption(
+const openRecordHead = Schema.decodeUnknownOption(
   Schema.fromJsonString(
-    Schema.Struct({
-      id: Schema.String,
-      version: Schema.Finite,
-      search: Schema.NullOr(Schema.String),
-    }),
+    Schema.Struct({ id: Schema.String, version: Schema.Finite }),
   ),
 );
 
-// Product Sync as native code moves Saved Search records for `owner`: one record per Saved Search
-// under an identifier derived from its own.
+// Product Sync as native code moves one kind of record for `owner`: one record per item under
+// `prefix` followed by the item's own identifier, sealing its ID, version and `content`.
+export const syntheticRecords = <Content extends object>(
+  server: Readonly<SyntheticProductSync>,
+  prefix: string,
+  content: Schema.Decoder<Content>,
+) => {
+  const openContent = Schema.decodeUnknownOption(
+    Schema.fromJsonString(content),
+  );
+  return {
+    pull: (owner: string, known: readonly string[]) => {
+      const refused = server.reach();
+      return refused === undefined
+        ? Promise.resolve(
+            pulledRecords(server, {
+              owner,
+              known,
+              prefix,
+              decode: (json) =>
+                Option.zipWith(
+                  openRecordHead(json),
+                  openContent(json),
+                  (head, opened) => ({ ...opened, ...head }),
+                ),
+            }),
+          )
+        : Promise.reject(refused);
+    },
+    push: async (
+      owner: string,
+      {
+        expectedUpdatedAt,
+        ...record
+      }: Readonly<{ id: string; expectedUpdatedAt?: number | undefined }>,
+    ) => {
+      const refused = server.reach();
+      if (refused !== undefined) {
+        throw refused;
+      }
+      const identifier = `${prefix}${record.id}`;
+      return {
+        owner,
+        ...server.put(owner, identifier, {
+          sealed: server.seal(owner, identifier, JSON.stringify(record)),
+          expected: expectedUpdatedAt,
+        }),
+      };
+    },
+  };
+};
+
+export const syntheticSendReminderSync = (
+  server: Readonly<SyntheticProductSync>,
+): NativeSendReminderSync => {
+  const { pull, push } = syntheticRecords(
+    server,
+    'send-reminder.',
+    Schema.Struct({ reminder: Schema.String }),
+  );
+  return { pullSendReminders: pull, pushSendReminder: push };
+};
+
 export const syntheticSavedSearchSync = (
   server: Readonly<SyntheticProductSync>,
-): NativeSavedSearchSync => ({
-  pullSavedSearches: (owner, known) => {
-    const refused = server.reach();
-    return refused === undefined
-      ? Promise.resolve(
-          pulledRecords(server, {
-            owner,
-            known,
-            prefix: 'profile-saved-search.',
-            decode: openSavedSearchRecord,
-          }),
-        )
-      : Promise.reject(refused);
-  },
-  pushSavedSearch: async (
-    owner,
-    { id, version, search, expectedUpdatedAt },
-  ) => {
-    const refused = server.reach();
-    if (refused !== undefined) {
-      throw refused;
-    }
-    const identifier = `profile-saved-search.${id}`;
-    return {
-      owner,
-      ...server.put(owner, identifier, {
-        sealed: server.seal(
-          owner,
-          identifier,
-          JSON.stringify({ id, version, search }),
-        ),
-        expected: expectedUpdatedAt,
-      }),
-    };
-  },
-});
+): NativeSavedSearchSync => {
+  const { pull, push } = syntheticRecords(
+    server,
+    'profile-saved-search.',
+    Schema.Struct({ search: Schema.NullOr(Schema.String) }),
+  );
+  return { pullSavedSearches: pull, pushSavedSearch: push };
+};
 
 // Draft storage with native code's rules: one document bound to the Product Account that wrote
 // it, which another account opens as empty, replaced only from the revision read. Asset bytes are

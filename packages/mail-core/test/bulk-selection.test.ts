@@ -1,6 +1,4 @@
 import type { SelectedRow } from '@private-email/mail-core/bulk-selection';
-import type { ImapInboxState } from '@private-email/mail-core/imap-inbox';
-import type { GmailInboxState } from '@private-email/mail-core/inbox-store';
 
 import { english } from '@private-email/localization';
 import {
@@ -19,32 +17,13 @@ import { createSyntheticGmail } from '@private-email/mail-core/testing/gmail-mai
 import { createSyntheticGraph } from '@private-email/mail-core/testing/graph-mailbox';
 import { createSyntheticImap } from '@private-email/mail-core/testing/imap-mailbox';
 
+import { present, ready } from './expectations.ts';
+
 type Store = ReturnType<typeof createInboxStore>;
 type Imap = ReturnType<typeof createImapInbox>;
 
-const ready = (state: GmailInboxState) => {
-  if (state.kind !== 'ready') {
-    throw new Error(`Expected a ready Inbox, received ${state.kind}`);
-  }
-  return state;
-};
-
-const readyImap = (state: ImapInboxState) => {
-  if (state.kind !== 'ready') {
-    throw new Error(`Expected a ready IMAP Inbox, received ${state.kind}`);
-  }
-  return state;
-};
-
-const required = <A>(value: A | undefined, name: string): A => {
-  if (value === undefined) {
-    throw new Error(`Expected ${name}`);
-  }
-  return value;
-};
-
 const listed = (store: Store) => ready(store.getSnapshot()).messages;
-const listedImap = (imap: Imap) => readyImap(imap.getSnapshot()).messages;
+const listedImap = (imap: Imap) => ready(imap.getSnapshot()).messages;
 
 // The selected rows of the messages with `chosen` subjects, each connection's in its list's order
 // and the connections interleaved, as All Inboxes lists them; without `chosen`, all of them.
@@ -76,7 +55,7 @@ const selection = (
     picked(listedImap(imap)).map((message) => ({
       store: imap,
       message,
-      offers: imapQuickActions(english, message, readyImap(imap.getSnapshot())),
+      offers: imapQuickActions(english, message, ready(imap.getSnapshot())),
       imap: true as const,
     })),
   ];
@@ -153,7 +132,7 @@ describe('the changes a selection across connections offers', () => {
     expect.hasAssertions();
     const { gmail, stores } = await connections();
     // A message cached before labels were kept offers neither Mark as Read nor Mark as Unread.
-    const message = required(
+    const message = present(
       listed(stores.google).find(({ subject }) => subject === 'Gmail read'),
       'the read message',
     );
@@ -168,7 +147,7 @@ describe('the changes a selection across connections offers', () => {
       ...selection(stores, ['IMAP unread']),
     ];
     expect(selectionOffers(rows)).toStrictEqual(['read', 'archive', 'trash']);
-    await required(organizeSelection(rows, 'read'), 'a change').settled;
+    await present(organizeSelection(rows, 'read'), 'a change').settled;
     expect(gmail.modifies).toStrictEqual([]);
     expect(listedImap(stores.imap).every(({ unread }) => !unread)).toBe(true);
   });
@@ -178,7 +157,7 @@ describe('organizing a selection across connections', () => {
   it('archives each connection’s part as one change there, in list order', async () => {
     expect.hasAssertions();
     const { gmail, graph, imap, stores } = await connections();
-    await required(organizeSelection(selection(stores), 'archive'), 'a change')
+    await present(organizeSelection(selection(stores), 'archive'), 'a change')
       .settled;
     expect([
       listed(stores.google),
@@ -203,12 +182,12 @@ describe('organizing a selection across connections', () => {
   it('reports one outcome, whose one Undo returns every message and ends it', async () => {
     expect.hasAssertions();
     const { imap, stores } = await connections();
-    const made = required(
+    const made = present(
       organizeSelection(selection(stores), 'archive'),
       'a change',
     );
     await made.settled;
-    const outcome = required(selectionOutcome(made), 'an outcome');
+    const outcome = present(selectionOutcome(made), 'an outcome');
     expect(outcome).toMatchObject({
       change: 'archive',
       count: 6,
@@ -231,7 +210,7 @@ describe('organizing a selection across connections', () => {
   it('marks only unread mail as read, leaves a connection with none untouched, and offers no Undo', async () => {
     expect.hasAssertions();
     const { gmail, stores } = await connections();
-    const made = required(
+    const made = present(
       organizeSelection(
         selection(stores, ['Gmail unread', ...readMail]),
         'read',
@@ -244,7 +223,7 @@ describe('organizing a selection across connections', () => {
     ]);
     expect([
       ready(stores.microsoft.getSnapshot()).notice,
-      readyImap(stores.imap.getSnapshot()).notice,
+      ready(stores.imap.getSnapshot()).notice,
     ]).toStrictEqual([undefined, undefined]);
     expect(selectionOutcome(made)).toStrictEqual({ change: 'read', count: 1 });
   });
@@ -255,7 +234,7 @@ describe('organizing a selection across connections', () => {
     const selected = selection(stores);
     // The Gmail connection's Inbox closes once the selection was made.
     stores.google.forget();
-    const made = required(organizeSelection(selected, 'trash'), 'a change');
+    const made = present(organizeSelection(selected, 'trash'), 'a change');
     await made.settled;
     expect(gmail.modifies).toStrictEqual([]);
     expect(selectionOutcome(made)).toBeUndefined();
@@ -263,7 +242,7 @@ describe('organizing a selection across connections', () => {
       messages: [],
       notice: { kind: 'done', action: gmailAction.trash },
     });
-    expect(readyImap(stores.imap.getSnapshot())).toMatchObject({
+    expect(ready(stores.imap.getSnapshot())).toMatchObject({
       messages: [],
       notice: { kind: 'done', action: { kind: 'trash' }, undoable: true },
       undo: true,
@@ -273,7 +252,7 @@ describe('organizing a selection across connections', () => {
   it('ends the selection’s outcome once a connection makes a later change', async () => {
     expect.hasAssertions();
     const { stores } = await connections();
-    const made = required(
+    const made = present(
       organizeSelection(selection(stores, readMail), 'trash'),
       'a change',
     );
@@ -281,7 +260,7 @@ describe('organizing a selection across connections', () => {
     expect(selectionOutcome(made)).toMatchObject({ change: 'trash', count: 3 });
     const [left] = listed(stores.google);
     await stores.google.organize(
-      required(left, 'the unread message'),
+      present(left, 'the unread message'),
       gmailAction.archive,
     );
     expect(selectionOutcome(made)).toBeUndefined();
@@ -290,7 +269,7 @@ describe('organizing a selection across connections', () => {
   it('does not report its outcome again when a connection repeats its part', async () => {
     expect.hasAssertions();
     const { stores } = await connections();
-    const made = required(
+    const made = present(
       organizeSelection(selection(stores, readMail), 'archive'),
       'a change',
     );
@@ -300,7 +279,7 @@ describe('organizing a selection across connections', () => {
       ({ subject }) => subject === 'Gmail read',
     );
     await stores.google.organize(
-      required(again, 'the returned message'),
+      present(again, 'the returned message'),
       gmailAction.archive,
     );
     expect(selectionOutcome(made)).toBeUndefined();
@@ -309,15 +288,15 @@ describe('organizing a selection across connections', () => {
   it('keeps an Undo taken before a later change from undoing anything', async () => {
     expect.hasAssertions();
     const { stores } = await connections();
-    const made = required(
+    const made = present(
       organizeSelection(selection(stores, readMail), 'archive'),
       'a change',
     );
     await made.settled;
-    const undo = required(selectionOutcome(made)?.undo, 'an Undo');
+    const undo = present(selectionOutcome(made)?.undo, 'an Undo');
     const [left] = listed(stores.google);
     await stores.google.organize(
-      required(left, 'the unread message'),
+      present(left, 'the unread message'),
       gmailAction.trash,
     );
     await undo.run();
@@ -331,18 +310,18 @@ describe('organizing a selection across connections', () => {
   it('leaves a connection’s later change when it comes while Undo runs', async () => {
     expect.hasAssertions();
     const { stores } = await connections();
-    const made = required(
+    const made = present(
       organizeSelection(selection(stores, readMail), 'archive'),
       'a change',
     );
     await made.settled;
-    const undo = required(selectionOutcome(made)?.undo, 'an Undo');
+    const undo = present(selectionOutcome(made)?.undo, 'an Undo');
     const [unread] = listed(stores.microsoft);
     let later: Promise<void> | undefined = undefined;
     // Gmail's Undo prompts an archive at Microsoft before the selection reaches Microsoft's part.
     const unsubscribe = stores.google.subscribe(() => {
       later ??= stores.microsoft.organize(
-        required(unread, 'the unread message'),
+        present(unread, 'the unread message'),
         gmailAction.archive,
       );
     });
@@ -378,12 +357,12 @@ describe('organizing a selection across connections', () => {
         offers: quickActions(english, message),
       })),
     );
-    const made = required(organizeSelection(rows, 'archive'), 'a change');
+    const made = present(organizeSelection(rows, 'archive'), 'a change');
     await made.settled;
     // Gmail reopens with only its saved Inbox, keeping its notice.
     availability = { availability: 'retry' };
     await google.load();
-    const undo = required(selectionOutcome(made)?.undo, 'an Undo');
+    const undo = present(selectionOutcome(made)?.undo, 'an Undo');
     expect(undo.ready).toBe(false);
     await undo.run();
     expect(listed(microsoft)).toStrictEqual([]);
@@ -405,7 +384,7 @@ describe('organizing a selection across connections', () => {
       },
     });
     await Promise.all([google.load(), imap.load()]);
-    const made = required(
+    const made = present(
       organizeSelection(
         [
           ...listedImap(imap).map((message) => ({
@@ -414,7 +393,7 @@ describe('organizing a selection across connections', () => {
             offers: imapQuickActions(
               english,
               message,
-              readyImap(imap.getSnapshot()),
+              ready(imap.getSnapshot()),
             ),
             imap: true as const,
           })),
@@ -435,7 +414,7 @@ describe('organizing a selection across connections', () => {
     await vi.waitFor(() => {
       expect(gmail.modifies).toHaveLength(2);
     });
-    const early = required(selectionOutcome(made)?.undo, 'an Undo');
+    const early = present(selectionOutcome(made)?.undo, 'an Undo');
     expect(early).toMatchObject({ ready: false });
     // Undo does nothing until every part can be undone.
     await early.run();

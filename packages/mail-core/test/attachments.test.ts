@@ -11,8 +11,13 @@ import {
   createSyntheticGmail,
   notesText,
 } from '../src/testing/gmail-mailbox.ts';
+import { present } from './expectations.ts';
+import { pauseGate } from './pause-gate-fixture.ts';
 
 const report = [...Buffer.from('%PDF-1.7 synthetic report')];
+
+const available = { kind: 'available' };
+const downloaded = { kind: 'downloaded' };
 
 const attachmentRequests = (gmail: ReturnType<typeof createSyntheticGmail>) =>
   gmail.requests.filter(({ path }) => path.includes('/attachments/'));
@@ -28,13 +33,8 @@ const cachedBody = (
   return document;
 };
 
-const listed = (inbox: GmailInbox, id: string) => {
-  const attachments = inbox.messageAttachments(id);
-  if (attachments === undefined) {
-    throw new Error('Expected attachment metadata');
-  }
-  return attachments;
-};
+const listed = (inbox: GmailInbox, id: string) =>
+  present(inbox.messageAttachments(id), 'attachment metadata');
 
 const listedMessage = (inbox: GmailInbox, id: string) => {
   const state = inbox.getSnapshot();
@@ -89,16 +89,12 @@ describe('received attachments', () => {
     const close = inbox.retainMessage(id);
     await inbox.readMessage(id);
     const notes = locatorOf(inbox, id, 'notes.txt');
-    expect(stateOf(inbox, id, 'notes.txt')).toStrictEqual({
-      kind: 'available',
-    });
+    expect(stateOf(inbox, id, 'notes.txt')).toStrictEqual(available);
     expect(attachmentRequests(gmail)).toStrictEqual([]);
     expect(gmail.cachedBodies().has(id)).toBe(false);
 
     await inbox.downloadAttachment(id, notes);
-    expect(stateOf(inbox, id, 'notes.txt')).toStrictEqual({
-      kind: 'downloaded',
-    });
+    expect(stateOf(inbox, id, 'notes.txt')).toStrictEqual(downloaded);
     await inbox.presentAttachment(id, notes, 'open');
     await inbox.presentAttachment(id, notes, 'share');
     expect(gmail.presentations).toStrictEqual([
@@ -116,9 +112,7 @@ describe('received attachments', () => {
     gmail.setLabel(id, 'INBOX', false);
     await inbox.load();
     expect(gmail.savedFiles.size).toBe(0);
-    expect(stateOf(inbox, id, 'notes.txt')).toStrictEqual({
-      kind: 'available',
-    });
+    expect(stateOf(inbox, id, 'notes.txt')).toStrictEqual(available);
     await inbox.downloadAttachment(id, notes);
     expect(gmail.savedFiles.size).toBe(1);
     gmail.setLabel(id, 'INBOX', true);
@@ -199,9 +193,9 @@ describe('received attachments', () => {
     await inbox.downloadAttachment(id, pdf);
     await inbox.downloadAttachment(id, locatorOf(inbox, id, 'archive.zip'));
 
-    expect(stateOf(inbox, id, '_Q3fdp.exe_report.pdf')).toStrictEqual({
-      kind: 'downloaded',
-    });
+    expect(stateOf(inbox, id, '_Q3fdp.exe_report.pdf')).toStrictEqual(
+      downloaded,
+    );
     expect(stateOf(inbox, id, 'archive.zip')).toStrictEqual({
       kind: 'oversized',
     });
@@ -268,14 +262,10 @@ describe('received attachments', () => {
     // A foreground verification renewed the mailbox while the file was being saved.
     gmail.failSave('mailbox-invalidated');
     await inbox.downloadAttachment(id, notes);
-    expect(stateOf(inbox, id, 'notes.txt')).toStrictEqual({
-      kind: 'available',
-    });
+    expect(stateOf(inbox, id, 'notes.txt')).toStrictEqual(available);
     expect(gmail.savedFiles.size).toBe(0);
     await inbox.downloadAttachment(id, notes);
-    expect(stateOf(inbox, id, 'notes.txt')).toStrictEqual({
-      kind: 'downloaded',
-    });
+    expect(stateOf(inbox, id, 'notes.txt')).toStrictEqual(downloaded);
     expect(gmail.savedFiles.size).toBe(1);
   });
 
@@ -293,9 +283,7 @@ describe('received attachments', () => {
     expect(gmail.savedFiles.size).toBe(0);
 
     await inbox.downloadAttachment(id, notes);
-    expect(stateOf(inbox, id, 'notes.txt')).toStrictEqual({
-      kind: 'downloaded',
-    });
+    expect(stateOf(inbox, id, 'notes.txt')).toStrictEqual(downloaded);
     expect([...gmail.savedFiles.values()]).toStrictEqual([
       { name: 'notes.txt', bytes: new TextEncoder().encode(notesText) },
     ]);
@@ -363,51 +351,43 @@ describe('received attachments', () => {
     await requesting.promise;
     inbox.cancelAttachment(id, notes);
     await interrupted.promise;
-    expect(stateOf(inbox, id, 'notes.txt')).toStrictEqual({
-      kind: 'available',
-    });
+    expect(stateOf(inbox, id, 'notes.txt')).toStrictEqual(available);
     await first;
     expect(attachmentRequests(gmail)).toStrictEqual([]);
     gmail.native.gmailRequest = request;
 
     // Native code is still writing the file when the person cancels: the file is deleted.
     const save = gmail.native.saveAttachment;
-    const saving = Promise.withResolvers<undefined>();
-    const saveHeld = Promise.withResolvers<undefined>();
+    const saveGate = pauseGate();
     gmail.native.saveAttachment = async (...args) => {
-      saving.resolve(undefined);
-      await saveHeld.promise;
+      await saveGate.pass();
       return save(...args);
     };
     const second = inbox.downloadAttachment(id, notes);
-    await saving.promise;
+    await saveGate.reached;
     inbox.cancelAttachment(id, notes);
-    saveHeld.resolve(undefined);
+    saveGate.open();
     await second;
     await Promise.resolve();
 
-    expect(stateOf(inbox, id, 'notes.txt')).toStrictEqual({
-      kind: 'available',
-    });
+    expect(stateOf(inbox, id, 'notes.txt')).toStrictEqual(available);
     expect(gmail.savedFiles.size).toBe(0);
 
     // Last-reader closure also deletes files while a body refresh is still pending.
     gmail.native.saveAttachment = save;
     await inbox.downloadAttachment(id, notes);
     const open = gmail.native.openMessageBody;
-    const opening = Promise.withResolvers<undefined>();
-    const held = Promise.withResolvers<undefined>();
+    const openGate = pauseGate();
     gmail.native.openMessageBody = async (...args) => {
-      opening.resolve(undefined);
-      await held.promise;
+      await openGate.pass();
       return open(...args);
     };
     const refresh = inbox.readMessage(id, { refresh: true });
-    await opening.promise;
+    await openGate.reached;
     // This journey's only reader ends before the body refresh can settle.
     close();
     expect(gmail.savedFiles.size).toBe(0);
-    held.resolve(undefined);
+    openGate.open();
     await refresh;
   });
 
@@ -416,11 +396,9 @@ describe('received attachments', () => {
     const { gmail, id, inbox } = await opened();
     const notes = locatorOf(inbox, id, 'notes.txt');
     const save = gmail.native.saveAttachment;
-    const saving = Promise.withResolvers<undefined>();
-    const saveHeld = Promise.withResolvers<undefined>();
+    const gate = pauseGate();
     gmail.native.saveAttachment = async (...args) => {
-      saving.resolve(undefined);
-      await saveHeld.promise;
+      await gate.pass();
       return save(...args);
     };
     // A subscriber asking again as the download starts receives the running operation.
@@ -439,13 +417,11 @@ describe('received attachments', () => {
       await second;
       settled = true;
     })();
-    await saving.promise;
+    await gate.reached;
     expect(settled).toBe(false);
-    saveHeld.resolve(undefined);
+    gate.open();
     await waiting;
-    expect(stateOf(inbox, id, 'notes.txt')).toStrictEqual({
-      kind: 'downloaded',
-    });
+    expect(stateOf(inbox, id, 'notes.txt')).toStrictEqual(downloaded);
     expect(attachmentRequests(gmail)).toHaveLength(1);
     expect(gmail.savedFiles.size).toBe(1);
   });
@@ -488,9 +464,7 @@ describe('received attachments', () => {
     expect(inbox.downloadAttachment(id, notes)).toBe(again);
     saves[1]?.resolve(undefined);
     await again;
-    expect(stateOf(inbox, id, 'notes.txt')).toStrictEqual({
-      kind: 'downloaded',
-    });
+    expect(stateOf(inbox, id, 'notes.txt')).toStrictEqual(downloaded);
     expect([...gmail.savedFiles.values()]).toStrictEqual([
       { name: 'notes.txt', bytes: new TextEncoder().encode(notesText) },
     ]);
@@ -515,9 +489,7 @@ describe('received attachments', () => {
     await inbox.downloadAttachment(id, notes);
     await inbox.downloadAttachment(id, pdf);
     expect(gmail.savedFiles.size).toBe(2);
-    expect(stateOf(inbox, id, 'report.pdf')).toStrictEqual({
-      kind: 'downloaded',
-    });
+    expect(stateOf(inbox, id, 'report.pdf')).toStrictEqual(downloaded);
 
     // The refreshed body names another file at the report's position.
     await gmail.native.commitMessageBody(
@@ -534,12 +506,8 @@ describe('received attachments', () => {
     );
     await inbox.readMessage(id, { refresh: true });
 
-    expect(stateOf(inbox, id, 'report-v2.pdf')).toStrictEqual({
-      kind: 'available',
-    });
-    expect(stateOf(inbox, id, 'notes.txt')).toStrictEqual({
-      kind: 'downloaded',
-    });
+    expect(stateOf(inbox, id, 'report-v2.pdf')).toStrictEqual(available);
+    expect(stateOf(inbox, id, 'notes.txt')).toStrictEqual(downloaded);
     expect(
       [...gmail.savedFiles.values()].map(({ name }) => name),
     ).toStrictEqual(['notes.txt']);
@@ -553,18 +521,14 @@ describe('received attachments', () => {
     // No window can show the preview: the valid file stays for the next try.
     gmail.failPresent('unavailable');
     await inbox.presentAttachment(id, notes, 'open');
-    expect(stateOf(inbox, id, 'notes.txt')).toStrictEqual({
-      kind: 'downloaded',
-    });
+    expect(stateOf(inbox, id, 'notes.txt')).toStrictEqual(downloaded);
     expect(gmail.savedFiles.size).toBe(1);
     // The system cleared the temporary file.
     gmail.savedFiles.clear();
 
     await inbox.presentAttachment(id, notes, 'open');
     expect(gmail.presentations).toStrictEqual([]);
-    expect(stateOf(inbox, id, 'notes.txt')).toStrictEqual({
-      kind: 'available',
-    });
+    expect(stateOf(inbox, id, 'notes.txt')).toStrictEqual(available);
 
     await inbox.downloadAttachment(id, notes);
     expect(gmail.savedFiles.size).toBe(1);
@@ -597,15 +561,11 @@ describe('received attachments', () => {
     // No window can show the picker: the temporary copy stays for the next try.
     gmail.failPresent('unavailable');
     await expect(inbox.saveAttachmentCopy(id, notes)).resolves.toBe('failed');
-    expect(stateOf(inbox, id, 'notes.txt')).toStrictEqual({
-      kind: 'downloaded',
-    });
+    expect(stateOf(inbox, id, 'notes.txt')).toStrictEqual(downloaded);
     // The system cleared the temporary copy: it downloads again.
     gmail.savedFiles.clear();
     await expect(inbox.saveAttachmentCopy(id, notes)).resolves.toBe('failed');
-    expect(stateOf(inbox, id, 'notes.txt')).toStrictEqual({
-      kind: 'available',
-    });
+    expect(stateOf(inbox, id, 'notes.txt')).toStrictEqual(available);
     expect(gmail.presentations).toStrictEqual([
       { name: 'notes.txt', action: 'save' },
       { name: 'notes.txt', action: 'save' },
@@ -635,9 +595,7 @@ describe('received attachments', () => {
     expect([repeated, other === waiting]).toStrictEqual([waiting, false]);
     await inbox.presentAttachment(id, notes, 'open');
     await inbox.presentAttachment(id, notes, 'share');
-    expect(stateOf(inbox, id, 'notes.txt')).toStrictEqual({
-      kind: 'downloaded',
-    });
+    expect(stateOf(inbox, id, 'notes.txt')).toStrictEqual(downloaded);
     expect(gmail.presentations.map(({ action }) => action)).toStrictEqual([
       'save',
       'save',
@@ -660,9 +618,7 @@ describe('received attachments', () => {
     await expect(again).resolves.toBe('failed');
     // One asked after the reopen failed settles too.
     await expect(inbox.saveAttachmentCopy(id, notes)).resolves.toBe('failed');
-    expect(stateOf(inbox, id, 'notes.txt')).toStrictEqual({
-      kind: 'downloaded',
-    });
+    expect(stateOf(inbox, id, 'notes.txt')).toStrictEqual(downloaded);
     // The next load opens the renewed mailbox, and Save to Files presents the kept file.
     await inbox.load();
     await expect(inbox.saveAttachmentCopy(id, notes)).resolves.toMatchObject({
@@ -693,9 +649,7 @@ describe('received attachments', () => {
     gmail.failOpen('unavailable');
     await inbox.load();
     await expect(inbox.saveAttachmentCopy(id, notes)).resolves.toBe('failed');
-    expect(stateOf(inbox, id, 'notes.txt')).toStrictEqual({
-      kind: 'downloaded',
-    });
+    expect(stateOf(inbox, id, 'notes.txt')).toStrictEqual(downloaded);
     const again = inbox.saveAttachmentCopy(id, notes);
     // Returning to the app reloads the paused Inbox from its cache, asking Gmail nothing.
     await inbox.load();

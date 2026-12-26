@@ -5,13 +5,9 @@ import type { GmailInboxState, GmailMessage } from '../src/inbox-store.ts';
 import { gmailAction } from '../src/gmail-actions.ts';
 import { createInboxStore, threadMessages } from '../src/inbox-store.ts';
 import { createSyntheticGmail } from '../src/testing/gmail-mailbox.ts';
-
-const ready = (state: GmailInboxState) => {
-  if (state.kind !== 'ready') {
-    throw new Error(`Expected a ready Inbox, received ${state.kind}`);
-  }
-  return state;
-};
+import { ready } from './expectations.ts';
+import { omitNamedGroups } from './hermes-fixture.ts';
+import { pauseGate } from './pause-gate-fixture.ts';
 
 const listRequests = (gmail: ReturnType<typeof createSyntheticGmail>) =>
   gmail.requests.filter(({ path }) => path === 'messages');
@@ -81,8 +77,7 @@ describe('synchronizing a Gmail Inbox', () => {
     gmail.remove(removed);
 
     const relaunched = createInboxStore(gmail.native);
-    const opening = relaunched.load();
-    await opening;
+    await relaunched.load();
     const updated = ready(relaunched.getSnapshot());
     expect(updated.sync).toBe('current');
     expect(updated.messages).toHaveLength(120);
@@ -157,17 +152,7 @@ describe('synchronizing a Gmail Inbox', () => {
     gmail.deliver({ from: 'oliver@example.invalid' });
     gmail.deliver({ from: '"Chen, Maya" <maya@example.invalid>' });
     const inbox = createInboxStore(gmail.native);
-    const nativeExec = RegExp.prototype.exec;
-    const spy = vi
-      .spyOn(RegExp.prototype, 'exec')
-      .mockImplementation(function withoutNamedGroups(this: RegExp, text) {
-        const result = nativeExec.call(this, text);
-        // oxlint-disable-next-line vitest/no-conditional-in-test -- Only a match carries groups to drop.
-        if (result !== null) {
-          delete result.groups;
-        }
-        return result;
-      });
+    const spy = omitNamedGroups();
     await inbox.load();
     spy.mockRestore();
     expect(
@@ -429,13 +414,11 @@ describe('synchronizing a Gmail Inbox', () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail();
     gmail.deliver({ subject: 'Invoice waiting' });
-    const dispatching = Promise.withResolvers<undefined>();
-    const released = Promise.withResolvers<undefined>();
+    const gate = pauseGate();
     const first = createInboxStore({
       ...gmail.native,
       gmailModify: async (change, owner) => {
-        dispatching.resolve(undefined);
-        await released.promise;
+        await gate.pass();
         return gmail.native.gmailModify(change, owner);
       },
     });
@@ -444,13 +427,13 @@ describe('synchronizing a Gmail Inbox', () => {
     const [message] = ready(first.getSnapshot()).messages;
     assert.ok(message);
     const changing = first.organize(message, gmailAction.archive);
-    await dispatching.promise;
+    await gate.reached;
     await second.load();
     expect(ready(second.getSnapshot()).pending).toBe(1);
 
     // Only the first Inbox sends the change; the second leaves the result out.
     const searching = second.searchGmail('Invoice');
-    released.resolve(undefined);
+    gate.open();
     await changing;
     await expect(searching).resolves.toMatchObject({
       kind: 'found',
@@ -464,8 +447,7 @@ describe('synchronizing a Gmail Inbox', () => {
     const archived = gmail.deliver({ subject: 'Invoice archived' });
     const retried = gmail.deliver({ subject: 'Invoice to retry' });
     const queued = gmail.deliver({ subject: 'Invoice queued later' });
-    const writing = Promise.withResolvers<undefined>();
-    const release = Promise.withResolvers<undefined>();
+    const gate = pauseGate();
     const listed = Promise.withResolvers<undefined>();
     const inbox = createInboxStore({
       ...gmail.native,
@@ -479,8 +461,7 @@ describe('synchronizing a Gmail Inbox', () => {
       gmailModify: async (change, owner) => {
         // oxlint-disable-next-line vitest/no-conditional-in-test -- The first archive waits.
         if (change.message === archived) {
-          writing.resolve(undefined);
-          await release.promise;
+          await gate.pass();
         }
         // oxlint-disable-next-line vitest/no-conditional-in-test -- The second archive fails.
         if (change.message === retried) {
@@ -498,7 +479,7 @@ describe('synchronizing a Gmail Inbox', () => {
       return found;
     };
     const changes = [inbox.organize(row(archived), gmailAction.archive)];
-    await writing.promise;
+    await gate.reached;
     changes.push(inbox.organize(row(retried), gmailAction.archive));
     await vi.waitFor(() => {
       expect(ready(inbox.getSnapshot()).pending).toBe(2);
@@ -506,7 +487,7 @@ describe('synchronizing a Gmail Inbox', () => {
     const searching = inbox.searchGmail('Invoice');
     await listed.promise;
     changes.push(inbox.organize(row(queued), gmailAction.read));
-    release.resolve(undefined);
+    gate.open();
     const page = await searching;
     await Promise.all(changes);
     assert.ok(page?.kind === 'found');
@@ -517,8 +498,7 @@ describe('synchronizing a Gmail Inbox', () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail();
     const id = gmail.deliver({ subject: 'Invoice archived' });
-    const applied = Promise.withResolvers<undefined>();
-    const confirmed = Promise.withResolvers<undefined>();
+    const gate = pauseGate();
     const listed = Promise.withResolvers<undefined>();
     const generations: string[] = [];
     const owner = 'same-verified-mailbox';
@@ -542,8 +522,7 @@ describe('synchronizing a Gmail Inbox', () => {
       },
       gmailModify: async (change, scope) => {
         const answer = await gmail.native.gmailModify(change, scope);
-        applied.resolve(undefined);
-        await confirmed.promise;
+        await gate.pass();
         return answer;
       },
     });
@@ -551,11 +530,11 @@ describe('synchronizing a Gmail Inbox', () => {
     const [message] = ready(inbox.getSnapshot()).messages;
     assert.ok(message);
     const archiving = inbox.organize(message, gmailAction.archive);
-    await applied.promise;
+    await gate.reached;
     const searching = inbox.searchGmail('Invoice');
     await listed.promise;
     gmail.restore();
-    confirmed.resolve(undefined);
+    gate.open();
     await archiving;
     const page = await searching;
     assert.ok(page?.kind === 'found');
@@ -568,8 +547,7 @@ describe('synchronizing a Gmail Inbox', () => {
     const gmail = createSyntheticGmail();
     const archived = gmail.deliver({ subject: 'Invoice to archive' });
     const kept = gmail.deliver({ subject: 'Invoice to keep' });
-    const read = Promise.withResolvers<undefined>();
-    const release = Promise.withResolvers<undefined>();
+    const gate = pauseGate();
     let verifying = false;
     let searching = false;
     const inbox = createInboxStore({
@@ -578,8 +556,7 @@ describe('synchronizing a Gmail Inbox', () => {
         const answer = await gmail.native.gmailRequest(path, query, scope);
         // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the search's read waits.
         if (searching && path === `messages/${archived}`) {
-          read.resolve(undefined);
-          await release.promise;
+          await gate.pass();
         }
         return answer;
       },
@@ -600,11 +577,11 @@ describe('synchronizing a Gmail Inbox', () => {
     assert.ok(message);
     searching = true;
     const answer = inbox.searchGmail('Invoice');
-    await read.promise;
+    await gate.reached;
     verifying = true;
     await inbox.organize(message, gmailAction.archive);
     expect(ready(inbox.getSnapshot()).saving).toBe(1);
-    release.resolve(undefined);
+    gate.open();
     const page = await answer;
     assert.ok(page?.kind === 'found');
     expect(page.messages.map(({ id }) => id)).toStrictEqual([kept]);
@@ -614,17 +591,14 @@ describe('synchronizing a Gmail Inbox', () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail();
     const id = gmail.deliver({ subject: 'Invoice to trash' });
-    const dispatching = Promise.withResolvers<undefined>();
-    const write = Promise.withResolvers<undefined>();
-    const opening = Promise.withResolvers<undefined>();
-    const open = Promise.withResolvers<undefined>();
+    const writeGate = pauseGate();
+    const openGate = pauseGate();
     const read = Promise.withResolvers<undefined>();
     let gated = false;
     const writer = createInboxStore({
       ...gmail.native,
       gmailModify: async (change, scope) => {
-        dispatching.resolve(undefined);
-        await write.promise;
+        await writeGate.pass();
         return gmail.native.gmailModify(change, scope);
       },
     });
@@ -633,8 +607,7 @@ describe('synchronizing a Gmail Inbox', () => {
       openMailbox: async () => {
         // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the reload waits.
         if (gated) {
-          opening.resolve(undefined);
-          await open.promise;
+          await openGate.pass();
         }
         return gmail.native.openMailbox();
       },
@@ -651,19 +624,19 @@ describe('synchronizing a Gmail Inbox', () => {
     const [message] = ready(writer.getSnapshot()).messages;
     assert.ok(message);
     const change = writer.organize(message, gmailAction.trash);
-    await dispatching.promise;
+    await writeGate.reached;
     await reader.load();
     expect(ready(reader.getSnapshot()).pending).toBe(1);
 
     // The reader reloads while its search waits; the writer's Delete lands meanwhile.
     gated = true;
     const reload = reader.load();
-    await opening.promise;
+    await openGate.reached;
     const searching = reader.searchGmail('Invoice');
     await read.promise;
-    write.resolve(undefined);
+    writeGate.open();
     await change;
-    open.resolve(undefined);
+    openGate.open();
     await reload;
     expect(ready(reader.getSnapshot()).pending).toBe(0);
     await expect(searching).resolves.toMatchObject({
@@ -676,16 +649,13 @@ describe('synchronizing a Gmail Inbox', () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail();
     const id = gmail.deliver({ subject: 'Invoice to trash' });
-    const dispatching = Promise.withResolvers<undefined>();
-    const write = Promise.withResolvers<undefined>();
-    const read = Promise.withResolvers<undefined>();
-    const answer = Promise.withResolvers<undefined>();
+    const writeGate = pauseGate();
+    const readGate = pauseGate();
     let searching = false;
     const writer = createInboxStore({
       ...gmail.native,
       gmailModify: async (change, scope) => {
-        dispatching.resolve(undefined);
-        await write.promise;
+        await writeGate.pass();
         return gmail.native.gmailModify(change, scope);
       },
     });
@@ -696,8 +666,7 @@ describe('synchronizing a Gmail Inbox', () => {
         // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the first search's read waits.
         if (searching && path === `messages/${id}`) {
           searching = false;
-          read.resolve(undefined);
-          await answer.promise;
+          await readGate.pass();
         }
         return reply;
       },
@@ -706,19 +675,19 @@ describe('synchronizing a Gmail Inbox', () => {
     const [message] = ready(writer.getSnapshot()).messages;
     assert.ok(message);
     const change = writer.organize(message, gmailAction.trash);
-    await dispatching.promise;
+    await writeGate.reached;
     await reader.load();
     expect(ready(reader.getSnapshot()).pending).toBe(1);
 
     // The writer's Delete lands and the reader adopts it before Gmail's answer arrives.
     searching = true;
     const page = reader.searchGmail('Invoice');
-    await read.promise;
-    write.resolve(undefined);
+    await readGate.reached;
+    writeGate.open();
     await change;
     await reader.load();
     expect(ready(reader.getSnapshot()).pending).toBe(0);
-    answer.resolve(undefined);
+    readGate.open();
     await expect(page).resolves.toMatchObject({ kind: 'found', messages: [] });
   });
 
@@ -750,50 +719,43 @@ describe('synchronizing a Gmail Inbox', () => {
     const gmail = createSyntheticGmail();
     const deleted = gmail.deliver({ subject: 'Invoice deleted' });
     gmail.archive(deleted);
-    const read = Promise.withResolvers<undefined>();
-    const held = Promise.withResolvers<undefined>();
-    const refresh = {
-      wait: false,
-      started: Promise.withResolvers<undefined>(),
-      resume: Promise.withResolvers<undefined>(),
-    };
+    const searchGate = pauseGate();
+    const refresh = { wait: false, gate: pauseGate() };
     const inbox = createInboxStore({
       ...gmail.native,
       gmailRequest: async (path, query, request) => {
         if (refresh.wait && path.startsWith('threads/')) {
-          refresh.started.resolve(undefined);
-          await refresh.resume.promise;
+          await refresh.gate.pass();
         }
         const answer = await gmail.native.gmailRequest(path, query, request);
-        // The search reads the result, then answers only after `held`.
+        // The search reads the result, then answers only after `searchGate` opens.
         if (path === `messages/${deleted}`) {
-          read.resolve(undefined);
-          await held.promise;
+          await searchGate.pass();
         }
         return answer;
       },
     });
-    return { gmail, inbox, deleted, read, held, refresh };
+    return { gmail, inbox, deleted, searchGate, refresh };
   };
 
   it('keeps a result Gmail confirmed deleted out when a search answer read before the deletion arrives afterwards', async () => {
     expect.hasAssertions();
-    const { gmail, inbox, deleted, read, held } = delayedInvoiceSearch();
+    const { gmail, inbox, deleted, searchGate } = delayedInvoiceSearch();
     await inbox.load();
     const searching = inbox.searchGmail('Invoice');
-    await read.promise;
+    await searchGate.reached;
 
     // Gmail's history confirms the deletion before the search answers.
     gmail.remove(deleted);
     await inbox.load();
-    held.resolve(undefined);
+    searchGate.open();
     await searching;
     expect(ready(inbox.getSnapshot()).found).toBeUndefined();
   });
 
   it('keeps a deleted reply out when a search started during the refresh answers late', async () => {
     expect.hasAssertions();
-    const { gmail, inbox, deleted, read, held, refresh } =
+    const { gmail, inbox, deleted, searchGate, refresh } =
       delayedInvoiceSearch();
     const opened = gmail.deliver({ thread: deleted });
     const thread = () =>
@@ -804,15 +766,15 @@ describe('synchronizing a Gmail Inbox', () => {
 
     refresh.wait = true;
     const refreshing = inbox.findThread(opened);
-    await refresh.started.promise;
+    await refresh.gate.reached;
     const searching = inbox.searchGmail('Invoice');
-    await read.promise;
+    await searchGate.reached;
     gmail.remove(deleted);
-    refresh.resume.resolve(undefined);
+    refresh.gate.open();
     await expect(refreshing).resolves.toBe('complete');
     expect(thread()).toStrictEqual([opened]);
 
-    held.resolve(undefined);
+    searchGate.open();
     await searching;
     expect(thread()).toStrictEqual([opened]);
     const { found } = ready(inbox.getSnapshot());
@@ -821,20 +783,20 @@ describe('synchronizing a Gmail Inbox', () => {
 
   it('keeps a deleted reply out when the older search was the first to find it', async () => {
     expect.hasAssertions();
-    const { gmail, inbox, deleted, read, held } = delayedInvoiceSearch();
+    const { gmail, inbox, deleted, searchGate } = delayedInvoiceSearch();
     const opened = gmail.deliver({ thread: deleted });
     const other = gmail.deliver({ subject: 'Invoice unrelated' });
     gmail.archive(other);
     await inbox.load();
 
     const searching = inbox.searchGmail('Invoice');
-    await read.promise;
+    await searchGate.reached;
     gmail.remove(deleted);
     await expect(inbox.findThread(opened)).resolves.toBe('complete');
     const fresh = gmail.deliver({ thread: deleted, subject: 'New reply' });
     gmail.archive(fresh);
     await inbox.searchGmail('New reply');
-    held.resolve(undefined);
+    searchGate.open();
     await searching;
 
     const state = ready(inbox.getSnapshot());
@@ -855,17 +817,16 @@ describe('synchronizing a Gmail Inbox', () => {
         gmail,
         inbox,
         deleted: reply,
-        read,
-        held,
+        searchGate,
       } = delayedInvoiceSearch();
       const opened = gmail.deliver({ thread: reply });
       await inbox.load();
 
       const searching = inbox.searchGmail('Invoice');
-      await read.promise;
+      await searchGate.reached;
       gmail.setLabel(reply, label, true);
       await expect(inbox.findThread(opened)).resolves.toBe('complete');
-      held.resolve(undefined);
+      searchGate.open();
       await searching;
 
       const thread = () =>
@@ -923,8 +884,7 @@ describe('synchronizing a Gmail Inbox', () => {
     const id = gmail.deliver({ subject: 'Invoice archived', thread: 'plan' });
     gmail.archive(id);
     let holding = false;
-    const opening = Promise.withResolvers<undefined>();
-    const release = Promise.withResolvers<undefined>();
+    const gate = pauseGate();
     const inbox = createInboxStore({
       ...gmail.native,
       openMailbox: async () => {
@@ -933,8 +893,7 @@ describe('synchronizing a Gmail Inbox', () => {
         if (!holding) {
           return cache;
         }
-        opening.resolve(undefined);
-        await release.promise;
+        await gate.pass();
         return { ...cache, availability: 'retry' };
       },
     });
@@ -950,16 +909,16 @@ describe('synchronizing a Gmail Inbox', () => {
       assert.ok(result);
       holding = true;
       const starring = inbox.organize(result, gmailAction.star);
-      await opening.promise;
+      await gate.reached;
       // Pins lists the starred result while its change waits to be saved.
       await inbox.savedThreadMail(['plan']);
-      release.resolve(undefined);
+      gate.open();
       await starring;
       expect(ready(inbox.getSnapshot()).notice?.kind).toBe('unsaved');
       expect(gmail.labelsOf(id)).not.toContain('STARRED');
       expect(held()?.labels).not.toContain('STARRED');
     } finally {
-      release.resolve(undefined);
+      gate.open();
       inbox.forget();
     }
   });
@@ -970,8 +929,7 @@ describe('synchronizing a Gmail Inbox', () => {
     const id = gmail.deliver({ subject: 'Invoice archived', thread: 'plan' });
     gmail.archive(id);
     let holding = false;
-    const reading = Promise.withResolvers<undefined>();
-    const release = Promise.withResolvers<undefined>();
+    const gate = pauseGate();
     const inbox = createInboxStore({
       ...gmail.native,
       openMailboxSegment: async (...args) => {
@@ -979,8 +937,7 @@ describe('synchronizing a Gmail Inbox', () => {
         // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the Pins read waits.
         if (holding) {
           holding = false;
-          reading.resolve(undefined);
-          await release.promise;
+          await gate.pass();
         }
         return segment;
       },
@@ -997,13 +954,13 @@ describe('synchronizing a Gmail Inbox', () => {
       assert.ok(result);
       holding = true;
       const pins = inbox.savedThreadMail(['plan']);
-      await reading.promise;
+      await gate.reached;
       await inbox.organize(result, gmailAction.trash);
-      release.resolve(undefined);
+      gate.open();
       await pins;
       expect(held()?.labels).toContain('TRASH');
     } finally {
-      release.resolve(undefined);
+      gate.open();
       inbox.forget();
     }
   });
@@ -1137,9 +1094,8 @@ describe('synchronizing a Gmail Inbox', () => {
     const actual = ready(inbox.getSnapshot());
     expect(actual.sync).toBe('current');
     expect(actual.messages).toHaveLength(200);
-    expect(actual.messages.map(({ id }) => id)).not.toStrictEqual(
-      expect.arrayContaining(stale.map(({ id }) => id)),
-    );
+    const left = new Set(stale.map(({ id }) => id));
+    expect(actual.messages.filter(({ id }) => left.has(id))).toStrictEqual([]);
     expect(new Set(actual.messages.map(({ id }) => id)).size).toBe(200);
     // Removing a cached entry must admit an unchanged older Inbox entry.
     const larger = createSyntheticGmail({ messages: 201 });

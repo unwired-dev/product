@@ -333,21 +333,17 @@ describe('the Tiptap evaluation page', () => {
     );
   });
 
-  it('round-trips every supported block combination, mark and selection offset', async () => {
-    expect.hasAssertions();
-    const page = await open(everyCombination);
-    // Opening changes nothing; the first edit posts the whole body unchanged around it.
+  // Opens `document`, which changes nothing, and types at its end: the first edit posts the whole
+  // body unchanged around it.
+  const firstEdit = async (document: Parameters<typeof open>[0]) => {
+    const page = await open(document);
     page.editor.chain().focus('end').run();
     page.type('!');
     const edited = bodyOf(page);
-    expect(edited).toStrictEqual([
-      ...everyCombination.slice(0, -1),
-      paragraph('!'),
-    ]);
+    expect(edited).toStrictEqual([...document.slice(0, -1), paragraph('!')]);
     ok(edited);
-
-    // Display offsets match the current composer's for every textblock, including list markers
-    // and numbering, code lines and empty blocks.
+    // Display offsets match the current composer's for every textblock, including nested and
+    // per-level list markers and numbering, code lines and empty blocks.
     const { text } = displayOf(textOf(edited));
     const blocks = textblocks(page.editor);
     const shown = blocks.map(({ from, to }) => {
@@ -355,6 +351,12 @@ describe('the Tiptap evaluation page', () => {
       return text.slice(start, end);
     });
     expect(shown).toStrictEqual(blocks.map((block) => block.text));
+    return { page, edited, blocks };
+  };
+
+  it('round-trips every supported block combination, mark and selection offset', async () => {
+    expect.hasAssertions();
+    const { page, edited, blocks } = await firstEdit(everyCombination);
     expect(blocks).toHaveLength(edited.length);
     // A selection across blocks reads the same text as the current composer's.
     const across = selectionOf(page, nth(blocks, 2).from, nth(blocks, 40).to);
@@ -804,22 +806,7 @@ describe('the Tiptap evaluation page', () => {
 
   it('keeps alignment, list levels, colors and fonts through opening, editing and saving', async () => {
     expect.hasAssertions();
-    const page = await open(formatted);
-    // Opening changes nothing; the first edit posts the whole body unchanged around it.
-    page.editor.chain().focus('end').run();
-    page.type('!');
-    const edited = bodyOf(page);
-    expect(edited).toStrictEqual([...formatted.slice(0, -1), paragraph('!')]);
-    ok(edited);
-    // Display offsets follow the current composer's nested and per-level numbered markers.
-    const { text } = displayOf(textOf(edited));
-    const blocks = textblocks(page.editor);
-    expect(
-      blocks.map(({ from, to }) => {
-        const { start, end } = selectionOf(page, from, to);
-        return text.slice(start, end);
-      }),
-    ).toStrictEqual(blocks.map((block) => block.text));
+    await firstEdit(formatted);
   });
 
   it('keeps formatting through typing, Return, joining, marks and block kinds', async () => {

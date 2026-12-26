@@ -5,15 +5,13 @@ import { createMailboxes } from '@private-email/mail-core/mailboxes';
 import { syntheticConnections } from '@private-email/mail-core/testing/gmail-mailbox';
 import { createSyntheticImap } from '@private-email/mail-core/testing/imap-mailbox';
 
+import { ready } from './expectations.ts';
+import { imapRegistration } from './imap-registration-fixture.ts';
+import { pauseGate } from './pause-gate-fixture.ts';
+
 const now = Date.UTC(2026, 9, 20, 12);
 const day = 24 * 60 * 60 * 1000;
 
-const ready = (state: ImapInboxState) => {
-  if (state.kind !== 'ready') {
-    throw new Error(`Expected a ready IMAP Inbox, received ${state.kind}`);
-  }
-  return state;
-};
 const named = (state: ImapInboxState, subject: string) => {
   const message = ready(state).messages.find(
     (candidate) => candidate.subject === subject,
@@ -109,31 +107,7 @@ const prefetched = async () => {
   const setup = recentInbox();
   const mailboxes = createMailboxes(
     syntheticConnections({}, { 'imap-connection': setup.imap.native }),
-    {
-      getSnapshot: () => ({
-        busy: false,
-        failed: false,
-        snapshot: {
-          kind: 'connected' as const,
-          productAccountId: 'account',
-          signInProvider: 'apple' as const,
-          mailboxes: JSON.stringify([
-            {
-              id: 'imap-connection',
-              address: 'alex@example.invalid',
-              provider: 'imap',
-              imap: {
-                host: 'imap.example.invalid',
-                port: 993,
-                username: 'alex',
-              },
-              state: 'connected',
-            },
-          ]),
-        },
-      }),
-      subscribe: () => () => undefined,
-    },
+    imapRegistration(),
   );
   onTestFinished(() => {
     for (const { inbox } of mailboxes.getConnections()) {
@@ -161,13 +135,11 @@ describe('imap recent-body prefetch', () => {
     expect.hasAssertions();
     const { imap } = recentInbox();
     vi.useFakeTimers();
-    const release = Promise.withResolvers<undefined>();
-    const requested = Promise.withResolvers<undefined>();
+    const gate = pauseGate();
     const read = imap.native.imapHeaders;
     vi.spyOn(imap.native, 'imapHeaders').mockImplementationOnce(
       async (...args) => {
-        requested.resolve(undefined);
-        await release.promise;
+        await gate.pass();
         return read(...args);
       },
     );
@@ -176,18 +148,17 @@ describe('imap recent-body prefetch', () => {
       const loading = inbox.load();
       await vi.runAllTimersAsync();
       await loading;
-      await requested.promise;
+      await gate.reached;
       expect(
         imap.server.reads.filter((value) => value.startsWith('history ')),
       ).toStrictEqual([]);
 
-      release.resolve(undefined);
+      gate.open();
       await vi.runAllTimersAsync();
       expect(ready(inbox.getSnapshot()).history?.complete).toBe(true);
     } finally {
-      release.resolve(undefined);
+      gate.open();
       inbox.forget();
-      vi.useRealTimers();
     }
   });
 
@@ -197,11 +168,9 @@ describe('imap recent-body prefetch', () => {
       expect.hasAssertions();
       const { imap } = recentInbox();
       vi.useFakeTimers();
-      const release = Promise.withResolvers<undefined>();
-      const requested = Promise.withResolvers<undefined>();
+      const gate = pauseGate();
       vi.spyOn(imap.native, 'imapHeaders').mockImplementationOnce(async () => {
-        requested.resolve(undefined);
-        await release.promise;
+        await gate.pass();
         throw rejection(code);
       });
       const inbox = createImapInbox(imap.native);
@@ -209,8 +178,8 @@ describe('imap recent-body prefetch', () => {
         const loading = inbox.load();
         await vi.runAllTimersAsync();
         await loading;
-        await requested.promise;
-        release.resolve(undefined);
+        await gate.reached;
+        gate.open();
         await vi.runAllTimersAsync();
         expect(
           imap.server.reads.filter((value) => value.startsWith('history ')),
@@ -221,9 +190,8 @@ describe('imap recent-body prefetch', () => {
         await refreshing;
         expect(ready(inbox.getSnapshot()).history?.complete).toBe(true);
       } finally {
-        release.resolve(undefined);
+        gate.open();
         inbox.forget();
-        vi.useRealTimers();
       }
     },
   );
@@ -390,30 +358,28 @@ describe('imap recent-body prefetch', () => {
       body: 'The prefetch pass reached its end.',
       received: now - 4 * day,
     });
-    const requested = Promise.withResolvers<undefined>();
-    const held = Promise.withResolvers<undefined>();
+    const gate = pauseGate();
     const read = imap.native.imapHeaders;
     vi.spyOn(imap.native, 'imapHeaders').mockImplementationOnce(
       async (...args) => {
         const reply = await read(...args);
-        requested.resolve(undefined);
-        await held.promise;
+        await gate.pass();
         return reply;
       },
     );
     const inbox = createImapInbox(imap.native);
     onTestFinished(() => {
-      held.resolve(undefined);
+      gate.open();
       inbox.forget();
     });
     await inbox.load();
-    await requested.promise;
+    await gate.reached;
     for (const id of [ids.plain, ids.attached]) {
       const release = inbox.retainMessage(id);
       await inbox.readMessage(id);
       release();
     }
-    held.resolve(undefined);
+    gate.open();
     await vi.waitFor(() => {
       expect(imap.bodies.has(`7.${last}.INBOX`)).toBe(true);
     });
@@ -440,26 +406,24 @@ describe('imap recent-body prefetch', () => {
     onTestFinished(() => inbox.forget());
     await inbox.load();
     await requested.promise;
-    const synchronizing = Promise.withResolvers<undefined>();
-    const synchronized = Promise.withResolvers<undefined>();
+    const gate = pauseGate();
     const examine = imap.native.imapExamine;
     vi.spyOn(imap.native, 'imapExamine').mockImplementationOnce(
       async (...args) => {
-        synchronizing.resolve(undefined);
-        await synchronized.promise;
+        await gate.pass();
         return examine(...args);
       },
     );
-    onTestFinished(() => synchronized.resolve(undefined));
+    onTestFinished(() => gate.open());
     const loading = inbox.load();
-    await synchronizing.promise;
+    await gate.reached;
     answer.reject(rejection('imap-refused'));
     await vi.waitFor(() => {
       expect(ready(inbox.getSnapshot()).status).toBe('authentication');
     });
     // Another writer commits while this synchronization waits, requiring its bounded retry.
     imap.cache.revision += 1;
-    synchronized.resolve(undefined);
+    gate.open();
     await loading;
     expect(ready(inbox.getSnapshot()).status).toBe('authentication');
     await inbox.load();
@@ -535,31 +499,29 @@ describe('imap recent-body prefetch', () => {
   it('keeps no stale prefetched body after another store commits a new UIDVALIDITY', async () => {
     expect.hasAssertions();
     const { imap, ids } = recentInbox();
-    const requested = Promise.withResolvers<undefined>();
-    const held = Promise.withResolvers<undefined>();
+    const gate = pauseGate();
     const read = imap.native.imapMessage;
     vi.spyOn(imap.native, 'imapMessage').mockImplementationOnce(
       async (...args) => {
         const reply = await read(...args);
-        requested.resolve(undefined);
-        await held.promise;
+        await gate.pass();
         return reply;
       },
     );
     const inbox = createImapInbox(imap.native);
     const other = createImapInbox(imap.native);
     onTestFinished(() => {
-      held.resolve(undefined);
+      gate.open();
       inbox.forget();
       other.forget();
     });
     await inbox.load();
-    await requested.promise;
+    await gate.reached;
     const release = inbox.retainMessage(ids.plain);
     const opening = inbox.readMessage(ids.plain);
     imap.renumber('INBOX');
     await other.load();
-    held.resolve(undefined);
+    gate.open();
     await opening;
     release();
     expect(imap.bodies.has(ids.plain)).toBe(false);

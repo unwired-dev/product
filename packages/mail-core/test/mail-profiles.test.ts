@@ -26,9 +26,24 @@ import {
   setup as trustedDevices,
 } from './device-trust-fixture.ts';
 import { account, setup } from './product-sync-fixture.ts';
-import { createRegistrationFlow } from './registration-flow-fixture.ts';
+import {
+  createRegistrationFlow,
+  heldActivation,
+} from './registration-flow-fixture.ts';
 
 type BackendCall = Parameters<NativeRegistrationVault['call']>[0];
+type Sync = ReturnType<typeof setup>['sync'];
+type StoredProfile = ReturnType<typeof storedProfiles>[number];
+type StoredOf<Kind extends StoredProfile['kind']> = Extract<
+  StoredProfile,
+  { readonly kind: Kind }
+>;
+type SavedProfiles = Exclude<
+  NonNullable<
+    NonNullable<ReturnType<typeof setup>['device']['record']>['profiles']
+  >,
+  'unreadable'
+>;
 const ReplySchema = Schema.Struct({
   status: Schema.Finite,
   body: Schema.String,
@@ -42,6 +57,34 @@ const connected = async () => {
   return context;
 };
 const decode = Schema.decodeUnknownSync(RegistrationSnapshotSchema);
+// Adds a Gmail connection for `address` and returns its ID.
+const addGmail = async (
+  flow: RegistrationFlow,
+  google: ReturnType<typeof setup>['google'],
+  address: string,
+) => {
+  google.subject = `synthetic-${address}`;
+  google.addresses[google.subject] = address;
+  const snapshot = await flow.addMailbox('gmail', false);
+  return mailboxesOf(decode(snapshot)).find(
+    (mailbox) => mailbox.address === address,
+  )!.id;
+};
+// An IMAP connection that also sends.
+const imapSetup = (password: string) =>
+  ({
+    address: 'alex@example.invalid',
+    host: 'imap.example.invalid',
+    port: 993,
+    username: 'alex',
+    password,
+    smtp: {
+      host: 'smtp.example.invalid',
+      port: 465,
+      security: 'tls',
+      username: 'alex',
+    },
+  }) as const;
 const listed = (snapshot: unknown) => profilesOf(decode(snapshot));
 const profileNamed = (snapshot: unknown, name: string) => {
   const found = listed(snapshot).find((profile) => profile.name === name);
@@ -50,83 +93,76 @@ const profileNamed = (snapshot: unknown, name: string) => {
   }
   return found;
 };
+// Applies `edit` to the Profile state this device saved.
+const editProfiles = (
+  device: ReturnType<typeof setup>['device'],
+  edit: (profiles: SavedProfiles) => SavedProfiles,
+) => {
+  const saved = device.record;
+  if (saved?.profiles === undefined || saved.profiles === 'unreadable') {
+    throw new Error('No Profile state');
+  }
+  saved.profiles = edit(saved.profiles);
+};
 // This device as a publication whose outcome it never recorded left it: the Profile still pending.
 const forgetPublication = (
   device: ReturnType<typeof setup>['device'],
   id: string,
 ) => {
-  const saved = device.record;
-  if (saved?.profiles === undefined || saved.profiles === 'unreadable') {
-    throw new Error('No Profile state');
-  }
-  saved.profiles = { ...saved.profiles, profiles: [{ id, pending: 'Work' }] };
+  editProfiles(device, (profiles) => ({
+    ...profiles,
+    profiles: [{ id, pending: 'Work' }],
+  }));
 };
-// The only connection ownership stored for the account.
-const ownershipOf = (sync: ReturnType<typeof setup>['sync']) => {
-  const ownership = storedProfiles(sync, account).find(
-    ({ kind }) => kind === 'mailbox',
-  );
-  if (ownership?.kind !== 'mailbox') {
-    throw new Error('No ownership');
-  }
-  return ownership;
-};
-// The only Spam and Trash folder choice stored for the account.
-const choiceOf = (sync: ReturnType<typeof setup>['sync']) => {
-  const choice = storedProfiles(sync, account).find(
-    ({ kind }) => kind === 'folders',
-  );
-  if (choice?.kind !== 'folders') {
-    throw new Error('No folder choice');
-  }
-  return choice;
-};
-// Every stored record of one kind as ciphertext this device can no longer open.
-const forgetKeys = (
-  sync: ReturnType<typeof setup>['sync'],
-  kind: 'notifications' | 'folders' | 'display' | 'sending' | 'signature',
+const ofKind =
+  <Kind extends StoredProfile['kind']>(kind: Kind) =>
+  (record: StoredProfile): record is StoredOf<Kind> =>
+    record.kind === kind;
+// The first record of one kind stored for the account, optionally the first that `matches`.
+const storedOf = <Kind extends StoredProfile['kind']>(
+  sync: Sync,
+  kind: Kind,
+  matches: (record: StoredOf<Kind>) => boolean = () => true,
 ) => {
-  for (const [ciphertext, { record }] of sync.sealedProfiles) {
-    if (record.kind === kind) {
-      sync.sealedProfiles.delete(ciphertext);
-    }
+  const found = storedProfiles(sync, account)
+    .filter(ofKind(kind))
+    .find(matches);
+  if (found === undefined) {
+    throw new Error(`No stored ${kind} record`);
   }
+  return found;
+};
+// Leaves every stored record of one kind as ciphertext this device can no longer open, until the
+// returned function runs.
+const forgetKeys = (sync: Sync, kind: StoredProfile['kind']) => {
+  const forgotten = [...sync.sealedProfiles].filter(
+    ([, { record }]) => record.kind === kind,
+  );
+  for (const [ciphertext] of forgotten) {
+    sync.sealedProfiles.delete(ciphertext);
+  }
+  return () => {
+    for (const [ciphertext, sealed] of forgotten) {
+      sync.sealedProfiles.set(ciphertext, sealed);
+    }
+  };
 };
 // A saved policy from before notification records retained their opaque identifier.
 const forgetPolicyIdentifiers = (
   device: ReturnType<typeof setup>['device'],
 ) => {
-  const saved = device.record;
-  if (saved?.profiles === undefined || saved.profiles === 'unreadable') {
-    throw new Error('No Profile state');
-  }
-  saved.profiles = {
-    ...saved.profiles,
-    notifications: saved.profiles.notifications?.map((policy) =>
+  editProfiles(device, (profiles) => ({
+    ...profiles,
+    notifications: profiles.notifications?.map((policy) =>
       Struct.omit(policy, ['identifier']),
     ),
-  };
+  }));
 };
 // Profile state from before this device read any signature record.
 const forgetSignatures = (device: ReturnType<typeof setup>['device']) => {
-  const saved = device.record;
-  if (saved?.profiles === undefined || saved.profiles === 'unreadable') {
-    throw new Error('No Profile state');
-  }
-  saved.profiles = Struct.omit(saved.profiles, [
-    'signatures',
-    'unreadableSignatures',
-  ]);
-};
-// The only notification policy stored for the account.
-const policyOf = (sync: ReturnType<typeof setup>['sync']) => {
-  const policy = storedProfiles(sync, account).find(
-    ({ kind }) => kind === 'notifications',
+  editProfiles(device, (profiles) =>
+    Struct.omit(profiles, ['signatures', 'unreadableSignatures']),
   );
-  if (policy?.kind !== 'notifications') {
-    throw new Error('No notification policy');
-  }
-  return policy;
 };
 // Another device's Profile whose ciphertext this device cannot open.
 const unreadableProfile = (sync: ReturnType<typeof setup>['sync']) => {
@@ -153,33 +189,16 @@ const arrangement = (snapshot: unknown) =>
     color === undefined ? [address, profile] : [address, profile, color],
   );
 // The only stored display record holding this Color key.
-const displayColored = (
-  sync: ReturnType<typeof setup>['sync'],
-  color: string,
-) => {
-  const display = storedProfiles(sync, account).find(
-    (item) => item.kind === 'display' && item.color === color,
-  );
-  if (display?.kind !== 'display') {
-    throw new Error('No display record');
-  }
-  return display;
-};
+const displayColored = (sync: Sync, color: string) =>
+  storedOf(sync, 'display', (display) => display.color === color);
 // The addresses the snapshot marks as their Mail Profile's Default Sending Identity.
 const sendingDefaults = (snapshot: unknown) =>
   mailboxesOf(decode(snapshot)).flatMap(({ address, sendingDefault }) =>
     sendingDefault === true ? [address] : [],
   );
 // The stored Default Sending Identity record of one Mail Profile.
-const sendingOf = (sync: ReturnType<typeof setup>['sync'], profile: string) => {
-  const sending = storedProfiles(sync, account).find(
-    (item) => item.kind === 'sending' && item.profile === profile,
-  );
-  if (sending?.kind !== 'sending') {
-    throw new Error('No Default Sending Identity');
-  }
-  return sending;
-};
+const sendingOf = (sync: Sync, profile: string) =>
+  storedOf(sync, 'sending', (sending) => sending.profile === profile);
 // Each listed connection's address and signature text.
 const signatures = (snapshot: unknown) =>
   mailboxesOf(decode(snapshot)).map(
@@ -191,18 +210,8 @@ const signatures = (snapshot: unknown) =>
     ],
   );
 // The stored signature record of one connection.
-const signatureOf = (
-  sync: ReturnType<typeof setup>['sync'],
-  address: string,
-) => {
-  const signature = storedProfiles(sync, account).find(
-    (item) => item.kind === 'signature' && item.address === address,
-  );
-  if (signature?.kind !== 'signature') {
-    throw new Error('No signature');
-  }
-  return signature;
-};
+const signatureOf = (sync: Sync, address: string) =>
+  storedOf(sync, 'signature', (signature) => signature.address === address);
 const document = Schema.decodeUnknownSync(SemanticDocumentSchema);
 // A signature with one paragraph per line.
 const signed = (...lines: readonly string[]) =>
@@ -315,16 +324,8 @@ const profileRecordOf = (
 
 // A device that knows the definitions but has never opened the now-unreadable ownership record.
 const unreadableOwnership = ({ device, sync }: ReturnType<typeof setup>) => {
-  const saved = device.record;
-  if (saved?.profiles === undefined || saved.profiles === 'unreadable') {
-    throw new Error('No Profile state');
-  }
-  saved.profiles = { ...saved.profiles, owners: [] };
-  for (const [ciphertext, { record }] of sync.sealedProfiles) {
-    if (record.kind === 'mailbox') {
-      sync.sealedProfiles.delete(ciphertext);
-    }
-  }
+  editProfiles(device, (profiles) => ({ ...profiles, owners: [] }));
+  forgetKeys(sync, 'mailbox');
 };
 
 describe('mail profiles', () => {
@@ -546,7 +547,7 @@ describe('mail profiles', () => {
     // Another device moves it first: this move changes nothing and reports the conflict.
     // Publishing Home first lets the other device move the connection there.
     await flow.refreshPrivateSync();
-    const ownership = ownershipOf(sync);
+    const ownership = storedOf(sync, 'mailbox');
     sync.beforePut = () => {
       sync.beforePut = undefined;
       storeProfile(sync, account, { ...ownership, version: 2, profile: home });
@@ -599,7 +600,7 @@ describe('mail profiles', () => {
     expect(notifying(await flow.restore())).toStrictEqual([true]);
 
     // Another device turns them off first: this write changes nothing and reports the conflict.
-    const policy = policyOf(sync);
+    const policy = storedOf(sync, 'notifications');
     await flow.notifyMailbox(id, false);
     sync.beforePut = () => {
       sync.beforePut = undefined;
@@ -625,19 +626,7 @@ describe('mail profiles', () => {
     expect.hasAssertions();
     const { flow, relaunch, sync, imap: server, mailboxId, records } = setup();
     await flow.signIn('google');
-    const imap = {
-      address: 'alex@example.invalid',
-      host: 'imap.example.invalid',
-      port: 993,
-      username: 'alex',
-      password: server.password,
-      smtp: {
-        host: 'smtp.example.invalid',
-        port: 465,
-        security: 'tls',
-        username: 'alex',
-      },
-    } as const;
+    const imap = imapSetup(server.password);
     await flow.connectImap(imap);
     const id = await mailboxId();
     const chosen = (snapshot: unknown) =>
@@ -647,7 +636,7 @@ describe('mail profiles', () => {
 
     const saved = await flow.chooseFolders(id, { junk: 'Junk', trash: 'Bin' });
     expect(chosen(saved)).toStrictEqual([{ junk: 'Junk', trash: 'Bin' }]);
-    expect(choiceOf(sync)).toStrictEqual({
+    expect(storedOf(sync, 'folders')).toStrictEqual({
       kind: 'folders',
       record: expect.any(String),
       epoch: expect.any(String),
@@ -672,7 +661,7 @@ describe('mail profiles', () => {
 
     // Another device chooses first: this write changes nothing and reports the conflict, and the
     // other device's choice is adopted.
-    const choice = choiceOf(sync);
+    const choice = storedOf(sync, 'folders');
     sync.beforePut = () => {
       sync.beforePut = undefined;
       storeProfile(sync, account, {
@@ -689,8 +678,7 @@ describe('mail profiles', () => {
     ]);
 
     // Unreadable ciphertext cannot authorize overwriting the last confirmed choice.
-    const sealed = new Map(sync.sealedProfiles);
-    forgetKeys(sync, 'folders');
+    const restoreKeys = forgetKeys(sync, 'folders');
     const before = new Map(records());
     await expect(
       flow.chooseFolders(id, { junk: 'Junk', trash: 'Trash' }),
@@ -699,9 +687,7 @@ describe('mail profiles', () => {
     expect(chosen(await flow.snapshot())).toStrictEqual([
       { junk: 'Junk', trash: 'Deleted' },
     ]);
-    for (const [ciphertext, record] of sealed) {
-      sync.sealedProfiles.set(ciphertext, record);
-    }
+    restoreKeys();
 
     // Removed and connected again, the connection starts without a choice.
     await flow.removeMailbox(id);
@@ -715,8 +701,7 @@ describe('mail profiles', () => {
     const id = await mailboxId();
     await flow.notifyMailbox(id, true);
     forgetPolicyIdentifiers(device);
-    const sealed = new Map(sync.sealedProfiles);
-    forgetKeys(sync, 'notifications');
+    const restoreKeys = forgetKeys(sync, 'notifications');
     const before = [...records().entries()];
     const refreshed = decode(await flow.refreshPrivateSync());
     expect(mailboxesOf(refreshed)[0]?.notifications).not.toBe(true);
@@ -725,9 +710,7 @@ describe('mail profiles', () => {
     });
     expect([...records().entries()]).toStrictEqual(before);
 
-    for (const [ciphertext, policy] of sealed) {
-      sync.sealedProfiles.set(ciphertext, policy);
-    }
+    restoreKeys();
     expect(
       mailboxesOf(decode(await flow.refreshPrivateSync()))[0]?.notifications,
     ).toBe(true);
@@ -784,8 +767,8 @@ describe('mail profiles', () => {
     expect(store.getSnapshot()).toMatchObject({
       profileFailure: 'profile-changed',
     });
-    expect(policyOf(sync)).toStrictEqual(policy);
-    expect(ownershipOf(sync)).toStrictEqual(owner);
+    expect(storedOf(sync, 'notifications')).toStrictEqual(policy);
+    expect(storedOf(sync, 'mailbox')).toStrictEqual(owner);
   });
 
   it("keeps a re-added incarnation's display when the re-add lands after this device checked", async () => {
@@ -826,14 +809,7 @@ describe('mail profiles', () => {
   it('arranges and colors connections per Profile only through Product Sync, for one incarnation', async () => {
     expect.hasAssertions();
     const { flow, relaunch, sync, records, google } = await connected();
-    const added = async (address: string) => {
-      google.subject = `synthetic-${address}`;
-      google.addresses[google.subject] = address;
-      const snapshot = await flow.addMailbox('gmail', false);
-      return mailboxesOf(decode(snapshot)).find(
-        (item) => item.address === address,
-      )!.id;
-    };
+    const added = (address: string) => addGmail(flow, google, address);
     const [first] = mailboxesOf(decode(await flow.restore()));
     const a = first!.address;
     const b = 'b@example.invalid';
@@ -929,16 +905,13 @@ describe('mail profiles', () => {
     });
 
     // Unreadable ciphertext cannot authorize overwriting the last confirmed arrangement.
-    const sealed = new Map(sync.sealedProfiles);
-    forgetKeys(sync, 'display');
+    const restoreKeys = forgetKeys(sync, 'display');
     const unreadable = new Map(records());
     await expect(
       flow.arrangeMailboxes(work, [ids.c, ids.b]),
     ).rejects.toMatchObject({ code: 'unavailable' });
     expect(records()).toStrictEqual(unreadable);
-    for (const [ciphertext, sealedRecord] of sealed) {
-      sync.sealedProfiles.set(ciphertext, sealedRecord);
-    }
+    restoreKeys();
 
     // Resetting returns a Profile's connections to the order they were added and keeps Colors.
     await flow.colorMailbox(ids.a, 'pink');
@@ -1012,13 +985,9 @@ describe('mail profiles', () => {
     const addresses = (snapshot: unknown) =>
       mailboxesOf(decode(snapshot)).map(({ address }) => address);
     const add = async (target: RegistrationFlow, address: string) => {
-      google.subject = `synthetic-${address}`;
-      google.addresses[google.subject] = address;
-      const snapshot = await target.addMailbox('gmail', false);
+      const id = await addGmail(target, google, address);
       google.subject = trustedSubject;
-      return mailboxesOf(decode(snapshot)).find(
-        (mailbox) => mailbox.address === address,
-      )!.id;
+      return id;
     };
     const a = 'a@example.invalid';
     const b = 'b@example.invalid';
@@ -1091,14 +1060,7 @@ describe('mail profiles', () => {
     const [first] = mailboxesOf(decode(await flow.restore()));
     const a = first!.address;
     const b = 'b@example.invalid';
-    google.subject = `synthetic-${b}`;
-    google.addresses[google.subject] = b;
-    const ids = {
-      a: first!.id,
-      b: mailboxesOf(decode(await flow.addMailbox('gmail', false))).find(
-        ({ address }) => address === b,
-      )!.id,
-    };
+    const ids = { a: first!.id, b: await addGmail(flow, google, b) };
     const work = profileNamed(await flow.createProfile('Work'), 'Work').id;
     await flow.moveMailbox(ids.b, work);
     // Until chosen, no Profile has a Default Sending Identity.
@@ -1151,8 +1113,7 @@ describe('mail profiles', () => {
     await flow.chooseSendingDefault(work, ids.b);
 
     // Unreadable ciphertext cannot authorize overwriting the last confirmed choice.
-    const sealed = new Map(sync.sealedProfiles);
-    forgetKeys(sync, 'sending');
+    const restoreKeys = forgetKeys(sync, 'sending');
     const unreadable = new Map(records());
     await expect(
       flow.chooseSendingDefault(work, undefined),
@@ -1160,9 +1121,7 @@ describe('mail profiles', () => {
     expect(records()).toStrictEqual(unreadable);
     // A default this device cannot open marks no connection, not the one it last read.
     expect(sendingDefaults(await flow.restore())).toStrictEqual([]);
-    for (const [ciphertext, sealedRecord] of sealed) {
-      sync.sealedProfiles.set(ciphertext, sealedRecord);
-    }
+    restoreKeys();
     expect(sendingDefaults(await flow.refreshPrivateSync())).toStrictEqual([
       a,
       b,
@@ -1213,19 +1172,7 @@ describe('mail profiles', () => {
     expect.hasAssertions();
     const { flow, device, imap: server, mailboxId, records } = setup();
     await flow.signIn('google');
-    await flow.connectImap({
-      address: 'alex@example.invalid',
-      host: 'imap.example.invalid',
-      port: 993,
-      username: 'alex',
-      password: server.password,
-      smtp: {
-        host: 'smtp.example.invalid',
-        port: 465,
-        security: 'tls',
-        username: 'alex',
-      },
-    });
+    await flow.connectImap(imapSetup(server.password));
     // A connection saved before SMTP was required receives only.
     for (const connection of device.record!.connections) {
       delete connection.smtp;
@@ -1243,14 +1190,7 @@ describe('mail profiles', () => {
     const [first] = mailboxesOf(decode(await flow.restore()));
     const a = first!.address;
     const b = 'b@example.invalid';
-    google.subject = `synthetic-${b}`;
-    google.addresses[google.subject] = b;
-    const ids = {
-      a: first!.id,
-      b: mailboxesOf(decode(await flow.addMailbox('gmail', false))).find(
-        ({ address }) => address === b,
-      )!.id,
-    };
+    const ids = { a: first!.id, b: await addGmail(flow, google, b) };
     // Until chosen, no connection has a signature.
     expect(signatures(await flow.restore())).toStrictEqual([
       [a, undefined],
@@ -1320,8 +1260,7 @@ describe('mail profiles', () => {
     ]);
 
     // Unreadable ciphertext cannot authorize overwriting the last confirmed signature.
-    const sealed = new Map(sync.sealedProfiles);
-    forgetKeys(sync, 'signature');
+    const restoreKeys = forgetKeys(sync, 'signature');
     const unreadable = new Map(records());
     await expect(flow.chooseSignature(ids.b, undefined)).rejects.toMatchObject({
       code: 'unavailable',
@@ -1339,9 +1278,7 @@ describe('mail profiles', () => {
       [b, 'unreadable'],
     ]);
     device.record!.profiles = cached;
-    for (const [ciphertext, sealedRecord] of sealed) {
-      sync.sealedProfiles.set(ciphertext, sealedRecord);
-    }
+    restoreKeys();
     expect(signatures(await flow.refreshPrivateSync())).toStrictEqual([
       [a, ['Alex', 'Example Ltd']],
       [b, ['Bea B.']],
@@ -1357,15 +1294,12 @@ describe('mail profiles', () => {
     ]);
     // The old incarnation's signature, confirmed here before, gives none even once it no longer
     // opens; the current one's reads as unreadable.
-    const confirmedRows = new Map(sync.sealedProfiles);
-    forgetKeys(sync, 'signature');
+    const restoreRows = forgetKeys(sync, 'signature');
     expect(signatures(await flow.refreshPrivateSync())).toStrictEqual([
       [a, 'unreadable'],
       [b, undefined],
     ]);
-    for (const [ciphertext, sealedRecord] of confirmedRows) {
-      sync.sealedProfiles.set(ciphertext, sealedRecord);
-    }
+    restoreRows();
     expect(signatures(await flow.refreshPrivateSync())).toStrictEqual([
       [a, ['Alex', 'Example Ltd']],
       [b, undefined],
@@ -1427,7 +1361,6 @@ describe('mail profiles', () => {
       sync.sealed.set(ciphertext, descriptor);
     }
     device.record!.profiles = known;
-    const confirmed = device.record!.profiles;
     device.record!.profiles = 'unreadable';
     expect(signatures(await relaunch().restore())).toStrictEqual([
       [a, 'unreadable'],
@@ -1442,7 +1375,7 @@ describe('mail profiles', () => {
       [a, 'unreadable'],
       [b, 'unreadable'],
     ]);
-    device.record!.profiles = confirmed;
+    device.record!.profiles = known;
     const held = device.productSync.vault;
     device.productSync.vault = undefined;
     expect(signatures(await relaunch().restore())).toStrictEqual([
@@ -1455,7 +1388,7 @@ describe('mail profiles', () => {
       [a, 'unreadable'],
       [b, 'unreadable'],
     ]);
-    device.record!.profiles = confirmed;
+    device.record!.profiles = known;
     device.productSync.vault = held;
     storeProfile(sync, account, {
       ...current,
@@ -1476,28 +1409,11 @@ describe('mail profiles', () => {
     expect.hasAssertions();
     const { vault, mailboxId } = await connected();
     const id = await mailboxId();
-    let beforeRead: (() => Promise<void>) | undefined = undefined;
-    const store = createRegistration({
-      ...vault,
-      registration: async () => {
-        const hook = beforeRead;
-        beforeRead = undefined;
-        await hook?.();
-        return vault.registration();
-      },
-    });
-    await store.restore();
-    const entered = Promise.withResolvers<undefined>();
-    const release = Promise.withResolvers<undefined>();
-    beforeRead = async () => {
-      entered.resolve(undefined);
-      await release.promise;
-    };
-    const resuming = store.resume();
-    await entered.promise;
+    const { store, hold } = await heldActivation(vault);
+    const { resuming, release } = await hold();
     const choosing = store.chooseSignature(id, signed('Alex'));
     const coloring = store.colorMailbox(id, 'teal');
-    release.resolve(undefined);
+    release();
     await Promise.all([resuming, choosing, coloring]);
     expect(signatures(store.getSnapshot().snapshot)).toStrictEqual([
       [expect.any(String), ['Alex']],
@@ -1647,7 +1563,7 @@ describe('mail profiles', () => {
     // Another device moves the connection into Home between this removal's read and its write.
     await flow.moveMailbox(id, home);
     await flow.moveMailbox(id, defaultProfile);
-    const ownership = ownershipOf(sync);
+    const ownership = storedOf(sync, 'mailbox');
     sync.beforePut = () => {
       sync.beforePut = undefined;
       storeProfile(sync, account, { ...ownership, version: 3, profile: home });
@@ -1798,7 +1714,7 @@ describe('mail profiles', () => {
     const home = profileNamed(await flow.createProfile('Home'), 'Home').id;
     const id = await mailboxId();
     await flow.moveMailbox(id, work);
-    const first = ownershipOf(sync);
+    const first = storedOf(sync, 'mailbox');
     await flow.moveMailbox(id, home);
     await flow.removeProfile(work);
 
