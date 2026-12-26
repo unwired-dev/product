@@ -102,6 +102,9 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages {
       time["at"] = try #require(time["at"] as? Double) - 8 * 3_600_000
       responses[0][key] = time
     }
+    if let recurrence = responses[0]["recurrence"] as? Double {
+      responses[0]["recurrence"] = recurrence - 8 * 3_600_000
+    }
     fields["responses"] = responses
     text = String(decoding: try JSONSerialization.data(withJSONObject: fields), as: UTF8.self)
   }
@@ -899,6 +902,27 @@ private func consentRepeatsOnlyTheSameMeeting(
   #expect((try await outbox.invitationStatus(copy) == .unknown(record)) == same)
   _ = try await outbox.respond(.accepted, to: copy, again: record)
   #expect(vault.submissions.count == (same ? 2 : 1))
+}
+
+// The time that the record wrongly holds names another meeting of the series, moved to the same start.
+@Test(.hangLimit) @MainActor func consentDoesNotCoverAnotherMeetingOfTheSeries() async throws {
+  let vault = DeliveryFixture()
+  vault.answer = .unknown
+  func meeting(_ recurrence: String) -> String {
+    invitation.replacing("SEQUENCE:1", with: "SEQUENCE:1\n" + recurrence)
+  }
+  let letters = Letters(
+    calendar: meeting("RECURRENCE-ID;TZID=Pacific Standard Time:20261103T100000"))
+  let outbox = vault.reopen()
+  _ = try await outbox.respond(.accepted, to: letters.open())
+  await letters.receive(meeting("RECURRENCE-ID:20261103T100000Z"))
+  try await letters.misreadAnsweredTimes()
+  let record = try #require(try await letters.invitationHistory().1.first)
+
+  let other = try await letters.open()
+  #expect(try await outbox.invitationStatus(other) == .unknownElsewhere(record))
+  _ = try await outbox.respond(.accepted, to: other, again: record)
+  #expect(vault.submissions.count == 1)
 }
 
 @Test(.hangLimit) @MainActor func closedMessageDoesNotRespondAgain() async throws {
