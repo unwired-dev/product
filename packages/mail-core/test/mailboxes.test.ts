@@ -35,6 +35,7 @@ import {
 } from '../src/testing/gmail-mailbox.ts';
 import { createRegistrationScenario } from '../src/testing/registration-scenarios.ts';
 import { syntheticMailboxes } from '../src/testing/registration-vault.ts';
+import { present } from './draft-sync-fixture.ts';
 
 const alex = syntheticMailboxes['alex@example.invalid'];
 const other = syntheticMailboxes['other@example.invalid'];
@@ -54,12 +55,8 @@ const mailbox = (mailboxes: readonly Mailbox[], id: string) => {
   return found;
 };
 
-const onlineAnswer = <T>(answer: T | undefined): T => {
-  if (answer === undefined) {
-    throw new Error('Expected an online search answer');
-  }
-  return answer;
-};
+const onlineAnswer = <T>(answer: T | undefined) =>
+  present(answer, 'an online search answer');
 
 // A Gmail result of an online search answer, by its ID.
 const gmailResult = (
@@ -80,6 +77,18 @@ const gmailResult = (
   }
   return message;
 };
+
+// The IDs an online search lists, in order.
+const resultIds = (search: {
+  getSnapshot: () => Readonly<{
+    found?: Readonly<{
+      results: ReadonlyArray<Readonly<{ message: Readonly<{ id: string }> }>>;
+    }>;
+  }>;
+}) =>
+  onlineAnswer(search.getSnapshot().found).results.map(
+    ({ message }) => message.id,
+  );
 
 const at = (day: number) => Date.UTC(2026, 8, day);
 
@@ -104,6 +113,44 @@ const pendingWhile = (
   };
 };
 
+// A registration as native code answers a restore: it forgets mailbox access when the restore
+// starts and grants it again once the connection verifies, which waits while held; until then its
+// mailbox reads as invalidated.
+const verifyingRegistration = (
+  vault: Parameters<typeof createRegistration>[0],
+) => {
+  let verifying = false;
+  let verification: Promise<undefined> = Promise.resolve(undefined);
+  const forgotten = Promise.withResolvers<undefined>();
+  return {
+    registration: createRegistration({
+      ...vault,
+      forgetMailboxAccess: async () => {
+        await vault.forgetMailboxAccess();
+        verifying = true;
+        forgotten.resolve(undefined);
+        return null;
+      },
+      confirmMailbox: async (connection) => {
+        await verification;
+        await vault.confirmMailbox(connection);
+        verifying = false;
+        return null;
+      },
+    }),
+    isVerifying: () => verifying,
+    forgotten: forgotten.promise,
+    // Holds the next verifications until the returned function runs.
+    holdVerification: () => {
+      const verified = Promise.withResolvers<undefined>();
+      verification = verified.promise;
+      return () => {
+        verified.resolve(undefined);
+      };
+    },
+  };
+};
+
 // The open sections and waiting connections of a sidebar projection, in its order.
 const sectionsOf = (sidebar: ReturnType<typeof mailboxSidebar>) =>
   sidebar.entries.flatMap((entry) =>
@@ -124,21 +171,10 @@ const searchesIn = (
   query: ReadonlyArray<readonly [string, string]>,
 ) => connection === mailbox && query.some(([name]) => name === 'q');
 
-const firstOf = <T>(items: readonly T[]) => {
-  const [item] = items;
-  if (item === undefined) {
-    throw new Error('Expected an item');
-  }
-  return item;
-};
+const firstOf = <T>(items: readonly T[]) => present(items[0], 'an item');
 
-const attachmentsOf = (inbox: Mailbox['inbox'], id: string) => {
-  const attachments = inbox.messageAttachments(id);
-  if (attachments === undefined) {
-    throw new Error('Expected attachment metadata');
-  }
-  return attachments;
-};
+const attachmentsOf = (inbox: Mailbox['inbox'], id: string) =>
+  present(inbox.messageAttachments(id), 'attachment metadata');
 
 // Holds every body download until released, counting how many run at once overall and per
 // connection.
@@ -197,7 +233,6 @@ function holdingBodies(base: NativeGmailMailboxes) {
     // Releases the oldest held download, if any.
     release: () => {
       waiting.shift()?.();
-      return waiting.length + active > 0;
     },
   };
 }
@@ -368,7 +403,6 @@ describe('mailbox connections and the unified Inbox', () => {
 
     // Relaunched during a known network outage, only the saved Inboxes open, and searching and
     // checking saved bodies ask Gmail nothing.
-    // The saved Inbox only, as native code opens it after a known network outage.
     const savedOnly = (synthetic: ReturnType<typeof createSyntheticGmail>) => ({
       native: {
         ...synthetic.native,
@@ -862,20 +896,12 @@ describe('mailbox connections and the unified Inbox', () => {
     // A result sent to Trash leaves the open search once Gmail confirms it; the other stays.
     await inbox.organize(result(trashed), gmailAction.trash);
     expect(gmail.alex.labelsOf(trashed)).toContain('TRASH');
-    expect(
-      onlineAnswer(online.getSnapshot().found).results.map(
-        ({ message }) => message.id,
-      ),
-    ).toStrictEqual([starred]);
+    expect(resultIds(online)).toStrictEqual([starred]);
 
     // Undo returns it to All Mail, and the open search lists it again.
     await inbox.undo();
     expect(gmail.alex.labelsOf(trashed)).not.toContain('TRASH');
-    expect(
-      onlineAnswer(online.getSnapshot().found).results.map(
-        ({ message }) => message.id,
-      ),
-    ).toStrictEqual([starred, trashed]);
+    expect(resultIds(online)).toStrictEqual([starred, trashed]);
     stop();
   });
 
@@ -903,10 +929,6 @@ describe('mailbox connections and the unified Inbox', () => {
     const { inbox } = mailbox(shown, alex);
     const online = createGmailSearch(shown, 'invoice', everything);
     const stop = online.subscribe(() => undefined);
-    const ids = () =>
-      onlineAnswer(online.getSnapshot().found).results.map(
-        ({ message }) => message.id,
-      );
     searching = true;
     const answering = online.search();
     await listed.promise;
@@ -915,7 +937,7 @@ describe('mailbox connections and the unified Inbox', () => {
     await inbox.organize(message, gmailAction.trash);
     reading.resolve(undefined);
     await answering;
-    expect(ids()).toStrictEqual([]);
+    expect(resultIds(online)).toStrictEqual([]);
     stop();
   });
 
@@ -951,11 +973,7 @@ describe('mailbox connections and the unified Inbox', () => {
     expect(
       gmail.alex.requests.filter(({ query }) => query.has('q')),
     ).toHaveLength(2);
-    expect(
-      onlineAnswer(search.getSnapshot().found).results.map(
-        (result) => result.message.id,
-      ),
-    ).toStrictEqual([id]);
+    expect(resultIds(search)).toStrictEqual([id]);
     stop();
   });
 
@@ -1014,11 +1032,7 @@ describe('mailbox connections and the unified Inbox', () => {
     expect(gmail.alex.labelsOf(id)).toContain('INBOX');
     answered.resolve(undefined);
     await searching;
-    expect(
-      onlineAnswer(online.getSnapshot().found).results.map(
-        (result) => result.message.id,
-      ),
-    ).toStrictEqual([id]);
+    expect(resultIds(online)).toStrictEqual([id]);
     stop();
   });
 
@@ -1077,11 +1091,7 @@ describe('mailbox connections and the unified Inbox', () => {
     await Promise.all([archiving, reading]);
     answered.resolve(undefined);
     await searching;
-    expect(
-      onlineAnswer(online.getSnapshot().found).results.map(
-        (result) => result.message.id,
-      ),
-    ).toStrictEqual([id]);
+    expect(resultIds(online)).toStrictEqual([id]);
     stop();
   });
 
@@ -1227,24 +1237,20 @@ describe('mailbox connections and the unified Inbox', () => {
     const first = createGmailSearch(shown, 'invoice', everything);
     const stop = first.subscribe(() => undefined);
     await first.search();
-    const listed = () =>
-      onlineAnswer(first.getSnapshot().found).results.map(
-        ({ message }) => message.id,
-      );
-    expect(listed()).toStrictEqual([id]);
+    expect(resultIds(first)).toStrictEqual([id]);
 
     await inbox.organize(
       gmailResult(first.getSnapshot().found, id),
       gmailAction.archive,
     );
-    expect(listed()).toStrictEqual([]);
+    expect(resultIds(first)).toStrictEqual([]);
     const second = createGmailSearch(shown, 'invoice', everything);
     const stopSecond = second.subscribe(() => undefined);
     await second.search();
     expect(resultView(gmailResult(second.getSnapshot().found, id))).toBe(
       allMail,
     );
-    expect(listed()).toStrictEqual([]);
+    expect(resultIds(first)).toStrictEqual([]);
 
     // A forgotten search lists nothing again and asks for no further page.
     first.forget();
@@ -1565,7 +1571,7 @@ describe('mailbox connections and the unified Inbox', () => {
     await registration.confirmRecoveryKey(
       String(synthetic.device.productSync.vault?.recoveryKey).slice(-4),
     );
-    let release: () => void = () => undefined;
+    const held = Promise.withResolvers<undefined>();
     let paused = false;
     const base = syntheticConnections({ [alex]: gmail });
     const mailboxes = createMailboxes(
@@ -1574,10 +1580,7 @@ describe('mailbox connections and the unified Inbox', () => {
         gmailRequest: async (path, query, scope) => {
           // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the paused history read is held.
           if (paused && path === 'history') {
-            // oxlint-disable-next-line promise/avoid-new -- Hold the history response across sign-out.
-            await new Promise<void>((resolve) => {
-              release = resolve;
-            });
+            await held.promise;
           }
           return base.gmailRequest(path, query, scope);
         },
@@ -1599,7 +1602,7 @@ describe('mailbox connections and the unified Inbox', () => {
     expect(first?.inbox.getSnapshot()).toStrictEqual({ kind: 'loading' });
     gmail.fail({ code: 'mailbox-invalidated' });
     paused = false;
-    release();
+    held.resolve(undefined);
     await running;
     expect(first?.inbox.getSnapshot()).toStrictEqual({ kind: 'loading' });
 
@@ -1633,37 +1636,15 @@ describe('mailbox connections and the unified Inbox', () => {
       const synthetic = await createRegistrationScenario(
         'registration-success',
       );
-      // Native code forgets mailbox access when a restore starts and grants it again once the
-      // connection verifies; until then its mailbox reads as invalidated.
-      let verifying = false;
-      const forgotten = Promise.withResolvers<undefined>();
-      const verified = Promise.withResolvers<undefined>();
-      let holdVerification = false;
-      const registration = createRegistration({
-        ...synthetic.vault,
-        forgetMailboxAccess: async () => {
-          await synthetic.vault.forgetMailboxAccess();
-          verifying = true;
-          forgotten.resolve(undefined);
-          return null;
-        },
-        confirmMailbox: async (connection) => {
-          // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the foreground restore waits.
-          if (holdVerification) {
-            await verified.promise;
-          }
-          await synthetic.vault.confirmMailbox(connection);
-          verifying = false;
-          return null;
-        },
-      });
+      const { registration, isVerifying, forgotten, holdVerification } =
+        verifyingRegistration(synthetic.vault);
       await registration.register('google');
       await registration.addMailbox();
       const reading = Promise.withResolvers<undefined>();
       const released = Promise.withResolvers<undefined>();
       let paused = false;
       const base = pendingWhile(
-        () => verifying,
+        isVerifying,
         syntheticConnections({ [alex]: gmail }),
       );
       const mailboxes = createMailboxes(
@@ -1692,18 +1673,18 @@ describe('mailbox connections and the unified Inbox', () => {
 
       // The app returns to the foreground while a synchronization is reading Gmail.
       paused = true;
-      holdVerification = true;
+      const verify = holdVerification();
       const running = mailboxes.load();
       await reading.promise;
       paused = false;
       const foreground = registration.refreshInbox(mailboxes.load);
-      await forgotten.promise;
+      await forgotten;
       released.resolve(undefined);
       await running;
       // The saved or first-sync Inbox stays shown while the restore verifies Gmail again.
       expect(ready(inbox.getSnapshot()).sync).toBe('syncing');
       expect(ready(inbox.getSnapshot()).messages).toHaveLength(messages);
-      verified.resolve(undefined);
+      verify();
       await foreground;
       expect(ready(inbox.getSnapshot()).sync).toBe('current');
       expect(ready(inbox.getSnapshot()).messages).toHaveLength(2);
@@ -1732,33 +1713,14 @@ describe('mailbox connections and the unified Inbox', () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail({ messages: 2 });
     const synthetic = await createRegistrationScenario('registration-success');
-    // Native code forgets mailbox access when a restore starts and grants it again once the
-    // connection verifies; until then its mailbox reads as invalidated.
-    let verifying = false;
-    const forgotten = Promise.withResolvers<undefined>();
-    const verified = Promise.withResolvers<undefined>();
-    let verification: Promise<undefined> = Promise.resolve(undefined);
-    const registration = createRegistration({
-      ...synthetic.vault,
-      forgetMailboxAccess: async () => {
-        await synthetic.vault.forgetMailboxAccess();
-        verifying = true;
-        forgotten.resolve(undefined);
-        return null;
-      },
-      confirmMailbox: async (connection) => {
-        await verification;
-        await synthetic.vault.confirmMailbox(connection);
-        verifying = false;
-        return null;
-      },
-    });
+    const { registration, isVerifying, forgotten, holdVerification } =
+      verifyingRegistration(synthetic.vault);
     await registration.register('google');
     await registration.addMailbox();
     const reading = Promise.withResolvers<undefined>();
     const released = Promise.withResolvers<undefined>();
     const base = pendingWhile(
-      () => verifying,
+      isVerifying,
       syntheticConnections({ [alex]: gmail }),
     );
     // Only the first synchronization's first Gmail read is held.
@@ -1778,9 +1740,9 @@ describe('mailbox connections and the unified Inbox', () => {
     // activation's restore, which no Inbox load follows, forgets mailbox access meanwhile.
     const running = mailboxes.load();
     await reading.promise;
-    verification = verified.promise;
+    const verify = holdVerification();
     const restoring = registration.resume();
-    await forgotten.promise;
+    await forgotten;
     released.resolve(undefined);
     await running;
     const { inbox } = mailbox(mailboxes.getSnapshot(), alex);
@@ -1789,7 +1751,7 @@ describe('mailbox connections and the unified Inbox', () => {
     await mailboxes.load();
     expect(ready(inbox.getSnapshot()).sync).toBe('syncing');
 
-    verified.resolve(undefined);
+    verify();
     await restoring;
     await vi.waitFor(() => {
       expect(ready(inbox.getSnapshot()).sync).toBe('current');

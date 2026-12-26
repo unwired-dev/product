@@ -21,12 +21,14 @@ import {
   toggleFavorite,
   showFolder,
 } from '@private-email/mail-core/mailboxes';
-import * as Option from 'effect/Option';
 import * as Schema from 'effect/Schema';
 
 import type { SyntheticProductSync } from '../src/testing/drafts.ts';
 
-import { createSyntheticProductSync } from '../src/testing/drafts.ts';
+import {
+  createSyntheticProductSync,
+  syntheticRecords,
+} from '../src/testing/drafts.ts';
 
 const november8 = Date.UTC(2026, 10, 8);
 const prefix = 'profile-inbox-preferences.';
@@ -48,69 +50,16 @@ const decodeFields = Schema.decodeUnknownSync(
     }),
   ),
 );
-const openRecord = Schema.decodeUnknownOption(
-  Schema.fromJsonString(
-    Schema.Struct({
-      id: Schema.String,
-      version: Schema.Finite,
-      preferences: Schema.String,
-    }),
-  ),
-);
-
 // Product Sync as native code moves Inbox preference records for `owner`: one record per Mail
 // Profile under an identifier derived from its own.
-const remote = (server: SyntheticProductSync): NativeInboxPreferenceSync => ({
-  pullInboxPreferences: (owner, known) => {
-    const refused = server.reach();
-    if (refused !== undefined) {
-      return Promise.reject(refused);
-    }
-    const opened = server
-      .list(owner, prefix)
-      .map(({ identifier, sealed, updatedAt }) => {
-        const record = Option.getOrUndefined(
-          openRecord(server.open(sealed, owner, identifier) ?? ''),
-        );
-        return record === undefined || identifier !== `${prefix}${record.id}`
-          ? { identifier }
-          : { identifier, record: { ...record, updatedAt } };
-      });
-    return Promise.resolve({
-      owner,
-      records: opened.flatMap(({ record }) =>
-        record === undefined ? [] : [record],
-      ),
-      unreadable: known.filter((id) =>
-        opened.some(
-          ({ identifier, record }) =>
-            identifier === `${prefix}${id}` && record === undefined,
-        ),
-      ),
-    });
-  },
-  pushInboxPreferences: async (
-    owner,
-    { id, version, preferences, expectedUpdatedAt },
-  ) => {
-    const refused = server.reach();
-    if (refused !== undefined) {
-      throw refused;
-    }
-    const identifier = `${prefix}${id}`;
-    return {
-      owner,
-      ...server.put(owner, identifier, {
-        sealed: server.seal(
-          owner,
-          identifier,
-          JSON.stringify({ id, version, preferences }),
-        ),
-        expected: expectedUpdatedAt,
-      }),
-    };
-  },
-});
+const remote = (server: SyntheticProductSync): NativeInboxPreferenceSync => {
+  const { pull, push } = syntheticRecords(
+    server,
+    prefix,
+    Schema.Struct({ preferences: Schema.String }),
+  );
+  return { pullInboxPreferences: pull, pushInboxPreferences: push };
+};
 
 // Native Inbox preference storage as the store sees it: one document for the signed-in account,
 // replaced only from the revision read. The clock starts on 8 November. With `server`, the store
