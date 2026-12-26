@@ -33,6 +33,10 @@ import {
 } from './_generated/server.js';
 import { call, runConvexProgram } from './effectRuntime.js';
 import {
+  apnsEnvironmentValidator,
+  apnsRecipientValidator,
+} from './gmailPushPayload.js';
+import {
   gmailIdentityBindingDigest,
   gmailRoutingDigests,
   opaqueGmailConnectionId,
@@ -43,19 +47,6 @@ import {
   trustedDeviceCredentialArgs,
 } from './productAccountAuth.js';
 
-const apnsEnvironmentValidator = v.union(
-  v.literal('production'),
-  v.literal('sandbox'),
-);
-
-const apnsRecipientValidator = v.object({
-  apnsEnvironment: apnsEnvironmentValidator,
-  apnsToken: v.string(),
-  pushCleanupGeneration: v.number(),
-  routeId: v.string(),
-  trustedDeviceId: v.id('trustedDevices'),
-});
-
 const gmailOperationalConnectionStatusValidator = v.object({
   connectedAt: v.number(),
   lastVerifiedAt: v.number(),
@@ -64,21 +55,11 @@ const gmailOperationalConnectionStatusValidator = v.object({
   updatedAt: v.number(),
 });
 
-type GmailOperationalConnectionStatus = Readonly<{
-  connectedAt: number;
-  lastVerifiedAt: number;
-  opaqueConnectionId: string;
-  trustedDeviceId: Id<'trustedDevices'>;
-  updatedAt: number;
-}>;
+type GmailOperationalConnectionStatus = Readonly<
+  Infer<typeof gmailOperationalConnectionStatusValidator>
+>;
 
-type ApnsRecipient = Readonly<{
-  apnsEnvironment: Infer<typeof apnsEnvironmentValidator>;
-  apnsToken: string;
-  pushCleanupGeneration: number;
-  routeId: string;
-  trustedDeviceId: Id<'trustedDevices'>;
-}>;
+type ApnsRecipient = Readonly<Infer<typeof apnsRecipientValidator>>;
 
 const gmailPushVerificationSignalLifetimeMs = 10 * 60 * 1000;
 // APNs device tokens are hex; the relay keeps them lowercase and at most 256 digits.
