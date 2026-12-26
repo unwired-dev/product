@@ -33,6 +33,7 @@ import {
   Fragment,
   use,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -822,6 +823,11 @@ export function Mailboxes({
   const shownRows = rows.filter(({ shown }) => shown);
   // Each row's last press that is not stored yet.
   const pressed = useRef(new Map<string, Readonly<{ showing: boolean }>>());
+  // What the window shows once a change is stored, which Try Again can delay past more navigation.
+  const latest = useRef({ profile, view });
+  useLayoutEffect(() => {
+    latest.current = { profile, view };
+  });
   // Hiding the selected Unified Mailbox or Pins selects the first row still shown.
   const showOrHide = async (row: Favorite) => {
     // Decided at the press, so Try Again asks for the same again; a second press before the first is
@@ -844,7 +850,8 @@ export function Mailboxes({
     }
     if (
       newest &&
-      showsFavorite(view, row) &&
+      latest.current.profile === profile &&
+      showsFavorite(latest.current.view, row) &&
       after?.some((entry) => entry.row === row && !entry.shown) === true
     ) {
       const first = after.find(({ shown }) => shown)?.row;

@@ -1830,6 +1830,34 @@ describe('mac window selection with the shared mock mailbox', () => {
       'All Mail',
       'Trash',
     ]);
+    // Try Again hides the row, but keeps the Inbox the person opened while the sheet waited.
+    await fireEvent.press(
+      again.getByRole('button', { name: 'Trash. In All Mailboxes' }),
+    );
+    await chooseFromMenu(
+      contextMenuOf(again.getByRole('button', { name: 'Favorites' })),
+      'Edit Favorites…',
+    );
+    refusing = 'commit';
+    await fireEvent.press(again.getByRole('button', { name: 'Trash' }));
+    await waitFor(() => {
+      expect(sheetShown()?.buttons).toStrictEqual(['Try Again', 'Cancel']);
+    });
+    refusing = undefined;
+    await fireEvent.press(
+      again.getByRole('button', { name: 'Inbox. In preview' }),
+    );
+    await act(() => {
+      chooseSheetButton('Try Again');
+    });
+    await waitFor(() => {
+      expect(
+        again.getByRole('button', { name: 'Trash' }),
+      ).toHaveAccessibilityValue({ text: 'Hidden' });
+    });
+    expect(
+      again.getByRole('button', { name: 'Inbox. In preview' }),
+    ).toBeSelected();
     await again.unmount();
   });
 
