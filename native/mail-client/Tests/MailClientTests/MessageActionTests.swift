@@ -949,8 +949,9 @@ func consentRepeatsOnlyTheSameMeeting(
   #expect(vault.submissions.count == 1)
 }
 
-// Cancel starts no read of its own, which could end late and replace a newer status.
-@Test(.hangLimit) @MainActor func cancellingARepeatKeepsANewerStatus() async throws {
+// The read that Cancel makes due can end after another window's confirmation, whose own read must
+// follow it.
+@Test(.hangLimit) @MainActor func confirmationDuringTheReadAfterCancelIsShown() async throws {
   let vault = DeliveryFixture()
   vault.answer = .unknown
   let letters = Letters(calendar: invitation)
@@ -959,24 +960,33 @@ func consentRepeatsOnlyTheSameMeeting(
   defer { observing.cancel() }
   let reader = try #require(scene.inbox.presentation)
   let response = InvitationResponse()
-  let refreshing = Task { await response.refresh(reader: reader, in: scene) }
-  defer { refreshing.cancel() }
   await response.update(reader: reader, in: scene, choice: .accepted)
   guard case .unknown(let first) = response.status else {
     Issue.record("Delivery is known"); return
   }
+
+  // The open alert keeps the card from reading, so its first read is the one after Cancel.
   response.asking = first
+  var held = false
   let (gate, release) = AsyncStream.makeStream(of: Void.self)
   defer { release.finish() }
-  Letters.$duringRead.withValue({ for await _ in gate {} }) { response.cancelRepeat() }
+  let refreshing = Letters.$duringRead.withValue({
+    held = true
+    for await _ in gate {}
+  }) {
+    Task { await response.refresh(reader: reader, in: scene) }
+  }
+  defer { refreshing.cancel() }
+  response.cancelRepeat()
+  try await waitUntil { held }
   vault.evidence = [try #require(first.boundary)]
   _ = try await scene.outbox?.checkResponse(reader)
   try await letters.publish(worker, to: reader, in: scene)
-  try await waitUntil { response.status != .unknown(first) }
-  let confirmed = response.status
+  #expect(response.status == .unknown(first))
   release.finish()
-  guard case .sent = confirmed else { Issue.record("The confirmation is missing"); return }
-  #expect(response.status == confirmed)
+  try await waitUntil {
+    if case .sent = response.status { true } else { false }
+  }
 }
 
 // The Inbox's first page lists a row without a revision, whose reader follows no commit. A search
