@@ -1148,6 +1148,52 @@ private final class Receiver: URLProtocol, @unchecked Sendable {
   #expect(settings.exitFailure == (leaveDuringRetry ? "signatures.changeFailed" : nil))
 }
 
+@Test @MainActor func deleteForgetsASignatureThatDidNotSave() async throws {
+  let server = DeliveryFixture().server
+  var stored: (body: [Draft.Block]?, revision: Double?) = (nil, nil)
+  let settings = WritingSettings(
+    preferences: PreferenceStore(ScenarioPreferences(), account: server.scope.account),
+    templates: TemplateFixture().store
+  ) { _, _ in
+    let text = try stored.body.map { String(decoding: try JSONEncoder().encode($0), as: UTF8.self) }
+    return (text, stored.revision)
+  }
+  var offline = true
+  var saves = 0
+  let perform: SignatureEditor.Perform = { command in
+    guard case .signature(_, _, let body, _) = command, !offline else {
+      throw SessionFailure.offline
+    }
+    saves += 1
+    stored = (body, (stored.revision ?? 0) + 1)
+  }
+  let worker = MailboxWorker(mailbox: server, profile: "personal")
+  let editor = SignatureEditor(settings)
+  editor.select(WritingSettings.Identity(InboxConnection(address: "a@b.c", worker: worker) {}))
+  editor.document.text = AttributedString("Mine")
+  await editor.save(perform: perform, exited: { false })?.value
+  #expect(editor.failed)
+
+  // Nothing is stored, so Delete has nothing to save and Retry nothing to bring back.
+  offline = false
+  editor.clear()
+  await editor.save(perform: perform, exited: { false })?.value
+  #expect(!editor.failed)
+  await editor.retry(perform: perform, exited: { false })?.value
+  #expect(saves == 0 && stored.body == nil && !editor.failed)
+
+  // A Delete that does not save still fails, and Retry deletes the stored signature.
+  stored = (Draft.paragraphs("Stored"), 1)
+  editor.refresh()
+  offline = true
+  editor.clear()
+  await editor.save(perform: perform, exited: { false })?.value
+  #expect(editor.failed && editor.document.blocks.text == "Stored")
+  offline = false
+  await editor.retry(perform: perform, exited: { false })?.value
+  #expect(saves == 1 && stored.body == nil && !editor.failed)
+}
+
 #if os(macOS)
   @Test(.hangLimit) @MainActor func previewLengthRetriesWithoutChangingReading()
     async throws

@@ -40,7 +40,12 @@ import SwiftUI
     if !saving && !dirty && !failed { select(selected) }
   }
 
-  public func clear() { document = SettingsDocument(Draft.paragraphs(""), font: font) }
+  /// Empties the editor and forgets the refused edit, so that Retry cannot bring it back.
+  public func clear() {
+    document = SettingsDocument(Draft.paragraphs(""), font: font)
+    refused = nil
+    if !dirty { select(selected) }
+  }
 
   /// Saves the refused edit over the signature shown since the refusal. A newer one refuses the
   /// edit again and is shown first.
