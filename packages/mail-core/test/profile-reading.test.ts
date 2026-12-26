@@ -1,5 +1,3 @@
-import type { Mailbox } from '../src/mailboxes.ts';
-
 import {
   createGmailSearch,
   createMailboxes,
@@ -18,26 +16,12 @@ import {
 } from '../src/testing/gmail-mailbox.ts';
 import { createRegistrationScenario } from '../src/testing/registration-scenarios.ts';
 import { syntheticMailboxes } from '../src/testing/registration-vault.ts';
+import { mailbox, present } from './expectations.ts';
 
 const alex = syntheticMailboxes['alex@example.invalid'];
 const other = syntheticMailboxes['other@example.invalid'];
 const everything = { profile: defaultProfile };
 const at = (day: number) => Date.UTC(2026, 8, day);
-
-const mailbox = (mailboxes: readonly Mailbox[], id: string) => {
-  const found = mailboxes.find((item) => item.id === id);
-  if (found === undefined) {
-    throw new Error(`Expected mailbox ${id}`);
-  }
-  return found;
-};
-
-const onlineAnswer = <T>(answer: T | undefined): T => {
-  if (answer === undefined) {
-    throw new Error('Expected an online search answer');
-  }
-  return answer;
-};
 
 describe('profile-scoped reading', () => {
   /* oxlint-disable vitest/max-expects -- One journey proves reading, search and ownership replacement together. */
@@ -114,7 +98,7 @@ describe('profile-scoped reading', () => {
     const online = createGmailSearch(shown, 'quarterly', everything);
     await online.search();
     expect(
-      onlineAnswer(online.getSnapshot().found).results.map(
+      present(online.getSnapshot().found).results.map(
         ({ mailbox: { id } }) => id,
       ),
     ).toStrictEqual([alex]);

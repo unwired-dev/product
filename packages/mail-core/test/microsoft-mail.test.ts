@@ -1,6 +1,6 @@
 import { english } from '@private-email/localization';
 
-import type { GmailInboxState, MessageBodyState } from '../src/inbox-store.ts';
+import type { GmailInboxState } from '../src/inbox-store.ts';
 
 import { sendingMailboxes } from '../src/drafts.ts';
 import { quickActions } from '../src/gmail-actions.ts';
@@ -23,21 +23,8 @@ import {
 import { createSyntheticGraph } from '../src/testing/graph-mailbox.ts';
 import { createRegistrationScenario } from '../src/testing/registration-scenarios.ts';
 import { syntheticMailboxes } from '../src/testing/registration-vault.ts';
+import { pair, ready, rich } from './expectations.ts';
 import { png } from './remote-content-fixture.ts';
-
-const ready = (state: GmailInboxState) => {
-  if (state.kind !== 'ready') {
-    throw new Error(`Expected a ready Inbox, received ${state.kind}`);
-  }
-  return state;
-};
-
-const rich = (state: MessageBodyState | undefined) => {
-  if (state?.kind !== 'ready' || state.presentation.rich === undefined) {
-    throw new Error(`Expected a rich body, received ${state?.kind}`);
-  }
-  return state.presentation.rich;
-};
 
 const microsoftInbox = (graph: ReturnType<typeof createSyntheticGraph>) =>
   createInboxStore(graph.native, { provider: 'microsoft-graph' });
@@ -61,14 +48,6 @@ const interceptGraph = (
 // Graph refuses every read outside a delta round as gone.
 const goneOutsideDelta = (url: string) =>
   url.includes('/delta?') ? undefined : { status: 410, body: '{}' };
-
-const pair = <A>(values: readonly A[]): readonly [A, A] => {
-  const [first, second] = values;
-  if (first === undefined || second === undefined) {
-    throw new Error('Expected two messages');
-  }
-  return [first, second];
-};
 
 const deltaReply = (url: string, value: readonly unknown[] | undefined) =>
   value !== undefined && url.includes('$deltatoken')

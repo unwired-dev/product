@@ -16,7 +16,8 @@ import { mailboxesOf } from '../src/registration.ts';
 import { createSyntheticProductSync } from '../src/testing/drafts.ts';
 import { syntheticConnections } from '../src/testing/gmail-mailbox.ts';
 import { createSyntheticImap } from '../src/testing/imap-mailbox.ts';
-import { device, present } from './draft-sync-fixture.ts';
+import { device } from './draft-sync-fixture.ts';
+import { present } from './expectations.ts';
 import { account, write } from './outbox-fixture.ts';
 
 // Two Standards-Based Mailbox Connections; each has its own IMAP and SMTP server.

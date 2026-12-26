@@ -5,6 +5,7 @@ import { createInboxStore } from '@private-email/mail-core/inbox-store';
 import { createSyntheticGraph } from '@private-email/mail-core/testing/graph-mailbox';
 import * as Schema from 'effect/Schema';
 
+import { ready } from './expectations.ts';
 import { withNativeHistory } from './native-history-store.ts';
 
 type Graph = ReturnType<typeof createSyntheticGraph>;
@@ -23,13 +24,6 @@ const createInbox = (native: Graph['native']) => {
   const inbox = createInboxStore(native, { provider: 'microsoft-graph' });
   onTestFinished(() => inbox.forget());
   return inbox;
-};
-
-const ready = (state: GmailInboxState) => {
-  if (state.kind !== 'ready') {
-    throw new Error(`Expected a ready Inbox, received ${state.kind}`);
-  }
-  return state;
 };
 
 const progress = (inbox: Inbox) => ready(inbox.getSnapshot()).history;

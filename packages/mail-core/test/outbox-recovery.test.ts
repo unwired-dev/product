@@ -11,7 +11,8 @@ import type {
 import { createDrafts } from '../src/drafts.ts';
 import { createOutbox, outboxCopy, undoSendWindow } from '../src/outbox.ts';
 import { plainText, textOf } from '../src/semantic-document.ts';
-import { connected, present } from './draft-sync-fixture.ts';
+import { connected } from './draft-sync-fixture.ts';
+import { present } from './expectations.ts';
 import {
   account,
   addressed,

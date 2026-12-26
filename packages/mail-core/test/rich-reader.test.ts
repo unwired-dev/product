@@ -7,7 +7,7 @@ import {
 import { palette } from '@private-email/mail-core/theme';
 import * as Schema from 'effect/Schema';
 
-import type { GmailInbox, MessageBodyState } from '../src/inbox-store.ts';
+import type { GmailInbox } from '../src/inbox-store.ts';
 
 import { createInboxStore, threadMessages } from '../src/inbox-store.ts';
 import { inspectImage } from '../src/inline-images.ts';
@@ -18,6 +18,7 @@ import {
 } from '../src/link-inspection.ts';
 import { SemanticDocumentSchema } from '../src/semantic-document.ts';
 import { createSyntheticGmail } from '../src/testing/gmail-mailbox.ts';
+import { ready, rich } from './expectations.ts';
 import {
   ascii,
   chunk,
@@ -32,20 +33,6 @@ const parseJson = Schema.decodeSync(
 const read = async (inbox: GmailInbox, id: string, reader?: symbol) => {
   await inbox.readMessage(id);
   return inbox.messageBody(id, reader);
-};
-
-const ready = (state: MessageBodyState | undefined) => {
-  if (state?.kind !== 'ready') {
-    throw new Error('Expected a ready body');
-  }
-  return state;
-};
-
-const rich = (state: MessageBodyState | undefined) => {
-  if (state?.kind !== 'ready' || state.presentation.rich === undefined) {
-    throw new Error(`Expected a rich body, received ${state?.kind}`);
-  }
-  return state.presentation.rich;
 };
 
 // Two image descriptors (44) between the header and the trailer (59) make an animation.
@@ -68,13 +55,6 @@ const animatedGif = [
 const listedIds = (inbox: GmailInbox) => {
   const state = inbox.getSnapshot();
   return state.kind === 'ready' ? state.messages.map(({ id }) => id) : [];
-};
-
-const readable = (state: MessageBodyState | undefined) => {
-  if (state?.kind !== 'ready') {
-    throw new Error(`Expected a ready body, received ${state?.kind}`);
-  }
-  return state.presentation.readable;
 };
 
 // Holds one already-completed provider reply so another store can commit before it is applied.
@@ -304,7 +284,9 @@ describe('the isolated rich reader', () => {
       String.raw`<style>.blocked-image:empty::before{content:"Не \22 загружено\22 \3c \2f style\3e "}</style></head>`,
     );
     expect(links).toStrictEqual([{ href: 'tel:+15551234', text: 'call us' }]);
-    expect(readable(opened)).toMatchObject({ hidesImages: true });
+    expect(ready(opened).presentation.readable).toMatchObject({
+      hidesImages: true,
+    });
     // The canvas follows the app's appearance with its content, text and link tokens.
     for (const [query, colors] of [
       ['', palette.light],
@@ -452,7 +434,7 @@ describe('the isolated rich reader', () => {
     await inbox.load();
     const opened = await read(inbox, id);
     expect(rich(opened).document).not.toContain('Pixel');
-    expect(readable(opened)).toStrictEqual({
+    expect(ready(opened).presentation.readable).toStrictEqual({
       paragraphs: [[{ text: 'Body' }]],
       hidesImages: false,
     });
@@ -513,15 +495,19 @@ describe('the isolated rich reader', () => {
           .filter(({ path }) => path === `messages/${id}`)
           .filter(({ query }) => query.get('format') === 'full'),
       ).toHaveLength(0);
-      expect(readable(await read(inbox, id)).paragraphs).toStrictEqual([]);
+      expect(
+        ready(await read(inbox, id)).presentation.readable.paragraphs,
+      ).toStrictEqual([]);
     }
     for (const id of allowed) {
-      expect(readable(await read(inbox, id)).paragraphs).not.toStrictEqual([]);
+      expect(
+        ready(await read(inbox, id)).presentation.readable.paragraphs,
+      ).not.toStrictEqual([]);
     }
     // The placeholder alone is visible content, with the blocked-image notice.
     const shown = await read(inbox, imageOnly);
     expect(rich(shown).document).toContain('class="blocked-image"');
-    expect(readable(shown)).toMatchObject({
+    expect(ready(shown).presentation.readable).toMatchObject({
       paragraphs: [],
       hidesImages: true,
     });
@@ -529,7 +515,9 @@ describe('the isolated rich reader', () => {
     expect(
       ready(inbox.messageBody(imageOnly)).presentation.rich,
     ).toBeUndefined();
-    expect(readable(inbox.messageBody(imageOnly))).toMatchObject({
+    expect(
+      ready(inbox.messageBody(imageOnly)).presentation.readable,
+    ).toMatchObject({
       paragraphs: [],
       hidesImages: true,
     });
@@ -654,8 +642,8 @@ describe('the isolated rich reader', () => {
       { href: 'https://phish.invalid/', text: 'https://bank.invalid' },
     ]);
     expect(
-      readable(opened)
-        .paragraphs.flat()
+      ready(opened)
+        .presentation.readable.paragraphs.flat()
         .map(({ text }) => text)
         .join(''),
     ).toContain('https://bank.invalid');
@@ -783,7 +771,7 @@ describe('the isolated rich reader', () => {
     ).toStrictEqual([`messages/${signed}/attachments/image-0`]);
     const opened = ready(await read(inbox, report));
     expect(opened.presentation.rich).toBeUndefined();
-    expect(readable(opened).paragraphs).toStrictEqual([
+    expect(ready(opened).presentation.readable.paragraphs).toStrictEqual([
       [{ text: 'Delivery failed' }],
     ]);
   });
@@ -831,8 +819,8 @@ describe('the isolated rich reader', () => {
       })),
     );
     expect(
-      readable(opened)
-        .paragraphs.flat()
+      ready(opened)
+        .presentation.readable.paragraphs.flat()
         .map(({ text }) => text)
         .join(''),
     ).toContain('https://bank.invalid/1');
@@ -994,7 +982,9 @@ describe('the isolated rich reader', () => {
     await inbox.load();
     const opened = await read(inbox, id);
     expect(rich(opened).document).not.toContain('data:image');
-    expect(readable(opened).paragraphs.flat()).toContainEqual({
+    expect(
+      ready(opened).presentation.readable.paragraphs.flat(),
+    ).toContainEqual({
       text: 'Readable mail',
     });
     expect(downloaded).toHaveLength(4);
@@ -1368,9 +1358,9 @@ describe('the isolated rich reader', () => {
     await vi.waitFor(() => {
       expect(listedIds(inbox)).toContain(older);
     });
-    expect(readable(await read(inbox, older)).paragraphs).toStrictEqual([
-      [{ text: 'Older' }],
-    ]);
+    expect(
+      ready(await read(inbox, older)).presentation.readable.paragraphs,
+    ).toStrictEqual([[{ text: 'Older' }]]);
     expect(gmail.bodyCommits.at(-1)).toStrictEqual({
       id: older,
       tier: 'opened',
@@ -1488,9 +1478,9 @@ describe('the isolated rich reader', () => {
           .filter(({ query }) => query.get('format') === 'full'),
       ).toHaveLength(0);
       // Opening still reads the body.
-      expect(readable(await read(inbox, id)).paragraphs).toStrictEqual([
-        [{ text: 'On demand' }],
-      ]);
+      expect(
+        ready(await read(inbox, id)).presentation.readable.paragraphs,
+      ).toStrictEqual([[{ text: 'On demand' }]]);
     }
     const part = (contentType: string) => ({
       mimeType: 'text/html',
@@ -1534,9 +1524,9 @@ describe('the isolated rich reader', () => {
         excluded: true,
       });
     });
-    expect(readable(await read(inbox, id)).paragraphs).toStrictEqual([
-      [{ text: 'On demand' }],
-    ]);
+    expect(
+      ready(await read(inbox, id)).presentation.readable.paragraphs,
+    ).toStrictEqual([[{ text: 'On demand' }]]);
   });
 
   it('keeps bodies with MIME metadata over its budgets on demand and prefetches later ones', async () => {
@@ -1719,7 +1709,7 @@ describe('the isolated rich reader', () => {
     const opening = inbox.readMessage(id);
     full.release();
     await opening;
-    expect(readable(inbox.messageBody(id))).toMatchObject({
+    expect(ready(inbox.messageBody(id)).presentation.readable).toMatchObject({
       paragraphs: [[{ text: 'Shared body' }]],
     });
     expect(

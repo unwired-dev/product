@@ -18,7 +18,8 @@ import {
   createUnsubscribe,
   unsubscribeOfferReturnsAfter,
 } from '../src/unsubscribe.ts';
-import { device, present } from './draft-sync-fixture.ts';
+import { device } from './draft-sync-fixture.ts';
+import { present } from './expectations.ts';
 import { account } from './outbox-fixture.ts';
 
 // The receiving Mailbox Connection of each provider.

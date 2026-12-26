@@ -5,13 +5,8 @@ import {
   insertImage,
 } from '../src/semantic-document.ts';
 import { createSyntheticProductSync } from '../src/testing/drafts.ts';
-import {
-  alex,
-  attachNotes,
-  complete,
-  device,
-  present,
-} from './draft-sync-fixture.ts';
+import { alex, attachNotes, complete, device } from './draft-sync-fixture.ts';
+import { present } from './expectations.ts';
 
 describe('continuing synchronized Draft content and files', () => {
   it('automatically publishes a forwarded quoted image after its slow import finishes', async () => {

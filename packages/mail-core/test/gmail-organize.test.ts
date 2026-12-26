@@ -13,15 +13,9 @@ import {
 } from '../src/gmail-actions.ts';
 import { createInboxStore } from '../src/inbox-store.ts';
 import { createSyntheticGmail } from '../src/testing/gmail-mailbox.ts';
+import { present, ready } from './expectations.ts';
 
 const parseJson = Schema.decodeSync(Schema.fromJsonString(Schema.Unknown));
-
-const ready = (state: GmailInboxState) => {
-  if (state.kind !== 'ready') {
-    throw new Error(`Expected a ready Inbox, received ${state.kind}`);
-  }
-  return state;
-};
 
 const unsavedNotice = (state: GmailInboxState) => {
   const outcome = ready(state).notice;
@@ -45,15 +39,8 @@ const message = (
   return found;
 };
 
-const required = <A>(value: A | null | undefined, name: string): A => {
-  if (value === undefined || value === null) {
-    throw new Error(`Expected ${name}`);
-  }
-  return value;
-};
-
 const firstMessage = (inbox: ReturnType<typeof createInboxStore>) =>
-  required(ready(inbox.getSnapshot()).messages[0], 'the first message');
+  present(ready(inbox.getSnapshot()).messages[0], 'the first message');
 
 // The listing pages named by token wait until the test releases each one.
 const holdingPages = (
@@ -323,7 +310,7 @@ describe('organizing Gmail mail', () => {
     const target = firstMessage(inbox);
 
     await expect(inbox.createLabel(target, 'Lisbon trip')).resolves.toBe(true);
-    const lisbon = required(
+    const lisbon = present(
       ready(inbox.getSnapshot()).labels.find(
         ({ name }) => name === 'Lisbon trip',
       ),
@@ -564,9 +551,9 @@ describe('organizing Gmail mail', () => {
     await trashing;
     await inbox.load();
     expect(gmail.labelsOf(trashed)).toStrictEqual(['TRASH']);
-    const notice = required(ready(inbox.getSnapshot()).notice, 'a notice');
+    const notice = present(ready(inbox.getSnapshot()).notice, 'a notice');
     expect(notice).toMatchObject({ kind: 'done', action: gmailAction.trash });
-    const undo = required(restoreAfter(notice.action), 'an undo');
+    const undo = present(restoreAfter(notice.action), 'an undo');
     expect(undo).toStrictEqual({
       kind: 'restore',
       add: ['INBOX'],
@@ -652,7 +639,7 @@ describe('organizing Gmail mail', () => {
     await gmail.native.commitMailbox(
       opened,
       opened.revision,
-      required(opened.document, 'a saved mailbox').replace(
+      present(opened.document, 'a saved mailbox').replace(
         '"quiet":true',
         '"claimed":true',
       ),
@@ -863,7 +850,7 @@ describe('organizing Gmail mail', () => {
     });
     await saved;
     const cache = await gmail.native.openMailbox();
-    expect(parseJson(required(cache.document, 'the cache'))).toHaveProperty(
+    expect(parseJson(present(cache.document, 'the cache'))).toHaveProperty(
       'pending.length',
       1,
     );
@@ -899,7 +886,7 @@ describe('organizing Gmail mail', () => {
     const organizing: Array<Promise<void>> = [];
     for (const [index, hold] of holds.entries()) {
       await hold.entered.promise;
-      const target = required(
+      const target = present(
         ready(inbox.getSnapshot()).messages[index],
         'a listed message',
       );
@@ -1033,7 +1020,7 @@ describe('organizing Gmail mail', () => {
     const target = firstMessage(inbox);
     await inbox.organize(target, gmailAction.star);
     const cache = await gmail.native.openMailbox();
-    expect(parseJson(required(cache.document, 'the cache'))).toHaveProperty(
+    expect(parseJson(present(cache.document, 'the cache'))).toHaveProperty(
       'pending.length',
       1,
     );
@@ -1648,11 +1635,11 @@ describe('organizing Gmail mail', () => {
       message(upgraded, newest),
       gmailAction.move(travel),
     );
-    const notice = required(ready(upgraded.getSnapshot()).notice, 'a notice');
+    const notice = present(ready(upgraded.getSnapshot()).notice, 'a notice');
     expect(notice.message.labels).toContain(travel);
     await upgraded.organize(
       notice.message,
-      required(restoreAfter(notice.action, notice.message.labels), 'an undo'),
+      present(restoreAfter(notice.action, notice.message.labels), 'an undo'),
     );
     expect(gmail.labelsOf(newest)).toContain('INBOX');
     expect(gmail.labelsOf(newest)).toContain(travel);
@@ -1728,7 +1715,7 @@ describe('organizing several Gmail messages at once', () => {
     await inbox.load();
     const [first = '', second = ''] = ids(inbox);
     await inbox.organizeAll([message(inbox, first)], gmailAction.archive);
-    const shown = required(ready(inbox.getSnapshot()).notice, 'a notice');
+    const shown = present(ready(inbox.getSnapshot()).notice, 'a notice');
     await inbox.organizeAll([message(inbox, second)], gmailAction.archive);
     await inbox.undo(shown);
     expect(ids(inbox)).toStrictEqual([]);

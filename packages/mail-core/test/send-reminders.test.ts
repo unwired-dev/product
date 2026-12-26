@@ -30,7 +30,8 @@ import {
   createSyntheticProductSync,
   syntheticSendReminderSync,
 } from '../src/testing/drafts.ts';
-import { alex, device, present } from './draft-sync-fixture.ts';
+import { alex, device } from './draft-sync-fixture.ts';
+import { present } from './expectations.ts';
 
 // Tomorrow, 09:00 in Prague, as the approved banner shows it.
 const tomorrowMorning = Date.UTC(2026, 10, 13, 8);

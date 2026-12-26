@@ -11,6 +11,7 @@ import {
   createSyntheticGmail,
   notesText,
 } from '../src/testing/gmail-mailbox.ts';
+import { present } from './expectations.ts';
 
 const report = [...Buffer.from('%PDF-1.7 synthetic report')];
 
@@ -31,13 +32,8 @@ const cachedBody = (
   return document;
 };
 
-const listed = (inbox: GmailInbox, id: string) => {
-  const attachments = inbox.messageAttachments(id);
-  if (attachments === undefined) {
-    throw new Error('Expected attachment metadata');
-  }
-  return attachments;
-};
+const listed = (inbox: GmailInbox, id: string) =>
+  present(inbox.messageAttachments(id), 'attachment metadata');
 
 const listedMessage = (inbox: GmailInbox, id: string) => {
   const state = inbox.getSnapshot();

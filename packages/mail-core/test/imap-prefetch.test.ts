@@ -5,17 +5,12 @@ import { createMailboxes } from '@private-email/mail-core/mailboxes';
 import { syntheticConnections } from '@private-email/mail-core/testing/gmail-mailbox';
 import { createSyntheticImap } from '@private-email/mail-core/testing/imap-mailbox';
 
+import { ready } from './expectations.ts';
 import { imapRegistration } from './imap-registration-fixture.ts';
 
 const now = Date.UTC(2026, 9, 20, 12);
 const day = 24 * 60 * 60 * 1000;
 
-const ready = (state: ImapInboxState) => {
-  if (state.kind !== 'ready') {
-    throw new Error(`Expected a ready IMAP Inbox, received ${state.kind}`);
-  }
-  return state;
-};
 const named = (state: ImapInboxState, subject: string) => {
   const message = ready(state).messages.find(
     (candidate) => candidate.subject === subject,

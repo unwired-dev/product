@@ -4,7 +4,7 @@ import type { Draft } from '../src/drafts.ts';
 
 import { outgoingMessage, plainOf } from '../src/outgoing-message.ts';
 import { assembled } from '../src/testing/gmail-mailbox.ts';
-import { present } from './draft-sync-fixture.ts';
+import { present } from './expectations.ts';
 
 const draft = (patch: Partial<Draft> = {}): Draft => ({
   id: 'd1',

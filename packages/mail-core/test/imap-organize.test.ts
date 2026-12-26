@@ -10,7 +10,6 @@ import type {
   ImapMessage,
   ImapSearchPage,
   NativeImapMailbox,
-  ImapFolderView,
 } from '../src/imap-inbox.ts';
 
 import {
@@ -23,14 +22,8 @@ import { createImapInbox, createImapReceipts } from '../src/imap-inbox.ts';
 import { createMailboxes } from '../src/mailboxes.ts';
 import { syntheticConnections } from '../src/testing/gmail-mailbox.ts';
 import { createSyntheticImap } from '../src/testing/imap-mailbox.ts';
+import { first, listed, ready } from './expectations.ts';
 import { imapRegistration } from './imap-registration-fixture.ts';
-
-const ready = (state: ImapInboxState) => {
-  if (state.kind !== 'ready') {
-    throw new Error(`Expected a ready IMAP Inbox, received ${state.kind}`);
-  }
-  return state;
-};
 
 const foundMessages = (page: ImapSearchPage) => {
   if (page.kind !== 'found') {
@@ -39,26 +32,12 @@ const foundMessages = (page: ImapSearchPage) => {
   return page.messages;
 };
 
-const first = <T>(items: readonly T[]) => {
-  const [item] = items;
-  if (item === undefined) {
-    throw new Error('Expected an item');
-  }
-  return item;
-};
-
 const blockedId = (state: ImapInboxState) => {
   const { blocked } = ready(state);
   if (blocked === undefined) {
     throw new Error('Expected a blocked move');
   }
   return blocked;
-};
-const folderMessages = (view: ImapFolderView) => {
-  if (view.kind !== 'ready') {
-    throw new Error('Expected a ready folder');
-  }
-  return view.messages;
 };
 const interruption = () =>
   Object.assign(new Error('Synthetic interruption'), {
@@ -479,7 +458,7 @@ describe('organizing IMAP mail', () => {
       ['Junk', 'Not spam'],
     ] as const) {
       await inbox.openFolder(folder);
-      const message = first(folderMessages(inbox.folder(folder)));
+      const message = first(listed(inbox, folder));
       expect(message.subject).toBe(subject);
       expect(
         imapQuickActions(t, message, ready(inbox.getSnapshot())).map(
@@ -518,7 +497,7 @@ describe('organizing IMAP mail', () => {
     const inbox = createImapInbox(imap.native);
     await inbox.load();
     await inbox.openFolder('Junk');
-    const message = first(folderMessages(inbox.folder('Junk')));
+    const message = first(listed(inbox, 'Junk'));
     await inbox.organize(
       message,
       action(inbox.getSnapshot(), message, 'restore'),
@@ -527,9 +506,9 @@ describe('organizing IMAP mail', () => {
     const returned = inboxMessage(inbox.getSnapshot(), 'Not spam');
     await inbox.undo();
     expect(imap.server.changes.at(-1)).toBe(`move INBOX ${returned.uid} Junk`);
-    expect(
-      folderMessages(inbox.folder('Junk')).map(({ subject }) => subject),
-    ).toStrictEqual(['Not spam']);
+    expect(listed(inbox, 'Junk').map(({ subject }) => subject)).toStrictEqual([
+      'Not spam',
+    ]);
     expect(ready(inbox.getSnapshot())).toMatchObject({
       undo: false,
       notice: { kind: 'done', action: { kind: 'spam' }, undoing: true },
@@ -990,7 +969,7 @@ describe('organizing IMAP mail', () => {
     pin.state.pinned = message.id;
     await earliest.organize(message, { kind: 'move', destination: 'B' });
     await earliest.openFolder('B');
-    const inB = first(folderMessages(earliest.folder('B')));
+    const inB = first(listed(earliest, 'B'));
     expect(savedRelocations(imap)).toStrictEqual([
       { from: message.id, to: inB.id },
     ]);
@@ -1032,14 +1011,14 @@ describe('organizing IMAP mail', () => {
     await third.load();
     await third.discardPending(blockedId(third.getSnapshot()));
     await third.openFolder('C');
-    await third.organize(first(folderMessages(third.folder('C'))), {
+    await third.organize(first(listed(third, 'C')), {
       kind: 'move',
       destination: 'D',
     });
     expect(third.getSnapshot().kind).toBe('locked');
     await third.load();
     await third.openFolder('D');
-    const inD = first(folderMessages(third.folder('D')));
+    const inD = first(listed(third, 'D'));
     third.forget();
     release.resolve(undefined);
     await moving;
@@ -1089,12 +1068,12 @@ describe('organizing IMAP mail', () => {
     await reopened.load();
     await reopened.discardPending(blockedId(reopened.getSnapshot()));
     await reopened.openFolder('C');
-    await reopened.organize(first(folderMessages(reopened.folder('C'))), {
+    await reopened.organize(first(listed(reopened, 'C')), {
       kind: 'move',
       destination: 'D',
     });
     await reopened.openFolder('D');
-    const inD = first(folderMessages(reopened.folder('D')));
+    const inD = first(listed(reopened, 'D'));
 
     release();
     await moving;
@@ -1111,7 +1090,7 @@ describe('organizing IMAP mail', () => {
     const inbox = createImapInbox(imap.native);
     await inbox.load();
     await inbox.openFolder('Archive');
-    const message = first(folderMessages(inbox.folder('Archive')));
+    const message = first(listed(inbox, 'Archive'));
     await inbox.organize(message, { kind: 'read' });
     expect(inbox.folder('Archive')).toMatchObject({
       messages: [{ unread: false }],
@@ -1177,7 +1156,7 @@ describe('organizing IMAP mail', () => {
     expect.hasAssertions();
     const { imap, inbox, changes } = await unmarkedTrash();
     const message = inboxMessage(inbox.getSnapshot(), 'Hello');
-    const deleted = first(folderMessages(inbox.folder('Bin')));
+    const deleted = first(listed(inbox, 'Bin'));
 
     // The server's Junk folder keeps its role over the chosen Spam folder, and mail already read
     // from the chosen Trash folder moves back to the Inbox without the folder being read again.
@@ -1457,7 +1436,7 @@ describe('organizing IMAP mail', () => {
       );
       await inbox.load();
       await inbox.openFolder('Projects');
-      await inbox.organize(first(folderMessages(inbox.folder('Projects'))), {
+      await inbox.organize(first(listed(inbox, 'Projects')), {
         kind: 'archive',
         destination: 'Archive',
       });

@@ -4,7 +4,6 @@ import { english } from '@private-email/localization';
 
 import type { RegistrationSnapshot } from '../src/registration.ts';
 import type { ResponseKind } from '../src/responses.ts';
-import type { Asset } from '../src/semantic-document.ts';
 
 import { createComposerNavigation } from '../src/composer-navigation.ts';
 import {
@@ -35,6 +34,7 @@ import {
   createSyntheticGmail,
   notesText,
 } from '../src/testing/gmail-mailbox.ts';
+import { completed, present } from './expectations.ts';
 import { pngBytes } from './remote-content-fixture.ts';
 
 // Two Mailbox Connections of one Product Account; mail is received in the second.
@@ -84,21 +84,6 @@ const registrationOf = (initial: RegistrationSnapshot) => {
       }
     },
   };
-};
-
-const present = <T>(value: T | undefined, what: string): T => {
-  if (value === undefined) {
-    throw new Error(`Expected ${what}`);
-  }
-  return value;
-};
-
-// A complete asset's verified fields, or a failed test.
-const completed = (asset: Asset | undefined) => {
-  if (asset?.state !== 'complete') {
-    throw new Error('Expected a complete asset');
-  }
-  return asset;
 };
 
 const logo = pngBytes(4, 3, [...deflateSync(Buffer.alloc((4 * 4 + 1) * 3))]);

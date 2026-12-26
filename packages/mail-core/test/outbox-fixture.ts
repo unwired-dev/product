@@ -10,7 +10,8 @@ import {
   createSyntheticGmail,
   syntheticConnections,
 } from '../src/testing/gmail-mailbox.ts';
-import { alex, device, present } from './draft-sync-fixture.ts';
+import { alex, device } from './draft-sync-fixture.ts';
+import { present } from './expectations.ts';
 
 export type Device = Awaited<ReturnType<typeof device>>;
 

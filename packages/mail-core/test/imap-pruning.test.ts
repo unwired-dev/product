@@ -1,23 +1,6 @@
-import type { ImapFolderView, ImapInboxState } from '../src/imap-inbox.ts';
-
 import { createImapInbox, imapFolderName } from '../src/imap-inbox.ts';
 import { createSyntheticImap } from '../src/testing/imap-mailbox.ts';
-
-const ready = (state: ImapInboxState) => {
-  if (state.kind !== 'ready') {
-    throw new Error(`Expected a ready IMAP Inbox, received ${state.kind}`);
-  }
-  return state;
-};
-
-// A read folder's first message.
-const firstMessage = (view: ImapFolderView) => {
-  const [message] = view.kind === 'ready' ? view.messages : [];
-  if (message === undefined) {
-    throw new Error('Expected a read folder with a message');
-  }
-  return message;
-};
+import { first, listed, ready } from './expectations.ts';
 
 describe('imap body-cache pruning', () => {
   it.each([
@@ -42,7 +25,7 @@ describe('imap body-cache pruning', () => {
       const inbox = createImapInbox(imap.native);
       await inbox.load();
       await inbox.openFolder('Archive');
-      const archived = firstMessage(inbox.folder('Archive'));
+      const archived = first(listed(inbox, 'Archive'));
       const release = inbox.retainMessage(archived.id);
       await inbox.readMessage(archived.id);
       release();
@@ -73,7 +56,7 @@ describe('imap body-cache pruning', () => {
       const inbox = createImapInbox(imap.native);
       await inbox.load();
       await inbox.openFolder('Folder 0');
-      const archived = firstMessage(inbox.folder('Folder 0'));
+      const archived = first(listed(inbox, 'Folder 0'));
       const release = inbox.retainMessage(archived.id);
       await inbox.readMessage(archived.id);
       release();
@@ -127,7 +110,7 @@ describe('imap body-cache pruning', () => {
     const gone = imap.deliver('INBOX', { subject: 'Expunged later' });
     const inbox = createImapInbox(imap.native);
     await inbox.load();
-    const { id } = firstMessage(inbox.folder('INBOX'));
+    const { id } = first(listed(inbox, 'INBOX'));
     const release = inbox.retainMessage(id);
     await inbox.readMessage(id);
     release();
@@ -172,7 +155,7 @@ describe('imap body-cache pruning', () => {
       });
       await inbox.load();
       await inbox.openFolder('Archive');
-      const message = firstMessage(inbox.folder('Archive'));
+      const message = first(listed(inbox, 'Archive'));
       const release = inbox.retainMessage(message.id);
       await inbox.readMessage(message.id);
       vi.spyOn(imap.native, 'retainMessageBodies').mockRejectedValueOnce({

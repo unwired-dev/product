@@ -35,25 +35,10 @@ import {
 } from '../src/testing/gmail-mailbox.ts';
 import { createRegistrationScenario } from '../src/testing/registration-scenarios.ts';
 import { syntheticMailboxes } from '../src/testing/registration-vault.ts';
-import { present } from './draft-sync-fixture.ts';
+import { mailbox, present, ready } from './expectations.ts';
 
 const alex = syntheticMailboxes['alex@example.invalid'];
 const other = syntheticMailboxes['other@example.invalid'];
-
-const ready = (state: GmailInboxState) => {
-  if (state.kind !== 'ready') {
-    throw new Error(`Expected a ready Inbox, received ${state.kind}`);
-  }
-  return state;
-};
-
-const mailbox = (mailboxes: readonly Mailbox[], id: string) => {
-  const found = mailboxes.find((item) => item.id === id);
-  if (found === undefined) {
-    throw new Error(`Expected mailbox ${id}`);
-  }
-  return found;
-};
 
 const onlineAnswer = <T>(answer: T | undefined) =>
   present(answer, 'an online search answer');

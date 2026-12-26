@@ -1,7 +1,9 @@
 import { crc32 } from 'node:zlib';
 
-import type { GmailInbox, MessageBodyState } from '../src/inbox-store.ts';
+import type { GmailInbox } from '../src/inbox-store.ts';
 import type { createSyntheticGmail } from '../src/testing/gmail-mailbox.ts';
+
+import { rich } from './expectations.ts';
 
 export const ascii = (text: string) => [...Buffer.from(text, 'latin1')];
 export const u32 = (value: number) => {
@@ -49,13 +51,6 @@ export const deliverGallery = (
   return gmail.deliver({ content: { html: html(urls) } });
 };
 
-export const remote = (state: MessageBodyState | undefined) => {
-  if (state?.kind !== 'ready' || state.presentation.rich === undefined) {
-    throw new Error(`Expected a rich body, received ${state?.kind}`);
-  }
-  return state.presentation.rich;
-};
-
 // Opens a message in one reader, as the reader view does.
 export const open = async (inbox: Readonly<GmailInbox>, id: string) => {
   const reader = Symbol('reader');
@@ -64,7 +59,7 @@ export const open = async (inbox: Readonly<GmailInbox>, id: string) => {
   return {
     reader,
     release,
-    shown: () => remote(inbox.messageBody(id, reader)),
+    shown: () => rich(inbox.messageBody(id, reader)),
   };
 };
 

@@ -19,7 +19,8 @@ import {
   toggleMark,
 } from '../src/semantic-document.ts';
 import { syntheticConnections } from '../src/testing/gmail-mailbox.ts';
-import { alex, connected, device, present } from './draft-sync-fixture.ts';
+import { alex, connected, device } from './draft-sync-fixture.ts';
+import { present } from './expectations.ts';
 import {
   account,
   addressed,

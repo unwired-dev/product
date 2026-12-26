@@ -30,9 +30,8 @@ import {
   complete,
   connected,
   device,
-  present,
-  ready,
 } from './draft-sync-fixture.ts';
+import { present, ready } from './expectations.ts';
 
 const write = (draft: Draft, text: string): Draft => ({
   ...draft,

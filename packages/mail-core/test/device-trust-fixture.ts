@@ -8,6 +8,7 @@ import {
   createSyntheticProductSyncBackend,
   createSyntheticVault,
 } from '../src/testing/registration-vault.ts';
+import { present } from './expectations.ts';
 import { createRegistrationFlow, launch } from './registration-flow-fixture.ts';
 
 export type Device = ReturnType<typeof createSyntheticDevice>['device'];
@@ -16,12 +17,6 @@ export const account = 'account-synthetic-product-subject';
 export const productSubject = 'synthetic-product-subject';
 export const mailboxSubject = 'synthetic-mailbox-subject';
 
-export const required = <T>(value: T | undefined, what: string): T => {
-  if (value === undefined) {
-    throw new Error(`No ${what}`);
-  }
-  return value;
-};
 // A snapshot's text field, or nothing.
 export const textOf = (snapshot: unknown, name: string) =>
   Predicate.hasProperty(snapshot, name) && Predicate.isString(snapshot[name])
@@ -29,7 +24,7 @@ export const textOf = (snapshot: unknown, name: string) =>
     : undefined;
 // A snapshot's text field, which the journey needs to continue.
 export const field = (snapshot: unknown, name: string) =>
-  required(textOf(snapshot, name), name);
+  present(textOf(snapshot, name), name);
 // The final group of a Recovery Key, as the person enters it to confirm.
 export const lastGroup = (key: string) => key.slice(-4);
 // A step's snapshot, or the code it was refused with.
@@ -47,7 +42,7 @@ export const outcome = async (step: Promise<unknown>) => {
 };
 // What a device's Keychain holds of the account, as native keeps it.
 export const productOf = (device: Readonly<Device>) =>
-  required(device.record?.product, 'Product Account');
+  present(device.record?.product, 'Product Account');
 export const idOf = (device: Readonly<Device>) =>
   productOf(device).trustedDeviceId;
 export const heldEpoch = (device: Readonly<Device>) =>
@@ -70,13 +65,13 @@ export const setup = () => {
   const sync = createSyntheticProductSyncBackend();
   launched.backend.productSync = sync;
   const keys = () =>
-    required(sync.accounts.get(account), 'Product Sync account');
-  const ring = () => required(keys().ring, 'account keys');
+    present(sync.accounts.get(account), 'Product Sync account');
+  const ring = () => present(keys().ring, 'account keys');
   const trustedDevice = (id: string) =>
-    required(keys().devices.get(id), 'Trusted Device');
+    present(keys().devices.get(id), 'Trusted Device');
   // The Recovery Key Convex holds the current recovery envelope for.
   const currentRecoveryKey = () =>
-    sync.recoveries.get(required(keys().recovery, 'recovery envelope'))?.key;
+    sync.recoveries.get(present(keys().recovery, 'recovery envelope'))?.key;
   const install = () => {
     const shared = {
       ...createSyntheticDevice(),

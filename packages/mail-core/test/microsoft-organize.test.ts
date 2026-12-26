@@ -1,6 +1,6 @@
 import * as Base64Url from 'effect/encoding/Base64Url';
 
-import type { GmailInboxState, GmailMessage } from '../src/inbox-store.ts';
+import type { GmailMessage } from '../src/inbox-store.ts';
 
 import { gmailAction, restoreAfter, resultView } from '../src/gmail-actions.ts';
 import { createInboxStore, threadMessages } from '../src/inbox-store.ts';
@@ -13,23 +13,10 @@ import {
 import { createSyntheticGraph } from '../src/testing/graph-mailbox.ts';
 import { createRegistrationScenario } from '../src/testing/registration-scenarios.ts';
 import { syntheticMailboxes } from '../src/testing/registration-vault.ts';
+import { present, ready } from './expectations.ts';
 
 type Graph = ReturnType<typeof createSyntheticGraph>;
 type Inbox = ReturnType<typeof createInboxStore>;
-
-const ready = (state: GmailInboxState) => {
-  if (state.kind !== 'ready') {
-    throw new Error(`Expected a ready Inbox, received ${state.kind}`);
-  }
-  return state;
-};
-
-const required = <A>(value: A | null | undefined, name: string): A => {
-  if (value === undefined || value === null) {
-    throw new Error(`Expected ${name}`);
-  }
-  return value;
-};
 
 // A search page that found messages.
 const results = (page: Awaited<ReturnType<Inbox['searchGmail']>>) => {
@@ -40,7 +27,7 @@ const results = (page: Awaited<ReturnType<Inbox['searchGmail']>>) => {
 };
 
 const message = (inbox: Inbox, id: string): GmailMessage =>
-  required(
+  present(
     ready(inbox.getSnapshot()).messages.find((each) => each.id === id),
     `message ${id} in the Inbox`,
   );
@@ -113,10 +100,7 @@ describe('organizing Microsoft mail through Graph', () => {
     expect.hasAssertions();
     const graph = createSyntheticGraph({ messages: 201, pageSize: 50 });
     const inbox = await opened(graph);
-    const target = required(
-      ready(inbox.getSnapshot()).messages[0],
-      'a message',
-    );
+    const target = present(ready(inbox.getSnapshot()).messages[0], 'a message');
     await inbox.organize(target, gmailAction.archive);
     expect(ids(inbox)).toHaveLength(200);
     expect(ids(inbox)).not.toContain(target.id);
@@ -124,7 +108,7 @@ describe('organizing Microsoft mail through Graph', () => {
     expect(ids(relaunched)).toHaveLength(200);
     await inbox.organize(
       target,
-      required(restoreAfter(gmailAction.archive, target.labels), 'Undo'),
+      present(restoreAfter(gmailAction.archive, target.labels), 'Undo'),
     );
     expect(ids(inbox)).toHaveLength(200);
     expect(ids(inbox)).toContain(target.id);
@@ -199,10 +183,10 @@ describe('organizing Microsoft mail through Graph', () => {
     expect(ids(relaunched)).toStrictEqual([read]);
 
     // Undo moves the message back to the Inbox.
-    const notice = required(ready(relaunched.getSnapshot()).notice, 'a move');
+    const notice = present(ready(relaunched.getSnapshot()).notice, 'a move');
     await relaunched.organize(
       notice.message,
-      required(restoreAfter(notice.action, notice.message.labels), 'Undo'),
+      present(restoreAfter(notice.action, notice.message.labels), 'Undo'),
     );
     expect(graph.folderOf(moved)).toBe('inbox');
     expect(ids(relaunched)).toStrictEqual([read, moved]);
@@ -248,7 +232,7 @@ describe('organizing Microsoft mail through Graph', () => {
     ]);
 
     graph.move(sent, 'deleteditems');
-    await inbox.readOpened(required(before[0], 'the Sent reply'));
+    await inbox.readOpened(present(before[0], 'the Sent reply'));
 
     expect(graph.modifies).toStrictEqual([{ message: sent, read: true }]);
     expect(thread(original)).toMatchObject([{ id: original, unread: true }]);
@@ -274,7 +258,7 @@ describe('organizing Microsoft mail through Graph', () => {
 
     graph.failModify({ lost: true });
     await inbox.organize(
-      required(thread[0], 'the Sent reply'),
+      present(thread[0], 'the Sent reply'),
       gmailAction.trash,
     );
     expect(ready(inbox.getSnapshot()).pending).toBe(1);
@@ -748,7 +732,7 @@ describe('organizing Microsoft mail through Graph', () => {
     const inbox = await opened(graph);
     await inbox.organize(message(inbox, archived), gmailAction.archive);
     const [found] = results(await inbox.searchGmail('quarterly')).messages;
-    const result = required(found, 'the archived result');
+    const result = present(found, 'the archived result');
     const view = resultView(result, 'microsoft-graph');
     expect(view).toBe('ARCHIVE');
     const held = () =>
@@ -756,10 +740,7 @@ describe('organizing Microsoft mail through Graph', () => {
 
     await inbox.organize(result, gmailAction.read);
     expect(held()?.labels).toStrictEqual(['ARCHIVE']);
-    await inbox.organize(
-      required(held(), 'the read result'),
-      gmailAction.trash,
-    );
+    await inbox.organize(present(held(), 'the read result'), gmailAction.trash);
     expect(held()?.labels).toContain('TRASH');
   });
 
@@ -806,7 +787,7 @@ describe('organizing Microsoft mail through Graph', () => {
     const result = ready(inbox.getSnapshot()).found?.find(
       (each) => each.id === id,
     );
-    expect(resultView(required(result, 'the result'), 'microsoft-graph')).toBe(
+    expect(resultView(present(result, 'the result'), 'microsoft-graph')).toBe(
       'ARCHIVE',
     );
   });
@@ -821,7 +802,7 @@ describe('organizing Microsoft mail through Graph', () => {
     release();
     await searching;
     const result = () =>
-      required(
+      present(
         ready(inbox.getSnapshot()).found?.find((each) => each.id === id),
         'the result',
       );
@@ -843,7 +824,7 @@ describe('organizing Microsoft mail through Graph', () => {
     await searching.load();
     const [found] = results(await searching.searchGmail('quarterly')).messages;
     const trashing = searching.organize(
-      required(found, 'the archived result'),
+      present(found, 'the archived result'),
       gmailAction.trash,
     );
     await change.applied;
@@ -942,8 +923,8 @@ describe('organizing Microsoft mail through Graph', () => {
     );
     await mailboxes.load();
     const [microsoft, google] = mailboxes.getSnapshot();
-    const outlook = required(microsoft, 'the Microsoft mailbox').inbox;
-    const gmailInbox = required(google, 'the Gmail mailbox').inbox;
+    const outlook = present(microsoft, 'the Microsoft mailbox').inbox;
+    const gmailInbox = present(google, 'the Gmail mailbox').inbox;
     const [fromOutlook = ''] = ids(outlook);
     const [fromGmail = ''] = ids(gmailInbox);
 

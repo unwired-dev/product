@@ -1,7 +1,5 @@
 import { setImmediate } from 'node:timers/promises';
 
-import type { GmailInboxState } from '@private-email/mail-core/inbox-store';
-
 import {
   allMail,
   gmailAction,
@@ -14,6 +12,7 @@ import {
 import { createSyntheticGmail } from '@private-email/mail-core/testing/gmail-mailbox';
 import * as Schema from 'effect/Schema';
 
+import { ready } from './expectations.ts';
 import { withNativeHistory } from './native-history-store.ts';
 
 const createGmail = () => withNativeHistory(createSyntheticGmail());
@@ -26,13 +25,6 @@ const createInbox = (...args: Parameters<typeof createInboxStore>) => {
   const inbox = createInboxStore(...args);
   onTestFinished(() => inbox.forget());
   return inbox;
-};
-
-const ready = (state: GmailInboxState) => {
-  if (state.kind !== 'ready') {
-    throw new Error(`Expected a ready Inbox, received ${state.kind}`);
-  }
-  return state;
 };
 
 // The messages a view shows; the Inbox is its own list.

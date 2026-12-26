@@ -11,7 +11,8 @@ import { createOutbox, undoSendWindow } from '../src/outbox.ts';
 import { createSyntheticProductSync } from '../src/testing/drafts.ts';
 import { syntheticConnections } from '../src/testing/gmail-mailbox.ts';
 import { createSyntheticImap } from '../src/testing/imap-mailbox.ts';
-import { device, present } from './draft-sync-fixture.ts';
+import { device } from './draft-sync-fixture.ts';
+import { present } from './expectations.ts';
 import { account } from './outbox-fixture.ts';
 
 const work = { id: 'connection-work', address: 'alex@work.example.invalid' };

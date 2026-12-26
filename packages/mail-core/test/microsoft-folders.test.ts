@@ -1,7 +1,4 @@
-import type {
-  GmailInboxState,
-  GmailView,
-} from '@private-email/mail-core/inbox-store';
+import type { GmailView } from '@private-email/mail-core/inbox-store';
 
 import { gmailAction } from '@private-email/mail-core/gmail-actions';
 import { inboxFolder } from '@private-email/mail-core/imap-inbox';
@@ -13,15 +10,10 @@ import {
 import { defaultProfile } from '@private-email/mail-core/registration';
 import { createSyntheticGraph } from '@private-email/mail-core/testing/graph-mailbox';
 
+import { first, ready } from './expectations.ts';
+
 type Graph = ReturnType<typeof createSyntheticGraph>;
 type Inbox = ReturnType<typeof createInboxStore>;
-
-const ready = (state: GmailInboxState) => {
-  if (state.kind !== 'ready') {
-    throw new Error(`Expected a ready Inbox, received ${state.kind}`);
-  }
-  return state;
-};
 
 const view = (inbox: Inbox, label: string): GmailView => {
   const found = ready(inbox.getSnapshot()).views?.find(
@@ -35,14 +27,6 @@ const view = (inbox: Inbox, label: string): GmailView => {
 
 const ids = (messages: ReadonlyArray<Readonly<{ id: string }>>) =>
   messages.map(({ id }) => id);
-
-const first = <A>(messages: readonly A[]): A => {
-  const [message] = messages;
-  if (message === undefined) {
-    throw new Error('Expected a listed message');
-  }
-  return message;
-};
 
 const opened = async (native: Graph['native']) => {
   const inbox = createInboxStore(native, { provider: 'microsoft-graph' });

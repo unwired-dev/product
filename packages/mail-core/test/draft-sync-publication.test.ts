@@ -1,13 +1,8 @@
 import { createDrafts } from '../src/drafts.ts';
 import { applyText, textOf } from '../src/semantic-document.ts';
 import { createSyntheticProductSync } from '../src/testing/drafts.ts';
-import {
-  alex,
-  attachNotes,
-  device,
-  present,
-  ready,
-} from './draft-sync-fixture.ts';
+import { alex, attachNotes, device } from './draft-sync-fixture.ts';
+import { present, ready } from './expectations.ts';
 
 type Phone = Awaited<ReturnType<typeof device>>;
 

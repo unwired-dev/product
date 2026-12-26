@@ -10,7 +10,8 @@ import { insertImage, textOf } from '../src/semantic-document.ts';
 import { createSyntheticProductSync } from '../src/testing/drafts.ts';
 import { syntheticConnections } from '../src/testing/gmail-mailbox.ts';
 import { createSyntheticGraph } from '../src/testing/graph-mailbox.ts';
-import { device, present } from './draft-sync-fixture.ts';
+import { device } from './draft-sync-fixture.ts';
+import { present } from './expectations.ts';
 import { account, write } from './outbox-fixture.ts';
 
 // One Microsoft Mailbox Connection, sending through Graph.

@@ -1,10 +1,5 @@
 import assert from 'node:assert/strict';
 
-import type {
-  ImapFolderView,
-  ImapInboxState,
-} from '@private-email/mail-core/imap-inbox';
-
 import { createImapInbox } from '@private-email/mail-core/imap-inbox';
 import {
   singleMailbox,
@@ -13,6 +8,7 @@ import {
 } from '@private-email/mail-core/mailboxes';
 import { createSyntheticImap } from '@private-email/mail-core/testing/imap-mailbox';
 
+import { ready } from './expectations.ts';
 import { withNativeHistory } from './native-history-store.ts';
 
 // Saved search of an IMAP folder's downloaded history (#3977), through the real store and the
@@ -24,19 +20,6 @@ const createImap = () => {
 };
 type Imap = ReturnType<typeof createImap>;
 type Inbox = ReturnType<typeof createImapInbox>;
-
-const ready = (state: ImapInboxState) => {
-  if (state.kind !== 'ready') {
-    throw new Error(`Expected a ready IMAP Inbox, received ${state.kind}`);
-  }
-  return state;
-};
-const readyView = (view: ImapFolderView) => {
-  if (view.kind !== 'ready') {
-    throw new Error(`Expected a ready IMAP folder, received ${view.kind}`);
-  }
-  return view;
-};
 
 // Delivers `count` messages to the folder, oldest first, and returns their UIDs.
 const fill = (imap: Imap, folder: string, count: number) =>
@@ -248,12 +231,12 @@ describe('saved search of IMAP downloaded history', () => {
     await inbox.openFolder('Archive');
 
     await inbox.showOlder('Archive', 1);
-    expect(subjects(readyView(inbox.folder('Archive')).messages)).toStrictEqual(
+    expect(subjects(ready(inbox.folder('Archive')).messages)).toStrictEqual(
       range('Archive', 248, 49),
     );
     await searched(inbox, 'Archive');
 
-    const view = readyView(inbox.folder('Archive'));
+    const view = ready(inbox.folder('Archive'));
     expect(subjects(view.messages)).toStrictEqual(range('Archive', 248, 0));
     expect(view.searchOnly).toHaveLength(49);
     expect(subjects(ready(inbox.getSnapshot()).messages)).toStrictEqual(
@@ -364,7 +347,7 @@ describe('saved search of IMAP downloaded history', () => {
     const first = await opened(imap);
     await first.openFolder('Archive');
     const end = await searched(first, 'Archive');
-    const archive = readyView(first.folder('Archive'));
+    const archive = ready(first.folder('Archive'));
     const original = archive.messages.at(-1);
     assert.ok(original?.subject === 'Original');
     expect(archive.searchOnly).toStrictEqual([original.id]);
@@ -392,7 +375,7 @@ describe('saved search of IMAP downloaded history', () => {
     await inbox.openFolder('Archive');
     const finish = await searched(inbox, 'Archive');
     await vi.waitFor(() => {
-      const rows = readyView(inbox.folder('Archive')).messages;
+      const rows = ready(inbox.folder('Archive')).messages;
       expect(rows.filter(({ uid }) => uid === original.uid)).toMatchObject([
         { subject: 'Replacement', unread: true },
       ]);
@@ -408,7 +391,7 @@ describe('saved search of IMAP downloaded history', () => {
     fill(imap, 'Archive', 200);
     const inbox = await opened(imap);
     await inbox.openFolder('Archive');
-    const archive = () => readyView(inbox.folder('Archive'));
+    const archive = () => ready(inbox.folder('Archive'));
     const [original] = archive().messages;
     assert.ok(original);
 
@@ -502,7 +485,7 @@ describe('saved search of IMAP downloaded history', () => {
     const before = imap.server.reads.length;
     await inbox.showOlder('Archive', 10);
     await inbox.showOlder('Archive', Infinity);
-    const view = readyView(inbox.folder('Archive'));
+    const view = ready(inbox.folder('Archive'));
     expect(view.messages).toHaveLength(200);
     expect(view.searchOnly).toBeUndefined();
     expect(segments).not.toHaveBeenCalled();
@@ -510,7 +493,7 @@ describe('saved search of IMAP downloaded history', () => {
 
     await inbox.openFolder('Archive');
     await vi.waitFor(() => {
-      expect(readyView(inbox.folder('Archive')).searchOnly).toHaveLength(301);
+      expect(ready(inbox.folder('Archive')).searchOnly).toHaveLength(301);
     });
     end();
   });
@@ -528,7 +511,7 @@ describe('saved search of IMAP downloaded history', () => {
     const inbox = await opened(imap);
     await inbox.openFolder('Archive');
     let end = await searched(inbox, 'Archive');
-    const id = readyView(inbox.folder('Archive')).messages.at(-1)?.id;
+    const id = ready(inbox.folder('Archive')).messages.at(-1)?.id;
     end();
     // Opening other folders evicts the Archive cache; its history stays downloaded.
     for (const name of others) {
@@ -539,7 +522,7 @@ describe('saved search of IMAP downloaded history', () => {
     const segments = vi.spyOn(imap.native, 'openMailboxSegment');
     end = await searched(inbox, 'Archive');
     // The evicted view keeps the rows it showed, without the history.
-    expect(readyView(inbox.folder('Archive')).searchOnly).toBeUndefined();
+    expect(ready(inbox.folder('Archive')).searchOnly).toBeUndefined();
     expect(inbox.message(String(id))).toBeUndefined();
     expect(segments).not.toHaveBeenCalled();
 
@@ -901,7 +884,7 @@ describe('saved search of IMAP downloaded history', () => {
     const inbox = await opened(imap);
     await inbox.openFolder('Archive');
     const end = await searched(inbox, 'Archive');
-    const id = String(readyView(inbox.folder('Archive')).messages.at(-1)?.id);
+    const id = String(ready(inbox.folder('Archive')).messages.at(-1)?.id);
     const { started, resume } = holdDownload(imap);
     inbox.retainMessage(id, Symbol('reader'));
     const reading = inbox.readMessage(id);
@@ -1179,7 +1162,7 @@ describe('paging through downloaded IMAP history', () => {
     fill(imap, 'Archive', 503);
     const inbox = await opened(imap);
     await inbox.openFolder('Archive');
-    const archive = () => readyView(inbox.folder('Archive'));
+    const archive = () => ready(inbox.folder('Archive'));
     const reads = imap.server.reads.length;
     const segments = vi.spyOn(imap.native, 'openMailboxSegment');
 

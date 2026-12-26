@@ -3,12 +3,6 @@ import assert from 'node:assert/strict';
 import * as Vitest from '@effect/vitest';
 import { threadRows } from '@private-email/mail-core/mailboxes';
 
-import type {
-  ImapBodyState,
-  ImapFolderView,
-  ImapInboxState,
-} from '../src/imap-inbox.ts';
-
 import { applyFolderRead, createImapInbox } from '../src/imap-inbox.ts';
 import { createMailboxes } from '../src/mailboxes.ts';
 import { createRegistration, mailboxesOf } from '../src/registration.ts';
@@ -18,6 +12,7 @@ import {
   createSyntheticDevice,
   createSyntheticVault,
 } from '../src/testing/registration-vault.ts';
+import { first, listed, ready } from './expectations.ts';
 import { imapRegistration } from './imap-registration-fixture.ts';
 
 const setup = (password: string) => ({
@@ -34,13 +29,6 @@ const setup = (password: string) => ({
   },
 });
 
-const ready = (state: ImapInboxState) => {
-  if (state.kind !== 'ready') {
-    throw new Error(`Expected a ready IMAP Inbox, received ${state.kind}`);
-  }
-  return state;
-};
-
 const imapInbox = (
   mailboxes: Readonly<ReturnType<typeof createMailboxes>>,
   index = 0,
@@ -50,22 +38,6 @@ const imapInbox = (
     throw new Error('Expected an IMAP connection');
   }
   return entry.inbox;
-};
-
-// A read folder's first message.
-const firstMessage = (view: ImapFolderView) => {
-  const [message] = view.kind === 'ready' ? view.messages : [];
-  if (message === undefined) {
-    throw new Error('Expected a read folder with a message');
-  }
-  return message;
-};
-
-const readyBody = (body: ImapBodyState | undefined) => {
-  if (body?.kind !== 'ready') {
-    throw new Error(`Expected a ready body, received ${body?.kind}`);
-  }
-  return body;
 };
 
 const crlf = (lines: readonly string[]) => lines.join('\r\n');
@@ -459,7 +431,7 @@ describe('connecting IMAP mailboxes', () => {
     const body = async (inbox: ReturnType<typeof imapInbox>) => {
       inbox.retainMessage(reply);
       await inbox.readMessage(reply);
-      return readyBody(inbox.messageBody(reply)).presentation.readable;
+      return ready(inbox.messageBody(reply)).presentation.readable;
     };
     await expect(reset.savedThread(opened)).resolves.toMatchObject(
       thread('Monday'),
@@ -926,7 +898,7 @@ describe('connecting IMAP mailboxes', () => {
     imap.deliver('INBOX', { subject: 'Cached mail' });
     const previous = createImapInbox(imap.native);
     await previous.load();
-    const message = firstMessage(previous.folder('INBOX'));
+    const message = first(listed(previous, 'INBOX'));
     await previous.readMessage(message.id);
     assert.ok(imap.cache.document);
     imap.cache.document = imap.cache.document.replaceAll(
@@ -1077,7 +1049,7 @@ describe('connecting IMAP mailboxes', () => {
     });
     expect(inbox.folder('Archive')).toStrictEqual({ kind: 'loading' });
     await inbox.openFolder('Archive');
-    const message = firstMessage(inbox.folder('Archive'));
+    const message = first(listed(inbox, 'Archive'));
     expect(message).toMatchObject({
       folder: 'Archive',
       uid,
@@ -1093,7 +1065,7 @@ describe('connecting IMAP mailboxes', () => {
     await expect(inbox.savedBodies([id, 'unlisted'])).resolves.toStrictEqual(
       new Set([id]),
     );
-    const body = readyBody(inbox.messageBody(id));
+    const body = ready(inbox.messageBody(id));
     // Listing the attachment reads nothing more from the server.
     expect(inbox.messageAttachments(id)).toStrictEqual([
       {
@@ -1216,12 +1188,12 @@ describe('connecting IMAP mailboxes', () => {
     imap.deliver('INBOX', { subject: 'Held twice' });
     const inbox = createImapInbox(imap.native);
     await inbox.load();
-    const { id } = firstMessage(inbox.folder('INBOX'));
-    const first = inbox.retainMessage(id);
+    const { id } = first(listed(inbox, 'INBOX'));
+    const release = inbox.retainMessage(id);
     const second = inbox.retainMessage(id);
     await inbox.readMessage(id);
-    first();
-    first();
+    release();
+    release();
     expect(inbox.messageBody(id)?.kind).toBe('ready');
     second();
     expect(inbox.messageBody(id)).toBeUndefined();
@@ -1233,7 +1205,7 @@ describe('connecting IMAP mailboxes', () => {
     imap.deliver('INBOX', { subject: 'Cached metadata' });
     const inbox = createImapInbox(imap.native);
     await inbox.load();
-    const { id } = firstMessage(inbox.folder('INBOX'));
+    const { id } = first(listed(inbox, 'INBOX'));
     const lookup = vi.spyOn(imap.native, 'listMessageBodies');
     const logs = vi.spyOn(console, 'error').mockReturnValue(undefined);
     lookup.mockRejectedValueOnce({ code: 'locked' });
@@ -1311,7 +1283,7 @@ describe('connecting IMAP mailboxes', () => {
       const inbox = createImapInbox(imap.native, { removed });
       await inbox.load();
       await inbox.openFolder('Archive');
-      const message = firstMessage(inbox.folder('Archive'));
+      const message = first(listed(inbox, 'Archive'));
       const release = inbox.retainMessage(message.id);
       await inbox.readMessage(message.id);
       expect(inbox.messageBody(message.id)?.kind).toBe('ready');
@@ -1325,9 +1297,7 @@ describe('connecting IMAP mailboxes', () => {
       imap.server.failure = undefined;
       await inbox.load();
       await inbox.openFolder('Archive');
-      expect(firstMessage(inbox.folder('Archive')).subject).toBe(
-        'Private archive',
-      );
+      expect(first(listed(inbox, 'Archive')).subject).toBe('Private archive');
       expect(ready(inbox.getSnapshot()).status).toBe('current');
       release();
     },
@@ -1435,17 +1405,17 @@ describe('connecting IMAP mailboxes', () => {
     const imap = createSyntheticImap();
     imap.addFolder('Archive');
     imap.deliver('Archive', { subject: 'Archived' });
-    const first = createImapInbox(imap.native);
-    await first.load();
+    const earlier = createImapInbox(imap.native);
+    await earlier.load();
     // Another window's store commits the same connection's cache after this one opened it.
     const second = createImapInbox(imap.native);
     await second.load();
-    await first.openFolder('Archive');
-    expect(first.folder('Archive')).toMatchObject({
+    await earlier.openFolder('Archive');
+    expect(earlier.folder('Archive')).toMatchObject({
       kind: 'ready',
       status: 'current',
     });
-    expect(firstMessage(first.folder('Archive')).subject).toBe('Archived');
+    expect(first(listed(earlier, 'Archive')).subject).toBe('Archived');
   });
 
   it('keeps a folder refresh failure across an Inbox reload that does not read that folder', async () => {
@@ -1547,7 +1517,7 @@ describe('connecting IMAP mailboxes', () => {
     await inbox.openFolder('Archive');
     await inbox.load();
     expect(inbox.folder('Archive')).toBe(inbox.folder('Archive'));
-    expect(firstMessage(inbox.folder('Archive')).subject).toBe('Archived');
+    expect(first(listed(inbox, 'Archive')).subject).toBe('Archived');
     expect(inbox.folder('Archive')).toMatchObject({ status: 'current' });
     imap.removeFolder('Archive');
     await inbox.load();
@@ -1580,14 +1550,14 @@ describe('connecting IMAP mailboxes', () => {
     await inbox.load();
     // Only the listing names folders; the unlisted one keeps its cache.
     expect(names()).toStrictEqual(['INBOX', 'Shared/Team']);
-    expect(firstMessage(inbox.folder('Shared')).subject).toBe('Root');
+    expect(first(listed(inbox, 'Shared')).subject).toBe('Root');
     listing.mockResolvedValueOnce({
       folders: [{ name: 'INBOX', attributes: [], delimiter: '/' }],
       skippable: ['SH%/*'],
     });
     await inbox.load();
     expect(names()).toStrictEqual(['INBOX']);
-    expect(firstMessage(inbox.folder('Shared/Team')).subject).toBe('Team');
+    expect(first(listed(inbox, 'Shared/Team')).subject).toBe('Team');
     expect(inbox.folder('Shared')).toStrictEqual({ kind: 'loading' });
     // A listing that names the folder as no longer selectable retires it all the same.
     listing.mockResolvedValueOnce({
@@ -1627,7 +1597,7 @@ describe('connecting IMAP mailboxes', () => {
         skippable: [pattern],
       });
       await inbox.load();
-      expect(firstMessage(inbox.folder(name)).subject).toBe('Shared');
+      expect(first(listed(inbox, name)).subject).toBe('Shared');
     },
   );
 
@@ -1640,7 +1610,7 @@ describe('connecting IMAP mailboxes', () => {
       .mockRejectedValue({ code: 'locked' });
     const inbox = createImapInbox(imap.native);
     await inbox.load();
-    const message = firstMessage(inbox.folder('INBOX'));
+    const message = first(listed(inbox, 'INBOX'));
     const release = inbox.retainMessage(message.id);
     await inbox.readMessage(message.id);
     expect(inbox.messageBody(message.id)?.kind).not.toBe('ready');
@@ -1688,7 +1658,7 @@ describe('connecting IMAP mailboxes', () => {
     imap.deliver('INBOX', { subject: 'Private body' });
     const inbox = createImapInbox(imap.native);
     await inbox.load();
-    const message = firstMessage(inbox.folder('INBOX'));
+    const message = first(listed(inbox, 'INBOX'));
     const raw = await imap.native.imapMessage(
       { address: 'alex@example.invalid', generation: imap.cache.generation },
       {

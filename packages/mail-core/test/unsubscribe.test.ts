@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 
-import type { GmailInboxState } from '@private-email/mail-core/inbox-store';
 import type { BodyDocument } from '@private-email/mail-core/message-body';
 import type { RegistrationSnapshot } from '@private-email/mail-core/registration';
 import type {
@@ -21,7 +20,7 @@ import {
 } from '@private-email/mail-core/unsubscribe';
 import * as Schema from 'effect/Schema';
 
-import { present } from './draft-sync-fixture.ts';
+import { present, ready } from './expectations.ts';
 
 const oneClick = {
   'List-Id': 'Alza.cz newsletter <newsletter.alza.example>',
@@ -497,11 +496,6 @@ describe('sent unsubscribe requests', () => {
     ).resolves.toBeUndefined();
   });
 });
-
-const ready = (state: GmailInboxState) => {
-  assert.equal(state.kind, 'ready');
-  return state;
-};
 
 describe("a list's messages in the Inbox", () => {
   const day = 86_400_000;

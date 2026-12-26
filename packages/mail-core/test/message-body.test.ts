@@ -14,6 +14,7 @@ import {
 } from '../src/inbox-store.ts';
 import { createSyntheticGmail } from '../src/testing/gmail-mailbox.ts';
 import { createSyntheticImap } from '../src/testing/imap-mailbox.ts';
+import { rich } from './expectations.ts';
 
 const bodyRequests = (gmail: ReturnType<typeof createSyntheticGmail>) =>
   gmail.requests.filter(({ query }) => query.get('format') === 'full');
@@ -46,14 +47,6 @@ const part = (mimeType: string, text: string) => ({
     data: Buffer.from(text).toString('base64url'),
   },
 });
-const richDocument = (state: MessageBodyState | undefined) => {
-  const { rich } = ready(state);
-  if (rich === undefined) {
-    throw new Error('Expected a rich presentation');
-  }
-  return rich;
-};
-
 const isFull = (query: Parameters<NativeGmailMailbox['gmailRequest']>[1]) =>
   query.some(([key, value]) => key === 'format' && value === 'full');
 
@@ -191,7 +184,7 @@ describe('reading Gmail message bodies', () => {
 
     const opened = await read(inbox, id);
     const body = readyBody(opened);
-    const { document, links } = richDocument(opened);
+    const { document, links } = rich(opened);
     // The isolated document forbids every load except app-generated images, and runs nothing.
     expect(document).toContain(
       `default-src 'none'; img-src data:; media-src 'none'; style-src 'unsafe-inline'`,

@@ -23,7 +23,7 @@ import {
 } from '@private-email/mail-core/testing/gmail-mailbox';
 import { createSyntheticVault } from '@private-email/mail-core/testing/registration-vault';
 
-import { present } from './draft-sync-fixture.ts';
+import { present } from './expectations.ts';
 import { conflictingSent, sentLists } from './outbox-fixture.ts';
 
 // Native access verification gates provider writes independently of network reachability.

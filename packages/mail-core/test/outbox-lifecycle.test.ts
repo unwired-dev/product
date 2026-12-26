@@ -4,7 +4,8 @@ import { createDrafts } from '../src/drafts.ts';
 import { createMailboxes } from '../src/mailboxes.ts';
 import { createOutbox, undoSendWindow } from '../src/outbox.ts';
 import { syntheticConnections } from '../src/testing/gmail-mailbox.ts';
-import { alex, present } from './draft-sync-fixture.ts';
+import { alex } from './draft-sync-fixture.ts';
+import { present } from './expectations.ts';
 import { account, addressed, sender, sharedAccount } from './outbox-fixture.ts';
 
 // A connected Product Account whose last mailbox was removed.

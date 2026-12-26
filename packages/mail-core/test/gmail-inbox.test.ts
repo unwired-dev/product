@@ -5,14 +5,8 @@ import type { GmailInboxState, GmailMessage } from '../src/inbox-store.ts';
 import { gmailAction } from '../src/gmail-actions.ts';
 import { createInboxStore, threadMessages } from '../src/inbox-store.ts';
 import { createSyntheticGmail } from '../src/testing/gmail-mailbox.ts';
+import { ready } from './expectations.ts';
 import { omitNamedGroups } from './hermes-fixture.ts';
-
-const ready = (state: GmailInboxState) => {
-  if (state.kind !== 'ready') {
-    throw new Error(`Expected a ready Inbox, received ${state.kind}`);
-  }
-  return state;
-};
 
 const listRequests = (gmail: ReturnType<typeof createSyntheticGmail>) =>
   gmail.requests.filter(({ path }) => path === 'messages');

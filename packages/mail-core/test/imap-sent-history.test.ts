@@ -1,7 +1,7 @@
-import type { ImapInboxState } from '@private-email/mail-core/imap-inbox';
-
 import { createImapInbox } from '@private-email/mail-core/imap-inbox';
 import { createSyntheticImap } from '@private-email/mail-core/testing/imap-mailbox';
+
+import { listed, ready } from './expectations.ts';
 
 type Imap = ReturnType<typeof createSyntheticImap>;
 type Native = Imap['native'];
@@ -44,12 +44,6 @@ const createInbox = (native: Native) => {
   onTestFinished(() => inbox.forget());
   return inbox;
 };
-const ready = (state: ImapInboxState) => {
-  if (state.kind !== 'ready') {
-    throw new Error(`Expected a ready IMAP Inbox, received ${state.kind}`);
-  }
-  return state;
-};
 const opened = async (native: Native, ...folders: readonly string[]) => {
   const inbox = createInbox(native);
   await inbox.load();
@@ -70,13 +64,6 @@ const synchronized = async (native: Native, ...folders: readonly string[]) => {
 const offline = async (imap: Imap, native: Native = imap.native) => {
   imap.server.failure = 'offline';
   return opened(native);
-};
-const listed = (inbox: Inbox, folder: string) => {
-  const view = inbox.folder(folder);
-  if (view.kind !== 'ready') {
-    throw new Error(`Expected a ready folder, received ${view.kind}`);
-  }
-  return view.messages;
 };
 // Moves Sent's message with this UID to Archive.
 const archived = async (inbox: Inbox, uid: number) => {

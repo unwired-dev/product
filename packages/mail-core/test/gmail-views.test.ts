@@ -1,20 +1,14 @@
-import type { GmailInboxState, GmailView } from '../src/inbox-store.ts';
+import type { GmailView } from '../src/inbox-store.ts';
 
 import { allMail, gmailAction } from '../src/gmail-actions.ts';
 import { createInboxStore, threadMessages } from '../src/inbox-store.ts';
 import { createSyntheticGmail } from '../src/testing/gmail-mailbox.ts';
+import { first, ready } from './expectations.ts';
 
 // The views a mailbox keeps besides its Inbox.
 const cachedViews = 8;
 // The newest messages each view keeps.
 const cacheLimit = 200;
-
-const ready = (state: GmailInboxState) => {
-  if (state.kind !== 'ready') {
-    throw new Error(`Expected a ready Inbox, received ${state.kind}`);
-  }
-  return state;
-};
 
 const view = (
   inbox: ReturnType<typeof createInboxStore>,
@@ -31,14 +25,6 @@ const view = (
 
 const ids = (messages: ReadonlyArray<Readonly<{ id: string }>>) =>
   messages.map(({ id }) => id);
-
-const first = <A>(messages: readonly A[]): A => {
-  const [message] = messages;
-  if (message === undefined) {
-    throw new Error('Expected a listed message');
-  }
-  return message;
-};
 
 // Gmail answers a listing of any view but the Inbox with a server error while `failing` says so.
 const failingViews = (

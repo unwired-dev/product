@@ -23,7 +23,8 @@ import * as Base64 from 'effect/encoding/Base64';
 import * as Option from 'effect/Option';
 import PostalMime from 'postal-mime';
 
-import { device, present } from './draft-sync-fixture.ts';
+import { device } from './draft-sync-fixture.ts';
+import { present } from './expectations.ts';
 import { account, write } from './outbox-fixture.ts';
 
 // Two Standards-Based Mailbox Connections; each has its own IMAP and SMTP server.

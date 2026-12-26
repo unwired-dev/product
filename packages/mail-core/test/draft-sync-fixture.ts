@@ -1,9 +1,10 @@
-import type { Draft, DraftsState } from '../src/drafts.ts';
+import type { Draft } from '../src/drafts.ts';
 import type { RegistrationSnapshot } from '../src/registration.ts';
 import type { SyntheticProductSync } from '../src/testing/drafts.ts';
 
 import { assetsOf, createDrafts, draftOf } from '../src/drafts.ts';
 import { createSyntheticDrafts } from '../src/testing/drafts.ts';
+import { completed, present, ready } from './expectations.ts';
 
 export const alex = { id: 'connection-alex', address: 'alex@example.invalid' };
 
@@ -20,20 +21,6 @@ export const connected = (
   signInProvider: 'google',
   mailboxes: JSON.stringify([{ ...alex, state: 'connected', ...patch }]),
 });
-
-export const ready = (state: DraftsState) => {
-  if (state.kind !== 'ready') {
-    throw new Error(`Expected ready Drafts, received ${state.kind}`);
-  }
-  return state;
-};
-
-export const present = <T>(value: T | undefined, what: string): T => {
-  if (value === undefined) {
-    throw new Error(`Expected ${what}`);
-  }
-  return value;
-};
 
 // One enrolled device of `productAccountId` with its own encrypted Draft storage. Automatic
 // synchronization waits a minute, so each scenario decides when a device synchronizes.
@@ -114,10 +101,5 @@ export const attachNotes = async (
 };
 
 // The complete asset `id` of a Draft, or a failed test.
-export const complete = (draft: Draft, id: string | undefined) => {
-  const asset = assetsOf(draft).find((each) => each.id === id);
-  if (asset?.state !== 'complete') {
-    throw new Error('Expected a complete asset');
-  }
-  return asset;
-};
+export const complete = (draft: Draft, id: string | undefined) =>
+  completed(assetsOf(draft).find((each) => each.id === id));

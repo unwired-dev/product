@@ -10,7 +10,8 @@ import {
 } from '@private-email/mail-core/testing/registration-vault';
 import * as Schema from 'effect/Schema';
 
-import { account, productSubject, required } from './device-trust-fixture.ts';
+import { account, productSubject } from './device-trust-fixture.ts';
+import { present } from './expectations.ts';
 import { launch } from './registration-flow-fixture.ts';
 
 // oxlint-disable-next-line node/no-sync -- Decodes synthetic vault replies without synchronous Node I/O.
@@ -23,8 +24,8 @@ export const setup = () => {
   const sync = createSyntheticProductSyncBackend();
   launched.backend.productSync = sync;
   const keysOf = (name = account) =>
-    required(sync.accounts.get(name), 'Product Sync account');
-  const ring = () => required(keysOf().ring, 'account keys');
+    present(sync.accounts.get(name), 'Product Sync account');
+  const ring = () => present(keysOf().ring, 'account keys');
   const records = (name = account) => keysOf(name).records;
   const record = (subject = productSubject) =>
     mailboxRecord(sync, ring().id, `gmail:${subject}`);

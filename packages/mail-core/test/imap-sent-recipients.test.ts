@@ -1,9 +1,10 @@
 import * as Schema from 'effect/Schema';
 
-import type { ImapInboxState, ImapMessage } from '../src/imap-inbox.ts';
+import type { ImapMessage } from '../src/imap-inbox.ts';
 
 import { createImapInbox } from '../src/imap-inbox.ts';
 import { createSyntheticImap } from '../src/testing/imap-mailbox.ts';
+import { first, listed, ready } from './expectations.ts';
 
 type Imap = ReturnType<typeof createSyntheticImap>;
 type Inbox = ReturnType<typeof createImapInbox>;
@@ -39,19 +40,6 @@ const createServer = (sentRoles = ['sent']) => {
   imap.addFolder('Archive', ['archive']);
   return imap;
 };
-const first = <T>(items: readonly T[]) => {
-  const [item] = items;
-  if (item === undefined) {
-    throw new Error('Expected an item');
-  }
-  return item;
-};
-const ready = (state: ImapInboxState) => {
-  if (state.kind !== 'ready') {
-    throw new Error(`Expected a ready IMAP Inbox, received ${state.kind}`);
-  }
-  return state;
-};
 const found = async (inbox: Inbox, query: string) => {
   const page = await inbox.searchGmail(query);
   if (page.kind !== 'found') {
@@ -71,13 +59,6 @@ const saved = (imap: Imap) =>
 const bySubject = (
   messages: ReadonlyArray<Pick<ImapMessage, 'subject' | 'recipients'>>,
 ) => new Map(messages.map((message) => [message.subject, message.recipients]));
-const listed = (inbox: Inbox, folder: string) => {
-  const view = inbox.folder(folder);
-  if (view.kind !== 'ready') {
-    throw new Error(`Expected a ready folder, received ${view.kind}`);
-  }
-  return view.messages;
-};
 const opened = async (imap: Imap, ...folders: readonly string[]) => {
   const inbox = createImapInbox(imap.native);
   await inbox.load();

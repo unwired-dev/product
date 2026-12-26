@@ -6,7 +6,6 @@ import type { RegistrationFlow } from './registration-flow-fixture.ts';
 import { removeTrustedDevice } from '../src/testing/registration-vault.ts';
 import {
   account,
-  required,
   textOf,
   field,
   lastGroup,
@@ -17,6 +16,7 @@ import {
   revocationOf,
   setup,
 } from './device-trust-fixture.ts';
+import { present } from './expectations.ts';
 
 // Ways the remover settles an unanswered activation.
 const settleBy = {
@@ -229,14 +229,14 @@ describe('device revocation', () => {
     removeTrustedDevice(sync, account);
     expect(ring().current).toBe(2);
     await expect(
-      required(writer.flow.adoptKeyRotation, 'adoption')(),
+      present(writer.flow.adoptKeyRotation, 'adoption')(),
     ).resolves.toMatchObject({ privateSync: 'ready' });
     expect(writer.device.productSync).toMatchObject({
       vault: { ring: ring() },
     });
     expect(trustedDevice(writer.id).epoch).toBe(2);
     // Without this process's Product Sign-In nothing is adopted.
-    await required(relaunch().adoptKeyRotation, 'adoption')();
+    await present(relaunch().adoptKeyRotation, 'adoption')();
     expect(heldEpoch(device)).toBe(1);
     await flow.refreshPrivateSync();
     expect(heldEpoch(device)).toBe(2);
@@ -330,7 +330,7 @@ describe('device revocation', () => {
         revocationNotice: 'unconfirmed',
       });
       expect(revocationOf(device)).toMatchObject({
-        request: required(proposal, 'proposal').request,
+        request: present(proposal, 'proposal').request,
         submitted: true,
       });
       // There is no Product Sign-In after relaunch, but cancellation still preserves it.
@@ -342,7 +342,7 @@ describe('device revocation', () => {
         outcome(restarted.revokeTrustedDevice(second.id)),
       ).resolves.toMatchObject(preparing(first.id));
       expect(revocationOf(device)).toMatchObject({
-        request: required(proposal, 'proposal').request,
+        request: present(proposal, 'proposal').request,
       });
       // A sign-in that is no longer recent is renewed; cancelling that prompt changes nothing.
       sync.failActivationBeforeCommit = false;
@@ -860,7 +860,7 @@ describe('device revocation', () => {
       sync.loseActivationReply = true;
       await flow.confirmRevocation(lastGroup(proposed));
       await replace({ remove, other: other.flow, second: second.id });
-      const currentKey = required(currentRecoveryKey(), 'Recovery Key');
+      const currentKey = present(currentRecoveryKey(), 'Recovery Key');
       device.productSync.deviceKey = false;
       const settled = await settle(flow, proposed);
       expect(settled).toMatchObject({ kind: 'device-pending' });

@@ -1,5 +1,3 @@
-import type { GmailInboxState } from '@private-email/mail-core/inbox-store';
-
 import {
   gmailAction,
   restoreAfter,
@@ -7,23 +5,10 @@ import {
 import { createInboxStore } from '@private-email/mail-core/inbox-store';
 import { createSyntheticGraph } from '@private-email/mail-core/testing/graph-mailbox';
 
-const ready = (state: GmailInboxState) => {
-  if (state.kind !== 'ready') {
-    throw new Error(`Expected a ready Inbox, received ${state.kind}`);
-  }
-  return state;
-};
+import { pair, ready } from './expectations.ts';
 
 const microsoftInbox = (graph: ReturnType<typeof createSyntheticGraph>) =>
   createInboxStore(graph.native, { provider: 'microsoft-graph' });
-
-const pair = <A>(values: readonly A[]): readonly [A, A] => {
-  const [first, second] = values;
-  if (first === undefined || second === undefined) {
-    throw new Error('Expected two messages');
-  }
-  return [first, second];
-};
 
 // The newest Inbox messages a Microsoft mailbox keeps on this device.
 const cacheLimit = 200;

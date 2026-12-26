@@ -8,12 +8,10 @@ import type {
   AssetSource,
   Download,
   Draft,
-  DraftsState,
   SlashCommand,
 } from '../src/drafts.ts';
 import type { RegistrationSnapshot } from '../src/registration.ts';
 import type {
-  Asset,
   Block,
   BlockKind,
   SemanticDocument,
@@ -91,6 +89,7 @@ import {
 } from '../src/semantic-document.ts';
 import { createSyntheticDrafts } from '../src/testing/drafts.ts';
 import { translationInputLimit } from '../src/translation.ts';
+import { completed, present, ready } from './expectations.ts';
 import { omitNamedGroups } from './hermes-fixture.ts';
 
 const alex = { id: 'connection-alex', address: 'alex@example.invalid' };
@@ -150,30 +149,8 @@ function account(initial: RegistrationSnapshot) {
   };
 }
 
-const ready = (state: DraftsState) => {
-  if (state.kind !== 'ready') {
-    throw new Error(`Expected ready Drafts, received ${state.kind}`);
-  }
-  return state;
-};
-
 const typed = (document: SemanticDocument, text: string) =>
   applyText(document, text).document;
-
-// A complete asset's verified fields, or a failed test.
-const completed = (asset: Asset | undefined) => {
-  if (asset?.state !== 'complete') {
-    throw new Error('Expected a complete asset');
-  }
-  return asset;
-};
-
-const present = <T>(value: T | undefined, what: string): T => {
-  if (value === undefined) {
-    throw new Error(`Expected ${what}`);
-  }
-  return value;
-};
 
 // A store, its storage and a new Draft from alex's mailbox.
 const opened = async () => {
