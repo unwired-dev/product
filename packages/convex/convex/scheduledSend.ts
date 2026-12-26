@@ -325,6 +325,11 @@ function matchesClaim(
   ].every(Boolean);
 }
 
+// A handoff past the deadline may have reached the provider, so only its owner can record the outcome.
+function stateAfterDeadline(schedule: Readonly<Doc<'scheduledSends'>>) {
+  return schedule.claimPhase === 'handing-off' ? 'active' : 'needs-attention';
+}
+
 function hasActiveEdit(schedule: Readonly<Doc<'scheduledSends'>>, now: number) {
   return (
     schedule.editOwnerTrustedDeviceId !== undefined &&
@@ -507,7 +512,7 @@ export const claim = mutation({
     if (now < schedule.dueAt) {
       return { status: 'unavailable' as const };
     }
-    if (now > schedule.deadlineAt) {
+    if (now > schedule.deadlineAt && schedule.claimPhase !== 'handing-off') {
       await ctx.db.patch('scheduledSends', schedule._id, {
         scheduledFunctionId: undefined,
         state: 'needs-attention',
@@ -1135,7 +1140,7 @@ export const claimWakeup = internalMutation({
     if (now > schedule.deadlineAt) {
       await ctx.db.patch('scheduledSends', args.scheduleDocumentId, {
         scheduledFunctionId: undefined,
-        state: 'needs-attention',
+        state: stateAfterDeadline(schedule),
         updatedAt: now,
       });
       return {
@@ -1232,7 +1237,7 @@ export const retryWakeup = internalMutation({
     const now = Date.now();
     if (now >= schedule.deadlineAt) {
       await ctx.db.patch('scheduledSends', args.scheduleDocumentId, {
-        state: 'needs-attention',
+        state: stateAfterDeadline(schedule),
         updatedAt: now,
       });
       return false;

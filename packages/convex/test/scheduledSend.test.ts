@@ -1158,6 +1158,69 @@ describe('scheduled Send cross-device claims', () => {
       }),
     ).resolves.toMatchObject({ state: 'needs-attention' });
   });
+
+  it('lets the owner of a handoff complete it after the delivery deadline', async () => {
+    expect.assertions(6);
+    const fixture = await claimFixture();
+    const origin = claimArgs(
+      fixture.originAuthorization.authorization,
+      fixture.device.trustedDeviceId,
+    );
+    const claimGeneration = claimedGeneration(
+      await fixture.t.mutation(api.scheduledSend.claim, origin),
+    );
+    await fixture.t.mutation(api.scheduledSend.advanceClaimToHandoff, {
+      ...origin,
+      claimGeneration,
+    });
+    await fixture.t.run(async (ctx) => {
+      await ctx.db.patch('scheduledSends', fixture.schedule._id, {
+        deadlineAt: Date.now() - 1,
+      });
+    });
+
+    await expect(
+      fixture.t.mutation(
+        api.scheduledSend.claim,
+        claimArgs(
+          fixture.secondAuthorization.authorization,
+          fixture.secondDevice.trustedDeviceId,
+        ),
+      ),
+    ).resolves.toStrictEqual({ status: 'unavailable' });
+    await expect(
+      fixture.t.mutation(internal.scheduledSend.claimWakeup, {
+        cursor: null,
+        remainingDeviceCount: 10,
+        revision: 1,
+        scheduleDocumentId: fixture.schedule._id,
+      }),
+    ).resolves.toMatchObject({ inspectedDeviceCount: 0, recipients: [] });
+    await expect(
+      fixture.t.mutation(internal.scheduledSend.retryWakeup, {
+        revision: 1,
+        scheduleDocumentId: fixture.schedule._id,
+      }),
+    ).resolves.toBe(false);
+    await expect(
+      fixture.t.mutation(api.scheduledSend.claim, origin),
+    ).resolves.toMatchObject({
+      generation: claimGeneration,
+      phase: 'handing-off',
+    });
+    await expect(
+      fixture.t.mutation(api.scheduledSend.complete, {
+        ...origin,
+        claimGeneration,
+        state: 'completed',
+      }),
+    ).resolves.toBe(true);
+    await expect(
+      fixture.t.run((ctx) =>
+        ctx.db.get('scheduledSends', fixture.schedule._id),
+      ),
+    ).resolves.toBeNull();
+  });
 });
 
 // The writer context convex-test hands to `t.run`.
