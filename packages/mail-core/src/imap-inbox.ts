@@ -3858,7 +3858,7 @@ export function createImapInbox(
       found.get(id);
     return shown === undefined ? undefined : projectMessage(shown);
   };
-  // A folder refresh can retire a UIDVALIDITY while its saved segments are being read.
+  // A folder refresh can retire a UIDVALIDITY while its saved segments or a search are being read.
   const hasCurrentUidValidity = ({ folder, uidValidity }: ImapMessage) =>
     uidValidity >=
     Math.max(
@@ -3985,7 +3985,13 @@ export function createImapInbox(
             message === undefined
               ? undefined
               : receivedAttachments(yield* sourceOf(scope, message)).find(
-                  (candidate) => sameAttachment(candidate, listedAttachment),
+                  // A UID's message never changes, but a body saved before an update can name
+                  // its attachment the way that version read it.
+                  (candidate) =>
+                    sameAttachment(
+                      { ...candidate, name: listedAttachment.name },
+                      listedAttachment,
+                    ),
                 );
           if (descriptor?.part.body === undefined) {
             return yield* new ImapFailure({
@@ -4926,6 +4932,7 @@ export function createImapInbox(
             )
             .filter(
               (message) =>
+                hasCurrentUidValidity(message) &&
                 !gone.has(message.id) &&
                 (!attachment || message.attachment === true),
             ),

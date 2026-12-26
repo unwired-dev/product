@@ -2188,10 +2188,11 @@ describe('searching IMAP mail at the server', () => {
     }
   });
 
-  it('keeps the matches of a search that ends as the app reopens the same mailbox', async () => {
+  it('keeps the current matches of a search that ends as the app reopens the same mailbox', async () => {
     expect.hasAssertions();
     const imap = organizedServer();
     imap.deliver('Projects', { subject: 'Invoice found only by search' });
+    imap.deliver('INBOX', { subject: 'Invoice at a retired identity' });
     imap.cache.owner = 'owner-1';
     let reopening = false;
     const inbox = createImapInbox({
@@ -2203,6 +2204,8 @@ describe('searching IMAP mail at the server', () => {
           reopening = false;
           // A foreground restore renews the generation of the same mailbox.
           imap.cache.generation = 'generation-2';
+          // The server renumbered the Inbox since the search read it.
+          imap.renumber('INBOX');
           await inbox.load();
         }
       },

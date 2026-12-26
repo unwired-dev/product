@@ -625,7 +625,7 @@ function EditFavorites({
   onMove,
 }: {
   readonly rows: ReadonlyArray<Readonly<{ row: Favorite; shown: boolean }>>;
-  readonly onToggle: (row: Favorite, showing: boolean) => void;
+  readonly onToggle: (row: Favorite) => void;
   // Moves `row` to the place `to` gives for its stored place.
   readonly onMove: (row: Favorite, to: (index: number) => number) => void;
 }) {
@@ -668,7 +668,7 @@ function EditFavorites({
             : drag.dy - (to - from) * rowHeight
         }
         onToggle={() => {
-          onToggle(row, shown);
+          onToggle(row);
         }}
         onMove={(by) => {
           setMoved({
@@ -813,8 +813,15 @@ export function Mailboxes({
   const rows = favoriteRows(entries);
   const shownRows = rows.filter(({ shown }) => shown);
   // Hiding the selected Unified Mailbox or Pins selects the first row still shown.
-  const showOrHide = async (row: Favorite, showing: boolean) => {
-    const after = await change((stored) => showFavorite(stored, row, !showing));
+  const showOrHide = async (row: Favorite) => {
+    // The stored rows decide, so a second press before the first is stored takes it back.
+    const after = await change((stored) =>
+      showFavorite(
+        stored,
+        row,
+        favoriteRows(stored).some((entry) => entry.row === row && !entry.shown),
+      ),
+    );
     if (
       showsFavorite(view, row) &&
       after?.some((entry) => entry.row === row && !entry.shown) === true
@@ -908,8 +915,8 @@ export function Mailboxes({
           {editing ? (
             <EditFavorites
               rows={rows}
-              onToggle={(row, showing) => {
-                void showOrHide(row, showing);
+              onToggle={(row) => {
+                void showOrHide(row);
               }}
               onMove={(row, to) => {
                 void change((stored) =>

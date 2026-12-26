@@ -1652,6 +1652,15 @@ describe('mac window selection with the shared mock mailbox', () => {
     await waitFor(() => {
       expect([editRows(), kept.revision]).toStrictEqual([edited, 2]);
     });
+    // A second press before the first is stored takes it back.
+    const { onClick } = app.getByRole('button', { name: 'Archive' }).props;
+    await act(() => {
+      onClick();
+      onClick();
+    });
+    await waitFor(() => {
+      expect([editRows(), kept.revision]).toStrictEqual([edited, 4]);
+    });
     // From the keyboard, Command-Option-Down and Up move a row two places and back; Down alone
     // does not.
     const keys = async (direction: string, times: number, modifiers = true) => {
