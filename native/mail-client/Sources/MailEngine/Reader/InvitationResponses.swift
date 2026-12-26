@@ -168,7 +168,9 @@ extension OutboxProcessor {
     if latest.sequence == event.sequence {
       return latest.at == nil ? .unknown(latest) : .sent(latest)
     }
-    if latest.at != nil, latest.start != nil, latest.start != event.start || latest.end != event.end
+    // An older build may have misread a time without the `zoned` mark; an all-day time names no zone.
+    if latest.at != nil, let start = latest.start, latest.zoned == true || start.allDay,
+      start != event.start || latest.end != event.end
     {
       return .updated(latest)
     }
