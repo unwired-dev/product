@@ -5234,7 +5234,9 @@ final class WindowTests: XCTestCase {
       return (start, until(outlook, from: start, and: gmail))
     }
 
-    let views = ["casey@example.invalid", "other@example.invalid", "All Inboxes"]
+    let views = [
+      "Inbox. In casey@example.invalid", "Inbox. In other@example.invalid", "All Inboxes",
+    ]
     func show(_ index: Int) -> (Double, Double) {
       let start = uptime()
       window.buttons[views[index]].click()
