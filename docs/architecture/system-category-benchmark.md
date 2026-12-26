@@ -8,10 +8,11 @@ later synthesis. Neither authorizes production integration or model adoption.
 
 ## Scope and authority
 
-The standalone Python/uv project is research tooling outside the pnpm workspace.
-Its lockfile is not a second JavaScript workspace or a native renderer dependency.
+The standalone Python/uv project was research tooling outside the pnpm workspace.
+Its source is in the [benchmark archive](https://github.com/unwired-dev/product/tree/24185c6257874f850695fcc55d164271776d2620/tools/system-category-benchmark);
+the findings, labels and frozen fixtures stay in the repository.
 It imports no application code and writes no Inbox assignments. Public sources
-and generated examples live under ignored `work/`; committed real-mail evidence
+and generated examples live under its `work/` directory; committed real-mail evidence
 contains source IDs, labels and metrics rather than subjects or bodies.
 
 The comparison follows the [DeBERTa research assessment](https://github.com/unwired-dev/product/blob/420990da93c9261fb480783835b9135941f4dffc/docs/research/deberta-v3-email-classification.md)

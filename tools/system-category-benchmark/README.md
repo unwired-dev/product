@@ -17,45 +17,48 @@ and synthetic sender addresses crossed splits. Every result was rerun on v2.
 
 ## Reproduce the published tables
 
-The [benchmark archive](https://github.com/unwired-dev/product/tree/24185c6257874f850695fcc55d164271776d2620/tools/system-category-benchmark)
-pairs the 28 System and 20 Custom JSON files with the source that matches
-their digests. Later edits to the rule documentation and hashing helpers
-changed those digests. Keep the archived runs separate from new results.
-The corpus manifest, labels, candidate bundle and golden fixtures stay here
-so comparisons can use the same inputs and reference outputs offline.
+The spike is concluded, so its Python runner lives only in the
+[benchmark archive](https://github.com/unwired-dev/product/tree/24185c6257874f850695fcc55d164271776d2620/tools/system-category-benchmark).
+The archive pairs the 28 System and 20 Custom JSON files with the source that
+matches their digests. The corpus manifest, labels, candidate bundle and golden
+fixtures stay here too, so comparisons can use the same inputs and reference
+outputs offline.
 
-Follow [Run it](#run-it) through `corpus.py build`, then run these commands
-in Bash or zsh from `tools/system-category-benchmark`. With a full clone, installed dependencies
-and the verified corpus, this works offline without model weights. The two
-`cmp` commands produce no output when the tables match.
+Run this in Bash or zsh from the repository root to extract the archive, then
+follow [Run it](#run-it) through `corpus.py build`.
 
 ```bash
-archive=$(mktemp -d) && (
-  set -eo pipefail
-  revision=24185c6257874f850695fcc55d164271776d2620
-  # In a shallow clone, fetch the snapshot first with git fetch origin "$revision".
-  git archive "$revision" -- . ':!results/tables.md' ':!custom/tables.md' | tar -xf - -C "$archive"
-  mkdir "$archive/work"
-  cp work/corpus.jsonl "$archive/work/"
-  mise exec -- uv run --locked python "$archive/report.py"
-  mise exec -- uv run --locked python "$archive/custom.py" tables
-  git show "$revision:./results/tables.md" | cmp - "$archive/results/tables.md"
-  git show "$revision:./custom/tables.md" | cmp - "$archive/custom/tables.md"
-)
+revision=24185c6257874f850695fcc55d164271776d2620
+# In a shallow clone, fetch the snapshot first with git fetch origin "$revision".
+archive=$(mktemp -d)
+git archive "$revision:tools/system-category-benchmark" | tar -xf - -C "$archive"
+```
+
+Regenerate both tables. This works offline without model weights, and the two
+`diff` commands produce no output when the tables match.
+
+```bash
+cp "$archive/results/tables.md" "$archive/system-published.md"
+cp "$archive/custom/tables.md" "$archive/custom-published.md"
+cd "$archive"
+mise exec -- uv run --locked python report.py
+mise exec -- uv run --locked python custom.py tables
+diff system-published.md results/tables.md
+diff custom-published.md custom/tables.md
 ```
 
 ## Run it
 
-The tool is a standalone [uv](https://docs.astral.sh/uv/) project outside the
-pnpm workspace. A scoped `.mise.toml` pins uv, and uv installs Python 3.12 and the
-locked dependencies from `uv.lock`. A clone needs no private data and no bundled
-weights: `fetch` downloads the pinned public sources and Hugging Face downloads
-the pinned checkpoints on first use. Everything downloaded or trained goes to the
-ignored `work/` directory. New measurements and tables go to the ignored
-`results/`, `custom/results/` and `custom/tables.md` paths.
+The archived tool is a standalone [uv](https://docs.astral.sh/uv/) project. Its
+`.mise.toml` pins uv, and uv installs Python 3.12 and the locked dependencies from
+`uv.lock`. It needs no private data and no bundled weights: `fetch` downloads the
+pinned public sources and Hugging Face downloads the pinned checkpoints on first
+use. Everything downloaded or trained goes to `work/` in the extracted copy. New
+measurements replace the archived ones there, so use a separate copy for a new
+comparison.
 
 ```sh
-cd tools/system-category-benchmark
+cd "$archive"
 mise trust .mise.toml && mise install
 mise exec -- uv sync
 
@@ -118,7 +121,7 @@ onto System Categories.
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Enron email corpus, Hugging Face [`corbt/enron-emails`](https://huggingface.co/datasets/corbt/enron-emails) at revision `cfc06c75` (517,401 rows; 243,072 after removing empty and duplicated messages) | Corporate mail made public by the US FERC investigation and [distributed by CMU for research](https://www.cs.cmu.edu/~enron/); the dataset card states no licence. Used for research only; message text is never committed.                                                      | English, 1998–2002 | Real-public stratum | Mostly People and internal business mail; newsletters and meeting requests are common; Orders and Flights are rare and mostly travel-agency or e-commerce mail in personal folders. No mailing-list headers. |
 | [SpamAssassin public corpus](https://spamassassin.apache.org/old/publiccorpus/) `20030228` `easy_ham`, `easy_ham_2`, `hard_ham` (4,150 parsed ham messages)                                             | Public-forum mail, mail supplied for publication and newsletters; [the readme](https://spamassassin.apache.org/old/publiccorpus/readme.html) retains sender copyright and prohibits testing in live mail systems. Research use only; text never committed. Spam archives unused. | English, 2002      | Real-public stratum | Discussion mailing-list posts (Uncategorized under the rubric) and commercial newsletters in `hard_ham`; almost no Orders, Invites or Flights.                                                               |
-| Synthetic generator ([`synthetic.py`](synthetic.py))                                                                                                                                                    | Written for this spike.                                                                                                                                                                                                                                                          | English and Czech  | Synthetic stratum   | All five categories, Uncategorized, overlaps and hard cases, by construction.                                                                                                                                |
+| Synthetic generator ([`synthetic.py`](https://github.com/unwired-dev/product/blob/24185c6257874f850695fcc55d164271776d2620/tools/system-category-benchmark/synthetic.py))                               | Written for this spike.                                                                                                                                                                                                                                                          | English and Czech  | Synthetic stratum   | All five categories, Uncategorized, overlaps and hard cases, by construction.                                                                                                                                |
 
 Checked and not used:
 

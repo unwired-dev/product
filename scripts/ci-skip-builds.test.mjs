@@ -96,7 +96,7 @@ test('skips only the builds that a pull request cannot affect', (t) => {
   for (const [files, ...skipped] of [
     [['scripts/new-helper.mjs']],
     [
-      ['tools/system-category-benchmark/.mise.toml'],
+      ['tools/system-category-benchmark/corpus/manifest-v2.json'],
       'skip',
       'skip-expo',
       'skip-client',
