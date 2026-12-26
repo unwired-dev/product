@@ -37,7 +37,10 @@ import type {
   OutgoingSend,
   SendOutcome,
 } from './inbox-store.ts';
-import type { InvitationResponse } from './invitation-record.ts';
+import type {
+  AnsweredRevision,
+  InvitationResponse,
+} from './invitation-record.ts';
 import type {
   BodyDocument,
   GmailPart,
@@ -3627,9 +3630,7 @@ export function createImapInbox(
   // Saves `response` in place of any record of the same invitation revision, or removes that
   // record without one. Resolves whether the mailbox's cache holds it.
   const recordResponse = (
-    revision: Readonly<
-      Pick<InvitationResponse, 'uid' | 'sequence' | 'recurrence'>
-    >,
+    revision: AnsweredRevision,
     response: InvitationResponse | undefined,
   ) =>
     runLogged(
