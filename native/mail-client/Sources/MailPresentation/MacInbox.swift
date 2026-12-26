@@ -446,9 +446,10 @@
         let role = view.unified.flatMap(MailboxSelection.Role.init(rawValue:))
         if let restored, let mailbox = restored.id, view.unified == nil, view.pins != true {
           let folder = view.folder == "INBOX" ? nil : view.folder
-          // Only Gmail has the local Archive view.
-          let gmail = restored.workers.first?.hasGmailArchive == true
-          resolved = folder != "ARCHIVED" || gmail
+          // Only Gmail has the local Archive view. A mail server may name its own folder so.
+          let worker = restored.workers.first
+          let archive = worker?.hasGmailArchive == true || worker?.provider == "imap"
+          resolved = folder != "ARCHIVED" || archive
           start = .mailbox(mailbox, folder: resolved ? folder : nil)
         } else if view.mailbox == nil, view.folder == nil, view.unified == nil, view.pins == true {
           start = .pins
@@ -555,7 +556,8 @@
         // A replaced model's last projection belongs to the view it showed.
         guard let self, model === current else { return nil }
         // A folder the provider removed lists its mailbox's Inbox, so the window names the Inbox.
-        if case .mailbox(let mailbox, let folder?) = destination, folder != "ARCHIVED",
+        if case .mailbox(let mailbox, let folder?) = destination,
+          folder != "ARCHIVED" || listed.workers.first?.hasGmailArchive != true,
           value.coverage.contains(where: { $0.dropped })
         {
           destination = .mailbox(mailbox, folder: nil)
