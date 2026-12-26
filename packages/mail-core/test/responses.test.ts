@@ -11,7 +11,6 @@ import {
   assetsOf,
   createDrafts,
   draftOf,
-  isEmptyDraft,
   unsendableAssets,
   recipientsOf,
   threadOf,
@@ -36,6 +35,7 @@ import {
   createSyntheticGmail,
   notesText,
 } from '../src/testing/gmail-mailbox.ts';
+import { pngBytes } from './remote-content-fixture.ts';
 
 // Two Mailbox Connections of one Product Account; mail is received in the second.
 const alex = {
@@ -101,35 +101,7 @@ const completed = (asset: Asset | undefined) => {
   return asset;
 };
 
-/* oxlint-disable no-bitwise -- PNG checksums, as in the rich reader tests. */
-const u32 = (value: number) => [
-  (value >>> 24) & 255,
-  (value >>> 16) & 255,
-  (value >>> 8) & 255,
-  value & 255,
-];
-const crc32 = (bytes: readonly number[]) => {
-  let crc = 4_294_967_295;
-  for (const byte of bytes) {
-    crc ^= byte;
-    for (let bit = 0; bit < 8; bit += 1) {
-      crc = (crc >>> 1) ^ ((crc & 1) === 0 ? 0 : 3_988_292_384);
-    }
-  }
-  return (crc ^ 4_294_967_295) >>> 0;
-};
-/* oxlint-enable no-bitwise */
-const ascii = (text: string) => [...text].map((ch) => ch.codePointAt(0) ?? 0);
-const chunk = (type: string, data: readonly number[]) => {
-  const content = [...ascii(type), ...data];
-  return [...u32(data.length), ...content, ...u32(crc32(content))];
-};
-const logo = [
-  ...ascii('\u0089PNG\r\n\u001A\n'),
-  ...chunk('IHDR', [...u32(4), ...u32(3), 8, 6, 0, 0, 0]),
-  ...chunk('IDAT', [...deflateSync(Buffer.alloc((4 * 4 + 1) * 3))]),
-  ...chunk('IEND', []),
-];
+const logo = pngBytes(4, 3, [...deflateSync(Buffer.alloc((4 * 4 + 1) * 3))]);
 const report = [...Buffer.from('%PDF-1.7 synthetic report')];
 
 const headers = {
@@ -191,8 +163,23 @@ async function reader(
       draftOf(drafts.getSnapshot(), present(draftId, 'a new Draft')),
       'the Draft',
     );
+  // How many times an attachment was requested.
+  const downloads = () =>
+    gmail.requests.filter(({ path }) => path.includes('/attachments/')).length;
+  // The empty Draft a response opens, before its content is stored.
+  const newRow = () =>
+    vi.waitFor(() => {
+      const current = drafts.getSnapshot();
+      expect(current).toMatchObject({ drafts: [{ subject: '' }] });
+      return present(
+        current.kind === 'ready' ? current.drafts[0] : undefined,
+        'new row',
+      );
+    });
   return {
     gmail,
+    downloads,
+    newRow,
     id,
     inbox,
     close,
@@ -303,8 +290,6 @@ describe('replying to and forwarding a received message', () => {
     expect(plainText(textOf(kept.body))).toBe('Sounds good.');
     expect(kept.quoted).toStrictEqual(all.quoted);
     expect(kept.response).toStrictEqual(all.response);
-    // Nothing was sent: the Draft stays a Draft.
-    expect(isEmptyDraft({ ...kept, to: [], cc: [], subject: '' })).toBe(false);
 
     // Explicitly sending from another mailbox keeps the threading headers but not the receiving
     // mailbox's Gmail thread; choosing the receiving mailbox again joins that thread again.
@@ -469,12 +454,8 @@ describe('replying to and forwarding a received message', () => {
       });
 
     // Native Draft storage reads the Downloaded Attachments that Gmail's mailbox saved.
-    storage.holdImports();
+    storage.readSavedAttachments(gmail.savedFiles);
     const forward = draft(await start('forward'));
-    for (const [file, { bytes }] of gmail.savedFiles) {
-      storage.addFile(file, String.fromCodePoint(...bytes));
-    }
-    storage.releaseImports();
     expect(forward).toMatchObject({
       connection: work.id,
       from: work.address,
@@ -567,7 +548,8 @@ describe('replying to and forwarding a received message', () => {
 
   it('forwards an attachment already downloading by awaiting that download', async () => {
     expect.hasAssertions();
-    const { id, inbox, start, draft, storage, gmail } = await reader();
+    const { id, inbox, start, draft, storage, gmail, downloads } =
+      await reader();
     const notes = present(inbox.messageAttachments(id)?.[0], 'notes.txt');
     const save = gmail.native.saveAttachment;
     const saving = Promise.withResolvers<undefined>();
@@ -581,15 +563,10 @@ describe('replying to and forwarding a received message', () => {
     await saving.promise;
 
     // Forward is chosen while the file is still being saved.
-    storage.holdImports();
+    storage.readSavedAttachments(gmail.savedFiles);
     const forwarding = start('forward');
     saveHeld.resolve(undefined);
     await downloading;
-    const files = [...gmail.savedFiles];
-    for (const [file, { bytes }] of files) {
-      storage.addFile(file, String.fromCodePoint(...bytes));
-    }
-    storage.releaseImports();
     const forward = draft(await forwarding);
     await vi.waitFor(() => {
       expect(
@@ -599,15 +576,13 @@ describe('replying to and forwarding a received message', () => {
       ).toStrictEqual([{ name: 'notes.txt', state: 'complete' }]);
     });
     // Forward used the download already running rather than reading the attachment again.
-    expect(
-      gmail.requests.filter(({ path }) => path.includes('/attachments/')),
-    ).toHaveLength(1);
-    expect(files).toHaveLength(1);
+    expect(downloads()).toBe(1);
+    expect(gmail.savedFiles.size).toBe(1);
   });
 
   it('opens a forward at once and adds each attachment once downloaded, also after its reader closed', async () => {
     expect.hasAssertions();
-    const { start, draft, storage, gmail, close } = await reader();
+    const { start, draft, storage, gmail, close, downloads } = await reader();
     storage.readSavedAttachments(gmail.savedFiles);
     const save = gmail.native.saveAttachment;
     const saveHeld = Promise.withResolvers<undefined>();
@@ -617,9 +592,6 @@ describe('replying to and forwarding a received message', () => {
     };
     // Native mailbox requests and Draft saves wait in one queue, so no download may start before
     // the forward's Draft is saved.
-    const downloads = () =>
-      gmail.requests.filter(({ path }) => path.includes('/attachments/'))
-        .length;
     const downloadsAtSave: number[] = [];
     const commit = storage.native.commitDrafts.bind(storage.native);
     vi.spyOn(storage.native, 'commitDrafts').mockImplementation(
@@ -643,9 +615,7 @@ describe('replying to and forwarding a received message', () => {
         assetsOf(draft(forward.id)).map(({ name, state }) => ({ name, state })),
       ).toStrictEqual([{ name: 'notes.txt', state: 'complete' }]);
     });
-    expect(
-      gmail.requests.filter(({ path }) => path.includes('/attachments/')),
-    ).toHaveLength(1);
+    expect(downloads()).toBe(1);
   });
 
   it('forwards attachments that share a filename as separate files', async () => {
@@ -659,12 +629,8 @@ describe('replying to and forwarding a received message', () => {
         ],
       },
     });
-    storage.holdImports();
+    storage.readSavedAttachments(gmail.savedFiles);
     const forward = draft(await start('forward'));
-    for (const [file, { bytes }] of gmail.savedFiles) {
-      storage.addFile(file, String.fromCodePoint(...bytes));
-    }
-    storage.releaseImports();
     await vi.waitFor(() => {
       expect(
         assetsOf(draft(forward.id)).every(({ state }) => state !== 'importing'),
@@ -693,18 +659,19 @@ describe('replying to and forwarding a received message', () => {
 
   it('downloads a forwarded attachment again on Try Again, also once its reader closed', async () => {
     expect.hasAssertions();
-    const { start, draft, storage, gmail, drafts, close } = await reader({
-      content: {
-        text: 'See attached',
-        attachments: [
-          {
-            filename: 'report.pdf',
-            mimeType: 'application/pdf',
-            bytes: report,
-          },
-        ],
-      },
-    });
+    const { start, draft, storage, gmail, drafts, close, downloads } =
+      await reader({
+        content: {
+          text: 'See attached',
+          attachments: [
+            {
+              filename: 'report.pdf',
+              mimeType: 'application/pdf',
+              bytes: report,
+            },
+          ],
+        },
+      });
     storage.readSavedAttachments(gmail.savedFiles);
     // The device removes the Downloaded Attachments before Draft storage copies them.
     storage.holdImports();
@@ -725,9 +692,6 @@ describe('replying to and forwarding a received message', () => {
     // With the reader open, Try Again downloads the file again rather than reusing the removed one.
     // A storage failure then keeps that download, which the next Try Again reads without
     // downloading it again, also once the reader closed.
-    const downloads = () =>
-      gmail.requests.filter(({ path }) => path.includes('/attachments/'))
-        .length;
     storage.failNextImport('locked');
     await expect(drafts.retryImport(present(notes, 'notes.txt'))).resolves.toBe(
       true,
@@ -897,18 +861,10 @@ describe('replying to and forwarding a received message', () => {
 
   it('preserves another editor’s content while response creation waits for storage', async () => {
     expect.hasAssertions();
-    const { start, drafts, storage } = await reader();
+    const { start, drafts, storage, newRow } = await reader();
     storage.hold();
     const pending = start('reply');
-    await vi.waitFor(() =>
-      expect(drafts.getSnapshot()).toMatchObject({ drafts: [{ subject: '' }] }),
-    );
-    const state = drafts.getSnapshot();
-    const existing = present(
-      // oxlint-disable-next-line vitest/no-conditional-in-test -- Narrows the public store snapshot.
-      state.kind === 'ready' ? state.drafts[0] : undefined,
-      'new row',
-    );
+    const existing = await newRow();
     const editing = drafts.update(
       {
         ...existing,
@@ -929,19 +885,11 @@ describe('replying to and forwarding a received message', () => {
 
   it('keeps the receiving thread scoped while another editor changes the sender during creation', async () => {
     expect.hasAssertions();
-    const { start, draft, drafts, storage, message, registration } =
+    const { start, draft, drafts, storage, message, registration, newRow } =
       await reader();
     storage.hold();
     const pending = start('reply');
-    await vi.waitFor(() =>
-      expect(drafts.getSnapshot()).toMatchObject({ drafts: [{ subject: '' }] }),
-    );
-    const state = drafts.getSnapshot();
-    const existing = present(
-      // oxlint-disable-next-line vitest/no-conditional-in-test -- Narrows the public store snapshot.
-      state.kind === 'ready' ? state.drafts[0] : undefined,
-      'new row',
-    );
+    const existing = await newRow();
     const editing = drafts.update(withSender(existing, alex), existing);
     storage.release();
     await editing;

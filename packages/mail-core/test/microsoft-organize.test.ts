@@ -31,7 +31,7 @@ const required = <A>(value: A | null | undefined, name: string): A => {
   return value;
 };
 
-// A search page's results, labeled with where each message is.
+// A search page that found messages.
 const results = (page: Awaited<ReturnType<Inbox['searchGmail']>>) => {
   if (page?.kind !== 'found') {
     throw new Error('Expected search results');
@@ -55,9 +55,9 @@ const categoryLabels = (names: readonly string[]) =>
 const microsoftInbox = (graph: Graph) =>
   createInboxStore(graph.native, { provider: 'microsoft-graph' });
 
-// Graph as `graph` answers it, except that the first search's answer, read at once, arrives only
+// A loaded Inbox over `graph`, except that the first search's answer, read at once, arrives only
 // after `release`.
-const heldSearch = (graph: Graph) => {
+const heldSearch = async (graph: Graph) => {
   const held = Promise.withResolvers<undefined>();
   let waiting = true;
   const native: Graph['native'] = {
@@ -70,7 +70,9 @@ const heldSearch = (graph: Graph) => {
       return answer;
     },
   };
-  return { native, release: () => held.resolve(undefined) };
+  const inbox = createInboxStore(native, { provider: 'microsoft-graph' });
+  await inbox.load();
+  return { inbox, release: () => held.resolve(undefined) };
 };
 
 // Graph as `graph` answers it, except that a change, applied at once, is confirmed only after
@@ -765,14 +767,10 @@ describe('organizing Microsoft mail through Graph', () => {
     expect.hasAssertions();
     const graph = createSyntheticGraph();
     const id = graph.deliver({ subject: 'Quarterly review' });
-    const held = heldSearch(graph);
-    const inbox = createInboxStore(held.native, {
-      provider: 'microsoft-graph',
-    });
-    await inbox.load();
+    const { inbox, release } = await heldSearch(graph);
     const searching = inbox.searchGmail('quarterly');
     await inbox.organize(message(inbox, id), gmailAction.trash);
-    held.release();
+    release();
     await searching;
     expect(
       ready(inbox.getSnapshot()).found?.find((each) => each.id === id)?.labels,
@@ -783,14 +781,10 @@ describe('organizing Microsoft mail through Graph', () => {
     expect.hasAssertions();
     const graph = createSyntheticGraph();
     const id = graph.deliver({ subject: 'Quarterly review' });
-    const held = heldSearch(graph);
-    const inbox = createInboxStore(held.native, {
-      provider: 'microsoft-graph',
-    });
-    await inbox.load();
+    const { inbox, release } = await heldSearch(graph);
     const searching = inbox.searchGmail('quarterly');
     await inbox.organize(message(inbox, id), gmailAction.read);
-    held.release();
+    release();
     await searching;
     expect(
       ready(inbox.getSnapshot()).found?.find((each) => each.id === id)?.unread,
@@ -801,17 +795,13 @@ describe('organizing Microsoft mail through Graph', () => {
     expect.hasAssertions();
     const graph = createSyntheticGraph();
     const id = graph.deliver({ subject: 'Quarterly review' });
-    const held = heldSearch(graph);
-    const inbox = createInboxStore(held.native, {
-      provider: 'microsoft-graph',
-    });
-    await inbox.load();
+    const { inbox, release } = await heldSearch(graph);
     const older = inbox.searchGmail('quarterly');
     // Archived on another device, which a newer search, started with nothing observed meanwhile,
     // finds.
     graph.move(id, 'archive');
     await inbox.searchGmail('quarterly');
-    held.release();
+    release();
     await older;
     const result = ready(inbox.getSnapshot()).found?.find(
       (each) => each.id === id,
@@ -825,14 +815,10 @@ describe('organizing Microsoft mail through Graph', () => {
     expect.hasAssertions();
     const graph = createSyntheticGraph();
     const id = graph.deliver({ subject: 'Quarterly review' });
-    const held = heldSearch(graph);
-    const inbox = createInboxStore(held.native, {
-      provider: 'microsoft-graph',
-    });
-    await inbox.load();
+    const { inbox, release } = await heldSearch(graph);
     const searching = inbox.searchGmail('quarterly');
     await inbox.organize(message(inbox, id), gmailAction.archive);
-    held.release();
+    release();
     await searching;
     const result = () =>
       required(
@@ -892,11 +878,7 @@ describe('organizing Microsoft mail through Graph', () => {
       graph.deliver({ conversation, folder: 'deleteditems' });
     }
     const omitted = graph.deliver(reply);
-    const held = heldSearch(graph);
-    const inbox = createInboxStore(held.native, {
-      provider: 'microsoft-graph',
-    });
-    await inbox.load();
+    const { inbox, release } = await heldSearch(graph);
     const thread = () =>
       threadMessages(inbox.getSnapshot(), original).map(({ id }) => id);
 
@@ -904,7 +886,7 @@ describe('organizing Microsoft mail through Graph', () => {
     await vi.waitFor(() => expect(graph.searches).toHaveLength(1));
     graph.move(moved, 'deleteditems');
     await expect(inbox.findThread(original)).resolves.toBe('incomplete');
-    held.release();
+    release();
     await searching;
     expect(thread()).toStrictEqual([omitted, original]);
 
@@ -926,18 +908,14 @@ describe('organizing Microsoft mail through Graph', () => {
       folder: 'archive',
       conversation: 'plan',
     });
-    const held = heldSearch(graph);
-    const inbox = createInboxStore(held.native, {
-      provider: 'microsoft-graph',
-    });
-    await inbox.load();
+    const { inbox, release } = await heldSearch(graph);
     const searching = inbox.searchGmail('quarterly');
     await inbox.searchGmail('quarterly');
     // The first search answered both archived messages; before its answer arrives, another
     // client deletes one and a complete Thread read no longer finds it.
     graph.purge(removed);
     await expect(inbox.findThread(kept)).resolves.toBe('complete');
-    held.release();
+    release();
     await searching;
     expect(ready(inbox.getSnapshot()).found?.map(({ id }) => id)).toStrictEqual(
       [kept],

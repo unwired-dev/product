@@ -54,7 +54,7 @@ describe('profile-scoped reading', () => {
     await registration.addMailbox('gmail', true);
     gmail.alex.deliver({ subject: 'Quarterly plan', at: at(1) });
     gmail.other.deliver({ subject: 'Quarterly budget', at: at(2) });
-    // Registration as if Other belonged to a second Mail Profile, which no host can create yet.
+    // Registration as if Other belonged to a second Mail Profile.
     let ownership: ReadonlyMap<string, string> = new Map([[other, 'work']]);
     const moved = new Set<() => void>();
     const owned: Parameters<typeof createMailboxes>[1] = {

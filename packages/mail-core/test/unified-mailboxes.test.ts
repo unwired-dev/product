@@ -616,7 +616,6 @@ describe('unified mailboxes across connections', () => {
     expect(unifiedFolders(read(), 'TRASH')).toStrictEqual(['Bin']);
 
     // A server All folder still keeps the connection out, whatever was chosen.
-    imap.addFolder('Bin');
     imap.addFolder('All Mail', ['all']);
     await inbox.load();
     expect(unifiedFolders(read(), allMail)).toBeUndefined();

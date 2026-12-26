@@ -75,6 +75,46 @@ const splitRound = (graph: ReturnType<typeof createSyntheticGraph>) => {
   };
 };
 
+type GraphNative = ReturnType<typeof createSyntheticGraph>['native'];
+
+// Interrupts the round's first continuation once, before the provider answers.
+const interruptedOnce = (native: GraphNative): GraphNative => {
+  let interrupted = false;
+  return {
+    ...native,
+    graphRequest: (url, scope) => {
+      if (!interrupted && url.includes('$skiptoken=rest')) {
+        interrupted = true;
+        return Promise.reject(
+          Object.assign(new Error('Synthetic interruption'), {
+            code: 'unavailable',
+          }),
+        );
+      }
+      return native.graphRequest(url, scope);
+    },
+  };
+};
+
+// Microsoft store options that record one field of the messages in each reported arrival.
+const collecting = (field: 'id' | 'subject') => {
+  const arrivals: string[][] = [];
+  return {
+    arrivals,
+    options: {
+      provider: 'microsoft-graph' as const,
+      arrived: (
+        messages: ReadonlyArray<{
+          readonly id: string;
+          readonly subject: string;
+        }>,
+      ) => {
+        arrivals.push(messages.map((message) => message[field]));
+      },
+    },
+  };
+};
+
 describe('new Inbox notifications for Microsoft mail', () => {
   it('reports only unread mail newly arriving in the Inbox, once each, after its delta page commits', async () => {
     expect.hasAssertions();
@@ -150,32 +190,8 @@ describe('new Inbox notifications for Microsoft mail', () => {
     try {
       const graph = createSyntheticGraph();
       const round = splitRound(graph);
-      let interrupted = false;
-      const native = {
-        ...round.native,
-        graphRequest: (
-          url: string,
-          scope: Parameters<typeof graph.native.graphRequest>[1],
-        ) => {
-          // oxlint-disable-next-line vitest/no-conditional-in-test -- Interrupt only the round's first continuation, before the provider answers.
-          if (!interrupted && url.includes('$skiptoken=rest')) {
-            interrupted = true;
-            return Promise.reject(
-              Object.assign(new Error('Synthetic interruption'), {
-                code: 'unavailable',
-              }),
-            );
-          }
-          return round.native.graphRequest(url, scope);
-        },
-      };
-      const arrivals: string[][] = [];
-      const options = {
-        provider: 'microsoft-graph' as const,
-        arrived: (messages: ReadonlyArray<{ readonly subject: string }>) => {
-          arrivals.push(messages.map(({ subject }) => subject));
-        },
-      };
+      const native = interruptedOnce(round.native);
+      const { arrivals, options } = collecting('subject');
       const inbox = createInboxStore(native, options);
       await inbox.load();
       vi.setSystemTime(at(10));
@@ -214,13 +230,8 @@ describe('new Inbox notifications for Microsoft mail', () => {
         }),
       );
       const round = splitRound(graph);
-      const arrivals: string[][] = [];
-      const inbox = createInboxStore(round.native, {
-        provider: 'microsoft-graph',
-        arrived: (messages) => {
-          arrivals.push(messages.map(({ subject }) => subject));
-        },
-      });
+      const { arrivals, options } = collecting('subject');
+      const inbox = createInboxStore(round.native, options);
       await inbox.load();
       // A change to the dropped message is not new mail.
       const [dropped = ''] = listed;
@@ -249,32 +260,8 @@ describe('new Inbox notifications for Microsoft mail', () => {
     expect.hasAssertions();
     const graph = createSyntheticGraph({ messages: cacheLimit });
     const round = splitRound(graph);
-    const arrivals: string[][] = [];
-    let interrupted = false;
-    const native = {
-      ...round.native,
-      graphRequest: (
-        url: string,
-        scope: Parameters<typeof graph.native.graphRequest>[1],
-      ) => {
-        // oxlint-disable-next-line vitest/no-conditional-in-test -- Interrupt after the refill commits, before the next delta page.
-        if (!interrupted && url.includes('$skiptoken=rest')) {
-          interrupted = true;
-          return Promise.reject(
-            Object.assign(new Error('Synthetic interruption'), {
-              code: 'unavailable',
-            }),
-          );
-        }
-        return round.native.graphRequest(url, scope);
-      },
-    };
-    const options = {
-      provider: 'microsoft-graph' as const,
-      arrived: (messages: ReadonlyArray<{ readonly id: string }>): void => {
-        arrivals.push(messages.map(({ id }) => id));
-      },
-    };
+    const native = interruptedOnce(round.native);
+    const { arrivals, options } = collecting('id');
     const inbox = createInboxStore(native, options);
     await inbox.load();
     const [firstMessage] = pair(ready(inbox.getSnapshot()).messages);
@@ -307,13 +294,8 @@ describe('new Inbox notifications for Microsoft mail', () => {
       }),
     );
     const round = splitRound(graph);
-    const arrivals: string[][] = [];
-    const inbox = createInboxStore(round.native, {
-      provider: 'microsoft-graph',
-      arrived: (messages) => {
-        arrivals.push(messages.map(({ id }) => id));
-      },
-    });
+    const { arrivals, options } = collecting('id');
+    const inbox = createInboxStore(round.native, options);
     await inbox.load();
     const removed = ready(inbox.getSnapshot()).messages.slice(0, 2);
     for (const { id } of removed) {
@@ -339,19 +321,11 @@ describe('new Inbox notifications for Microsoft mail', () => {
     const at = (minute: number) => Date.UTC(2026, 9, 1, 9, minute);
     const graph = createSyntheticGraph({ pageSize: 100 });
     const unlisted = graph.deliver({ subject: 'Unlisted', at: at(0) - 1000 });
-    for (const index of Array.from(
-      { length: cacheLimit + 1 },
-      (_, value) => value,
-    )) {
+    for (let index = 0; index <= cacheLimit; index += 1) {
       graph.deliver({ subject: `Listed ${index}`, at: at(0) + index * 1000 });
     }
-    const arrivals: string[][] = [];
-    const inbox = createInboxStore(graph.native, {
-      provider: 'microsoft-graph',
-      arrived: (messages) => {
-        arrivals.push(messages.map(({ subject }) => subject));
-      },
-    });
+    const { arrivals, options } = collecting('subject');
+    const inbox = createInboxStore(graph.native, options);
     await inbox.load();
     const [archived] = pair(ready(inbox.getSnapshot()).messages);
     // Named by the same delta round that settles the archive and refills the cache.
@@ -391,13 +365,7 @@ describe('new Inbox notifications for Microsoft mail', () => {
         return graph.native.graphRequest(url, scope);
       },
     };
-    const arrivals: string[][] = [];
-    const options = {
-      provider: 'microsoft-graph' as const,
-      arrived: (messages: ReadonlyArray<{ readonly subject: string }>) => {
-        arrivals.push(messages.map(({ subject }) => subject));
-      },
-    };
+    const { arrivals, options } = collecting('subject');
     const archive = async (interrupt = false) => {
       const inbox = createInboxStore(native, options);
       await inbox.load();
@@ -451,13 +419,7 @@ describe('new Inbox notifications for Microsoft mail', () => {
         return reply;
       },
     };
-    const arrivals: string[][] = [];
-    const options = {
-      provider: 'microsoft-graph' as const,
-      arrived: (messages: ReadonlyArray<{ readonly id: string }>) => {
-        arrivals.push(messages.map(({ id }) => id));
-      },
-    };
+    const { arrivals, options } = collecting('id');
     const first = createInboxStore(native, options);
     const second = createInboxStore(native, options);
     await Promise.all([first.load(), second.load()]);
@@ -476,13 +438,8 @@ describe('new Inbox notifications for Microsoft mail', () => {
       graph.deliver({ subject: `Listed ${index}`, at: at(index) });
     }
     const round = splitRound(graph);
-    const arrivals: string[][] = [];
-    const inbox = createInboxStore(round.native, {
-      provider: 'microsoft-graph',
-      arrived: (messages) => {
-        arrivals.push(messages.map(({ id }) => id));
-      },
-    });
+    const { arrivals, options } = collecting('id');
+    const inbox = createInboxStore(round.native, options);
     await inbox.load();
     const oldest = ready(inbox.getSnapshot()).messages.at(-1);
     assert.ok(oldest !== undefined);
@@ -522,13 +479,7 @@ describe('new Inbox notifications for Microsoft mail', () => {
         return reply;
       },
     };
-    const arrivals: string[][] = [];
-    const options = {
-      provider: 'microsoft-graph' as const,
-      arrived: (messages: ReadonlyArray<{ readonly id: string }>) => {
-        arrivals.push(messages.map(({ id }) => id));
-      },
-    };
+    const { arrivals, options } = collecting('id');
     const slow = createInboxStore(native, options);
     const fast = createInboxStore(fastRound.native, options);
     const loading = slow.load();

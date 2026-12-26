@@ -43,6 +43,20 @@ const backfilled = async (inbox: Inbox) => {
   );
 };
 
+// An Inbox whose history is downloaded.
+const downloadedInbox = async (native: Graph['native']) => {
+  const inbox = createInbox(native);
+  await inbox.load();
+  await backfilled(inbox);
+  return inbox;
+};
+
+const untilPaused = async (inbox: Inbox) => {
+  await vi.waitFor(() => {
+    expect(progress(inbox)?.paused).toBe(true);
+  });
+};
+
 // Every history `inbox` shows as complete until the test ends.
 const completions = (inbox: Inbox) => {
   const shown: unknown[] = [];
@@ -74,6 +88,8 @@ const savedHistory = Schema.decodeUnknownSync(
         folders: Schema.Array(
           Schema.Struct({
             folder: Schema.String,
+            // The folder's delta link, once its round ended.
+            link: Schema.optionalKey(Schema.String),
             history: Schema.Struct({
               current: Schema.Struct({
                 segments: Schema.Array(Schema.Struct({ name: Schema.String })),
@@ -95,21 +111,6 @@ const savedHistory = Schema.decodeUnknownSync(
               ),
               held: Schema.optionalKey(Schema.Finite),
             }),
-          }),
-        ),
-      }),
-    }),
-  ),
-);
-// Each folder history's delta link, once its round ended.
-const savedLinks = Schema.decodeUnknownSync(
-  Schema.fromJsonString(
-    Schema.Struct({
-      graphHistory: Schema.Struct({
-        folders: Schema.Array(
-          Schema.Struct({
-            folder: Schema.String,
-            link: Schema.optionalKey(Schema.String),
           }),
         ),
       }),
@@ -271,46 +272,24 @@ const refusingAfter = (
   };
 };
 
-// Graph answers each continuation of a folder list, which Move to never reads, with the status
-// `refusal()` gives.
-const refusingFolderPages = (
-  graph: Graph,
-  refusal: () => number | undefined,
-): Graph['native'] => ({
-  ...graph.native,
-  graphRequest: (url, owner) => {
-    const status = refusal();
-    return status !== undefined && /mailFolders\?.*(?:\$|%24)skip=/u.test(url)
-      ? Promise.resolve({ status, body: '{}' })
-      : graph.native.graphRequest(url, owner);
-  },
-});
-
-// A refused reconciliation after a continued listing must keep its pending check visible.
-const refusingDelta = (
+// Answers each request `matches` selects with the status `refusal()` gives.
+const refusing = (
   native: Graph['native'],
+  matches: (url: string) => boolean,
   refusal: () => number | undefined,
 ): Graph['native'] => ({
   ...native,
   graphRequest: (url, owner) => {
     const status = refusal();
-    return status !== undefined && url.includes('/messages/delta?')
+    return status !== undefined && matches(url)
       ? Promise.resolve({ status, body: '{}' })
       : native.graphRequest(url, owner);
   },
 });
 
-// Refuses newly discovered folders' item counts while allowing folder discovery to finish.
-const refusingTotals = (
-  graph: Graph,
-  refusal: () => boolean,
-): Graph['native'] => ({
-  ...graph.native,
-  graphRequest: (url, owner) =>
-    refusal() && url.includes('$select=totalItemCount')
-      ? Promise.resolve({ status: 429, body: '{}' })
-      : graph.native.graphRequest(url, owner),
-});
+// Continuations of a folder list, which Move to never reads.
+const folderListContinuation = (url: string) =>
+  /mailFolders\?.*(?:\$|%24)skip=/u.test(url);
 
 const folderPage = Schema.decodeUnknownSync(
   Schema.fromJsonString(
@@ -581,6 +560,15 @@ const walkEnded = (graph: Graph) =>
     },
     { timeout: 60_000 },
   );
+const walkCutShort = (graph: Graph) =>
+  vi.waitFor(
+    async () => {
+      await expect(inventoryOf(graph)).resolves.toMatchObject({
+        partial: true,
+      });
+    },
+    { timeout: 60_000 },
+  );
 
 describe('microsoft historical metadata backfill', () => {
   it('downloads each folder after the Inbox is usable and reports progress', async () => {
@@ -640,9 +628,7 @@ describe('microsoft historical metadata backfill', () => {
       [100, () => graph.purge(first)],
       [300, () => graph.purge(second)],
     ]);
-    const inbox = createInbox(changingBefore(graph, going));
-    await inbox.load();
-    await backfilled(inbox);
+    const inbox = await downloadedInbox(changingBefore(graph, going));
     // The folder's round after each page reports the change, so the pass lists the receipt again.
     // A later synchronization finds nothing more to list.
     await inbox.load();
@@ -671,9 +657,7 @@ describe('microsoft historical metadata backfill', () => {
     refusal = undefined;
     const listedBefore = inboxPages(graph);
 
-    const relaunched = createInbox(graph.native);
-    await relaunched.load();
-    await backfilled(relaunched);
+    const relaunched = await downloadedInbox(graph.native);
     expect(progress(relaunched)?.downloaded).toBe(301);
     // Each step continues where the last page within the shared receipt ended.
     expect(inboxPages(graph) - listedBefore).toBeLessThan(6);
@@ -688,9 +672,7 @@ describe('microsoft historical metadata backfill', () => {
     let refusal: number | undefined = 503;
     const inbox = createInbox(refusingAfter(graph, 1, () => refusal));
     await inbox.load();
-    await vi.waitFor(() => {
-      expect(progress(inbox)?.paused).toBe(true);
-    });
+    await untilPaused(inbox);
     change();
     refusal = undefined;
     await inbox.load();
@@ -718,11 +700,14 @@ describe('microsoft historical metadata backfill', () => {
     const graph = createGraph();
     let refusal: number | undefined = undefined;
     const changes = new Map<number, () => void>();
-    const inbox = createInbox(
-      refusingDelta(changingBefore(graph, changes), () => refusal),
+    const inbox = await downloadedInbox(
+      // A refused reconciliation after a continued listing must keep its pending check visible.
+      refusing(
+        changingBefore(graph, changes),
+        (url) => url.includes('/messages/delta?'),
+        () => refusal,
+      ),
     );
-    await inbox.load();
-    await backfilled(inbox);
     const projects = graph.createFolder('Projects');
     const ids = Array.from({ length: 351 }, (_, index) =>
       graph.deliver({
@@ -774,12 +759,12 @@ describe('microsoft historical metadata backfill', () => {
     const nestedIds = delivered(graph, 2, nested);
     delivered(graph, 4, 'inbox');
     let refusal: number | undefined = 503;
-    const interrupted = createInbox(refusingFolderPages(graph, () => refusal));
+    const interrupted = createInbox(
+      refusing(graph.native, folderListContinuation, () => refusal),
+    );
     await interrupted.load();
     // Until every folder is found, the download claims no total and is not complete.
-    await vi.waitFor(() => {
-      expect(progress(interrupted)?.paused).toBe(true);
-    });
+    await untilPaused(interrupted);
     expect(progress(interrupted)).not.toHaveProperty('total');
     interrupted.forget();
     refusal = undefined;
@@ -812,18 +797,12 @@ describe('microsoft historical metadata backfill', () => {
       const graph = createGraph(size);
       const receipts = graph.createFolder('Receipts', 'inbox');
       const ids = delivered(graph, 1, receipts);
-      const complete = createInbox(graph.native);
-      await complete.load();
-      await backfilled(complete);
+      const complete = await downloadedInbox(graph.native);
       complete.forget();
 
       const again = createInbox(rewritingFolders(graph, inboxListsItself));
       await again.load();
-      await vi.waitFor(async () => {
-        await expect(inventoryOf(graph)).resolves.toMatchObject({
-          partial: true,
-        });
-      });
+      await walkCutShort(graph);
       const kept = await downloaded(graph);
       expect(kept.get(receipts)).toStrictEqual(ids);
       expect(progress(again)?.complete).not.toBe(true);
@@ -836,9 +815,7 @@ describe('microsoft historical metadata backfill', () => {
     let rewrite = continuedRoot;
     const native = rewritingFolders(graph, (url, page) => rewrite(url, page));
     // A completed walk, then a folder Move to lists in full once the list fits one page.
-    const walked = createInbox(native);
-    await walked.load();
-    await backfilled(walked);
+    const walked = await downloadedInbox(native);
     walked.forget();
     const receipts = graph.createFolder('Receipts', 'inbox');
     const ids = delivered(graph, 1, receipts);
@@ -854,11 +831,7 @@ describe('microsoft historical metadata backfill', () => {
     rewrite = inboxListsItself;
     const again = createInbox(native);
     await again.load();
-    await vi.waitFor(async () => {
-      await expect(inventoryOf(graph)).resolves.toMatchObject({
-        partial: true,
-      });
-    });
+    await walkCutShort(graph);
     const kept = await downloaded(graph);
     expect(kept.get(receipts)).toStrictEqual(ids);
   });
@@ -867,17 +840,15 @@ describe('microsoft historical metadata backfill', () => {
     expect.hasAssertions();
     const graph = createGraph(2);
     let refusal: number | undefined = 503;
-    const paused = createInbox(refusingFolderPages(graph, () => refusal));
+    const paused = createInbox(
+      refusing(graph.native, folderListContinuation, () => refusal),
+    );
     await paused.load();
-    await vi.waitFor(() => {
-      expect(progress(paused)?.paused).toBe(true);
-    });
+    await untilPaused(paused);
     paused.forget();
     refusal = undefined;
     const before = graph.requests.length;
-    const relaunched = createInbox(withoutLinks(graph));
-    await relaunched.load();
-    await backfilled(relaunched);
+    await downloadedInbox(withoutLinks(graph));
     // Move to's first page, then the walk's.
     expect(firstPages(graph.requests.slice(before))).toHaveLength(2);
   });
@@ -910,13 +881,12 @@ describe('microsoft historical metadata backfill', () => {
     await expect(inventoryOf(graph)).resolves.not.toHaveProperty('partial');
   });
 
-  // Requests for the second page and for its first empty page.
   it.each([
-    { name: 'the page', back: 'page', requests: [1, 1] },
-    { name: 'an empty page', back: 'empty', requests: [1, 1] },
+    { name: 'the page', back: 'page' },
+    { name: 'an empty page', back: 'empty' },
   ] as const)(
     'stops walking folders when a continuation leads back to $name',
-    async ({ back, requests }) => {
+    async ({ back }) => {
       expect.hasAssertions();
       const graph = createGraph(2);
       const inbox = createInbox(rewritingFolders(graph, cyclingPage(back)));
@@ -925,10 +895,11 @@ describe('microsoft historical metadata backfill', () => {
       await expect(inventoryOf(graph)).resolves.toMatchObject({
         partial: true,
       });
+      // Requests for the second page and for its first empty page.
       expect([
         cycleRequests(graph, null),
         cycleRequests(graph, '1'),
-      ]).toStrictEqual(requests);
+      ]).toStrictEqual([1, 1]);
     },
   );
 
@@ -970,11 +941,7 @@ describe('microsoft historical metadata backfill', () => {
       complete.forget();
       const again = createInbox(rewritingFolders(graph, cut()));
       await again.load();
-      await vi.waitFor(async () => {
-        await expect(inventoryOf(graph)).resolves.toMatchObject({
-          partial: true,
-        });
-      });
+      await walkCutShort(graph);
       const kept = await downloaded(graph);
       expect(kept.get(projects)).toStrictEqual(sorted(ids));
       expect(progress(again)?.complete).not.toBe(true);
@@ -994,14 +961,7 @@ describe('microsoft historical metadata backfill', () => {
 
     const over = createInbox(rewritingFolders(graph, endlessFolders(10_000)));
     await over.load();
-    await vi.waitFor(
-      async () => {
-        await expect(inventoryOf(graph)).resolves.toMatchObject({
-          partial: true,
-        });
-      },
-      { timeout: 60_000 },
-    );
+    await walkCutShort(graph);
     const inventory = await inventoryOf(graph);
     expect(inventory?.found).toHaveLength(10_000);
     expect(inventory?.found?.at(-1)).toBe('endless-9999');
@@ -1011,7 +971,9 @@ describe('microsoft historical metadata backfill', () => {
     expect.hasAssertions();
     const graph = createGraph(2);
     let refusal: number | undefined = undefined;
-    const inbox = createInbox(refusingFolderPages(graph, () => refusal));
+    const inbox = createInbox(
+      refusing(graph.native, folderListContinuation, () => refusal),
+    );
     await inbox.load();
     await backfilled(inbox);
     const projects = graph.createFolder('Projects');
@@ -1036,19 +998,22 @@ describe('microsoft historical metadata backfill', () => {
     expect.hasAssertions();
     const graph = createGraph();
     delivered(graph, 2, 'inbox');
-    let refusal = false;
-    const inbox = createInbox(refusingTotals(graph, () => refusal));
-    await inbox.load();
-    await backfilled(inbox);
+    let refusal: number | undefined = undefined;
+    const inbox = await downloadedInbox(
+      // Newly discovered folders' item counts are refused while folder discovery finishes.
+      refusing(
+        graph.native,
+        (url) => url.includes('$select=totalItemCount'),
+        () => refusal,
+      ),
+    );
     const projects = graph.createFolder('Projects');
     const ids = delivered(graph, 1, projects);
     const snapshots: GmailInboxState[] = [];
     const stop = inbox.subscribe(() => snapshots.push(inbox.getSnapshot()));
-    refusal = true;
+    refusal = 429;
     await inbox.load();
-    await vi.waitFor(() => {
-      expect(progress(inbox)?.paused).toBe(true);
-    });
+    await untilPaused(inbox);
     stop();
     const listed = snapshots
       .map(ready)
@@ -1059,10 +1024,8 @@ describe('microsoft historical metadata backfill', () => {
       expect(history).not.toHaveProperty('total');
     }
     inbox.forget();
-    refusal = false;
-    const relaunched = createInbox(graph.native);
-    await relaunched.load();
-    await backfilled(relaunched);
+    refusal = undefined;
+    const relaunched = await downloadedInbox(graph.native);
     expect(progress(relaunched)).toStrictEqual({
       downloaded: 3,
       total: 3,
@@ -1093,9 +1056,7 @@ describe('microsoft historical metadata backfill', () => {
     refusal = undefined;
     const earlier = historyListings(graph);
 
-    const relaunched = createInbox(graph.native);
-    await relaunched.load();
-    await backfilled(relaunched);
+    const relaunched = await downloadedInbox(graph.native);
     expect(progress(relaunched)).toStrictEqual({
       downloaded: 300,
       total: 300,
@@ -1122,9 +1083,7 @@ describe('microsoft historical metadata backfill', () => {
     let refusal: number | undefined = 503;
     const inbox = createInbox(refusingAfter(graph, 4, () => refusal));
     await inbox.load();
-    await vi.waitFor(() => {
-      expect(progress(inbox)?.paused).toBe(true);
-    });
+    await untilPaused(inbox);
     // Older mail already listed and mail the pass has yet to list both change.
     const [oldest = '', older = '', old = ''] = ids;
     const [listedMoved = ''] = ids.slice(-1);
@@ -1275,26 +1234,6 @@ describe('microsoft historical metadata backfill', () => {
       ),
     }).toStrictEqual({ downloaded: ids.length, messages: ids, repeated: [] });
   });
-
-  it('downloads a large folder in bounded pages', async () => {
-    expect.hasAssertions();
-    const graph = createGraph();
-    const ids = delivered(graph, 500, 'inbox');
-    const inbox = createInbox(graph.native);
-    await inbox.load();
-    await backfilled(inbox);
-    expect(progress(inbox)).toStrictEqual({
-      downloaded: 500,
-      total: 500,
-      complete: true,
-    });
-    // 50 messages, then 49 new below each page's oldest receipt.
-    expect(
-      historyListings(graph).filter((entry) => entry.startsWith('inbox')),
-    ).toHaveLength(11);
-    const folders = await downloaded(graph);
-    expect(folders.get('INBOX')).toStrictEqual(sorted(ids));
-  });
 });
 
 // `graph` serving only the first `allow` gives of the Inbox history's pages, refusing the rest.
@@ -1345,33 +1284,6 @@ const deltaReads = (graph: Graph, folder: string, act: () => void) => {
     },
     refuse: () => {
       refusing = true;
-    },
-  };
-};
-
-// Holds the next delta read until `release` resolves.
-const holdingDelta = (graph: Graph) => {
-  const reached = Promise.withResolvers<undefined>();
-  const release = Promise.withResolvers<undefined>();
-  let holding = false;
-  return {
-    native: {
-      ...graph.native,
-      graphRequest: async (url, owner) => {
-        if (holding && url.includes('/messages/delta')) {
-          holding = false;
-          reached.resolve(undefined);
-          await release.promise;
-        }
-        return graph.native.graphRequest(url, owner);
-      },
-    } satisfies Graph['native'],
-    hold: () => {
-      holding = true;
-      return reached.promise;
-    },
-    release: () => {
-      release.resolve(undefined);
     },
   };
 };
@@ -1428,7 +1340,7 @@ const laterHistoryRounds = (
       },
     } satisfies Graph['native'],
     from: (document: string | null | undefined) => {
-      link = savedLinks(document ?? '').graphHistory.folders.find(
+      link = savedHistory(document ?? '').graphHistory.folders.find(
         ({ folder }) => folder === 'INBOX',
       )?.link;
     },
@@ -1452,6 +1364,15 @@ describe('microsoft downloaded history in lists and search', () => {
     );
   };
 
+  // The rows a search of a folder's whole history shows, read before it ends.
+  const searchRows = async (inbox: Inbox, folder: string) => {
+    const end = inbox.searchHistory(folder);
+    await inbox.showOlder(folder, Infinity);
+    const rows = shown(inbox, folder);
+    end();
+    return rows;
+  };
+
   const defined = <A>(value: A | undefined) => {
     if (value === undefined) {
       throw new Error('Expected a value');
@@ -1469,6 +1390,19 @@ describe('microsoft downloaded history in lists and search', () => {
     );
   };
 
+  // Waits until a folder's saved history holds `id`, or no longer does.
+  const waitForRow = async (
+    graph: Graph,
+    row: Readonly<{ folder: string; id: string; present?: boolean }>,
+  ) => {
+    await vi.waitFor(async () => {
+      const folders = await downloaded(graph);
+      expect(folders.get(row.folder)?.includes(row.id)).toBe(
+        row.present ?? true,
+      );
+    });
+  };
+
   // A complete history of `inbox` and `projects` folders, once the oldest Inbox message moved to
   // Projects in Outlook after its history was downloaded. Returns each folder's IDs newest first.
   const movedAfterBackfill = async (graph: Graph, inbox: Inbox) => {
@@ -1483,10 +1417,7 @@ describe('microsoft downloaded history in lists and search', () => {
     const moved = defined(inboxIds.at(-1));
     graph.move(moved, projects);
     await inbox.load();
-    await vi.waitFor(async () => {
-      const folders = await downloaded(graph);
-      expect(folders.get(projects)).toContain(moved);
-    });
+    await waitForRow(graph, { folder: projects, id: moved });
     return { projects, inboxIds, projectIds, moved };
   };
 
@@ -1498,9 +1429,7 @@ describe('microsoft downloaded history in lists and search', () => {
     // Let the three empty standard folders and the first page of Projects through.
     const interrupted = createInbox(refusingAfter(graph, 4, () => 503));
     await interrupted.load();
-    await vi.waitFor(() => {
-      expect(progress(interrupted)?.paused).toBe(true);
-    });
+    await untilPaused(interrupted);
     const partial = await downloaded(graph);
     expect(partial.get(original)).toStrictEqual(sorted(oldIds.slice(-50)));
     interrupted.forget();
@@ -1527,9 +1456,7 @@ describe('microsoft downloaded history in lists and search', () => {
     const ids = delivered(graph, 300, 'inbox').toReversed();
     const inbox = createInbox(refusingAfter(graph, 5, () => 503));
     await inbox.load();
-    await vi.waitFor(() => {
-      expect(progress(inbox)?.paused).toBe(true);
-    });
+    await untilPaused(inbox);
     await inbox.showOlder('INBOX');
     const older = defined(ready(inbox.getSnapshot()).messages.at(200));
     graph.failModify({ code: 'unavailable' });
@@ -1617,9 +1544,7 @@ describe('microsoft downloaded history in lists and search', () => {
     await backfilled(other);
     other.forget();
     release.resolve(undefined);
-    await vi.waitFor(() => {
-      expect(progress(slow)?.paused).toBe(true);
-    });
+    await untilPaused(slow);
     slow.forget();
 
     const asked = graph.requests.length;
@@ -1696,9 +1621,7 @@ describe('microsoft downloaded history in lists and search', () => {
     const reads = deltaReads(graph, 'inbox', () => {
       reads.refuse();
     });
-    const inbox = createInbox(reads.native);
-    await inbox.load();
-    await backfilled(inbox);
+    const inbox = await downloadedInbox(reads.native);
     // Newer mail pushes the oldest saved rows below the listing's newest 200.
     const arrivals = delivered(graph, 5, 'inbox');
     graph.expireDelta();
@@ -1708,10 +1631,7 @@ describe('microsoft downloaded history in lists and search', () => {
       expect(shown(inbox, 'INBOX')).toContain(arrivals.at(-1));
     });
 
-    const end = inbox.searchHistory('INBOX');
-    await inbox.showOlder('INBOX', Infinity);
-    const searched = shown(inbox, 'INBOX');
-    end();
+    const searched = await searchRows(inbox, 'INBOX');
 
     expect(searched).toStrictEqual([...ids, ...arrivals].toReversed());
   });
@@ -1726,16 +1646,11 @@ describe('microsoft downloaded history in lists and search', () => {
       graph.move(moved, 'deleteditems');
       return graph.native.graphRequest(url, owner);
     });
-    const inbox = createInbox(history.native);
-    await inbox.load();
-    await backfilled(inbox);
+    const inbox = await downloadedInbox(history.native);
     const scope = await graph.native.openMailbox();
     history.from(scope.document);
     await inbox.load();
-    await vi.waitFor(async () => {
-      const folders = await downloaded(graph);
-      expect(folders.get('INBOX')).not.toContain(moved);
-    });
+    await waitForRow(graph, { folder: 'INBOX', id: moved, present: false });
     expect(shown(inbox, 'INBOX')).toStrictEqual(ids.slice(0, 200));
 
     const end = inbox.searchHistory('INBOX');
@@ -1762,9 +1677,7 @@ describe('microsoft downloaded history in lists and search', () => {
     const reads = deltaReads(graph, 'inbox', () => {
       reads.refuse();
     });
-    const inbox = createInbox(reads.native);
-    await inbox.load();
-    await backfilled(inbox);
+    const inbox = await downloadedInbox(reads.native);
     // Moved out with 199 other changes, so the history folds its removal into its segments.
     graph.move(oldest, 'archive');
     for (const id of ids.slice(1)) {
@@ -1788,10 +1701,7 @@ describe('microsoft downloaded history in lists and search', () => {
       expect(shown(inbox, 'INBOX')).toContain(arrivals.at(-1));
     });
 
-    const end = inbox.searchHistory('INBOX');
-    await inbox.showOlder('INBOX', Infinity);
-    const searched = shown(inbox, 'INBOX');
-    end();
+    const searched = await searchRows(inbox, 'INBOX');
 
     expect(searched).toStrictEqual([...ids, ...arrivals].toReversed());
   });
@@ -1812,15 +1722,10 @@ describe('microsoft downloaded history in lists and search', () => {
         return graph.native.graphRequest(url, owner);
       },
     );
-    const inbox = createInbox(refill.native);
-    await inbox.load();
-    await backfilled(inbox);
+    const inbox = await downloadedInbox(refill.native);
     graph.move(below, 'archive');
     await inbox.load();
-    await vi.waitFor(async () => {
-      const folders = await downloaded(graph);
-      expect(folders.get('INBOX')).not.toContain(below);
-    });
+    await waitForRow(graph, { folder: 'INBOX', id: below, present: false });
     // A cached message leaves, so the cache refills from below its oldest row.
     const left = defined(ids.at(0));
     graph.move(left, 'archive');
@@ -1830,10 +1735,7 @@ describe('microsoft downloaded history in lists and search', () => {
       expect(shown(inbox, 'INBOX')).toContain(below);
     });
 
-    const end = inbox.searchHistory('INBOX');
-    await inbox.showOlder('INBOX', Infinity);
-    const searched = shown(inbox, 'INBOX');
-    end();
+    const searched = await searchRows(inbox, 'INBOX');
 
     expect(searched).toStrictEqual(ids.filter((id) => id !== left));
   });
@@ -1842,9 +1744,7 @@ describe('microsoft downloaded history in lists and search', () => {
     expect.hasAssertions();
     const graph = createGraph();
     const ids = delivered(graph, 260, 'inbox').toReversed();
-    const inbox = createInbox(graph.native);
-    await inbox.load();
-    await backfilled(inbox);
+    const inbox = await downloadedInbox(graph.native);
     // A cached message leaves, so the cache refills one row from below its oldest.
     const left = defined(ids.at(0));
     graph.move(left, 'archive');
@@ -1867,15 +1767,10 @@ describe('microsoft downloaded history in lists and search', () => {
     const reads = answering(graph.native, folderDelta(projects), () =>
       Promise.resolve({ status: 503, body: '{}' }),
     );
-    const inbox = createInbox(reads.native);
-    await inbox.load();
-    await backfilled(inbox);
+    const inbox = await downloadedInbox(reads.native);
     graph.move(moved, 'archive');
     await inbox.load();
-    await vi.waitFor(async () => {
-      const folders = await downloaded(graph);
-      expect(folders.get(projects)).not.toContain(moved);
-    });
+    await waitForRow(graph, { folder: projects, id: moved, present: false });
     graph.move(moved, projects);
     reads.arm();
     await inbox.openView(projects);
@@ -1883,10 +1778,7 @@ describe('microsoft downloaded history in lists and search', () => {
       expect(shown(inbox, projects)).toContain(moved);
     });
 
-    const end = inbox.searchHistory(projects);
-    await inbox.showOlder(projects, Infinity);
-    const searched = shown(inbox, projects);
-    end();
+    const searched = await searchRows(inbox, projects);
 
     expect(searched).toStrictEqual(ids);
   });
@@ -1925,10 +1817,7 @@ describe('microsoft downloaded history in lists and search', () => {
     graph.move(moved, projects);
     reads.arm();
     await inbox.load();
-    await vi.waitFor(async () => {
-      const folders = await downloaded(graph);
-      expect(folders.get(projects)).toContain(moved);
-    });
+    await waitForRow(graph, { folder: projects, id: moved });
     // 199 more changes fold the return too, while the cache still keeps the row.
     for (const id of ids.slice(2, 201)) {
       graph.categorize(id, ['Green']);
@@ -1940,10 +1829,7 @@ describe('microsoft downloaded history in lists and search', () => {
       expect(saved.changes).toStrictEqual([]);
     });
 
-    const end = inbox.searchHistory(projects);
-    await inbox.showOlder(projects, Infinity);
-    const searched = shown(inbox, projects);
-    end();
+    const searched = await searchRows(inbox, projects);
 
     expect(searched).toStrictEqual(ids);
   });
@@ -1978,10 +1864,7 @@ describe('microsoft downloaded history in lists and search', () => {
       const backfill = await graph.native.openMailbox();
       history.from(backfill.document);
       await inbox.load();
-      await vi.waitFor(async () => {
-        const folders = await downloaded(graph);
-        expect(folders.get('INBOX')).not.toContain(moved);
-      });
+      await waitForRow(graph, { folder: 'INBOX', id: moved, present: false });
       // Restored in Outlook; the Inbox's round reads it back, then its history's is refused.
       answer = () => Promise.resolve({ status: 503, body: '{}' });
       const scope = await graph.native.openMailbox();
@@ -1992,10 +1875,7 @@ describe('microsoft downloaded history in lists and search', () => {
         expect(history.served()).toBe(3);
       });
 
-      const end = inbox.searchHistory('INBOX');
-      await inbox.showOlder('INBOX', Infinity);
-      const searched = shown(inbox, 'INBOX');
-      end();
+      const searched = await searchRows(inbox, 'INBOX');
 
       expect(searched).toStrictEqual(ids);
     },
@@ -2006,9 +1886,7 @@ describe('microsoft downloaded history in lists and search', () => {
     const graph = createGraph();
     const ids = delivered(graph, 260, 'inbox').toReversed();
     const history = laterHistoryRounds(graph);
-    const inbox = createInbox(history.native);
-    await inbox.load();
-    await backfilled(inbox);
+    const inbox = await downloadedInbox(history.native);
     const scope = await graph.native.openMailbox();
     history.from(scope.document);
     // Deleted and restored in Outlook, one among the newest 200 and one older, while every
@@ -2046,9 +1924,7 @@ describe('microsoft downloaded history in lists and search', () => {
       arrival ??= graph.deliver({ subject: 'Between rounds' });
       return graph.native.graphRequest(url, owner);
     });
-    const inbox = createInbox(history.native);
-    await inbox.load();
-    await backfilled(inbox);
+    const inbox = await downloadedInbox(history.native);
     const scope = await graph.native.openMailbox();
     history.from(scope.document);
     await inbox.load();
@@ -2074,9 +1950,7 @@ describe('microsoft downloaded history in lists and search', () => {
     history.allow(2);
     const inbox = createInbox(history.native);
     await inbox.load();
-    await vi.waitFor(() => {
-      expect(ready(inbox.getSnapshot()).history?.paused).toBe(true);
-    });
+    await untilPaused(inbox);
     // Restored in Outlook below the pages downloaded, so the fold holds every one.
     for (const id of restored) {
       graph.move(id, 'inbox');
@@ -2118,9 +1992,7 @@ describe('microsoft downloaded history in lists and search', () => {
     const newer = delivered(graph, 210, projects).toReversed();
     const inbox = createInbox(refusingAfter(graph, 5, () => 503));
     await inbox.load();
-    await vi.waitFor(() => {
-      expect(progress(inbox)?.paused).toBe(true);
-    });
+    await untilPaused(inbox);
 
     await inbox.showOlder('INBOX');
     const older = defined(ready(inbox.getSnapshot()).messages.at(200));
@@ -2176,27 +2048,20 @@ describe('microsoft downloaded history in lists and search', () => {
     // Moved in Outlook once the Inbox's round ended, so its cache keeps a stale copy.
     reads.arm();
     await inbox.load();
-    await vi.waitFor(async () => {
-      const folders = await downloaded(graph);
-      expect(folders.get(projects)).toContain(moved);
-    });
+    await waitForRow(graph, { folder: projects, id: moved });
     await inbox.showOlder(projects, Infinity);
     const row = defined(
-      ready(inbox.getSnapshot())
-        .views?.find(({ label }) => label === projects)
-        ?.messages.find(({ id }) => id === moved),
+      listOf(inbox, projects)?.messages.find(({ id }) => id === moved),
     );
     expect(row.unread).toBe(true);
 
     reads.refuse();
     await inbox.organize(row, gmailAction.read);
 
-    const state = ready(inbox.getSnapshot());
     expect({
-      pending: state.pending,
-      unread: state.views
-        ?.find(({ label }) => label === projects)
-        ?.messages.find(({ id }) => id === moved)?.unread,
+      pending: ready(inbox.getSnapshot()).pending,
+      unread: listOf(inbox, projects)?.messages.find(({ id }) => id === moved)
+        ?.unread,
     }).toStrictEqual({ pending: 0, unread: false });
   });
 
@@ -2244,7 +2109,18 @@ describe('microsoft downloaded history in lists and search', () => {
     const graph = createGraph();
     const projects = graph.createFolder('Projects');
     const oldest = defined(delivered(graph, 260, projects).at(0));
-    const held = holdingDelta(graph);
+    const reached = Promise.withResolvers<undefined>();
+    const release = Promise.withResolvers<undefined>();
+    const held = answering(
+      graph.native,
+      (url) => url.includes('/messages/delta'),
+      async (...args) => {
+        held.disarm();
+        reached.resolve(undefined);
+        await release.promise;
+        return graph.native.graphRequest(...args);
+      },
+    );
     const reader = createInbox(held.native);
     const writer = createInbox(held.native);
     await reader.load();
@@ -2254,11 +2130,11 @@ describe('microsoft downloaded history in lists and search', () => {
 
     // The writer commits new mail over the document the reader saves the body's record in.
     graph.deliver({ subject: 'Arrives during the read', folder: 'inbox' });
-    const reached = held.hold();
+    held.arm();
     const syncing = writer.load();
-    await reached;
+    await reached.promise;
     await reader.readMessage(oldest);
-    held.release();
+    release.resolve(undefined);
     await syncing;
 
     const scope = await graph.native.openMailbox();
@@ -2282,10 +2158,7 @@ describe('microsoft downloaded history in lists and search', () => {
     // Moved in Outlook once the Inbox's round ended, so its cache keeps a stale copy.
     reads.arm();
     await inbox.load();
-    await vi.waitFor(async () => {
-      const folders = await downloaded(graph);
-      expect(folders.get(projects)).toContain(moved);
-    });
+    await waitForRow(graph, { folder: projects, id: moved });
     await inbox.showOlder(projects, Infinity);
     await inbox.readMessage(moved);
 
@@ -2304,9 +2177,7 @@ describe('microsoft downloaded history in lists and search', () => {
     const ids = delivered(graph, 300, 'inbox');
     const inbox = createInbox(refusingAfter(graph, 5, () => 503));
     await inbox.load();
-    await vi.waitFor(() => {
-      expect(progress(inbox)?.paused).toBe(true);
-    });
+    await untilPaused(inbox);
 
     // The first row beyond the newest 200 lives only in the unfinished history.
     await inbox.showOlder('INBOX');

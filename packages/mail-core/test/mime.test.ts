@@ -122,7 +122,7 @@ describe('parsing raw IMAP messages into MIME trees', () => {
 
   it('keeps every leaf byte through the one-byte-per-character view', () => {
     expect.hasAssertions();
-    // Empty, all 256 values, and lengths around the 32 KiB chunks the previous decoder used.
+    // Empty, all 256 values, and lengths around 32 KiB and above 256 KiB.
     for (const length of [
       0,
       256,

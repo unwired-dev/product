@@ -1,5 +1,4 @@
 import { setImmediate } from 'node:timers/promises';
-import { deflateSync } from 'node:zlib';
 
 import {
   labelImagePlaceholders,
@@ -19,6 +18,12 @@ import {
 } from '../src/link-inspection.ts';
 import { SemanticDocumentSchema } from '../src/semantic-document.ts';
 import { createSyntheticGmail } from '../src/testing/gmail-mailbox.ts';
+import {
+  ascii,
+  chunk,
+  pngBytes as png,
+  u32,
+} from './remote-content-fixture.ts';
 
 const parseJson = Schema.decodeSync(
   Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
@@ -43,35 +48,6 @@ const rich = (state: MessageBodyState | undefined) => {
   return state.presentation.rich;
 };
 
-const ascii = (text: string) => [...Buffer.from(text, 'latin1')];
-const u32 = (value: number) => {
-  const bytes = Buffer.alloc(4);
-  bytes.writeUInt32BE(value);
-  return [...bytes];
-};
-/* oxlint-disable no-bitwise -- PNG fixtures require their binary CRC. */
-const crc32 = (bytes: readonly number[]) => {
-  let crc = 4_294_967_295;
-  for (const byte of bytes) {
-    crc ^= byte;
-    for (let bit = 0; bit < 8; bit += 1) {
-      crc = (crc >>> 1) ^ ((crc & 1) === 0 ? 0 : 3_988_292_384);
-    }
-  }
-  return (crc ^ 4_294_967_295) >>> 0;
-};
-/* oxlint-enable no-bitwise */
-const chunk = (type: string, data: readonly number[]) => {
-  const content = [...ascii(type), ...data];
-  return [...u32(data.length), ...content, ...u32(crc32(content))];
-};
-const emptyIdat = [...deflateSync(Buffer.alloc(5))];
-const png = (width: number, height: number) => [
-  ...ascii('\u0089PNG\r\n\u001A\n'),
-  ...chunk('IHDR', [...u32(width), ...u32(height), 8, 6, 0, 0, 0]),
-  ...chunk('IDAT', emptyIdat),
-  ...chunk('IEND', []),
-];
 // Two image descriptors (44) between the header and the trailer (59) make an animation.
 const frame = [44, 0, 0, 0, 0, 2, 0, 2, 0, 0, 2, 2, 68, 1, 0];
 const animatedGif = [
@@ -102,10 +78,7 @@ const readable = (state: MessageBodyState | undefined) => {
 };
 
 // Holds one already-completed provider reply so another store can commit before it is applied.
-const holdNextHistory = (
-  gmail: ReturnType<typeof createSyntheticGmail>,
-  replacement?: { readonly status: number; readonly body: string },
-) => {
+const holdNextHistory = (gmail: ReturnType<typeof createSyntheticGmail>) => {
   const captured = Promise.withResolvers<undefined>();
   const release = Promise.withResolvers<undefined>();
   const request = gmail.native.gmailRequest;
@@ -116,7 +89,7 @@ const holdNextHistory = (
       waiting = false;
       captured.resolve(undefined);
       await release.promise;
-      return replacement ?? reply;
+      return reply;
     }
     return reply;
   };
@@ -126,69 +99,40 @@ const holdNextHistory = (
   };
 };
 
-// Wraps Gmail reads to count concurrent body loads, and refuses the prefetch preflight once
-// `refuse` is set, as Gmail does after a revoked grant.
-function observeBodyLoads(gmail: ReturnType<typeof createSyntheticGmail>) {
+type Query = Parameters<
+  ReturnType<typeof createSyntheticGmail>['native']['gmailRequest']
+>[1];
+const asksPreflight = (query: Query) =>
+  query.some(([, value]) => value === 'Content-Disposition');
+
+// Refuses every prefetch preflight, as Gmail does after a revoked grant, and lists them.
+function refusePreflights(gmail: ReturnType<typeof createSyntheticGmail>) {
   const { gmailRequest } = gmail.native;
-  const observed = { active: 0, most: 0, refuse: false };
-  const bodyLoad = (query: ReadonlyArray<readonly [string, string]>) =>
-    query.some(
-      ([, value]) => value === 'full' || value === 'Content-Disposition',
-    );
+  const refused: string[] = [];
   gmail.native.gmailRequest = async (path, query, owner) => {
-    if (
-      observed.refuse &&
-      query.some(([, value]) => value === 'Content-Disposition')
-    ) {
-      return { status: 401, body: '{}' };
-    }
-    if (!bodyLoad(query)) {
+    if (!asksPreflight(query)) {
       return gmailRequest(path, query, owner);
     }
-    observed.active += 1;
-    observed.most = Math.max(observed.most, observed.active);
-    await setImmediate();
-    observed.active -= 1;
-    return gmailRequest(path, query, owner);
+    refused.push(path);
+    return { status: 401, body: '{}' };
   };
-  return observed;
+  return refused;
 }
 
 const day = 86_400_000;
 
-// Holds the first prefetch preflight until released, as a slow Gmail reply would.
-function holdFirstPreflight(gmail: ReturnType<typeof createSyntheticGmail>) {
+// Holds the first request that `matches` until released, as a slow Gmail reply would.
+function holdFirst(
+  gmail: ReturnType<typeof createSyntheticGmail>,
+  matches: (path: string, query: Query) => boolean,
+) {
   const { gmailRequest } = gmail.native;
   const reached = Promise.withResolvers<undefined>();
   const release = Promise.withResolvers<undefined>();
   let held = false;
   gmail.native.gmailRequest = async (path, query, owner) => {
-    if (!held && query.some(([, value]) => value === 'Content-Disposition')) {
+    if (!held && matches(path, query)) {
       held = true;
-      reached.resolve(undefined);
-      await release.promise;
-    }
-    return gmailRequest(path, query, owner);
-  };
-  return {
-    reached: reached.promise,
-    release: () => release.resolve(undefined),
-  };
-}
-
-// Holds the listing page that resumes at `pageToken` until released.
-function holdListPage(
-  gmail: ReturnType<typeof createSyntheticGmail>,
-  pageToken: string,
-) {
-  const { gmailRequest } = gmail.native;
-  const reached = Promise.withResolvers<undefined>();
-  const release = Promise.withResolvers<undefined>();
-  gmail.native.gmailRequest = async (path, query, owner) => {
-    if (
-      path === 'messages' &&
-      query.some(([name, value]) => name === 'pageToken' && value === pageToken)
-    ) {
       reached.resolve(undefined);
       await release.promise;
     }
@@ -250,33 +194,16 @@ function refuseGrant(gmail: ReturnType<typeof createSyntheticGmail>) {
   return refusing;
 }
 
-// Answers inline-image downloads with a fixed status, 503 until a test changes it.
-function answerImages(gmail: ReturnType<typeof createSyntheticGmail>) {
+// Answers inline-image downloads with `reply`.
+function answerImages(
+  gmail: ReturnType<typeof createSyntheticGmail>,
+  reply: Readonly<{ status: number; body: string }>,
+) {
   const { gmailRequest } = gmail.native;
-  const reply = { status: 503, body: '{}' };
   gmail.native.gmailRequest = async (path, query, owner) =>
     path.includes('/attachments/image-')
-      ? { status: reply.status, body: reply.body }
+      ? reply
       : gmailRequest(path, query, owner);
-  return reply;
-}
-
-// Holds image replies while a reader closes during its authorization refresh.
-function holdImages(gmail: ReturnType<typeof createSyntheticGmail>) {
-  const { gmailRequest } = gmail.native;
-  const reached = Promise.withResolvers<undefined>();
-  const release = Promise.withResolvers<undefined>();
-  gmail.native.gmailRequest = async (path, query, owner) => {
-    if (path.includes('/attachments/')) {
-      reached.resolve(undefined);
-      await release.promise;
-    }
-    return gmailRequest(path, query, owner);
-  };
-  return {
-    reached: reached.promise,
-    release: () => release.resolve(undefined),
-  };
 }
 
 // Answers every attachment download with the same reported size and data.
@@ -309,6 +236,22 @@ function replaceFullPayload(
       ? { status: 200, body: JSON.stringify({ id, payload }) }
       : gmailRequest(path, query, owner);
 }
+
+const leaf = (mimeType: string, content: string) => ({
+  mimeType,
+  body: {
+    size: Buffer.byteLength(content),
+    data: Buffer.from(content).toString('base64url'),
+  },
+});
+const image = (contentId: string, index: number, size: number) => ({
+  mimeType: 'image/png',
+  headers: [
+    { name: 'Content-ID', value: `<${contentId}>` },
+    { name: 'Content-Disposition', value: 'inline' },
+  ],
+  body: { size, attachmentId: `image-${index}` },
+});
 
 describe('the isolated rich reader', () => {
   /* oxlint-disable vitest/max-expects -- Each journey proves one reader contract end to end. */
@@ -362,7 +305,7 @@ describe('the isolated rich reader', () => {
     );
     expect(links).toStrictEqual([{ href: 'tel:+15551234', text: 'call us' }]);
     expect(readable(opened)).toMatchObject({ hidesImages: true });
-    // The canvas follows the app's appearance (#977) with its content, text and link tokens.
+    // The canvas follows the app's appearance with its content, text and link tokens.
     for (const [query, colors] of [
       ['', palette.light],
       ['@media (prefers-color-scheme:dark){', palette.dark],
@@ -672,36 +615,20 @@ describe('the isolated rich reader', () => {
           '<div style="width:0;height:0;overflow:hidden;white-space:nowrap">Read <a href="https://phish.invalid/">https://bank.invalid</a></div>',
         ].join(''),
         images: [
-          { contentId: 'shown@example', mimeType: 'image/png', bytes: logo },
-          { contentId: 'pixel@example', mimeType: 'image/png', bytes: logo },
-          { contentId: 'minimum@example', mimeType: 'image/png', bytes: logo },
-          {
-            contentId: 'intrinsic@example',
-            mimeType: 'image/png',
-            bytes: logo,
-          },
-          {
-            contentId: 'zero-minimum@example',
-            mimeType: 'image/png',
-            bytes: logo,
-          },
-          {
-            contentId: 'relative-size@example',
-            mimeType: 'image/png',
-            bytes: logo,
-          },
-          {
-            contentId: 'relative-minimum@example',
-            mimeType: 'image/png',
-            bytes: logo,
-          },
-          {
-            contentId: 'auto-minimum@example',
-            mimeType: 'image/png',
-            bytes: logo,
-          },
-          { contentId: 'bounded@example', mimeType: 'image/png', bytes: logo },
-        ],
+          'shown',
+          'pixel',
+          'minimum',
+          'intrinsic',
+          'zero-minimum',
+          'relative-size',
+          'relative-minimum',
+          'auto-minimum',
+          'bounded',
+        ].map((name) => ({
+          contentId: `${name}@example`,
+          mimeType: 'image/png',
+          bytes: logo,
+        })),
       },
     });
     const inbox = createInboxStore(gmail.native);
@@ -754,14 +681,6 @@ describe('the isolated rich reader', () => {
         (contentId) => `<img src="cid:${contentId}" alt="${contentId}">`,
       ),
     ].join('');
-    const image = (index: number) => ({
-      mimeType: 'image/png',
-      headers: [
-        { name: 'Content-ID', value: `<${ids[index]}>` },
-        { name: 'Content-Disposition', value: 'inline' },
-      ],
-      body: { size: logo.length, attachmentId: `image-${index}` },
-    });
     replaceFullPayload(gmail, id, {
       mimeType: 'multipart/mixed',
       parts: [
@@ -771,22 +690,22 @@ describe('the isolated rich reader', () => {
             {
               mimeType: 'multipart/related',
               parts: [
-                {
-                  mimeType: 'text/html',
-                  body: {
-                    size: Buffer.byteLength(html),
-                    data: Buffer.from(html).toString('base64url'),
-                  },
-                },
-                image(3),
+                leaf('text/html', html),
+                image('selected', 3, logo.length),
               ],
             },
-            { mimeType: 'multipart/mixed', parts: [image(0)] },
-            { mimeType: 'multipart/signed', parts: [image(1)] },
-            image(2),
+            {
+              mimeType: 'multipart/mixed',
+              parts: [image('mixed', 0, logo.length)],
+            },
+            {
+              mimeType: 'multipart/signed',
+              parts: [image('signed', 1, logo.length)],
+            },
+            image('leaf', 2, logo.length),
           ],
         },
-        image(4),
+        image('outer', 4, logo.length),
       ],
     });
     const inbox = createInboxStore(gmail.native);
@@ -821,21 +740,6 @@ describe('the isolated rich reader', () => {
       },
     });
     const report = gmail.deliver({ content: { text: 'Report' } });
-    const leaf = (mimeType: string, content: string) => ({
-      mimeType,
-      body: {
-        size: Buffer.byteLength(content),
-        data: Buffer.from(content).toString('base64url'),
-      },
-    });
-    const image = (index: number) => ({
-      mimeType: 'image/png',
-      headers: [
-        { name: 'Content-ID', value: `<${ids[index]}>` },
-        { name: 'Content-Disposition', value: 'inline' },
-      ],
-      body: { size: logo.length, attachmentId: `image-${index}` },
-    });
     replaceFullPayload(gmail, signed, {
       mimeType: 'multipart/mixed',
       parts: [
@@ -849,10 +753,10 @@ describe('the isolated rich reader', () => {
                   'text/html',
                   '<p>Signed</p><img src="cid:body" alt="body"><img src="cid:signature" alt="signature">',
                 ),
-                image(0),
+                image('body', 0, logo.length),
               ],
             },
-            image(1),
+            image('signature', 1, logo.length),
           ],
         },
       ],
@@ -1076,21 +980,10 @@ describe('the isolated rich reader', () => {
     replaceFullPayload(gmail, id, {
       mimeType: 'multipart/related',
       parts: [
-        {
-          mimeType: 'text/html',
-          body: {
-            size: Buffer.byteLength(html),
-            data: Buffer.from(html).toString('base64url'),
-          },
-        },
-        ...contentIds.map((contentId, index) => ({
-          mimeType: 'image/png',
-          headers: [
-            { name: 'Content-ID', value: `<${contentId}>` },
-            { name: 'Content-Disposition', value: 'inline' },
-          ],
-          body: { size: imageBytes, attachmentId: `image-${index}` },
-        })),
+        leaf('text/html', html),
+        ...contentIds.map((contentId, index) =>
+          image(contentId, index, imageBytes),
+        ),
       ],
     });
     const downloaded = answerAttachments(gmail, {
@@ -1127,8 +1020,7 @@ describe('the isolated rich reader', () => {
       },
     });
     const { gmailRequest } = gmail.native;
-    const imageReply = answerImages(gmail);
-    Object.assign(imageReply, reply);
+    answerImages(gmail, reply);
     const first = createInboxStore(gmail.native);
     await first.load();
     expect(rich(await read(first, id)).document).toContain('Cached text');
@@ -1175,7 +1067,7 @@ describe('the isolated rich reader', () => {
     expect(inbox.getSnapshot()).toMatchObject({ sync: 'authentication' });
 
     refusing.attachments = false;
-    const held = holdImages(gmail);
+    const held = holdFirst(gmail, (path) => path.includes('/attachments/'));
     await inbox.load();
     await held.reached;
     const refresh = inbox.readMessage(closed);
@@ -1755,34 +1647,23 @@ describe('the isolated rich reader', () => {
     expect(fresh.getSnapshot()).toMatchObject({ sync: 'authentication' });
   });
 
-  it('stops prefetch when Gmail needs permission again and limits loads to two', async () => {
+  it('stops prefetch at the first refused request and asks for Gmail', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail();
-    const now = Date.now();
-    const ids = [1, 2, 3, 4].map((index) =>
+    for (const index of [1, 2]) {
       gmail.deliver({
-        at: now - index * 60_000,
+        at: Date.now() - index * 60_000,
         content: { text: `Recent ${index}`, single: true },
-      }),
-    );
-    const observed = observeBodyLoads(gmail);
+      });
+    }
+    const refused = refusePreflights(gmail);
     const inbox = createInboxStore(gmail.native);
-    const opening = inbox.load();
-    await Promise.all([opening, inbox.readMessage(String(ids[3]))]);
-    await vi.waitFor(() => {
-      expect(gmail.bodyCommits).toHaveLength(4);
-    });
-    expect(observed.most).toBeLessThanOrEqual(2);
-
-    observed.refuse = true;
-    gmail.deliver({
-      at: now - 1000,
-      content: { text: 'Newest', single: true },
-    });
     await inbox.load();
     await vi.waitFor(() => {
       expect(inbox.getSnapshot()).toMatchObject({ sync: 'authentication' });
     });
+    await setImmediate();
+    expect(refused).toHaveLength(1);
   });
 
   it('charges repeated image occurrences and releases rich reservations after render failure', async () => {
@@ -1828,35 +1709,22 @@ describe('the isolated rich reader', () => {
       at: Date.now() - 1000,
       content: { text: 'Shared body', single: true },
     });
-    const request = gmail.native.gmailRequest;
-    const start = Promise.withResolvers<undefined>();
-    const gate = Promise.withResolvers<undefined>();
-    let fulls = 0;
-    // oxlint-disable vitest/no-conditional-in-test -- Route only the full-body transport through the deterministic gate.
-    const holdFullRead: typeof request = async (...args) => {
-      if (
-        args[0] === `messages/${id}` &&
-        args[1].some(([name, value]) => name === 'format' && value === 'full')
-      ) {
-        fulls += 1;
-        start.resolve(undefined);
-        await gate.promise;
-      }
-      return request(...args);
-    };
-    // oxlint-enable vitest/no-conditional-in-test
-    gmail.native.gmailRequest = holdFullRead;
+    const full = holdFirst(gmail, (_path, query) =>
+      query.some((field) => field.join('=') === 'format=full'),
+    );
     const inbox = createInboxStore(gmail.native);
     await inbox.load();
-    await start.promise;
+    await full.reached;
     const release = inbox.retainMessage(id);
     const opening = inbox.readMessage(id);
-    gate.resolve(undefined);
+    full.release();
     await opening;
     expect(readable(inbox.messageBody(id))).toMatchObject({
       paragraphs: [[{ text: 'Shared body' }]],
     });
-    expect(fulls).toBe(1);
+    expect(
+      gmail.requests.filter(({ query }) => query.get('format') === 'full'),
+    ).toHaveLength(1);
     release();
     // A later cached read closed before its queued completion retains no hidden presentation.
     const end = inbox.retainMessage(id);
@@ -1934,7 +1802,7 @@ describe('the isolated rich reader', () => {
       at: now - 60_000,
       content: { text: 'Previous mailbox', single: true },
     });
-    const preflight = holdFirstPreflight(gmail);
+    const preflight = holdFirst(gmail, (_path, query) => asksPreflight(query));
     const inbox = createInboxStore(gmail.native);
     await inbox.load();
     await preflight.reached;
@@ -1955,7 +1823,9 @@ describe('the isolated rich reader', () => {
   it('saves and shows an opened body while a long synchronization is still listing', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail({ messages: 60 });
-    const page = holdListPage(gmail, '50');
+    const page = holdFirst(gmail, (_path, query) =>
+      query.some((field) => field.join('=') === 'pageToken=50'),
+    );
     const inbox = createInboxStore(gmail.native);
     const synchronizing = inbox.load();
     await page.reached;

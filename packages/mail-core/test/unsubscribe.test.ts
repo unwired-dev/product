@@ -467,15 +467,31 @@ describe('sent unsubscribe requests', () => {
       unsubscribe.sentRequest('work', oneClickOffer, sentOn),
     ).resolves.toBeUndefined();
 
-    // A record storage cannot read, or another account's, reads as not sent.
+    // A record storage cannot read reads as not sent.
     state.refuse = undefined;
     await unsubscribe.request('work', oneClickOffer, () => sentOn);
     state.document = '{"requests":[{"profile":"work"}]}';
     await expect(
       unsubscribe.sentRequest('work', oneClickOffer, sentOn),
     ).resolves.toBeUndefined();
+  });
+
+  it('reads nothing of an account when another signs in during the read', async () => {
+    expect.hasAssertions();
+    const { state, native, relaunch } = storage();
+    const unsubscribe = relaunch();
     await unsubscribe.request('work', oneClickOffer, () => sentOn);
-    state.account = 'account-2';
+    await expect(
+      unsubscribe.sentRequest('work', oneClickOffer, sentOn),
+    ).resolves.toMatchObject({ sentAt: sentOn });
+    const open = native.openUnsubscribeRequests;
+    vi.spyOn(native, 'openUnsubscribeRequests').mockImplementationOnce(
+      async () => {
+        const opened = await open();
+        state.account = 'account-2';
+        return opened;
+      },
+    );
     await expect(
       unsubscribe.sentRequest('work', oneClickOffer, sentOn),
     ).resolves.toBeUndefined();
@@ -791,7 +807,26 @@ describe("a list's messages in the Inbox", () => {
     await retrying;
     expect(failingInbox.listCount('a.example', now)).toBe(2);
   });
-  // An IMAP list message, received `at`, with the List-Id of `identity`.
+  const decodeEnvelopes = Schema.decodeUnknownSync(
+    Schema.Struct({
+      messages: Schema.Array(Schema.Record(Schema.String, Schema.Unknown)),
+    }),
+  );
+  // Holds the next IMAP examine of `imap` until `answer` resolves.
+  const holdNextExamine = (imap: ReturnType<typeof createSyntheticImap>) => {
+    const examine = imap.native.imapExamine;
+    const examining = Promise.withResolvers<undefined>();
+    const answer = Promise.withResolvers<undefined>();
+    vi.spyOn(imap.native, 'imapExamine').mockImplementationOnce(
+      async (...request) => {
+        examining.resolve(undefined);
+        await answer.promise;
+        return examine(...request);
+      },
+    );
+    return { examining, answer };
+  };
+  // The raw text of an IMAP message from the list with `identity`.
   const listRaw = (identity: string) =>
     [
       'From: Shop <news@shop.example>',
@@ -914,13 +949,7 @@ describe("a list's messages in the Inbox", () => {
     const envelopes = unread.native.imapEnvelopes;
     vi.spyOn(unread.native, 'imapEnvelopes').mockImplementation(
       async (...request) => {
-        const reply = Schema.decodeUnknownSync(
-          Schema.Struct({
-            messages: Schema.Array(
-              Schema.Record(Schema.String, Schema.Unknown),
-            ),
-          }),
-        )(await envelopes(...request));
+        const reply = decodeEnvelopes(await envelopes(...request));
         return {
           messages: reply.messages.map(
             ({ listIds: _listIds, ...message }) => message,
@@ -962,16 +991,7 @@ describe("a list's messages in the Inbox", () => {
     expect(inbox.listCount('a.example', now)).toBe(1);
 
     // Undo moves it back; the Inbox counts it once read again.
-    const examine = imap.native.imapExamine;
-    const examining = Promise.withResolvers<undefined>();
-    const answer = Promise.withResolvers<undefined>();
-    vi.spyOn(imap.native, 'imapExamine').mockImplementationOnce(
-      async (...request) => {
-        examining.resolve(undefined);
-        await answer.promise;
-        return examine(...request);
-      },
-    );
+    const { examining, answer } = holdNextExamine(imap);
     const undoing = inbox.undo();
     await examining.promise;
     expect(inbox.listCount('a.example', now)).toBeUndefined();
@@ -1011,13 +1031,7 @@ describe("a list's messages in the Inbox", () => {
     const listed = repeated.native.imapEnvelopes;
     vi.spyOn(repeated.native, 'imapEnvelopes').mockImplementation(
       async (...request) => {
-        const reply = Schema.decodeUnknownSync(
-          Schema.Struct({
-            messages: Schema.Array(
-              Schema.Record(Schema.String, Schema.Unknown),
-            ),
-          }),
-        )(await listed(...request));
+        const reply = decodeEnvelopes(await listed(...request));
         const old = reply.messages.filter(({ subject }) => subject === 'Old');
         return { messages: [...old, ...old] };
       },
@@ -1060,16 +1074,7 @@ describe("a list's messages in the Inbox", () => {
 
     // Nor while the next synchronization is under way.
     imap.server.failure = undefined;
-    const examine = imap.native.imapExamine;
-    const examining = Promise.withResolvers<undefined>();
-    const answer = Promise.withResolvers<undefined>();
-    vi.spyOn(imap.native, 'imapExamine').mockImplementationOnce(
-      async (...request) => {
-        examining.resolve(undefined);
-        await answer.promise;
-        return examine(...request);
-      },
-    );
+    const { examining, answer } = holdNextExamine(imap);
     const retrying = inbox.load();
     await examining.promise;
     expect(inbox.listCount('a.example', now)).toBeUndefined();

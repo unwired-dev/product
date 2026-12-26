@@ -4,10 +4,13 @@ import { createImapInbox } from '../src/imap-inbox.ts';
 import { createBodyLoads, createInboxStore } from '../src/inbox-store.ts';
 import { createSyntheticGmail } from '../src/testing/gmail-mailbox.ts';
 import { createSyntheticImap } from '../src/testing/imap-mailbox.ts';
-import { open, png, waitForFetches } from './remote-content-fixture.ts';
-
-const html = (urls: readonly string[]) =>
-  urls.map((url) => `<img src="${url}" alt="Photo">`).join('');
+import {
+  html,
+  open,
+  png,
+  sources,
+  waitForFetches,
+} from './remote-content-fixture.ts';
 
 // An HTML message with the headers its envelope reports.
 const raw = (subject: string, body: string) =>
@@ -20,12 +23,6 @@ const raw = (subject: string, body: string) =>
     '',
     body,
   ].join('\r\n');
-
-const sources = (name: string, count: number) =>
-  Array.from(
-    { length: count },
-    (_, index) => `https://images.example/${name}/${index}.png`,
-  );
 
 const idOf = (inbox: ImapInbox, subject: string) => {
   const state = inbox.getSnapshot();

@@ -18,7 +18,10 @@ import * as Schema from 'effect/Schema';
 
 import type { SyntheticProductSync } from '../src/testing/drafts.ts';
 
-import { createSyntheticProductSync } from '../src/testing/drafts.ts';
+import {
+  createSyntheticProductSync,
+  syntheticRecords,
+} from '../src/testing/drafts.ts';
 
 const november8 = Date.UTC(2026, 10, 8);
 
@@ -34,59 +37,14 @@ const openRecord = Schema.decodeUnknownOption(
 
 // Product Sync as native code moves Blocked Sender records for `owner`: one record per Mail
 // Profile under an identifier derived from its own.
-const remote = (server: SyntheticProductSync): NativeBlockedSenderSync => ({
-  pullBlockedSenders: (owner, known) => {
-    const refused = server.reach();
-    if (refused !== undefined) {
-      return Promise.reject(refused);
-    }
-    const opened = server
-      .list(owner, 'profile-blocked-senders.')
-      .map(({ identifier, sealed, updatedAt }) => {
-        const record = Option.getOrUndefined(
-          openRecord(server.open(sealed, owner, identifier) ?? ''),
-        );
-        return record === undefined ||
-          identifier !== `profile-blocked-senders.${record.id}`
-          ? { identifier }
-          : { identifier, record: { ...record, updatedAt } };
-      });
-    return Promise.resolve({
-      owner,
-      records: opened.flatMap(({ record }) =>
-        record === undefined ? [] : [record],
-      ),
-      unreadable: known.filter((id) =>
-        opened.some(
-          ({ identifier, record }) =>
-            identifier === `profile-blocked-senders.${id}` &&
-            record === undefined,
-        ),
-      ),
-    });
-  },
-  pushBlockedSenders: async (
-    owner,
-    { id, version, senders, expectedUpdatedAt },
-  ) => {
-    const refused = server.reach();
-    if (refused !== undefined) {
-      throw refused;
-    }
-    const identifier = `profile-blocked-senders.${id}`;
-    return {
-      owner,
-      ...server.put(owner, identifier, {
-        sealed: server.seal(
-          owner,
-          identifier,
-          JSON.stringify({ id, version, senders }),
-        ),
-        expected: expectedUpdatedAt,
-      }),
-    };
-  },
-});
+const remote = (server: SyntheticProductSync): NativeBlockedSenderSync => {
+  const { pull, push } = syntheticRecords(
+    server,
+    'profile-blocked-senders.',
+    Schema.Struct({ senders: Schema.String }),
+  );
+  return { pullBlockedSenders: pull, pushBlockedSenders: push };
+};
 
 // Native Blocked Sender storage as the store sees it: one document for the signed-in account,
 // replaced only from the revision read. The clock starts on 8 November. With `server`, the store

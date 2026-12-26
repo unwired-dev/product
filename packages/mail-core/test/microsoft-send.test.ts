@@ -91,14 +91,15 @@ async function microsoftSender() {
   };
 }
 
-// Larger than Graph's single request, with files of both sizes.
-const planSize = 3_500_000;
-// A reply to Sam with an inline chart and a plan too large for one sendMail request, admitted to
-// the Outbox; resolves its Draft and the chart's Content-ID.
-async function large(sending: Awaited<ReturnType<typeof microsoftSender>>) {
+// A reply to Sam with an inline chart and a plan holding `contents`, admitted to the Outbox;
+// resolves its Draft and the chart's Content-ID.
+async function threadedReply(
+  sending: Awaited<ReturnType<typeof microsoftSender>>,
+  contents: string,
+) {
   const id = await sending.addressed();
   const created = sending.draft(id);
-  sending.storage.addFile('file:///plan.pdf', 'p'.repeat(planSize));
+  sending.storage.addFile('file:///plan.pdf', contents);
   sending.storage.addFile('file:///chart.png', 'chart bytes');
   const plan = sending.drafts.prepare({
     name: 'plan.pdf',
@@ -137,6 +138,10 @@ async function large(sending: Awaited<ReturnType<typeof microsoftSender>>) {
   ).resolves.toBeUndefined();
   return { id, chart: `${chart.id}@unwired.invalid` };
 }
+// Larger than Graph's single request, with files of both sizes.
+const planSize = 3_500_000;
+const large = (sending: Awaited<ReturnType<typeof microsoftSender>>) =>
+  threadedReply(sending, 'p'.repeat(planSize));
 describe('sending Microsoft mail through Graph', () => {
   // oxlint-disable-next-line vitest/no-hooks -- Every journey runs on the same controlled clock.
   beforeEach(() => {
@@ -160,46 +165,7 @@ describe('sending Microsoft mail through Graph', () => {
           defaultProfile,
         ).map(({ address }) => address),
       ).toStrictEqual([outlook.address]);
-      const id = await sending.addressed();
-      const created = sending.draft(id);
-      sending.storage.addFile('file:///plan.pdf', 'quarterly plan bytes');
-      sending.storage.addFile('file:///chart.png', 'chart bytes');
-      const plan = sending.drafts.prepare({
-        name: 'plan.pdf',
-        type: 'application/pdf',
-      });
-      const chart = sending.drafts.prepare({
-        name: 'chart.png',
-        type: 'image/png',
-      });
-      await sending.drafts.update(
-        {
-          ...created,
-          subject: 'Re: Lunch',
-          body: insertImage(textOf(created.body), { start: 3, end: 3 }, chart)
-            .document,
-          attachments: [plan],
-          response: {
-            kind: 'reply',
-            message: 'AAMkAGI2-0001_x=',
-            thread: { connection: outlook.id, id: 'conversation-1' },
-            inReplyTo: '<m-1@example.invalid>',
-            references: ['<m-0@example.invalid>', '<m-1@example.invalid>'],
-          },
-        },
-        created,
-      );
-      await sending.drafts.importAsset(plan, {
-        kind: 'file',
-        uri: 'file:///plan.pdf',
-      });
-      await sending.drafts.importAsset(chart, {
-        kind: 'file',
-        uri: 'file:///chart.png',
-      });
-      await expect(
-        sending.outbox.send(() => sending.draft(id)),
-      ).resolves.toBeUndefined();
+      await threadedReply(sending, 'quarterly plan bytes');
 
       // Nothing reaches Microsoft during the Undo Send Window.
       later(undoSendWindow - 1);

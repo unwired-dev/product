@@ -3,6 +3,7 @@ import type { SyntheticProductSync } from '../src/testing/drafts.ts';
 
 import { createMailboxes } from '../src/mailboxes.ts';
 import { createOutbox } from '../src/outbox.ts';
+import { boundaryOf } from '../src/outgoing-message.ts';
 import { applyText, textOf } from '../src/semantic-document.ts';
 import { createSyntheticProductSync } from '../src/testing/drafts.ts';
 import {
@@ -94,3 +95,57 @@ export async function addressed(
   );
   return id;
 }
+
+// Gives the Draft one imported file, notes.txt, and returns it.
+export async function attachNotes(
+  phone: Readonly<{
+    draft: Device['draft'];
+    drafts: Readonly<
+      Pick<Device['drafts'], 'importAsset' | 'prepare' | 'update'>
+    >;
+    storage: Readonly<Pick<Device['storage'], 'addFile'>>;
+  }>,
+  id: string,
+) {
+  const draft = phone.draft(id);
+  phone.storage.addFile('file:///notes.txt', 'notes');
+  const notes = phone.drafts.prepare({ name: 'notes.txt', type: 'text/plain' });
+  await phone.drafts.update({ ...draft, attachments: [notes] }, draft);
+  await phone.drafts.importAsset(notes, {
+    kind: 'file',
+    uri: 'file:///notes.txt',
+  });
+  return notes;
+}
+
+type Gmail = ReturnType<typeof sharedAccount>['gmail'];
+
+// A second Sent copy with the marker of the admitted message, which makes the evidence that Gmail
+// accepted it ambiguous.
+export function conflictingSent(
+  gmail: Readonly<Pick<Gmail, 'deliver' | 'label'>>,
+  drafts: Readonly<Pick<Device['drafts'], 'getOutbox'>>,
+) {
+  const { message } = present(drafts.getOutbox()[0], 'admitted message');
+  const boundary = present(boundaryOf(message.segments), 'MIME boundary');
+  const other = gmail.deliver({
+    headers: {
+      'Content-Type': `multipart/alternative; boundary="${boundary}"`,
+    },
+  });
+  gmail.label(other, 'SENT');
+  return other;
+}
+
+// How many times Gmail was asked for its newest Sent messages.
+export const sentLists = (
+  gmail: Readonly<{
+    requests: ReadonlyArray<
+      Readonly<{ path: string; query: Readonly<Pick<URLSearchParams, 'get'>> }>
+    >;
+  }>,
+) =>
+  gmail.requests.filter(
+    ({ path, query }) =>
+      path === 'messages' && query.get('labelIds') === 'SENT',
+  ).length;

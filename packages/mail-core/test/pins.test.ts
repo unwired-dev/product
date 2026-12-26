@@ -3,73 +3,24 @@ import type { RegistrationSnapshot } from '@private-email/mail-core/registration
 import type { SyntheticProductSync } from '@private-email/mail-core/testing/drafts';
 
 import { createPins, pinnedThread } from '@private-email/mail-core/pins';
-import { createSyntheticProductSync } from '@private-email/mail-core/testing/drafts';
-import * as Option from 'effect/Option';
+import {
+  createSyntheticProductSync,
+  syntheticRecords,
+} from '@private-email/mail-core/testing/drafts';
 import * as Schema from 'effect/Schema';
 
 const november8 = Date.UTC(2026, 10, 8);
 
-const openRecord = Schema.decodeUnknownOption(
-  Schema.fromJsonString(
-    Schema.Struct({
-      id: Schema.String,
-      version: Schema.Finite,
-      pins: Schema.String,
-    }),
-  ),
-);
-
 // Product Sync as native code moves Pin records for `owner`: one record per Mailbox Connection
 // under an identifier derived from its own.
-const remote = (server: SyntheticProductSync): NativePinSync => ({
-  pullPins: (owner, known) => {
-    const refused = server.reach();
-    if (refused !== undefined) {
-      return Promise.reject(refused);
-    }
-    const opened = server
-      .list(owner, 'mailbox-pins.')
-      .map(({ identifier, sealed, updatedAt }) => {
-        const record = Option.getOrUndefined(
-          openRecord(server.open(sealed, owner, identifier) ?? ''),
-        );
-        return record === undefined ||
-          identifier !== `mailbox-pins.${record.id}`
-          ? { identifier }
-          : { identifier, record: { ...record, updatedAt } };
-      });
-    return Promise.resolve({
-      owner,
-      records: opened.flatMap(({ record }) =>
-        record === undefined ? [] : [record],
-      ),
-      unreadable: known.filter((id) =>
-        opened.some(
-          ({ identifier, record }) =>
-            identifier === `mailbox-pins.${id}` && record === undefined,
-        ),
-      ),
-    });
-  },
-  pushPins: async (owner, { id, version, pins, expectedUpdatedAt }) => {
-    const refused = server.reach();
-    if (refused !== undefined) {
-      throw refused;
-    }
-    const identifier = `mailbox-pins.${id}`;
-    return {
-      owner,
-      ...server.put(owner, identifier, {
-        sealed: server.seal(
-          owner,
-          identifier,
-          JSON.stringify({ id, version, pins }),
-        ),
-        expected: expectedUpdatedAt,
-      }),
-    };
-  },
-});
+const remote = (server: SyntheticProductSync): NativePinSync => {
+  const { pull, push } = syntheticRecords(
+    server,
+    'mailbox-pins.',
+    Schema.Struct({ pins: Schema.String }),
+  );
+  return { pullPins: pull, pushPins: push };
+};
 
 // Native Pin storage as the store sees it: one document for the signed-in account, replaced only
 // from the revision read. The clock starts on 8 November. With `server`, the store also
@@ -503,27 +454,23 @@ describe('synchronized Pins', () => {
     },
   );
 
-  it.each([['the Mac', ['mac', 'phone', 'mac']]] as const)(
-    'keeps an Unpin made at the same instant as a Pin on every device when %s synchronizes first',
-    async (_first, order) => {
-      expect.hasAssertions();
-      const { mac, phone } = devices();
-      await mac.store.pin('gmail', 'thread-1');
-      await mac.store.synchronize();
-      await phone.store.synchronize();
-      vi.setSystemTime(november8 + 3);
-      await mac.store.unpin('gmail', 'thread-1');
-      vi.setSystemTime(november8 + 5);
-      await mac.store.pin('gmail', 'thread-1');
-      await phone.store.unpin('gmail', 'thread-1');
-      const named = { mac, phone };
-      for (const device of order) {
-        await named[device].store.synchronize();
-      }
-      await expect(mac.store.pins(['gmail'])).resolves.toStrictEqual([]);
-      await expect(phone.store.pins(['gmail'])).resolves.toStrictEqual([]);
-    },
-  );
+  it('keeps an Unpin made at the same instant as a Pin on every device', async () => {
+    expect.hasAssertions();
+    const { mac, phone } = devices();
+    await mac.store.pin('gmail', 'thread-1');
+    await mac.store.synchronize();
+    await phone.store.synchronize();
+    vi.setSystemTime(november8 + 3);
+    await mac.store.unpin('gmail', 'thread-1');
+    vi.setSystemTime(november8 + 5);
+    await mac.store.pin('gmail', 'thread-1');
+    await phone.store.unpin('gmail', 'thread-1');
+    await mac.store.synchronize();
+    await phone.store.synchronize();
+    await mac.store.synchronize();
+    await expect(mac.store.pins(['gmail'])).resolves.toStrictEqual([]);
+    await expect(phone.store.pins(['gmail'])).resolves.toStrictEqual([]);
+  });
 
   it('carries an IMAP Pin that followed its message to another UID, with its date', async () => {
     expect.hasAssertions();

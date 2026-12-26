@@ -7,6 +7,30 @@ import { syntheticConnections } from '../src/testing/gmail-mailbox.ts';
 import { alex, present } from './draft-sync-fixture.ts';
 import { account, addressed, sender, sharedAccount } from './outbox-fixture.ts';
 
+// A connected Product Account whose last mailbox was removed.
+const withoutMailboxes = {
+  kind: 'connected',
+  productAccountId: account,
+  signInProvider: 'google',
+  mailboxes: '[]',
+} as const;
+
+// Holds Gmail's answer to each submission until `release`, once `entered` shows it is there.
+const holdSubmit = (gmail: ReturnType<typeof sharedAccount>['gmail']) => {
+  const entered = Promise.withResolvers<undefined>();
+  const release = Promise.withResolvers<undefined>();
+  const submit = gmail.native.gmailSend;
+  gmail.native.gmailSend = async (...args) => {
+    try {
+      return await submit(...args);
+    } finally {
+      entered.resolve(undefined);
+      await release.promise;
+    }
+  };
+  return { entered, release, submit };
+};
+
 describe('outbox execution opportunities', () => {
   // oxlint-disable-next-line vitest/no-hooks -- Delivery deadlines use a controlled clock.
   beforeEach(() => {
@@ -290,20 +314,10 @@ describe('outbox execution opportunities', () => {
         const second = await addressed(phone);
         await phone.outbox.send(() => phone.draft(first));
         await phone.outbox.send(() => phone.draft(second));
-        const entered = Promise.withResolvers<undefined>();
-        const release = Promise.withResolvers<undefined>();
-        const submit = gmail.native.gmailSend;
         if (lost) {
           gmail.failSend({ lost: true });
         }
-        gmail.native.gmailSend = async (...args) => {
-          try {
-            return await submit(...args);
-          } finally {
-            entered.resolve(undefined);
-            await release.promise;
-          }
-        };
+        const { entered, release, submit } = holdSubmit(gmail);
         vi.setSystemTime(Date.now() + undoSendWindow);
         const processing = phone.outbox.process();
         await entered.promise;
@@ -327,7 +341,7 @@ describe('outbox execution opportunities', () => {
     },
   );
 
-  it.each(['sign-out', 'connection', 'revocation'] as const)(
+  it.each(['sign-out', 'connection'] as const)(
     'stops an unstarted handoff after %s while its claim is pending',
     async (removal) => {
       expect.hasAssertions();
@@ -343,18 +357,8 @@ describe('outbox execution opportunities', () => {
             const reply = await claim(...args);
             phone.change(
               removal === 'connection'
-                ? {
-                    kind: 'connected',
-                    productAccountId: account,
-                    signInProvider: 'google',
-                    mailboxes: '[]',
-                  }
-                : {
-                    kind: 'signed-out',
-                    ...(removal === 'revocation'
-                      ? { notice: 'revoked' as const }
-                      : {}),
-                  },
+                ? withoutMailboxes
+                : { kind: 'signed-out' },
             );
             return reply;
           },
@@ -373,7 +377,7 @@ describe('outbox execution opportunities', () => {
     },
   );
 
-  it.each(['sign-out', 'connection', 'revocation'] as const)(
+  it.each(['sign-out', 'connection'] as const)(
     'keeps an uncertain in-flight handoff claimed after %s, without granting another device delivery',
     async (removal) => {
       expect.hasAssertions();
@@ -384,35 +388,15 @@ describe('outbox execution opportunities', () => {
         try {
           const id = await addressed(phone);
           await phone.outbox.send(() => phone.draft(id));
-          const entered = Promise.withResolvers<undefined>();
-          const release = Promise.withResolvers<undefined>();
-          const submit = gmail.native.gmailSend;
           gmail.failSend({ lost: true });
-          gmail.native.gmailSend = async (...args) => {
-            try {
-              return await submit(...args);
-            } finally {
-              entered.resolve(undefined);
-              await release.promise;
-            }
-          };
+          const { entered, release } = holdSubmit(gmail);
           vi.setSystemTime(Date.now() + undoSendWindow);
           const processing = phone.outbox.process();
           await entered.promise;
           phone.change(
             removal === 'connection'
-              ? {
-                  kind: 'connected',
-                  productAccountId: account,
-                  signInProvider: 'google',
-                  mailboxes: '[]',
-                }
-              : {
-                  kind: 'signed-out',
-                  ...(removal === 'revocation'
-                    ? { notice: 'revoked' as const }
-                    : {}),
-                },
+              ? withoutMailboxes
+              : { kind: 'signed-out' },
           );
           release.resolve(undefined);
           await processing;

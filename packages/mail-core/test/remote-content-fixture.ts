@@ -1,36 +1,53 @@
-import type { GmailInbox, MessageBodyState } from '../src/inbox-store.ts';
+import { crc32 } from 'node:zlib';
 
-const ascii = (text: string) => [...Buffer.from(text, 'latin1')];
-const u32 = (value: number) => {
+import type { GmailInbox, MessageBodyState } from '../src/inbox-store.ts';
+import type { createSyntheticGmail } from '../src/testing/gmail-mailbox.ts';
+
+export const ascii = (text: string) => [...Buffer.from(text, 'latin1')];
+export const u32 = (value: number) => {
   const bytes = Buffer.alloc(4);
   bytes.writeUInt32BE(value);
   return [...bytes];
 };
-/* oxlint-disable no-bitwise -- PNG fixtures require their binary CRC. */
-const crc32 = (bytes: readonly number[]) => {
-  let crc = 4_294_967_295;
-  for (const byte of bytes) {
-    crc ^= byte;
-    for (let bit = 0; bit < 8; bit += 1) {
-      crc = (crc >>> 1) ^ ((crc & 1) === 0 ? 0 : 3_988_292_384);
-    }
-  }
-  return (crc ^ 4_294_967_295) >>> 0;
-};
-/* oxlint-enable no-bitwise */
-const chunk = (type: string, data: readonly number[]) => {
+export const chunk = (type: string, data: readonly number[]) => {
   const content = [...ascii(type), ...data];
-  return [...u32(data.length), ...content, ...u32(crc32(content))];
+  return [...u32(data.length), ...content, ...u32(crc32(Buffer.from(content)))];
 };
 // Valid zlib-compressed 5-byte IDAT payload; inline-images inspects PNG chunks and IHDR dimensions without decoding pixels.
 const emptyIdat = [120, 156, 99, 96, 0, 2, 0, 0, 5, 0, 1];
+export const pngBytes = (
+  width: number,
+  height: number,
+  idat: readonly number[] = emptyIdat,
+) => [
+  ...ascii('\u0089PNG\r\n\u001A\n'),
+  ...chunk('IHDR', [...u32(width), ...u32(height), 8, 6, 0, 0, 0]),
+  ...chunk('IDAT', idat),
+  ...chunk('IEND', []),
+];
 export const png = (width: number, height: number) =>
-  Buffer.from([
-    ...ascii('\u0089PNG\r\n\u001A\n'),
-    ...chunk('IHDR', [...u32(width), ...u32(height), 8, 6, 0, 0, 0]),
-    ...chunk('IDAT', emptyIdat),
-    ...chunk('IEND', []),
-  ]).toString('base64');
+  Buffer.from(pngBytes(width, height)).toString('base64');
+
+export const sources = (prefix: string, count: number) =>
+  Array.from(
+    { length: count },
+    (_, index) => `https://images.example/${prefix}/${index}.png`,
+  );
+export const html = (urls: readonly string[]) =>
+  urls.map((url) => `<img src="${url}" alt="Photo">`).join('');
+
+// Delivers a message that shows a small image from each URL.
+export const deliverGallery = (
+  gmail: Readonly<
+    Pick<ReturnType<typeof createSyntheticGmail>, 'deliver' | 'serveRemote'>
+  >,
+  urls: readonly string[],
+) => {
+  for (const url of urls) {
+    gmail.serveRemote(url, { data: png(2, 2) });
+  }
+  return gmail.deliver({ content: { html: html(urls) } });
+};
 
 export const remote = (state: MessageBodyState | undefined) => {
   if (state?.kind !== 'ready' || state.presentation.rich === undefined) {

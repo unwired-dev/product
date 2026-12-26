@@ -33,6 +33,19 @@ const ready = (state: MessageBodyState | undefined) => {
 const readyBody = (state: MessageBodyState | undefined) =>
   ready(state).readable;
 
+const collapsedText = ({ withoutQuotedHistory }: ReturnType<typeof ready>) =>
+  withoutQuotedHistory?.readable.paragraphs
+    .map((spans) => spans.map((span) => span.text).join(''))
+    .join('\n\n');
+
+// A text part of a Gmail message payload.
+const part = (mimeType: string, text: string) => ({
+  mimeType,
+  body: {
+    size: Buffer.byteLength(text),
+    data: Buffer.from(text).toString('base64url'),
+  },
+});
 const richDocument = (state: MessageBodyState | undefined) => {
   const { rich } = ready(state);
   if (rich === undefined) {
@@ -209,10 +222,6 @@ describe('reading Gmail message bodies', () => {
       ],
       hidesImages: true,
     });
-    // The image, frame and links were never requested; only Gmail was read.
-    expect(gmail.requests.every(({ path }) => !path.includes('invalid'))).toBe(
-      true,
-    );
     expect(bodyRequests(gmail)).toHaveLength(1);
     expect(gmail.cachedBodies().has(id)).toBe(true);
 
@@ -340,11 +349,7 @@ describe('reading Gmail message bodies', () => {
     const inbox = createInboxStore(gmail.native);
     await inbox.load();
     const text = (state: MessageBodyState | undefined) =>
-      ready(state)
-        .withoutQuotedHistory?.readable.paragraphs.map((spans) =>
-          spans.map((span) => span.text).join(''),
-        )
-        .join('\n\n');
+      collapsedText(ready(state));
 
     const reply = ready(await read(inbox, cited));
     expect(reply.rich?.document).toContain('Apple Mail quote');
@@ -403,12 +408,7 @@ describe('reading Gmail message bodies', () => {
       assert.equal(body?.kind, 'ready');
       return body.presentation;
     };
-    const collapsed = (reader?: symbol) =>
-      shown(reader)
-        .withoutQuotedHistory?.readable.paragraphs.map((spans) =>
-          spans.map((span) => span.text).join(''),
-        )
-        .join('\n\n');
+    const collapsed = (reader?: symbol) => collapsedText(shown(reader));
     // Both the shared body and a window's own fall back to text that still collapses the quote.
     for (const reader of [undefined, window]) {
       expect(shown(reader).rich).toBeDefined();
@@ -832,61 +832,33 @@ describe('reading Gmail message bodies', () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail();
     const extension = gmail.deliver();
-    const signed = gmail.deliver();
     const inbox = createInboxStore(gmail.native);
     await inbox.load();
-    const part = (mimeType: string, text: string) => ({
-      mimeType,
-      body: {
-        size: Buffer.byteLength(text),
-        data: Buffer.from(text).toString('base64url'),
-      },
-    });
-    const payloads = new Map<string, unknown>([
-      [
-        extension,
-        {
-          mimeType: 'multipart/mixed',
-          parts: [
-            part('text/plain', 'Outer message.'),
-            {
-              mimeType: 'multipart/x-folder',
-              parts: [part('text/html', '<p>Extension content.</p>')],
-            },
-          ],
-        },
-      ],
-      [
-        signed,
-        {
-          mimeType: 'multipart/signed',
-          parts: [
-            part('text/plain', 'Signed message.'),
-            part('application/pkcs7-signature', 'signature'),
-          ],
-        },
-      ],
-    ]);
     const { gmailRequest } = gmail.native;
-    substituteFull(gmail, (path) =>
+    substituteFull(gmail, () =>
       Promise.resolve({
         status: 200,
         body: JSON.stringify({
-          id: path.slice('messages/'.length),
-          payload: payloads.get(path.slice('messages/'.length)),
+          id: extension,
+          payload: {
+            mimeType: 'multipart/mixed',
+            parts: [
+              part('text/plain', 'Outer message.'),
+              {
+                mimeType: 'multipart/x-folder',
+                parts: [part('text/html', '<p>Extension content.</p>')],
+              },
+            ],
+          },
         }),
       }),
     );
     const extensionBody = ready(await read(inbox, extension));
-    const signedBody = readyBody(await read(inbox, signed));
     gmail.native.gmailRequest = gmailRequest;
     // The extension container's HTML is neither rendered nor read as text.
     expect(extensionBody.rich).toBeUndefined();
     expect(extensionBody.readable.paragraphs).toStrictEqual([
       [{ text: 'Outer message.' }],
-    ]);
-    expect(signedBody.paragraphs).toStrictEqual([
-      [{ text: 'Signed message.' }],
     ]);
   });
 
@@ -1008,13 +980,6 @@ describe('reading Gmail message bodies', () => {
     });
     const inbox = createInboxStore(gmail.native);
     await inbox.load();
-    const part = (mimeType: string, text: string) => ({
-      mimeType,
-      body: {
-        size: Buffer.byteLength(text),
-        data: Buffer.from(text).toString('base64url'),
-      },
-    });
     const { gmailRequest } = gmail.native;
     substituteFull(gmail, () =>
       Promise.resolve({

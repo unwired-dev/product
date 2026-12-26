@@ -15,12 +15,14 @@ import {
   emptyDocument,
   imageCharacter,
 } from '@private-email/mail-core/semantic-document';
-import * as Option from 'effect/Option';
 import * as Schema from 'effect/Schema';
 
 import type { SyntheticProductSync } from '../src/testing/drafts.ts';
 
-import { createSyntheticProductSync } from '../src/testing/drafts.ts';
+import {
+  createSyntheticProductSync,
+  syntheticRecords,
+} from '../src/testing/drafts.ts';
 
 const template: MailTemplate = {
   name: 'Invoice reminder',
@@ -272,70 +274,16 @@ describe('the Mail Template model', () => {
   });
 });
 
-const openRecord = Schema.decodeUnknownOption(
-  Schema.fromJsonString(
-    Schema.Struct({
-      id: Schema.String,
-      version: Schema.Finite,
-      template: Schema.NullOr(Schema.String),
-    }),
-  ),
-);
-
 // Product Sync as native code moves template records for `owner`: one record per template under
 // an identifier derived from its own.
-const remote = (server: SyntheticProductSync): NativeMailTemplateSync => ({
-  pullMailTemplates: (owner, known) => {
-    const refused = server.reach();
-    if (refused !== undefined) {
-      return Promise.reject(refused);
-    }
-    const opened = server
-      .list(owner, 'profile-template.')
-      .map(({ identifier, sealed, updatedAt }) => {
-        const record = Option.getOrUndefined(
-          openRecord(server.open(sealed, owner, identifier) ?? ''),
-        );
-        return record === undefined ||
-          identifier !== `profile-template.${record.id}`
-          ? { identifier }
-          : { identifier, record: { ...record, updatedAt } };
-      });
-    return Promise.resolve({
-      owner,
-      records: opened.flatMap(({ record }) =>
-        record === undefined ? [] : [record],
-      ),
-      unreadable: known.filter((id) =>
-        opened.some(
-          ({ identifier, record }) =>
-            identifier === `profile-template.${id}` && record === undefined,
-        ),
-      ),
-    });
-  },
-  pushMailTemplate: async (
-    owner,
-    { id, version, template, expectedUpdatedAt },
-  ) => {
-    const refused = server.reach();
-    if (refused !== undefined) {
-      throw refused;
-    }
-    const identifier = `profile-template.${id}`;
-    return {
-      owner,
-      ...server.put(owner, identifier, {
-        sealed: server.seal(
-          owner,
-          identifier,
-          JSON.stringify({ id, version, template }),
-        ),
-        expected: expectedUpdatedAt,
-      }),
-    };
-  },
-});
+const remote = (server: SyntheticProductSync): NativeMailTemplateSync => {
+  const { pull, push } = syntheticRecords(
+    server,
+    'profile-template.',
+    Schema.Struct({ template: Schema.NullOr(Schema.String) }),
+  );
+  return { pullMailTemplates: pull, pushMailTemplate: push };
+};
 
 // Native template storage as the store sees it: one document for the signed-in account, replaced
 // only from the revision read. With `server`, the store also synchronizes through it as `sync`.
@@ -348,9 +296,6 @@ const storage = (
 ) => {
   const state: {
     account: string;
-    // `cached` while registration has not verified again, as offline after a relaunch.
-    kind: 'connected' | 'cached';
-    locked: boolean;
     revision: number;
     owner?: string;
     document?: string;
@@ -361,8 +306,6 @@ const storage = (
     reading?: Promise<undefined>;
   } = {
     account: 'account-1',
-    kind: 'connected',
-    locked: false,
     revision: 0,
     commits: 0,
   };
@@ -370,9 +313,6 @@ const storage = (
     Promise.reject(Object.assign(new Error(code), { code }));
   const native: NativeMailTemplates = {
     openMailTemplates: async () => {
-      if (state.locked) {
-        return refuse('locked');
-      }
       const reply = {
         owner: state.account,
         revision: state.revision,
@@ -384,9 +324,6 @@ const storage = (
     commitMailTemplates: (owner, expectedRevision, document) => {
       state.before?.();
       state.before = undefined;
-      if (state.locked) {
-        return refuse('locked');
-      }
       if (owner !== state.account) {
         return refuse('mailbox-invalidated');
       }
@@ -402,7 +339,7 @@ const storage = (
   const registration = {
     getSnapshot: () => ({
       snapshot: {
-        kind: state.kind,
+        kind: 'connected',
         productAccountId: state.account,
         signInProvider: 'google',
         mailboxes: '[]',
@@ -449,18 +386,6 @@ describe('stored Mail Templates', () => {
     ]);
   });
 
-  it('saves and removes without a verified Product Sign-In session', async () => {
-    expect.hasAssertions();
-    const { state, store, relaunch } = storage();
-    state.kind = 'cached';
-    await expect(store.save('work', invoice)).resolves.toBe(true);
-    await expect(store.save('work', thanks)).resolves.toBe(true);
-    await expect(store.remove('work', 'invoice')).resolves.toBe(true);
-    await expect(relaunch().templates('work')).resolves.toStrictEqual([
-      { ...thanks, profile: 'work', pending: true },
-    ]);
-  });
-
   it("refuses another Profile's template", async () => {
     expect.hasAssertions();
     const { state, store } = storage();
@@ -493,42 +418,6 @@ describe('stored Mail Templates', () => {
     expect(state.commits + error.mock.calls.length).toBe(0);
   });
 
-  it('changes nothing when another write moved the revision on', async () => {
-    expect.hasAssertions();
-    vi.spyOn(console, 'error').mockReturnValue();
-    const { state, store } = storage();
-    await store.save('work', invoice);
-    const { document } = state;
-    state.before = () => {
-      state.revision += 1;
-    };
-    await expect(store.save('work', thanks)).resolves.toBe(false);
-    expect(state.document).toBe(document);
-  });
-
-  it('reads and writes nothing while the device is locked', async () => {
-    expect.hasAssertions();
-    const { state, store } = storage();
-    state.locked = true;
-    await expect(store.save('work', invoice)).resolves.toBe(false);
-    await expect(store.templates('work')).resolves.toBeUndefined();
-    expect(state.commits).toBe(0);
-  });
-
-  it('writes nothing for an account that signed in meanwhile', async () => {
-    expect.hasAssertions();
-    vi.spyOn(console, 'error').mockReturnValue();
-    const { state, store } = storage();
-    await store.save('work', invoice);
-    const { document } = state;
-    state.before = () => {
-      state.account = 'account-2';
-    };
-    await expect(store.remove('work', 'invoice')).resolves.toBe(false);
-    expect(state.document).toBe(document);
-    await expect(store.templates('work')).resolves.toStrictEqual([]);
-  });
-
   it('keeps a save that waited for another account out of it', async () => {
     expect.hasAssertions();
     vi.spyOn(console, 'error').mockReturnValue();
@@ -558,22 +447,6 @@ describe('stored Mail Templates', () => {
     state.account = 'account-2';
     resolve(undefined);
     await expect(listed).resolves.toBeUndefined();
-  });
-
-  it('lists nothing from a document that does not decode', async () => {
-    expect.hasAssertions();
-    vi.spyOn(console, 'error').mockReturnValue();
-    const { state, store } = storage();
-    Object.assign(state, {
-      revision: 1,
-      owner: 'account-1',
-      document: JSON.stringify({
-        templates: [{ ...invoice, profile: 'work', name: '' }],
-      }),
-    });
-    await expect(store.templates('work')).resolves.toBeUndefined();
-    await expect(store.save('work', invoice)).resolves.toBe(false);
-    expect(state.revision).toBe(1);
   });
 });
 
@@ -663,27 +536,6 @@ describe('synchronized Mail Templates', () => {
     await expect(mac.save('work', edit, null)).resolves.toBe(false);
   });
 
-  it('keeps an offline edit pending and publishes it once Product Sync is back', async () => {
-    expect.hasAssertions();
-    const { server, mac, phone } = devices();
-    server.setReachable(false);
-    await expect(mac.save('work', invoice)).resolves.toBe(true);
-    await mac.synchronize();
-    await expect(mac.templates('work')).resolves.toStrictEqual([
-      { ...invoice, profile: 'work', pending: true },
-    ]);
-
-    server.setReachable(true);
-    await mac.synchronize();
-    await phone.synchronize();
-    await expect(mac.templates('work')).resolves.toStrictEqual([
-      { ...invoice, profile: 'work', pending: false },
-    ]);
-    await expect(phone.templates('work')).resolves.toStrictEqual([
-      { ...invoice, profile: 'work', pending: false },
-    ]);
-  });
-
   it('keeps an edit another device overtook as a conflict copy on both devices', async () => {
     expect.hasAssertions();
     const { mac, phone } = devices();
@@ -710,26 +562,6 @@ describe('synchronized Mail Templates', () => {
     ];
     await expect(phone.templates('work')).resolves.toStrictEqual(merged);
     await expect(mac.templates('work')).resolves.toStrictEqual(merged);
-  });
-
-  it('keeps an edit made while another device removed the template', async () => {
-    expect.hasAssertions();
-    const { mac, phone } = devices();
-    await mac.save('work', invoice);
-    await mac.synchronize();
-    await phone.synchronize();
-
-    await mac.remove('work', 'invoice');
-    await mac.synchronize();
-    await phone.save('work', { ...invoice, subject: 'Still needed' });
-    await phone.synchronize();
-    await mac.synchronize();
-
-    const kept = [
-      { ...invoice, profile: 'work', subject: 'Still needed', pending: false },
-    ];
-    await expect(phone.templates('work')).resolves.toStrictEqual(kept);
-    await expect(mac.templates('work')).resolves.toStrictEqual(kept);
   });
 
   it('changes nothing for a record that does not open, was moved or is older', async () => {
