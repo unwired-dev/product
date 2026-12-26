@@ -27,7 +27,7 @@ const revocationRequestLifetimeMilliseconds = 24 * 60 * 60 * 1000;
 // A revocation token keeps the Apple client it was issued to.
 const revocationTokenValidator = v.object({
   clientId: v.optional(v.string()),
-  kind: v.union(v.literal('access-token'), v.literal('refresh-token')),
+  kind: v.literal('refresh-token'),
   value: v.string(),
 });
 

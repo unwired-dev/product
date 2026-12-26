@@ -3110,61 +3110,7 @@ describe('gmail operational connection registration', () => {
     ).resolves.toStrictEqual([]);
   });
 
-  it('does not treat an invalid access token as proof of revocation', async () => {
-    expect.assertions(3);
-
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const currentDevice = await connectTrusted(t, asUser, {
-      deviceIdentifier: 'device-001',
-      platform: 'ios',
-    });
-    const prepared = await asUser.mutation(
-      internal.productAccountDeletionData.prepareDeletion,
-      {
-        attemptId: 'deletion-attempt-001',
-        authorizationCode: 'recent-apple-authorization-code',
-        trustedDeviceId: currentDevice.trustedDeviceId,
-      },
-    );
-    const requestId = pendingDeletionRequestId(prepared);
-    await asUser.mutation(
-      internal.productAccountDeletionData.storeRevocationToken,
-      {
-        attemptId: 'deletion-attempt-001',
-        requestId,
-        token: { kind: 'access-token', value: 'expired-access-token' },
-      },
-    );
-    await asUser.mutation(
-      internal.productAccountDeletionData.markRevocationAttemptStarted,
-      { attemptId: 'deletion-attempt-001', requestId },
-    );
-    await asUser.mutation(
-      internal.productAccountDeletionData.releaseDeletionAttempt,
-      { attemptId: 'deletion-attempt-001', requestId },
-    );
-    vi.mocked(fetch).mockImplementationOnce(async (input) => {
-      expect(input).toBe('https://appleid.apple.com/auth/revoke');
-      return Response.json({ error: 'invalid_grant' }, { status: 400 });
-    });
-
-    await expect(
-      asUser.action(
-        internal.productAccountDeletion
-          .deleteRecentlyAuthenticatedProductAccount,
-        {
-          authorizationCode: 'unused-retry-authorization-code',
-          trustedDeviceId: currentDevice.trustedDeviceId,
-        },
-      ),
-    ).rejects.toThrow('PRODUCT_ACCOUNT_DELETION_ABORTED');
-    await expect(
-      t.run(async (ctx) => ctx.db.query('productAccounts').collect()),
-    ).resolves.toHaveLength(1);
-  });
-
-  it('resumes deletion without retaining or revoking an access token after durable success', async () => {
+  it('resumes deletion without retaining or revoking a token after durable success', async () => {
     expect.assertions(5);
 
     const t = convexTest(schema, modules);
@@ -3187,7 +3133,7 @@ describe('gmail operational connection registration', () => {
       {
         attemptId: 'deletion-attempt-001',
         requestId,
-        token: { kind: 'access-token', value: 'revoked-access-token' },
+        token: { kind: 'refresh-token', value: 'revoked-refresh-token' },
       },
     );
     await asUser.mutation(
@@ -3903,7 +3849,7 @@ describe('gmail operational connection registration', () => {
         {
           attemptId: 'deletion-attempt-001',
           requestId,
-          token: { kind: 'access-token', value: 'apple-access-token' },
+          token: { kind: 'refresh-token', value: 'apple-refresh-token' },
         },
       );
       await asUser.mutation(
@@ -3920,7 +3866,7 @@ describe('gmail operational connection registration', () => {
           { attemptId: 'recovery-attempt', requestId },
         ),
       ).resolves.toMatchObject({
-        token: { kind: 'access-token', value: 'apple-access-token' },
+        token: { kind: 'refresh-token', value: 'apple-refresh-token' },
       });
 
       vi.setSystemTime(Date.now() + 60_001);
@@ -3970,7 +3916,7 @@ describe('gmail operational connection registration', () => {
         {
           attemptId: 'deletion-attempt-001',
           requestId,
-          token: { kind: 'access-token', value: 'apple-access-token' },
+          token: { kind: 'refresh-token', value: 'apple-refresh-token' },
         },
       );
       await asUser.mutation(
@@ -4068,7 +4014,7 @@ describe('gmail operational connection registration', () => {
         {
           attemptId: 'deletion-attempt-001',
           requestId,
-          token: { kind: 'access-token', value: 'apple-access-token' },
+          token: { kind: 'refresh-token', value: 'apple-refresh-token' },
         },
       );
       await asUser.mutation(
@@ -4123,7 +4069,7 @@ describe('gmail operational connection registration', () => {
         {
           attemptId: 'deletion-attempt-001',
           requestId,
-          token: { kind: 'access-token', value: 'apple-access-token' },
+          token: { kind: 'refresh-token', value: 'apple-refresh-token' },
         },
       );
 

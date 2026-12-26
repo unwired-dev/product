@@ -43,7 +43,6 @@ const deletionBatchLimit = 25;
 // clients were recorded belong to APPLE_BUNDLE_ID.
 type RevocationMaterial =
   | Readonly<{ kind: 'authorization-code'; value: string }>
-  | Readonly<{ clientId?: string; kind: 'access-token'; value: string }>
   | Readonly<{ clientId?: string; kind: 'refresh-token'; value: string }>;
 
 type RevocationToken = Exclude<
@@ -364,8 +363,7 @@ const revokeAppleToken = Effect.fnUntraced(function* (
         client_id: clientId,
         client_secret: clientSecret,
         token: token.value,
-        token_type_hint:
-          token.kind === 'refresh-token' ? 'refresh_token' : 'access_token',
+        token_type_hint: 'refresh_token',
       },
       signal,
     ),
@@ -376,7 +374,6 @@ const revokeAppleToken = Effect.fnUntraced(function* (
   if (!response.ok) {
     if (
       acceptAlreadyRevoked &&
-      token.kind === 'refresh-token' &&
       response.status === 400 &&
       (yield* appleErrorCode(response)) === 'invalid_grant'
     ) {

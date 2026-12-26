@@ -78,11 +78,6 @@ export default defineSchema({
         v.object({ kind: v.literal('authorization-code'), value: v.string() }),
         v.object({
           clientId: v.optional(v.string()),
-          kind: v.literal('access-token'),
-          value: v.string(),
-        }),
-        v.object({
-          clientId: v.optional(v.string()),
           kind: v.literal('refresh-token'),
           value: v.string(),
         }),
