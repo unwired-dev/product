@@ -13,13 +13,25 @@ import {
 import { syntheticConnections } from '@private-email/mail-core/testing/gmail-mailbox';
 import { createSyntheticImap } from '@private-email/mail-core/testing/imap-mailbox';
 import { createUnsubscribe } from '@private-email/mail-core/unsubscribe';
-import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from '@testing-library/react-native';
+import { View } from 'react-native';
 
 import type { SettingsDestination } from '../src/settings.tsx';
 
 import { CommandPaletteProvider } from '../src/command-palette.tsx';
-import { InboxProvider } from '../src/mailbox.tsx';
+import {
+  InboxProvider,
+  MailboxScope,
+  useOutboxEntries,
+} from '../src/mailbox.tsx';
 import { MessageDetail } from '../src/message-detail.tsx';
+import { OutboxRow, useOutboxActions } from '../src/outbox.tsx';
 import { AccountContext } from '../src/registration-gate.tsx';
 import { UnsubscribeContext } from '../src/unsubscribe.tsx';
 
@@ -49,10 +61,31 @@ const sender = 'Synthetic Sender';
 // The controlled clock every journey runs on.
 const clock = { now: 0 };
 
+// The Outbox's rows, as its list shows them; `onOpen` opens a message returned to the Drafts.
+function OutboxRows({
+  onOpen,
+}: {
+  readonly onOpen: (id: string) => Promise<void>;
+}) {
+  const entries = useOutboxEntries();
+  const { actions } = useOutboxActions(onOpen);
+  return (
+    <View testID="outbox">
+      {entries.map((entry) => (
+        <OutboxRow
+          key={entry.id}
+          entry={entry}
+          actions={actions}
+        />
+      ))}
+    </View>
+  );
+}
+
 // An iPhone whose iCloud Mail mailbox, with an outgoing server when `smtp`, received a newsletter
-// that unsubscribes only by email, opened in the reader. Only the native unsubscribe record and the
+// that unsubscribes only by email, opened in the reader beside the Outbox's rows with `rows`. Only the native unsubscribe record and the
 // SwiftUI controls are substituted.
-async function device({ smtp = true } = {}) {
+async function device({ smtp = true, rows = false } = {}) {
   // Outcomes outlive a reader for the app's lifetime, so each test opens its own connection.
   const mara = { id: `connection-${crypto.randomUUID()}`, address };
   const snapshot: RegistrationSnapshot = {
@@ -129,6 +162,7 @@ async function device({ smtp = true } = {}) {
   await mailbox.inbox.load();
   const opened: SettingsDestination[] = [];
   const signIns: string[] = [];
+  const composed: string[] = [];
   await render(
     <AccountContext
       value={{
@@ -156,6 +190,15 @@ async function device({ smtp = true } = {}) {
               mailbox={mara.id}
               id={id}
             />
+            {rows ? (
+              <MailboxScope id={mara.id}>
+                <OutboxRows
+                  onOpen={async (draft) => {
+                    composed.push(draft);
+                  }}
+                />
+              </MailboxScope>
+            ) : null}
           </CommandPaletteProvider>
         </InboxProvider>
       </UnsubscribeContext>
@@ -182,7 +225,7 @@ async function device({ smtp = true } = {}) {
       },
       clock.now,
     );
-  return { imap, outbox, opened, signIns, deliver, recorded };
+  return { imap, outbox, opened, signIns, composed, deliver, recorded };
 }
 
 const press = async (name: string) => {
@@ -283,6 +326,38 @@ describe('the reader’s mailto: Unsubscribe on iPhone', () => {
       screen.queryByText('Unsubscribe request waiting to send'),
     ).toBeNull();
     await expect(mail.recorded()).resolves.toBeUndefined();
+  });
+
+  it('only takes the request back from its Outbox row, which never offers Edit', async () => {
+    expect.hasAssertions();
+    const mail = await device({ rows: true });
+    const row = () => within(screen.getByTestId('outbox'));
+    const buttons = () =>
+      row()
+        .queryAllByRole('button')
+        .map((button) => within(button).queryByText(/./u)?.props.children);
+    await confirm();
+    const waiting = buttons();
+    await act(async () => {
+      await fireEvent.press(row().getByRole('button', { name: 'Undo' }));
+    });
+    const undone = mail.outbox.getSnapshot();
+    await confirm();
+    mail.imap.smtp.failure = 'smtp-refused';
+    await mail.deliver();
+    expect({
+      waiting,
+      undone,
+      failed: mail.outbox.getSnapshot().map(({ state }) => state),
+      failedButtons: buttons(),
+      composed: mail.composed,
+    }).toStrictEqual({
+      waiting: ['Undo'],
+      undone: [],
+      failed: ['failed'],
+      failedButtons: [],
+      composed: [],
+    });
   });
 
   it('says the mailbox must sign in again when the server refuses it, then offers the request again', async () => {

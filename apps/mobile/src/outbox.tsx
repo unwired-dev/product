@@ -233,7 +233,7 @@ export function useOutboxActions(onOpen: (id: string) => Promise<void>) {
       }
     })();
   };
-  // An Invitation Response, which was never a Draft, only leaves the Outbox.
+  // An Invitation Response or unsubscribe request, which was never a Draft, only leaves the Outbox.
   const undoResponse = (entry: OutboxSnapshotEntry) => {
     dismiss();
     void outbox.undo(entry.id, 'waiting');
@@ -417,25 +417,35 @@ const undoRefusedSymbol = [
   'statusWarning',
 ] as const;
 
-// An Invitation Response's row: the meeting, the choice and where it stands, with Undo while it
-// waits (Try Again once storage refused it), Check Again when its delivery is unknown, and Open Invitation, as capsules under its words
-// on iPhone and iPad. It has no Edit, since it was never a Draft.
+// An Invitation Response's or unsubscribe request's row: the meeting and the choice, or the
+// request's subject and recipient, and where it stands, with Undo while it waits (Try Again once
+// storage refused it), Check Again when its delivery is unknown, and Open Invitation, as capsules
+// under its words on iPhone and iPad. It has no Edit, since it was never a Draft.
 function ResponseRow({
   entry,
-  invitation,
   actions,
   onOpenInvitation,
+  provider,
 }: {
   readonly entry: OutboxSnapshotEntry;
-  readonly invitation: NonNullable<OutboxSnapshotEntry['invitation']>;
   readonly actions: OutboxActions;
   readonly onOpenInvitation: (() => void) | undefined;
+  // The sending connection's provider, which an unsubscribe request's status names.
+  readonly provider: Parameters<typeof outboxCopy>[2];
 }) {
   const colors = usePalette();
   const { t } = useLocalization();
   const formats = useMessageDateFormats();
-  const { subject, recipients } = responseSummary(t, invitation);
-  const { status, unconfirmed } = outboxCopy(t, entry, 'imap');
+  const { invitation } = entry;
+  const { subject, recipients } =
+    invitation === undefined
+      ? draftSummary(t, entry.draft)
+      : responseSummary(t, invitation);
+  const { status, unconfirmed } = outboxCopy(
+    t,
+    entry,
+    invitation === undefined ? provider : 'imap',
+  );
   const label = t('outbox.rowLabel', {
     subject,
     recipients,
@@ -535,13 +545,13 @@ export function OutboxRow({
   const provider = use(AccountContext)?.mailboxes.find(
     ({ id }) => id === entry.draft.connection,
   )?.provider;
-  if (entry.invitation !== undefined) {
+  if (entry.invitation !== undefined || entry.unsubscribe !== undefined) {
     return (
       <ResponseRow
         entry={entry}
-        invitation={entry.invitation}
         actions={actions}
         onOpenInvitation={onOpenInvitation}
+        provider={provider}
       />
     );
   }
