@@ -1130,8 +1130,11 @@ read state; the reader marks an opened message read, as
 
 The reader selects a renderable HTML alternative before plain text, decoded from
 the part's charset. Only a complete `charset` parameter outside comments and
-other quoted values selects the encoding. Explicit reads stop parsing at a
-malformed parameter and use UTF-8 when no complete charset was parsed.
+other quoted values selects the encoding. Explicit reads stop looking for it at a
+malformed parameter and use UTF-8 when no complete charset was parsed. A malformed
+parameter, such as an unquoted file name with spaces, never keeps the message from
+opening, and the first of a repeated parameter counts. The Swift reader also
+lists a file under its whole unquoted name.
 Image-only HTML with an admissible CID reference or a
 blocked-image placeholder remains renderable. Every Content-Disposition occurrence
 must have a recognized inline token; empty, malformed, attachment and extension

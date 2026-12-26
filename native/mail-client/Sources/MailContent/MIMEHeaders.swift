@@ -23,7 +23,8 @@ package struct MIMEHeaders {
 
   // A malformed filename parameter cannot turn a forwarded message into a file.
   static func declaresMessage(_ value: String) -> Bool {
-    guard let token = try? Field.withoutComments(value, tokenOnly: true) else { return true }
+    var rest = value[...]
+    guard let token = try? Field.withoutComments(&rest, until: ";") else { return true }
     return token.lowercased().prefixMatch(of: #/\s*message/rfc822(?:\s|$)/#) != nil
   }
 
@@ -94,36 +95,58 @@ package struct MIMEHeaders {
         ?? (parameters.keys.contains { $0.hasPrefix(key + "*") } ? "attachment" : nil)
     }
 
+    // A malformed parameter costs only itself, and the first of a repeated name wins. The token
+    // stays strict: a type or disposition that cannot be read must not select a body.
     init(_ raw: String) throws {
-      let value = try Self.withoutComments(raw)
-      var rest = value[...]
-      let head = rest.prefix { $0 != ";" }
-      token = head.trimmingCharacters(in: .whitespaces).lowercased()
-      rest = rest[head.endIndex...]
+      var rest = raw[...]
+      token = try Self.withoutComments(&rest, until: ";")
+        .trimmingCharacters(in: .whitespaces).lowercased()
+      var malformed = false
       while !rest.isEmpty {
-        guard
-          let match = rest.prefixMatch(
-            of:
-              #/;[ \t]*([a-zA-Z0-9!#$%&'*+.^_`|~-]+)[ \t]*=[ \t]*(?:"((?:[^"\\]|\\.)*)"|([^; \t"]+))[ \t]*(?=;|$)/#
-          )
-        else { throw MIMEFailure.malformed }
-        let key = match.1.lowercased()
-        let parameter =
-          match.2.map { String($0).replacing(#/\\(.)/#) { String($0.1) } } ?? String(match.3 ?? "")
-        guard parameters.updateValue(parameter, forKey: key) == nil else {
-          throw MIMEFailure.malformed
+        let unread = rest
+        let text = try? Self.withoutComments(&rest, until: ";")
+        if let text, text.allSatisfy(\.isWhitespace) { continue }
+        if let match = text?.wholeMatch(
+          of:
+            #/[ \t]*([a-zA-Z0-9!#$%&'*+.^_`|~-]+)[ \t]*=[ \t]*(?:"((?:[^"\\]|\\.)*)"|([^; \t"]+))[ \t]*/#
+        ) {
+          let key = match.1.lowercased()
+          // As in mail-core, only a charset before any malformed parameter selects the encoding.
+          guard parameters[key] == nil, key != "charset" || !malformed else { continue }
+          parameters[key] =
+            match.2.map { String($0).replacing(#/\\(.)/#) { String($0.1) } }
+            ?? String(match.3 ?? "")
+          continue
         }
-        rest = rest[match.range.upperBound...]
+        malformed = true
+        // An unquoted file name keeps its spaces and parentheses, and still excludes a body.
+        if let match = unread.prefixMatch(
+          of: #/[ \t]*((?:file)?name(?:\*[0-9]*\*?)?)[ \t]*=([^;]+)/#.ignoresCase())
+        {
+          let key = match.1.lowercased()
+          let name = match.2.trimmingCharacters(in: CharacterSet(charactersIn: " \t\""))
+          if parameters[key] == nil, !name.isEmpty { parameters[key] = name }
+        }
       }
     }
 
-    static func withoutComments(_ value: String, tokenOnly: Bool = false) throws -> String {
+    static func withoutComments(_ value: String) throws -> String {
+      var rest = value[...]
+      return try withoutComments(&rest, until: nil)
+    }
+
+    /// Reads up to a top-level `stop` and leaves `rest` after it, or empty when text is unclosed.
+    static func withoutComments(_ rest: inout Substring, until stop: Unicode.Scalar?) throws
+      -> String
+    {
+      var unread = rest.unicodeScalars
+      defer { rest = Substring(unread) }
       var result = ""
       var depth = 0
       var quoted = false
       var escaped = false
-      for scalar in value.unicodeScalars {
-        if tokenOnly, scalar == ";", depth == 0, !quoted { break }
+      while let scalar = unread.popFirst() {
+        if scalar == stop, depth == 0, !quoted { break }
         if escaped {
           escaped = false
         } else if scalar == "\\", quoted || depth > 0 {
