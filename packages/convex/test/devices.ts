@@ -20,6 +20,26 @@ type Connection = FunctionReturnType<typeof api.productAccount.connect>;
 type TrustedConnection = Extract<Connection, { trustedDeviceId: unknown }>;
 type PendingConnection = Extract<Connection, { pendingDeviceId: unknown }>;
 
+// Fakes timers until the test ends, also when it fails.
+export function fakeTimers(): void {
+  vi.useFakeTimers();
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+}
+
+// Sets environment variables until the test ends, then restores the earlier values.
+export function stubEnvs(values: Readonly<Record<string, string>>): void {
+  for (const [name, value] of Object.entries(values)) {
+    // oxlint-disable-next-line node/no-process-env -- Reads the value to restore.
+    const previous = process.env[name];
+    vi.stubEnv(name, value);
+    onTestFinished(() => {
+      vi.stubEnv(name, previous);
+    });
+  }
+}
+
 export const appleIdentity = {
   issuer: 'https://appleid.apple.com',
   subject: 'apple-user-001',

@@ -11,6 +11,7 @@ import {
   apnsToken,
   deleteRecentlyAuthenticated,
   deviceEncryptionPublicKey,
+  fakeTimers,
   googleIdentity,
   otherAppleIdentity,
   pendingConnection,
@@ -770,69 +771,65 @@ describe('pending device admission', () => {
   it('limits Pending Devices per identifier and account, ends them with their code, and enforces the Trusted Device limit at admission', async () => {
     expect.hasAssertions();
 
-    vi.useFakeTimers();
-    try {
-      const { asUser, holder, newcomer, t } = await enrollmentAccount();
-      // Signing in again resumes the same record for the same identifier.
-      await expect(
-        asUser.mutation(api.productAccount.connect, {
-          deviceIdentifier: newcomer.deviceIdentifier,
-          pendingDeviceCredential: newcomer.proof.pendingDeviceCredential,
-          platform: 'macos',
-          supportsDeviceCredentials: true,
-        }),
-      ).resolves.toStrictEqual(newcomer.connection);
-      await pendingDevice(asUser, 'installation-003');
-      await pendingDevice(asUser, 'installation-004');
-      await expect(connect(asUser, 'installation-005')).rejects.toMatchObject({
-        data: { code: 'PENDING_DEVICE_LIMIT_REACHED' },
-      });
+    fakeTimers();
+    const { asUser, holder, newcomer, t } = await enrollmentAccount();
+    // Signing in again resumes the same record for the same identifier.
+    await expect(
+      asUser.mutation(api.productAccount.connect, {
+        deviceIdentifier: newcomer.deviceIdentifier,
+        pendingDeviceCredential: newcomer.proof.pendingDeviceCredential,
+        platform: 'macos',
+        supportsDeviceCredentials: true,
+      }),
+    ).resolves.toStrictEqual(newcomer.connection);
+    await pendingDevice(asUser, 'installation-003');
+    await pendingDevice(asUser, 'installation-004');
+    await expect(connect(asUser, 'installation-005')).rejects.toMatchObject({
+      data: { code: 'PENDING_DEVICE_LIMIT_REACHED' },
+    });
 
-      const { expiresAt } = await request(asUser, newcomer);
-      vi.setSystemTime(expiresAt);
-      // The expired record admits nothing and no longer counts toward the limit.
-      await expect(status(asUser, newcomer)).resolves.toStrictEqual({
-        expiresAt,
-        state: 'expired',
-      });
-      await expect(recover(asUser, newcomer)).rejects.toMatchObject(
-        pendingUnavailable,
-      );
-      await expect(
-        approve(asUser, holder, { device: newcomer }),
-      ).rejects.toMatchObject(unavailable);
-      const fresh = await pendingDevice(asUser, 'installation-005');
-      // The same device signs in again for a new record and a new code.
-      const resumed = pendingConnection(
-        await asUser.mutation(api.productAccount.connect, {
-          deviceIdentifier: newcomer.deviceIdentifier,
-          pendingDeviceCredential: newcomer.proof.pendingDeviceCredential,
-          platform: 'macos',
-          supportsDeviceCredentials: true,
-        }),
-      );
-      expect(resumed.pendingDeviceId).not.toBe(newcomer.proof.pendingDeviceId);
+    const { expiresAt } = await request(asUser, newcomer);
+    vi.setSystemTime(expiresAt);
+    // The expired record admits nothing and no longer counts toward the limit.
+    await expect(status(asUser, newcomer)).resolves.toStrictEqual({
+      expiresAt,
+      state: 'expired',
+    });
+    await expect(recover(asUser, newcomer)).rejects.toMatchObject(
+      pendingUnavailable,
+    );
+    await expect(
+      approve(asUser, holder, { device: newcomer }),
+    ).rejects.toMatchObject(unavailable);
+    const fresh = await pendingDevice(asUser, 'installation-005');
+    // The same device signs in again for a new record and a new code.
+    const resumed = pendingConnection(
+      await asUser.mutation(api.productAccount.connect, {
+        deviceIdentifier: newcomer.deviceIdentifier,
+        pendingDeviceCredential: newcomer.proof.pendingDeviceCredential,
+        platform: 'macos',
+        supportsDeviceCredentials: true,
+      }),
+    );
+    expect(resumed.pendingDeviceId).not.toBe(newcomer.proof.pendingDeviceId);
 
-      // The Trusted Device limit applies when an authorized device confirms.
-      await t.run(async (ctx) => {
-        for (let index = 1; index < 100; index += 1) {
-          await ctx.db.insert('trustedDevices', {
-            deviceIdentifier: `seeded-${index}`,
-            lastSeenAt: Date.now(),
-            platform: 'ios',
-            productAccountId: holder.productAccountId,
-            productSyncKeyEpoch: 1,
-            registeredAt: Date.now(),
-          });
-        }
-      });
-      await recover(asUser, fresh);
-      await expect(complete(asUser, fresh)).rejects.toThrow(
-        'Trusted Device limit exceeded',
-      );
-    } finally {
-      vi.useRealTimers();
-    }
+    // The Trusted Device limit applies when an authorized device confirms.
+    await t.run(async (ctx) => {
+      for (let index = 1; index < 100; index += 1) {
+        await ctx.db.insert('trustedDevices', {
+          deviceIdentifier: `seeded-${index}`,
+          lastSeenAt: Date.now(),
+          platform: 'ios',
+          productAccountId: holder.productAccountId,
+          productSyncKeyEpoch: 1,
+          registeredAt: Date.now(),
+        });
+      }
+    });
+    await recover(asUser, fresh);
+    await expect(complete(asUser, fresh)).rejects.toThrow(
+      'Trusted Device limit exceeded',
+    );
   });
 
   it('lets a Pending Device sign out, and delete the Product Account only after a recent sign-in', async () => {

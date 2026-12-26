@@ -3,6 +3,7 @@ import { generateKeyPairSync, sign } from 'node:crypto';
 const {
   privateKey: googleIdentityPrivateKey,
   publicKey: googleIdentityPublicKey,
+  // oxlint-disable-next-line node/no-sync -- One key pair per test file, made while it loads.
 } = generateKeyPairSync('rsa', { modulusLength: 2048 });
 export const googleIdentitySigningKey = {
   ...googleIdentityPublicKey.export({ format: 'jwk' }),

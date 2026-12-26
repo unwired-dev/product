@@ -71,6 +71,7 @@ describe('product registration', () => {
       ...(await ctx.db.query('trustedDevices').collect()),
       ...(await ctx.db.query('mailProviderConnections').collect()),
     ]);
+    // oxlint-disable-next-line vitest/max-expects -- One journey proves the whole registration contract.
     expect(JSON.stringify(stored)).not.toContain('same@example.invalid');
   });
 });

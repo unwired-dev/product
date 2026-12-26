@@ -14,8 +14,10 @@ import {
   connectTrusted,
   deviceEncryptionPublicKey,
   encryptedPayload,
+  fakeTimers,
   recoveryVerifier,
   storeRevocation,
+  stubEnvs,
 } from './devices.js';
 
 const modules = import.meta.glob('../convex/**/*.ts');
@@ -185,10 +187,12 @@ async function claimFixture() {
 }
 
 function stubApnsEnvironment(privateKey = apnsPrivateKeyPem): void {
-  vi.stubEnv('APNS_KEY_ID', 'key-id');
-  vi.stubEnv('APNS_TEAM_ID', 'team-id');
-  vi.stubEnv('APNS_PRIVATE_KEY', privateKey);
-  vi.stubEnv('APNS_TOPIC', 'dev.unwired.mail');
+  stubEnvs({
+    APNS_KEY_ID: 'key-id',
+    APNS_TEAM_ID: 'team-id',
+    APNS_PRIVATE_KEY: privateKey,
+    APNS_TOPIC: 'dev.unwired.mail',
+  });
 }
 
 async function makeDue(
@@ -328,10 +332,7 @@ describe('scheduled Send admission', () => {
 
   it('refuses a repeated admission after cancellation and then deletes the record', async () => {
     expect.assertions(4);
-    vi.useFakeTimers();
-    onTestFinished(() => {
-      vi.useRealTimers();
-    });
+    fakeTimers();
     const { asUser, device, payload, t } = await fixture();
     const dueAt = Date.now() + 48 * 60 * 60 * 1000;
     const args = {
@@ -404,23 +405,17 @@ describe('scheduled Send admission', () => {
       trustedDeviceId: device.trustedDeviceId,
     });
     stubApnsEnvironment('invalid-private-key');
-    try {
-      await t.action(internal.apns.deliverScheduledSendWakeup, {
-        revision: 1,
-        scheduleDocumentId: schedule._id,
-      });
-      const retried = await t.run(async (ctx) =>
-        ctx.db.get('scheduledSends', schedule._id),
-      );
+    await t.action(internal.apns.deliverScheduledSendWakeup, {
+      revision: 1,
+      scheduleDocumentId: schedule._id,
+    });
+    const retried = await t.run(async (ctx) =>
+      ctx.db.get('scheduledSends', schedule._id),
+    );
 
-      expect(retried?.state).toBe('active');
-      expect(retried?.scheduledFunctionId).toBeDefined();
-      expect(retried?.scheduledFunctionId).not.toBe(
-        schedule.scheduledFunctionId,
-      );
-    } finally {
-      vi.unstubAllEnvs();
-    }
+    expect(retried?.state).toBe('active');
+    expect(retried?.scheduledFunctionId).toBeDefined();
+    expect(retried?.scheduledFunctionId).not.toBe(schedule.scheduledFunctionId);
   });
 
   it('persists a retry and reports at error level when every APNs delivery rejects', async () => {
@@ -452,7 +447,6 @@ describe('scheduled Send admission', () => {
         'APNs wakeup delivery failed:',
       );
     } finally {
-      vi.unstubAllEnvs();
       errors.mockRestore();
     }
   });
@@ -502,7 +496,6 @@ describe('scheduled Send admission', () => {
       } finally {
         apnsResponse.body = '';
         apnsResponse.status = 500;
-        vi.unstubAllEnvs();
         errors.mockRestore();
       }
     },
@@ -651,36 +644,29 @@ describe('scheduled Send cross-device claims', () => {
 
   it('revalidates a pre-handoff claim as unavailable once it expires', async () => {
     expect.assertions(2);
-    vi.useFakeTimers();
-    try {
-      const fixture = await claimFixture();
-      const claim = await fixture.asUser.mutation(
-        api.scheduledSend.claim,
-        fixture.originClaim,
-      );
-      const revalidation = {
-        ...fixture.originClaim,
-        claimGeneration: claimedGeneration(claim),
-      };
+    fakeTimers();
+    const fixture = await claimFixture();
+    const claim = await fixture.asUser.mutation(
+      api.scheduledSend.claim,
+      fixture.originClaim,
+    );
+    const revalidation = {
+      ...fixture.originClaim,
+      claimGeneration: claimedGeneration(claim),
+    };
 
-      await expect(
-        fixture.t.mutation(api.scheduledSend.revalidateClaim, revalidation),
-      ).resolves.toMatchObject({ phase: 'pre-handoff', status: 'claimed' });
-      vi.setSystemTime(claimedExpiry(claim));
-      await expect(
-        fixture.t.mutation(api.scheduledSend.revalidateClaim, revalidation),
-      ).resolves.toStrictEqual({ status: 'unavailable' });
-    } finally {
-      vi.useRealTimers();
-    }
+    await expect(
+      fixture.t.mutation(api.scheduledSend.revalidateClaim, revalidation),
+    ).resolves.toMatchObject({ phase: 'pre-handoff', status: 'claimed' });
+    vi.setSystemTime(claimedExpiry(claim));
+    await expect(
+      fixture.t.mutation(api.scheduledSend.revalidateClaim, revalidation),
+    ).resolves.toStrictEqual({ status: 'unavailable' });
   });
 
   it('lets another device take over a pre-handoff claim once it expires', async () => {
     expect.assertions(2);
-    vi.useFakeTimers();
-    onTestFinished(() => {
-      vi.useRealTimers();
-    });
+    fakeTimers();
     const fixture = await claimFixture();
     const claim = await fixture.asUser.mutation(
       api.scheduledSend.claim,
@@ -857,10 +843,7 @@ describe('scheduled Send cross-device claims', () => {
 
   it('ends an edit lease when it expires', async () => {
     expect.assertions(3);
-    vi.useFakeTimers();
-    onTestFinished(() => {
-      vi.useRealTimers();
-    });
+    fakeTimers();
     const fixture = await claimFixture();
     const editArgs = {
       revision: 1,
