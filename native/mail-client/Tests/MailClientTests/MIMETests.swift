@@ -13,6 +13,22 @@ private let id = IMAPMessageID(scope: scope, folder: "INBOX", uidValidity: 7, ui
 let png =
   "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGP4z8AARAwQCgAf7gP9i18U1AAAAABJRU5ErkJggg=="
 
+// Files whose name cannot be read, or only in part. The text in one must never become the body.
+private let unreadableNames = [
+  (type: "", disposition: "inline; filename=", name: "attachment"),
+  (type: "", disposition: "inline; filename*=", name: "attachment"),
+  (type: "", disposition: "inline; filename", name: "attachment"),
+  (type: "", disposition: "inline; filename (name) =", name: "attachment"),
+  (type: "", disposition: "inline; (file) filename=My File.pdf", name: "My File.pdf"),
+  (type: "", disposition: #"inline; size="1; filename=plan.pdf"#, name: "plan.pdf"),
+  (type: "", disposition: "inline; size=(1; filename=plan.pdf", name: "plan.pdf"),
+  (type: "; name=", disposition: "inline", name: "attachment"),
+  (type: "; filename=My File.txt", disposition: "inline", name: "My File.txt"),
+  (type: "", disposition: "inline; name=My File.txt", name: "My File.txt"),
+  (type: "; filename=plan.txt; size=", disposition: "inline", name: "plan.txt"),
+  (type: "", disposition: "inline; name=plan.txt; size=", name: "plan.txt"),
+]
+
 private func mime(_ text: String) throws -> MIMEMessage {
   try MIMEMessage(MIMEInput(message: id, bytes: Data(text.utf8)))
 }
@@ -223,6 +239,77 @@ func gmailRequiredReadsPauseBackfillOnQuota(download: Bool) async throws {
   #expect(reader.attachments.first?.mimeType == "application/octet-stream")
 }
 
+@Test(arguments: [
+  ("text/html;\r\n charset=\"windows-1250\";", "attachment;\r\n\tfilename=My File.pdf"),
+  ("text/html;; charset=windows-1250; charset=utf-8", "attachment; filename=scan(1).pdf;"),
+])
+func gmailMalformedParametersKeepTheBodyAndFile(type: String, disposition: String) async throws {
+  let store = Gmail(count: 1)
+  let worker = await store.worker()
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await snapshots.next()?.rows.first)
+  let html = Data("<p>P".utf8) + [0xF8] + Data("ehled</p>".utf8)
+  let message: [String: Any] = [
+    "id": "1", "threadId": "1",
+    "payload": [
+      "mimeType": "multipart/mixed",
+      "headers": [["name": "Content-Type", "value": "multipart/mixed; boundary=b;"]],
+      "parts": [
+        [
+          "mimeType": "text/html", "headers": [["name": "Content-Type", "value": type]],
+          "body": ["size": html.count, "data": html.base64EncodedString()],
+        ],
+        [
+          "mimeType": "application/pdf", "body": ["size": 3, "attachmentId": "file"],
+          "headers": [["name": "Content-Disposition", "value": disposition]],
+        ],
+      ],
+    ],
+  ]
+  await store.supplyMessage(
+    String(decoding: try JSONSerialization.data(withJSONObject: message), as: UTF8.self))
+  let reader = try await worker.presentation(row, in: inbox) { Transfer() }
+  #expect(reader.body.rich != nil && reader.body.plainText == "Přehled")
+  let name = disposition.contains("scan") ? "scan(1).pdf" : "My File.pdf"
+  #expect(reader.attachments.map(\.name) == [name])
+  #expect(reader.attachments.first?.mimeType == "application/pdf")
+}
+
+@Test(arguments: unreadableNames, ["text/html", "text/plain"])
+func gmailFilesBeforeTheBodyStayFiles(
+  file: (type: String, disposition: String, name: String), type: String
+) async throws {
+  let store = Gmail(count: 1)
+  let worker = await store.worker()
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await snapshots.next()?.rows.first)
+  func part(_ text: String, _ headers: [String: String]) -> [String: Any] {
+    [
+      "mimeType": type, "headers": headers.map { ["name": $0.key, "value": $0.value] },
+      "body": ["size": text.utf8.count, "data": Data(text.utf8).base64EncodedString()],
+    ]
+  }
+  let message: [String: Any] = [
+    "id": "1", "threadId": "1",
+    "payload": [
+      "mimeType": "multipart/mixed",
+      "parts": [
+        part("FILE", ["Content-Type": type + file.type, "Content-Disposition": file.disposition]),
+        part("BODY", ["Content-Type": type]),
+      ],
+    ],
+  ]
+  await store.supplyMessage(
+    String(decoding: try JSONSerialization.data(withJSONObject: message), as: UTF8.self))
+  let reader = try await worker.presentation(row, in: inbox) { Transfer() }
+  #expect(reader.body.plainText == "BODY")
+  #expect(reader.attachments.map(\.name) == [file.name])
+}
+
 @Test func gmailRejectsStaleAndDamagedBodiesBeforeAdmission() async throws {
   let store = Gmail(count: 1)
   let worker = await store.worker()
@@ -260,6 +347,8 @@ func gmailRequiredReadsPauseBackfillOnQuota(download: Bool) async throws {
     nested + "\nBody", many, "X: " + String(repeating: "a", count: 256 * 1024) + "\n\nBody",
     "Content-Type: multipart/mixed\n\nbody", "No colon\n\nbody",
     "Content-Type: text/plain\nContent-Type: text/html\n\nsecret",
+    "Content-Type: multipart/mixed; boundary=a\nContent-Type: multipart/mixed; boundary=b\n\n--a\n\nx",
+    "Content-Type: multipart/mixed; boundary=\n\n--\n\nx", "Content-Type: text/plain (open\n\nx",
     "Content-Transfer-Encoding: base64\n\nYWJj!=",
     "Content-Transfer-Encoding: quoted-printable\n\n=x",
   ] {
@@ -272,6 +361,89 @@ func gmailRequiredReadsPauseBackfillOnQuota(download: Bool) async throws {
   let parsed = try MIMEMessage(MIMEInput(message: id, bytes: source))
   let descriptor = try #require(try parsed.attachments().first)
   #expect(try parsed.download(descriptor) == binary)
+}
+
+// Mailers send these. As in mail-core, a parameter that cannot be read costs only itself.
+@Test(arguments: [
+  ("text/plain; charset=windows-1250;", "attachment; filename=plan.pdf;", "plan.pdf"),
+  (#"text/plain; charset="windows-1250"; "#, "attachment; filename=My File.pdf", "My File.pdf"),
+  ("text/plain;; charset=windows-1250", "attachment; filename=scan(1).pdf", "scan(1).pdf"),
+  (
+    "text/plain; charset=windows-1250; charset=utf-8",
+    "attachment; filename=first.pdf; filename=second.pdf", "first.pdf"
+  ),
+  (
+    "text/plain; charset=windows-1250; format=", #"attachment; filename="plan.pdf; size=3"#,
+    "plan.pdf"
+  ),
+  (
+    "text/plain; charset=windows-1250; flowed", "inline; size; filename*=UTF-8''My%20 File.pdf",
+    "My File.pdf"
+  ),
+  ("text/plain; charset=windows-1250; flowed", "attachment; filename=", "attachment"),
+])
+func malformedParametersKeepTheBodyAndFile(type: String, disposition: String, name: String) throws {
+  let parsed = try mime(
+    """
+    Content-Type: multipart/mixed; charset=; boundary="b"; boundary=other;
+
+    --b
+    Content-Type: \(type)
+    Content-Transfer-Encoding: quoted-printable
+
+    P=F8ehled
+    --b
+    Content-Type: application/pdf
+    Content-Disposition: \(disposition)
+
+    PDF
+    --b
+    Content-Type: text/plain; name=Meeting notes (final).txt
+
+    Never the body
+    --b--
+    """)
+  #expect(try parsed.presentation().plainText == "Přehled")
+  #expect(try parsed.attachments().map(\.name) == [name, "Meeting notes (final).txt"])
+}
+
+@Test(arguments: unreadableNames, ["text/html", "text/plain"])
+func filesBeforeTheBodyStayFiles(
+  file: (type: String, disposition: String, name: String), type: String
+) throws {
+  let parsed = try mime(
+    """
+    Content-Type: multipart/mixed; boundary=b
+
+    --b
+    Content-Type: \(type)\(file.type)
+    Content-Disposition: \(file.disposition)
+
+    FILE
+    --b
+    Content-Type: \(type)
+
+    BODY
+    --b--
+    """)
+  #expect(try parsed.presentation().plainText == "BODY")
+  #expect(try parsed.attachments().map(\.name) == [file.name])
+}
+
+// A name on the wrong header marks a file only when a parameter cannot be read.
+@Test(arguments: [
+  "inline; name=body", "inline; name=body;; size=3;", "inline; name=body; x-{id}=1",
+  "inline; name=body; size=1; size=1",
+])
+func readableHeadersIgnoreANameOnTheWrongOne(disposition: String) throws {
+  let parsed = try mime("Content-Disposition: \(disposition)\n\nBODY")
+  #expect(try parsed.presentation().plainText == "BODY")
+  #expect(try parsed.attachments().isEmpty)
+}
+
+@Test func charsetAfterAMalformedParameterIsNotRead() throws {
+  let parsed = try mime("Content-Type: text/plain; format=; charset=windows-1250\n\nPřehled")
+  #expect(try parsed.presentation().plainText == "Přehled")
 }
 
 @Test func responsesUseOnlyVisibleCorrespondenceFromTheBodyCache() throws {
