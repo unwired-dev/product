@@ -31,7 +31,7 @@ follow [Run it](#run-it) through `corpus.py build`.
 revision=24185c6257874f850695fcc55d164271776d2620
 # In a shallow clone, fetch the snapshot first with git fetch origin "$revision".
 archive=$(mktemp -d)
-git archive "$revision:tools/system-category-benchmark" | tar -xf - -C "$archive"
+git archive "${revision}:tools/system-category-benchmark" | tar -xf - -C "$archive"
 ```
 
 Regenerate both tables. This works offline without model weights, and the two

@@ -115,7 +115,7 @@ jobs:
       # Ubuntu skips Darwin-only legacy-host contracts (mock-mail-runner cleanup and real Hermes/dSYM checks).
       - name: Check macOS legacy-host contracts, localization, text storage and cleared-scenario generation
         run: |
-          node --test scripts/mock-mail-runner.test.mjs scripts/reporting-artifacts.test.mjs
+          node --test scripts/mock-mail-runner.test.mjs scripts/reporting-artifacts.test.mjs apps/macos/scripts/qualify-error-reporting.test.mjs
           node --test native/localization/test/native.test.mjs
           node --test native/design/test/native.test.mjs
           UNWIRED_MOCK_SCENARIO='' pnpm --filter @private-email/mobile native:generate --no-install
