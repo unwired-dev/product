@@ -760,6 +760,12 @@ test('build selection resolves only explicit test scenarios and production keeps
 // A child ignores the first signal and holds this test's output pipe open.
 for (const [name, script, status] of [
   ['at its time limit', `(trap '' TERM; sleep 60) & wait`, 124],
+  [
+    'at its time limit despite a signal while it stops',
+    // The first signal reaches this command only when run-xctest.py stops it.
+    `trap 'kill -TERM $PPID' TERM; (trap '' TERM; sleep 60) & wait; wait`,
+    124,
+  ],
   ['after it exits', `(trap '' TERM; sleep 60) & exit 65`, 65],
   [
     'despite a second signal',

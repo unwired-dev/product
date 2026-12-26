@@ -51,18 +51,20 @@ threading.Thread(target=watch, daemon=True).start()
 deadline = time.monotonic() + limit
 while (status := test.poll()) is None and not (services or received) and time.monotonic() < deadline:
     time.sleep(0.2)
+# A signal during the cleanup below must not replace the reason for the stop.
+interrupted = received[:1]
 log.terminate()
 # Also after a normal exit, for the children it left.
 stop()
-if received:
-    sys.exit(128 + received[0])
-if status is None and not services:
-    status = 124
-    print(f'Stopped the test run: it did not finish within {limit} s. '
-          'Check the screen for an unanswered prompt.', file=sys.stderr)
 if services:
     status = 125
     print(f'Stopped the test run: {bundle} raised a privacy prompt ({services[0]}) that can block '
           'this Mac until it is closed. Close it as docs/agents/native-validation.md '
           'describes under "Keep Mac test apps off external drives".', file=sys.stderr)
+elif interrupted:
+    status = 128 + interrupted[0]
+elif status is None:
+    status = 124
+    print(f'Stopped the test run: it did not finish within {limit} s. '
+          'Check the screen for an unanswered prompt.', file=sys.stderr)
 sys.exit(status if status >= 0 else 128 - status)
