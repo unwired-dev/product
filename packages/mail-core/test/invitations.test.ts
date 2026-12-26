@@ -1173,11 +1173,9 @@ describe('meeting invitations', () => {
         occurrence,
       );
       gmail.failSend({ lost: true });
+      const { recurrenceWallClock: _unsaved, ...details } = invitation.details;
       await responses.respond(
-        {
-          ...invitation,
-          details: { ...invitation.details, recurrence: misread },
-        },
+        { ...invitation, details: { ...details, recurrence: misread } },
         'accepted',
         english,
       );
@@ -1206,35 +1204,65 @@ describe('meeting invitations', () => {
       later.close();
     });
 
-    it('does not take the response to another meeting that starts at the misread time', async () => {
+    it('counts for the meeting at that wall-clock time, not one that starts at the misread instant', async () => {
       expect.hasAssertions();
       const { inbox, invitation, responses, close } = await invited(
         undefined,
         occurrence,
       );
       const { uid, sequence } = invitation;
-      const other = { uid, sequence, recurrence: misread, message: 'other' };
-      await inbox.recordResponse(other, {
-        ...other,
-        kind: 'sent',
+      const old = { uid, sequence, recurrence: misread };
+      await inbox.recordResponse(old, {
+        ...old,
+        kind: 'unknown',
         choice: 'accepted',
-        at: 0,
+        boundary: 'old',
       });
+      // 15:00 in Prague is 14:00 UTC, the instant the 14:00 meeting was misread as.
+      const nextHour = {
+        ...invitation,
+        details: {
+          ...invitation.details,
+          recurrence: misread,
+          recurrenceWallClock: misread + 60 * 60 * 1000,
+        },
+      };
 
-      expect(responses.state(invitation)).toStrictEqual({ kind: 'unanswered' });
+      expect(responses.state(invitation)).toMatchObject({ kind: 'unknown' });
+      expect(responses.state(nextHour)).toStrictEqual({ kind: 'unanswered' });
 
-      await responses.respond(invitation, 'declined', english);
+      await responses.respond(nextHour, 'declined', english);
 
-      // Both meetings keep their own response.
-      expect(inbox.getSnapshot()).toMatchObject({
-        responses: [
-          { choice: 'declined', recurrence: original },
-          { choice: 'accepted', recurrence: misread },
-        ],
+      expect(responses.state(invitation)).toMatchObject({
+        kind: 'unknown',
+        choice: 'accepted',
       });
 
       close();
     });
+  });
+
+  it('does not say a meeting moved from a time an older build may have misread', async () => {
+    expect.hasAssertions();
+    const { inbox, invitation, responses, close } = await invited();
+    const { uid, sequence, details } = invitation;
+    const answered = {
+      kind: 'sent' as const,
+      uid,
+      sequence: sequence - 1,
+      choice: 'accepted' as const,
+      start: { ...details.start, at: details.start.at + 60 * 60 * 1000 },
+      at: 0,
+    };
+    await inbox.recordResponse(answered, answered);
+
+    expect(responses.earlier(invitation)).toBeUndefined();
+
+    await inbox.recordResponse(answered, { ...answered, zoned: true });
+
+    expect(responses.earlier(invitation)).toMatchObject({ choice: 'accepted' });
+
+    close();
   });
 
   it('names the earlier answer to a revision that moved the meeting', async () => {

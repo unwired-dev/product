@@ -12,9 +12,14 @@ const InvitationRevision = {
   uid: Schema.String,
   sequence: Schema.Int,
   recurrence: Schema.optionalKey(Schema.Finite),
+  // The wall-clock time of a RECURRENCE-ID in a named time zone, as if it were UTC. Hermes used to
+  // read that as the instant, so older records carry it as their `recurrence`.
+  recurrenceWallClock: Schema.optionalKey(Schema.Finite),
   choice: Schema.Literals(['accepted', 'tentative', 'declined']),
   start: Schema.optionalKey(InvitationTime),
   end: Schema.optionalKey(InvitationTime),
+  // `start` and `end` are the real instants; in older records Hermes may have misread them as UTC.
+  zoned: Schema.optionalKey(Schema.Literal(true)),
   // The received message that carried the revision; records saved before it was kept have none.
   message: Schema.optionalKey(Schema.String),
 };
@@ -41,27 +46,22 @@ export const InvitationAnswerSchema = Schema.Struct({
 });
 export type InvitationAnswer = typeof InvitationAnswerSchema.Type;
 
-// The invitation revision a response answers. Hermes used to read a RECURRENCE-ID in a named time
-// zone as if it were UTC, so responses saved then carry `misreadRecurrence` instead.
-export type AnsweredRevision = Readonly<
-  Pick<InvitationAnswer, 'uid' | 'sequence' | 'recurrence'> & {
-    message?: string;
-    misreadRecurrence?: number;
-  }
+// The invitation revision a response answers.
+export type AnsweredRevision = Pick<
+  InvitationAnswer,
+  'uid' | 'sequence' | 'recurrence' | 'recurrenceWallClock'
 >;
 
-// Whether `saved` answered the meeting of `revision`, in any revision of it. A misread instant may be
-// another meeting's real one, so it counts only from the same message and sequence.
+const occurrenceOf = ({ recurrence, recurrenceWallClock }: AnsweredRevision) =>
+  recurrenceWallClock ?? recurrence;
+
+// Whether `saved` answered the meeting of `revision`, in any revision of it, also in a record saved
+// before its time zone was read.
 export const sameMeeting = (
   saved: AnsweredRevision,
   revision: AnsweredRevision,
 ) =>
-  saved.uid === revision.uid &&
-  (saved.recurrence === revision.recurrence ||
-    (revision.misreadRecurrence !== undefined &&
-      saved.recurrence === revision.misreadRecurrence &&
-      saved.sequence === revision.sequence &&
-      saved.message === revision.message));
+  saved.uid === revision.uid && occurrenceOf(saved) === occurrenceOf(revision);
 
 // `responses` with `response` in place of any record of the same revision, or without one.
 export const withResponse = (

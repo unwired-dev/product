@@ -273,7 +273,8 @@ describe('imap invitation responses', () => {
       event: ['RECURRENCE-ID;TZID=Europe/Prague:20261106T140000'],
     });
     try {
-      const { details } = mail.invitation;
+      const { recurrenceWallClock: _unsaved, ...details } =
+        mail.invitation.details;
       await mail.responses.respond(
         {
           ...mail.invitation,
@@ -293,6 +294,39 @@ describe('imap invitation responses', () => {
 
       expect(mail.server.smtp.accepted).toHaveLength(1);
       expect(mail.state()).toMatchObject({ kind: 'sent', choice: 'accepted' });
+    } finally {
+      mail.outbox.dispose();
+    }
+  });
+
+  it('replaces a response saved with a misread time, also after its message moved to another folder', async () => {
+    expect.hasAssertions();
+    const mail = await invited({
+      event: ['RECURRENCE-ID;TZID=Europe/Prague:20261106T140000'],
+    });
+    try {
+      const { uid, sequence } = mail.invitation;
+      const old = {
+        kind: 'sent' as const,
+        uid,
+        sequence,
+        recurrence: Date.UTC(2026, 10, 6, 14),
+        choice: 'accepted' as const,
+        message: '7.9.Archive',
+        at: 0,
+      };
+      await mail.inbox.recordResponse(old, old);
+
+      expect(mail.state()).toMatchObject({ kind: 'sent', choice: 'accepted' });
+
+      await mail.respond('declined');
+      await mail.deliver();
+
+      expect(mail.inbox.getSnapshot()).toMatchObject({
+        responses: [
+          { choice: 'declined', recurrence: Date.UTC(2026, 10, 6, 13) },
+        ],
+      });
     } finally {
       mail.outbox.dispose();
     }

@@ -52,8 +52,8 @@ export type InvitationDetails = Readonly<{
   // The original start of the one meeting of a series the invitation is for (its RECURRENCE-ID),
   // which identifies that meeting.
   recurrence?: number;
-  // That start as responses saved before its time zone was read correctly carry it.
-  misreadRecurrence?: number;
+  // That start's wall-clock time as if in UTC, when it names a time zone.
+  recurrenceWallClock?: number;
 }>;
 
 // One iCalendar content line: its name, its raw parameters and its value.
@@ -534,7 +534,9 @@ const seriesOf = (
 const recurrenceOf = (
   event: readonly Line[],
   start: InvitationTime,
-): Pick<InvitationDetails, 'recurrence' | 'misreadRecurrence'> | undefined => {
+):
+  | Pick<InvitationDetails, 'recurrence' | 'recurrenceWallClock'>
+  | undefined => {
   const line = find(event, 'RECURRENCE-ID');
   if (line === undefined) {
     return {};
@@ -547,15 +549,17 @@ const recurrenceOf = (
   ) {
     return undefined;
   }
-  // Its wall-clock time as if in UTC; none for a date or a time already in UTC.
-  const misread = timeOf({
+  // None for a date or a time already in UTC.
+  const wallClockTime = timeOf({
     ...line,
     parameters: [],
     value: `${line.value.trim()}Z`,
   });
   return {
     recurrence: time.at,
-    ...(misread === undefined ? {} : { misreadRecurrence: misread.at }),
+    ...(wallClockTime === undefined
+      ? {}
+      : { recurrenceWallClock: wallClockTime.at }),
   };
 };
 
@@ -890,20 +894,32 @@ const answerable = (
   (current.kind === 'unknown') === again &&
   !(current.kind === 'sent' && current.choice === choice);
 
+// The revision a response to `invitation` answers.
+const answeredRevision = ({
+  uid,
+  sequence,
+  details: { recurrence, recurrenceWallClock },
+}: Invitation): AnsweredRevision => ({
+  uid,
+  sequence,
+  ...(recurrence === undefined ? {} : { recurrence }),
+  ...(recurrenceWallClock === undefined ? {} : { recurrenceWallClock }),
+});
+
 // The record that restores `state` after relaunch; other states are not recorded. It keeps the
 // time it answered, so a later revision can say what changed, and the message it answered, which
 // an older revision opens.
 const responseOf = (
-  { uid, sequence, message, details: { start, end, recurrence } }: Invitation,
+  invitation: Invitation,
   state: ResponseState,
 ): InvitationResponse | undefined => {
+  const { start, end } = invitation.details;
   const revision = {
-    uid,
-    sequence,
-    ...(recurrence === undefined ? {} : { recurrence }),
+    ...answeredRevision(invitation),
     start,
     ...(end === undefined ? {} : { end }),
-    message,
+    zoned: true as const,
+    message: invitation.message,
   };
   if (state.kind === 'sent') {
     return { kind: 'sent', ...revision, choice: state.choice, at: state.at };
@@ -928,7 +944,7 @@ export type EarlierResponse = Readonly<{
 const timed = (
   record: InvitationResponse,
 ): record is Extract<InvitationResponse, { kind: 'sent' }> & EarlierResponse =>
-  record.kind === 'sent' && record.start !== undefined;
+  record.kind === 'sent' && record.start !== undefined && record.zoned === true;
 
 const sameTime = (
   a: InvitationTime | undefined,
@@ -1030,20 +1046,6 @@ const responseMessage = (
     boundary: boundaryOf(segments) ?? `=_${boundary}_a`,
   };
 };
-
-// The revision a response to `invitation` answers.
-const answeredRevision = ({
-  uid,
-  sequence,
-  message,
-  details: { recurrence, misreadRecurrence },
-}: Invitation): AnsweredRevision => ({
-  uid,
-  sequence,
-  message,
-  ...(recurrence === undefined ? {} : { recurrence }),
-  ...(misreadRecurrence === undefined ? {} : { misreadRecurrence }),
-});
 
 // What the opened mailbox's recorded responses say about an invitation.
 const recordReader = (
@@ -1372,23 +1374,20 @@ const entryState = ({
 
 // What the Outbox message answering the invitation with `choice` carries for its row and record.
 const answerOf = (
-  {
-    uid,
-    sequence,
-    message,
-    details: { recurrence, start, end, summary },
-  }: Invitation,
+  invitation: Invitation,
   choice: InvitationChoice,
-): InvitationAnswer => ({
-  uid,
-  sequence,
-  ...(recurrence === undefined ? {} : { recurrence }),
-  choice,
-  start,
-  ...(end === undefined ? {} : { end }),
-  message,
-  ...(summary === undefined ? {} : { summary }),
-});
+): InvitationAnswer => {
+  const { start, end, summary } = invitation.details;
+  return {
+    ...answeredRevision(invitation),
+    choice,
+    start,
+    ...(end === undefined ? {} : { end }),
+    zoned: true,
+    message: invitation.message,
+    ...(summary === undefined ? {} : { summary }),
+  };
+};
 
 // Responses to meeting invitations sent from one IMAP Inbox through the Outbox of its connection,
 // shared by every window showing it. A choice waits out the Undo Send Window in the Outbox and is
