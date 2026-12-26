@@ -198,8 +198,8 @@ struct InvitationNotice: Equatable {
   var asking: InvitationRecord?
   // What the card said when it was last read, so that VoiceOver hears each change once.
   @ObservationIgnored private var said: String?
-  // Counts the person's actions, whose outcome replaces a read that was already under way.
-  @ObservationIgnored private var actions = 0
+  // Counts the person's actions. Each one makes a new read due and replaces one under way.
+  private var actions = 0
   @ObservationIgnored private let announce: (String) -> Void
 
   init(
@@ -225,29 +225,28 @@ struct InvitationNotice: Equatable {
   // A response keeps its own outcome, and a read must not replace the card under its open alert.
   private var free: Bool { !busy && choice == nil && asking == nil }
 
-  /// Reads the status, and again after each commit to the mailbox. One read ends before the next
-  /// begins. A commit stays due until a read that began after it reaches the card, so one that
-  /// arrives while the card is not free is read as soon as it is.
+  /// Reads the status, and again after each commit to the mailbox and each action. One read ends
+  /// before the next begins. A read stays due until one that began later reaches the card, so what
+  /// changes while the card is not free is read as soon as it is.
   func refresh(reader: MessageReader, in scene: MobileScene) async {
-    let commits = Observations { () -> [Int?]? in
+    let changes = Observations { () -> [Int?]? in
       guard self.free else { return nil }
       // A row with a revision refuses reads until its reader has followed the commit. The Inbox's
       // first page lists rows without one, whose reader follows nothing.
       let inbox = scene.inbox, row = inbox.selected
-      guard let row, row.readerRevision == nil else { return [inbox.readings] }
+      guard let row, row.readerRevision == nil else { return [self.actions, inbox.readings] }
       let coverage = inbox.snapshot?.coverage.first { $0.scope == row.id.thread.scope }
-      return [inbox.readings, coverage?.revision]
+      return [self.actions, inbox.readings, coverage?.revision]
     }
     var seen: [Int?]?
-    for await commit in commits {
-      guard let commit, commit != seen else { continue }
-      if await reread(reader: reader, in: scene) { seen = commit }
+    for await change in changes {
+      guard let change, change != seen else { continue }
+      if await reread(reader: reader, in: scene) { seen = change }
     }
   }
 
   /// Leaves the card as it is until the status is known, so that the person can act meanwhile.
   /// Returns whether the read reached the card.
-  @discardableResult
   private func reread(reader: MessageReader, in scene: MobileScene) async -> Bool {
     guard free, scene.inbox.presentation === reader else { return false }
     let started = actions
@@ -308,9 +307,9 @@ struct InvitationNotice: Equatable {
   }
 
   /// Cancelling the alert sends nothing, and shows what changed while it was open.
-  func cancelRepeat(reader: MessageReader, in scene: MobileScene) async {
+  func cancelRepeat() {
     asking = nil
-    await reread(reader: reader, in: scene)
+    actions += 1
   }
 
   /// Acts for the person. `again` is the unknown response that they agreed to repeat.
@@ -552,9 +551,7 @@ extension InvitationChoice {
           presenting: response.asking
         ) { answer in
           Button(title("respondAgainConfirm")) { update(answer.choice, again: answer) }
-          Button(catalog.text("common.cancel"), role: .cancel) {
-            Task { await response.cancelRepeat(reader: reader, in: scene) }
-          }
+          Button(catalog.text("common.cancel"), role: .cancel) { response.cancelRepeat() }
         } message: { answer in
           Text(
             title(

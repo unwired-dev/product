@@ -306,7 +306,9 @@ mail server** for a reviewed provider, **The mail server** for any other.
   saved response does not name the organizer: the client reads it from the answered message on
   this device. When it cannot, as for older records, the card offers only **Check Again**.
   Otherwise the open card shows such a change at the mailbox's next update. An update that
-  arrives during a response, a check or the open alert shows as soon as that ends.
+  arrives during a response, a check or the open alert shows as soon as that ends. A first
+  response that ends in **Not sent** is the exception: that card stays until the person acts
+  again, also when another window has sent a response since.
   The frames fill **Respond Again** in graphite. The system
   [alert card](../DESIGN.md#known-frame-differences) does not, but it stacks the buttons
   as the frames do, because **Respond Again** is too long to sit beside **Cancel**.
@@ -318,6 +320,7 @@ mail server** for a reviewed provider, **The mail server** for any other.
 - VoiceOver hears each status change once, since iOS ignores live regions. In the
   Swift client it hears how each action ends, also when delivery stays unknown, and
   any later change that the card shows, but not the status that the card opens with.
+  Two iPad windows that show the same invitation can both announce one change.
 
 ## Validation
 

@@ -706,8 +706,6 @@ func respondingAgainAfterUnknownDeliveryNeedsConsent(provider: DeliveryProvider)
   }
   #expect(spoken.count == 1 && spoken[0].hasPrefix("Delivery unknown. "))
   // A read that changes nothing is silent. A check or a repeat that ends the same way is not.
-  await response.cancelRepeat(reader: reader, in: scene)
-  #expect(spoken.count == 1)
   await response.update(reader: reader, in: scene, check: true)
   #expect(spoken == [spoken[0], spoken[0]])
   vault.answer = .response(GmailReply(status: 400, body: ""))
@@ -717,7 +715,8 @@ func respondingAgainAfterUnknownDeliveryNeedsConsent(provider: DeliveryProvider)
   // Another window finds the response, and this one hears of it once.
   vault.evidence = [try #require(first.boundary)]
   _ = try await scene.outbox?.checkResponse(reader)
-  for _ in 0..<2 { await response.cancelRepeat(reader: reader, in: scene) }
+  response.cancelRepeat()
+  try await waitUntil { response.status != .unknown(first) }
   #expect(spoken.count == 4 && spoken[3].hasPrefix("Accepted. "))
 }
 
@@ -750,13 +749,13 @@ func mailboxChangesDoNotDisturbAnInvitationResponse(query: String) async throws 
       return nil
     }())
   #expect(spoken.count == 1)
-  await response.cancelRepeat(reader: reader, in: scene)
   response.asking = first
   vault.evidence = [try #require(first.boundary)]
   _ = try await scene.outbox?.checkResponse(reader)
   try await publish()
   #expect(response.asking == first && response.status == .unknown(first) && spoken.count == 1)
-  await response.cancelRepeat(reader: reader, in: scene)
+  response.cancelRepeat()
+  try await waitUntil { response.status != .unknown(first) }
   guard case .sent = response.status else { Issue.record("The confirmation is missing"); return }
   #expect(spoken.count == 2)
 
@@ -773,7 +772,6 @@ func mailboxChangesDoNotDisturbAnInvitationResponse(query: String) async throws 
   #expect(answer.choice == .declined && vault.submissions.count == 2 && spoken.count == 3)
 }
 
-// Closing the alert reads the status as a mailbox change does, and returns once the read has ended.
 @Test(.hangLimit) @MainActor func choiceDuringAReadOutlivesItsOlderStatus() async throws {
   let vault = DeliveryFixture()
   let worker = MailboxWorker(mailbox: Letters(calendar: invitation), profile: "personal")
@@ -783,13 +781,17 @@ func mailboxChangesDoNotDisturbAnInvitationResponse(query: String) async throws 
   var spoken = [String]()
   let response = InvitationResponse { spoken.append($0) }
   var chosen: InvitationStatus?
-  await Letters.$duringRead.withValue({
-    guard chosen == nil else { return }
+  var next = false
+  let refreshing = Letters.$duringRead.withValue({
+    // The next read begins once the older one has ended.
+    guard chosen == nil else { next = true; return }
     await response.update(reader: reader, in: scene, choice: .accepted)
     chosen = response.status
   }) {
-    await response.cancelRepeat(reader: reader, in: scene)
+    Task { await response.refresh(reader: reader, in: scene) }
   }
+  defer { refreshing.cancel() }
+  try await waitUntil { next }
   guard case .sent = chosen else { Issue.record("The choice was lost"); return }
   #expect(response.status == chosen && vault.submissions.count == 1 && spoken.count == 1)
 }
@@ -935,13 +937,46 @@ func consentRepeatsOnlyTheSameMeeting(
   guard case .unknown(let first) = asked.status else {
     Issue.record("Delivery is known"); return
   }
+  let refreshing = Task { await asked.refresh(reader: reader, in: scene) }
+  defer { refreshing.cancel() }
   asked.asking = first
   vault.evidence = [try #require(first.boundary)]
   await other.update(reader: reader, in: scene, check: true)
-  await asked.cancelRepeat(reader: reader, in: scene)
+  asked.cancelRepeat()
+  try await waitUntil { asked.status != .unknown(first) }
   guard case .sent = asked.status else { Issue.record("The confirmation is missing"); return }
   #expect(asked.status == other.status && asked.asking == nil)
   #expect(vault.submissions.count == 1)
+}
+
+// Cancel starts no read of its own, which could end late and replace a newer status.
+@Test(.hangLimit) @MainActor func cancellingARepeatKeepsANewerStatus() async throws {
+  let vault = DeliveryFixture()
+  vault.answer = .unknown
+  let letters = Letters(calendar: invitation)
+  let worker = MailboxWorker(mailbox: letters, profile: "personal")
+  let (scene, observing) = try await openFirst(worker, vault: vault, catalog: InterfaceCatalog())
+  defer { observing.cancel() }
+  let reader = try #require(scene.inbox.presentation)
+  let response = InvitationResponse()
+  let refreshing = Task { await response.refresh(reader: reader, in: scene) }
+  defer { refreshing.cancel() }
+  await response.update(reader: reader, in: scene, choice: .accepted)
+  guard case .unknown(let first) = response.status else {
+    Issue.record("Delivery is known"); return
+  }
+  response.asking = first
+  let (gate, release) = AsyncStream.makeStream(of: Void.self)
+  defer { release.finish() }
+  Letters.$duringRead.withValue({ for await _ in gate {} }) { response.cancelRepeat() }
+  vault.evidence = [try #require(first.boundary)]
+  _ = try await scene.outbox?.checkResponse(reader)
+  try await letters.publish(worker, to: reader, in: scene)
+  try await waitUntil { response.status != .unknown(first) }
+  let confirmed = response.status
+  release.finish()
+  guard case .sent = confirmed else { Issue.record("The confirmation is missing"); return }
+  #expect(response.status == confirmed)
 }
 
 // The Inbox's first page lists a row without a revision, whose reader follows no commit. A search
