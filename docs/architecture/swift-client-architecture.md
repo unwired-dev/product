@@ -1164,6 +1164,8 @@ and then to Immediately. It checks the Inbox row after each opening.
 The [slash menu UI test](../../apps/apple/Tests/PilotSlashMenuTests.swift) runs
 on iPhone and iPad. It moves through every command with the arrow keys, rotates
 the device and filters, and checks that the highlighted command stays in view.
+The [composer accessibility test](../../apps/apple/Tests/PilotComposerAccessibilityTests.swift)
+audits the composer for controls without a name, before and after it has a recipient.
 Run one test with `-only-testing:PilotReadingTests/<class>`, the
 [native validation guide](../agents/native-validation.md) and the simulator's
 UDID in `DEVICE_ID`.
