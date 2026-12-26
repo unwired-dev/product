@@ -4115,7 +4115,7 @@ describe('gmail push relay', () => {
   });
 
   it('delivers later Microsoft Graph notifications after a staged replacement is rolled back', async () => {
-    expect.assertions(3);
+    expect.assertions(4);
     // Scheduled deliveries stay queued, so the test decides which ones run.
     fakeTimers();
     const { active, asUser, device, routeId, t } = await connectGraphRoute(
@@ -4156,6 +4156,10 @@ describe('gmail push relay', () => {
       trustedDeviceId,
     });
     await expect(pendingDeliveries()).resolves.toHaveLength(1);
+    // The rollback alone gives the wakeup back to the active subscription.
+    await expect(
+      t.run((ctx) => ctx.db.query('microsoftGraphWakeupStates').unique()),
+    ).resolves.toMatchObject(active);
     await notify(active);
 
     const pending = await pendingDeliveries();
