@@ -20,6 +20,7 @@ import {
   screen,
   waitFor,
 } from '@testing-library/react-native';
+import { AccessibilityInfo } from 'react-native';
 
 import type { SettingsDestination } from '../src/settings.tsx';
 
@@ -29,7 +30,7 @@ import {
   useOutboxEntries,
 } from '../src/mailbox.tsx';
 import { MessageBody } from '../src/message-body.tsx';
-import { OutboxRow, useOutboxActions } from '../src/outbox.tsx';
+import { OutboxRow, useOutboxActions, useOutboxView } from '../src/outbox.tsx';
 import { AccountContext } from '../src/registration-gate.tsx';
 import { UnsubscribeContext } from '../src/unsubscribe.tsx';
 
@@ -45,6 +46,13 @@ const clock = { now: 0 };
 function OutboxEntries() {
   const entries = useOutboxEntries();
   const { actions } = useOutboxActions(() => Promise.resolve());
+  // The list announces the Outbox.
+  useOutboxView({
+    chosen: false,
+    onEmptied: () => undefined,
+    canCompose: true,
+    searching: false,
+  });
   return (
     <>
       {entries.map((entry) => (
@@ -361,6 +369,38 @@ describe('the reader’s mailto: Unsubscribe on the Mac', () => {
       ),
     ).toBeOnTheScreen();
     expect(mail.imap.smtp.accepted).toHaveLength(1);
+  });
+
+  it('has VoiceOver hear each refused Undo at once, from the toast and from the Outbox row', async () => {
+    expect.hasAssertions();
+    const mail = await device();
+    const announce = jest.mocked(
+      AccessibilityInfo.announceForAccessibilityWithOptions,
+    );
+    const presses = async (name: string, which: number) => {
+      announce.mockClear();
+      mail.storage.failNextCommit('locked');
+      await act(async () => {
+        await fireEvent.press(screen.getAllByRole('button', { name })[which]!);
+      });
+      return announce.mock.calls;
+    };
+    const heard = [
+      [
+        expect.stringContaining('Couldn’t undo. Still waiting to send.'),
+        { queue: false },
+      ],
+    ];
+    await confirm();
+    const undo = [...(await presses('Undo', 0))];
+    const again = [...(await presses('Try Again', 0))];
+    const other = [...(await presses('Try Again', 1))];
+
+    expect({ undo, again, other }).toStrictEqual({
+      undo: heard,
+      again: heard,
+      other: heard,
+    });
   });
 
   it('says when storage refused Undo, and Try Again takes the request back', async () => {

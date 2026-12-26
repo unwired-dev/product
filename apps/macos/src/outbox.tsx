@@ -70,15 +70,31 @@ const summaryOf = (t: Translate, { draft, invitation }: OutboxSnapshotEntry) =>
 // iOS and macOS ignore live regions.
 const announced = new Map<string, string>();
 const sendOf = ({ id, sendAt }: OutboxSnapshotEntry) => `${id}:${sendAt}`;
-const announce = (key: string, heard: string | undefined, words = heard) => {
+const announce = (
+  key: string,
+  heard: string | undefined,
+  { words = heard, queue = true } = {},
+) => {
   if (heard === undefined) {
     announced.delete(key);
   } else if (announced.get(key) !== heard) {
     announced.set(key, heard);
     AccessibilityInfo.announceForAccessibilityWithOptions(words ?? heard, {
-      queue: true,
+      queue,
     });
   }
+};
+
+// Undo or Try Again for a waiting Invitation Response or unsubscribe request. VoiceOver hears a
+// refusal again when the attempt fails again.
+export const undoWaiting = (
+  outbox: ReturnType<typeof useOutbox>,
+  entry: OutboxSnapshotEntry,
+) => {
+  if (entry.undo === 'refused') {
+    announced.delete(sendOf(entry));
+  }
+  void outbox.undo(entry.id, 'waiting');
 };
 
 // VoiceOver hears where each of the window's Outbox messages stands, and each answer to Check Again
@@ -95,11 +111,11 @@ function useOutboxAnnouncements(entries: readonly OutboxSnapshotEntry[]) {
         entry,
         mailboxes?.find(({ id }) => id === entry.draft.connection)?.provider,
       );
-      announce(
-        sendOf(entry),
-        status,
-        t('outbox.rowLabel', { subject, recipients, status }),
-      );
+      announce(sendOf(entry), status, {
+        words: t('outbox.rowLabel', { subject, recipients, status }),
+        // A refused Undo is heard at once, while the request can still be stopped.
+        queue: entry.undo !== 'refused',
+      });
       announce(`${sendOf(entry)}:check`, unconfirmed);
     }
   }, [entries, t, mailboxes]);
@@ -175,7 +191,7 @@ export function useOutboxActions(onOpen: (id: string) => Promise<void>) {
   // An Invitation Response or unsubscribe request, which was never a Draft, only leaves the Outbox.
   const undoResponse = (entry: OutboxSnapshotEntry) => {
     dismiss();
-    void outbox.undo(entry.id, 'waiting');
+    undoWaiting(outbox, entry);
   };
   const check = (entry: OutboxSnapshotEntry) => {
     dismiss();

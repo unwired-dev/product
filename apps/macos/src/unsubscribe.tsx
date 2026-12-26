@@ -42,6 +42,7 @@ import {
   useProfile,
   useReloadMailboxes,
 } from './mailbox.tsx';
+import { undoWaiting } from './outbox.tsx';
 import { AccountContext } from './registration-gate.tsx';
 import { unsubscribe } from './registration.ts';
 import { textStyles, usePalette } from './theme.ts';
@@ -553,7 +554,9 @@ function WaitingToast({ id }: { readonly id: string | undefined }) {
         messageWidth={220}
         action={t(action)}
         onAction={() => {
-          void outbox.undo(shown, 'waiting');
+          if (entry !== undefined) {
+            undoWaiting(outbox, entry);
+          }
         }}
       />
     );
