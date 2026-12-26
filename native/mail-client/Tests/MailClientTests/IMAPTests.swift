@@ -1214,6 +1214,31 @@ func idleRefreshesReminderPreferencesBeforeReconciliation() async throws {
   }
 }
 
+@Test(arguments: [true, false]) func imapRefusedDeletionOfAMessageAnotherClientRemoved(
+  copySurvives: Bool
+) async throws {
+  let store = IMAPFixture()
+  await store.useCopy()
+  await store.beforeRequest { request in
+    guard case .mark(_, .deleted, _) = request else { return }
+    await store.expunge(3, in: "INBOX")
+    if !copySurvives { await store.expunge(20, in: "Saved") }
+    throw IMAPFailure.rejected
+  }
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  var updates = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await updates.next()?.rows.first)
+  _ = try await worker.archive(row, in: inbox)
+  try await worker.reconnect()
+  let state = try IMAPState.decode(await store.read().document)
+  #expect(state.pending?.isEmpty != false)
+  #expect(state.arrivals?.map(\.id) ?? [] == (copySurvives ? ["9.20.Saved"] : []))
+  #expect(state.relocations?.map(\.to) ?? [] == (copySurvives ? ["9.20.Saved"] : []))
+  #expect(await store.changes == ["copy"])
+}
+
 @Test func imapExpungeCanSucceedWithoutRemovingTheSource() async throws {
   let store = IMAPFixture()
   await store.useCopy()

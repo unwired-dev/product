@@ -230,7 +230,7 @@ extension IMAPReader {
   func refusal(_ item: IMAPState.Intent) async throws -> Outcome {
     guard item.copied != nil else { return .refused }
     let source = item.message
-    return try await session { session in
+    let outcome: Outcome = try await session { session in
       let selected: Selected
       do { selected = try await session.read(.examine(source.folder)) } catch IMAPFailure
         .missingFolder
@@ -244,6 +244,9 @@ extension IMAPReader {
       }
       return .partial
     }
+    guard case .absent = outcome else { return outcome }
+    // Another client finished the move, if the copy is still there.
+    do { return try await apply(item) {} } catch is IMAPFailure { return .absent }
   }
 
   // Commit a move attempt only once SELECT and LIST have confirmed its target.
