@@ -7,11 +7,10 @@ extension InboxMessage {
     (try? Date(receivedAt, strategy: .iso8601))
       ?? (try? Date(receivedAt, strategy: .iso8601.time(includingFractionalSeconds: true)))
   }
-  var time: String { received?.formatted(date: .omitted, time: .shortened) ?? "" }
   /// When a message came, in the reader. The iPhone reader names only the time of a message from
   /// today, the weekday of one from the last week and the date of an older one.
   func readerTime(_ catalog: InterfaceCatalog, short: Bool = false) -> String {
-    guard let received else { return time }
+    guard let received else { return "" }
     let locale = catalog.locale
     let calendar = catalog.override == nil ? Calendar.current : locale.calendar
     let style = Date.FormatStyle(locale: locale, calendar: calendar)
@@ -36,7 +35,8 @@ extension InboxMessage {
 
   #if os(macOS)
     func listTime(_ catalog: InterfaceCatalog) -> String {
-      guard let received, !Calendar.current.isDateInToday(received) else { return time }
+      guard let received else { return "" }
+      if Calendar.current.isDateInToday(received) { return catalog.clock(received) }
       if Calendar.current.isDateInYesterday(received) { return day(catalog) }
       return received.formatted(.dateTime.weekday(.wide).locale(catalog.locale))
     }
@@ -105,7 +105,10 @@ extension InterfaceCatalog {
     var clock = date.formatted(
       Date.FormatStyle(locale: locale, calendar: calendar, timeZone: zone).hour().minute())
     let zero = 0.formatted(.number.locale(locale))
-    if clock.hasPrefix(zero) { clock.removeFirst(zero.count) }
+    // A region that writes 0:05 keeps the only digit of its hour.
+    if clock.hasPrefix(zero), clock.dropFirst(zero.count).first?.isNumber == true {
+      clock.removeFirst(zero.count)
+    }
     return clock
   }
 
@@ -121,7 +124,7 @@ extension InterfaceCatalog {
     var style = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: zone)
     let spoken = date.formatted(style.weekday(.wide).year().month(.wide).day().hour().minute())
     switch localDay(now) - localDay(date) {
-    case ...0: style = style.hour().minute()
+    case ...0: return (clock(date, zone: zone), spoken)
     case 1: return (text("inbox.yesterday"), spoken)
     case 2..<7: style = style.weekday(.wide)
     default: style = style.month(.abbreviated).day()
@@ -1219,7 +1222,7 @@ struct MailWindow<Document: View, Settings: View>: View {
         strongSender = true
       }
       let stamp = mobile == nil ? nil : message.received.map { catalog.rowDate($0, now: today) }
-      let time = stamp?.visible ?? message.time
+      let time = stamp?.visible ?? message.received.map { catalog.clock($0) } ?? ""
       if let stamp { label = catalog.rowLabel(label, adding: stamp.spoken) }
       let mailbox = mobile?.rowMailbox(for: row.id)
       if let mailbox {

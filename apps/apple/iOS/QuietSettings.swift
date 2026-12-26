@@ -269,15 +269,9 @@
         Button(text(regular ? "notifications.oneHour_ipad" : "notifications.oneHour")) {
           choose(.now.addingTimeInterval(3600))
         }
-        if let evening = calendar.nextDate(
-          after: now, matching: DateComponents(hour: 18), matchingPolicy: .nextTime)
-        {
-          Button(
-            text(
-              "notifications.until", ["time": evening.formatted(date: .omitted, time: .shortened)])
-          ) {
-            choose(evening)
-          }
+        if let evening = QuietSettings.evening(after: now, calendar: calendar) {
+          let time = evening.formatted(.dateTime.hour().minute().locale(interfaceLocale))
+          Button(text("notifications.until", ["time": time])) { choose(evening) }
         }
         if let tomorrow = calendar.date(byAdding: .day, value: 1, to: now),
           let morning = calendar.date(bySettingHour: 8, minute: 0, second: 0, of: tomorrow)

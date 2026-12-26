@@ -72,6 +72,19 @@ func quietOffSurvivesAnEarlierOnPublishFinishingLast() async throws {
   #expect(published.choice == .quietEnabled(false) && published.edit == local.edit)
 }
 
+@Test @MainActor func quietOffersTheEveningOnlyWhileItIsAhead() throws {
+  var calendar = Calendar(identifier: .gregorian)
+  calendar.timeZone = try #require(TimeZone(identifier: "Europe/Prague"))
+  func evening(_ now: String) throws -> Date? {
+    QuietSettings.evening(after: try Date(now, strategy: .iso8601), calendar: calendar)
+  }
+  let six = try Date("2026-12-26T17:00:00Z", strategy: .iso8601)
+  #expect(try evening("2026-12-26T08:00:00Z") == six)
+  #expect(try evening("2026-12-26T16:59:59Z") == six)
+  #expect(try evening("2026-12-26T17:00:00Z") == nil)
+  #expect(try evening("2026-12-26T18:00:00Z") == nil)
+}
+
 @Test(.hangLimit) @MainActor
 func quietEditsSurviveConfirmationAndAnOlderClientsUnrelatedPublish() async throws {
   let phone = ScenarioPreferences()

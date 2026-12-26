@@ -1596,7 +1596,8 @@
       guard let activeAt = device.activeAt else {
         let added = Date(timeIntervalSince1970: device.registeredAt / 1000)
         return text(
-          "revocation.added", ["date": added.formatted(date: .abbreviated, time: .omitted)])
+          "revocation.added",
+          ["date": added.formatted(Date.FormatStyle(date: .abbreviated, locale: interfaceLocale))])
       }
       let date = Date(timeIntervalSince1970: activeAt / 1000)
       let calendar = Calendar.autoupdatingCurrent
@@ -1604,10 +1605,11 @@
       if today || calendar.isDateInYesterday(date) {
         return text(
           today ? "revocation.lastActiveToday" : "revocation.lastActiveYesterday",
-          ["time": date.formatted(date: .omitted, time: .shortened)])
+          ["time": date.formatted(.dateTime.hour().minute().locale(interfaceLocale))])
       }
       return text(
-        "revocation.lastActive", ["date": date.formatted(.relative(presentation: .named))])
+        "revocation.lastActive",
+        ["date": date.formatted(.relative(presentation: .named).locale(interfaceLocale))])
     }
 
     private var selectedSummary: TrustedDeviceSummary? {
@@ -1648,13 +1650,16 @@
                 Divider()
               }
               let added = Date(timeIntervalSince1970: device.registeredAt / 1000)
-              deviceRow("addedLabel", added.formatted(date: .abbreviated, time: .omitted))
+              deviceRow(
+                "addedLabel",
+                added.formatted(Date.FormatStyle(date: .abbreviated, locale: interfaceLocale)))
               if !device.current, let active = device.activeAt {
                 Divider()
                 deviceRow(
                   "lastActiveLabel",
-                  Date(timeIntervalSince1970: active / 1000)
-                    .formatted(date: .abbreviated, time: .shortened))
+                  Date(timeIntervalSince1970: active / 1000).formatted(
+                    Date.FormatStyle(
+                      date: .abbreviated, time: .shortened, locale: interfaceLocale)))
               }
             }
           }
@@ -2031,9 +2036,9 @@
         let status: String =
           switch mailbox.access {
           case .verified: text("mailboxes.states.connected")
-          case .cached: text("mailboxes.states.cached", ["provider": provider])
+          case .cached: text("mailboxes.states." + imap + "cached", ["provider": provider])
           case .authorizationRequired:
-            text("mailboxes.states.authorization", ["provider": provider])
+            text("mailboxes.states." + imap + "authorization", ["provider": provider])
           case .unverified: text("registration.connecting")
           }
         return (address ?? provider, provider, name, status)

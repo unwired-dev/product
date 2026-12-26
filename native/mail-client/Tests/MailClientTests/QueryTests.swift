@@ -3138,6 +3138,39 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
     #expect(try header(-7, from: today, short: true).contains(/\d/))
   }
 
+  /// Regions pad the hour differently. The interface never does, in any list or header.
+  @Test(arguments: [("en_GB", ":"), ("de_DE", ":"), ("cs_CZ", ":"), ("en_FI", ".")])
+  @MainActor func messageTimesLeaveTheHourUnpaddedInTheChosenLanguage(
+    region: String, separator: String
+  ) throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    try Data(#"[{"code":"\#(region)","name":"Test"}]"#.utf8)
+      .write(to: directory.appending(path: "languages.json"))
+    try Data("{}".utf8).write(to: directory.appending(path: region + ".json"))
+    let suite = UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let catalog = InterfaceCatalog(directory: directory, defaults: defaults)
+    catalog.override = region
+    #expect(catalog.override == region)
+    let times = [(9, 41, ["9", "41"]), (0, 5, ["0", "05"]), (14, 5, ["14", "05"])]
+    for (hour, minute, digits) in times {
+      let date = try #require(
+        Calendar.current.date(bySettingHour: hour, minute: minute, second: 0, of: .now))
+      let time = digits.joined(separator: separator)
+      let message = InboxMessage(
+        id: "m", thread: "t", sender: "", address: "", subject: "", preview: "",
+        receivedAt: date.ISO8601Format(), labels: [], recipients: nil, attachment: nil, list: nil)
+      #expect(catalog.clock(date) == time)
+      #expect(catalog.clock(date, zone: .current) == time)
+      #expect(message.readerTime(catalog, short: true) == time)
+      #expect(message.listTime(catalog) == time)
+      #expect(catalog.rowDate(date, now: date).visible == time)
+    }
+  }
+
   @Test @MainActor func macEmptyOutboxReturnsToAllInboxes() async throws {
     let vault = DeliveryFixture()
     let runtime = RefreshCoordinator(
