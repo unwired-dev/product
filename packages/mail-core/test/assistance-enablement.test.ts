@@ -199,7 +199,7 @@ describe('mail Assistance Enablement', () => {
 
   it.each([
     {
-      outcome: 'keeps a failed local turn-on out of',
+      change: 'local turn-on',
       method: 'setEnabled',
       profile: 'personal',
       enabled: true,
@@ -207,7 +207,7 @@ describe('mail Assistance Enablement', () => {
       profiles: [defaultProfile, 'work'],
     },
     {
-      outcome: 'keeps a failed Private Cloud turn-on out of',
+      change: 'Private Cloud turn-on',
       method: 'setPrivateCloud',
       profile: defaultProfile,
       enabled: true,
@@ -215,7 +215,7 @@ describe('mail Assistance Enablement', () => {
       profiles: [defaultProfile, 'work'],
     },
     {
-      outcome: 'preserves a failed local withdrawal in',
+      change: 'local withdrawal',
       method: 'setEnabled',
       profile: defaultProfile,
       enabled: false,
@@ -223,7 +223,7 @@ describe('mail Assistance Enablement', () => {
       profiles: ['work'],
     },
     {
-      outcome: 'preserves a failed Private Cloud withdrawal in',
+      change: 'Private Cloud withdrawal',
       method: 'setPrivateCloud',
       profile: defaultProfile,
       enabled: false,
@@ -231,7 +231,7 @@ describe('mail Assistance Enablement', () => {
       profiles: [defaultProfile, 'work'],
     },
   ] as const)(
-    '$outcome an already queued save',
+    'applies no part of a failed $change to an already queued save',
     async ({ method, profile, enabled, stored, profiles }) => {
       expect.hasAssertions();
       const owner = account;
