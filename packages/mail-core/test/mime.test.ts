@@ -6,7 +6,11 @@ import PostalMime from 'postal-mime';
 
 import type { GmailPart } from '../src/message-body.ts';
 
-import { bodyParts, partText } from '../src/message-body.ts';
+import {
+  bodyParts,
+  partText,
+  receivedAttachments,
+} from '../src/message-body.ts';
 import { parseMime } from '../src/mime.ts';
 
 // A part's text as the reader decodes it; absent parts read as undefined.
@@ -92,6 +96,63 @@ describe('parsing raw IMAP messages into MIME trees', () => {
           reference.text?.trim(),
         );
         expect(rich?.trim()).toBe(reference.html?.trim());
+        /* oxlint-enable vitest/no-standalone-expect */
+      }),
+  );
+
+  const names = [
+    ["Content-Disposition: attachment; filename*=UTF-8''a%20b.pdf"],
+    // Named only this way, an inline file is still an attachment.
+    [
+      'Content-Type: application/pdf',
+      "Content-Disposition: inline; filename*=utf-8'cs'%C4%8Des.pdf",
+    ],
+    ["Content-Type: application/pdf; name*=ISO-8859-1''r%E9sum%E9.pdf"],
+    [
+      'Content-Disposition: attachment;',
+      " filename*0*=UTF-8''%C4%8Desk%C3%BD%20;",
+      ' filename*1="report %41";',
+      ' filename*2*=%C4%8D.pdf',
+    ],
+    ['Content-Disposition: attachment; filename*1="nual.pdf"; filename*0="an"'],
+    ['Content-Type: application/pdf; name="=?UTF-8?B?xI1lcy5wZGY=?="'],
+    [
+      'Content-Disposition: attachment; filename="=?utf-8?Q?dva_=C4=8D?=',
+      ' =?utf-8?Q?esk=C3=A9=2Epdf?="',
+    ],
+    [
+      'Content-Disposition: attachment; filename="=?UTF-8?B?xI1lcy5wZGY=?=";',
+      " filename*=UTF-8''%C4%8Des.pdf",
+    ],
+    [String.raw`Content-Disposition: attachment; filename="100% \"a\".pdf"`],
+  ].map((headers) => crlf(headers));
+
+  // oxlint-disable-next-line vitest/require-hook -- This @effect/vitest call declares parameterized tests, not setup work.
+  Vitest.it.effect.each(names)(
+    'names an attachment as a reference parser does (%#)',
+    (headers) =>
+      Effect.gen(function* () {
+        /* oxlint-disable vitest/no-standalone-expect -- Oxlint does not recognize the @effect/vitest effect callback. */
+        expect.hasAssertions();
+        const bytes = new TextEncoder().encode(
+          crlf([
+            'Content-Type: multipart/mixed; boundary=n',
+            '',
+            '--n',
+            'Content-Type: text/plain',
+            '',
+            'See the file.',
+            '--n',
+            headers,
+            '',
+            'file',
+            '--n--',
+          ]),
+        );
+        const reference = yield* Effect.promise(() => PostalMime.parse(bytes));
+        expect(
+          receivedAttachments(treeOf(bytes)).map(({ name }) => name),
+        ).toStrictEqual(reference.attachments.map(({ filename }) => filename));
         /* oxlint-enable vitest/no-standalone-expect */
       }),
   );

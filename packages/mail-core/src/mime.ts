@@ -5,11 +5,15 @@ import * as Result from 'effect/Result';
 
 import type { GmailPart } from './message-body.ts';
 
+import { decodeCharset } from './message-body.ts';
+
 // A raw RFC 5322 message as the MIME tree the reader already presents for Gmail: each part with
 // its own headers, and each leaf with its transfer-decoded bytes as base64url. Charsets are decoded
 // later, per part, by the reader. Bounds match the reader's: a tree deeper or wider than these is
 // refused rather than walked.
 const limits = { depth: 32, parts: 10_000, headerBytes: 256 * 1024 };
+// The longest file name whose encoded words are decoded; a longer one is shown shortened anyway.
+const encodedNameLength = 8 * 1024;
 
 const bytesOf = (text: string) =>
   Uint8Array.from(text, (character) => character.codePointAt(0) ?? 0);
@@ -101,6 +105,104 @@ const decoded = (body: string, encoding = '') => {
   }
 };
 
+// Text's UTF-8 bytes, one character each, so escapes in it decode beside text that is not ASCII.
+const utf8 = (text: string) => isomorphicDecode(new TextEncoder().encode(text));
+
+const percentDecoded = (text: string) =>
+  utf8(text).replaceAll(/%(?<hex>[\dA-Fa-f]{2})/gu, (_, hex: string) =>
+    String.fromCodePoint(Number.parseInt(hex, 16)),
+  );
+
+const encodedWord =
+  /[=]\?(?<charset>[^?\s]+)\?(?<encoding>[bq])\?(?<text>[^?]*)\?=/giu;
+const encodedWordRun =
+  /[=]\?[^?\s]+\?[bq]\?[^?]*\?=(?:\s*[=]\?[^?\s]+\?[bq]\?[^?]*\?=)*/giu;
+
+// Text with its RFC 2047 encoded words decoded. The space between two words is not text, and a
+// character's bytes may continue in the next word of the same charset.
+const withoutEncodedWords = (text: string) => {
+  if (text.length > encodedNameLength) {
+    return text;
+  }
+  return text.replaceAll(encodedWordRun, (run) => {
+    const words: Array<{ charset: string; bytes: string }> = [];
+    for (const [, label = '', encoding, content = ''] of run.matchAll(
+      encodedWord,
+    )) {
+      // RFC 2231 lets a language follow the charset.
+      const charset = label.replace(/\*.*$/u, '').toLowerCase();
+      const bytes =
+        encoding?.toLowerCase() === 'b'
+          ? base64(content)
+          : quotedPrintable(utf8(content.replaceAll('_', ' ')));
+      const last = words.at(-1);
+      if (last?.charset === charset) {
+        last.bytes += bytes;
+      } else {
+        words.push({ charset, bytes });
+      }
+    }
+    return words
+      .map(({ charset, bytes }) => decodeCharset(bytesOf(bytes), charset))
+      .join('');
+  });
+};
+
+type Section = Readonly<{ text: string; extended: boolean }>;
+
+// A parameter's sections in the first form its header has: RFC 2231's charset and percent-encoding
+// (`name*`), its continuations (`name*0`, `name*1*`), or the plain parameter.
+const sectionsOf = (value: string | undefined, name: string) => {
+  const forms = new Map<string, Section>();
+  // One pass over the header, however many continuations it names.
+  for (const [, section = '', star, quoted, token = ''] of (
+    value ?? ''
+  ).matchAll(
+    new RegExp(
+      `;\\s*${name}(?:\\*(\\d+))?(\\*)?\\s*=\\s*(?:"((?:[^"\\\\]|\\\\.)*)"|([^;\\s]+))`,
+      'giu',
+    ),
+  )) {
+    const extended = star !== undefined;
+    const form = section === '' && extended ? '*' : section;
+    if (!forms.has(form)) {
+      const text = quoted?.replaceAll(/\\(?<escaped>.)/gu, '$1') ?? token;
+      forms.set(form, { text, extended });
+    }
+  }
+  const continued: Section[] = [];
+  for (
+    let section = forms.get('0');
+    section !== undefined;
+    section = forms.get(String(continued.length))
+  ) {
+    continued.push(section);
+  }
+  const single =
+    forms.get('*') ?? (continued.length > 0 ? undefined : forms.get(''));
+  return single === undefined ? continued : [single];
+};
+
+const fileName = (value: string | undefined, name: string) => {
+  const sections = sectionsOf(value, name);
+  const [first] = sections;
+  if (first === undefined) {
+    return undefined;
+  }
+  if (!sections.some(({ extended }) => extended)) {
+    return withoutEncodedWords(sections.map(({ text }) => text).join(''));
+  }
+  // The first section names the charset, then a language: `UTF-8'en'a%20b.pdf`.
+  const [prefix = '', charset = ''] = first.extended
+    ? (/^(?<charset>[^']*)'[^']*'/u.exec(first.text) ?? [])
+    : [];
+  const bytes = sections
+    .map(({ text, extended }) => (extended ? percentDecoded(text) : utf8(text)))
+    .join('')
+    .slice(prefix.length);
+  return decodeCharset(bytesOf(bytes), charset);
+};
+
 // The body parts between a multipart entity's delimiter lines; the preamble and epilogue are not
 // content, and a missing close delimiter ends the last part at the end of the entity.
 function* multipartBodies(body: string, boundary: string) {
@@ -140,8 +242,8 @@ const describe = (
   const contentType = valueOf(headers, 'content-type');
   const mimeType = mediaType(contentType);
   const filename =
-    parameter(valueOf(headers, 'content-disposition'), 'filename') ??
-    parameter(contentType, 'name') ??
+    fileName(valueOf(headers, 'content-disposition'), 'filename') ??
+    fileName(contentType, 'name') ??
     '';
   return {
     mimeType,

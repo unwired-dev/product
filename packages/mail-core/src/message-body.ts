@@ -698,19 +698,11 @@ export const partBytes = (data: string, size: number | undefined) => {
     : bytes.success;
 };
 
-// Gmail returns part bytes in the part's own charset. Legacy charsets decode through the bundled
-// WHATWG decoder, never a host decoder that may only know UTF-8. UTF-8 and a label the bundled
-// decoder cannot decode, such as a multi-byte CJK charset, decode as UTF-8, with replacement
-// characters for invalid sequences.
-const decodeText = (
-  data: string,
-  charset: string,
-  size: number | undefined,
-) => {
-  const bytes = partBytes(data, size);
-  if (bytes === undefined) {
-    return undefined;
-  }
+// Legacy charsets decode through the bundled WHATWG decoder, never a host decoder that may only know
+// UTF-8. UTF-8 and a label the bundled decoder cannot decode, such as a multi-byte CJK charset,
+// decode as UTF-8, with replacement characters for invalid sequences.
+// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Decoded bytes are only read.
+export const decodeCharset = (bytes: Uint8Array, charset: string) => {
   const encoding = normalizeEncoding(charset);
   // oxlint-disable-next-line unicorn/text-encoding-identifier-case -- WHATWG names UTF-8 `utf-8`.
   if (encoding !== null && encoding !== 'utf-8') {
@@ -721,6 +713,16 @@ const decodeText = (
     }
   }
   return new TextDecoder().decode(bytes);
+};
+
+// Gmail returns part bytes in the part's own charset.
+const decodeText = (
+  data: string,
+  charset: string,
+  size: number | undefined,
+) => {
+  const bytes = partBytes(data, size);
+  return bytes === undefined ? undefined : decodeCharset(bytes, charset);
 };
 
 class InvalidBodyEncoding extends Schema.TaggedError<
