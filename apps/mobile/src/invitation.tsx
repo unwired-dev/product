@@ -62,6 +62,7 @@ import {
   Platform,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from 'react-native';
 
@@ -382,30 +383,29 @@ function Actions({
   readonly children: ReactNode;
 }) {
   // The three choices also stack when the row cannot keep each title on one line (#1883): the row
-  // is measured while it shows and compared with the width it has. A new width remounts the Host,
-  // which then reports its first size, so the row is measured again.
-  const [row, setRow] = useState(0);
+  // is measured while it shows and compared with the width it has. A new width or text size remounts
+  // the Host, which then reports its first size, so the row is measured again.
   const [room, setRoom] = useState(Infinity);
-  const stacked = useLargeText() || (fill && row > room + 1);
+  const { fontScale } = useWindowDimensions();
+  const fit = `${room} ${fontScale}`;
+  const [row, setRow] = useState({ width: 0, fit });
+  const stacked =
+    useLargeText() || (fill && row.fit === fit && row.width > room + 1);
   return (
     <View
       onLayout={
         fill
           ? (event) => {
-              const { width } = event.nativeEvent.layout;
-              if (width !== room) {
-                setRoom(width);
-                setRow(0);
-              }
+              setRoom(event.nativeEvent.layout.width);
             }
           : undefined
       }>
       <Host
-        key={fill ? room : undefined}
+        key={fill ? fit : undefined}
         matchContents={{ vertical: true }}
         onLayoutContent={(event) => {
           if (fill && !stacked) {
-            setRow(event.nativeEvent.width);
+            setRow({ width: event.nativeEvent.width, fit });
           }
         }}>
         {stacked ? (
