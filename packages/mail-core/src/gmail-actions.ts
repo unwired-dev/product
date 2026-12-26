@@ -49,7 +49,7 @@ export const allMail = 'ALL_MAIL';
 export const systemViews = [allMail, 'SPAM', 'TRASH'] as const;
 // A Microsoft mailbox's well-known folders after its Inbox, by their role's label: Sent Items,
 // Archive, Junk Email and Deleted Items.
-export const microsoftViews = ['SENT', 'ARCHIVE', 'SPAM', 'TRASH'] as const;
+const microsoftViews = ['SENT', 'ARCHIVE', 'SPAM', 'TRASH'] as const;
 // The organizing action whose folder each Microsoft role view lists; without that folder's role,
 // neither the action nor the view is offered.
 const folderActions = {

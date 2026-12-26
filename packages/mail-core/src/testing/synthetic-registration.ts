@@ -42,7 +42,7 @@ const Owned = Schema.Struct({ product: Receipt, identifier: Schema.String });
 const unavailable = () => new SyntheticRefusal({ code: 'unavailable' });
 
 // The synthetic provider and backend layers for one launch, over the run's stored state.
-export const syntheticRegistrationLayer = (relay: SyntheticRegistrationRelay) =>
+const syntheticRegistrationLayer = (relay: SyntheticRegistrationRelay) =>
   Layer.mergeAll(
     SyntheticGoogle.layer,
     SyntheticApple.layer,

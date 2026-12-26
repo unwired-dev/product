@@ -27,12 +27,6 @@
     {
       "matchPackageNames": ["effect", "@effect/vitest"],
       "groupName": "Effect"
-    },
-    {
-      "description": "Browser data packages release almost daily",
-      "matchDepTypes": ["pnpm-workspace.overrides"],
-      "matchPackageNames": ["baseline-browser-mapping", "electron-to-chromium"],
-      "groupName": "browser data"
     }
   ]
 }

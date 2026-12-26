@@ -25,7 +25,7 @@ import {
 // A Draft body written as HTML, by another mail client or by outgoing mail, as a Semantic
 // Message Document. HTML the document cannot hold is not approximated: the result names the
 // element, attribute or CSS property instead, never the text around it.
-export type DraftHtml =
+type DraftHtml =
   | Readonly<{ document: TableDocument }>
   | Readonly<{ unsupported: readonly string[] }>;
 

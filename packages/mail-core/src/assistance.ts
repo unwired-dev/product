@@ -65,7 +65,7 @@ const RequestUnavailable = Schema.Union([
   Unavailable,
   Schema.Literal('unsupported-language'),
 ]);
-export type AssistanceUnavailable = typeof RequestUnavailable.Type;
+type AssistanceUnavailable = typeof RequestUnavailable.Type;
 
 const decodeAvailability = Schema.decodeUnknownEffect(
   Schema.Union([Schema.Literal('available'), Unavailable]),
@@ -480,7 +480,7 @@ export function createMessageSummary(native: NativeAssistance) {
 
 export type MessageSummary = ReturnType<typeof createMessageSummary>;
 
-export type AssistanceAvailabilityState =
+type AssistanceAvailabilityState =
   | Exclude<AssistanceState<'checking'>, { kind: 'ready' }>
   | { readonly kind: 'available' };
 
@@ -514,7 +514,7 @@ export function createAssistanceAvailability(native: NativeAssistance) {
   });
 }
 
-export type PrivateCloudReadinessState =
+type PrivateCloudReadinessState =
   | { readonly kind: 'idle' | 'checking' | 'cancelled' }
   | { readonly kind: 'checked'; readonly readiness: PrivateCloudReadiness };
 

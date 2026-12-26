@@ -1,28 +1,13 @@
 {
   "$schema": "https://turbo.build/schema.json",
   "ui": "tui",
-  "agentGuidance": false,
   "tasks": {
     "//#lint": {},
     "//#lint:boundaries": {},
-    "//#lint:fix": {
-      "cache": false
-    },
     "//#format": {},
-    "//#format:fix": {
-      "cache": false
-    },
     "check-types": {
       "dependsOn": ["^check-types"],
       "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/tsconfig.effect.json"]
-    },
-    "@private-email/mail-core#check-types": {
-      "dependsOn": ["^check-types"],
-      "inputs": [
-        "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/tsconfig.effect.json",
-        "$TURBO_ROOT$/scripts/mock-mail-scenarios.json"
-      ]
     },
     "@private-email/mobile#check-types": {
       "dependsOn": ["^check-types"],
@@ -35,41 +20,8 @@
     "transit": {
       "dependsOn": ["^transit"]
     },
-    "@private-email/mail-core#transit": {
-      "dependsOn": ["^transit"],
-      "inputs": [
-        "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/scripts/mock-mail-scenarios.json"
-      ]
-    },
     "test": {
       "dependsOn": ["transit"]
-    },
-    "@private-email/mail-core#test": {
-      "dependsOn": ["transit"],
-      "inputs": [
-        "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/scripts/mock-mail-scenarios.json"
-      ]
-    },
-    "@private-email/convex#test": {
-      "dependsOn": ["transit"],
-      "env": [
-        "APPLE_BUNDLE_ID",
-        "APPLE_PRODUCT_CLIENT_IDS",
-        "APNS_KEY_ID",
-        "APNS_PRIVATE_KEY",
-        "APNS_TEAM_ID",
-        "APNS_TOPIC",
-        "GMAIL_OAUTH_CLIENT_ID",
-        "GMAIL_PUSH_VERIFICATION_TOKEN",
-        "GMAIL_ROUTING_KEY",
-        "GMAIL_ROUTING_KEY_VERSION",
-        "GMAIL_IDENTITY_BINDING_KEY",
-        "GMAIL_ROUTING_PREVIOUS_KEY",
-        "GMAIL_ROUTING_PREVIOUS_KEY_VERSION",
-        "GOOGLE_PRODUCT_CLIENT_IDS"
-      ]
     },
     "dev": {
       "cache": false,
@@ -78,12 +30,10 @@
       "passThroughEnv": ["*"]
     },
     "build": {
-      "dependsOn": ["^build"],
       "env": ["UNWIRED_MOCK_SCENARIO"],
       "cache": false
     },
     "@private-email/mobile#build": {
-      "dependsOn": ["^build"],
       "env": [
         "UNWIRED_MOCK_SCENARIO",
         "UNWIRED_CONVEX_URL",
@@ -108,10 +58,6 @@
       "passThroughEnv": ["*"]
     },
     "native:generate": {
-      "cache": false,
-      "passThroughEnv": ["*"]
-    },
-    "native:pods": {
       "cache": false,
       "passThroughEnv": ["*"]
     },

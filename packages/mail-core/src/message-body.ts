@@ -746,7 +746,7 @@ export const partText = Effect.fnUntraced(function* (
 
 // Standard base64 for an app-generated `data:` source.
 // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Decoded bytes are only read.
-export const standardBase64 = (bytes: Uint8Array) =>
+const standardBase64 = (bytes: Uint8Array) =>
   Base64Url.encode(bytes).replaceAll('-', '+').replaceAll('_', '/') +
   '='.repeat((3 - (bytes.length % 3)) % 3);
 

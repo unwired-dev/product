@@ -22,9 +22,9 @@ for (const arg of argv.slice(2)) {
     positional.push(arg);
   }
 }
-const [host, configuration = 'Release'] = positional;
+const [host, configuration] = positional;
 
-if ((host !== 'mobile' && host !== 'macos') || positional.length > 2) {
+if ((host !== 'mobile' && host !== 'macos') || positional.length !== 2) {
   stderr.write(
     'Usage: node scripts/native-build-fingerprint.mjs <mobile|macos> <configuration> [--with-lockfile]\n',
   );
@@ -133,7 +133,6 @@ if (host === 'mobile') {
   // UNWIRED_FORCE_REGENERATE or UNWIRED_IOS_ARTIFACT_ROOT.
   addEnv([
     'NODE_ENV',
-    'APP_VARIANT',
     'EXPO_NO_DOTENV',
     '__EXPO_CONFIG_MODE',
     'EAS_BUILD',
@@ -149,10 +148,7 @@ if (host === 'mobile') {
   addEnvPrefix('RNS_');
   for (const file of [
     'apps/mobile/app.config.ts',
-    'apps/mobile/app.json',
     'apps/mobile/package.json',
-    'apps/mobile/react-native.config.js',
-    'apps/mobile/react-native.config.cjs',
     'apps/mobile/.env',
     'apps/mobile/.env.local',
     'apps/mobile/.env.development',
@@ -181,7 +177,6 @@ if (host === 'mobile') {
   }
   for (const file of [
     'apps/macos/package.json',
-    'apps/macos/react-native.config.js',
     'apps/macos/react-native.config.cjs',
     'apps/macos/scripts/create-project.rb',
     'apps/macos/scripts/cocoapods-paths.rb',

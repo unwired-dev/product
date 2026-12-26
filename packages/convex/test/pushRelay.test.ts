@@ -375,6 +375,10 @@ describe('gmail push relay', () => {
     ).resolves.toStrictEqual(
       expect.objectContaining({
         emailAddress: 'legacy@example.com',
+        opaqueConnectionId: await opaqueGmailConnectionId(
+          device.productAccountId,
+          'gmail-user-legacy',
+        ),
         providerAccountIdentifier: 'gmail-user-legacy',
       }),
     );

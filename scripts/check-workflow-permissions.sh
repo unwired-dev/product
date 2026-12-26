@@ -2,7 +2,8 @@
 # Fails unless every workflow grants only `contents: read` at the top level,
 # grants job-level permissions only as the allowlist below names, pins every
 # external action to a 40-character commit SHA, and sets
-# `persist-credentials: false` on every actions/checkout step.
+# `persist-credentials: false` on every actions/checkout step. The last two
+# rules also cover the local actions in ../actions/<name>/.
 # Usage: scripts/check-workflow-permissions.sh [workflow-dir]
 
 set -euo pipefail
@@ -14,6 +15,7 @@ if ((${#workflows[@]} == 0)); then
   echo "$workflow_dir: no workflow files" >&2
   exit 1
 fi
+actions=("$workflow_dir"/../actions/*/action.yml "$workflow_dir"/../actions/*/action.yaml)
 
 awk '
   BEGIN {
@@ -39,7 +41,8 @@ awk '
   function end_file() {
     end_checkout()
     if (in_permissions) end_permissions()
-    if (top_permissions != "contents: read") fail(file, "top-level permissions must be exactly contents: read")
+    # A local action has no permissions of its own.
+    if (file !~ /\/\.\.\/actions\// && top_permissions != "contents: read") fail(file, "top-level permissions must be exactly contents: read")
   }
   function value_after(key,  value) {
     value = $0
@@ -82,10 +85,10 @@ awk '
     if (action !~ /^\.\// && (index(action, "@") == 0 || length(ref) != 40 || ref ~ /[^0-9a-f]/))
       fail(file, "line " FNR " must pin " action " to a 40-character commit SHA")
   }
-  /uses: actions\/checkout@/ {
+  /^[ -]*uses:/ && value_after("uses") ~ /^actions\/checkout@/ {
     checkout = FNR; persist = 0
     step_indent = ($0 ~ /^ *- +uses:/) ? indent : indent - 2
   }
   checkout && /persist-credentials: false/ { persist = 1 }
   END { if (file != "") end_file(); exit failed }
-' "${workflows[@]}"
+' "${workflows[@]}" ${actions[@]+"${actions[@]}"}

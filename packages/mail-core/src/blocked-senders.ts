@@ -224,7 +224,7 @@ const BlockedSenderSchema = Schema.Struct({
   blockedAt: Schema.Finite,
   moved: Schema.optionalKey(Schema.Int),
 });
-export type BlockedSender = typeof BlockedSenderSchema.Type;
+type BlockedSender = typeof BlockedSenderSchema.Type;
 
 // An address a Mail Profile stopped blocking and when, kept so a device that synchronizes later
 // takes the unblock rather than bringing the block back.
@@ -249,7 +249,7 @@ const BlockedDomainSchema = Schema.Struct({
   blockedAt: Schema.Finite,
   moved: Schema.Int,
 });
-export type BlockedDomain = typeof BlockedDomainSchema.Type;
+type BlockedDomain = typeof BlockedDomainSchema.Type;
 const UnblockedDomainSchema = Schema.Struct({
   profile: Schema.NonEmptyString,
   domain: DomainSchema,

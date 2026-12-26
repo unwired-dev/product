@@ -80,7 +80,7 @@ export type Invitation = Readonly<{
 // What a received message's calendar part offers: nothing, a response the owning mailbox can
 // send, a meeting that names only other addresses, a cancelled meeting, a series update that
 // doesn't say which of its meetings it changes, or an invitation Unwired cannot read.
-export type InvitationOffer =
+type InvitationOffer =
   | Invitation
   | Readonly<{
       kind: 'elsewhere';
@@ -1291,7 +1291,7 @@ function createInvitationResponses(
   };
 }
 
-export type InvitationResponses = ReturnType<typeof createInvitationResponses>;
+type InvitationResponses = ReturnType<typeof createInvitationResponses>;
 
 const responsesByInbox = new WeakMap<ResponseInbox, InvitationResponses>();
 
@@ -1551,9 +1551,7 @@ function createImapInvitationResponses(
   };
 }
 
-export type ImapInvitationResponses = ReturnType<
-  typeof createImapInvitationResponses
->;
+type ImapInvitationResponses = ReturnType<typeof createImapInvitationResponses>;
 
 const imapResponsesByInbox = new WeakMap<object, ImapInvitationResponses>();
 
@@ -1583,7 +1581,7 @@ export const invitationChoiceKeys = {
 export const organizerName = ({ organizer }: InvitationDetails) =>
   organizer.name ?? organizer.address;
 
-export type InvitationFormats = Readonly<{
+type InvitationFormats = Readonly<{
   day: Intl.DateTimeFormat;
   allDay: Intl.DateTimeFormat;
   time: Intl.DateTimeFormat;
@@ -1738,7 +1736,7 @@ export function invitationRepeats(
 }
 
 // Which meetings an unanswered response answers, for a weekly series or one meeting of a series.
-export function invitationScope(
+function invitationScope(
   t: Translate,
   formats: InvitationFormats,
   { start, starts, recurrence }: InvitationDetails,
@@ -2056,7 +2054,7 @@ export const imapServer = (
   };
 };
 
-export const invitationStatus = <K extends Kind>(
+const invitationStatus = <K extends Kind>(
   state: Extract<ResponseState, { readonly kind: K }>,
   context: StatusContext,
 ): InvitationStatus => statuses[state.kind](state, context);
