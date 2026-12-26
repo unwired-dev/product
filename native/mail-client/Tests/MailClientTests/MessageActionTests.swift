@@ -597,6 +597,59 @@ func invitationCardSaysNotSentOnlyWhenNothingLeft(
   #expect(unchecked?.title == "Couldn’t check your response")
 }
 
+@Test(.hangLimit, arguments: [DeliveryProvider.gmail, .microsoft]) @MainActor
+func respondingAgainAfterUnknownDeliveryNeedsConsent(provider: DeliveryProvider) async throws {
+  let vault = DeliveryFixture()
+  vault.provider = provider
+  vault.answer = .unknown
+  let worker = MailboxWorker(
+    mailbox: Letters(provider, calendar: invitation), profile: "personal")
+  let (scene, observing) = try await openFirst(worker, vault: vault, catalog: InterfaceCatalog())
+  defer { observing.cancel() }
+  let reader = try #require(scene.inbox.presentation)
+  let response = InvitationResponse()
+  await response.update(reader: reader, in: scene, choice: .accepted)
+  let unknown = try #require(response.status)
+  guard case .unknown = unknown else { Issue.record("Delivery is known"); return }
+
+  await response.update(reader: reader, in: scene, choice: .accepted)
+  #expect(vault.submissions.count == 1 && response.status == unknown)
+
+  // Nothing is known about the first response when the second one fails.
+  vault.access = .authorizationRequired
+  await response.update(reader: reader, in: scene, choice: .accepted, again: true)
+  #expect(vault.submissions.count == 1)
+  #expect(response.status == unknown && response.failure == nil)
+  vault.access = .verified
+  vault.answer = .response(GmailReply(status: 400, body: ""))
+  await response.update(reader: reader, in: scene, choice: .accepted, again: true)
+  #expect(vault.submissions.count == 2)
+  #expect(response.status == unknown && response.failure == nil)
+
+  vault.answer = .response(GmailReply(status: 200, body: #"{"id":"sent"}"#))
+  await response.update(reader: reader, in: scene, choice: .accepted, again: true)
+  #expect(vault.submissions.count == 3)
+  guard case .sent = response.status else { Issue.record("The second response failed"); return }
+  // Consent to an alert that is out of date repeats nothing.
+  await response.update(reader: reader, in: scene, choice: .accepted, again: true)
+  #expect(vault.submissions.count == 3)
+}
+
+@Test(.hangLimit) @MainActor func closedMessageDoesNotRespondAgain() async throws {
+  let vault = DeliveryFixture()
+  vault.answer = .unknown
+  let worker = MailboxWorker(mailbox: Letters(calendar: invitation), profile: "personal")
+  let (scene, observing) = try await openFirst(worker, vault: vault, catalog: InterfaceCatalog())
+  defer { observing.cancel() }
+  let reader = try #require(scene.inbox.presentation)
+  let response = InvitationResponse()
+  await response.update(reader: reader, in: scene, choice: .accepted)
+  #expect(vault.submissions.count == 1)
+  scene.inbox.select(nil)
+  await response.update(reader: reader, in: scene, choice: .accepted, again: true)
+  #expect(vault.submissions.count == 1)
+}
+
 @Test @MainActor func invitationListsGuestsWithoutTheOrganizer() throws {
   let event = try Invitation(invitation)
   let organizer = event.organizer.uppercased()

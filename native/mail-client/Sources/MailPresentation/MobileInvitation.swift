@@ -191,6 +191,8 @@ struct InvitationNotice: Equatable {
   private(set) var choice: InvitationChoice?
   // Gmail, Microsoft and IMAP mailboxes describe some outcomes differently.
   private(set) var provider: DeliveryProvider?
+  // The choice an open alert asks to send again.
+  var asking: InvitationChoice?
 
   init(status: InvitationStatus? = nil, provider: DeliveryProvider? = nil) {
     self.status = status
@@ -206,8 +208,8 @@ struct InvitationNotice: Equatable {
   /// Reads the status, and again after each commit that the reader follows. One read ends before
   /// the next begins.
   func refresh(reader: MessageReader, in scene: MobileScene) async {
-    // A response keeps its own outcome.
-    for await _ in Observations({ scene.inbox.readings }) where choice == nil {
+    // A response keeps its own outcome, and a read must not replace the card under its open alert.
+    for await _ in Observations({ scene.inbox.readings }) where choice == nil && asking == nil {
       await update(reader: reader, in: scene)
     }
   }
@@ -225,9 +227,10 @@ struct InvitationNotice: Equatable {
     }
   }
 
+  /// `again` is the person's consent to repeat a response whose delivery is unknown.
   func update(
     reader: MessageReader, in scene: MobileScene, choice: InvitationChoice? = nil,
-    check: Bool = false
+    again: Bool = false, check: Bool = false
   ) async {
     guard !busy, scene.inbox.presentation === reader, let mailbox = scene.readerMailbox,
       let event = reader.invitation
@@ -241,7 +244,7 @@ struct InvitationNotice: Equatable {
       if let outbox = scene.outbox {
         provider = outbox.deliveryProvider(reader)
         if let choice {
-          next = try await outbox.respond(choice, to: reader)
+          next = try await outbox.respond(choice, to: reader) { again }
         } else if check {
           next = try await outbox.checkResponse(reader)
         } else {
@@ -259,8 +262,9 @@ struct InvitationNotice: Equatable {
       // A check that fails leaves delivery as unknown as it was.
       guard scene.inbox.presentation === reader, !check else { return }
       let reason = error as? DeliveryFailure
-      if let choice, reason == nil {
-        // Storage can fail after the provider took the response, so its record decides.
+      if let choice, reason == nil || again {
+        // Storage can fail after the provider took the response, so its record decides. The
+        // refusal of a repeated response says nothing about the first one.
         let recorded = try? await scene.outbox?.invitationStatus(reader)
         guard scene.inbox.presentation === reader else { return }
         switch recorded {
@@ -270,6 +274,7 @@ struct InvitationNotice: Equatable {
         case .sent(let answer) where answer.choice == choice:
           status = recorded
           return
+        case nil where again: return
         case nil: self.choice = nil
         default: break
         }
@@ -449,6 +454,23 @@ extension InvitationChoice {
         .padding(14).background(colors.commandField, in: .rect(cornerRadius: compact ? 16 : 10))
         .task { await response.refresh(reader: reader, in: scene) }
         .task(id: response.underWay) { await response.follow(reader: reader, in: scene) }
+        .alert(
+          title("respondAgainTitle"),
+          isPresented: Binding(
+            get: { response.asking != nil }, set: { if !$0 { response.asking = nil } }),
+          presenting: response.asking
+        ) { choice in
+          Button(title("respondAgainConfirm")) { update(choice, again: true) }
+          Button(catalog.text("common.cancel"), role: .cancel) {}
+        } message: { choice in
+          Text(
+            title(
+              "respondAgainDetail",
+              [
+                "provider": mailbox.providerLabel ?? mailbox.address,
+                "choice": title(choice.label), "name": summary.organizer,
+              ]))
+        }
       }
     }
 
@@ -566,9 +588,23 @@ extension InvitationChoice {
       case (_, .sent(let answer)): choices(answer.choice)
       case (_, .pending(let entry)) where entry.state == .failed && entry.problem != .mailbox:
         choices(nil)
-      case (_, .unknown): Button(title("checkAgain")) { update(check: true) }
+      case (_, .unknown(let answer)): unknown(answer.choice)
       default: EmptyView()
       }
+    }
+
+    private func unknown(_ choice: InvitationChoice) -> some View {
+      let buttons = Group {
+        Button(title("checkAgain")) { update(check: true) }
+        Button(title("respondAgain")) { response.asking = choice }
+      }
+      return ViewThatFits(in: .horizontal) {
+        HStack(spacing: 8) { buttons }
+        VStack(alignment: .leading, spacing: 8) { buttons }
+      }
+      .fontWeight(.semibold)
+      .buttonStyle(
+        OutboxCapsule(height: 36, inset: compact ? 14 : 16, ink: colors.ink, fill: colors.content))
     }
 
     private func choices(_ chosen: InvitationChoice?) -> some View {
@@ -602,8 +638,13 @@ extension InvitationChoice {
       }
     }
 
-    private func update(_ choice: InvitationChoice? = nil, check: Bool = false) {
-      Task { await response.update(reader: reader, in: scene, choice: choice, check: check) }
+    private func update(
+      _ choice: InvitationChoice? = nil, again: Bool = false, check: Bool = false
+    ) {
+      Task {
+        await response.update(
+          reader: reader, in: scene, choice: choice, again: again, check: check)
+      }
     }
   }
 #endif

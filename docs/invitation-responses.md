@@ -295,6 +295,16 @@ mail server** for a reviewed provider, **The mail server** for any other.
   chosen one's checkmark in iPad's narrow three-column reader.
 - **Respond Again…** asks in the system alert, with **Respond Again** and
   **Cancel**. Closing the message dismisses the alert without sending.
+  The approved frames (716:235467, 716:218588) title it **Respond Again?**. Both
+  clients keep the Mac frame's **Respond again?** (1889:151907), one shared string.
+  The frames also fill **Respond Again** in graphite. The system's
+  [alert card](../DESIGN.md#known-frame-differences) leaves it quiet, and fills a default
+  action only in system blue.
+- In the Swift client, **Check Again** and **Respond Again…** are capsules in one
+  row, stacked when they do not fit. A second response that fails, as when the
+  provider refuses it, the mailbox needs signing in or the device is offline, keeps
+  **Delivery unknown**, because it says nothing about the first one
+  ([#4730](https://github.com/unwired-dev/product/issues/4730)).
 - VoiceOver hears each status change once, since iOS ignores live regions.
 
 ## Validation
@@ -328,6 +338,10 @@ mail server** for a reviewed provider, **The mail server** for any other.
 - `apps/macos/test/invitation.test.tsx` and `apps/mobile/test/invitation.test.tsx`
   render each reader with a synthetic Gmail mailbox, and an IMAP cancellation and an
   invitation for a receive-only IMAP mailbox with a synthetic IMAP server; they are component tests, not native evidence.
+- `native/mail-client/Tests/MailClientTests/MessageActionTests.swift` drives the
+  Swift client's responses through synthetic Gmail and Microsoft mailboxes: after an
+  unknown delivery, a second response only with consent, a failed one that stays
+  unknown, and none once the message is closed.
 - The iPhone and iPad `registration-invitation`
   [Mock Mail journey](mock-mail-sessions.md) opens a Gmail invitation and accepts
   it, keeping captures of the card before and after. It also captures an invitation
