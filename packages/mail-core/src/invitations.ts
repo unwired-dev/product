@@ -1098,8 +1098,12 @@ function createInvitationResponses(
 ) {
   const states = new Map<string, ResponseState>();
   const listeners = new Set<() => void>();
-  const set = (invitation: Invitation, state: ResponseState) => {
-    states.set(keyOf(invitation), state);
+  const set = (invitation: Invitation, state: ResponseState | undefined) => {
+    if (state === undefined) {
+      states.delete(keyOf(invitation));
+    } else {
+      states.set(keyOf(invitation), state);
+    }
     for (const listener of listeners) {
       listener();
     }
@@ -1261,10 +1265,11 @@ function createInvitationResponses(
       choice: InvitationChoice,
       t: Translate,
     ) => send(invitation, { choice, t }, true),
-    // Lets the person respond again once the mailbox is signed in after Gmail refused authorization.
+    // Lets the person respond again once the mailbox is signed in after Gmail refused authorization,
+    // from the response recorded before it, if any.
     signedIn: (invitation: Invitation) => {
       if (stateOf(invitation).kind === 'authentication') {
-        set(invitation, unanswered);
+        set(invitation, undefined);
       }
     },
     // Looks in Sent for a response whose delivery is unknown; it stays unknown unless found.

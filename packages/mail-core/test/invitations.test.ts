@@ -1482,6 +1482,27 @@ describe('meeting invitations', () => {
     close();
   });
 
+  it('shows the delivered response again after signing in to change it', async () => {
+    expect.hasAssertions();
+    const { gmail, invitation, responses, close } = await invited();
+    await responses.respond(invitation, 'accepted', english);
+    gmail.failSend({ status: 401 });
+    await responses.respond(invitation, 'declined', english);
+
+    responses.signedIn(invitation);
+
+    expect(responses.state(invitation)).toMatchObject({
+      kind: 'sent',
+      choice: 'accepted',
+    });
+
+    await responses.respond(invitation, 'accepted', english);
+
+    expect(gmail.sends).toHaveLength(1);
+
+    close();
+  });
+
   it.each([
     [401, 'authentication', expect.objectContaining({ text: 'Join us.' })],
     [{ code: 'locked' }, 'current', undefined],
