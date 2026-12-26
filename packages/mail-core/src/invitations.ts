@@ -944,7 +944,10 @@ export type EarlierResponse = Readonly<{
 const timed = (
   record: InvitationResponse,
 ): record is Extract<InvitationResponse, { kind: 'sent' }> & EarlierResponse =>
-  record.kind === 'sent' && record.start !== undefined && record.zoned === true;
+  record.kind === 'sent' &&
+  record.start !== undefined &&
+  // An all-day time names no zone, so older builds read it correctly.
+  (record.zoned === true || record.start.allDay);
 
 const sameTime = (
   a: InvitationTime | undefined,

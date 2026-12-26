@@ -1291,6 +1291,12 @@ describe('meeting invitations', () => {
 
     expect(responses.earlier(invitation)).toBeUndefined();
 
+    // An all-day time names no zone to misread.
+    const allDay = { ...answered.start, allDay: true };
+    await inbox.recordResponse(answered, { ...answered, start: allDay });
+
+    expect(responses.earlier(invitation)).toMatchObject({ start: allDay });
+
     await inbox.recordResponse(answered, { ...answered, zoned: true });
 
     expect(responses.earlier(invitation)).toMatchObject({ choice: 'accepted' });
