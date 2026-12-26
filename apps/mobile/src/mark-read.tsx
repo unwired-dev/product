@@ -53,7 +53,6 @@ export function MarkReadSettings({
   const waiting = useSyncExternalStore(store.subscribe, () =>
     all.some(({ id }) => store.waiting(id)),
   );
-  const { save, unsaved } = useSavedChoice();
   const footer = t('markRead.footer');
   return (
     <SettingsGroup
@@ -64,43 +63,45 @@ export function MarkReadSettings({
           key={id}
           profile={id}
           name={name}
-          onChoose={(choice) => {
-            void save(() => store.setMarkRead(id, choice));
-          }}
         />
       ))}
-      {unsaved}
     </SettingsGroup>
   );
 }
 
-// One Mail Profile's Mark as Read pop-up, each choice with the line that explains it.
+// One Mail Profile's Mark as Read pop-up, each choice with the line that explains it. A refused
+// choice says so below its own pop-up, so saving another Profile's does not clear it.
 function ProfileChoice({
   profile,
   name,
-  onChoose,
 }: {
   readonly profile: string;
   readonly name: string;
-  readonly onChoose: (choice: MarkRead) => void;
 }) {
   const { t } = useLocalization();
+  const store = use(ReadingPreferencesContext);
   const selected = useMarkRead(profile) ?? 'immediately';
+  const { save, unsaved } = useSavedChoice();
   return (
-    <SettingsRow title={name}>
-      <PopUpChoice
-        label={t('markRead.profile', { name })}
-        selected={selected}
-        choices={choices}
-        // iPhone's menu titles its choices in title case.
-        title={(choice) =>
-          choice === 'afterTwoSeconds' && !settingsColumns
-            ? t('markRead.afterTwoSeconds', { context: 'iphone' })
-            : t(`markRead.${choice}`)
-        }
-        subtitle={(choice) => t(`markRead.${choice}Detail`)}
-        onChoose={onChoose}
-      />
-    </SettingsRow>
+    <>
+      <SettingsRow title={name}>
+        <PopUpChoice
+          label={t('markRead.profile', { name })}
+          selected={selected}
+          choices={choices}
+          // iPhone's menu titles its choices in title case.
+          title={(choice) =>
+            choice === 'afterTwoSeconds' && !settingsColumns
+              ? t('markRead.afterTwoSeconds', { context: 'iphone' })
+              : t(`markRead.${choice}`)
+          }
+          subtitle={(choice) => t(`markRead.${choice}Detail`)}
+          onChoose={(choice) => {
+            void save(() => store.setMarkRead(profile, choice));
+          }}
+        />
+      </SettingsRow>
+      {unsaved}
+    </>
   );
 }

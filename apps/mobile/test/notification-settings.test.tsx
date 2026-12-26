@@ -82,11 +82,20 @@ describe('settings › Notifications on iPhone and iPad', () => {
       saved: device.badgeSoundOff,
       unsaved: screen.queryAllByText(unsaved).length,
     }).toStrictEqual({ saved: ['work'], unsaved: 1 });
+    // Notifications turned off and on again in the system's settings hide the group meanwhile.
+    device.authorization = 'denied';
+    await act(notifications.load);
+    const whileOff = screen.queryAllByRole('switch', {
+      name: /^Badge and sound for /u,
+    }).length;
+    device.authorization = 'authorized';
+    await act(notifications.load);
     refused = [];
     await fireEvent.press(screen.getByRole('button', { name: 'Try Again' }));
     expect({
+      whileOff,
       on: primary().props.value,
       unsaved: screen.queryAllByText(unsaved).length,
-    }).toStrictEqual({ on: false, unsaved: 0 });
+    }).toStrictEqual({ whileOff: 0, on: false, unsaved: 0 });
   });
 });

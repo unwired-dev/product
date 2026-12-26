@@ -49,7 +49,6 @@ export function MarkReadSettings({
   const waiting = useSyncExternalStore(store.subscribe, () =>
     all.some(({ id }) => store.waiting(id)),
   );
-  const { save, unsaved } = useSavedChoice();
   const footer = t('markRead.footer');
   return (
     <SettingsGroup
@@ -60,44 +59,44 @@ export function MarkReadSettings({
           key={id}
           profile={id}
           name={name}
-          onChoose={(choice) => {
-            void save(() => store.setMarkRead(id, choice));
-          }}
         />
       ))}
-      {unsaved}
     </SettingsGroup>
   );
 }
 
-// One Mail Profile's Mark as Read pop-up, each choice with the line that explains it.
+// One Mail Profile's Mark as Read pop-up, each choice with the line that explains it. A refused
+// choice says so below its own pop-up, so saving another Profile's does not clear it.
 function ProfileChoice({
   profile,
   name,
-  onChoose,
 }: {
   readonly profile: string;
   readonly name: string;
-  readonly onChoose: (choice: MarkRead) => void;
 }) {
   const { t } = useLocalization();
+  const store = use(ReadingPreferencesContext);
   const selected = useMarkRead(profile) ?? 'immediately';
+  const { save, unsaved } = useSavedChoice();
   return (
-    <SettingsRow title={name}>
-      <PopUp
-        accessibilityLabel={t('markRead.profile', { name })}
-        variant="inline"
-        label={t(`markRead.${selected}`)}
-        items={choices.map((choice) => ({
-          key: choice,
-          title: t(`markRead.${choice}`),
-          subtitle: t(`markRead.${choice}Detail`),
-          checked: choice === selected,
-          run: () => {
-            onChoose(choice);
-          },
-        }))}
-      />
-    </SettingsRow>
+    <>
+      <SettingsRow title={name}>
+        <PopUp
+          accessibilityLabel={t('markRead.profile', { name })}
+          variant="inline"
+          label={t(`markRead.${selected}`)}
+          items={choices.map((choice) => ({
+            key: choice,
+            title: t(`markRead.${choice}`),
+            subtitle: t(`markRead.${choice}Detail`),
+            checked: choice === selected,
+            run: () => {
+              void save(() => store.setMarkRead(profile, choice));
+            },
+          }))}
+        />
+      </SettingsRow>
+      {unsaved}
+    </>
   );
 }

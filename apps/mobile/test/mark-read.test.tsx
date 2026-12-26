@@ -191,7 +191,7 @@ describe('settings › Reading › Mark as Read', () => {
     const { store, storage } = preferences();
     await render(
       <ReadingPreferencesContext value={store}>
-        <MarkReadSettings profiles={[]} />
+        <MarkReadSettings profiles={[{ id: 'work', name: 'Work' }]} />
       </ReadingPreferencesContext>,
     );
     await act(store.load);
@@ -205,12 +205,14 @@ describe('settings › Reading › Mark as Read', () => {
     });
     const unsaved = store.markRead(defaultProfile);
     storage.refusing = false;
+    // Saving another Profile's leaves this one's refusal and its Try Again.
+    await choose(/^Mark as Read for Work: /u, 'After 2 Seconds');
     await fireEvent.press(screen.getByRole('button', { name: 'Try Again' }));
     expect({
       alert: alert !== null,
       announced: announce.mock.calls,
       unsaved,
-      saved: store.markRead(defaultProfile),
+      saved: [store.markRead(defaultProfile), store.markRead('work')],
       cleared: screen.queryByRole('button', { name: 'Try Again' }),
     }).toStrictEqual({
       alert: true,
@@ -218,7 +220,7 @@ describe('settings › Reading › Mark as Read', () => {
         ['Your change wasn’t saved on this device. Choose Try Again.'],
       ],
       unsaved: 'immediately',
-      saved: 'manually',
+      saved: ['manually', 'afterTwoSeconds'],
       cleared: null,
     });
   });

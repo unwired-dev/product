@@ -113,7 +113,7 @@ describe('settings › Reading › Mark as Read on the Mac', () => {
     const store = preferences(storage);
     await render(
       <ReadingPreferencesContext value={store}>
-        <MarkReadSettings profiles={[]} />
+        <MarkReadSettings profiles={[{ id: 'work', name: 'Work' }]} />
       </ReadingPreferencesContext>,
     );
     await act(store.load);
@@ -127,6 +127,20 @@ describe('settings › Reading › Mark as Read on the Mac', () => {
     expect(announce.mock.calls).toStrictEqual([[unsaved]]);
     await fireEvent.press(screen.getByRole('button', { name: 'Try Again' }));
     expect(announce.mock.calls).toStrictEqual([[unsaved], [unsaved]]);
+    // Saving another Profile's leaves this one's refusal and its Try Again.
+    storage.refusing = false;
+    await fireEvent.press(
+      screen.getByRole('button', { name: 'Mark as Read for Work' }),
+    );
+    await chooseMenuItem('After 2 seconds');
+    await fireEvent.press(screen.getByRole('button', { name: 'Try Again' }));
+    expect({
+      stored: [store.markRead(defaultProfile), store.markRead('work')],
+      unsaved: screen.queryByText(unsaved),
+    }).toStrictEqual({
+      stored: ['manually', 'afterTwoSeconds'],
+      unsaved: null,
+    });
   });
 
   it('marks an opened message read only as its Profile chose', async () => {

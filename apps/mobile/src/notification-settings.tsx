@@ -8,7 +8,7 @@ import { profileName } from '@private-email/mail-core/profile-windows';
 import { defaultProfile } from '@private-email/mail-core/registration';
 import { typography } from '@private-email/mail-core/theme';
 import { createContext, use, useEffect, useSyncExternalStore } from 'react';
-import { AppState, Switch, Text } from 'react-native';
+import { AppState, Switch, Text, View } from 'react-native';
 
 import type { SettingsButton } from './settings.tsx';
 
@@ -215,8 +215,8 @@ function ProfileSwitch({
   );
 }
 
-// Each Mail Profile's Badge and sound switch. Until notifications are allowed the group is not
-// shown, and the choices stay until then.
+// Each Mail Profile's Badge and sound switch. Until notifications are allowed the group is hidden,
+// and the choices, with a refused one's Try Again, stay until then.
 function Profiles({
   account,
   profiles,
@@ -229,22 +229,27 @@ function Profiles({
   readonly settings: DeviceSettings;
 }) {
   const { t } = useLocalization();
-  if (settings?.authorization !== 'authorized') {
+  if (settings === undefined) {
     return null;
   }
   return (
-    <SettingsGroup title={t('notifications.profiles')}>
-      {[defaultProfile, ...profiles.map(({ id }) => id)].map((profile) => (
-        <ProfileSwitch
-          key={profile}
-          account={account}
-          profile={profile}
-          name={profileName(t, profile, profiles)}
-          device={device}
-          on={!settings.badgeSoundOff.includes(profile)}
-        />
-      ))}
-    </SettingsGroup>
+    <View
+      style={{
+        display: settings.authorization === 'authorized' ? 'contents' : 'none',
+      }}>
+      <SettingsGroup title={t('notifications.profiles')}>
+        {[defaultProfile, ...profiles.map(({ id }) => id)].map((profile) => (
+          <ProfileSwitch
+            key={profile}
+            account={account}
+            profile={profile}
+            name={profileName(t, profile, profiles)}
+            device={device}
+            on={!settings.badgeSoundOff.includes(profile)}
+          />
+        ))}
+      </SettingsGroup>
+    </View>
   );
 }
 
