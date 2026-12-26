@@ -240,7 +240,7 @@ export const complete = internalMutation({
       identity,
       { ...args, trustedDeviceId },
     );
-    const proof = await requireTrustedDeviceProof(
+    const { proof } = await requireTrustedDeviceProof(
       ctx,
       {
         deviceCredentialEnforcementActivatedAt:

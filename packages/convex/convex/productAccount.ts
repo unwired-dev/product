@@ -1,3 +1,4 @@
+import type { TrustedDeviceSummary } from '@private-email/contracts/productAccount';
 import type { EncryptedProductSyncPayload } from '@private-email/contracts/productSync';
 
 import {
@@ -42,7 +43,7 @@ import {
 const gmailConnectionLimitPerTrustedDevice = 20;
 const microsoftGraphConnectionLimitPerTrustedDevice = 20;
 export const gmailLegacyRouteFallbackLimit = 100;
-export const trustedDeviceLimitPerProductAccount = 100;
+const trustedDeviceLimitPerProductAccount = 100;
 const pendingDeviceLimitPerProductAccount = 3;
 // Expired Pending Devices removed whenever another one is created.
 const expiredPendingDeviceCleanupLimit = 10;
@@ -66,10 +67,11 @@ type ProductAccountConnection = Readonly<{
   tokenIdentifier: string;
 }>;
 
-export const signInNotLinkedErrorCode = 'SIGN_IN_NOT_LINKED';
-export const pendingDeviceLimitErrorCode = 'PENDING_DEVICE_LIMIT_REACHED';
+const signInNotLinkedErrorCode = 'SIGN_IN_NOT_LINKED';
+const pendingDeviceLimitErrorCode = 'PENDING_DEVICE_LIMIT_REACHED';
 
 type TrustedDeviceCredentialConnection = Readonly<{
+  currentDigest: string | undefined;
   presentedCredential: string | undefined;
   supportsDeviceCredentials: boolean | undefined;
   trustedDeviceId: Id<'trustedDevices'>;
@@ -115,18 +117,9 @@ async function preserveOrIssueTrustedDeviceCredential(
   if (!request.supportsDeviceCredentials) {
     return undefined;
   }
-  const trustedDevice = await ctx.db.get(
-    'trustedDevices',
-    request.trustedDeviceId,
-  );
-  if (trustedDevice === null) {
-    throw new Error('Trusted device required');
-  }
   if (
     request.presentedCredential !== undefined &&
-    trustedDevice.credentialDigest !== undefined &&
-    (await sha256Hex(request.presentedCredential)) ===
-      trustedDevice.credentialDigest
+    (await sha256Hex(request.presentedCredential)) === request.currentDigest
   ) {
     return request.presentedCredential;
   }
@@ -143,14 +136,9 @@ export function trustedDeviceDisplayName(
   return device.displayName ?? defaultTrustedDeviceName(device.platform);
 }
 
-function trustedDeviceSummary(device: Readonly<Doc<'trustedDevices'>>): {
-  deviceEncryptionPublicKey?: string;
-  displayName: string;
-  id: string;
-  lastSeenAt: number;
-  platform: string;
-  registeredAt: number;
-} {
+function trustedDeviceSummary(
+  device: Readonly<Doc<'trustedDevices'>>,
+): TrustedDeviceSummary {
   return {
     ...(device.deviceEncryptionPublicKey === undefined
       ? {}
@@ -228,6 +216,22 @@ async function upsertProductAccount(
     accountCreated: false,
     productAccountId,
   };
+}
+
+export async function trustedDeviceRoster(
+  ctx: QueryCtx,
+  productAccountId: Id<'productAccounts'>,
+): Promise<Array<Doc<'trustedDevices'>>> {
+  const devices = await ctx.db
+    .query('trustedDevices')
+    .withIndex('by_productAccountId_and_deviceIdentifier', (q) =>
+      q.eq('productAccountId', productAccountId),
+    )
+    .take(trustedDeviceLimitPerProductAccount + 1);
+  if (devices.length > trustedDeviceLimitPerProductAccount) {
+    throw new Error('Trusted Device limit exceeded');
+  }
+  return devices;
 }
 
 export async function requireTrustedDeviceCapacity(
@@ -322,23 +326,6 @@ async function updateTrustedDevice(
     deviceRegistered: false,
     trustedDeviceId,
   };
-}
-
-async function reconnectTrustedDevice(
-  ctx: MutationCtx,
-  existingDevice: Doc<'trustedDevices'>,
-  registration: TrustedDeviceRegistration,
-): Promise<{
-  deviceRegistered: boolean;
-  trustedDeviceId: Id<'trustedDevices'>;
-}> {
-  const result = await updateTrustedDevice(ctx, existingDevice, registration);
-  await preserveTrustedDeviceRevocationTarget(ctx, {
-    deviceIdentifier: registration.deviceIdentifier,
-    productAccountId: existingDevice.productAccountId,
-    trustedDeviceId: result.trustedDeviceId,
-  });
-  return result;
 }
 
 // Until a device creates the account's keys, the next device to sign in may create them instead.
@@ -781,8 +768,7 @@ export const connect = mutation({
       deviceName: args.deviceName,
       now,
       platform: args.platform,
-      productSyncKeyEpoch:
-        productAccount.productSyncKeyEpoch ?? initialProductSyncKeyEpoch,
+      productSyncKeyEpoch: newestProductSyncKeyEpoch(productAccount),
     };
     const connection = {
       accountCreated,
@@ -816,16 +802,15 @@ export const connect = mutation({
     const { deviceRegistered, trustedDeviceId } =
       existingDevice === null
         ? await registerTrustedDevice(ctx, productAccountId, registration)
-        : await reconnectTrustedDevice(ctx, existingDevice, registration);
-    if (existingDevice === null) {
-      await preserveTrustedDeviceRevocationTarget(ctx, {
-        deviceIdentifier: args.deviceIdentifier,
-        productAccountId,
-        trustedDeviceId,
-      });
-    }
+        : await updateTrustedDevice(ctx, existingDevice, registration);
+    await preserveTrustedDeviceRevocationTarget(ctx, {
+      deviceIdentifier: args.deviceIdentifier,
+      productAccountId,
+      trustedDeviceId,
+    });
     const trustedDeviceCredential =
       await preserveOrIssueTrustedDeviceCredential(ctx, {
+        currentDigest: existingDevice?.credentialDigest,
         presentedCredential,
         supportsDeviceCredentials: args.supportsDeviceCredentials,
         trustedDeviceId,
@@ -862,15 +847,7 @@ export const listTrustedDevices = query({
       args.trustedDeviceId,
       args.trustedDeviceCredential,
     );
-    const devices = await ctx.db
-      .query('trustedDevices')
-      .withIndex('by_productAccountId_and_deviceIdentifier', (q) =>
-        q.eq('productAccountId', account.productAccountId),
-      )
-      .take(trustedDeviceLimitPerProductAccount + 1);
-    if (devices.length > trustedDeviceLimitPerProductAccount) {
-      throw new Error('Trusted Device limit exceeded');
-    }
+    const devices = await trustedDeviceRoster(ctx, account.productAccountId);
     return devices.map(trustedDeviceSummary);
   },
   returns: v.array(trustedDeviceSummaryValidator),
@@ -994,15 +971,7 @@ async function requireUnchangedKeyRotationSnapshot(
   ) {
     throwKeyRotationFailure(keyRotationErrorCodes.conflict);
   }
-  const devices = await ctx.db
-    .query('trustedDevices')
-    .withIndex('by_productAccountId_and_deviceIdentifier', (q) =>
-      q.eq('productAccountId', account._id),
-    )
-    .take(trustedDeviceLimitPerProductAccount + 1);
-  if (devices.length > trustedDeviceLimitPerProductAccount) {
-    throw new Error('Trusted Device limit exceeded');
-  }
+  const devices = await trustedDeviceRoster(ctx, account._id);
   // The initiator seals the ring to itself too, so it needs a bound key of its own.
   if (
     devices.find(({ _id }) => _id === args.trustedDeviceId)
@@ -1378,15 +1347,11 @@ export const acknowledgeProductSyncKeyRotation = mutation({
     ) {
       throw new Error('Product Sync key epoch is unknown');
     }
-    const device = await ctx.db.get('trustedDevices', args.trustedDeviceId);
-    if (device === null) {
-      throw new Error('Trusted device required');
-    }
     const keyEpoch = Math.max(
-      device.productSyncKeyEpoch ?? initialProductSyncKeyEpoch,
+      account.trustedDevice.productSyncKeyEpoch ?? initialProductSyncKeyEpoch,
       args.keyEpoch,
     );
-    if (keyEpoch !== device.productSyncKeyEpoch) {
+    if (keyEpoch !== account.trustedDevice.productSyncKeyEpoch) {
       await ctx.db.patch('trustedDevices', args.trustedDeviceId, {
         productSyncKeyEpoch: keyEpoch,
       });
@@ -1460,9 +1425,6 @@ export const unregisterTrustedDevice = mutation({
       args.trustedDeviceId,
       args.trustedDeviceCredential,
     );
-    if (device.productAccountId !== account.productAccountId) {
-      throw new Error('Trusted device required');
-    }
     if (device.deviceIdentifier !== args.deviceIdentifier) {
       throw new Error('Current trusted device required');
     }

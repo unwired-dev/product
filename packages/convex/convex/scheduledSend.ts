@@ -374,17 +374,13 @@ export const registerDeliveryCapability = mutation({
   },
   // fallow-ignore-next-line complexity -- Registration atomically validates credentials, rotates authorization, and invalidates stale claims.
   handler: async (ctx, args) => {
-    await requireAuthenticatedTrustedDevice(
+    const { trustedDevice: device } = await requireAuthenticatedTrustedDevice(
       ctx,
       args.trustedDeviceId,
       args.trustedDeviceCredential,
     );
     if (args.capabilityVersion !== scheduledDeliveryCapabilityVersion) {
       throw new Error('Unsupported Scheduled Delivery capability');
-    }
-    const device = await ctx.db.get('trustedDevices', args.trustedDeviceId);
-    if (device === null) {
-      throw new Error('Trusted device required');
     }
     if (
       args.scheduledDeliveryAuthorization !== undefined &&

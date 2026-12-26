@@ -42,7 +42,7 @@ import {
   requireMailProfileCapability,
 } from './productSyncMailProfiles.js';
 
-export const deviceEncryptionKeyBoundErrorCode = 'DEVICE_ENCRYPTION_KEY_BOUND';
+const deviceEncryptionKeyBoundErrorCode = 'DEVICE_ENCRYPTION_KEY_BOUND';
 const encryptedProductSyncPayloadPageSize = 100;
 const encryptedProductSyncAtomicMutationLimit = 100;
 
@@ -67,10 +67,7 @@ export const declareMailProfileCapability = mutation({
       args.trustedDeviceCredential,
     );
     await requireMailProfileCapability(ctx, account, args.capabilityVersion);
-    const device = await ctx.db.get('trustedDevices', args.trustedDeviceId);
-    if (device === null) {
-      throw new Error('Trusted device required');
-    }
+    const device = account.trustedDevice;
     if (device.mailProfileCapabilityVersion !== args.capabilityVersion) {
       await ctx.db.patch('trustedDevices', args.trustedDeviceId, {
         mailProfileCapabilityVersion: args.capabilityVersion,
@@ -83,6 +80,24 @@ export const declareMailProfileCapability = mutation({
   },
   returns: v.object({ fenced: v.boolean() }),
 });
+
+// Every payload read and write proves the device, then the Mail Profile capability of its client.
+async function requirePayloadAccess(
+  ctx: QueryCtx,
+  args: Readonly<{
+    mailProfileCapability?: number;
+    trustedDeviceCredential?: string;
+    trustedDeviceId: Id<'trustedDevices'>;
+  }>,
+): Promise<AuthenticatedProductAccount> {
+  const account = await requireAuthenticatedTrustedDevice(
+    ctx,
+    args.trustedDeviceId,
+    args.trustedDeviceCredential,
+  );
+  await requireMailProfileCapability(ctx, account, args.mailProfileCapability);
+  return account;
+}
 
 function serializePayload(
   payload: Readonly<Doc<'encryptedProductSyncPayloads'>>,
@@ -117,9 +132,9 @@ async function insertPayload(
     trustedDeviceId: Doc<'encryptedProductSyncPayloads'>['trustedDeviceId'];
   },
   productAccountId: Doc<'encryptedProductSyncPayloads'>['productAccountId'],
-): Promise<Doc<'encryptedProductSyncPayloads'>> {
+): Promise<EncryptedProductSyncPayload> {
   const now = Date.now();
-  const payloadId = await ctx.db.insert('encryptedProductSyncPayloads', {
+  await ctx.db.insert('encryptedProductSyncPayloads', {
     encryptedPayload: args.encryptedPayload,
     payloadIdentifier: args.payloadIdentifier,
     productAccountId,
@@ -127,11 +142,11 @@ async function insertPayload(
     updatedAt: now,
     writtenAt: now,
   });
-  const payload = await ctx.db.get('encryptedProductSyncPayloads', payloadId);
-  if (payload === null) {
-    throw new Error('Encrypted Product Sync payload was not stored');
-  }
-  return payload;
+  return {
+    encryptedPayload: args.encryptedPayload,
+    payloadIdentifier: args.payloadIdentifier,
+    updatedAt: now,
+  };
 }
 
 async function updatePayload(
@@ -153,9 +168,7 @@ async function updatePayload(
   return serializePayload({
     ...existingPayload,
     encryptedPayload: args.encryptedPayload,
-    trustedDeviceId: args.trustedDeviceId,
     updatedAt: now,
-    writtenAt: now,
   });
 }
 
@@ -174,12 +187,10 @@ export const putEncryptedPayloadIfUnchanged = mutation({
     if (isMailProfileRecord(args.payloadIdentifier)) {
       throw new Error('Mail Profile records require an atomic write');
     }
-    const account = await requireAuthenticatedTrustedDevice(
-      ctx,
-      args.trustedDeviceId,
-      args.trustedDeviceCredential,
-    );
-    await requireMailProfileCapability(ctx, account, mailProfileCapability);
+    const account = await requirePayloadAccess(ctx, {
+      ...args,
+      mailProfileCapability,
+    });
     await requireRecoveryEnvelope(ctx, account.productAccountId);
     return writeEncryptedPayloadIfUnchanged(ctx, account, args);
   },
@@ -254,7 +265,7 @@ async function publishFirstRecoveryEnvelope(
     recoveryVerifier: string;
     trustedDeviceId: Id<'trustedDevices'>;
   }>,
-): Promise<Doc<'encryptedProductSyncPayloads'> | null> {
+): Promise<EncryptedProductSyncPayload | null> {
   // Records written under keys that predate the marker also rule out new key material.
   const existingRecord = await ctx.db
     .query('encryptedProductSyncPayloads')
@@ -274,7 +285,7 @@ async function publishFirstRecoveryEnvelope(
     account.productAccountId,
   );
   await ctx.db.patch('productAccounts', account.productAccountId, {
-    productSyncMaterialInitializedAt: payload.writtenAt,
+    productSyncMaterialInitializedAt: payload.updatedAt,
     productSyncRecoveryVerifier: args.recoveryVerifier,
   });
   return payload;
@@ -389,7 +400,8 @@ export const isRecoveryKeyReplaced = query({
     requireRecoveryVerifier(args.recoveryVerifier);
     const caller = await requireProductAccount(ctx);
     // A legacy device ID alone cannot ask about the Recovery Key.
-    if ((await requireTrustedDeviceProof(ctx, caller, args)) !== 'credential') {
+    const { proof } = await requireTrustedDeviceProof(ctx, caller, args);
+    if (proof !== 'credential') {
       throwTrustedDeviceReconnectRequired();
     }
     const account = await ctx.db.get(
@@ -471,23 +483,17 @@ async function findAtomicPayloads(
   ctx: MutationCtx,
   productAccountId: Id<'productAccounts'>,
   identifiers: readonly string[],
-): Promise<{
-  existingByIdentifier: Map<string, Doc<'encryptedProductSyncPayloads'>>;
-  existingPayloads: Array<Doc<'encryptedProductSyncPayloads'> | null>;
-}> {
-  const existingPayloads = await Promise.all(
+): Promise<Map<string, Doc<'encryptedProductSyncPayloads'>>> {
+  const payloads = await Promise.all(
     identifiers.map((payloadIdentifier) =>
       findEncryptedPayload(ctx, productAccountId, payloadIdentifier),
     ),
   );
-  return {
-    existingByIdentifier: new Map(
-      existingPayloads
-        .filter((payload) => payload !== null)
-        .map((payload) => [payload.payloadIdentifier, payload]),
-    ),
-    existingPayloads,
-  };
+  return new Map(
+    payloads
+      .filter((payload) => payload !== null)
+      .map((payload) => [payload.payloadIdentifier, payload]),
+  );
 }
 
 function atomicPayloadRevisionsMatch(
@@ -540,16 +546,14 @@ async function writeAtomicPayload(
   const { args, existingByIdentifier, productAccountId } = writeContext;
   const existing = existingByIdentifier.get(write.payloadIdentifier);
   return existing === undefined
-    ? serializePayload(
-        await insertPayload(
-          ctx,
-          {
-            encryptedPayload: write.encryptedPayload,
-            payloadIdentifier: write.payloadIdentifier,
-            trustedDeviceId: args.trustedDeviceId,
-          },
-          productAccountId,
-        ),
+    ? insertPayload(
+        ctx,
+        {
+          encryptedPayload: write.encryptedPayload,
+          payloadIdentifier: write.payloadIdentifier,
+          trustedDeviceId: args.trustedDeviceId,
+        },
+        productAccountId,
       )
     : updatePayload(ctx, existing, {
         encryptedPayload: write.encryptedPayload,
@@ -579,16 +583,7 @@ export const putEncryptedPayloadsAtomically = mutation({
   },
   handler: async (ctx, args) => {
     const identifiers = validateAtomicPayloadIdentifiers(args);
-    const account = await requireAuthenticatedTrustedDevice(
-      ctx,
-      args.trustedDeviceId,
-      args.trustedDeviceCredential,
-    );
-    await requireMailProfileCapability(
-      ctx,
-      account,
-      args.mailProfileCapability,
-    );
+    const account = await requirePayloadAccess(ctx, args);
     await requireRecoveryEnvelope(ctx, account.productAccountId);
     for (const write of args.writes) {
       requireCurrentProductSyncKeyEpoch(
@@ -600,7 +595,7 @@ export const putEncryptedPayloadsAtomically = mutation({
       identifiers,
       presented: args.mailProfileCapability,
     });
-    const { existingByIdentifier, existingPayloads } = await findAtomicPayloads(
+    const existingByIdentifier = await findAtomicPayloads(
       ctx,
       account.productAccountId,
       identifiers,
@@ -608,9 +603,7 @@ export const putEncryptedPayloadsAtomically = mutation({
     if (!atomicPayloadRevisionsMatch(args, existingByIdentifier)) {
       return {
         committed: false,
-        payloads: existingPayloads
-          .filter((payload) => payload !== null)
-          .map(serializePayload),
+        payloads: [...existingByIdentifier.values()].map(serializePayload),
       };
     }
     await deleteAtomicPayloads(ctx, args.deletes, existingByIdentifier);
@@ -680,7 +673,7 @@ async function insertMissingPayload(
     recoveryVerifier?: string;
     trustedDeviceId: Id<'trustedDevices'>;
   }>,
-): Promise<Doc<'encryptedProductSyncPayloads'>> {
+): Promise<EncryptedProductSyncPayload> {
   const { recoveryVerifier } = args;
   if (args.payloadIdentifier !== recoveryPayloadIdentifier) {
     return insertPayload(ctx, args, account.productAccountId);
@@ -720,7 +713,7 @@ async function writeEncryptedPayloadIfUnchanged(
     if (args.expectedUpdatedAt !== undefined) {
       throw new ConvexError({ code: productSyncPayloadChangedErrorCode });
     }
-    return serializePayload(await insertMissingPayload(ctx, account, args));
+    return insertMissingPayload(ctx, account, args);
   }
   if (existingPayload.updatedAt !== args.expectedUpdatedAt) {
     return serializePayload(existingPayload);
@@ -785,16 +778,7 @@ export const listEncryptedPayloadsForTrustedDevice = query({
     trustedDeviceId: v.id('trustedDevices'),
   },
   handler: async (ctx, args) => {
-    const account = await requireAuthenticatedTrustedDevice(
-      ctx,
-      args.trustedDeviceId,
-      args.trustedDeviceCredential,
-    );
-    await requireMailProfileCapability(
-      ctx,
-      account,
-      args.mailProfileCapability,
-    );
+    const account = await requirePayloadAccess(ctx, args);
     const { productAccountId } = account;
     return listEncryptedPayloadsForProductAccount(ctx, args, productAccountId);
   },
@@ -822,16 +806,7 @@ export const getEncryptedPayloadForTrustedDevice = query({
     trustedDeviceId: v.id('trustedDevices'),
   },
   handler: async (ctx, args) => {
-    const account = await requireAuthenticatedTrustedDevice(
-      ctx,
-      args.trustedDeviceId,
-      args.trustedDeviceCredential,
-    );
-    await requireMailProfileCapability(
-      ctx,
-      account,
-      args.mailProfileCapability,
-    );
+    const account = await requirePayloadAccess(ctx, args);
     const { productAccountId } = account;
     return getEncryptedPayloadForProductAccount(
       ctx,
@@ -851,16 +826,7 @@ export const getEncryptedPayloadsForTrustedDevice = query({
     trustedDeviceId: v.id('trustedDevices'),
   },
   handler: async (ctx, args) => {
-    const account = await requireAuthenticatedTrustedDevice(
-      ctx,
-      args.trustedDeviceId,
-      args.trustedDeviceCredential,
-    );
-    await requireMailProfileCapability(
-      ctx,
-      account,
-      args.mailProfileCapability,
-    );
+    const account = await requirePayloadAccess(ctx, args);
     const { payloadIdentifiers } = args;
     if (payloadIdentifiers.length > encryptedProductSyncPayloadPageSize) {
       throw new Error('Encrypted Product Sync read has too many identifiers');

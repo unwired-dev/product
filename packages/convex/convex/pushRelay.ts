@@ -1195,23 +1195,6 @@ function pushCleanupGenerationForRegistration(
     : currentGeneration + 1;
 }
 
-async function registeredTrustedDevice(
-  ctx: MutationCtx,
-  trustedDeviceId: Id<'trustedDevices'>,
-  trustedDeviceCredential: string | undefined,
-): Promise<Doc<'trustedDevices'>> {
-  await requireAuthenticatedTrustedDevice(
-    ctx,
-    trustedDeviceId,
-    trustedDeviceCredential,
-  );
-  const device = await ctx.db.get('trustedDevices', trustedDeviceId);
-  if (device === null) {
-    throw new Error('Trusted device required');
-  }
-  return device;
-}
-
 async function clearReusedApnsToken(
   ctx: MutationCtx,
   request: Readonly<{
@@ -1263,7 +1246,7 @@ export const registerDevice = mutation({
       throw new Error('APNs token must be 1 to 256 hexadecimal digits');
     }
 
-    const device = await registeredTrustedDevice(
+    const { trustedDevice: device } = await requireAuthenticatedTrustedDevice(
       ctx,
       args.trustedDeviceId,
       args.trustedDeviceCredential,
@@ -1298,15 +1281,11 @@ export const unregisterDevice = mutation({
     trustedDeviceId: v.id('trustedDevices'),
   },
   handler: async (ctx, args) => {
-    await requireAuthenticatedTrustedDevice(
+    const { trustedDevice: device } = await requireAuthenticatedTrustedDevice(
       ctx,
       args.trustedDeviceId,
       args.trustedDeviceCredential,
     );
-    const device = await ctx.db.get('trustedDevices', args.trustedDeviceId);
-    if (device === null) {
-      throw new Error('Trusted device required');
-    }
     await clearDevicePushRoute(ctx, device, {
       lastSeenAt: Date.now(),
       preservePushCleanupGeneration: true,
@@ -1830,10 +1809,7 @@ export const verifyGmailWatchForIdentity = internalMutation({
         updatedAt: bindingUpdatedAt,
       });
     }
-    const device = await ctx.db.get('trustedDevices', args.trustedDeviceId);
-    if (device === null) {
-      throw new Error('Trusted device required');
-    }
+    const device = account.trustedDevice;
     const routeId = connection._id;
     if (
       connection.pushVerifiedHistoryId === args.historyId &&

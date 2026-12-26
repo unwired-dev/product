@@ -314,7 +314,7 @@ export function requireCurrentProductSyncKeyEpoch(
   }
 }
 
-export async function requireTrustedDevice(
+async function requireTrustedDevice(
   ctx: QueryCtx | MutationCtx,
   productAccountId: Id<'productAccounts'>,
   trustedDeviceId: Id<'trustedDevices'>,
@@ -354,7 +354,12 @@ export async function requireTrustedDeviceProof(
   ctx: QueryCtx | MutationCtx,
   account: TrustedDeviceProofAccount,
   proof: TrustedDeviceProof,
-): Promise<'credential' | 'legacy'> {
+): Promise<
+  Readonly<{
+    proof: 'credential' | 'legacy';
+    trustedDevice: Doc<'trustedDevices'>;
+  }>
+> {
   const trustedDevice = await requireTrustedDevice(
     ctx,
     account.productAccountId,
@@ -369,7 +374,7 @@ export async function requireTrustedDeviceProof(
     ) {
       throwTrustedDeviceReconnectRequired();
     }
-    return 'credential';
+    return { proof: 'credential', trustedDevice };
   }
   if (account.deviceCredentialEnforcementActivatedAt !== undefined) {
     throwTrustedDeviceReconnectRequired();
@@ -383,20 +388,23 @@ export async function requireTrustedDeviceProof(
   if (priorRevocation !== null) {
     throwTrustedDeviceReconnectRequired();
   }
-  return 'legacy';
+  return { proof: 'legacy', trustedDevice };
 }
 
 export async function requireAuthenticatedTrustedDevice(
   ctx: QueryCtx | MutationCtx,
   trustedDeviceId: Id<'trustedDevices'>,
   trustedDeviceCredential?: string,
-): Promise<AuthenticatedProductAccount> {
+): Promise<
+  AuthenticatedProductAccount &
+    Readonly<{ trustedDevice: Doc<'trustedDevices'> }>
+> {
   const account = await requireProductAccount(ctx);
-  await requireTrustedDeviceProof(ctx, account, {
+  const { trustedDevice } = await requireTrustedDeviceProof(ctx, account, {
     trustedDeviceCredential,
     trustedDeviceId,
   });
-  return account;
+  return { ...account, trustedDevice };
 }
 
 // A missing, foreign, expired or wrongly proven Pending Device fails the same way; the device

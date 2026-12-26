@@ -40,7 +40,7 @@ import {
   x25519KeyPattern,
 } from './productAccountAuth.js';
 
-// An account has at most three Pending Devices; expired ones are skipped after the index scan.
+// An account has at most three open Pending Devices.
 const pendingDeviceScanLimit = 10;
 
 const productSyncEnrollmentErrorCodes = {
@@ -234,8 +234,7 @@ export const approve = mutation({
     );
     requireInitialized(account);
     requireCurrentProductSyncKeyEpoch(account, args.keyVersion);
-    const approver = await ctx.db.get('trustedDevices', args.trustedDeviceId);
-    if (approver?.productSyncKeyEpoch !== args.keyVersion) {
+    if (account.trustedDevice.productSyncKeyEpoch !== args.keyVersion) {
       throwProductSyncKeyRotationRequired();
     }
     const pendingDevice = await openRequest(ctx, account, args.pendingDeviceId);
