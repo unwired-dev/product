@@ -52,6 +52,22 @@ const plainUser = (encoded) => {
   return { user, password };
 };
 
+const leave = (_error, socket) => {
+  socket.destroy();
+};
+// Only a TLS alert proves that a client negotiated TLS and refused the certificate. Any other TLS
+// error, such as a password sent as plaintext, adds a name the final check does not expect. A
+// connection that just ends, as when XCTest relaunches the tests, proves nothing.
+const refuse = (operation) => (error, socket) => {
+  const { code = '' } = error;
+  if (code.includes('_ALERT_')) {
+    operations.add(operation);
+  } else if (code.startsWith('ERR_SSL_')) {
+    operations.add(`${operation}-${code}`);
+  }
+  socket.destroy();
+};
+
 // One SMTP session. `upgrade` offers STARTTLS on a plaintext connection; `secure` is a TLS one.
 // An `untrusted` session presents the certificate nothing trusts, still offers AUTH, and records
 // STARTTLS and AUTH under its own names.
@@ -60,7 +76,6 @@ const plainUser = (encoded) => {
 // the message's end arrived, before any reply.
 // fallow-ignore-next-line complexity -- Exercised by the hosted native TLS test; the static JS test graph cannot see its real SwiftMail callers.
 const session = (initial, { upgrade, secure, untrusted = false }) => {
-  const certificate = untrusted ? untrustedCredentials : credentials;
   const record = (operation) =>
     operations.add(untrusted ? `untrusted-${operation}` : operation);
   let socket = initial;
@@ -74,6 +89,21 @@ const session = (initial, { upgrade, secure, untrusted = false }) => {
     sockets.delete(initial);
     closed += 1;
   });
+  const upgrades = tls.createServer(
+    untrusted ? untrustedCredentials : credentials,
+    (secured) => {
+      secured.on('error', () => {
+        secured.destroy();
+      });
+      socket = secured;
+      encrypted = true;
+      listen();
+    },
+  );
+  upgrades.on(
+    'tlsClientError',
+    untrusted ? refuse('untrusted-starttls-refused') : leave,
+  );
   const write = (line) => socket.write(`${line}\r\n`);
   const interruptions = new Map([
     ['drop-mail', 'MAIL FROM:'],
@@ -107,12 +137,7 @@ const session = (initial, { upgrade, secure, untrusted = false }) => {
       record('starttls');
       write('220 Ready to start TLS');
       socket.removeAllListeners('data');
-      socket = new tls.TLSSocket(socket, { isServer: true, ...certificate });
-      socket.on('error', () => {
-        socket.destroy();
-      });
-      encrypted = true;
-      listen();
+      upgrades.emit('connection', socket);
     } else if (command.startsWith('AUTH PLAIN ')) {
       assert.ok(encrypted, 'A password is sent only inside TLS');
       const login = plainUser(line.slice('AUTH PLAIN '.length));
@@ -216,13 +241,8 @@ const servers = [
     session(socket, { upgrade: true, secure: false, untrusted: true });
   }),
 ];
-servers[0].on('tlsClientError', (_error, socket) => {
-  socket.destroy();
-});
-servers[3].on('tlsClientError', (_error, socket) => {
-  operations.add('untrusted-tls');
-  socket.destroy();
-});
+servers[0].on('tlsClientError', leave);
+servers[3].on('tlsClientError', refuse('untrusted-tls-refused'));
 let listening = 0;
 const didListen = () => {
   listening += 1;
@@ -262,9 +282,10 @@ process.on('SIGTERM', () => {
     'rejected',
     'smtp-refused',
     'starttls',
-    // Both untrusted servers were reached, and any AUTH there would add another name.
+    // A client refused both untrusted certificates, and any AUTH there would add another name.
     'untrusted-starttls',
-    'untrusted-tls',
+    'untrusted-starttls-refused',
+    'untrusted-tls-refused',
   ]);
   writeFileSync(
     file('smtp-result.json'),
