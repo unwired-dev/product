@@ -21,6 +21,7 @@ import {
   appleIdentity,
   appleIdentityToken,
   connectTrusted,
+  signedInDevice,
   deviceEncryptionPublicKey,
   encryptedPayload,
   googleIdentity,
@@ -66,12 +67,7 @@ async function initializeProductSync(asUser: Client, proof: DeviceProof) {
 }
 
 async function connectAppleDevice({ initialized = true } = {}) {
-  const t = convexTest(schema, modules);
-  const asUser = t.withIdentity(appleIdentity);
-  const connect = await connectTrusted(t, asUser, {
-    deviceIdentifier: 'device-001',
-    platform: 'ios',
-  });
+  const { asUser, device: connect, t } = await signedInDevice();
   if (initialized) {
     await initializeProductSync(asUser, connect);
   }
@@ -632,11 +628,7 @@ describe('productSync encrypted payloads', () => {
   it('requires the device credential for Recovery Key replacement after activation', async () => {
     expect.assertions(4);
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const connect = await connectTrusted(t, asUser, {
-      deviceIdentifier: 'device-001',
-      platform: 'ios',
+    const { asUser, device: connect } = await signedInDevice({
       supportsDeviceCredentials: true,
     });
     const request = (trustedDeviceCredential?: string) =>
@@ -940,11 +932,7 @@ describe('productSync encrypted payloads', () => {
   it('requires the device credential to read named encrypted payloads', async () => {
     expect.assertions(3);
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const connect = await connectTrusted(t, asUser, {
-      deviceIdentifier: 'device-001',
-      platform: 'ios',
+    const { asUser, device: connect } = await signedInDevice({
       supportsDeviceCredentials: true,
     });
     const read = async (trustedDeviceCredential?: string) =>

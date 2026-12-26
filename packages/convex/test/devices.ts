@@ -1,13 +1,17 @@
+/// <reference types="vite/client" />
 import { createHash } from 'node:crypto';
 
-import type { TestConvex } from 'convex-test';
 import type { FunctionArgs, FunctionReturnType } from 'convex/server';
 
+import { convexTest, type TestConvex } from 'convex-test';
+
 import type { Id } from '../convex/_generated/dataModel.js';
-import type schema from '../convex/schema.js';
 
 import { api } from '../convex/_generated/api.js';
 import { sha256Hex } from '../convex/productAccountAuth.js';
+import schema from '../convex/schema.js';
+
+const modules = import.meta.glob('../convex/**/*.ts');
 
 export type Backend = TestConvex<typeof schema>;
 export type Client = ReturnType<Backend['withIdentity']>;
@@ -193,6 +197,22 @@ export async function connectTrusted(
     ),
     deviceRegistered: true,
   };
+}
+
+// A new backend with the first Trusted Device of a signed-in Product Account.
+export async function signedInDevice({
+  identity = appleIdentity,
+  ...overrides
+}: Partial<FunctionArgs<typeof api.productAccount.connect>> &
+  Readonly<{ identity?: typeof appleIdentity }> = {}) {
+  const t = convexTest(schema, modules);
+  const asUser = t.withIdentity(identity);
+  const device = await connectTrusted(t, asUser, {
+    deviceIdentifier: 'device-001',
+    platform: 'ios',
+    ...overrides,
+  });
+  return { asUser, device, t };
 }
 
 // The stored state of a removed Trusted Device, without the key rotation a real removal needs.

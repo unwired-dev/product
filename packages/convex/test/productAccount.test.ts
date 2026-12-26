@@ -20,6 +20,7 @@ import {
   appleIdentity,
   appleIdentityToken,
   connectTrusted,
+  signedInDevice,
   deleteRecentlyAuthenticated,
   deviceEncryptionPublicKey,
   encryptedPayload,
@@ -321,11 +322,12 @@ describe('productAccount.connect', () => {
   it('preserves a valid device credential without exposing it in device summaries', async () => {
     expect.assertions(5);
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const firstConnect = await connectTrusted(t, asUser, {
+    const {
+      asUser,
+      device: firstConnect,
+      t,
+    } = await signedInDevice({
       deviceIdentifier: 'device-001',
-      platform: 'ios',
       supportsDeviceCredentials: true,
     });
     const firstCredential = requiredTrustedDeviceCredential(firstConnect);
@@ -357,11 +359,12 @@ describe('productAccount.connect', () => {
   it('rejects a revoked credential substituted with a surviving device id', async () => {
     expect.assertions(2);
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const revokedDevice = await connectTrusted(t, asUser, {
+    const {
+      asUser,
+      device: revokedDevice,
+      t,
+    } = await signedInDevice({
       deviceIdentifier: 'device-revoked',
-      platform: 'ios',
       supportsDeviceCredentials: true,
     });
     const survivingDevice = await connectTrusted(t, asUser, {
@@ -388,12 +391,11 @@ describe('productAccount.connect', () => {
   it('fails legacy sessions closed after activation until each device reconnects', async () => {
     expect.assertions(2);
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const firstDevice = await connectTrusted(t, asUser, {
-      deviceIdentifier: 'device-001',
-      platform: 'ios',
-    });
+    const {
+      asUser,
+      device: firstDevice,
+      t,
+    } = await signedInDevice({ deviceIdentifier: 'device-001' });
     const legacyDevice = await connectTrusted(t, asUser, {
       deviceIdentifier: 'device-002',
       platform: 'macos',
@@ -429,13 +431,11 @@ describe('productAccount.connect', () => {
   it('creates a product account and registers a trusted device', async () => {
     expect.assertions(2);
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-
-    const firstConnect = await connectTrusted(t, asUser, {
-      deviceIdentifier: 'device-001',
-      platform: 'ios',
-    });
+    const {
+      asUser,
+      device: firstConnect,
+      t,
+    } = await signedInDevice({ deviceIdentifier: 'device-001' });
 
     expect(firstConnect).toMatchObject({
       accountCreated: true,
@@ -458,13 +458,11 @@ describe('productAccount.connect', () => {
   it('lists every trusted device with its user-facing name', async () => {
     expect.assertions(1);
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const currentDevice = await connectTrusted(t, asUser, {
-      deviceIdentifier: 'device-001',
-      deviceName: 'Jans iPhone',
-      platform: 'ios',
-    });
+    const {
+      asUser,
+      device: currentDevice,
+      t,
+    } = await signedInDevice({ deviceName: 'Jans iPhone' });
     const otherDevice = await connectTrusted(t, asUser, {
       deviceIdentifier: 'device-002',
       deviceName: 'Desk Mac',
@@ -1472,12 +1470,11 @@ describe('productAccount.connect', () => {
   it('unregisters only the current Trusted Device', async () => {
     expect.assertions(4);
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const currentDevice = await connectTrusted(t, asUser, {
-      deviceIdentifier: 'device-001',
-      platform: 'ios',
-    });
+    const {
+      asUser,
+      device: currentDevice,
+      t,
+    } = await signedInDevice({ deviceIdentifier: 'device-001' });
     const otherDevice = await connectTrusted(t, asUser, {
       deviceIdentifier: 'device-002',
       platform: 'macos',
@@ -1515,12 +1512,11 @@ describe('productAccount.connect', () => {
   it('deletes Gmail routes and orphaned identity bindings owned by an unregistered device', async () => {
     expect.assertions(2);
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const currentDevice = await connectTrusted(t, asUser, {
-      deviceIdentifier: 'device-001',
-      platform: 'ios',
-    });
+    const {
+      asUser,
+      device: currentDevice,
+      t,
+    } = await signedInDevice({ deviceIdentifier: 'device-001' });
     const otherDevice = await connectTrusted(t, asUser, {
       deviceIdentifier: 'device-002',
       platform: 'macos',
@@ -1572,12 +1568,11 @@ describe('productAccount.connect', () => {
   it('deletes paginated Microsoft Graph routes and wakeup states owned by an unregistered device', async () => {
     expect.assertions(2);
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const currentDevice = await connectTrusted(t, asUser, {
-      deviceIdentifier: 'device-001',
-      platform: 'ios',
-    });
+    const {
+      asUser,
+      device: currentDevice,
+      t,
+    } = await signedInDevice({ deviceIdentifier: 'device-001' });
     const otherDevice = await connectTrusted(t, asUser, {
       deviceIdentifier: 'device-002',
       platform: 'macos',
@@ -1637,12 +1632,11 @@ describe('productAccount.connect', () => {
     async (scenario) => {
       expect.assertions(1);
 
-      const t = convexTest(schema, modules);
-      const asUser = t.withIdentity(appleIdentity);
-      const currentDevice = await connectTrusted(t, asUser, {
-        deviceIdentifier: 'device-001',
-        platform: 'ios',
-      });
+      const {
+        asUser,
+        device: currentDevice,
+        t,
+      } = await signedInDevice({ deviceIdentifier: 'device-001' });
       const otherDevice = await connectTrusted(t, asUser, {
         deviceIdentifier: 'device-002',
         platform: 'macos',
@@ -1730,12 +1724,11 @@ describe('productAccount.connect', () => {
   it('deletes a Gmail identity binding after its final legacy route is removed', async () => {
     expect.assertions(1);
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const currentDevice = await connectTrusted(t, asUser, {
-      deviceIdentifier: 'device-001',
-      platform: 'ios',
-    });
+    const {
+      asUser,
+      device: currentDevice,
+      t,
+    } = await signedInDevice({ deviceIdentifier: 'device-001' });
     const providerAccountIdentifier = 'gmail-user-legacy';
     const opaqueConnectionId = await opaqueGmailConnectionId(
       currentDevice.productAccountId,
@@ -1775,12 +1768,11 @@ describe('productAccount.connect', () => {
   it('drains over-limit legacy Gmail routes during device unregistration', async () => {
     expect.assertions(1);
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const currentDevice = await connectTrusted(t, asUser, {
-      deviceIdentifier: 'device-001',
-      platform: 'ios',
-    });
+    const {
+      asUser,
+      device: currentDevice,
+      t,
+    } = await signedInDevice({ deviceIdentifier: 'device-001' });
     await t.run(async (ctx) => {
       const now = Date.now();
       for (let index = 0; index <= 20; index += 1) {
@@ -1809,11 +1801,8 @@ describe('productAccount.connect', () => {
   it('rejects unregistering another trusted device on the same Product Account', async () => {
     expect.assertions(1);
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    await connectTrusted(t, asUser, {
+    const { asUser, t } = await signedInDevice({
       deviceIdentifier: 'device-001',
-      platform: 'ios',
     });
     const otherDevice = await connectTrusted(t, asUser, {
       deviceIdentifier: 'device-002',
@@ -1858,12 +1847,11 @@ describe('productAccount.connect', () => {
   it('does not treat encrypted payload presence as sync material initialization', async () => {
     expect.assertions(1);
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const connect = await connectTrusted(t, asUser, {
-      deviceIdentifier: 'device-001',
-      platform: 'ios',
-    });
+    const {
+      asUser,
+      device: connect,
+      t,
+    } = await signedInDevice({ deviceIdentifier: 'device-001' });
     // Earlier backends accepted records before the recovery envelope.
     await t.run(async (ctx) => {
       await ctx.db.insert('encryptedProductSyncPayloads', {
@@ -1904,12 +1892,7 @@ describe('gmail operational connection registration', () => {
   it('stores only opaque operational data for two Gmail connections', async () => {
     expect.assertions(5);
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const connect = await connectTrusted(t, asUser, {
-      deviceIdentifier: 'device-001',
-      platform: 'ios',
-    });
+    const { asUser, device: connect, t } = await signedInDevice();
 
     const firstStatus = await asUser.action(
       api.pushRelay.registerGmailConnection,
@@ -1962,12 +1945,7 @@ describe('gmail operational connection registration', () => {
     async (deviceIdentifier) => {
       expect.assertions(1);
 
-      const t = convexTest(schema, modules);
-      const asUser = t.withIdentity(appleIdentity);
-      const firstDevice = await connectTrusted(t, asUser, {
-        deviceIdentifier: 'device-001',
-        platform: 'ios',
-      });
+      const { asUser, device: firstDevice, t } = await signedInDevice();
       const secondDevice = await connectTrusted(t, asUser, {
         deviceIdentifier,
         platform: 'ios',
@@ -1991,12 +1969,7 @@ describe('gmail operational connection registration', () => {
   it('migrates an owned legacy row and drains readable signals in batches', async () => {
     expect.assertions(5);
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const connect = await connectTrusted(t, asUser, {
-      deviceIdentifier: 'device-001',
-      platform: 'ios',
-    });
+    const { asUser, device: connect, t } = await signedInDevice();
     const legacyId = await t.run(async (ctx) => {
       const now = Date.now();
       const connectionId = await ctx.db.insert('mailProviderConnections', {
@@ -2044,12 +2017,7 @@ describe('gmail operational connection registration', () => {
   it('refreshes the current row and deletes its separate legacy copy', async () => {
     expect.assertions(2);
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const connect = await connectTrusted(t, asUser, {
-      deviceIdentifier: 'device-001',
-      platform: 'ios',
-    });
+    const { asUser, device: connect, t } = await signedInDevice();
     const registration = {
       gmailIdentityToken: userIdentityToken,
       opaqueConnectionId: 'opaque-gmail-001',
@@ -2103,12 +2071,7 @@ describe('gmail operational connection registration', () => {
       privateKey.replaceAll('\n', String.raw`\n`),
     );
     try {
-      const t = convexTest(schema, modules);
-      const asUser = t.withIdentity(appleIdentity);
-      const currentDevice = await connectTrusted(t, asUser, {
-        deviceIdentifier: 'device-001',
-        platform: 'ios',
-      });
+      const { asUser, device: currentDevice } = await signedInDevice();
 
       await expect(
         asUser.action(
@@ -2129,12 +2092,11 @@ describe('gmail operational connection registration', () => {
     expect.assertions(4);
     vi.useFakeTimers();
     try {
-      const t = convexTest(schema, modules);
-      const asUser = t.withIdentity(appleIdentity);
-      const currentDevice = await connectTrusted(t, asUser, {
-        deviceIdentifier: 'device-001',
-        platform: 'ios',
-      });
+      const {
+        asUser,
+        device: currentDevice,
+        t,
+      } = await signedInDevice({ deviceIdentifier: 'device-001' });
       await t.run(async (ctx) => {
         const now = Date.now();
         await ctx.db.insert('revokedTrustedDevices', {
@@ -2193,12 +2155,7 @@ describe('gmail operational connection registration', () => {
   it('irreversibly deletes Product Account data and fences reconnection', async () => {
     expect.assertions(5);
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const currentDevice = await connectTrusted(t, asUser, {
-      deviceIdentifier: 'device-001',
-      platform: 'ios',
-    });
+    const { asUser, device: currentDevice, t } = await signedInDevice();
     const otherDevice = await connectTrusted(t, asUser, {
       deviceIdentifier: 'device-002',
       platform: 'macos',
@@ -2385,12 +2342,9 @@ describe('gmail operational connection registration', () => {
   it('deletes a Google Product Account after a recent sign-in and fences it', async () => {
     expect.assertions(5);
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(googleIdentity);
-    const device = await connectTrusted(t, asUser, {
-      deviceIdentifier: 'device-001',
-      platform: 'ios',
+    const { asUser, device, t } = await signedInDevice({
       supportsDeviceCredentials: true,
+      identity: googleIdentity,
     });
     const proof = {
       trustedDeviceCredential: requiredTrustedDeviceCredential(device),
@@ -2676,12 +2630,7 @@ describe('gmail operational connection registration', () => {
   it('rejects an Apple exchange without a recoverable refresh token', async () => {
     expect.assertions(3);
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const currentDevice = await connectTrusted(t, asUser, {
-      deviceIdentifier: 'device-001',
-      platform: 'ios',
-    });
+    const { asUser, device: currentDevice, t } = await signedInDevice();
     const fetchMock = vi.mocked(fetch);
     fetchMock.mockImplementationOnce(async () =>
       Response.json({
@@ -2715,12 +2664,11 @@ describe('gmail operational connection registration', () => {
   it('retains revocation-only material across retryable Apple failures', async () => {
     expect.assertions(5);
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const currentDevice = await connectTrusted(t, asUser, {
-      deviceIdentifier: 'device-001',
-      platform: 'ios',
-    });
+    const {
+      asUser,
+      device: currentDevice,
+      t,
+    } = await signedInDevice({ deviceIdentifier: 'device-001' });
     const fetchMock = vi.mocked(fetch);
     fetchMock.mockImplementationOnce(async () => appleTokenResponse());
     fetchMock.mockImplementationOnce(async () =>
@@ -2791,12 +2739,7 @@ describe('gmail operational connection registration', () => {
   ])('retains the deletion attempt when %s', async (_case, appleResponses) => {
     expect.assertions(2);
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const currentDevice = await connectTrusted(t, asUser, {
-      deviceIdentifier: 'device-001',
-      platform: 'ios',
-    });
+    const { asUser, device: currentDevice, t } = await signedInDevice();
     const fetchMock = vi.mocked(fetch);
     for (const appleResponse of appleResponses) {
       fetchMock.mockImplementationOnce(async () => appleResponse());
@@ -2830,12 +2773,7 @@ describe('gmail operational connection registration', () => {
   it('completes deletion when Apple reports a previously attempted revoke as invalid', async () => {
     expect.assertions(3);
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const currentDevice = await connectTrusted(t, asUser, {
-      deviceIdentifier: 'device-001',
-      platform: 'ios',
-    });
+    const { asUser, device: currentDevice, t } = await signedInDevice();
     const prepared = await asUser.mutation(
       internal.productAccountDeletionData.prepareDeletion,
       {
@@ -2887,12 +2825,7 @@ describe('gmail operational connection registration', () => {
   it('resumes deletion without retaining or revoking a token after durable success', async () => {
     expect.assertions(5);
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const currentDevice = await connectTrusted(t, asUser, {
-      deviceIdentifier: 'device-001',
-      platform: 'ios',
-    });
+    const { asUser, device: currentDevice, t } = await signedInDevice();
     const prepared = await asUser.mutation(
       internal.productAccountDeletionData.prepareDeletion,
       {
@@ -2954,12 +2887,7 @@ describe('gmail operational connection registration', () => {
     expect.assertions(4);
     vi.useFakeTimers();
     try {
-      const t = convexTest(schema, modules);
-      const asUser = t.withIdentity(appleIdentity);
-      const currentDevice = await connectTrusted(t, asUser, {
-        deviceIdentifier: 'device-001',
-        platform: 'ios',
-      });
+      const { asUser, device: currentDevice, t } = await signedInDevice();
       const prepared = await asUser.mutation(
         internal.productAccountDeletionData.prepareDeletion,
         {
@@ -3023,12 +2951,7 @@ describe('gmail operational connection registration', () => {
     // Convex records console.error output at error level, which alerts depend on.
     const errors = vi.spyOn(console, 'error').mockReturnValue();
     try {
-      const t = convexTest(schema, modules);
-      const asUser = t.withIdentity(appleIdentity);
-      const currentDevice = await connectTrusted(t, asUser, {
-        deviceIdentifier: 'device-001',
-        platform: 'ios',
-      });
+      const { asUser, device: currentDevice, t } = await signedInDevice();
       const prepared = await asUser.mutation(
         internal.productAccountDeletionData.prepareDeletion,
         {
@@ -3086,12 +3009,7 @@ describe('gmail operational connection registration', () => {
     expect.assertions(1);
     vi.useFakeTimers();
     try {
-      const t = convexTest(schema, modules);
-      const asUser = t.withIdentity(appleIdentity);
-      const currentDevice = await connectTrusted(t, asUser, {
-        deviceIdentifier: 'device-001',
-        platform: 'ios',
-      });
+      const { asUser, device: currentDevice, t } = await signedInDevice();
       const prepared = await asUser.mutation(
         internal.productAccountDeletionData.prepareDeletion,
         {
@@ -3119,12 +3037,7 @@ describe('gmail operational connection registration', () => {
   it('commits the revocation fence before draining push routes in batches', async () => {
     expect.assertions(4);
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const currentDevice = await connectTrusted(t, asUser, {
-      deviceIdentifier: 'device-001',
-      platform: 'ios',
-    });
+    const { asUser, device: currentDevice, t } = await signedInDevice();
     await t.run(async (ctx) => {
       const now = Date.now();
       await ctx.db.patch('trustedDevices', currentDevice.trustedDeviceId, {
@@ -3186,12 +3099,13 @@ describe('gmail operational connection registration', () => {
   it('deletes an account with many mail routes within one deletion request', async () => {
     expect.assertions(1);
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(googleIdentity);
-    const currentDevice = await connectTrusted(t, asUser, {
-      deviceIdentifier: 'device-001',
-      platform: 'ios',
+    const {
+      asUser,
+      device: currentDevice,
+      t,
+    } = await signedInDevice({
       supportsDeviceCredentials: true,
+      identity: googleIdentity,
     });
     await t.run(async (ctx) => {
       const now = Date.now();
@@ -3240,12 +3154,7 @@ describe('gmail operational connection registration', () => {
   it('keeps a route whose wakeup states exceed one batch for the next batch', async () => {
     expect.assertions(2);
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const currentDevice = await connectTrusted(t, asUser, {
-      deviceIdentifier: 'device-001',
-      platform: 'ios',
-    });
+    const { asUser, device: currentDevice, t } = await signedInDevice();
     await t.run(async (ctx) => {
       const now = Date.now();
       const routeId = await ctx.db.insert('mailProviderConnections', {
@@ -3354,12 +3263,7 @@ describe('gmail operational connection registration', () => {
   it('deletes several Trusted Devices with their heartbeats in one batch', async () => {
     expect.assertions(2);
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const currentDevice = await connectTrusted(t, asUser, {
-      deviceIdentifier: 'device-001',
-      platform: 'ios',
-    });
+    const { asUser, device: currentDevice, t } = await signedInDevice();
     const devices = [
       currentDevice,
       await connectTrusted(t, asUser, {
@@ -3410,12 +3314,7 @@ describe('gmail operational connection registration', () => {
     // Convex records console.error output at error level, which alerts depend on.
     const errors = vi.spyOn(console, 'error').mockReturnValue();
     try {
-      const t = convexTest(schema, modules);
-      const asUser = t.withIdentity(appleIdentity);
-      const currentDevice = await connectTrusted(t, asUser, {
-        deviceIdentifier: 'device-001',
-        platform: 'ios',
-      });
+      const { asUser, device: currentDevice, t } = await signedInDevice();
       // Before revocation completes, a data batch refuses to run.
       const requestId = pendingDeletionRequestId(
         await asUser.mutation(
@@ -3446,13 +3345,11 @@ describe('gmail operational connection registration', () => {
   it('authenticates every retry of an existing deletion request', async () => {
     expect.assertions(5);
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const currentDevice = await connectTrusted(t, asUser, {
-      deviceIdentifier: 'device-001',
-      platform: 'ios',
-      supportsDeviceCredentials: true,
-    });
+    const {
+      asUser,
+      device: currentDevice,
+      t,
+    } = await signedInDevice({ supportsDeviceCredentials: true });
     const otherDevice = await connectTrusted(t, asUser, {
       deviceIdentifier: 'device-002',
       platform: 'macos',
@@ -3507,12 +3404,7 @@ describe('gmail operational connection registration', () => {
   it('resumes committed deletion after cleanup already removed its trusted device', async () => {
     expect.assertions(3);
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const currentDevice = await connectTrusted(t, asUser, {
-      deviceIdentifier: 'device-001',
-      platform: 'ios',
-    });
+    const { asUser, device: currentDevice, t } = await signedInDevice();
     const prepared = await asUser.mutation(
       internal.productAccountDeletionData.prepareDeletion,
       {
@@ -3549,12 +3441,7 @@ describe('gmail operational connection registration', () => {
     expect.assertions(3);
     vi.useFakeTimers();
     try {
-      const t = convexTest(schema, modules);
-      const asUser = t.withIdentity(appleIdentity);
-      const currentDevice = await connectTrusted(t, asUser, {
-        deviceIdentifier: 'device-001',
-        platform: 'ios',
-      });
+      const { asUser, device: currentDevice, t } = await signedInDevice();
       const first = await asUser.mutation(
         internal.productAccountDeletionData.prepareDeletion,
         {
@@ -3616,12 +3503,7 @@ describe('gmail operational connection registration', () => {
     expect.assertions(1);
     vi.useFakeTimers();
     try {
-      const t = convexTest(schema, modules);
-      const asUser = t.withIdentity(appleIdentity);
-      const device = await connectTrusted(t, asUser, {
-        deviceIdentifier: 'device-001',
-        platform: 'ios',
-      });
+      const { asUser, device, t } = await signedInDevice();
       const prepared = await asUser.mutation(
         internal.productAccountDeletionData.prepareDeletion,
         {
@@ -3674,12 +3556,7 @@ describe('gmail operational connection registration', () => {
     expect.assertions(1);
     vi.useFakeTimers();
     try {
-      const t = convexTest(schema, modules);
-      const asUser = t.withIdentity(appleIdentity);
-      const device = await connectTrusted(t, asUser, {
-        deviceIdentifier: 'device-001',
-        platform: 'ios',
-      });
+      const { asUser, device, t } = await signedInDevice();
       const prepared = await asUser.mutation(
         internal.productAccountDeletionData.prepareDeletion,
         {
@@ -3714,12 +3591,7 @@ describe('gmail operational connection registration', () => {
     expect.assertions(1);
     vi.useFakeTimers();
     try {
-      const t = convexTest(schema, modules);
-      const asUser = t.withIdentity(appleIdentity);
-      const device = await connectTrusted(t, asUser, {
-        deviceIdentifier: 'device-001',
-        platform: 'ios',
-      });
+      const { asUser, device, t } = await signedInDevice();
       const prepared = await asUser.mutation(
         internal.productAccountDeletionData.prepareDeletion,
         {
@@ -3769,12 +3641,7 @@ describe('gmail operational connection registration', () => {
     expect.assertions(1);
     vi.useFakeTimers();
     try {
-      const t = convexTest(schema, modules);
-      const asUser = t.withIdentity(appleIdentity);
-      const device = await connectTrusted(t, asUser, {
-        deviceIdentifier: 'device-001',
-        platform: 'ios',
-      });
+      const { asUser, device, t } = await signedInDevice();
       const prepared = await asUser.mutation(
         internal.productAccountDeletionData.prepareDeletion,
         {
@@ -3815,12 +3682,7 @@ describe('gmail operational connection registration', () => {
     vi.stubEnv('APPLE_PRODUCT_CLIENT_IDS', ` ${replacementClientId} ,`);
     vi.useFakeTimers();
     try {
-      const t = convexTest(schema, modules);
-      const asUser = t.withIdentity(appleIdentity);
-      const currentDevice = await connectTrusted(t, asUser, {
-        deviceIdentifier: 'device-001',
-        platform: 'ios',
-      });
+      const { asUser, device: currentDevice, t } = await signedInDevice();
       const fetchMock = vi.mocked(fetch);
       const earlierFetches = fetchMock.mock.calls.length;
       fetchMock
@@ -3908,12 +3770,7 @@ describe('gmail operational connection registration', () => {
   it('rejects Apple authorization codes and identity tokens with wrong subject, audience, signature, structure, key type, expiry, or issuer', async () => {
     expect.assertions(9);
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const currentDevice = await connectTrusted(t, asUser, {
-      deviceIdentifier: 'device-001',
-      platform: 'ios',
-    });
+    const { asUser, device: currentDevice, t } = await signedInDevice();
     const fetchMock = vi.mocked(fetch);
     const deleteWithCode = (authorizationCode: string) =>
       asUser.action(

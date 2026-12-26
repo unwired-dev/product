@@ -16,7 +16,12 @@ import { api, internal } from '../convex/_generated/api.js';
 import { decodeGmailPushEnvelope } from '../convex/gmailPushPayload.js';
 import { opaqueGmailConnectionId } from '../convex/gmailRouting.js';
 import schema from '../convex/schema.js';
-import { apnsToken, appleIdentity, connectTrusted } from './devices.js';
+import {
+  apnsToken,
+  appleIdentity,
+  connectTrusted,
+  signedInDevice,
+} from './devices.js';
 import {
   createGoogleIdentityToken,
   googleIdentitySigningKey,
@@ -211,12 +216,7 @@ describe('gmail push relay', () => {
   it('counts legacy rows toward the per-device Gmail connection cap', async () => {
     expect.assertions(1);
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const device = await connectTrusted(t, asUser, {
-      deviceIdentifier: 'device-001',
-      platform: 'ios',
-    });
+    const { asUser, device, t } = await signedInDevice();
     await t.run(async (ctx) => {
       for (let index = 0; index < 2; index += 1) {
         await ctx.db.insert('mailProviderConnections', {
@@ -281,11 +281,8 @@ describe('gmail push relay', () => {
   it('derives the opaque connection id for legacy watch verification calls in the default runtime', async () => {
     expect.assertions(2);
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const device = await connectTrusted(t, asUser, {
+    const { asUser, device, t } = await signedInDevice({
       deviceIdentifier: 'device-legacy-watch-verification',
-      platform: 'ios',
     });
     await t.run(async (ctx) => {
       const now = Date.now();
@@ -337,12 +334,7 @@ describe('gmail push relay', () => {
   it('stops a mailbox watch only after its last active device route', async () => {
     expect.assertions(3);
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const firstDevice = await connectTrusted(t, asUser, {
-      deviceIdentifier: 'device-001',
-      platform: 'ios',
-    });
+    const { asUser, device: firstDevice, t } = await signedInDevice();
     const secondDevice = await connectTrusted(t, asUser, {
       deviceIdentifier: 'device-002',
       platform: 'macos',
@@ -400,11 +392,8 @@ describe('gmail push relay', () => {
   it('stops a legacy mailbox watch after its last active device route', async () => {
     expect.assertions(1);
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const device = await connectTrusted(t, asUser, {
+    const { asUser, device, t } = await signedInDevice({
       deviceIdentifier: 'device-legacy-watch-stop',
-      platform: 'ios',
     });
     await t.run(async (ctx) => {
       const now = Date.now();
@@ -431,12 +420,11 @@ describe('gmail push relay', () => {
   it('keeps a legacy mailbox watch while another legacy device route is active', async () => {
     expect.assertions(1);
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const firstDevice = await connectTrusted(t, asUser, {
-      deviceIdentifier: 'device-first-legacy-watch',
-      platform: 'ios',
-    });
+    const {
+      asUser,
+      device: firstDevice,
+      t,
+    } = await signedInDevice({ deviceIdentifier: 'device-first-legacy-watch' });
     const secondDevice = await connectTrusted(t, asUser, {
       deviceIdentifier: 'device-second-legacy-watch',
       platform: 'macos',
@@ -481,12 +469,7 @@ describe('gmail push relay', () => {
   it('keeps a mailbox watch while active routes use both rotation keys', async () => {
     expect.assertions(2);
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const firstDevice = await connectTrusted(t, asUser, {
-      deviceIdentifier: 'device-001',
-      platform: 'ios',
-    });
+    const { asUser, device: firstDevice, t } = await signedInDevice();
     const secondDevice = await connectTrusted(t, asUser, {
       deviceIdentifier: 'device-002',
       platform: 'macos',
@@ -559,12 +542,7 @@ describe('gmail push relay', () => {
   it('keeps a mailbox watch when another account has an active verified route', async () => {
     expect.assertions(1);
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const connection = await connectTrusted(t, asUser, {
-      deviceIdentifier: 'device-001',
-      platform: 'ios',
-    });
+    const { asUser, device: connection, t } = await signedInDevice();
     await registerGmailConnection(asUser, {
       emailAddress: 'shared@example.com',
       providerAccountIdentifier: 'gmail-user-001',
@@ -613,12 +591,7 @@ describe('gmail push relay', () => {
   it('stops a mailbox watch when the only other route is unverified', async () => {
     expect.assertions(1);
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const firstDevice = await connectTrusted(t, asUser, {
-      deviceIdentifier: 'device-001',
-      platform: 'ios',
-    });
+    const { asUser, device: firstDevice, t } = await signedInDevice();
     const secondDevice = await connectTrusted(t, asUser, {
       deviceIdentifier: 'device-002',
       platform: 'macos',
@@ -649,12 +622,7 @@ describe('gmail push relay', () => {
   it('stops a mailbox watch when the only other proof was invalidated', async () => {
     expect.assertions(2);
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const firstDevice = await connectTrusted(t, asUser, {
-      deviceIdentifier: 'device-001',
-      platform: 'ios',
-    });
+    const { asUser, device: firstDevice, t } = await signedInDevice();
     const secondDevice = await connectTrusted(t, asUser, {
       deviceIdentifier: 'device-002',
       platform: 'macos',
@@ -791,12 +759,7 @@ describe('gmail push relay', () => {
   it('registers APNs routing data for an owned trusted device', async () => {
     expect.assertions(3);
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const connection = await connectTrusted(t, asUser, {
-      deviceIdentifier: 'device-001',
-      platform: 'ios',
-    });
+    const { asUser, device: connection, t } = await signedInDevice();
 
     const result = await asUser.mutation(api.pushRelay.registerDevice, {
       apnsEnvironment: 'sandbox',
@@ -831,12 +794,7 @@ describe('gmail push relay', () => {
   it('accepts only hexadecimal APNs tokens and stores them lowercase', async () => {
     expect.assertions(8);
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const connection = await connectTrusted(t, asUser, {
-      deviceIdentifier: 'device-001',
-      platform: 'ios',
-    });
+    const { asUser, device: connection, t } = await signedInDevice();
     for (const malformed of [
       '',
       'abcd/../../3/device/ef01',
@@ -918,12 +876,11 @@ describe('gmail push relay', () => {
   it('reconciles stale APNs routes without clearing a refreshed route', async () => {
     expect.assertions(2);
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const staleDevice = await connectTrusted(t, asUser, {
-      deviceIdentifier: 'device-stale',
-      platform: 'ios',
-    });
+    const {
+      asUser,
+      device: staleDevice,
+      t,
+    } = await signedInDevice({ deviceIdentifier: 'device-stale' });
     const legacyStaleDevice = await connectTrusted(t, asUser, {
       deviceIdentifier: 'device-legacy-stale',
       platform: 'ios',
@@ -1035,12 +992,7 @@ describe('gmail push relay', () => {
   it('keeps a re-registered route after a delayed stale-token clear', async () => {
     expect.assertions(1);
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const device = await connectTrusted(t, asUser, {
-      deviceIdentifier: 'device-001',
-      platform: 'ios',
-    });
+    const { asUser, device, t } = await signedInDevice();
     await asUser.mutation(api.pushRelay.registerDevice, {
       apnsEnvironment: 'sandbox',
       apnsToken: apnsToken('reused-apns-token'),
@@ -1074,11 +1026,8 @@ describe('gmail push relay', () => {
   it('drops a queued wakeup after its Gmail connection is removed', async () => {
     expect.assertions(2);
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const device = await connectTrusted(t, asUser, {
+    const { asUser, device, t } = await signedInDevice({
       deviceIdentifier: 'device-queued-removal',
-      platform: 'ios',
     });
     await asUser.mutation(api.pushRelay.registerDevice, {
       apnsEnvironment: 'production',
@@ -1122,11 +1071,8 @@ describe('gmail push relay', () => {
   it('routes verified legacy Gmail rows during backend rollout', async () => {
     expect.assertions(1);
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const device = await connectTrusted(t, asUser, {
+    const { asUser, device, t } = await signedInDevice({
       deviceIdentifier: 'device-legacy-route-fallback',
-      platform: 'ios',
     });
     await asUser.mutation(api.pushRelay.registerDevice, {
       apnsEnvironment: 'production',
@@ -1168,11 +1114,8 @@ describe('gmail push relay', () => {
   it('removes a matching legacy Gmail connection by its opaque identifier', async () => {
     expect.assertions(2);
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const device = await connectTrusted(t, asUser, {
+    const { asUser, device, t } = await signedInDevice({
       deviceIdentifier: 'device-legacy-removal',
-      platform: 'ios',
     });
     await t.run(async (ctx) => {
       const now = Date.now();
@@ -1218,12 +1161,11 @@ describe('gmail push relay', () => {
   it('retains an identity binding while a matching legacy route remains', async () => {
     expect.assertions(1);
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const firstDevice = await connectTrusted(t, asUser, {
-      deviceIdentifier: 'device-current-binding',
-      platform: 'ios',
-    });
+    const {
+      asUser,
+      device: firstDevice,
+      t,
+    } = await signedInDevice({ deviceIdentifier: 'device-current-binding' });
     const secondDevice = await connectTrusted(t, asUser, {
       deviceIdentifier: 'device-legacy-binding',
       platform: 'macos',
@@ -1285,11 +1227,8 @@ describe('gmail push relay', () => {
   it('retains an identity binding when legacy cleanup reaches its inspection limit', async () => {
     expect.assertions(2);
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const device = await connectTrusted(t, asUser, {
+    const { asUser, device, t } = await signedInDevice({
       deviceIdentifier: 'device-bounded-legacy-binding',
-      platform: 'ios',
     });
     const opaqueConnection = await opaqueGmailConnectionId(
       device.productAccountId,
@@ -1351,12 +1290,7 @@ describe('gmail push relay', () => {
   it('keeps the cleanup generation for a same-route registration heartbeat', async () => {
     expect.assertions(1);
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const device = await connectTrusted(t, asUser, {
-      deviceIdentifier: 'device-001',
-      platform: 'ios',
-    });
+    const { asUser, device, t } = await signedInDevice();
     await asUser.mutation(api.pushRelay.registerDevice, {
       apnsEnvironment: 'production',
       apnsToken: apnsToken('heartbeat-apns-token'),
@@ -1421,12 +1355,7 @@ describe('gmail push relay', () => {
     expect.assertions(2);
     vi.useFakeTimers();
     try {
-      const t = convexTest(schema, modules);
-      const asUser = t.withIdentity(appleIdentity);
-      const connection = await connectTrusted(t, asUser, {
-        deviceIdentifier: 'device-001',
-        platform: 'ios',
-      });
+      const { asUser, device: connection, t } = await signedInDevice();
       await registerGmailConnection(asUser, {
         emailAddress: 'matching@example.com',
         providerAccountIdentifier: 'gmail-user-001',
@@ -1476,12 +1405,7 @@ describe('gmail push relay', () => {
     vi.useFakeTimers();
     try {
       vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
-      const t = convexTest(schema, modules);
-      const asUser = t.withIdentity(appleIdentity);
-      const connection = await connectTrusted(t, asUser, {
-        deviceIdentifier: 'device-001',
-        platform: 'ios',
-      });
+      const { asUser, device: connection, t } = await signedInDevice();
       await registerGmailConnection(asUser, {
         emailAddress: 'matching@example.com',
         providerAccountIdentifier: 'gmail-user-001',
@@ -1524,12 +1448,7 @@ describe('gmail push relay', () => {
     expect.assertions(1);
     vi.useFakeTimers();
     try {
-      const t = convexTest(schema, modules);
-      const asUser = t.withIdentity(appleIdentity);
-      const device = await connectTrusted(t, asUser, {
-        deviceIdentifier: 'device-001',
-        platform: 'ios',
-      });
+      const { asUser, device, t } = await signedInDevice();
       const verifiedAt = Date.now();
       await t.run(async (ctx) => {
         for (let index = 0; index < 11; index += 1) {
@@ -1589,12 +1508,7 @@ describe('gmail push relay', () => {
     expect.assertions(1);
     vi.useFakeTimers();
     try {
-      const t = convexTest(schema, modules);
-      const asUser = t.withIdentity(appleIdentity);
-      const device = await connectTrusted(t, asUser, {
-        deviceIdentifier: 'device-001',
-        platform: 'ios',
-      });
+      const { asUser, device, t } = await signedInDevice();
       const originalVerifiedAt = Date.now();
       await t.run(async (ctx) => {
         for (let index = 0; index < 12; index += 1) {
@@ -1726,12 +1640,11 @@ describe('gmail push relay', () => {
       expect.assertions(1);
       vi.useFakeTimers();
       try {
-        const t = convexTest(schema, modules);
-        const asUser = t.withIdentity(appleIdentity);
-        const currentDevice = await connectTrusted(t, asUser, {
-          deviceIdentifier: 'current-device',
-          platform: 'ios',
-        });
+        const {
+          asUser,
+          device: currentDevice,
+          t,
+        } = await signedInDevice({ deviceIdentifier: 'current-device' });
         await t.run(async (ctx) => {
           for (let index = 0; index < 101; index += 1) {
             await ctx.db.insert('trustedDevices', {
@@ -1773,12 +1686,11 @@ describe('gmail push relay', () => {
     expect.assertions(1);
     vi.useFakeTimers();
     try {
-      const t = convexTest(schema, modules);
-      const asUser = t.withIdentity(appleIdentity);
-      const firstDevice = await connectTrusted(t, asUser, {
-        deviceIdentifier: 'first-device',
-        platform: 'ios',
-      });
+      const {
+        asUser,
+        device: firstDevice,
+        t,
+      } = await signedInDevice({ deviceIdentifier: 'first-device' });
       const secondDevice = await connectTrusted(t, asUser, {
         deviceIdentifier: 'second-device',
         platform: 'ios',
@@ -1905,12 +1817,7 @@ describe('gmail push relay', () => {
   it('upgrades an already verified route during routing-key rotation', async () => {
     expect.assertions(3);
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const device = await connectTrusted(t, asUser, {
-      deviceIdentifier: 'device-001',
-      platform: 'ios',
-    });
+    const { asUser, device, t } = await signedInDevice();
     await registerGmailConnection(asUser, {
       emailAddress: 'matching@example.com',
       providerAccountIdentifier: 'gmail-user-001',
@@ -1995,12 +1902,7 @@ describe('gmail push relay', () => {
   it('keeps a dormant identity binding valid after routing-key rotation', async () => {
     expect.assertions(1);
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const firstDevice = await connectTrusted(t, asUser, {
-      deviceIdentifier: 'device-001',
-      platform: 'ios',
-    });
+    const { asUser, device: firstDevice, t } = await signedInDevice();
     await registerGmailConnection(asUser, {
       emailAddress: 'matching@example.com',
       providerAccountIdentifier: 'gmail-user-001',
@@ -2201,12 +2103,7 @@ describe('gmail push relay', () => {
   it('keeps multiple Gmail verification signals', async () => {
     expect.assertions(1);
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const productConnection = await connectTrusted(t, asUser, {
-      deviceIdentifier: 'device-001',
-      platform: 'ios',
-    });
+    const { asUser, device: productConnection, t } = await signedInDevice();
     await registerGmailConnection(asUser, {
       emailAddress: 'matching@example.com',
       providerAccountIdentifier: 'gmail-user-001',
@@ -2236,12 +2133,7 @@ describe('gmail push relay', () => {
   it('keeps a newer Gmail proof timestamp when a delayed signal verifies', async () => {
     expect.assertions(2);
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const productConnection = await connectTrusted(t, asUser, {
-      deviceIdentifier: 'device-001',
-      platform: 'ios',
-    });
+    const { asUser, device: productConnection, t } = await signedInDevice();
     await registerGmailConnection(asUser, {
       emailAddress: 'matching@example.com',
       providerAccountIdentifier: 'gmail-user-001',
@@ -2294,12 +2186,7 @@ describe('gmail push relay', () => {
     vi.useFakeTimers();
     try {
       vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
-      const t = convexTest(schema, modules);
-      const asUser = t.withIdentity(appleIdentity);
-      const productConnection = await connectTrusted(t, asUser, {
-        deviceIdentifier: 'device-001',
-        platform: 'ios',
-      });
+      const { asUser, device: productConnection, t } = await signedInDevice();
       await registerGmailConnection(asUser, {
         emailAddress: 'matching@example.com',
         providerAccountIdentifier: 'gmail-user-001',
@@ -2359,12 +2246,7 @@ describe('gmail push relay', () => {
     vi.useFakeTimers();
     try {
       vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
-      const t = convexTest(schema, modules);
-      const asUser = t.withIdentity(appleIdentity);
-      const productConnection = await connectTrusted(t, asUser, {
-        deviceIdentifier: 'device-001',
-        platform: 'ios',
-      });
+      const { asUser, device: productConnection, t } = await signedInDevice();
       await registerGmailConnection(asUser, {
         emailAddress: 'matching@example.com',
         providerAccountIdentifier: 'gmail-user-001',
@@ -2479,12 +2361,7 @@ describe('gmail push relay', () => {
   it('finds the latest Gmail verification signal behind lexically larger history ids', async () => {
     expect.assertions(1);
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const productConnection = await connectTrusted(t, asUser, {
-      deviceIdentifier: 'device-001',
-      platform: 'ios',
-    });
+    const { asUser, device: productConnection, t } = await signedInDevice();
     await registerGmailConnection(asUser, {
       emailAddress: 'busy@example.com',
       providerAccountIdentifier: 'gmail-user-001',
@@ -2926,12 +2803,11 @@ describe('gmail push relay', () => {
   it('rejects a spoofed low Gmail history id when the exact email differs', async () => {
     expect.assertions(2);
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const productConnection = await connectTrusted(t, asUser, {
-      deviceIdentifier: 'attacker-device',
-      platform: 'ios',
-    });
+    const {
+      asUser,
+      device: productConnection,
+      t,
+    } = await signedInDevice({ deviceIdentifier: 'attacker-device' });
     await registerGmailConnection(asUser, {
       emailAddress: 'victim@example.com',
       providerAccountIdentifier: 'client-asserted-id',
@@ -2968,12 +2844,7 @@ describe('gmail push relay', () => {
   it('verifies a Gmail watch from a later notification history id', async () => {
     expect.assertions(2);
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const productConnection = await connectTrusted(t, asUser, {
-      deviceIdentifier: 'device-001',
-      platform: 'ios',
-    });
+    const { asUser, device: productConnection, t } = await signedInDevice();
     await registerGmailConnection(asUser, {
       emailAddress: 'matching@example.com',
       providerAccountIdentifier: 'gmail-user-001',
@@ -3009,12 +2880,7 @@ describe('gmail push relay', () => {
   it('does not regress the verified Gmail history watermark', async () => {
     expect.assertions(3);
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const productConnection = await connectTrusted(t, asUser, {
-      deviceIdentifier: 'device-001',
-      platform: 'ios',
-    });
+    const { asUser, device: productConnection, t } = await signedInDevice();
     await registerGmailConnection(asUser, {
       emailAddress: 'matching@example.com',
       providerAccountIdentifier: 'gmail-user-001',
@@ -3064,12 +2930,7 @@ describe('gmail push relay', () => {
     expect.assertions(5);
 
     const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(1_784_000_000_000);
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const productConnection = await connectTrusted(t, asUser, {
-      deviceIdentifier: 'device-001',
-      platform: 'ios',
-    });
+    const { asUser, device: productConnection, t } = await signedInDevice();
     await registerGmailConnection(asUser, {
       emailAddress: 'victim@example.com',
       providerAccountIdentifier: 'client-asserted-id',
@@ -3420,11 +3281,8 @@ describe('gmail push relay', () => {
     vi.stubEnv('GMAIL_IDENTITY_BINDING_KEY', 'gmail-identity-binding-test-key');
     vi.stubEnv('GMAIL_ROUTING_KEY', 'gmail-routing-test-key');
     try {
-      const t = convexTest(schema, modules);
-      const asUser = t.withIdentity(appleIdentity);
-      const device = await connectTrusted(t, asUser, {
+      const { asUser, device, t } = await signedInDevice({
         deviceIdentifier: 'numeric-history-device',
-        platform: 'ios',
       });
       await registerGmailConnection(asUser, {
         emailAddress: 'matching@example.com',
@@ -3484,12 +3342,11 @@ describe('gmail push relay', () => {
     vi.stubEnv('APNS_PRIVATE_KEY', apnsPrivateKeyPem);
     vi.stubEnv('APNS_TOPIC', 'dev.unwired.mail');
     try {
-      const t = convexTest(schema, modules);
-      const asUser = t.withIdentity(appleIdentity);
-      const goodDevice = await connectTrusted(t, asUser, {
-        deviceIdentifier: 'good-device',
-        platform: 'ios',
-      });
+      const {
+        asUser,
+        device: goodDevice,
+        t,
+      } = await signedInDevice({ deviceIdentifier: 'good-device' });
       const goodIdentityToken = createGoogleIdentityToken(
         'good-device@example.com',
         'good-device-gmail',
@@ -3709,11 +3566,8 @@ describe('gmail push relay', () => {
     vi.stubEnv('APNS_PRIVATE_KEY', apnsPrivateKeyPem);
     vi.stubEnv('APNS_TOPIC', 'dev.unwired.mail');
     try {
-      const t = convexTest(schema, modules);
-      const asUser = t.withIdentity(appleIdentity);
-      const device = await connectTrusted(t, asUser, {
+      const { asUser, device, t } = await signedInDevice({
         deviceIdentifier: 'stalled-device',
-        platform: 'ios',
       });
       const gmailIdentityToken = createGoogleIdentityToken(
         'stalled@example.com',
@@ -3774,11 +3628,8 @@ describe('gmail push relay', () => {
     vi.stubEnv('APNS_PRIVATE_KEY', apnsPrivateKeyPem);
     vi.stubEnv('APNS_TOPIC', 'dev.unwired.mail');
     try {
-      const t = convexTest(schema, modules);
-      const asUser = t.withIdentity(appleIdentity);
-      const device = await connectTrusted(t, asUser, {
+      const { asUser, device, t } = await signedInDevice({
         deviceIdentifier: 'graph-device',
-        platform: 'ios',
       });
       await asUser.mutation(api.pushRelay.registerDevice, {
         apnsEnvironment: 'sandbox',
@@ -4026,11 +3877,8 @@ describe('gmail push relay', () => {
   it('retains a Microsoft Graph notification received before route confirmation', async () => {
     expect.assertions(4);
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const device = await connectTrusted(t, asUser, {
+    const { asUser, device, t } = await signedInDevice({
       deviceIdentifier: 'graph-preconfirmation-device',
-      platform: 'ios',
     });
     await asUser.mutation(api.pushRelay.registerDevice, {
       apnsEnvironment: 'sandbox',
@@ -4099,11 +3947,8 @@ describe('gmail push relay', () => {
       vi.useRealTimers();
     });
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const device = await connectTrusted(t, asUser, {
+    const { asUser, device, t } = await signedInDevice({
       deviceIdentifier: 'graph-batch-device',
-      platform: 'ios',
     });
     await asUser.mutation(api.pushRelay.registerDevice, {
       apnsEnvironment: 'sandbox',
@@ -4186,11 +4031,8 @@ describe('gmail push relay', () => {
       vi.useRealTimers();
     });
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const device = await connectTrusted(t, asUser, {
+    const { asUser, device, t } = await signedInDevice({
       deviceIdentifier: 'graph-lease-device',
-      platform: 'ios',
     });
     await asUser.mutation(api.pushRelay.registerDevice, {
       apnsEnvironment: 'sandbox',
@@ -4275,11 +4117,8 @@ describe('gmail push relay', () => {
       vi.useRealTimers();
     });
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const device = await connectTrusted(t, asUser, {
+    const { asUser, device, t } = await signedInDevice({
       deviceIdentifier: 'graph-overtaken-device',
-      platform: 'ios',
     });
     await asUser.mutation(api.pushRelay.registerDevice, {
       apnsEnvironment: 'sandbox',
@@ -4379,11 +4218,8 @@ describe('gmail push relay', () => {
     async (_case, deleteAccount) => {
       expect.assertions(4);
 
-      const t = convexTest(schema, modules);
-      const asUser = t.withIdentity(appleIdentity);
-      const device = await connectTrusted(t, asUser, {
+      const { asUser, device, t } = await signedInDevice({
         deviceIdentifier: 'graph-deleting-device',
-        platform: 'ios',
       });
       await asUser.mutation(api.pushRelay.registerDevice, {
         apnsEnvironment: 'sandbox',
@@ -4452,11 +4288,8 @@ describe('gmail push relay', () => {
   it('caps Microsoft Graph routes per trusted device', async () => {
     expect.assertions(2);
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const device = await connectTrusted(t, asUser, {
+    const { asUser, device, t } = await signedInDevice({
       deviceIdentifier: 'graph-route-cap-device',
-      platform: 'ios',
     });
     await t.run(async (ctx) => {
       await Promise.all(
@@ -4556,11 +4389,8 @@ describe('gmail push relay', () => {
   it('rejects a stale Microsoft Graph subscription confirmation', async () => {
     expect.assertions(3);
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const device = await connectTrusted(t, asUser, {
+    const { asUser, device } = await signedInDevice({
       deviceIdentifier: 'graph-confirmation-device',
-      platform: 'ios',
     });
     const firstDigest = createHash('sha256')
       .update('first-state')
@@ -4608,11 +4438,8 @@ describe('gmail push relay', () => {
 
   it('keeps a confirmed Microsoft Graph route active while preparing its replacement', async () => {
     expect.hasAssertions();
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const device = await connectTrusted(t, asUser, {
+    const { asUser, device, t } = await signedInDevice({
       deviceIdentifier: 'graph-replacement-device',
-      platform: 'ios',
     });
     const firstDigest = createHash('sha256')
       .update('active-state')
@@ -4722,11 +4549,8 @@ describe('gmail push relay', () => {
 
   it('rolls back only the matching failed Microsoft Graph preparation', async () => {
     expect.hasAssertions();
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const device = await connectTrusted(t, asUser, {
+    const { asUser, device, t } = await signedInDevice({
       deviceIdentifier: 'graph-rollback-device',
-      platform: 'ios',
     });
     const firstDigest = createHash('sha256').update('first').digest('hex');
     const replacementDigest = createHash('sha256')
