@@ -496,9 +496,10 @@ func followedInvitationReportsARefusedMailbox() async throws {
   defer { observing.cancel() }
   let reader = try #require(scene.inbox.presentation)
   let event = try #require(reader.invitation)
-  let response = InvitationResponse()
+  var spoken = [String]()
+  let response = InvitationResponse { spoken.append($0) }
   await response.update(reader: reader, in: scene, choice: .accepted)
-  #expect(response.underWay)
+  #expect(response.underWay && spoken.count == 1)
   let following = Task { await response.follow(reader: reader, in: scene) }
   vault.access = .authorizationRequired
   vault.time += 10_000
@@ -508,6 +509,7 @@ func followedInvitationReportsARefusedMailbox() async throws {
     event, summary: InvitationSummary(event, catalog: catalog), mailbox: "from@example.org",
     provider: "IMAP", catalog: catalog)
   #expect(!response.underWay && notice?.title == "IMAP needs you to sign in again")
+  #expect(try spoken.last?.hasSuffix(#require(notice?.detail)) == true)
 }
 
 @Test(.hangLimit) @MainActor
@@ -638,6 +640,47 @@ func respondingAgainAfterUnknownDeliveryNeedsConsent(provider: DeliveryProvider)
   // Consent to an alert that is out of date repeats nothing.
   await response.update(reader: reader, in: scene, choice: .accepted, again: first)
   #expect(vault.submissions.count == 3)
+}
+
+@Test(.hangLimit) @MainActor func voiceOverHearsEachInvitationOutcomeOnce() async throws {
+  let directory = URL(filePath: #filePath).deletingLastPathComponent()
+    .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
+  let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
+  let catalog = InterfaceCatalog(directory: directory, defaults: defaults, preferred: { ["en"] })
+  let vault = DeliveryFixture()
+  vault.answer = .unknown
+  let worker = MailboxWorker(mailbox: Letters(calendar: invitation), profile: "personal")
+  let (scene, observing) = try await openFirst(worker, vault: vault, catalog: catalog)
+  defer { observing.cancel() }
+  let reader = try #require(scene.inbox.presentation)
+  var spoken = [String]()
+  let response = InvitationResponse { spoken.append($0) }
+
+  // The card opens in silence.
+  let refreshing = Task { await response.refresh(reader: reader, in: scene) }
+  defer { refreshing.cancel() }
+  try await waitUntil { response.status == .unanswered && !response.busy }
+  #expect(spoken.isEmpty)
+
+  await response.update(reader: reader, in: scene, choice: .accepted)
+  guard case .unknown(let first) = response.status else {
+    Issue.record("Delivery is known"); return
+  }
+  #expect(spoken.count == 1 && spoken[0].hasPrefix("Delivery unknown. "))
+  // A read that changes nothing is silent. A check or a repeat that ends the same way is not.
+  await response.cancelRepeat(reader: reader, in: scene)
+  #expect(spoken.count == 1)
+  await response.update(reader: reader, in: scene, check: true)
+  #expect(spoken == [spoken[0], spoken[0]])
+  vault.answer = .response(GmailReply(status: 400, body: ""))
+  await response.update(reader: reader, in: scene, choice: .accepted, again: first)
+  #expect(spoken == [spoken[0], spoken[0], spoken[0]])
+
+  // Another window finds the response, and this one hears of it once.
+  vault.evidence = [try #require(first.boundary)]
+  _ = try await scene.outbox?.checkResponse(reader)
+  for _ in 0..<2 { await response.cancelRepeat(reader: reader, in: scene) }
+  #expect(spoken.count == 4 && spoken[3].hasPrefix("Accepted. "))
 }
 
 @Test(.hangLimit) @MainActor func closedMessageDoesNotRespondAgain() async throws {

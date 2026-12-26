@@ -1,3 +1,4 @@
+import Accessibility
 import Foundation
 import MailDomain
 import MailEngine
@@ -181,6 +182,8 @@ struct InvitationNotice: Equatable {
     self.title = title
     self.detail = detail
   }
+
+  var spoken: String { "\(title). \(detail)" }
 }
 
 @Observable final class InvitationResponse {
@@ -193,10 +196,22 @@ struct InvitationNotice: Equatable {
   private(set) var provider: DeliveryProvider?
   // The unknown response an open alert asks to send again.
   var asking: InvitationRecord?
+  // What the card said when it was last read, so that VoiceOver hears each change once.
+  @ObservationIgnored private var said: String?
+  @ObservationIgnored private let announce: (String) -> Void
 
-  init(status: InvitationStatus? = nil, provider: DeliveryProvider? = nil) {
+  init(
+    status: InvitationStatus? = nil, provider: DeliveryProvider? = nil,
+    announce: @escaping (String) -> Void = {
+      // The pressed button or the alert closes, and VoiceOver's new focus would cut this short.
+      var text = AttributedString($0)
+      text.accessibilitySpeechAnnouncementPriority = .high
+      AccessibilityNotification.Announcement(text).post()
+    }
+  ) {
     self.status = status
     self.provider = provider
+    self.announce = announce
   }
 
   /// The Outbox still has work to do for this response.
@@ -210,7 +225,7 @@ struct InvitationNotice: Equatable {
   func refresh(reader: MessageReader, in scene: MobileScene) async {
     // A response keeps its own outcome, and a read must not replace the card under its open alert.
     for await _ in Observations({ scene.inbox.readings }) where choice == nil && asking == nil {
-      await update(reader: reader, in: scene)
+      await update(reader: reader, in: scene, background: true)
     }
   }
 
@@ -224,19 +239,34 @@ struct InvitationNotice: Equatable {
         choice = nil
         failure = error as? DeliveryFailure ?? .locked
       }
+      speak(reader: reader, in: scene, acted: false)
     }
+  }
+
+  /// VoiceOver hears how each action of the person's ends, also when that changes nothing, and
+  /// any other change, but not what the card opens with.
+  private func speak(reader: MessageReader, in scene: MobileScene, acted: Bool) {
+    guard scene.inbox.presentation === reader, let mailbox = scene.readerMailbox,
+      let event = reader.invitation,
+      let text = notice(
+        event, summary: InvitationSummary(event, catalog: scene.catalog), mailbox: mailbox.address,
+        provider: mailbox.providerLabel ?? mailbox.address, catalog: scene.catalog)?.spoken
+    else { return }
+    if acted || said != nil && said != text { announce(text) }
+    said = text
   }
 
   /// Cancelling the alert sends nothing, and shows what changed while it was open.
   func cancelRepeat(reader: MessageReader, in scene: MobileScene) async {
     asking = nil
-    await update(reader: reader, in: scene)
+    await update(reader: reader, in: scene, background: true)
   }
 
-  /// `again` is the unknown response that the person agreed to repeat.
+  /// `again` is the unknown response that the person agreed to repeat. A `background` read is not
+  /// the person's own action.
   func update(
     reader: MessageReader, in scene: MobileScene, choice: InvitationChoice? = nil,
-    again: InvitationRecord? = nil, check: Bool = false
+    again: InvitationRecord? = nil, check: Bool = false, background: Bool = false
   ) async {
     guard !busy, scene.inbox.presentation === reader, let mailbox = scene.readerMailbox,
       let event = reader.invitation
@@ -244,7 +274,10 @@ struct InvitationNotice: Equatable {
     busy = true
     failure = nil
     self.choice = choice
-    defer { busy = false }
+    defer {
+      busy = false
+      speak(reader: reader, in: scene, acted: !background)
+    }
     do {
       let next: InvitationStatus
       if let outbox = scene.outbox {
