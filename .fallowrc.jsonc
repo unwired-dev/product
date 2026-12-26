@@ -117,6 +117,9 @@
       "dup:3cc8eb80:2",
       "dup:660fb0f0:2",
       "dup:b194b3fe:2",
+      // Each Profile's Badge and sound switch, with its own refusal.
+      "dup:4dc0e61a:2",
+      "dup:645b2d2f:2",
       // Try Again only once Gmail's named time has come.
       "dup:56f55010:2",
       "dup:d0526329:2",
