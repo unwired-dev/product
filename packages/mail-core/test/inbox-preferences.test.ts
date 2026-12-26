@@ -1167,6 +1167,7 @@ describe('synchronized Inbox preferences', () => {
         phone.store.restoreSuggestions('work', ['ana@example.invalid']),
       );
     });
+    await phone.store.synchronize();
     await Promise.all(admitted);
     await phone.store.synchronize();
     await mac.store.synchronize();

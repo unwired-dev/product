@@ -2,6 +2,7 @@ import { english } from '@private-email/localization';
 
 import type { GmailInboxState, MessageBodyState } from '../src/inbox-store.ts';
 
+import { sendingMailboxes } from '../src/drafts.ts';
 import { quickActions } from '../src/gmail-actions.ts';
 import { createInboxStore, threadMessages } from '../src/inbox-store.ts';
 import {
@@ -980,7 +981,7 @@ describe('reading Microsoft mail through Graph', () => {
     });
   });
 
-  it('reads and searches Microsoft mail in work beside Gmail', async () => {
+  it('reads, searches and sends Microsoft mail in work beside Gmail', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail({ address: 'other@example.invalid' });
     const graph = createSyntheticGraph();
@@ -1006,6 +1007,12 @@ describe('reading Microsoft mail through Graph', () => {
         .title,
     ).toBe('Mail connected');
     await registration.addMailbox('gmail', true);
+    expect(
+      sendingMailboxes(
+        mailboxesOf(registration.getSnapshot().snapshot),
+        defaultProfile,
+      ).map(({ address }) => address),
+    ).toStrictEqual(['casey@example.invalid', 'other@example.invalid']);
     const mailboxes = createMailboxes(
       syntheticConnections({
         [syntheticMailboxes['other@example.invalid']]: gmail,

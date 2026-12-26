@@ -558,7 +558,6 @@ describe('recording a mailto unsubscribe request', () => {
     expect.hasAssertions();
     const phone = await receiver('gmail');
     const id = await lose(phone);
-    const profile = profileOf(pending(phone));
 
     await phone.outbox.check(id);
 
@@ -566,7 +565,7 @@ describe('recording a mailto unsubscribe request', () => {
       expect(pending(phone)).toBeUndefined();
     });
     await expect(
-      phone.unsubscribe.sentRequest(profile, listed, clock.now),
+      phone.unsubscribe.sentRequest('default', listed, clock.now),
     ).resolves.toMatchObject({ sentAt: clock.now });
   });
 
