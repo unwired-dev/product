@@ -237,10 +237,13 @@ function* headerDelimiters(value: string) {
     const character = value[at];
     if (character === ';') {
       yield { at, end: at + 1 };
-    } else if (character === '(' || character === ')') {
-      const end: number | undefined =
-        character === '(' && !unclosed ? commentEnd(value, at + 1) : undefined;
-      unclosed ||= character === '(' && end === undefined;
+    } else if (character === ')') {
+      yield { at, end: undefined };
+    } else if (character === '(') {
+      const end: number | undefined = unclosed
+        ? undefined
+        : commentEnd(value, at + 1);
+      unclosed = end === undefined;
       yield { at, end };
       at = (end ?? at + 1) - 1;
     } else if (character === '"' && at > unterminated) {
