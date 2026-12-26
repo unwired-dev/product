@@ -21,7 +21,7 @@ import { calendarPart } from '@private-email/mail-core/message-body';
 import { createSyntheticGmail } from '@private-email/mail-core/testing/gmail-mailbox';
 import { createSyntheticGraph } from '@private-email/mail-core/testing/graph-mailbox';
 
-import { omitNamedGroups } from './hermes-fixture.ts';
+import { omitNamedGroups, splitOffsets } from './hermes-fixture.ts';
 import { pauseGate } from './pause-gate-fixture.ts';
 
 const me = 'alex@example.invalid';
@@ -137,9 +137,18 @@ type NativeGmail = ReturnType<typeof createSyntheticGmail>['native'];
 // An Inbox showing one received invitation and the mailbox's responses to it.
 async function invited(
   native: (gmail: NativeGmail) => NativeGmail = (gmail) => gmail,
+  event: readonly string[] = meeting,
 ) {
   const gmail = createSyntheticGmail();
-  const id = gmail.deliver(receivedInvitation);
+  const id = gmail.deliver({
+    ...receivedInvitation,
+    content: {
+      text: 'Join us.',
+      attachments: [
+        { ...inviteFile, bytes: [...Buffer.from(calendar(event))] },
+      ],
+    },
+  });
   const inbox = createInboxStore(native(gmail.native));
   await inbox.load();
   const close = inbox.retainMessage(id);
@@ -175,6 +184,7 @@ async function relaunched(
   await inbox.readMessage(id);
   return {
     close,
+    inbox,
     responses: invitationResponses(inbox, () => Date.UTC(2026, 10, 2, 10, 5)),
   };
 }
@@ -367,6 +377,59 @@ describe('meeting invitations', () => {
         .starts,
     ).toHaveLength(9999);
   });
+
+  // The last two are in the hour Prague repeats, whose first pass counts, and the one New York skips.
+  it.each([
+    ['Europe/Prague:20261106T140000', Date.UTC(2026, 10, 6, 13)],
+    ['Europe/Prague:20260706T140000', Date.UTC(2026, 6, 6, 12)],
+    ['Central Europe Standard Time:20261106T140000', Date.UTC(2026, 10, 6, 13)],
+    ['America/New_York:20261106T140000', Date.UTC(2026, 10, 6, 19)],
+    ['Asia/Kolkata:20261106T140015', Date.UTC(2026, 10, 6, 8, 30, 15)],
+    ['Europe/Prague:20261025T023000', Date.UTC(2026, 9, 25, 0, 30)],
+    ['America/New_York:20260308T023000', Date.UTC(2026, 2, 8, 7, 30)],
+  ])(
+    'reads a start at %s where the engine splits the time zone offset into parts, as Hermes does',
+    (from, at) => {
+      expect.hasAssertions();
+      const split = splitOffsets();
+      try {
+        expect(
+          offered(
+            calendar(
+              meeting
+                .filter((line) => !line.startsWith('DTEND'))
+                .map((line) =>
+                  line.replace('Europe/Prague:20261106T140000', from),
+                ),
+            ),
+          ).details.start,
+        ).toStrictEqual({ at, allDay: false });
+      } finally {
+        split.mockRestore();
+      }
+    },
+  );
+
+  it.each(['UNTIL=20261106T130000Z', 'COUNT=4'])(
+    'reads a weekly series that ends with %s where the engine splits the time zone offset into parts, as Hermes does',
+    (end) => {
+      expect.hasAssertions();
+      const split = splitOffsets();
+      try {
+        expect(
+          offered(calendar([...series, `RRULE:FREQ=WEEKLY;${end}`])).details
+            .starts,
+        ).toStrictEqual([
+          Date.UTC(2026, 9, 16, 12),
+          Date.UTC(2026, 9, 23, 12),
+          Date.UTC(2026, 9, 30, 13),
+          Date.UTC(2026, 10, 6, 13),
+        ]);
+      } finally {
+        split.mockRestore();
+      }
+    },
+  );
 
   it.each([
     ['daily', 'FREQ=DAILY;COUNT=4'],
@@ -1082,6 +1145,152 @@ describe('meeting invitations', () => {
     expect(gmail.sends).toHaveLength(2);
 
     later.close();
+  });
+
+  describe('responses saved with a series meeting’s time misread as UTC', () => {
+    const original = Date.UTC(2026, 10, 13, 13);
+    const misread = Date.UTC(2026, 10, 13, 14);
+    const occurrence = [
+      ...meeting.map((line) => line.replace('20261106', '20261113')),
+      'RECURRENCE-ID;TZID=Europe/Prague:20261113T140000',
+    ];
+
+    it('keeps an unknown delivery and replaces it when the person responds again', async () => {
+      expect.hasAssertions();
+      const { gmail, id, inbox, invitation, close } = await invited(
+        undefined,
+        occurrence,
+      );
+      const { uid, sequence } = invitation;
+      const old = { uid, sequence, recurrence: misread };
+      await inbox.recordResponse(old, {
+        ...old,
+        kind: 'unknown',
+        choice: 'accepted',
+        boundary: 'old',
+      });
+      close();
+      const later = await relaunched(gmail, id);
+
+      expect(later.responses.state(invitation)).toMatchObject({
+        kind: 'unknown',
+        choice: 'accepted',
+      });
+
+      await later.responses.respond(invitation, 'declined', english);
+
+      expect(gmail.sends).toHaveLength(0);
+
+      await later.responses.respondAgain(invitation, 'declined', english);
+
+      expect(replyOf(gmail.sends.at(-1))).toContain(
+        'RECURRENCE-ID:20261113T130000Z',
+      );
+      expect(later.inbox.getSnapshot()).toMatchObject({
+        responses: [{ kind: 'sent', choice: 'declined', recurrence: original }],
+      });
+
+      later.close();
+    });
+
+    it('counts for the meeting at that wall-clock time, not one that starts at the misread instant', async () => {
+      expect.hasAssertions();
+      const { inbox, invitation, responses, close } = await invited(
+        undefined,
+        occurrence,
+      );
+      const { uid, sequence } = invitation;
+      const old = { uid, sequence, recurrence: misread };
+      await inbox.recordResponse(old, {
+        ...old,
+        kind: 'unknown',
+        choice: 'accepted',
+        boundary: 'old',
+      });
+      // 15:00 in Prague is 14:00 UTC, the instant the 14:00 meeting was misread as.
+      const nextHour = {
+        ...invitation,
+        details: {
+          ...invitation.details,
+          recurrence: misread,
+          recurrenceWallClock: misread + 60 * 60 * 1000,
+        },
+      };
+
+      expect(responses.state(invitation)).toMatchObject({ kind: 'unknown' });
+      expect(responses.state(nextHour)).toStrictEqual({ kind: 'unanswered' });
+
+      await responses.respond(nextHour, 'declined', english);
+
+      expect(responses.state(invitation)).toMatchObject({
+        kind: 'unknown',
+        choice: 'accepted',
+      });
+
+      close();
+    });
+  });
+
+  it('keeps an unknown delivery when the same series meeting arrives with its time in UTC', async () => {
+    expect.hasAssertions();
+    const { gmail, id, invitation, responses, close } = await invited(
+      undefined,
+      [...meeting, 'RECURRENCE-ID;TZID=Europe/Prague:20261113T140000'],
+    );
+    gmail.failSend({ lost: true });
+    await responses.respond(invitation, 'accepted', english);
+    close();
+    const sends = gmail.sends.length;
+    const later = await relaunched(gmail, id);
+    const { recurrenceWallClock: _inUtc, ...details } = invitation.details;
+    const inUtc = { ...invitation, details };
+
+    expect(later.responses.state(inUtc)).toMatchObject({
+      kind: 'unknown',
+      choice: 'accepted',
+    });
+
+    await later.responses.respond(inUtc, 'declined', english);
+
+    expect(gmail.sends).toHaveLength(sends);
+    // The meeting an hour later starts at 14:00 UTC, the wall-clock time of the answered one.
+    expect(
+      later.responses.state({
+        ...inUtc,
+        details: { ...details, recurrence: Date.UTC(2026, 10, 13, 14) },
+      }),
+    ).toStrictEqual({ kind: 'unanswered' });
+
+    later.close();
+  });
+
+  it('does not say a meeting moved from a time an older build may have misread', async () => {
+    expect.hasAssertions();
+    const { inbox, invitation, responses, close } = await invited();
+    const { uid, sequence, details } = invitation;
+    const answered = {
+      kind: 'sent' as const,
+      uid,
+      sequence: sequence - 1,
+      choice: 'accepted' as const,
+      start: { ...details.start, at: details.start.at + 60 * 60 * 1000 },
+      at: 0,
+    };
+    await inbox.recordResponse(answered, answered);
+
+    expect(responses.earlier(invitation)).toBeUndefined();
+
+    // An all-day time names no zone to misread.
+    const allDay = { ...answered.start, allDay: true };
+    await inbox.recordResponse(answered, { ...answered, start: allDay });
+
+    expect(responses.earlier(invitation)).toMatchObject({ start: allDay });
+
+    await inbox.recordResponse(answered, { ...answered, zoned: true });
+
+    expect(responses.earlier(invitation)).toMatchObject({ choice: 'accepted' });
+
+    close();
   });
 
   it('names the earlier answer to a revision that moved the meeting', async () => {

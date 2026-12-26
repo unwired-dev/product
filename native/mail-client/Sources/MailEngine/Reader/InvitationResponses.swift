@@ -7,6 +7,9 @@ public struct InvitationRecord: Codable, Equatable, Sendable {
   public let uid: String
   public let sequence: Int
   public let recurrence: Double?
+  // Set by the Expo and React Native apps, which misread some times before `zoned` marked them.
+  var recurrenceWallClock: Double?
+  var zoned: Bool?
   public let choice: InvitationChoice
   public let start, end: MeetingTime?
   public let message: String?
@@ -165,7 +168,9 @@ extension OutboxProcessor {
     if latest.sequence == event.sequence {
       return latest.at == nil ? .unknown(latest) : .sent(latest)
     }
-    if latest.at != nil, latest.start != nil, latest.start != event.start || latest.end != event.end
+    // An older build may have misread a time without the `zoned` mark; an all-day time names no zone.
+    if latest.at != nil, let start = latest.start, latest.zoned == true || start.allDay,
+      start != event.start || latest.end != event.end
     {
       return .updated(latest)
     }
@@ -228,7 +233,7 @@ extension OutboxProcessor {
       draft, at: date, provider: mailbox.provider, calendar: calendar, token: token)
     var answer = InvitationRecord(
       uid: event.uid, sequence: event.sequence, recurrence: event.recurrence,
-      choice: choice, start: event.start, end: event.end, message: source.id)
+      zoned: true, choice: choice, start: event.start, end: event.end, message: source.id)
     try await reader.requireCurrent()
     guard try sender(for: context) == mailbox else { throw DraftFailure.stale }
     if mailbox.provider == .imap {

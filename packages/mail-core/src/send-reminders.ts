@@ -19,6 +19,7 @@ import {
   reportPreference,
 } from './draft-sync.ts';
 import { ownerOf } from './drafts.ts';
+import { instantAt, wallClock } from './wall-clock.ts';
 
 // A Send Reminder: the Draft it belongs to, the Mail Profile that owns that Draft, the instant it is
 // due in milliseconds since the epoch and the time zone it was set in. It carries no Draft content
@@ -847,44 +848,6 @@ export function followReminderNotifications(
 }
 
 const dayLength = 86_400_000;
-
-// `at`'s date and time on the clocks of `timeZone`, counted as if they were UTC, or none in a time
-// zone the platform does not know. Effect's zoned DateTime reads the offset from the time zone's
-// name, which Hermes splits into parts ("GMT", "+", "01", …), so on the device it reads every
-// offset as zero; the date and time parts read the same everywhere.
-const wallClock = (timeZone: string) =>
-  Option.map(DateTime.zoneMakeNamed(timeZone), () => {
-    const format = new Intl.DateTimeFormat('en-US', {
-      timeZone,
-      hourCycle: 'h23',
-      year: 'numeric',
-      month: 'numeric',
-      day: 'numeric',
-      hour: 'numeric',
-      minute: 'numeric',
-    });
-    return (at: number) => {
-      const parts = new Map(
-        format
-          .formatToParts(at)
-          .map(({ type, value }) => [type, Number(value)]),
-      );
-      const part = (type: Intl.DateTimeFormatPartTypes) => parts.get(type) ?? 0;
-      return Date.UTC(
-        part('year'),
-        part('month') - 1,
-        part('day'),
-        part('hour'),
-        part('minute'),
-      );
-    };
-  });
-
-// The instant `clock` reads `wall` at, its offset taken where that instant falls.
-const instantAt = (clock: (at: number) => number, wall: number) => {
-  const guess = wall - (clock(wall) - wall);
-  return wall - (clock(guess) - guess);
-};
 
 const hourLength = 3_600_000;
 
