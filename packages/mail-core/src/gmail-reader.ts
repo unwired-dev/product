@@ -211,8 +211,9 @@ const withoutQuotedNames = (text: string) =>
 
 // Whether the text before the last address of the From header `from`, given without comments, holds
 // another mailbox: one in brackets, or a bare address before a separator. Only an `@` with space
-// before it can belong to a name, such as `Company @ Work`. A comment or folded line can leave that
-// space in an address too, so the name must have neither.
+// before it can belong to a name, such as `Company @ Work`, and only when no quoted text stands
+// before that space, as in `"maya" @localhost`. A comment or folded line can leave the space in an
+// address too, so the name must have neither.
 const namesAnotherMailbox = (before: string, from: string) => {
   const outside = withoutQuotedNames(before);
   const separator = Math.max(
@@ -223,7 +224,7 @@ const namesAnotherMailbox = (before: string, from: string) => {
   const listed = outside.slice(0, separator);
   return (
     /<[^<>@]*@[^<>]*>/u.test(outside) ||
-    /\S@|@\s*(?:\[|[^\s,;@]+\s*\.\S)/u.test(listed) ||
+    /\S@|""\s*@|@\s*(?:\[|[^\s,;@]+\s*\.\S)/u.test(listed) ||
     (listed.includes('@') &&
       (listed.includes('\n') || !withoutQuotedNames(from).startsWith(listed)))
   );

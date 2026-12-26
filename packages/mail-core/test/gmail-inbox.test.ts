@@ -260,6 +260,8 @@ describe('synchronizing a Gmail Inbox', () => {
       `real(a)@example.(b) invalid, ${other}`,
       `real @\r\n example.\r\n invalid, ${other}`,
       `real(comment)@localhost, ${other}`,
+      `"real" @localhost, ${other}`,
+      `"real" @ localhost; ${other}`,
       `real(comment)@[IPv6:2001:db8::1], "Acme <support>" ${other.slice(6)}`,
     ];
     // A comma in a name, a quoted name or a comment separates nothing.
