@@ -60,6 +60,7 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages {
       .replacing("1970-01-01", with: "1970-01-16")
   }
   func replace() { replaced = true }
+  func commitUnrelated() { revision += 1 }
   func reviseInvitation() {
     calendar = calendar?.replacing("SEQUENCE:1", with: "SEQUENCE:2")
   }
@@ -683,6 +684,79 @@ func respondingAgainAfterUnknownDeliveryNeedsConsent(provider: DeliveryProvider)
   #expect(spoken.count == 4 && spoken[3].hasPrefix("Accepted. "))
 }
 
+@Test(.hangLimit, arguments: ["", "pat"]) @MainActor
+func mailboxChangesDoNotDisturbAnInvitationResponse(query: String) async throws {
+  let vault = DeliveryFixture()
+  vault.answer = .unknown
+  let letters = Letters(calendar: invitation)
+  let worker = MailboxWorker(mailbox: letters, profile: "personal")
+  let (scene, observing) = try await openFirst(
+    worker, vault: vault, catalog: InterfaceCatalog(), query: query)
+  defer { observing.cancel() }
+  let reader = try #require(scene.inbox.presentation)
+  var spoken = [String]()
+  let response = InvitationResponse { spoken.append($0) }
+  let refreshing = Task { await response.refresh(reader: reader, in: scene) }
+  defer { refreshing.cancel() }
+  try await waitUntil { response.status == .unanswered }
+  func publish() async throws {
+    await letters.commitUnrelated()
+    let revision = await letters.revision
+    _ = try await worker.open(profile: "personal")
+    try await waitUntil { scene.inbox.snapshot?.coverage.first?.revision == revision }
+    try await waitUntil { (try? await reader.requireCurrent()) != nil }
+  }
+
+  // Nothing about the invitation changed.
+  try await publish()
+  #expect(spoken.isEmpty && response.status == .unanswered && response.failure == nil)
+
+  // Another window's response is known before the person confirms the repeat.
+  let first = try #require(
+    await {
+      await response.update(reader: reader, in: scene, choice: .accepted)
+      if case .unknown(let answer) = response.status { return answer }
+      return nil
+    }())
+  #expect(spoken.count == 1)
+  await response.cancelRepeat(reader: reader, in: scene)
+  response.asking = first
+  vault.evidence = [try #require(first.boundary)]
+  _ = try await scene.outbox?.checkResponse(reader)
+  try await publish()
+  #expect(response.asking == first && response.status == .unknown(first) && spoken.count == 1)
+  await response.cancelRepeat(reader: reader, in: scene)
+  guard case .sent = response.status else { Issue.record("The confirmation is missing"); return }
+  #expect(spoken.count == 2)
+
+  // The mailbox changes while a response is on its way.
+  vault.duringSubmit = {
+    do { try await publish() } catch { Issue.record(error) }
+    #expect(response.busy && response.choice == .declined && spoken.count == 2)
+  }
+  vault.answer = .response(GmailReply(status: 200, body: #"{"id":"sent"}"#))
+  await response.update(reader: reader, in: scene, choice: .declined)
+  guard case .sent(let answer) = response.status else {
+    Issue.record("Nothing was sent"); return
+  }
+  #expect(answer.choice == .declined && vault.submissions.count == 2 && spoken.count == 3)
+}
+
+@Test(.hangLimit) @MainActor func choiceDuringABackgroundReadIsSent() async throws {
+  let vault = DeliveryFixture()
+  let worker = MailboxWorker(mailbox: Letters(calendar: invitation), profile: "personal")
+  let (scene, observing) = try await openFirst(worker, vault: vault, catalog: InterfaceCatalog())
+  defer { observing.cancel() }
+  let reader = try #require(scene.inbox.presentation)
+  let response = InvitationResponse()
+  let refreshing = Task { await response.refresh(reader: reader, in: scene) }
+  defer { refreshing.cancel() }
+  while response.provider == nil { await Task.yield() }
+  await response.update(reader: reader, in: scene, choice: .accepted)
+  #expect(vault.submissions.count == 1)
+  guard case .sent = response.status else { Issue.record("The choice was lost"); return }
+}
+
 @Test(.hangLimit) @MainActor func closedMessageDoesNotRespondAgain() async throws {
   let vault = DeliveryFixture()
   vault.answer = .unknown
@@ -757,14 +831,17 @@ func respondingAgainAfterUnknownDeliveryNeedsConsent(provider: DeliveryProvider)
   #expect(vault.submissions.count == 1)
 }
 
-@Test(.hangLimit) @MainActor func repeatDuringANewerResponseFollowsItsOutcome() async throws {
+// The Inbox's first page lists a row without a revision, whose reader follows no commit. A search
+// result has one.
+@Test(.hangLimit, arguments: ["", "pat"]) @MainActor
+func repeatDuringANewerResponseFollowsItsOutcome(query: String) async throws {
   let vault = DeliveryFixture()
   vault.answer = .unknown
   let letters = Letters(calendar: invitation)
   let worker = MailboxWorker(mailbox: letters, profile: "personal")
-  // The reader of a search result follows each published commit.
   let (scene, observing) = try await openFirst(
-    worker, vault: vault, catalog: InterfaceCatalog(), query: "pat")
+    worker, vault: vault, catalog: InterfaceCatalog(), query: query)
+  #expect((scene.inbox.selected?.readerRevision == nil) == query.isEmpty)
   defer { observing.cancel() }
   let reader = try #require(scene.inbox.presentation)
   let asked = InvitationResponse()

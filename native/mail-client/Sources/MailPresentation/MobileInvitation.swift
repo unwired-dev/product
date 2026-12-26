@@ -198,6 +198,8 @@ struct InvitationNotice: Equatable {
   var asking: InvitationRecord?
   // What the card said when it was last read, so that VoiceOver hears each change once.
   @ObservationIgnored private var said: String?
+  // Counts the person's actions, whose outcome replaces a read that was already under way.
+  @ObservationIgnored private var actions = 0
   @ObservationIgnored private let announce: (String) -> Void
 
   init(
@@ -220,13 +222,60 @@ struct InvitationNotice: Equatable {
     return entry.state != .failed && entry.state != .unknown
   }
 
-  /// Reads the status, and again after each commit that the reader follows. One read ends before
-  /// the next begins.
+  /// Reads the status, and again after each commit to the mailbox. One read ends before the next
+  /// begins.
   func refresh(reader: MessageReader, in scene: MobileScene) async {
-    // A response keeps its own outcome, and a read must not replace the card under its open alert.
-    for await _ in Observations({ scene.inbox.readings }) where choice == nil && asking == nil {
-      await update(reader: reader, in: scene, background: true)
+    let commits = Observations { () -> [Int?] in
+      // A row with a revision refuses reads until its reader has followed the commit. The Inbox's
+      // first page lists rows without one, whose reader follows nothing.
+      let inbox = scene.inbox, row = inbox.selected
+      guard let row, row.readerRevision == nil else { return [inbox.readings] }
+      let coverage = inbox.snapshot?.coverage.first { $0.scope == row.id.thread.scope }
+      return [inbox.readings, coverage?.revision]
     }
+    var seen: [Int?]?
+    // A response keeps its own outcome, and a read must not replace the card under its open alert.
+    for await commit in commits where commit != seen && choice == nil && asking == nil {
+      seen = commit
+      await reread(reader: reader, in: scene)
+    }
+  }
+
+  /// Leaves the card as it is until the status is known, so that the person can act meanwhile.
+  private func reread(reader: MessageReader, in scene: MobileScene) async {
+    guard !busy, scene.inbox.presentation === reader else { return }
+    let started = actions
+    let next = await Result { try await current(reader: reader, in: scene) }
+    guard actions == started, asking == nil, !Task.isCancelled, scene.inbox.presentation === reader
+    else { return }
+    switch next {
+    case .success(let next):
+      choice = nil
+      failure = nil
+      status = next
+    case .failure(let error):
+      // A read that another commit overtook says nothing about the status already shown.
+      let reason = error as? DeliveryFailure
+      guard reason != nil || status == nil else { return }
+      choice = nil
+      failure = reason ?? .locked
+    }
+    speak(reader: reader, in: scene, acted: false)
+  }
+
+  private func current(
+    reader: MessageReader, in scene: MobileScene
+  ) async throws -> InvitationStatus {
+    if let outbox = scene.outbox {
+      provider = outbox.deliveryProvider(reader)
+      return try await outbox.invitationStatus(reader)
+    }
+    // The local transcript can read invitations but never submit or queue a reply.
+    try await reader.requireCurrent()
+    guard let mailbox = scene.readerMailbox, let event = reader.invitation else {
+      return .unavailable
+    }
+    return mailbox.canSend && event.invites(mailbox.address) ? .unanswered : .unavailable
   }
 
   /// Shows the Outbox's progress while a response is on its way.
@@ -259,41 +308,37 @@ struct InvitationNotice: Equatable {
   /// Cancelling the alert sends nothing, and shows what changed while it was open.
   func cancelRepeat(reader: MessageReader, in scene: MobileScene) async {
     asking = nil
-    await update(reader: reader, in: scene, background: true)
+    await reread(reader: reader, in: scene)
   }
 
-  /// `again` is the unknown response that the person agreed to repeat. A `background` read is not
-  /// the person's own action.
+  /// Acts for the person. `again` is the unknown response that they agreed to repeat.
   func update(
     reader: MessageReader, in scene: MobileScene, choice: InvitationChoice? = nil,
-    again: InvitationRecord? = nil, check: Bool = false, background: Bool = false
+    again: InvitationRecord? = nil, check: Bool = false
   ) async {
-    guard !busy, scene.inbox.presentation === reader, let mailbox = scene.readerMailbox,
-      let event = reader.invitation
+    guard !busy, scene.inbox.presentation === reader, scene.readerMailbox != nil,
+      reader.invitation != nil
     else { return }
+    actions += 1
     busy = true
     failure = nil
     self.choice = choice
     defer {
       busy = false
-      speak(reader: reader, in: scene, acted: !background)
+      speak(reader: reader, in: scene, acted: true)
     }
     do {
       let next: InvitationStatus
-      if let outbox = scene.outbox {
+      if let outbox = scene.outbox, choice != nil || check {
         provider = outbox.deliveryProvider(reader)
         if let choice {
           next = try await outbox.respond(choice, to: reader, again: again)
-        } else if check {
-          next = try await outbox.checkResponse(reader)
         } else {
-          next = try await outbox.invitationStatus(reader)
+          next = try await outbox.checkResponse(reader)
         }
       } else {
-        // The local transcript can read invitations but never submit or queue a reply.
-        try await reader.requireCurrent()
+        next = try await current(reader: reader, in: scene)
         guard choice == nil && !check else { throw DeliveryFailure.offline }
-        next = mailbox.canSend && event.invites(mailbox.address) ? .unanswered : .unavailable
       }
       guard scene.inbox.presentation === reader else { return }
       status = next

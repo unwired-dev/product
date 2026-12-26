@@ -298,6 +298,8 @@ mail server** for a reviewed provider, **The mail server** for any other.
   In the Swift client, **Respond Again** repeats only the unknown response that the alert
   asked about. If the response saved on this device has changed since, as from another
   window, it sends nothing and shows the current one. **Cancel** also shows it.
+  Otherwise the open card shows such a change at the mailbox's next update, without
+  replacing a response being sent or the card under the open alert.
   The frames fill **Respond Again** in graphite. The system
   [alert card](../DESIGN.md#known-frame-differences) does not, but it stacks the buttons
   as the frames do, because **Respond Again** is too long to sit beside **Cancel**.
