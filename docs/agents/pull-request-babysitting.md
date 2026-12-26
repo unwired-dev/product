@@ -68,10 +68,10 @@ repository adds:
 - A PR that builds on another unmerged PR is a stacked PR: create and update
   it with the `gh-stack` skill.
 - **Gate**: full-stop's "ready to merge" means full-send's merge gate, a
-  `proof` artifact that covers the final diff and every
-  [automatic merge](#automatic-merge) condition on the head, except that
-  CodeRabbit need not approve the head: the merger's 2-hour fallback covers
-  that once CodeRabbit has approved or requested changes on the PR. A PR with
+  `proof` artifact (or the full report in the body, if publishing failed) that
+  covers the final diff, and every [automatic merge](#automatic-merge)
+  condition on the head, except that CodeRabbit need not approve the
+  head: the merger's 2-hour fallback covers that once CodeRabbit has approved or requested changes on the PR. A PR with
   no such CodeRabbit review (none, or only comments) is not ready; report it as
   blocked on CodeRabbit.
 
