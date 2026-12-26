@@ -24,7 +24,7 @@ export type OutgoingSend = Readonly<{
   draft?: string;
 }>;
 
-export type OutgoingMessage = Readonly<{
+type OutgoingMessage = Readonly<{
   segments: readonly MessageSegment[];
   // The exact size of the assembled message in bytes, assets included.
   size: number;

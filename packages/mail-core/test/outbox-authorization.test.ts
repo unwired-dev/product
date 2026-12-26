@@ -9,7 +9,6 @@ import {
   outboxCopy,
   undoSendWindow,
 } from '@private-email/mail-core/outbox';
-import { boundaryOf } from '@private-email/mail-core/outgoing-message';
 import {
   createRegistration,
   mailboxesOf,
@@ -24,7 +23,9 @@ import {
 } from '@private-email/mail-core/testing/gmail-mailbox';
 import { createSyntheticVault } from '@private-email/mail-core/testing/registration-vault';
 
-import { present } from './draft-sync-fixture.ts';
+import { present } from './expectations.ts';
+import { conflictingSent, sentLists } from './outbox-fixture.ts';
+import { pauseGate } from './pause-gate-fixture.ts';
 
 // Native access verification gates provider writes independently of network reachability.
 async function offlineSender() {
@@ -159,15 +160,13 @@ async function offlineSender() {
     claims,
     setOnline,
     holdNextVerification: () => {
-      const started = Promise.withResolvers<undefined>();
-      const release = Promise.withResolvers<undefined>();
+      const gate = pauseGate();
       beforeVerification = async () => {
-        started.resolve(undefined);
-        await release.promise;
+        await gate.pass();
       };
       return {
-        started: started.promise,
-        release: () => release.resolve(undefined),
+        started: gate.reached,
+        release: gate.open,
       };
     },
   };
@@ -437,21 +436,8 @@ describe('outbox cache-only authorization recovery', () => {
       const phone = await offlineSender();
       let unsubscribe: (() => void) | undefined = undefined;
       try {
-        const admitted = present(
-          phone.drafts.getOutbox()[0],
-          'admitted message',
-        );
-        const boundary = present(
-          boundaryOf(admitted.message.segments),
-          'MIME boundary',
-        );
         // Conflicting Sent evidence retains the real accepted handoff as unknown.
-        const other = phone.gmail.deliver({
-          headers: {
-            'Content-Type': `multipart/alternative; boundary="${boundary}"`,
-          },
-        });
-        phone.gmail.label(other, 'SENT');
+        const other = conflictingSent(phone.gmail, phone.drafts);
         phone.gmail.failSend({ lost: true });
         phone.setOnline(true);
         vi.setSystemTime(Date.now() + undoSendWindow);
@@ -470,13 +456,7 @@ describe('outbox cache-only authorization recovery', () => {
           kind: 'ready',
           organize: true,
         });
-        const sentLists = () =>
-          phone.gmail.requests.filter(
-            ({ path, query }) =>
-              // oxlint-disable-next-line vitest/no-conditional-in-test -- Count only Sent-list provider requests for the lookup assertion.
-              path === 'messages' && query.get('labelIds') === 'SENT',
-          ).length;
-        const before = sentLists();
+        const before = sentLists(phone.gmail);
         expect(before).toBe(1);
         phone.setOnline(true);
         phone.verification.unavailable = true;
@@ -488,7 +468,7 @@ describe('outbox cache-only authorization recovery', () => {
         const { opens } = phone.requests;
         await recover(phone.outbox, phone.id);
         expect(phone.requests.opens).toBe(opens);
-        expect(sentLists()).toBe(before);
+        expect(sentLists(phone.gmail)).toBe(before);
         expect(phone.drafts.getOutbox()).toStrictEqual([unknown]);
         expect(phone.outbox.getSnapshot()).toMatchObject([
           { id: phone.id, state: 'unknown', check: 'idle' },
@@ -503,7 +483,7 @@ describe('outbox cache-only authorization recovery', () => {
         const { refreshes } = phone.synthetic.google;
         await vi.advanceTimersByTimeAsync(60_000);
         expect(phone.synthetic.google.refreshes).toBe(refreshes);
-        expect(sentLists()).toBe(before);
+        expect(sentLists(phone.gmail)).toBe(before);
         expect(phone.requests.submissions).toBe(1);
         phone.verification.unavailable = false;
         let rejections = 0;
@@ -516,7 +496,7 @@ describe('outbox cache-only authorization recovery', () => {
         await recover(phone.outbox, phone.id);
 
         expect(rejections).toBe(1);
-        expect(sentLists()).toBe(before);
+        expect(sentLists(phone.gmail)).toBe(before);
         expect(phone.drafts.getOutbox()).toStrictEqual([unknown]);
         expect(phone.outbox.getSnapshot()).toMatchObject([
           { id: phone.id, state: 'unknown', check: 'idle' },
@@ -530,13 +510,13 @@ describe('outbox cache-only authorization recovery', () => {
         ).toBeUndefined();
         await vi.advanceTimersByTimeAsync(60_000);
         expect(rejections).toBe(1);
-        expect(sentLists()).toBe(before);
+        expect(sentLists(phone.gmail)).toBe(before);
         expect(phone.gmail.sends).toHaveLength(1);
 
         unsubscribe();
         phone.gmail.setLabel(other, 'SENT', false);
         await expect(phone.outbox.check(phone.id)).resolves.toBe(true);
-        expect(sentLists()).toBe(before + 1);
+        expect(sentLists(phone.gmail)).toBe(before + 1);
         expect(phone.drafts.getOutbox()).toStrictEqual([]);
         expect(phone.outbox.getSnapshot()).toStrictEqual([]);
         expect(phone.gmail.sends).toHaveLength(1);

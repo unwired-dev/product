@@ -11,11 +11,7 @@ import type { NativeHostModule } from '../src/host.ts';
 import { createDrafts } from '../src/drafts.ts';
 import { createHost } from '../src/host.ts';
 import { undoSendWindow } from '../src/outbox.ts';
-import {
-  defaultProfile,
-  mailboxesOf,
-  profilesOf,
-} from '../src/registration.ts';
+import { defaultProfile, mailboxesOf } from '../src/registration.ts';
 import { typedBody } from '../src/responses.ts';
 import {
   createSyntheticDrafts,
@@ -32,17 +28,12 @@ import {
   syntheticMailboxes,
 } from '../src/testing/registration-vault.ts';
 import { reportingFixture } from './error-reporting-fixture.ts';
-
-const required = <Value>(value: Value | undefined): Value => {
-  if (value === undefined) {
-    throw new Error('Expected a value');
-  }
-  return value;
-};
+import { present } from './expectations.ts';
+import { pauseGate } from './pause-gate-fixture.ts';
 
 // The IMAP Inbox of a host's first Mailbox Connection.
 const imapInbox = (host: ReturnType<typeof createHost>) => {
-  const { inbox } = required(host.gmailMailboxes.getConnections()[0]);
+  const { inbox } = present(host.gmailMailboxes.getConnections()[0]);
   if (!('watch' in inbox)) {
     throw new Error('Expected an IMAP connection');
   }
@@ -52,7 +43,7 @@ const imapInbox = (host: ReturnType<typeof createHost>) => {
 // The message an IMAP Inbox lists with UID `uid`.
 const listedImap = (inbox: ReturnType<typeof imapInbox>, uid: number) => {
   const state = inbox.getSnapshot();
-  return required(
+  return present(
     state.kind === 'ready'
       ? state.messages.find((message) => message.uid === uid)
       : undefined,
@@ -65,21 +56,51 @@ const listedGmail = (
   id: string,
 ) => {
   const state = inbox.getSnapshot();
-  return required(
+  return present(
     state.kind === 'ready'
       ? state.messages.find((message) => message.id === id)
       : undefined,
   );
 };
 
-// A host over a native module whose vault, Gmail and Drafts are synthetic. Attachment reads wait
-// until native code cancels them by name; the counts are the native reads the host made.
 // The signed-in Product Account a Badge and sound choice is made under.
 function ownerOf(host: ReturnType<typeof syntheticHost>['host']) {
   const { snapshot } = host.registration.getSnapshot();
   return snapshot.kind === 'signed-out' ? '' : snapshot.productAccountId;
 }
 
+// One stored document of the signed-in account; while `locked`, reads reject.
+const documentStore = () => {
+  const storage = {
+    owner: 'account-synthetic-product-subject',
+    revision: 0,
+    document: null as string | null,
+    locked: false,
+  };
+  return {
+    storage,
+    open: () => {
+      const { locked, ...stored } = storage;
+      return locked
+        ? Promise.reject(new Error('locked'))
+        : Promise.resolve(stored);
+    },
+    commit: (owner: string, expectedRevision: number, document: string) => {
+      const revision = expectedRevision + 1;
+      Object.assign(storage, { owner, revision, document });
+      return Promise.resolve({ owner, revision });
+    },
+  };
+};
+
+// Private Sync that holds no records and commits none.
+const emptyPull = (owner: string) =>
+  Promise.resolve({ owner, records: [], unreadable: [] });
+const refusedPush = (owner: string) =>
+  Promise.resolve({ owner, committed: false });
+
+// A host over a native module whose vault, Gmail and Drafts are synthetic. Attachment reads wait
+// until native code cancels them by name; the counts are the native reads the host made.
 function syntheticHost(reporting?: NativeErrorReporting, productSync = false) {
   const gmail = createSyntheticGmail();
   const shared = createSyntheticDevice();
@@ -150,32 +171,33 @@ function syntheticHost(reporting?: NativeErrorReporting, productSync = false) {
     },
   };
   // The signed-in account's stored Pins.
-  const pinStorage = {
-    owner: 'account-synthetic-product-subject',
-    revision: 0,
-    document: null as string | null,
-  };
+  const pinStore = documentStore();
   // The signed-in account's stored compose preferences.
-  const composeStorage = {
-    owner: 'account-synthetic-product-subject',
-    revision: 0,
-    document: null as string | null,
-  };
-  // The signed-in account's stored Inbox preferences; while `locked`, reads reject.
-  const preferenceStorage = {
-    owner: 'account-synthetic-product-subject',
-    revision: 0,
-    document: null as string | null,
-    locked: false,
-  };
-  // While set, settings reads wait for it, as a slow native reply would.
+  const composeStore = documentStore();
+  // The signed-in account's stored Inbox preferences.
+  const preferenceStore = documentStore();
   const settingsGate: { held?: Promise<void>; started?: () => void } = {};
+  // Settings reads wait until released, as a slow native reply would.
+  const holdSettings = () => {
+    const { promise, resolve } = Promise.withResolvers<undefined>();
+    const started = Promise.withResolvers<undefined>();
+    settingsGate.held = promise;
+    settingsGate.started = () => started.resolve(undefined);
+    return {
+      started: started.promise,
+      release: () => {
+        settingsGate.held = undefined;
+        settingsGate.started = undefined;
+        resolve(undefined);
+      },
+    };
+  };
   const native: NativeHostModule = {
     ...vault,
     ...base,
     ...drafts.native,
-    ...required(drafts.sync),
-    ...required(drafts.delivery),
+    ...present(drafts.sync),
+    ...present(drafts.delivery),
     registration: () => {
       counts.registration += 1;
       return vault.registration();
@@ -218,84 +240,45 @@ function syntheticHost(reporting?: NativeErrorReporting, productSync = false) {
       Promise.resolve({ owner: 'account', revision: 0, document: null }),
     commitSavedSearches: (owner, expectedRevision) =>
       Promise.resolve({ owner, revision: expectedRevision + 1 }),
-    pullSavedSearches: (owner) =>
-      Promise.resolve({ owner, records: [], unreadable: [] }),
-    pushSavedSearch: (owner) => Promise.resolve({ owner, committed: false }),
+    pullSavedSearches: emptyPull,
+    pushSavedSearch: refusedPush,
     openMailTemplates: () =>
       Promise.resolve({ owner: 'account', revision: 0, document: null }),
     commitMailTemplates: (owner, expectedRevision) =>
       Promise.resolve({ owner, revision: expectedRevision + 1 }),
-    pullMailTemplates: (owner) =>
-      Promise.resolve({ owner, records: [], unreadable: [] }),
-    pushMailTemplate: (owner) => Promise.resolve({ owner, committed: false }),
+    pullMailTemplates: emptyPull,
+    pushMailTemplate: refusedPush,
     openSendReminders: () =>
       Promise.resolve({ owner: 'account', revision: 0, document: null }),
     commitSendReminders: (owner, expectedRevision) =>
       Promise.resolve({ owner, revision: expectedRevision + 1 }),
-    pullSendReminders: (owner) =>
-      Promise.resolve({ owner, records: [], unreadable: [] }),
-    pushSendReminder: (owner) => Promise.resolve({ owner, committed: false }),
+    pullSendReminders: emptyPull,
+    pushSendReminder: refusedPush,
 
     openBlockedSenders: () =>
       Promise.resolve({ owner: 'account', revision: 0, document: null }),
     commitBlockedSenders: (owner, expectedRevision) =>
       Promise.resolve({ owner, revision: expectedRevision + 1 }),
-    pullBlockedSenders: (owner) =>
-      Promise.resolve({ owner, records: [], unreadable: [] }),
-    pushBlockedSenders: (owner) => Promise.resolve({ owner, committed: false }),
-    openInboxPreferences: () =>
-      preferenceStorage.locked
-        ? Promise.reject(new Error('locked'))
-        : Promise.resolve({
-            owner: preferenceStorage.owner,
-            revision: preferenceStorage.revision,
-            document: preferenceStorage.document,
-          }),
-    commitInboxPreferences: (owner, expectedRevision, document) => {
-      Object.assign(preferenceStorage, {
-        owner,
-        revision: expectedRevision + 1,
-        document,
-      });
-      return Promise.resolve({ owner, revision: preferenceStorage.revision });
-    },
-    pullInboxPreferences: (owner) =>
-      Promise.resolve({ owner, records: [], unreadable: [] }),
-    pushInboxPreferences: (owner) =>
-      Promise.resolve({ owner, committed: false }),
+    pullBlockedSenders: emptyPull,
+    pushBlockedSenders: refusedPush,
+    openInboxPreferences: preferenceStore.open,
+    commitInboxPreferences: preferenceStore.commit,
+    pullInboxPreferences: emptyPull,
+    pushInboxPreferences: refusedPush,
     openReadingPreferences: () =>
       Promise.resolve({ owner: 'account', revision: 0, document: null }),
     commitReadingPreferences: (owner, expectedRevision) =>
       Promise.resolve({ owner, revision: expectedRevision + 1 }),
-    pullReadingPreferences: (owner) =>
-      Promise.resolve({ owner, records: [], unreadable: [] }),
-    pushReadingPreferences: (owner) =>
-      Promise.resolve({ owner, committed: false }),
-    openComposePreferences: () => Promise.resolve({ ...composeStorage }),
-    commitComposePreferences: (owner, expectedRevision, document) => {
-      Object.assign(composeStorage, {
-        owner,
-        revision: expectedRevision + 1,
-        document,
-      });
-      return Promise.resolve({ owner, revision: composeStorage.revision });
-    },
-    pullComposePreferences: (owner) =>
-      Promise.resolve({ owner, records: [], unreadable: [] }),
-    pushComposePreferences: (owner) =>
-      Promise.resolve({ owner, committed: false }),
-    openPins: () => Promise.resolve({ ...pinStorage }),
-    commitPins: (owner, expectedRevision, document) => {
-      Object.assign(pinStorage, {
-        owner,
-        revision: expectedRevision + 1,
-        document,
-      });
-      return Promise.resolve({ owner, revision: pinStorage.revision });
-    },
-    pullPins: (owner) =>
-      Promise.resolve({ owner, records: [], unreadable: [] }),
-    pushPins: (owner) => Promise.resolve({ owner, committed: false }),
+    pullReadingPreferences: emptyPull,
+    pushReadingPreferences: refusedPush,
+    openComposePreferences: composeStore.open,
+    commitComposePreferences: composeStore.commit,
+    pullComposePreferences: emptyPull,
+    pushComposePreferences: refusedPush,
+    openPins: pinStore.open,
+    commitPins: pinStore.commit,
+    pullPins: emptyPull,
+    pushPins: refusedPush,
     notificationSettings: async () => {
       settingsGate.started?.();
       await settingsGate.held;
@@ -383,11 +366,10 @@ function syntheticHost(reporting?: NativeErrorReporting, productSync = false) {
     shared,
     imapServers,
     attachments: attachments.promise,
-    held,
     cancelled,
     counts,
     notified,
-    preferenceStorage,
+    preferenceStorage: preferenceStore.storage,
     titles,
     badges,
     badgeWrites,
@@ -398,9 +380,46 @@ function syntheticHost(reporting?: NativeErrorReporting, productSync = false) {
     sweeps,
     draftStorage: drafts,
     notificationActions,
-    settingsGate,
+    holdSettings,
   };
 }
+
+// Signs in with Google and loads one connected Gmail mailbox.
+const connectGmail = async ({
+  registration,
+  gmailMailboxes,
+}: ReturnType<typeof createHost>) => {
+  await registration.register('google');
+  await registration.addMailbox();
+  await gmailMailboxes.load();
+  return present(gmailMailboxes.getSnapshot()[0]);
+};
+
+// A synthetic host with one IMAP connection, whose controlled server has an Archive folder.
+const connectedImapHost = async () => {
+  const synthetic = syntheticHost(undefined, true);
+  const { host, shared } = synthetic;
+  const imap = createSyntheticImap();
+  imap.addFolder('Archive', ['archive']);
+  await host.registration.register('google');
+  await host.registration.connectImap({
+    address: 'alex@example.invalid',
+    host: 'imap.example.invalid',
+    port: 993,
+    username: 'alex',
+    password: shared.imap.password,
+    smtp: {
+      host: 'smtp.example.invalid',
+      port: 465,
+      security: 'tls',
+      username: 'alex',
+    },
+  });
+  const mailbox = present(
+    mailboxesOf(host.registration.getSnapshot().snapshot)[0],
+  );
+  return { ...synthetic, imap, mailbox };
+};
 
 // A synthetic host following notification actions, with an answerable and a removable message in
 // its Gmail Inbox, previews on, and the Drafts, Open Draft requests and admitted replies it holds.
@@ -417,7 +436,7 @@ async function replyingHost() {
   await host.gmailMailboxes.load();
   await host.notifications.request();
   await host.notifications.setPreviews(true);
-  const mailbox = required(
+  const mailbox = present(
     mailboxesOf(host.registration.getSnapshot().snapshot)[0],
   );
   const opened: unknown[] = [];
@@ -441,7 +460,7 @@ async function replyingHost() {
   const named = {
     account: 'account-synthetic-product-subject',
     connection: mailbox.id,
-    epoch: required(mailbox.epoch),
+    epoch: present(mailbox.epoch),
   };
   const reply = (id: string, message: string, text: string) =>
     synthetic.notificationActions.send({
@@ -475,13 +494,10 @@ describe('the host assembly', () => {
     const { host, gmail, attachments, cancelled, counts } = syntheticHost();
     expect(counts.lookups).toBe(0);
     const id = gmail.deliver({ content: { text: 'Notes attached.' } });
-    await host.registration.register('google');
-    await host.registration.addMailbox();
-    await host.gmailMailboxes.load();
-    const inbox = required(host.gmailMailboxes.getSnapshot()[0]?.inbox);
+    const { inbox } = await connectGmail(host);
     const close = inbox.retainMessage(id);
     await inbox.readMessage(id);
-    const locator = required(inbox.messageAttachments(id)?.[0]?.locator);
+    const locator = present(inbox.messageAttachments(id)?.[0]?.locator);
     const download = inbox.downloadAttachment(id, locator);
     const request = await attachments;
     inbox.cancelAttachment(id, locator);
@@ -493,9 +509,7 @@ describe('the host assembly', () => {
   it("asks Gmail nothing on activation while Gmail's usage limit pauses the mailbox until its time", async () => {
     expect.hasAssertions();
     const { host, native, gmail } = syntheticHost();
-    await host.registration.register('google');
-    await host.registration.addMailbox();
-    await host.gmailMailboxes.load();
+    await connectGmail(host);
     const until = new Date(Date.now() + 3_600_000).toISOString();
     gmail.fail({
       status: 429,
@@ -510,16 +524,13 @@ describe('the host assembly', () => {
     expect(refreshed).not.toHaveBeenCalled();
     expect(gmail.requests).toHaveLength(requests);
     // Closing the Inbox ends the pause and its wait.
-    required(host.gmailMailboxes.getSnapshot()[0]?.inbox).forget();
+    present(host.gmailMailboxes.getSnapshot()[0]?.inbox).forget();
   });
 
   it('posts New Mail Notifications only for a connection turned on, with generic content until previews are chosen', async () => {
     expect.hasAssertions();
     const { host, gmail, notified, titles } = syntheticHost(undefined, true);
-    await host.registration.register('google');
-    await host.registration.addMailbox();
-    await host.gmailMailboxes.load();
-    const connection = required(host.gmailMailboxes.getSnapshot()[0]).id;
+    const { id: connection } = await connectGmail(host);
 
     // Off by default.
     gmail.deliver({ subject: 'Before notifications' });
@@ -528,7 +539,7 @@ describe('the host assembly', () => {
     const account = host.registration.getSnapshot().snapshot;
     const scope = {
       account: 'account-synthetic-product-subject',
-      epoch: required(required(mailboxesOf(account)[0]).epoch),
+      epoch: present(present(mailboxesOf(account)[0]).epoch),
     };
     // Without permission nothing is posted.
     gmail.deliver({ subject: 'Before permission' });
@@ -601,10 +612,7 @@ describe('the host assembly', () => {
       true,
     );
     preferenceStorage.locked = true;
-    await host.registration.register('google');
-    await host.registration.addMailbox();
-    await host.gmailMailboxes.load();
-    const connection = required(host.gmailMailboxes.getSnapshot()[0]).id;
+    const { id: connection } = await connectGmail(host);
     await host.registration.notifyMailbox(connection, true);
     await host.notifications.request();
     gmail.deliver({ subject: 'While unread' });
@@ -628,43 +636,31 @@ describe('the host assembly', () => {
 
   it('posts nothing that was pending when a newer read of the Inbox preferences fails', async () => {
     expect.hasAssertions();
-    const { host, gmail, notified, preferenceStorage, settingsGate } =
+    const { host, gmail, notified, preferenceStorage, holdSettings } =
       syntheticHost(undefined, true);
-    await host.registration.register('google');
-    await host.registration.addMailbox();
-    await host.gmailMailboxes.load();
-    const connection = required(host.gmailMailboxes.getSnapshot()[0]).id;
+    const { id: connection } = await connectGmail(host);
     await host.registration.notifyMailbox(connection, true);
     await host.notifications.request();
 
     // Read while its preferences can be, it waits for the notification settings.
-    const settings = Promise.withResolvers<undefined>();
-    const reading = Promise.withResolvers<undefined>();
-    settingsGate.held = settings.promise;
-    settingsGate.started = () => {
-      reading.resolve(undefined);
-    };
+    const gate = holdSettings();
     gmail.deliver({ subject: 'Pending' });
     const loading = host.gmailMailboxes.load();
-    await reading.promise;
+    await gate.started;
     preferenceStorage.locked = true;
     await host.inboxPreferences.load();
-    settingsGate.held = undefined;
-    settings.resolve(undefined);
+    gate.release();
     await loading;
     expect(notified).toStrictEqual([]);
   });
 
   it('mutes a connection another Trusted Device hid while its next new mail waited to post', async () => {
     expect.hasAssertions();
-    const { host, native, gmail, notified, settingsGate } = syntheticHost(
+    const { host, native, gmail, notified, holdSettings } = syntheticHost(
       undefined,
       true,
     );
-    await host.registration.register('google');
-    await host.registration.addMailbox();
-    await host.gmailMailboxes.load();
-    const connection = required(host.gmailMailboxes.getSnapshot()[0]).id;
+    const { id: connection } = await connectGmail(host);
     await host.registration.notifyMailbox(connection, true);
     await host.notifications.request();
     gmail.deliver({ subject: 'Shown' });
@@ -675,15 +671,10 @@ describe('the host assembly', () => {
 
     // Another device hides the connection while the notification settings are read; only
     // Private Sync carries the hide here.
-    const settings = Promise.withResolvers<undefined>();
-    const reading = Promise.withResolvers<undefined>();
-    settingsGate.held = settings.promise;
-    settingsGate.started = () => {
-      reading.resolve(undefined);
-    };
+    const gate = holdSettings();
     gmail.deliver({ subject: 'Hidden elsewhere' });
     const loading = host.gmailMailboxes.load();
-    await reading.promise;
+    await gate.started;
     const preferences = JSON.stringify({
       profile: defaultProfile,
       fields: {
@@ -704,8 +695,7 @@ describe('the host assembly', () => {
         unreadable: [],
       }),
     );
-    settingsGate.held = undefined;
-    settings.resolve(undefined);
+    gate.release();
     await loading;
     expect(notified).toHaveLength(1);
   });
@@ -713,10 +703,7 @@ describe('the host assembly', () => {
   it('posts nothing while Private Sync cannot tell whether another Trusted Device hid the connection', async () => {
     expect.hasAssertions();
     const { host, native, gmail, notified } = syntheticHost(undefined, true);
-    await host.registration.register('google');
-    await host.registration.addMailbox();
-    await host.gmailMailboxes.load();
-    const connection = required(host.gmailMailboxes.getSnapshot()[0]).id;
+    const { id: connection } = await connectGmail(host);
     await host.registration.notifyMailbox(connection, true);
     await host.notifications.request();
     const pull = vi.spyOn(native, 'pullInboxPreferences');
@@ -764,9 +751,7 @@ describe('the host assembly', () => {
     gmail.deliver({ subject: 'Unread', unread: true });
     const read = gmail.deliver({ subject: 'Read me', unread: true });
     gmail.deliver({ subject: 'Already read', unread: false });
-    await host.registration.register('google');
-    await host.registration.addMailbox();
-    await host.gmailMailboxes.load();
+    await connectGmail(host);
     step('listed while off');
     // Chosen without permission, the choice is kept and the badge stays off until allowed.
     await host.notifications.setBadge('inbox');
@@ -774,7 +759,7 @@ describe('the host assembly', () => {
     await host.notifications.request();
     step('allowed');
     // Reading, archiving and new mail from a synchronization change the count.
-    const { inbox } = required(host.gmailMailboxes.getSnapshot()[0]);
+    const { inbox } = present(host.gmailMailboxes.getSnapshot()[0]);
     await inbox.organize(listedGmail(inbox, read), gmailAction.read);
     step('read');
     const arrived = gmail.deliver({ subject: 'Arrived', unread: true });
@@ -794,7 +779,7 @@ describe('the host assembly', () => {
     step('off');
     await host.notifications.setBadge('inbox');
     step('on');
-    const { id: connection } = required(host.gmailMailboxes.getSnapshot()[0]);
+    const { id: connection } = present(host.gmailMailboxes.getSnapshot()[0]);
     await host.registration.removeMailbox(connection);
     step('removed');
     // Each count was set once, when it changed; the choice stayed on this device.
@@ -828,9 +813,7 @@ describe('the host assembly', () => {
     };
     await host.start();
     gmail.deliver({ subject: 'Unread', unread: true });
-    await host.registration.register('google');
-    await host.registration.addMailbox();
-    await host.gmailMailboxes.load();
+    await connectGmail(host);
     await host.notifications.request();
     await host.notifications.setBadge('inbox');
     badges.splice(0);
@@ -845,12 +828,7 @@ describe('the host assembly', () => {
     await host.gmailMailboxes.load();
     step('arrived while off');
     // Moved to a Profile whose switch is on, its mail counts again.
-    await host.registration.createProfile('Work');
-    const work = required(
-      profilesOf(host.registration.getSnapshot().snapshot).find(
-        ({ name }) => name === 'Work',
-      ),
-    ).id;
+    const work = present(await host.registration.createProfile('Work'));
     await host.registration.moveMailbox(
       syntheticMailboxes['alex@example.invalid'],
       work,
@@ -889,17 +867,10 @@ describe('the host assembly', () => {
     host.followBadge();
     await host.start();
     gmail.deliver({ subject: 'Unread', unread: true });
-    await host.registration.register('google');
-    await host.registration.addMailbox();
-    await host.gmailMailboxes.load();
+    await connectGmail(host);
     await host.notifications.request();
     await host.notifications.setBadge('inbox');
-    await host.registration.createProfile('Work');
-    const work = required(
-      profilesOf(host.registration.getSnapshot().snapshot).find(
-        ({ name }) => name === 'Work',
-      ),
-    ).id;
+    const work = present(await host.registration.createProfile('Work'));
     await host.registration.moveMailbox(
       syntheticMailboxes['alex@example.invalid'],
       work,
@@ -964,9 +935,7 @@ describe('the host assembly', () => {
     host.followBadge();
     await host.start();
     gmail.deliver({ subject: 'Unread', unread: true });
-    await host.registration.register('google');
-    await host.registration.addMailbox();
-    await host.gmailMailboxes.load();
+    await connectGmail(host);
     await host.notifications.request();
     await host.notifications.setBadge('inbox');
     // The write of 2 is still running, and the next settings read waits, as the person signs out.
@@ -1023,10 +992,7 @@ describe('the host assembly', () => {
     expect.hasAssertions();
     const notes = vi.spyOn(console, 'log').mockReturnValue(undefined);
     const { host, gmail, notified } = syntheticHost(undefined, true);
-    await host.registration.register('google');
-    await host.registration.addMailbox();
-    await host.gmailMailboxes.load();
-    const connection = required(host.gmailMailboxes.getSnapshot()[0]).id;
+    const { id: connection } = await connectGmail(host);
     await host.registration.notifyMailbox(connection, true);
     gmail.deliver({ subject: 'Before permission' });
     await host.gmailMailboxes.load();
@@ -1074,13 +1040,13 @@ describe('the host assembly', () => {
     const read = gmail.deliver({ subject: 'Read me', unread: true });
     const kept = gmail.deliver({ subject: 'Keep me', unread: true });
     await host.gmailMailboxes.load();
-    const mailbox = required(
+    const mailbox = present(
       mailboxesOf(host.registration.getSnapshot().snapshot)[0],
     );
     const named = {
       account: 'account-synthetic-product-subject',
       connection: mailbox.id,
-      epoch: required(mailbox.epoch),
+      epoch: present(mailbox.epoch),
     };
     // A notification can launch a fresh host before Registration restores the saved account.
     const launched = createHost(() => native);
@@ -1160,7 +1126,7 @@ describe('the host assembly', () => {
         { kind: 'paragraph', spans: [{ text: 'See you then.' }] },
       ],
     });
-    const draft = required(queued).id;
+    const draft = present(queued).id;
     expect(replied).toStrictEqual([
       {
         ...named,
@@ -1214,7 +1180,7 @@ describe('the host assembly', () => {
     } = await replyingHost();
 
     await reply('reply', answered, 'Thursday works.');
-    const undone = required(host.outbox.getSnapshot()[0]).id;
+    const undone = present(host.outbox.getSnapshot()[0]).id;
     await notificationActions.send({
       id: 'undo',
       ...named,
@@ -1233,7 +1199,7 @@ describe('the host assembly', () => {
     });
 
     await reply('again', answered, 'Thursday still works.');
-    const sending = required(host.outbox.getSnapshot()[0]).id;
+    const sending = present(host.outbox.getSnapshot()[0]).id;
     await vi.advanceTimersByTimeAsync(10_000);
     expect(withdrawn).toContain(`${named.connection}.reply.${sending}`);
   });
@@ -1252,7 +1218,7 @@ describe('the host assembly', () => {
     } = await replyingHost();
 
     await reply('reply', answered, 'Thursday works.');
-    const draft = required(host.outbox.getSnapshot()[0]).id;
+    const draft = present(host.outbox.getSnapshot()[0]).id;
     draftStorage.failNextCommit('unavailable');
     await notificationActions.send({
       id: 'undo',
@@ -1289,7 +1255,7 @@ describe('the host assembly', () => {
     } = await replyingHost();
 
     await reply('reply', answered, 'Thursday works.');
-    const draft = required(host.outbox.getSnapshot()[0]).id;
+    const draft = present(host.outbox.getSnapshot()[0]).id;
     vi.setSystemTime(Date.now() + undoSendWindow);
     // Gmail takes the reply but its answer is lost, and the opportunity ends before a Sent check.
     gmail.failSend({ lost: true });
@@ -1349,15 +1315,13 @@ describe('the host assembly', () => {
     const { host, native, answered, reply, drafts } = await replyingHost();
     // The reply's save waits once the Draft exists, while another editor changes it.
     const commit = native.commitDrafts;
-    const saving = Promise.withResolvers<undefined>();
-    const held = Promise.withResolvers<undefined>();
+    const gate = pauseGate();
     const { create } = host.drafts;
     host.drafts.create = async (...args) => {
       const id = await create(...args);
       vi.spyOn(native, 'commitDrafts').mockImplementationOnce(
         async (...saved) => {
-          saving.resolve(undefined);
-          await held.promise;
+          await gate.pass();
           return commit(...saved);
         },
       );
@@ -1365,13 +1329,13 @@ describe('the host assembly', () => {
     };
 
     const replying = reply('reply', answered, 'Thursday works.');
-    await saving.promise;
+    await gate.reached;
     const editing = host.drafts.fill(
-      required(drafts()[0]).id,
+      present(drafts()[0]).id,
       (each) => ({ ...each, subject: 'Mine' }),
       [],
     );
-    held.resolve(undefined);
+    gate.open();
     await Promise.all([replying, editing]);
     expect({
       outbox: host.outbox.getSnapshot(),
@@ -1398,7 +1362,7 @@ describe('the host assembly', () => {
     await host.gmailMailboxes.load();
 
     await reply('gone', gone, 'Is this still on?');
-    const saved = required(drafts()[0]);
+    const saved = present(drafts()[0]);
     expect({
       body: saved.body,
       outbox: host.outbox.getSnapshot(),
@@ -1428,12 +1392,7 @@ describe('the host assembly', () => {
     ]);
     // Asked again once a composer leaves, it follows the connection's Profile, and a removed
     // connection opens nothing.
-    await host.registration.createProfile('Work');
-    const work = required(
-      profilesOf(host.registration.getSnapshot().snapshot).find(
-        ({ name }) => name === 'Work',
-      ),
-    ).id;
+    const work = present(await host.registration.createProfile('Work'));
     await host.registration.moveMailbox(named.connection, work);
     expect(reopened.profile()).toBe(work);
     await host.registration.removeMailbox(named.connection);
@@ -1448,7 +1407,7 @@ describe('the host assembly', () => {
     const earlier = createDrafts(draftStorage.native, host.registration);
     await earlier.load();
     const create = async () =>
-      required(
+      present(
         await earlier.create({
           id: named.connection,
           address: 'alex@example.invalid',
@@ -1474,12 +1433,7 @@ describe('the host assembly', () => {
     });
     // Asked again once a composer leaves, it follows the connection's Profile, and a removed
     // connection opens nothing.
-    await host.registration.createProfile('Work');
-    const work = required(
-      profilesOf(host.registration.getSnapshot().snapshot).find(
-        ({ name }) => name === 'Work',
-      ),
-    ).id;
+    const work = present(await host.registration.createProfile('Work'));
     await host.registration.moveMailbox(named.connection, work);
     expect(reopened.profile()).toBe(work);
     await host.registration.removeMailbox(named.connection);
@@ -1516,7 +1470,7 @@ describe('the host assembly', () => {
           host.outbox.getSnapshot().filter(({ state }) => state === 'waiting'),
         ).toStrictEqual([]);
       });
-      return required(host.outbox.getSnapshot().at(-1));
+      return present(host.outbox.getSnapshot().at(-1));
     };
 
     // The toast tells while the app is active.
@@ -1596,27 +1550,8 @@ describe('the host assembly', () => {
     onTestFinished(() => {
       vi.useRealTimers();
     });
-    const { host, shared, imapServers, notified, notificationActions } =
-      syntheticHost(undefined, true);
-    const imap = createSyntheticImap();
-    imap.addFolder('Archive', ['archive']);
-    await host.registration.register('google');
-    await host.registration.connectImap({
-      address: 'alex@example.invalid',
-      host: 'imap.example.invalid',
-      port: 993,
-      username: 'alex',
-      password: shared.imap.password,
-      smtp: {
-        host: 'smtp.example.invalid',
-        port: 465,
-        security: 'tls',
-        username: 'alex',
-      },
-    });
-    const mailbox = required(
-      mailboxesOf(host.registration.getSnapshot().snapshot)[0],
-    );
+    const { host, imap, imapServers, mailbox, notified, notificationActions } =
+      await connectedImapHost();
     imapServers[mailbox.id] = imap.native;
     await host.gmailMailboxes.load();
     await host.notifications.request();
@@ -1647,7 +1582,7 @@ describe('the host assembly', () => {
     const named = {
       account: 'account-synthetic-product-subject',
       connection: mailbox.id,
-      epoch: required(mailbox.epoch),
+      epoch: present(mailbox.epoch),
     };
     await notificationActions.send({
       id: 'archive',
@@ -1669,30 +1604,11 @@ describe('the host assembly', () => {
 
   it('carries a Pin with its IMAP message across a move and its Undo, and drops it where the server reports no new UID', async () => {
     expect.hasAssertions();
-    const { host, shared, imapServers } = syntheticHost(undefined, true);
-    const imap = createSyntheticImap();
-    imap.addFolder('Archive', ['archive']);
+    const { host, imap, imapServers, mailbox } = await connectedImapHost();
     // What the server reports of a move's COPYUID, and what happens once it moved a message.
     let reported = (receipt: unknown) => receipt;
     let afterMove = () => undefined;
     let { commitMailbox } = imap.native;
-    await host.registration.register('google');
-    await host.registration.connectImap({
-      address: 'alex@example.invalid',
-      host: 'imap.example.invalid',
-      port: 993,
-      username: 'alex',
-      password: shared.imap.password,
-      smtp: {
-        host: 'smtp.example.invalid',
-        port: 465,
-        security: 'tls',
-        username: 'alex',
-      },
-    });
-    const mailbox = required(
-      mailboxesOf(host.registration.getSnapshot().snapshot)[0],
-    );
     imapServers[mailbox.id] = {
       ...imap.native,
       imapMove: async (...args) => {
@@ -1717,7 +1633,7 @@ describe('the host assembly', () => {
     await host.pins.pin(mailbox.id, `7.${kept}.INBOX`);
     await host.pins.pin(mailbox.id, `7.${dropped}.INBOX`);
     const stored = await pinned();
-    const { pinnedAt } = required(stored?.[0]);
+    const { pinnedAt } = present(stored?.[0]);
 
     await inbox.organize(listed(kept), {
       kind: 'archive',
@@ -1765,7 +1681,7 @@ describe('the host assembly', () => {
     await host.pins.unpin(mailbox.id, '7.4.INBOX');
     await host.pins.pin(mailbox.id, `7.${conflicted}.INBOX`);
     const repinned = await pinned();
-    const conflictedPin = required(repinned?.[0]);
+    const conflictedPin = present(repinned?.[0]);
     await inbox.organize(listed(conflicted), {
       kind: 'archive',
       destination: 'Archive',
@@ -1779,32 +1695,14 @@ describe('the host assembly', () => {
 
   it('posts nothing for a connection turned off or removed while posting waited, and groups a moved one under its new Profile', async () => {
     expect.hasAssertions();
-    const { host, native, gmail, notified, settingsGate } = syntheticHost(
+    const { host, native, gmail, notified, holdSettings } = syntheticHost(
       undefined,
       true,
     );
-    await host.registration.register('google');
-    await host.registration.addMailbox();
-    await host.gmailMailboxes.load();
-    const connection = required(host.gmailMailboxes.getSnapshot()[0]).id;
+    const { id: connection } = await connectGmail(host);
     await host.notifications.request();
     await host.registration.notifyMailbox(connection, true);
-    const held = () => {
-      const { promise, resolve } = Promise.withResolvers<undefined>();
-      const started = Promise.withResolvers<undefined>();
-      settingsGate.held = promise;
-      settingsGate.started = () => started.resolve(undefined);
-      return {
-        started: started.promise,
-        release: () => {
-          settingsGate.held = undefined;
-          settingsGate.started = undefined;
-          resolve(undefined);
-        },
-      };
-    };
-
-    let gate = held();
+    let gate = holdSettings();
     gmail.deliver({ subject: 'Turned off meanwhile' });
     let loading = host.gmailMailboxes.load();
     await gate.started;
@@ -1815,13 +1713,8 @@ describe('the host assembly', () => {
     // Moved to another Profile meanwhile, it groups with that Profile's notifications.
     await host.registration.notifyMailbox(connection, true);
     await host.notifications.setPreviews(true);
-    await host.registration.createProfile('Work');
-    const work = required(
-      profilesOf(host.registration.getSnapshot().snapshot).find(
-        ({ name }) => name === 'Work',
-      ),
-    ).id;
-    gate = held();
+    const work = present(await host.registration.createProfile('Work'));
+    gate = holdSettings();
     gmail.deliver({ subject: 'Moved meanwhile' });
     loading = host.gmailMailboxes.load();
     await gate.started;
@@ -1833,26 +1726,19 @@ describe('the host assembly', () => {
     ]);
 
     // Moved again while its Inbox preferences synchronize, it groups with the Profile it is in then.
-    await host.registration.createProfile('Personal');
-    const personal = required(
-      profilesOf(host.registration.getSnapshot().snapshot).find(
-        ({ name }) => name === 'Personal',
-      ),
-    ).id;
-    const pulling = Promise.withResolvers<undefined>();
-    const pulled = Promise.withResolvers<undefined>();
+    const personal = present(await host.registration.createProfile('Personal'));
+    const pullGate = pauseGate();
     vi.spyOn(native, 'pullInboxPreferences').mockImplementationOnce(
       async (owner) => {
-        pulling.resolve(undefined);
-        await pulled.promise;
+        await pullGate.pass();
         return { owner, records: [], unreadable: [] };
       },
     );
     gmail.deliver({ subject: 'Moved while synchronizing' });
     loading = host.gmailMailboxes.load();
-    await pulling.promise;
+    await pullGate.reached;
     await host.registration.moveMailbox(connection, personal);
-    pulled.resolve(undefined);
+    pullGate.open();
     await loading;
     expect(notified.at(-1)).toStrictEqual(
       expect.objectContaining({
@@ -1861,7 +1747,7 @@ describe('the host assembly', () => {
       }),
     );
 
-    gate = held();
+    gate = holdSettings();
     gmail.deliver({ subject: 'Removed meanwhile' });
     loading = host.gmailMailboxes.load();
     await gate.started;
@@ -1876,7 +1762,7 @@ describe('the host assembly', () => {
     const { host } = syntheticHost(undefined, true);
     await host.registration.register('google');
     await host.registration.addMailbox();
-    const connection = required(
+    const connection = present(
       mailboxesOf(host.registration.getSnapshot().snapshot)[0],
     ).id;
     const section = () =>
@@ -1900,12 +1786,7 @@ describe('the host assembly', () => {
 
     // Hidden again, then hidden in Work after a move there, it is removed with Work.
     await hide(defaultProfile);
-    await host.registration.createProfile('Work');
-    const work = required(
-      profilesOf(host.registration.getSnapshot().snapshot).find(
-        ({ name }) => name === 'Work',
-      ),
-    ).id;
+    const work = present(await host.registration.createProfile('Work'));
     await host.registration.moveMailbox(connection, work);
     await hide(work);
     await host.registration.removeProfile(work, [connection]);
@@ -1924,31 +1805,25 @@ describe('the host assembly', () => {
 
   it('keeps a background freshness opportunity alive until notification posting settles', async () => {
     expect.hasAssertions();
-    const { host, gmail, notified, settingsGate } = syntheticHost(
+    const { host, gmail, notified, holdSettings } = syntheticHost(
       undefined,
       true,
     );
-    await host.registration.register('google');
-    await host.registration.addMailbox();
-    await host.gmailMailboxes.load();
-    const connection = required(host.gmailMailboxes.getSnapshot()[0]).id;
+    const { id: connection } = await connectGmail(host);
     await host.notifications.request();
     await host.registration.notifyMailbox(connection, true);
-    const held = Promise.withResolvers<undefined>();
-    const started = Promise.withResolvers<undefined>();
-    settingsGate.held = held.promise;
-    settingsGate.started = () => started.resolve(undefined);
+    const gate = holdSettings();
     gmail.deliver({ subject: 'Background arrival' });
     let completed = false;
     const refreshing = (async () => {
       await host.freshness.refresh();
       completed = true;
     })();
-    await started.promise;
+    await gate.started;
     // A registration round can complete independently while notification settings still wait.
     await host.registration.restore();
     expect(completed).toBe(false);
-    held.resolve(undefined);
+    gate.release();
     await refreshing;
     expect(notified).toHaveLength(1);
     expect(completed).toBe(true);
@@ -1961,10 +1836,7 @@ describe('the host assembly', () => {
     try {
       await host.errorReporting.load();
       await host.errorReporting.setEnabled(true);
-      await host.registration.register('google');
-      await host.registration.addMailbox();
-      await host.gmailMailboxes.load();
-      const inbox = required(host.gmailMailboxes.getSnapshot()[0]?.inbox);
+      const { inbox } = await connectGmail(host);
       vi.spyOn(native, 'gmailSend').mockResolvedValue({
         status: 503,
         body: 'private mail subject',
@@ -2002,7 +1874,6 @@ describe('the host assembly', () => {
       ).toHaveLength(before);
     } finally {
       host.errorReporting.dispose();
-      vi.restoreAllMocks();
     }
   });
 
@@ -2014,10 +1885,7 @@ describe('the host assembly', () => {
     try {
       await host.errorReporting.load();
       await host.errorReporting.setEnabled(true);
-      await host.registration.register('google');
-      await host.registration.addMailbox();
-      await host.gmailMailboxes.load();
-      const inbox = required(host.gmailMailboxes.getSnapshot()[0]?.inbox);
+      const { inbox } = await connectGmail(host);
       // Stacks read as release bundle coordinates, as Hermes writes them.
       Error.prepareStackTrace = (error, sites) =>
         [
@@ -2081,7 +1949,6 @@ describe('the host assembly', () => {
     } finally {
       Error.prepareStackTrace = prepareStackTrace;
       host.errorReporting.dispose();
-      vi.restoreAllMocks();
     }
   });
 
@@ -2132,7 +1999,6 @@ describe('the host assembly', () => {
       });
     } finally {
       host.errorReporting.dispose();
-      vi.restoreAllMocks();
     }
   });
 

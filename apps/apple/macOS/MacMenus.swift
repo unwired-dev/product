@@ -60,8 +60,8 @@ extension UnwiredMac: NSMenuItemValidation {
       edit, "toggleRead", "u", #selector(command(_:)), [.command, .shift], hidden: true,
       title: "message.markRead")
     let format = menu("format")
-    item(format, "increaseIndent", "]", Selector(("increaseIndent:")))
-    item(format, "decreaseIndent", "[", Selector(("decreaseIndent:")))
+    item(format, "increaseIndent", "]", #selector(ListIndentCommands.increaseIndent))
+    item(format, "decreaseIndent", "[", #selector(ListIndentCommands.decreaseIndent))
 
     let view = menu("view")
     item(view, "commands", "k", #selector(command(_:)))

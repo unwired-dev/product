@@ -1,4 +1,5 @@
 // @ts-check
+/// <reference lib="es2025.regexp" />
 // Deep-module enforcement for dependency-cruiser.
 //
 // Each workspace package under packages/ is a DEEP MODULE: a lot of behaviour
@@ -23,12 +24,6 @@ const targets = (value) =>
   typeof value === 'string'
     ? [value]
     : Object.values(value ?? {}).flatMap(targets);
-/**
- * @param {string} text - Text to match literally.
- * @returns {string} The text as a regex that matches it literally.
- */
-const literal = (text) =>
-  text.replaceAll(/[.*+?^${}()|[\]\\]/gu, String.raw`\$&`);
 /** Every package's folder name and manifest. */
 const PACKAGES = fs.readdirSync(path.join(__dirname, R)).flatMap((folder) => {
   const manifest = path.join(__dirname, R, folder, 'package.json');
@@ -39,7 +34,7 @@ const PACKAGES = fs.readdirSync(path.join(__dirname, R)).flatMap((folder) => {
 /** Every package's entry points, as anchored regex alternatives. */
 const ENTRY_POINTS = PACKAGES.flatMap(({ folder, manifest }) =>
   targets(manifest.exports).map((target) =>
-    literal(path.posix.join(R, folder, target)),
+    RegExp.escape(path.posix.join(R, folder, target)),
   ),
 ).join('|');
 /**
@@ -54,8 +49,8 @@ const ENTRY_POINTS = PACKAGES.flatMap(({ folder, manifest }) =>
  * @returns {string} The anchored regex.
  */
 const packagesPattern = (packages) =>
-  `^(${R}/(${packages.map(({ folder }) => literal(folder)).join('|')})/|(${packages
-    .map(({ manifest }) => literal(manifest.name))
+  `^(${R}/(${packages.map(({ folder }) => RegExp.escape(folder)).join('|')})/|(${packages
+    .map(({ manifest }) => RegExp.escape(manifest.name))
     .join('|')})(/|$))`;
 /**
  * Layering: each package reaches only itself and the workspace packages its
@@ -74,7 +69,7 @@ const LAYERING = PACKAGES.map(({ folder, manifest }) => {
     comment:
       'A package imports only the workspace packages its package.json declares, so a leaf package that declares none depends on none.',
     severity: /** @type {const} */ ('error'),
-    from: { path: `^${R}/${literal(folder)}/` },
+    from: { path: `^${R}/${RegExp.escape(folder)}/` },
     to: {
       path: packagesPattern(PACKAGES),
       pathNot: packagesPattern(
@@ -165,7 +160,6 @@ module.exports = {
     ...LAYERING,
   ],
   options: {
-    doNotFollow: { path: 'node_modules' },
     // Generated output, task probes and native projects are outside the source graph.
     exclude: {
       path: String.raw`(^|/)(node_modules|\.git|\.turbo|\.expo)/|^(artifacts|scratchpad)/|^apps/mobile/(ios|android)/|^apps/macos/macos/`,

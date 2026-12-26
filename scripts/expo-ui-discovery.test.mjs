@@ -10,7 +10,6 @@ import {
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { fileURLToPath, pathToFileURL } from 'node:url';
 
 test('Expo UI discovery lists wildcard and multiline exports from paths with spaces', () => {
   const project = mkdtempSync(path.join(tmpdir(), 'expo-ui-discovery-'));
@@ -83,11 +82,10 @@ export {
       new URL('../.agents/skills/expo-ui/package.json', import.meta.url),
       path.join(path.dirname(scriptPath), 'package.json'),
     );
-    const script = pathToFileURL(scriptPath);
     for (const flags of [[], ['--docs']]) {
       const output = execFileSync(
         process.execPath,
-        [fileURLToPath(script), project, ...flags],
+        [scriptPath, project, ...flags],
         { encoding: 'utf8' },
       );
       assert.match(output, /@expo\/ui 57\.0\.25/u);

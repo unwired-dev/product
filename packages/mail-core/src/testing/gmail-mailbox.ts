@@ -34,7 +34,7 @@ interface SyntheticMessage {
 // is served through Gmail's attachments resource, as Gmail does for large parts. A `single`
 // message is one readable part; otherwise the alternatives sit in a related scope with any
 // inline `images`, beside an attached file.
-export interface SyntheticContent {
+interface SyntheticContent {
   readonly html?: string;
   readonly text?: string;
   readonly charset?: 'utf8' | 'latin1' | 'windows-1250' | 'iso-8859-2';

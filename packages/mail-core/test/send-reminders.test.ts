@@ -6,7 +6,6 @@ import type {
   DraftsState,
 } from '@private-email/mail-core/drafts';
 import type { NotificationSettings } from '@private-email/mail-core/notifications';
-import type { RegistrationSnapshot } from '@private-email/mail-core/registration';
 import type {
   NativeReminderNotifications,
   NativeSendReminders,
@@ -30,7 +29,10 @@ import {
   createSyntheticProductSync,
   syntheticSendReminderSync,
 } from '../src/testing/drafts.ts';
-import { alex, device, present } from './draft-sync-fixture.ts';
+import { alex, device } from './draft-sync-fixture.ts';
+import { present } from './expectations.ts';
+import { pauseGate } from './pause-gate-fixture.ts';
+import { storedDocument } from './stored-document-fixture.ts';
 
 // Tomorrow, 09:00 in Prague, as the approved banner shows it.
 const tomorrowMorning = Date.UTC(2026, 10, 13, 8);
@@ -62,64 +64,10 @@ const splitOffset = (
 // Native Send Reminder storage as the store sees it: one document for the signed-in account,
 // replaced only from the revision read. With `server`, the store also synchronizes through it.
 const storage = (server?: SyntheticProductSync) => {
-  const state: {
-    account: string;
-    // `cached` while registration has not verified again, as offline after a relaunch.
-    kind: 'connected' | 'cached';
-    locked: boolean;
-    revision: number;
-    owner?: string;
-    document?: string;
-    commits: number;
-    // Runs before the next commit, as another writer would.
-    before?: () => void;
-  } = {
-    account: 'account-1',
-    kind: 'connected',
-    locked: false,
-    revision: 0,
-    commits: 0,
-  };
-  const refuse = (code: string) =>
-    Promise.reject(Object.assign(new Error(code), { code }));
+  const { state, open, commit, registration } = storedDocument();
   const native: NativeSendReminders = {
-    openSendReminders: () =>
-      state.locked
-        ? refuse('locked')
-        : Promise.resolve({
-            owner: state.account,
-            revision: state.revision,
-            document: state.owner === state.account ? state.document : null,
-          }),
-    commitSendReminders: (owner, expectedRevision, document) => {
-      state.before?.();
-      state.before = undefined;
-      if (state.locked) {
-        return refuse('locked');
-      }
-      if (owner !== state.account) {
-        return refuse('mailbox-invalidated');
-      }
-      if (state.revision !== expectedRevision) {
-        return refuse('conflict');
-      }
-      state.commits += 1;
-      Object.assign(state, { revision: expectedRevision + 1, owner, document });
-      return Promise.resolve({ owner, revision: state.revision });
-    },
-  };
-  // Registration as the store reads it: whichever account is signed in now.
-  const registration = {
-    getSnapshot: () => ({
-      snapshot: {
-        kind: state.kind,
-        productAccountId: state.account,
-        signInProvider: 'google',
-        mailboxes: '[]',
-      } satisfies RegistrationSnapshot,
-      busy: false,
-      failed: false,
-    }),
+    openSendReminders: open,
+    commitSendReminders: commit,
   };
   const sync =
     server === undefined ? undefined : syntheticSendReminderSync(server);
@@ -261,18 +209,19 @@ describe('stored Send Reminders', () => {
   });
 });
 
+// Two Trusted Devices of one Product Account sharing Product Sync.
+const devices = () => {
+  const server = createSyntheticProductSync();
+  const mac = storage(server);
+  const phone = storage(server);
+  if (mac.sync === undefined) {
+    throw new Error('The Mac synchronizes through `server`.');
+  }
+  return { server, mac: mac.store, phone: phone.store, macSync: mac.sync };
+};
+const evening = { ...keys, dueAt: tomorrowMorning + 11 * 3_600_000 };
+
 describe('synchronized Send Reminders', () => {
-  // Two Trusted Devices of one Product Account sharing Product Sync.
-  const devices = () => {
-    const server = createSyntheticProductSync();
-    const mac = storage(server);
-    const phone = storage(server);
-    if (mac.sync === undefined) {
-      throw new Error('The Mac synchronizes through `server`.');
-    }
-    return { server, mac: mac.store, phone: phone.store, macSync: mac.sync };
-  };
-  const evening = { ...keys, dueAt: tomorrowMorning + 11 * 3_600_000 };
   // The stored record of `profile`'s reminder for `draft`.
   const recordOf = (profile: string, draft: string) =>
     `send-reminder.${JSON.stringify([profile, draft])}`;
@@ -388,26 +337,24 @@ describe('synchronized Send Reminders', () => {
     await mac.synchronize();
     await phone.synchronize();
     // The Mac's removal lands, and its reply waits until `reply` resolves.
-    const landed = Promise.withResolvers<undefined>();
-    const reply = Promise.withResolvers<undefined>();
+    const gate = pauseGate();
     const push = macSync.pushSendReminder;
     vi.spyOn(macSync, 'pushSendReminder').mockImplementationOnce(
       async (...args) => {
         const pushed = await push(...args);
-        landed.resolve(undefined);
-        await reply.promise;
+        await gate.pass();
         return pushed;
       },
     );
     await mac.cancel('work', keys.draft);
     const held = mac.synchronize();
-    await landed.promise;
+    await gate.reached;
     // The phone reads the removal, then reminds again; the Mac sends the Draft meanwhile.
     await phone.synchronize();
     await phone.remind('work', evening);
     await phone.synchronize();
     await mac.cancel('work', keys.draft);
-    reply.resolve(undefined);
+    gate.open();
     await held;
     await mac.synchronize();
     await phone.synchronize();
@@ -556,15 +503,10 @@ describe('synchronized Send Reminders', () => {
 });
 
 describe('the device that notifies for a reminder', () => {
-  const devices = () => {
-    const server = createSyntheticProductSync();
-    return { server, mac: storage(server).store, phone: storage(server).store };
-  };
   const notified = async (device: ReturnType<typeof storage>['store']) => {
     const notifying = await device.notifying();
     return notifying?.reminders.map(({ dueAt }) => dueAt);
   };
-  const evening = { ...keys, dueAt: tomorrowMorning + 11 * 3_600_000 };
 
   it('is the one that set it, and stays so on the device that synchronized it', async () => {
     expect.hasAssertions();
@@ -839,8 +781,8 @@ describe('a reminder whose Draft is gone', () => {
     await setImmediate();
   };
 
-  it('is removed after a Discard on another device stopped before removing it, there and on the device that set it', async () => {
-    expect.hasAssertions();
+  // Two devices that synchronized a Draft and the reminder the Mac set for it.
+  const reminded = async () => {
     const server = createSyntheticProductSync();
     const mac = await device(server, 'account-1', 'mac');
     const phone = await device(server, 'account-1', 'phone');
@@ -852,6 +794,12 @@ describe('a reminder whose Draft is gone', () => {
     await macReminders.remind('work', { ...keys, draft: id });
     await macReminders.synchronize();
     await phoneReminders.store.synchronize();
+    return { server, phone, macReminders, phoneReminders, id };
+  };
+
+  it('is removed after a Discard on another device stopped before removing it, there and on the device that set it', async () => {
+    expect.hasAssertions();
+    const { phone, macReminders, phoneReminders, id } = await reminded();
 
     // The phone stores the Discard and stops before removing the reminder.
     await expect(phone.drafts.discard(id)).resolves.toBe(true);
@@ -867,17 +815,8 @@ describe('a reminder whose Draft is gone', () => {
 
   it('is removed after reminder storage refused it and the Discard whose reply was lost was published, once storage opens after a relaunch', async () => {
     expect.hasAssertions();
-    const server = createSyntheticProductSync();
-    const mac = await device(server, 'account-1', 'mac');
-    const phone = await device(server, 'account-1', 'phone');
-    const macReminders = storage(server).store;
-    const phoneReminders = storage(server);
-    const id = present(await mac.drafts.create(alex), 'a new Draft');
-    await mac.drafts.sync();
-    await phone.drafts.sync();
-    await macReminders.remind('work', { ...keys, draft: id });
-    await macReminders.synchronize();
-    await phoneReminders.store.synchronize();
+    const { server, phone, macReminders, phoneReminders, id } =
+      await reminded();
 
     phoneReminders.state.locked = true;
     await expect(phone.drafts.discard(id)).resolves.toBe(true);
@@ -977,22 +916,18 @@ describe('reminder menu times', () => {
   it('reads the same times where the engine splits the time zone offset into parts, as Hermes does', () => {
     expect.hasAssertions();
     const { formatToParts } = Intl.DateTimeFormat.prototype;
-    const split = vi
-      .spyOn(Intl.DateTimeFormat.prototype, 'formatToParts')
-      .mockImplementation(function (this: Intl.DateTimeFormat, at) {
+    vi.spyOn(Intl.DateTimeFormat.prototype, 'formatToParts').mockImplementation(
+      function (this: Intl.DateTimeFormat, at) {
         return formatToParts.call(this, at).flatMap(splitOffset);
-      });
-    try {
-      // Friday 13 November 2026, 14:28 in Prague.
-      const afternoon = Date.UTC(2026, 10, 13, 13, 28);
-      expect(reminderTimes(afternoon, 'Europe/Prague')).toStrictEqual([
-        { time: 'thisEvening', dueAt: Date.UTC(2026, 10, 13, 17) },
-        { time: 'tomorrowMorning', dueAt: Date.UTC(2026, 10, 14, 7) },
-        { time: 'nextWeek', dueAt: Date.UTC(2026, 10, 16, 7) },
-      ]);
-      expect(reminderDay(keys, Date.UTC(2026, 10, 12, 23, 30))).toBe(0);
-    } finally {
-      split.mockRestore();
-    }
+      },
+    );
+    // Friday 13 November 2026, 14:28 in Prague.
+    const afternoon = Date.UTC(2026, 10, 13, 13, 28);
+    expect(reminderTimes(afternoon, 'Europe/Prague')).toStrictEqual([
+      { time: 'thisEvening', dueAt: Date.UTC(2026, 10, 13, 17) },
+      { time: 'tomorrowMorning', dueAt: Date.UTC(2026, 10, 14, 7) },
+      { time: 'nextWeek', dueAt: Date.UTC(2026, 10, 16, 7) },
+    ]);
+    expect(reminderDay(keys, Date.UTC(2026, 10, 12, 23, 30))).toBe(0);
   });
 });

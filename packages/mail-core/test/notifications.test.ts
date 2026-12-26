@@ -317,6 +317,80 @@ describe('opening a tapped New Mail Notification', () => {
 });
 
 const unused = () => Promise.reject(new Error('Not used here'));
+// Refuses every native call; each test replaces those it expects.
+const unusedNative: Parameters<typeof createNotifications>[0] = {
+  notificationSettings: unused,
+  postNotifications: unused,
+  requestNotifications: unused,
+  setNotificationPreviews: unused,
+  setNotificationBadge: unused,
+  setNotificationSound: unused,
+  setNotificationProfile: unused,
+  setBadgeCount: unused,
+  openNotificationSettings: unused,
+};
+
+// The Inbox with `unread` unread messages.
+const inboxOf = (unread: number) => ({
+  profile: defaultProfile,
+  state: {
+    kind: 'ready',
+    messages: Array.from({ length: unread }, (_, at) => ({
+      id: String(at),
+      unread: true,
+    })),
+  },
+});
+const loadingInbox = { profile: defaultProfile, state: { kind: 'loading' } };
+
+type Badge = Readonly<{
+  state: ReturnType<Registration['getSnapshot']>;
+  connections: ReadonlyArray<{
+    profile: string;
+    state: {
+      kind: string;
+      messages?: Array<{ id: string; unread: boolean }>;
+    };
+  }>;
+}>;
+
+// The sources an App Icon Badge follows. `change` replaces what they hold and tells the followers
+// of `source` alone.
+const badgeSources = (initial: Badge) => {
+  let current = initial;
+  const followers = {
+    registration: new Set<() => void>(),
+    mailboxes: new Set<() => void>(),
+  };
+  const following =
+    (source: keyof typeof followers) => (listener: () => void) => {
+      followers[source].add(listener);
+      return () => followers[source].delete(listener);
+    };
+  return {
+    sources: {
+      registration: {
+        getSnapshot: () => current.state,
+        subscribe: following('registration'),
+      },
+      mailboxes: {
+        getConnections: () => current.connections,
+        subscribe: following('mailboxes'),
+      },
+    },
+    change: (source: keyof typeof followers, next: Partial<Badge>) => {
+      current = { ...current, ...next };
+      for (const follower of followers[source]) {
+        follower();
+      }
+    },
+  };
+};
+const settled = (snapshot: Badge['state']['snapshot']) => ({
+  snapshot,
+  busy: false,
+  failed: false,
+});
 
 describe('notification settings', () => {
   const read = (badgeSoundOff: readonly string[]) => ({
@@ -332,15 +406,10 @@ describe('notification settings', () => {
     const prompt = Promise.withResolvers<unknown>();
     const notifications = createNotifications(
       {
+        ...unusedNative,
         notificationSettings: () => Promise.resolve(read([])),
-        postNotifications: unused,
         requestNotifications: () => prompt.promise,
-        setNotificationPreviews: unused,
         setNotificationBadge: () => Promise.resolve(read(['saved'])),
-        setNotificationSound: unused,
-        setNotificationProfile: unused,
-        setBadgeCount: unused,
-        openNotificationSettings: unused,
       },
       () => english,
     );
@@ -359,22 +428,16 @@ describe('notification settings', () => {
     const saved = Promise.withResolvers<null>();
     const notifications = createNotifications(
       {
+        ...unusedNative,
         notificationSettings: () => {
           const seen = off;
           return saved.promise.then(() => read(seen));
         },
-        postNotifications: unused,
-        requestNotifications: unused,
-        setNotificationPreviews: unused,
-        setNotificationBadge: unused,
-        setNotificationSound: unused,
         setNotificationProfile: async () => {
           await saved.promise;
           off = ['default'];
           return read(off);
         },
-        setBadgeCount: unused,
-        openNotificationSettings: unused,
       },
       () => english,
     );
@@ -408,31 +471,10 @@ describe('the App Icon Badge across Product Accounts', () => {
     'clears the signed-out count when the old write settles %s the next settings',
     async (order) => {
       expect.hasAssertions();
-      let snapshot = connected([], 'a');
-      let connections: ReadonlyArray<{
-        profile: string;
-        state: {
-          kind: string;
-          messages?: Array<{ id: string; unread: boolean }>;
-        };
-      }> = [
-        {
-          profile: defaultProfile,
-          state: {
-            kind: 'ready',
-            messages: [
-              { id: '1', unread: true },
-              { id: '2', unread: true },
-            ],
-          },
-        },
-      ];
-      const listeners = new Set<() => void>();
-      const changed = () => {
-        for (const listener of listeners) {
-          listener();
-        }
-      };
+      const { sources, change } = badgeSources({
+        state: settled(connected([], 'a')),
+        connections: [inboxOf(2)],
+      });
       const nextRead = Promise.withResolvers<unknown>();
       const oldWrite = Promise.withResolvers<unknown>();
       const badges: number[] = [];
@@ -443,13 +485,8 @@ describe('the App Icon Badge across Product Accounts', () => {
         .mockReturnValueOnce(nextRead.promise);
       const notifications = createNotifications(
         {
+          ...unusedNative,
           notificationSettings: reads,
-          postNotifications: unused,
-          requestNotifications: unused,
-          setNotificationPreviews: unused,
-          setNotificationBadge: unused,
-          setNotificationSound: unused,
-          setNotificationProfile: unused,
           setBadgeCount: vi
             .fn<(count: number) => Promise<unknown>>()
             .mockImplementationOnce((count) => {
@@ -460,37 +497,23 @@ describe('the App Icon Badge across Product Accounts', () => {
               badges.push(count);
               return Promise.resolve(null);
             }),
-          openNotificationSettings: unused,
         },
         () => english,
       );
-      notifications.followBadge({
-        registration: {
-          getSnapshot: () => ({ snapshot, busy: false, failed: false }),
-          subscribe: (listener) => {
-            listeners.add(listener);
-            return () => listeners.delete(listener);
-          },
-        },
-        mailboxes: {
-          getConnections: () => connections,
-          subscribe: () => () => undefined,
-        },
-      });
+      notifications.followBadge(sources);
       await vi.waitFor(() => {
         expect(badges).toStrictEqual([2]);
       });
       // Account A signs out while its write of 2 runs.
-      snapshot = signedOut;
-      connections = [];
-      changed();
+      change('registration', { state: settled(signedOut), connections: [] });
       await vi.waitFor(() => {
         expect(reads).toHaveBeenCalledTimes(2);
       });
       // Account B signs in; its Inbox is still loading.
-      snapshot = connected([], 'b');
-      connections = [{ profile: defaultProfile, state: { kind: 'loading' } }];
-      changed();
+      change('registration', {
+        state: settled(connected([], 'b')),
+        connections: [loadingInbox],
+      });
       await vi.waitFor(() => {
         expect(reads).toHaveBeenCalledTimes(3);
       });
@@ -513,25 +536,10 @@ describe('the App Icon Badge across Product Accounts', () => {
 
   it('tries the refused sign-out clear again once the next settings are read', async () => {
     expect.hasAssertions();
-    let snapshot = connected([], 'a');
-    let connections: ReadonlyArray<{
-      profile: string;
-      state: {
-        kind: string;
-        messages?: Array<{ id: string; unread: boolean }>;
-      };
-    }> = [
-      {
-        profile: defaultProfile,
-        state: { kind: 'ready', messages: [{ id: '1', unread: true }] },
-      },
-    ];
-    const listeners = new Set<() => void>();
-    const changed = () => {
-      for (const listener of listeners) {
-        listener();
-      }
-    };
+    const { sources, change } = badgeSources({
+      state: settled(connected([], 'a')),
+      connections: [inboxOf(1)],
+    });
     const nextRead = Promise.withResolvers<unknown>();
     const applied: number[] = [];
     const reads = vi
@@ -547,42 +555,23 @@ describe('the App Icon Badge across Product Accounts', () => {
     let respond: (count: number) => Promise<unknown> = accept;
     const notifications = createNotifications(
       {
+        ...unusedNative,
         notificationSettings: reads,
-        postNotifications: unused,
-        requestNotifications: unused,
-        setNotificationPreviews: unused,
-        setNotificationBadge: unused,
-        setNotificationSound: unused,
-        setNotificationProfile: unused,
         setBadgeCount: (count) => respond(count),
-        openNotificationSettings: unused,
       },
       () => english,
     );
-    notifications.followBadge({
-      registration: {
-        getSnapshot: () => ({ snapshot, busy: false, failed: false }),
-        subscribe: (listener) => {
-          listeners.add(listener);
-          return () => listeners.delete(listener);
-        },
-      },
-      mailboxes: {
-        getConnections: () => connections,
-        subscribe: () => () => undefined,
-      },
-    });
+    notifications.followBadge(sources);
     await vi.waitFor(() => {
       expect(applied).toStrictEqual([1]);
     });
     // The system refuses the clear at sign-out and again when account B signs in.
     respond = refuse;
-    snapshot = signedOut;
-    connections = [];
-    changed();
-    snapshot = connected([], 'b');
-    connections = [{ profile: defaultProfile, state: { kind: 'loading' } }];
-    changed();
+    change('registration', { state: settled(signedOut), connections: [] });
+    change('registration', {
+      state: settled(connected([], 'b')),
+      connections: [loadingInbox],
+    });
     await vi.waitFor(() => {
       expect(reads).toHaveBeenCalledTimes(3);
     });
@@ -600,18 +589,10 @@ describe('the Badge and sound choices after a launch that signed out', () => {
     const signedOut = Schema.decodeSync(RegistrationSnapshotSchema)({
       kind: 'signed-out',
     });
-    let state: ReturnType<Registration['getSnapshot']> = {
-      snapshot: signedOut,
-      busy: false,
-      failed: false,
-      restoring: true,
-    };
-    const listeners = new Set<() => void>();
-    const changed = () => {
-      for (const listener of listeners) {
-        listener();
-      }
-    };
+    const { sources, change } = badgeSources({
+      state: { ...settled(signedOut), restoring: true },
+      connections: [],
+    });
     const settings = (badgeSoundOff: readonly string[]) => ({
       authorization: 'authorized',
       previews: true,
@@ -626,41 +607,21 @@ describe('the Badge and sound choices after a launch that signed out', () => {
       .mockReturnValueOnce(nextRead.promise);
     const notifications = createNotifications(
       {
+        ...unusedNative,
         notificationSettings: reads,
-        postNotifications: unused,
-        requestNotifications: unused,
-        setNotificationPreviews: unused,
-        setNotificationBadge: unused,
-        setNotificationSound: unused,
-        setNotificationProfile: unused,
         setBadgeCount: () => Promise.resolve(null),
-        openNotificationSettings: unused,
       },
       () => english,
     );
-    notifications.followBadge({
-      registration: {
-        getSnapshot: () => state,
-        subscribe: (listener) => {
-          listeners.add(listener);
-          return () => listeners.delete(listener);
-        },
-      },
-      mailboxes: {
-        getConnections: () => [],
-        subscribe: () => () => undefined,
-      },
-    });
+    notifications.followBadge(sources);
     await vi.waitFor(() => {
       expect(notifications.getSnapshot()?.badgeSoundOff).toStrictEqual([
         defaultProfile,
       ]);
     });
     // The restore finds the stored Product Account revoked and purges it; another signs in.
-    state = { snapshot: signedOut, busy: false, failed: false };
-    changed();
-    state = { snapshot: connected([], 'b'), busy: false, failed: false };
-    changed();
+    change('registration', { state: settled(signedOut) });
+    change('registration', { state: settled(connected([], 'b')) });
     expect(notifications.getSnapshot()).toBeUndefined();
     nextRead.resolve(settings([]));
     await vi.waitFor(() => {
@@ -672,34 +633,15 @@ describe('the Badge and sound choices after a launch that signed out', () => {
 describe('a queued App Icon Badge count', () => {
   it('applies no queued zero once the Inbox can no longer be counted', async () => {
     expect.hasAssertions();
-    type Connection = {
-      profile: string;
-      state: {
-        kind: string;
-        messages?: Array<{ id: string; unread: boolean }>;
-      };
-    };
-    const ready = (unread: number): Connection => ({
-      profile: defaultProfile,
-      state: {
-        kind: 'ready',
-        messages: Array.from({ length: unread }, (_, at) => ({
-          id: String(at),
-          unread: true,
-        })),
-      },
+    const { sources, change } = badgeSources({
+      state: settled(connected([], 'a')),
+      connections: [inboxOf(2)],
     });
-    let connections: readonly Connection[] = [ready(2)];
-    const listeners = new Set<() => void>();
-    const changed = () => {
-      for (const listener of listeners) {
-        listener();
-      }
-    };
     const heldWrite = Promise.withResolvers<unknown>();
     const badges: number[] = [];
     const notifications = createNotifications(
       {
+        ...unusedNative,
         notificationSettings: () =>
           Promise.resolve({
             authorization: 'authorized',
@@ -708,12 +650,6 @@ describe('a queued App Icon Badge count', () => {
             sound: 'default',
             badgeSoundOff: [],
           }),
-        postNotifications: unused,
-        requestNotifications: unused,
-        setNotificationPreviews: unused,
-        setNotificationBadge: unused,
-        setNotificationSound: unused,
-        setNotificationProfile: unused,
         setBadgeCount: vi
           .fn<(count: number) => Promise<unknown>>()
           .mockImplementationOnce((count) => {
@@ -724,32 +660,16 @@ describe('a queued App Icon Badge count', () => {
             badges.push(count);
             return Promise.resolve(null);
           }),
-        openNotificationSettings: unused,
       },
       () => english,
     );
-    const snapshot = connected([], 'a');
-    notifications.followBadge({
-      registration: {
-        getSnapshot: () => ({ snapshot, busy: false, failed: false }),
-        subscribe: () => () => undefined,
-      },
-      mailboxes: {
-        getConnections: () => connections,
-        subscribe: (listener) => {
-          listeners.add(listener);
-          return () => listeners.delete(listener);
-        },
-      },
-    });
+    notifications.followBadge(sources);
     await vi.waitFor(() => {
       expect(badges).toStrictEqual([2]);
     });
     // The messages are read while 2 is written, then the Inbox loads again.
-    connections = [ready(0)];
-    changed();
-    connections = [{ profile: defaultProfile, state: { kind: 'loading' } }];
-    changed();
+    change('mailboxes', { connections: [inboxOf(0)] });
+    change('mailboxes', { connections: [loadingInbox] });
     heldWrite.resolve(null);
     await notifications.load();
     expect(badges).toStrictEqual([2]);
@@ -763,6 +683,7 @@ describe('posting a New Mail Notification', () => {
     let profile = 'shown';
     const notifications = createNotifications(
       {
+        ...unusedNative,
         notificationSettings: () =>
           Promise.resolve({
             authorization: 'authorized',
@@ -774,13 +695,6 @@ describe('posting a New Mail Notification', () => {
           posted.push(...messages);
           return Promise.resolve();
         },
-        requestNotifications: unused,
-        setNotificationPreviews: unused,
-        setNotificationBadge: unused,
-        setNotificationSound: unused,
-        setNotificationProfile: unused,
-        setBadgeCount: unused,
-        openNotificationSettings: unused,
       },
       () => english,
     );

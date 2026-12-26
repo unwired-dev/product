@@ -21,27 +21,7 @@ jobs:
   changes:
     name: Detect build changes
     if: github.event_name != 'pull_request' || github.event.action != 'closed'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    outputs:
-      skip-client: ${{ steps.changes.outputs.skip-client }}
-      skip-storage: ${{ steps.changes.outputs.skip-storage }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          filter: blob:none
-          persist-credentials: false
-      - id: changes
-        env:
-          DRAFT: ${{ github.event.pull_request.draft }}
-          HEAD_REF: ${{ github.head_ref }}
-          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
-          # Not the pull request's base: a stacked pull request reports the same required checks for
-          # its head as one that targets main, so both must reach the same decision.
-          BASE_SHA: origin/main
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: bash scripts/ci-skip-builds.sh >> "$GITHUB_OUTPUT"
+    uses: ./.github/workflows/detect-changes.yml
 
   # Two parallel jobs halve the longest required check; Swift client reports both.
   client-tests:
@@ -54,18 +34,12 @@ jobs:
       run:
         shell: zsh -e -o pipefail {0}
     env:
-      CI: '1'
       DEVELOPER_DIR: ${{ vars.APPLE_DEVELOPER_DIR || '/Applications/Xcode_27.0.app/Contents/Developer' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with:
-          node-version: 24
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
+      - uses: ./.github/actions/setup-node-workspace
       - name: Cache Swift test builds
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -123,7 +97,6 @@ jobs:
       run:
         shell: zsh -e -o pipefail {0}
     env:
-      CI: '1'
       DEVELOPER_DIR: ${{ vars.APPLE_DEVELOPER_DIR || '/Applications/Xcode_27.0.app/Contents/Developer' }}
       XCODE_XCCONFIG_FILE: ${{ github.workspace }}/scripts/compilation-cache.xcconfig
     steps:
@@ -158,7 +131,8 @@ jobs:
         run: |
           ruby apps/apple/create-project.rb
           ruby apps/apple/check-graph.rb
-      # Compile only: `swift test` covers these tests on macOS, and simulators can stall the runner.
+      # Compile only, because simulators can stall the runner. `swift test` runs these tests on macOS,
+      # except the iOS-only ones (docs/agents/swift.md).
       - name: Compile the Swift client tests for iPhone and iPad
         run: |
           UNWIRED_IOS_TESTS_DERIVED_DATA="$RUNNER_TEMP/ios-package-tests" \
@@ -205,7 +179,6 @@ jobs:
       run:
         shell: zsh -e -o pipefail {0}
     env:
-      CI: '1'
       DEVELOPER_DIR: ${{ vars.APPLE_DEVELOPER_DIR || '/Applications/Xcode_27.0.app/Contents/Developer' }}
       XCODE_XCCONFIG_FILE: ${{ github.workspace }}/scripts/compilation-cache.xcconfig
     steps:

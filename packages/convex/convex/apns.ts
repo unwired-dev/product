@@ -12,7 +12,6 @@ import * as Config from 'effect/Config';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import * as Option from 'effect/Option';
-import * as Predicate from 'effect/Predicate';
 import * as Result from 'effect/Result';
 import * as Schema from 'effect/Schema';
 import { importPKCS8, SignJWT } from 'jose';
@@ -28,12 +27,7 @@ import {
   failureDiagnostic,
   runConvexProgram,
 } from './effectRuntime.js';
-import { gmailWakeupPayload } from './gmailPushPayload.js';
-
-const apnsEnvironmentValidator = v.union(
-  v.literal('production'),
-  v.literal('sandbox'),
-);
+import { apnsRecipientValidator } from './gmailPushPayload.js';
 
 const apnsRequestTimeoutMs = 10_000;
 const scheduledWakeupDeviceLimit = 100;
@@ -75,7 +69,6 @@ type ScheduledSendWakeupRecipient = StaleTokenRecipient &
 
 type ScheduledSendWakeupPage = Readonly<{
   inspectedDeviceCount: number;
-  isDone: boolean;
   nextCursor: string | null;
   recipients: readonly ScheduledSendWakeupRecipient[];
 }>;
@@ -118,8 +111,12 @@ const decodeApnsRejectionReason = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ reason: ApnsRejectionReason })),
 );
 
-const decodeApnsResponseStatus = Schema.decodeUnknownOption(
-  Schema.Struct({ ':status': Schema.Finite }),
+// The arguments of the HTTP/2 'response' event start with the headers.
+const decodeApnsResponse = Schema.decodeUnknownEffect(
+  Schema.TupleWithRest(
+    Schema.Tuple([Schema.Struct({ ':status': Schema.Finite })]),
+    [Schema.Unknown],
+  ),
 );
 
 // APNs answered with a status other than 200. Some statuses end the device token.
@@ -207,32 +204,6 @@ function apnsRequest(
   return request;
 }
 
-function firstApnsResponseArgument(responseArguments: unknown): unknown {
-  if (!Array.isArray(responseArguments)) {
-    throw new TypeError('APNs response headers required');
-  }
-  const headers: unknown[] = responseArguments;
-  const [rawHeaders] = headers;
-  if (rawHeaders === undefined) {
-    throw new TypeError('APNs response headers required');
-  }
-  return rawHeaders;
-}
-
-function validateApnsResponseHeaders(rawHeaders: unknown): object {
-  if (!Predicate.isObjectOrArray(rawHeaders)) {
-    throw new TypeError('Invalid APNs response headers');
-  }
-  return rawHeaders;
-}
-
-function apnsResponseStatus(headers: object): number {
-  return Option.match(decodeApnsResponseStatus(headers), {
-    onNone: () => 0,
-    onSome: (decoded) => decoded[':status'],
-  });
-}
-
 // Waits for one stream event; interruption aborts the wait.
 function streamEvent(
   request: ClientHttp2Stream,
@@ -259,14 +230,12 @@ const sendWakeup = Effect.fnUntraced(
             })
           : Effect.void,
     );
-    const responseArguments = yield* streamEvent(request, 'response');
-    const headers = yield* Effect.try({
-      try: () =>
-        validateApnsResponseHeaders(
-          firstApnsResponseArgument(responseArguments),
-        ),
-      catch: (cause) => new ApnsUnavailable({ cause }),
-    });
+    const [headers] = yield* streamEvent(request, 'response').pipe(
+      Effect.flatMap(decodeApnsResponse),
+      Effect.catchTag('SchemaError', (cause) =>
+        Effect.fail(new ApnsUnavailable({ cause })),
+      ),
+    );
     let responseBody = '';
     const onData = (chunk: unknown): void => {
       responseBody += String(chunk);
@@ -276,7 +245,7 @@ const sendWakeup = Effect.fnUntraced(
       () => Effect.sync(() => request.off('data', onData)),
     );
     yield* streamEvent(request, 'end');
-    const status = apnsResponseStatus(headers);
+    const status = headers[':status'];
     if (status !== 200) {
       return yield* new ApnsRejected({
         reason: Option.getOrUndefined(decodeApnsRejectionReason(responseBody))
@@ -467,7 +436,7 @@ function thrownBatchError(error: ApnsBatchFailure): unknown {
 }
 
 function backgroundWakeupPayload(
-  provider: 'microsoft-graph' | 'scheduled-send',
+  provider: 'gmail' | 'microsoft-graph' | 'scheduled-send',
   fields: Readonly<Record<string, number | string>>,
 ): string {
   return JSON.stringify({
@@ -477,41 +446,10 @@ function backgroundWakeupPayload(
   });
 }
 
-function microsoftGraphWakeupPayload(routeId: string): string {
-  return backgroundWakeupPayload('microsoft-graph', { routeId });
-}
-
-function scheduledSendWakeupPayload(
-  revision: number,
-  scheduleId: string,
-): string {
-  return backgroundWakeupPayload('scheduled-send', { revision, scheduleId });
-}
-
-function deliverGmailWakeupBatch(
-  ctx: ActionCtx,
-  args: Readonly<{
-    historyId: string;
-    recipients: readonly GmailWakeupRecipient[];
-  }>,
-): Effect.Effect<null, ApnsBatchFailure> {
-  return deliverWakeupBatch(ctx, args.recipients, (recipient) =>
-    JSON.stringify(gmailWakeupPayload(args.historyId, recipient.routeId)),
-  ).pipe(Effect.as(null));
-}
-
 export const deliverQueuedGmailWakeups = internalAction({
   args: {
     historyId: v.string(),
-    recipients: v.array(
-      v.object({
-        apnsEnvironment: apnsEnvironmentValidator,
-        apnsToken: v.string(),
-        pushCleanupGeneration: v.number(),
-        routeId: v.string(),
-        trustedDeviceId: v.id('trustedDevices'),
-      }),
-    ),
+    recipients: v.array(apnsRecipientValidator),
   },
   handler: async (ctx, args): Promise<null> =>
     runConvexProgram(
@@ -523,10 +461,12 @@ export const deliverQueuedGmailWakeups = internalAction({
             }),
         );
         if (recipients.length > 0) {
-          yield* deliverGmailWakeupBatch(ctx, {
-            historyId: args.historyId,
-            recipients,
-          });
+          yield* deliverWakeupBatch(ctx, recipients, ({ routeId }) =>
+            backgroundWakeupPayload('gmail', {
+              historyId: args.historyId,
+              routeId,
+            }),
+          );
         }
         return null;
       }),
@@ -554,7 +494,8 @@ export const deliverMicrosoftGraphWakeup = internalAction({
           yield* attemptWakeupDelivery({
             ctx,
             failureMessage: 'APNs wakeup delivery failed',
-            payload: (target) => microsoftGraphWakeupPayload(target.routeId),
+            payload: ({ routeId }) =>
+              backgroundWakeupPayload('microsoft-graph', { routeId }),
             recipients: [recipient],
           }),
           (results) => results[0],
@@ -609,11 +550,11 @@ export const deliverScheduledSendWakeup = internalAction({
             const deliveryResults = yield* attemptWakeupDelivery({
               ctx,
               failureMessage: 'Scheduled Send APNs wakeup delivery failed',
-              payload: (recipient) =>
-                scheduledSendWakeupPayload(
-                  recipient.revision,
-                  recipient.scheduleId,
-                ),
+              payload: ({ revision, scheduleId }) =>
+                backgroundWakeupPayload('scheduled-send', {
+                  revision,
+                  scheduleId,
+                }),
               recipients: page.recipients,
             });
             if (Option.isNone(deliveryResults)) {
@@ -627,7 +568,7 @@ export const deliverScheduledSendWakeup = internalAction({
                 !isStaleTokenFailure(result.failure),
             );
           }
-          if (page.isDone || page.nextCursor === null) {
+          if (page.nextCursor === null) {
             break;
           }
           cursor = page.nextCursor;

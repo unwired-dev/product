@@ -41,13 +41,12 @@ class AppStoreConnect
         end
         break unless response.code == '429' || response.code.start_with?('5')
       rescue Net::OpenTimeout, Net::ReadTimeout, Errno::ECONNRESET, SocketError
-        raise 'App Store Connect notes request failed (network)' if attempt == attempts - 1
+        raise 'App Store Connect request failed (network)' if attempt == attempts - 1
       end
       sleep 5 * (attempt + 1) unless attempt == attempts - 1
     end
     # Never include response bodies or the signed authorization token in errors.
-    raise "App Store Connect notes request failed (HTTP #{response.code})" unless response.is_a?(Net::HTTPSuccess)
-    return nil if response.code == '204'
+    raise "App Store Connect request failed (HTTP #{response.code})" unless response.is_a?(Net::HTTPSuccess)
     document = JSON.parse(response.body)
     raise 'App Store Connect response is incomplete' if require_complete && document.dig('links', 'next')
     document.fetch('data')
@@ -112,6 +111,10 @@ end
 if $PROGRAM_NAME == __FILE__
   begin
     TestFlightNotes.new(*ARGV).upload
+  # Only our own fixed messages; parser and OpenSSL errors can quote their input.
+  rescue RuntimeError => error
+    warn "TestFlight notes failed: #{error.message}"
+    exit 1
   rescue StandardError
     warn 'TestFlight notes failed; inspect App Store Connect processing and API access, then rerun the notes helper.'
     exit 1

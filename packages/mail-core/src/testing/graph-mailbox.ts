@@ -14,7 +14,7 @@ import { assembled, createSyntheticGmail } from './gmail-mailbox.ts';
 // messages and their attachments, folders, search, and read-state and move changes. The native
 // mailbox cache, bodies and files are the synthetic Gmail mailbox's, which follow the same native
 // rules for every provider.
-export interface SyntheticGraphAttachment {
+interface SyntheticGraphAttachment {
   readonly name: string;
   readonly contentType: string;
   readonly bytes: Uint8Array | readonly number[];

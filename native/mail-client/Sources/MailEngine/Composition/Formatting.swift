@@ -119,6 +119,25 @@ extension Array where Element == Draft.Block {
     return body
   }
 
+  /// The list items a format command changes.
+  package func listItems(in selection: Range<Int>) -> [Int] {
+    formatted(in: selection).filter { self[$0].kind.isList }
+  }
+
+  /// Moves the selected list items in or out by levels and leaves other blocks alone. Nil without
+  /// a list item, or when one would leave the three levels.
+  package func indenting(by step: Int, in selection: Range<Int>) -> Self? {
+    let items = listItems(in: selection)
+    guard !items.isEmpty else { return nil }
+    var body = self
+    for index in items {
+      let level = (self[index].indent ?? 0) + step
+      guard 0...2 ~= level else { return nil }
+      body[index].indent = level == 0 ? nil : level
+    }
+    return body
+  }
+
   /// Typed or pasted text takes `style`, and the blocks it creates continue the one it splits.
   /// The kinds match `splice` in semantic-document.ts.
   package func typing(_ input: String, replacing range: NSRange?, style: Draft.Span) throws -> Self
