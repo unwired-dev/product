@@ -46,6 +46,8 @@ trap 'exit 143' TERM
 
 swiftc ../../scripts/cleanup-mock-macos.swift -o "$host_dir/cleanup"
 bundle_id=$(python3 ../../scripts/prepare-mock-app.py macos "$source_app" "$host_dir/Mock.app" "$host_dir/cleanup")
+# A killed run never reaches cleanup; the record then names what to recover.
+cp "$host_dir/ownership.json" "$run/"
 results="$HOME/Library/Containers/$bundle_id/Data/tmp/assistance-qualification.jsonl"
 open -n "$host_dir/Mock.app"
 # The app records one line per check and ends with `complete`, or `stopped` on an error.
