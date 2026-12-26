@@ -232,7 +232,17 @@ async function device({ smtp = true, listed = true, sentFirst = false } = {}) {
       },
       clock.now,
     );
-  return { imap, outbox, opened, signIns, deliver, recorded, open, close };
+  return {
+    imap,
+    storage,
+    outbox,
+    opened,
+    signIns,
+    deliver,
+    recorded,
+    open,
+    close,
+  };
 }
 
 // The one entry the Outbox or SMTP mock holds.
@@ -345,6 +355,32 @@ describe('the reader’s mailto: Unsubscribe on the Mac', () => {
       ),
     ).toBeOnTheScreen();
     expect(mail.imap.smtp.accepted).toHaveLength(1);
+  });
+
+  it('says when storage refused Undo, and Try Again takes the request back', async () => {
+    expect.hasAssertions();
+    const mail = await device();
+    await confirm();
+    mail.storage.failNextCommit('locked');
+    // The row's Undo; the reader's toast has another.
+    await fireEvent.press(screen.getAllByRole('button', { name: 'Undo' })[0]!);
+    expect(
+      screen.getAllByText('Couldn’t undo. Still waiting to send.'),
+    ).toHaveLength(2);
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+    // The request still waits to be sent.
+    expect(
+      screen.getByText('Unsubscribe request waiting to send'),
+    ).toBeOnTheScreen();
+    await fireEvent.press(
+      screen.getAllByRole('button', { name: 'Try Again' })[0]!,
+    );
+    await expect(
+      screen.findByRole('button', { name: 'Unsubscribe…' }),
+    ).resolves.toBeOnTheScreen();
+    expect(mail.outbox.getSnapshot()).toStrictEqual([]);
+    await mail.deliver();
+    expect(mail.imap.smtp.accepted).toStrictEqual([]);
   });
 
   it('says why a receive-only mailbox cannot send, and never uses another address', async () => {

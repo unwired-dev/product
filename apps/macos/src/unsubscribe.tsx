@@ -518,7 +518,7 @@ export function useUnsubscribeMenu(
 }
 
 // The Undo Send toast of the `mailto:` request waiting in the Outbox as `id`, among the reader's
-// toasts; it closes once the request is handed off or undone.
+// toasts; it closes once the request is handed off or undone, and says so while storage refuses Undo.
 function WaitingToast({ id }: { readonly id: string | undefined }) {
   const { t } = useLocalization();
   const outbox = useOutbox();
@@ -527,19 +527,22 @@ function WaitingToast({ id }: { readonly id: string | undefined }) {
   if (id !== undefined && id !== shown) {
     setShown(id);
   }
-  const waiting = useOutboxEntries().some(
-    (entry) => entry.id === shown && entry.state === 'waiting',
-  );
-  const open = waiting && shown === id;
+  const entry = useOutboxEntries().find((each) => each.id === shown);
+  const refused = entry?.undo === 'refused';
+  const open = entry?.state === 'waiting' && shown === id;
   const toast =
     shown === undefined ? null : (
       <Toast
         open={open}
-        symbol="paperplane"
-        message={t('unsubscribe.waitingToast')}
+        symbol={refused ? 'exclamationmark.triangle.fill' : 'paperplane'}
+        message={t(
+          refused
+            ? 'outbox.invitation.undoRefused'
+            : 'unsubscribe.waitingToast',
+        )}
         // The approved U3 frame's 348pt toast: a 210pt message and 26pt before Undo.
         messageWidth={220}
-        action={t('outbox.undo')}
+        action={t(refused ? 'outbox.tryAgain' : 'outbox.undo')}
         onAction={() => {
           void outbox.undo(shown, 'waiting');
         }}

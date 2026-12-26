@@ -397,7 +397,7 @@ export function useUnsubscribeItems(id: string): readonly MenuItem[] {
 
 // The Undo Send toast of the opened message's `mailto:` request while it waits in the Outbox, for
 // the reader to place: 12pt above the iPhone toolbar, or with the window bar's notices on iPad. It
-// closes once the request is handed off or undone.
+// closes once the request is handed off or undone, and says so while storage refuses Undo.
 export function useUnsubscribeToast(
   id: string,
   message: Readonly<{ receivedAt: string }> | undefined,
@@ -414,15 +414,16 @@ export function useUnsubscribeToast(
   if (waiting !== undefined && waiting !== shown) {
     setShown(waiting);
   }
-  const open = useOutboxEntries().some(
-    (entry) => entry.id === shown && entry.state === 'waiting',
-  );
+  const entry = useOutboxEntries().find(({ id: each }) => each === shown);
+  const refused = entry?.undo === 'refused';
   return shown === undefined ? null : (
     <Toast
-      open={open && shown === waiting}
-      symbol="paperplane"
-      message={t('unsubscribe.waitingToast')}
-      action={t('outbox.undo')}
+      open={entry?.state === 'waiting' && shown === waiting}
+      symbol={refused ? 'exclamationmark.triangle.fill' : 'paperplane'}
+      message={t(
+        refused ? 'outbox.invitation.undoRefused' : 'unsubscribe.waitingToast',
+      )}
+      action={t(refused ? 'outbox.tryAgain' : 'outbox.undo')}
       onAction={() => {
         void outbox.undo(shown, 'waiting');
       }}
