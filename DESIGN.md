@@ -1254,7 +1254,13 @@ decides for what cannot be customized in a provided control:
   connections it leaves out ([#4570](https://github.com/unwired-dev/product/issues/4570)). Drafts has no
   badge, because the Swift clients do not yet count the Drafts that need attention. The system's
   navigation bar places iPhone's Settings button 4pt and its Large Title 17pt higher than the frames
-  and draws the gear at its own size, and once the list scrolls its inline title 4pt higher. On
+  and draws the gear at its own size, and once the list scrolls its inline title 4pt higher. The
+  Profile Switcher and the lists below follow the title, so they start about 18pt higher. iPad's
+  Hide Sidebar and its 44pt target follow the
+  [44pt rows frames](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3659-202202) of
+  2026-12-22, which center it at x248. Older iPad frames, such as
+  [Outbox](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=98-58112), draw a 36.8pt
+  button centered at x251.75. On
   iPhone and in the iPad panel, the scrolled bar ends in the hairline of the system's scroll edge
   effect, #DFDFDF in Light and about #282828 in Dark, where the frames draw a 4–5pt glass rim. The
   soft effect has no hairline, but shows the rows through the bar. At the largest text sizes the
