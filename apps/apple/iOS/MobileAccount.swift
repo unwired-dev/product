@@ -2026,10 +2026,9 @@
       #if REGISTRATION
         let adapter = session.adapter
         let scope = scopes.first { $0.connection.id == mailbox.id }
-        let drafts = try? adapter?.drafts(account: account.account) as? any DeliveryOperations
         let address =
           scope.flatMap { try? adapter?.identity(in: $0).address }
-          ?? (try? drafts?.sender(mailbox.id)?.address)
+          ?? (try? adapter?.mailboxAddress(mailbox.id))
         let provider = session.providerName(mailbox, address: address ?? "")
         let imap = mailbox.consent == nil ? "imap-" : ""
         let profile = scope?.profile ?? (try? adapter?.assignedProfile(mailbox.id))
