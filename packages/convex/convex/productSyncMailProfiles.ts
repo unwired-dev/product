@@ -7,7 +7,7 @@ import { ConvexError, v } from 'convex/values';
 import type { MutationCtx, QueryCtx } from './_generated/server.js';
 import type { AuthenticatedProductAccount } from './productAccountAuth.js';
 
-import { trustedDeviceLimitPerProductAccount } from './productAccount.js';
+import { trustedDeviceRoster } from './productAccount.js';
 
 // The Mail Profile capability a client presents with each payload call; older clients send none.
 export const mailProfileCapabilityArgs = {
@@ -36,9 +36,12 @@ export async function requireMailProfileCapability(
   }
 }
 
+const mailProfileRecordPrefixes = ['profile.', 'mailbox-profile.'];
+
 export const isMailProfileRecord = (payloadIdentifier: string) =>
-  payloadIdentifier.startsWith('profile.') ||
-  payloadIdentifier.startsWith('mailbox-profile.');
+  mailProfileRecordPrefixes.some((prefix) =>
+    payloadIdentifier.startsWith(prefix),
+  );
 
 // An account's first Mail Profile record waits until every Trusted Device declared the capability,
 // so no device still running an older client ever sees one Profile's connections in another's.
@@ -49,15 +52,7 @@ export async function fencesMailProfiles(
   if (await mailProfilesEnabled(ctx, account)) {
     return false;
   }
-  const devices = ctx.db
-    .query('trustedDevices')
-    .withIndex('by_productAccountId_and_deviceIdentifier', (q) =>
-      q.eq('productAccountId', account.productAccountId),
-    );
-  const roster = await devices.take(trustedDeviceLimitPerProductAccount + 1);
-  if (roster.length > trustedDeviceLimitPerProductAccount) {
-    throw new Error('Trusted Device limit exceeded');
-  }
+  const roster = await trustedDeviceRoster(ctx, account.productAccountId);
   return roster.some((device) => !capable(device.mailProfileCapabilityVersion));
 }
 
@@ -90,7 +85,7 @@ async function mailProfilesEnabled(
   if (account.mailProfilesEnabledAt !== undefined) {
     return true;
   }
-  for (const prefix of ['profile.', 'mailbox-profile.']) {
+  for (const prefix of mailProfileRecordPrefixes) {
     const record = await ctx.db
       .query('encryptedProductSyncPayloads')
       .withIndex('by_productAccountId_and_payloadIdentifier', (q) =>

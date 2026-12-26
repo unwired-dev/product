@@ -1,19 +1,140 @@
+/// <reference types="vite/client" />
 import { createHash } from 'node:crypto';
 
 import type { TestConvex } from 'convex-test';
 import type { FunctionArgs, FunctionReturnType } from 'convex/server';
 
+import { convexTest } from 'convex-test';
+
 import type { Id } from '../convex/_generated/dataModel.js';
-import type schema from '../convex/schema.js';
 
 import { api } from '../convex/_generated/api.js';
-import { trustedDeviceCredentialDigest } from '../convex/productAccountAuth.js';
+import { sha256Hex } from '../convex/productAccountAuth.js';
+import schema from '../convex/schema.js';
 
-type Backend = TestConvex<typeof schema>;
-type Client = ReturnType<Backend['withIdentity']>;
+const modules = import.meta.glob('../convex/**/*.ts');
+
+export type Backend = TestConvex<typeof schema>;
+export type Client = ReturnType<Backend['withIdentity']>;
+// The writer context convex-test hands to `t.run`.
+export type WriterCtx = Parameters<Parameters<Backend['run']>[0]>[0];
 type Connection = FunctionReturnType<typeof api.productAccount.connect>;
 type TrustedConnection = Extract<Connection, { trustedDeviceId: unknown }>;
 type PendingConnection = Extract<Connection, { pendingDeviceId: unknown }>;
+
+// Fakes timers until the test ends, also when it fails.
+export function fakeTimers(): void {
+  vi.useFakeTimers();
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+}
+
+// Sets environment variables until the test ends, then restores the earlier values.
+export function stubEnvs(values: Readonly<Record<string, string>>): void {
+  for (const [name, value] of Object.entries(values)) {
+    // oxlint-disable-next-line node/no-process-env -- Reads the value to restore.
+    const previous = process.env[name];
+    vi.stubEnv(name, value);
+    onTestFinished(() => {
+      vi.stubEnv(name, previous);
+    });
+  }
+}
+
+export const appleIdentity = {
+  issuer: 'https://appleid.apple.com',
+  subject: 'apple-user-001',
+  tokenIdentifier: 'https://appleid.apple.com|apple-user-001',
+};
+
+export const otherAppleIdentity = {
+  issuer: 'https://appleid.apple.com',
+  subject: 'apple-user-002',
+  tokenIdentifier: 'https://appleid.apple.com|apple-user-002',
+};
+
+export const googleIdentity = {
+  issuer: 'https://accounts.google.com',
+  subject: 'google-user-001',
+  tokenIdentifier: 'https://accounts.google.com|google-user-001',
+};
+
+export const encryptedPayload = {
+  algorithm: 'AES-GCM-256' as const,
+  ciphertextBase64: 'Y2lwaGVydGV4dA',
+  keyVersion: 1,
+  nonceBase64: 'bm9uY2U',
+  schemaVersion: 1,
+  tagBase64: 'dGFn',
+};
+
+export const recoveryEnvelope = {
+  ...encryptedPayload,
+  ciphertextBase64: 'cmVjb3Zlcnk',
+  schemaVersion: 3,
+};
+
+function encode(value: Readonly<Record<string, unknown>>): string {
+  return Buffer.from(JSON.stringify(value), 'utf8').toString('base64url');
+}
+
+export function appleIdentityToken(issuedAt: number): string {
+  return `${encode({ alg: 'RS256', kid: 'apple-key-fixture' })}.${encode({
+    aud: 'dev.unwired.mail',
+    exp: issuedAt + 600,
+    iat: issuedAt,
+    iss: appleIdentity.issuer,
+    sub: appleIdentity.subject,
+  })}.signature`;
+}
+
+// Convex omits iat from the identity, so freshness comes only from the bearer token.
+export async function deleteRecentlyAuthenticated(
+  asUser: Client,
+  args: Readonly<Record<string, unknown>>,
+  {
+    identity = googleIdentity,
+    issuedAt = Math.floor(Date.now() / 1000),
+  }: Readonly<{
+    identity?: Readonly<{ issuer: string; subject: string }>;
+    issuedAt?: number;
+  }> = {},
+): Promise<Response> {
+  const token = `${encode({ alg: 'RS256' })}.${encode({
+    iat: issuedAt,
+    iss: identity.issuer,
+    sub: identity.subject,
+  })}.signature`;
+  return asUser.fetch('/product-account/delete', {
+    body: JSON.stringify(args),
+    headers: {
+      authorization: `Bearer ${token}`,
+      'content-type': 'application/json',
+    },
+    method: 'POST',
+  });
+}
+
+export function pendingDeletionRequestId(result: {
+  requestId?: Id<'productAccountDeletionRequests'>;
+  state: string;
+}): Id<'productAccountDeletionRequests'> {
+  if (result.state !== 'pending' || result.requestId === undefined) {
+    throw new Error('Expected a pending deletion request');
+  }
+  return result.requestId;
+}
+
+export function requiredTrustedDeviceCredential(response: {
+  trustedDeviceCredential?: string;
+}): string {
+  const { trustedDeviceCredential } = response;
+  if (trustedDeviceCredential === undefined) {
+    throw new Error('Expected a Trusted Device Credential');
+  }
+  return trustedDeviceCredential;
+}
 
 export function trustedConnection(connection: Connection): TrustedConnection {
   if (!('trustedDeviceId' in connection)) {
@@ -68,7 +189,7 @@ export async function connectTrusted(
       // A device that predates device credentials proves itself with Product Sign-In alone.
       ...(args.supportsDeviceCredentials === true
         ? {
-            credentialDigest: await trustedDeviceCredentialDigest(
+            credentialDigest: await sha256Hex(
               connection.pendingDeviceCredential,
             ),
           }
@@ -101,6 +222,46 @@ export async function connectTrusted(
   };
 }
 
+// A new backend with the first Trusted Device of a signed-in Product Account.
+export async function signedInDevice({
+  identity = appleIdentity,
+  ...overrides
+}: Partial<FunctionArgs<typeof api.productAccount.connect>> &
+  Readonly<{ identity?: typeof appleIdentity }> = {}) {
+  const t = convexTest(schema, modules);
+  const asUser = t.withIdentity(identity);
+  const device = await connectTrusted(t, asUser, {
+    deviceIdentifier: 'device-001',
+    platform: 'ios',
+    ...overrides,
+  });
+  return { asUser, device, t };
+}
+
+// The stored state of a removed Trusted Device, without the key rotation a real removal needs.
+export async function storeRevocation(
+  t: Backend,
+  trustedDeviceId: Id<'trustedDevices'>,
+): Promise<void> {
+  await t.run(async (ctx) => {
+    const device = await ctx.db.get('trustedDevices', trustedDeviceId);
+    if (device === null) {
+      throw new Error('Trusted Device required');
+    }
+    await ctx.db.insert('revokedTrustedDevices', {
+      ...(device.credentialDigest === undefined
+        ? {}
+        : { credentialDigest: device.credentialDigest }),
+      deviceIdentifier: device.deviceIdentifier,
+      productAccountId: device.productAccountId,
+      productSyncKeyEpoch: 1,
+      revokedAt: Date.now(),
+      trustedDeviceId,
+    });
+    await ctx.db.delete('trustedDevices', trustedDeviceId);
+  });
+}
+
 // A stand-in for the value a Recovery Key derives to admit a Pending Device, and its digest.
 export const recoveryProof = 'b'.repeat(64);
 export const recoveryVerifier =
@@ -111,7 +272,7 @@ export const replacementRecoveryProof = 'c'.repeat(64);
 export const replacementRecoveryVerifier =
   '52b6419d27bd7f547cee3b92f8c17a908b8a49601ecbec161e5030de1dfe9e0a';
 
-type DeviceProof = Readonly<{
+export type DeviceProof = Readonly<{
   trustedDeviceCredential?: string;
   trustedDeviceId: Id<'trustedDevices'>;
 }>;

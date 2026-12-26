@@ -530,17 +530,6 @@ export const showFavorite = (
         entry.row === row ? { row, shown } : entry,
       );
 
-// `entries` with `row` shown or hidden. All Inboxes stays shown.
-export const toggleFavorite = (
-  entries: FavoriteEntries,
-  row: Favorite,
-): FavoriteEntries =>
-  completed(entries).map((entry) =>
-    entry.row === row && row !== allInboxes
-      ? { row, shown: !entry.shown }
-      : entry,
-  );
-
 // `entries` with `row` moved to place `index` among the rows this build knows. Rows it does not know
 // keep their places.
 export const moveFavorite = (

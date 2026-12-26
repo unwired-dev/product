@@ -9,7 +9,7 @@ the apps: no production assignments, no historical classification and no cloud
 fallback. Delivery stays in #649 and #650.
 
 The comparison uses the System Category corpus v2 and the same preprocessing
-and measurement code in [run.py](run.py). See the [archive instructions](README.md#reproduce-the-published-tables)
+and measurement code in the archived [run.py](https://github.com/unwired-dev/product/blob/24185c6257874f850695fcc55d164271776d2620/tools/system-category-benchmark/run.py). See the [archive instructions](README.md#reproduce-the-published-tables)
 to regenerate both sets of tables from the original measurements.
 
 ## Findings
@@ -119,7 +119,7 @@ Adaptation cost on this Mac: 19 minutes and 4,352 MiB peak MPS memory for XSmall
 
 ## Run it
 
-Set up the tool as in the [README](README.md#run-it), including `corpus.py fetch`,
+Extract the archive and set up the tool as in the [README](README.md#run-it), including `corpus.py fetch`,
 `corpus.py select` and `corpus.py build` (or use a verified `work/corpus.jsonl`).
 For a new comparison, first run the System TF-IDF baseline and both System
 candidates (`xsmall body256` and `mdeberta body512`) from that guide. The tables
@@ -127,7 +127,7 @@ read their results from `results/`. Keep the committed labels. Run the two
 annotation commands only when preparing new labels.
 
 ```sh
-cd tools/system-category-benchmark
+cd "$archive"
 
 # Labels (already committed; rerunning needs the annotation agents again)
 # mise exec -- uv run python custom.py annotate   # work/custom-annotate/batch-NN.txt
@@ -180,23 +180,22 @@ evaluations were rerun.
 
 ### Regenerate the frozen fixtures
 
-Use the [published snapshot and verified corpus](README.md#reproduce-the-published-tables)
-in `$archive`. The current runner rejects the original adaptation metadata because
-its experiment digest changed. Regeneration also requires the original model and
-tokenizer directories, which Git does not store. Copy these directories into the snapshot.
+Use the [extracted archive and verified corpus](README.md#reproduce-the-published-tables)
+in `$archive`. Regeneration also requires the original model and
+tokenizer directories, which Git does not store. Copy these directories into the archive copy.
 
 - `$archive/work/runs/{deberta-xsmall-body256,deberta-mdeberta-body512}`, including
   each System run's `thresholds.json`.
 - `$archive/work/custom-adapted/{xsmall-zs,mdeberta-nli}`, including each
   Custom model's `adaptation.json`.
 
-From `tools/system-category-benchmark`, run the archived generator. It checks
+From `$archive`, run the generator. It checks
 the System thresholds against the archived results, the System weights against
 the frozen bundle and the Custom weights against the results and adaptation
-metadata. It writes the bundle and reference outputs only inside the snapshot.
+metadata. It writes the bundle and reference outputs only inside that copy.
 
 ```sh
-mise exec -- uv run --locked python "$archive/custom.py" golden \
+mise exec -- uv run --locked python custom.py golden \
   xsmall-zs-adapted-body256-description mdeberta-nli-adapted-body256-description
 ```
 
@@ -226,7 +225,7 @@ recorded per category (`overlaps`), for example "My flights" and "Trip plans".
 
 The validation (616) and test (665) messages of corpus v2 (English real-random,
 English real-enriched, English and Czech synthetic), plus a new Custom synthetic
-stratum ([custom_synthetic.py](custom_synthetic.py)) of 356 English and Czech
+stratum ([custom_synthetic.py](https://github.com/unwired-dev/product/blob/24185c6257874f850695fcc55d164271776d2620/tools/system-category-benchmark/custom_synthetic.py)) of 356 English and Czech
 messages for the personal themes corpus v2 lacks (school, health, bank, home,
 utilities, insurance, taxes, car, job search, clubs, sports, charity, statements,
 project updates). The Custom synthetic stratum has validation and test templates

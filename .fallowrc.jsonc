@@ -7,19 +7,15 @@
     "scripts/oxlint-effect-policy.ts",
     // Launched by apps/{mobile,macos}/scripts/build-native.zsh to fingerprint native build inputs.
     "scripts/native-build-fingerprint.mjs",
-    // The signed StorageHost transition runs the maintained client via upgrade.zsh.
-    "packages/mail-core/test/upgrade.mjs",
     // The hosted native integration runner launches this protocol fixture.
     "native/private-inbox/integration/imap-server.mjs",
     "native/private-inbox/integration/smtp-server.mjs",
     // The Mac error-reporting qualification runner starts this loopback receiver.
     "apps/macos/scripts/error-reporting-qualification/receiver.mjs",
     // Metro selects these modules at build time, outside the static import graph.
-    "scripts/mock-mail-build.cjs",
     "packages/mail-core/src/testing/open-read-relaunch.ts",
     "packages/mail-core/src/testing/mail-unavailable.ts",
     "packages/mail-core/src/testing/registration-mode.ts",
-    "packages/mail-core/src/testing/assistance-qualification.ts",
     // Agents run this script in Figma through use_figma.
     "packages/mail-core/scripts/export-figma-variables.js",
     // SwiftPM runs the maintained engine for the pilot comparison.
@@ -42,59 +38,8 @@
     },
   ],
   "duplicates": {
-    // Reviewed mirrors of the Mac and mobile apps, which share no React package: the list
-    // hooks, a row's mailbox, the Favorites row and the status's Inbox check that Pins changed
-    // in both apps (#3611), and the composer's template insertion that fills its variables and the
-    // page composer's Draft fields, whose Subject edits end a template's Undo (#3724), and the
-    // composer's New Template from This Message…, which names and stores the template (#3739).
+    // Reviewed mirrors of the Mac and mobile apps, which share no React package.
     "ignoredClones": [
-      "dup:29f07a5f:2",
-      "dup:21ae540f:2",
-      "dup:b05e1c0d:2",
-      "dup:69339235:2",
-      // Hidden Recipient Suggestions in both composers: the Recent filter, its hook, the body @
-      // list, the compose preferences' native module and their sync on foreground (#3732).
-      "dup:bc862fe5:2",
-      "dup:e9fba7ce:2",
-      "dup:7733ae20:2",
-      "dup:28cdfcfd:2",
-      "dup:dec5d4a8:2",
-      "dup:81d4675a:2",
-      "dup:fc51afcf:2",
-      "dup:1f9f05ea:2",
-      "dup:12db739e:2",
-      "dup:4ab1f51f:2",
-      // iPhone and iPad Settings › Templates, ported from the Mac pane: its list reads, editor,
-      // saves and refusals, the Settings destinations and the tests' template storage (#3790).
-      "dup:358ecbd8:2",
-      "dup:dc4c14dd:2",
-      "dup:a55f56e1:2",
-      "dup:b9c2bd2f:2",
-      "dup:1ae0f9fa:2",
-      "dup:afc71f4d:2",
-      "dup:a15679ab:2",
-      "dup:0314429b:2",
-      "dup:84cf96c2:2",
-      "dup:e52784e9:2",
-      "dup:fc216f02:2",
-      "dup:e56ce196:2",
-      "dup:691e4b86:2",
-      "dup:41a40a6e:2",
-      "dup:f9c99265:2",
-      "dup:89d821a4:2",
-      "dup:d6bbf228:2",
-      "dup:a4489f3b:2",
-      "dup:64bfc872:2",
-      // The list hooks' reveal of the searched views' downloaded history (#3787), the search of
-      // the saved mail their lists leave out (#3791), and their rows' folder lookup (#3958).
-      "dup:f638dc71:2",
-      // The apps' sync status, counting unread mail in the list without search-only rows (#3791).
-      "dup:cfc1b825:2",
-      // Making helpers private extended existing Mac and mobile matches for remote images,
-      // composer text tools and sync status (#4297). Limit each to two copies pending #3411.
-      "dup:e0dba94f:2",
-      "dup:d97bc348:2",
-      "dup:f384ecc9:2",
       // Bug fixes made in both apps, or ported so that one matches the other: the unsubscribe
       // banner and its stored request, the sync status's storage check, the Drafts notice's
       // announcement, Mark as Read, signature typing during verification (#3562), the setup, reader
@@ -131,20 +76,15 @@
       "dup:9daa7f6b:2",
     ],
   },
-  "ignoreUnresolvedImports": ["**/_generated/**", "./_generated/dataModel.js"],
   // mise installs SwiftLint (.mise.toml).
   "ignoreBinaries": ["swiftlint"],
   "ignoreDependencies": [
     // Used by prepare and the ignored Oxlint configuration files.
     "@convex-dev/eslint-plugin",
     "@effect/tsgo",
-    "@edge-runtime/vm",
-    "@rajzik/oxfmt-config",
-    "@rajzik/tsconfig",
     // Build tooling (scripts/mock-mail-build.cjs) runs from the development install.
     "effect",
     // Expo loads these native runtime and config plugins outside JS imports.
-    "expo-build-properties",
     "expo-dev-client",
     // Expo Router's native peer is autolinked.
     "react-native-gesture-handler",

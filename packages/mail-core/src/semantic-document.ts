@@ -1,7 +1,7 @@
 import * as Schema from 'effect/Schema';
 import * as Struct from 'effect/Struct';
 
-import { isListKind, markersOf } from './body-display.ts';
+import { isListKind, listLevels, markersOf } from './body-display.ts';
 import { linkDestination } from './link-inspection.ts';
 
 export { formatStyleOf, isListKind, listNumbersOf } from './body-display.ts';
@@ -34,12 +34,10 @@ export const BlockKindSchema = Schema.Literals([
 export type BlockKind = typeof BlockKindSchema.Type;
 
 // A block without an alignment is start-aligned.
-export const AlignmentSchema = Schema.Literals(['center', 'right', 'justify']);
+const AlignmentSchema = Schema.Literals(['center', 'right', 'justify']);
 
 // Text without a color shows in the default text color, and without a background on none.
-export const ColorSchema = Schema.String.check(
-  Schema.isPattern(/^#[\da-f]{6}$/u),
-);
+const ColorSchema = Schema.String.check(Schema.isPattern(/^#[\da-f]{6}$/u));
 
 // Text without a font family or size shows in the default font. A family is a CSS family list:
 // bare names, or double-quoted names without quotes, backslashes or control characters.
@@ -57,7 +55,7 @@ const FontSizeSchema = Schema.Number.check(
 export const imageCharacter = '\uFFFC';
 // The widths, in CSS pixels, an inline image can be shown at: Small, Medium and Large. Its height
 // follows its aspect ratio. Without one it shows at its original size; the bytes never change.
-export const ImageWidthSchema = Schema.Literals([320, 640, 1024]);
+const ImageWidthSchema = Schema.Literals([320, 640, 1024]);
 export type ImageWidth = typeof ImageWidthSchema.Type;
 
 const assetFields = {
@@ -125,7 +123,7 @@ const SpanSchema = Schema.Union([
     marks: Schema.optionalKey(Schema.NonEmptyArray(MarkSchema)),
   }),
 ]);
-export const BlockSchema = Schema.Struct({
+const BlockSchema = Schema.Struct({
   kind: BlockKindSchema,
   spans: Schema.Array(SpanSchema),
   align: Schema.optionalKey(AlignmentSchema),
@@ -144,7 +142,7 @@ const CellSpanSchema = Schema.Int.check(
   Schema.isGreaterThanOrEqualTo(2),
   Schema.isLessThanOrEqualTo(1000),
 );
-export const TableSchema = Schema.Struct({
+const TableSchema = Schema.Struct({
   kind: Schema.Literal('table'),
   rows: Schema.NonEmptyArray(
     Schema.NonEmptyArray(
@@ -391,9 +389,6 @@ const joinSpans = (...parts: ReadonlyArray<readonly Span[]>) => {
   }
   return spans;
 };
-
-// Lists nest three levels deep.
-export const listLevels = 3;
 
 // A block that stops being a list item stops nesting.
 const withoutIndent = (block: Block): Block => Struct.omit(block, ['indent']);

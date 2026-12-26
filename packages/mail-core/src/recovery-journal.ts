@@ -13,7 +13,7 @@ const journalDelay = '2 seconds';
 // seconds after an edit, retrying a record locked storage refused. The records it wrote go once the
 // version is unchanged again; a removal storage refused is tried again on the next write, and only
 // the latest write or removal of a Draft retires it. The host reports its own lifecycle events.
-export interface RecoveryJournal {
+interface RecoveryJournal {
   // Counts the version unsaved from the start, as a restored recovery record, as written.
   readonly adopt: () => void;
   // Schedules a write unless one is already scheduled, so later edits keep its time.

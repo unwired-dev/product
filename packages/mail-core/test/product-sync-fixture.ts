@@ -10,32 +10,22 @@ import {
 } from '@private-email/mail-core/testing/registration-vault';
 import * as Schema from 'effect/Schema';
 
+import { account, productSubject } from './device-trust-fixture.ts';
+import { present } from './expectations.ts';
 import { launch } from './registration-flow-fixture.ts';
 
 // oxlint-disable-next-line node/no-sync -- Decodes synthetic vault replies without synchronous Node I/O.
 export const decodeRecord = Schema.decodeUnknownSync(RegistrationRecordSchema);
-export const account = 'account-synthetic-product-subject';
-export const productSubject = 'synthetic-product-subject';
+export { account, productSubject } from './device-trust-fixture.ts';
 
 // The registration flow on a host with Product Sync, over the synthetic native vault and Convex.
 export const setup = () => {
   const launched = launch();
   const sync = createSyntheticProductSyncBackend();
   launched.backend.productSync = sync;
-  const keysOf = (name = account) => {
-    const entry = sync.accounts.get(name);
-    if (entry === undefined) {
-      throw new Error('No Product Sync account');
-    }
-    return entry;
-  };
-  const ring = () => {
-    const keys = keysOf().ring;
-    if (keys === undefined) {
-      throw new Error('No account keys');
-    }
-    return keys;
-  };
+  const keysOf = (name = account) =>
+    present(sync.accounts.get(name), 'Product Sync account');
+  const ring = () => present(keysOf().ring, 'account keys');
   const records = (name = account) => keysOf(name).records;
   const record = (subject = productSubject) =>
     mailboxRecord(sync, ring().id, `gmail:${subject}`);

@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 // Bundle notices from the same installed dependency graphs as archive reports.
 // Missing text remains visible; coverage is not a legal compatibility decision.
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 import * as Schema from 'effect/Schema';
@@ -35,9 +35,7 @@ const npm = inventory('licence-inventory.mjs', [map]);
 const native = inventory('native-licence-inventory.mjs', [pods, swift]);
 const supplementRoot = path.join(import.meta.dirname, 'third-party-licences');
 const manifest = path.join(supplementRoot, 'index.json');
-const supplements = existsSync(manifest)
-  ? decode(readFileSync(manifest, 'utf8'))
-  : [];
+const supplements = decode(readFileSync(manifest, 'utf8'));
 const supplementKey = ({ ecosystem, name, version, revision }) =>
   `${ecosystem}:${name}@${ecosystem === 'swift' ? revision : version}`;
 const grouped = Map.groupBy(supplements, supplementKey);
@@ -64,11 +62,9 @@ const vendors = new Set([
   'pod:ReactNativeDependencies',
 ]);
 const coverageComplete = (identity, missingRoot, pinned) =>
-  [
-    !missingRoot || pinned.some((entry) => entry.role === 'root'),
-    !vendors.has(identity) || pinned.some((entry) => entry.role === 'vendor'),
-    !pinned.some((entry) => entry.limitation),
-  ].every(Boolean);
+  (!missingRoot || pinned.some((entry) => entry.role === 'root')) &&
+  (!vendors.has(identity) || pinned.some((entry) => entry.role === 'vendor')) &&
+  !pinned.some((entry) => entry.limitation);
 const components = [];
 const sections = [];
 const unresolved = [];

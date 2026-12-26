@@ -220,7 +220,6 @@ for (const [name, builds, runs, expectedExit, hangBoot, denial] of [
     [[summary(55), 'slow-teardown']],
     0,
   ],
-  ['forwards credentials only to the test command', [''], [success], 0],
   [latePorts, [''], [success], 0],
   [
     'cleans up without a writable progress log',

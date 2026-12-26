@@ -474,7 +474,7 @@ function useFavorites(
   return {
     entries,
     // Applies `change` to the stored rows, so an edit made before the last one is read keeps it.
-    // Resolves the rows it stored, or undefined when storage failed.
+    // Resolves the rows stored now, or undefined when storage failed.
     change: async (
       change: (stored: typeof entries) => typeof entries | undefined,
     ) =>
@@ -822,9 +822,15 @@ export function Mailboxes({
   const shownRows = rows.filter(({ shown }) => shown);
   // Hiding the selected Unified Mailbox or Pins selects the first row still shown.
   const showOrHide = async (row: Favorite) => {
-    // The opposite of what the row showed at the press, which Try Again asks for too.
-    const showing = !shownRows.some((entry) => entry.row === row);
-    const after = await change((stored) => showFavorite(stored, row, showing));
+    // The stored rows decide, so a second press before the first is stored takes it back; Try Again
+    // asks for the same again.
+    let showing: boolean | undefined = undefined;
+    const after = await change((stored) => {
+      showing ??= favoriteRows(stored).some(
+        (entry) => entry.row === row && !entry.shown,
+      );
+      return showFavorite(stored, row, showing);
+    });
     if (
       showsFavorite(view, row) &&
       after?.some((entry) => entry.row === row && !entry.shown) === true

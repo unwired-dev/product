@@ -32,16 +32,16 @@ import {
 } from './registration-snapshot.ts';
 
 // How tightly a Thread list lays out its rows. Comfortable is the default.
-export const ListDensitySchema = Schema.Literals(['comfortable', 'compact']);
-export type ListDensity = typeof ListDensitySchema.Type;
+const ListDensitySchema = Schema.Literals(['comfortable', 'compact']);
+type ListDensity = typeof ListDensitySchema.Type;
 const isListDensity = Schema.is(ListDensitySchema);
 // How many preview lines a Mac Inbox row shows: none to three.
-export const PreviewLinesSchema = Schema.Literals([0, 1, 2, 3]);
+const PreviewLinesSchema = Schema.Literals([0, 1, 2, 3]);
 export type PreviewLines = typeof PreviewLinesSchema.Type;
 const isPreviewLines = Schema.is(PreviewLinesSchema);
 // When opening a message marks it read: Immediately (the default), once it has stayed open 2
 // seconds, or never, leaving it unread until the person chooses Mark as Read.
-export const MarkReadSchema = Schema.Literals([
+const MarkReadSchema = Schema.Literals([
   'immediately',
   'afterTwoSeconds',
   'manually',

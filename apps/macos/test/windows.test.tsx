@@ -1676,14 +1676,14 @@ describe('mac window selection with the shared mock mailbox', () => {
       });
       refusing = undefined;
     };
-    await refuseSpam('commit');
+    await refuseSpam('open');
     // Under another account, Try Again writes nothing.
     owner = 'account-2';
     await act(() => {
       chooseSheetButton('Try Again');
     });
     owner = 'account-1';
-    await refuseSpam('open');
+    await refuseSpam('commit');
     // Try Again asks to hide Spam again, also once another device hid it.
     await store().changeFavorites(defaultProfile, (stored) =>
       showFavorite(stored, 'SPAM', false),
@@ -1701,8 +1701,19 @@ describe('mac window selection with the shared mock mailbox', () => {
       'accessibilityAction',
       { nativeEvent: { actionName: 'Move Up' } },
     );
+    // Only hiding Spam and moving Trash are stored: a stored All Inboxes press could undo a hide
+    // another device has yet to publish.
     await waitFor(() => {
-      expect(editRows()).toStrictEqual(edited);
+      expect([editRows(), kept.revision]).toStrictEqual([edited, 2]);
+    });
+    // A second press before the first is stored takes it back.
+    const { onClick } = app.getByRole('button', { name: 'Archive' }).props;
+    await act(() => {
+      onClick();
+      onClick();
+    });
+    await waitFor(() => {
+      expect([editRows(), kept.revision]).toStrictEqual([edited, 4]);
     });
     // From the keyboard, Command-Option-Down and Up move a row two places and back; Down alone
     // does not.

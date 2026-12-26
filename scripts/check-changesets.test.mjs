@@ -76,13 +76,14 @@ test('the target gate uses Changesets YAML semantics and the configured workspac
       ['---\n"@fixture/mobile": banana\n---\nBad type\n', 1, 'banana'],
       ['---\n{ broken\n---\nBad YAML\n', 1, 'invalid YAML'],
     ];
+    const check = (...args) =>
+      spawnSync(process.execPath, ['scripts/check-changesets.mjs', ...args], {
+        cwd: fixture,
+        encoding: 'utf8',
+      });
     for (const [contents, status, message] of cases) {
       writeFileSync(path.join(fixture, '.changeset/probe.md'), contents);
-      const result = spawnSync(
-        process.execPath,
-        ['scripts/check-changesets.mjs'],
-        { cwd: fixture, encoding: 'utf8' },
-      );
+      const result = check();
       assert.equal(result.status, status, result.stderr);
       if (message) {
         assert.ok(result.stderr.includes('probe.md'), result.stderr);
@@ -96,11 +97,7 @@ test('the target gate uses Changesets YAML semantics and the configured workspac
       path.join(fixture, '.changeset/pre/agents.md'),
       '---\n"@deleted/host": patch\n---\nBad prerelease target\n',
     );
-    const prerelease = spawnSync(
-      process.execPath,
-      ['scripts/check-changesets.mjs'],
-      { cwd: fixture, encoding: 'utf8' },
-    );
+    const prerelease = check();
     assert.equal(prerelease.status, 1, prerelease.stderr);
     assert.ok(prerelease.stderr.includes('pre/agents.md'), prerelease.stderr);
     // The Release workflow drops empty changesets so they cannot block a
@@ -109,11 +106,7 @@ test('the target gate uses Changesets YAML semantics and the configured workspac
       path.join(fixture, '.changeset/host.md'),
       '---\n"@fixture/mobile": patch\n---\nHost\n',
     );
-    const drop = spawnSync(
-      process.execPath,
-      ['scripts/check-changesets.mjs', '--drop-empty'],
-      { cwd: fixture, encoding: 'utf8' },
-    );
+    const drop = check('--drop-empty');
     assert.equal(drop.status, 1, drop.stderr);
     assert.equal(existsSync(path.join(fixture, '.changeset/probe.md')), false);
     assert.ok(existsSync(path.join(fixture, '.changeset/host.md')));

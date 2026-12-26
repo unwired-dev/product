@@ -187,7 +187,7 @@ test('Mac build reuses unchanged workspace and regenerates on input change or fo
   );
 
   // Explicit force flag regenerates even with identical inputs, and the next
-  // ordinary build reuses that workspace without regenerating again (S11).
+  // ordinary build reuses that workspace without regenerating again.
   const forced = fixture.run('Testing', {
     UNWIRED_MOCK_SCENARIO: 'registration-apple',
     UNWIRED_FORCE_REGENERATE: '1',
@@ -225,7 +225,7 @@ test('Mac build reuses unchanged workspace and regenerates on input change or fo
   );
 
   // Removing the workspace stamp (as standalone create-project.rb does) forces
-  // the next build to regenerate rather than reusing an overwritten project (S1).
+  // the next build to regenerate rather than reusing an overwritten project.
   rmSync(
     path.join(
       fixture.checkout,
@@ -299,7 +299,7 @@ test('Mobile build retries pod install, reuses unchanged workspace, and regenera
     1,
   );
 
-  // Editing copied localization catalogs invalidates the fingerprint (S5 regression).
+  // Editing copied localization catalogs invalidates the fingerprint.
   mkdirSync(
     path.join(fixture.checkout, 'packages/localization/catalogs.bundle'),
     { recursive: true },
@@ -323,7 +323,7 @@ test('Mobile build retries pod install, reuses unchanged workspace, and regenera
   );
 
   // Switching artifact directories between production and mock must never reuse
-  // the other scenario's generated workspace (S1 regression).
+  // the other scenario's generated workspace.
   const prodA = fixture.run('Release', {
     UNWIRED_MOCK_SCENARIO: '',
     UNWIRED_IOS_ARTIFACT_ROOT: path.join(fixture.directory, 'artifacts-prod'),
@@ -358,7 +358,7 @@ test('Mobile build retries pod install, reuses unchanged workspace, and regenera
     1,
   );
 
-  // Changing only UNWIRED_IOS_ARTIFACT_ROOT with the same scenario reuses the workspace (S11).
+  // Changing only UNWIRED_IOS_ARTIFACT_ROOT with the same scenario reuses the workspace.
   const prodOtherDir = fixture.run('Release', {
     UNWIRED_MOCK_SCENARIO: '',
     UNWIRED_IOS_ARTIFACT_ROOT: path.join(fixture.directory, 'artifacts-prod-2'),
@@ -371,7 +371,7 @@ test('Mobile build retries pod install, reuses unchanged workspace, and regenera
     0,
   );
 
-  // Changing Expo's dotenv mode invalidates the iOS fingerprint (S5).
+  // Changing Expo's dotenv mode invalidates the iOS fingerprint.
   const modeChanged = fixture.run('Release', {
     UNWIRED_MOCK_SCENARIO: '',
     UNWIRED_IOS_ARTIFACT_ROOT: path.join(fixture.directory, 'artifacts-prod-2'),
@@ -385,7 +385,7 @@ test('Mobile build retries pod install, reuses unchanged workspace, and regenera
     1,
   );
 
-  // CocoaPods config switches such as RCT_USE_PREBUILT_RNCORE invalidate the iOS fingerprint (S5).
+  // CocoaPods config switches such as RCT_USE_PREBUILT_RNCORE invalidate the iOS fingerprint.
   const podSwitchChanged = fixture.run('Release', {
     UNWIRED_MOCK_SCENARIO: '',
     UNWIRED_IOS_ARTIFACT_ROOT: path.join(fixture.directory, 'artifacts-prod-2'),
@@ -417,7 +417,7 @@ test('fingerprint distinguishes unset vs empty env vars and refuses stamping mid
     assert.equal(emptyFp.status, 0, emptyFp.stderr);
     assert.notEqual(unsetFp.stdout.trim(), emptyFp.stdout.trim());
 
-    // Hermes source overrides affect podspecs on both iOS and macOS (S5).
+    // Hermes source overrides affect podspecs on both iOS and macOS.
     for (const [key, value] of [
       ['HERMES_ENGINE_TARBALL_PATH', '/tmp/hermes.tgz'],
       ['HERMES_COMMIT', 'abc123'],
@@ -437,7 +437,7 @@ test('fingerprint distinguishes unset vs empty env vars and refuses stamping mid
   }
 
   // Podspec switches for react-native-screens, Reanimated, and Worklets affect
-  // iOS compiler flags and must invalidate the fingerprint (S5).
+  // iOS compiler flags and must invalidate the fingerprint.
   const baseMobileFp = spawnSync(
     process.execPath,
     [fpScript, 'mobile', 'Release'],

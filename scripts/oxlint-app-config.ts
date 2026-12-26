@@ -6,16 +6,13 @@ import { effectConfig } from './oxlint-effect-policy.ts';
 import { testPaddingOverride } from './oxlint-test-padding.ts';
 
 // The mobile and Mac apps lint with the root's plugins and Effect rules, plus React.
-export const buildAppOxlintConfig = (
-  ignorePatterns: readonly string[],
-): OxlintConfig =>
+export const buildAppOxlintConfig = (): OxlintConfig =>
   buildOxlintConfig({
     react: true,
     jsdoc: true,
     turbo: true,
     overrides: {
       extends: [effectConfig],
-      ignorePatterns: [...ignorePatterns],
       rules: {
         'react/forbid-component-props': 'allow',
         'react/jsx-no-literals': 'allow',

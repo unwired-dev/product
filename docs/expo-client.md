@@ -445,8 +445,8 @@ which dominates the duration, is not paid serially:
   generation lint, prebuilds and caches `InboxProbe` on cache miss, generates the
   iOS project with the test-only `open-read-relaunch` scenario, installs Pods,
   builds an ad-hoc signed arm64 simulator Release app with packaged JavaScript
-  (reusing cached CocoaPods, SwiftPM checkouts and compiled sources), and uploads it
-  as a tar archive (`expo-native-app-<run id>`).
+  (reusing cached CocoaPods, SwiftPM checkouts and compiled sources). Nightly and
+  dispatched runs also upload it as a tar archive (`expo-native-app-<run id>`).
 - `Expo native E2E (iPhone)`, `Expo native E2E (iPad)`, `Expo native visual capture (iPhone)`
   and `Expo native visual capture (iPad)` start in parallel when a nightly or
   dispatched build finishes. Each downloads that app, restores the cached `InboxProbe` build and

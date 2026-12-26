@@ -6,17 +6,11 @@ import { createImapInbox } from '@private-email/mail-core/imap-inbox';
 import { createSyntheticImap } from '@private-email/mail-core/testing/imap-mailbox';
 import * as Schema from 'effect/Schema';
 
+import { ready } from './expectations.ts';
 import { withNativeHistory } from './native-history-store.ts';
 
 const createImap = () => withNativeHistory(createSyntheticImap());
 type Imap = ReturnType<typeof createImap>;
-
-const ready = (state: ImapInboxState) => {
-  if (state.kind !== 'ready') {
-    throw new Error(`Expected a ready IMAP Inbox, received ${state.kind}`);
-  }
-  return state;
-};
 
 // Delivers `count` messages to the folder, oldest first, and returns their UIDs.
 const fill = (imap: Imap, folder: string, count: number) =>

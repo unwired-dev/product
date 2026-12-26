@@ -13,6 +13,7 @@ import {
   RegistrationSnapshotSchema,
 } from '../src/registration.ts';
 import { createSyntheticVault } from '../src/testing/registration-vault.ts';
+import { pauseGate } from './pause-gate-fixture.ts';
 import { createRegistrationFlow, launch } from './registration-flow-fixture.ts';
 
 const { it } = Vitest;
@@ -23,6 +24,7 @@ const addresses = (snapshot: Parameters<typeof mailboxesOf>[0]) =>
   mailboxesOf(snapshot).map(({ address, state }) => ({ address, state }));
 
 describe('registration flow', () => {
+  /* oxlint-disable vitest/max-expects -- Each journey proves one flow with its refusals and recovery. */
   it.effect(
     'does not save an identity after its owning flow is interrupted',
     () =>
@@ -30,19 +32,19 @@ describe('registration flow', () => {
         /* oxlint-disable vitest/no-standalone-expect -- Oxlint does not recognize @effect/vitest's effect test callback. */
         expect.hasAssertions();
         const { vault, device } = createSyntheticVault();
-        const signedIn = Promise.withResolvers<unknown>();
-        const started = Promise.withResolvers<undefined>();
+        const gate = pauseGate();
         const flow = registrationPrograms({
           ...vault,
-          signInIdentity: () => {
-            started.resolve(undefined);
-            return signedIn.promise;
+          signInIdentity: async (provider, hint) => {
+            const reply = await vault.signInIdentity(provider, hint);
+            await gate.pass();
+            return reply;
           },
         });
         const fiber = yield* Effect.forkChild(flow.signIn('google'));
-        yield* Effect.promise(() => started.promise);
+        yield* Effect.promise(() => gate.reached);
         yield* Fiber.interrupt(fiber);
-        signedIn.resolve({ matches: false });
+        gate.open();
         yield* Effect.yieldNow;
         expect(device.record).toBeUndefined();
       }),
@@ -89,24 +91,18 @@ describe('registration flow', () => {
     await store.register('google');
     malformed.mockResolvedValue({ matches: 'private-input' });
     const error = vi.spyOn(console, 'error').mockReturnValue(undefined);
-    try {
-      await store.resume();
-      expect(store.getSnapshot().snapshot).toMatchObject({
-        kind: 'mailbox-needed',
-        reason: 'unavailable',
-      });
-      const logged = JSON.stringify(error.mock.calls);
-      expect(logged).toContain('Registration reply unreadable:');
-      expect(logged).toContain('invalid at matches');
-      expect(logged).not.toContain('private-input');
-    } finally {
-      error.mockRestore();
-    }
+    await store.resume();
+    expect(store.getSnapshot().snapshot).toMatchObject({
+      kind: 'mailbox-needed',
+      reason: 'unavailable',
+    });
+    const logged = JSON.stringify(error.mock.calls);
+    expect(logged).toContain('Registration reply unreadable:');
+    expect(logged).toContain('invalid at matches');
+    expect(logged).not.toContain('private-input');
   });
 
-  // Replaces RegistrationTests.googleRegistrationRetainsAccountAcrossConsentFailuresAndReselection.
   it('keeps the Google Product Account across Gmail consent failures and mailbox reselection', async () => {
-    /* oxlint-disable vitest/max-expects -- One journey proves each consent failure and the reselected mailbox. */
     expect.hasAssertions();
     const { flow: first, relaunch, google } = launch();
     google.scopes = [];
@@ -173,9 +169,7 @@ describe('registration flow', () => {
     });
   });
 
-  // Replaces RegistrationTests.interruptedGoogleRegistrationResumesWithoutReplacingIdentityOrExistingInbox.
   it('resumes an interrupted Google registration without replacing its Product identity', async () => {
-    /* oxlint-disable vitest/max-expects -- One journey proves the interruption, offline restore and replacement refusals. */
     expect.hasAssertions();
     const { flow, relaunch, device, google, backend } = launch();
     backend.offline = true;
@@ -225,9 +219,7 @@ describe('registration flow', () => {
     });
   });
 
-  // Replaces RegistrationTests.appleRegistrationContinuesIntoGmailWithoutLinkingIdentities.
   it('continues Apple registration into Gmail without linking identities', async () => {
-    /* oxlint-disable vitest/max-expects -- One journey proves the Apple account, its Gmail consent and revocation. */
     expect.hasAssertions();
     const { flow, relaunch, device, google, apple, backend } = launch();
     apple.outcome = 'cancelled';
@@ -295,9 +287,7 @@ describe('registration flow', () => {
     );
   });
 
-  // Replaces RegistrationTests.interruptedAppleRegistrationRestartsWithoutAnUncommittedAccount.
   it('restarts an interrupted Apple registration without an uncommitted account', async () => {
-    /* oxlint-disable vitest/max-expects -- One journey proves the interruption and the fresh start. */
     expect.hasAssertions();
     const { flow, relaunch, device, backend } = launch();
     backend.offline = true;
@@ -321,9 +311,7 @@ describe('registration flow', () => {
     expect(device.record?.contactEmail).toBeUndefined();
   });
 
-  // Replaces RegistrationTests.linkingVerifiesBothIdentitiesAndOpensTheSameAccountFromEitherProvider.
   it('links after verifying both identities and opens the account from either provider', async () => {
-    /* oxlint-disable vitest/max-expects -- One journey proves both verifications and each provider's access. */
     expect.hasAssertions();
     const { flow, relaunch, otherDevice, google, apple, backend } = launch();
     await flow.signIn('apple');
@@ -379,9 +367,7 @@ describe('registration flow', () => {
     expect(google.hints).toStrictEqual([undefined]);
   });
 
-  // Replaces RegistrationTests.linkingRejectsOwnedIdentitiesStaleSessionsAndUnlinkedSwitches.
   it('refuses owned identities, stale sessions and unlinked switches', async () => {
-    /* oxlint-disable vitest/max-expects -- One journey proves each refusal leaves the account unchanged. */
     expect.hasAssertions();
     const { flow, apple, backend } = launch();
     // This Google identity already registered its own Product Account elsewhere.
@@ -415,9 +401,7 @@ describe('registration flow', () => {
     expect(backend.owners.size).toBe(2);
   });
 
-  // Covers the Convex transport that moved from the Swift bridge, as #715 asked.
   it('decodes Convex replies and keeps the fixed rejection codes and texts', async () => {
-    /* oxlint-disable vitest/max-expects -- One table proves every reply shape and host code. */
     expect.hasAssertions();
     const { vault, flow } = launch();
     await flow.signIn('google');

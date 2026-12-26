@@ -68,7 +68,7 @@ export default defineSchema({
     phase: v.union(v.literal('revocation-pending'), v.literal('deleting-data')),
     productAccountId: v.id('productAccounts'),
     requestedAt: v.number(),
-    // Exactly one: a Trusted Device, or a Pending Device that may delete the account.
+    // No longer written. Drop both once no stored request carries them.
     requestedByPendingDeviceId: v.optional(v.id('pendingDevices')),
     requestedByTrustedDeviceId: v.optional(v.id('trustedDevices')),
     revocationAttemptedAt: v.optional(v.number()),
@@ -76,11 +76,6 @@ export default defineSchema({
     revocationMaterial: v.optional(
       v.union(
         v.object({ kind: v.literal('authorization-code'), value: v.string() }),
-        v.object({
-          clientId: v.optional(v.string()),
-          kind: v.literal('access-token'),
-          value: v.string(),
-        }),
         v.object({
           clientId: v.optional(v.string()),
           kind: v.literal('refresh-token'),
@@ -200,6 +195,8 @@ export default defineSchema({
     dueAt: v.number(),
     encryptedPayloadIdentifier: v.string(),
     encryptedPayloadUpdatedAt: v.number(),
+    // The latest due time of any revision; absent on records that an earlier version stored.
+    latestDueAt: v.optional(v.number()),
     editExpiresAt: v.optional(v.number()),
     editGeneration: v.optional(v.number()),
     editOwnerTrustedDeviceId: v.optional(v.id('trustedDevices')),

@@ -5,7 +5,7 @@ set -eo pipefail
 root=${TESTFLIGHT_SOURCE_ROOT:-${0:A:h:h}}
 tools=${0:A:h}
 if [[ "${UNWIRED_TESTFLIGHT_ENV_LOADED:-}" != 1 ]]; then
-  exec node "${0:A:h}/testflight-env.mjs" "$@"
+  exec node "$tools/testflight-env.mjs" "$@"
 fi
 # The API key is read from its file, never inherited by project build phases.
 unset UNWIRED_TESTFLIGHT_ENV_LOADED ASC_PRIVATE_KEY
@@ -194,7 +194,7 @@ upload() {
     executable="$app[1]/Contents/MacOS/UnwiredMail"
   fi
   if [[ ! -s "$executable" || ! -s "$map" || "$client" != --swift && ! -s "$resources/main.jsbundle" ]]; then
-    print -u2 "Refusing to upload $host: missing bundle or native test paths"
+    print -u2 "Refusing to upload $host: missing executable, source map or bundle"
     exit 1
   fi
   /usr/bin/strings -a "$executable" > "$artifacts/$host-native-strings.log" 2>&1 || report "$artifacts/$host-native-strings.log"
@@ -248,7 +248,7 @@ upload() {
   fi
   ruby "$tools/testflight-notes.rb" "$host" "$version" "$UNWIRED_BUILD_NUMBER" "$UNWIRED_COMMIT" "$notes" > "$artifacts/$host-notes.log" 2>&1 || report "$artifacts/$host-notes.log"
   print -r -- "Test notes updated: $host" >> "$artifacts/status.txt"
-  print "Uploaded $host $(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app[1]/$info") ($UNWIRED_BUILD_NUMBER) from $UNWIRED_COMMIT"
+  print "Uploaded $host $version ($UNWIRED_BUILD_NUMBER) from $UNWIRED_COMMIT"
 }
 
 if [[ "$client" == --swift ]]; then
