@@ -19,6 +19,7 @@ import {
 import { SemanticDocumentSchema } from '../src/semantic-document.ts';
 import { createSyntheticGmail } from '../src/testing/gmail-mailbox.ts';
 import { ready, rich } from './expectations.ts';
+import { pauseGate } from './pause-gate-fixture.ts';
 import {
   ascii,
   chunk,
@@ -59,23 +60,21 @@ const listedIds = (inbox: GmailInbox) => {
 
 // Holds one already-completed provider reply so another store can commit before it is applied.
 const holdNextHistory = (gmail: ReturnType<typeof createSyntheticGmail>) => {
-  const captured = Promise.withResolvers<undefined>();
-  const release = Promise.withResolvers<undefined>();
+  const gate = pauseGate();
   const request = gmail.native.gmailRequest;
   let waiting = true;
   gmail.native.gmailRequest = async (path, query, scope) => {
     const reply = await request(path, query, scope);
     if (path === 'history' && waiting) {
       waiting = false;
-      captured.resolve(undefined);
-      await release.promise;
+      await gate.pass();
       return reply;
     }
     return reply;
   };
   return {
-    captured: captured.promise,
-    release: () => release.resolve(undefined),
+    captured: gate.reached,
+    release: gate.open,
   };
 };
 
@@ -107,20 +106,18 @@ function holdFirst(
   matches: (path: string, query: Query) => boolean,
 ) {
   const { gmailRequest } = gmail.native;
-  const reached = Promise.withResolvers<undefined>();
-  const release = Promise.withResolvers<undefined>();
+  const gate = pauseGate();
   let held = false;
   gmail.native.gmailRequest = async (path, query, owner) => {
     if (!held && matches(path, query)) {
       held = true;
-      reached.resolve(undefined);
-      await release.promise;
+      await gate.pass();
     }
     return gmailRequest(path, query, owner);
   };
   return {
-    reached: reached.promise,
-    release: () => release.resolve(undefined),
+    reached: gate.reached,
+    release: gate.open,
   };
 }
 

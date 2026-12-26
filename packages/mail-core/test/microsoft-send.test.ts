@@ -13,6 +13,7 @@ import { createSyntheticGraph } from '../src/testing/graph-mailbox.ts';
 import { device } from './draft-sync-fixture.ts';
 import { present } from './expectations.ts';
 import { account, write } from './outbox-fixture.ts';
+import { pauseGate } from './pause-gate-fixture.ts';
 
 // One Microsoft Mailbox Connection, sending through Graph.
 const outlook = {
@@ -506,22 +507,20 @@ describe('sending Microsoft mail through Graph', () => {
     expect.hasAssertions();
     const sending = await microsoftSender();
     const original = sending.graph.native.graphPrepare;
-    const prepared = Promise.withResolvers<undefined>();
-    const release = Promise.withResolvers<undefined>();
+    const gate = pauseGate();
     sending.graph.native.graphPrepare = async (...args) => {
       const result = await original(...args);
-      prepared.resolve(undefined);
-      await release.promise;
+      await gate.pass();
       return result;
     };
     try {
       const { id } = await large(sending);
       later(undoSendWindow);
       const delivering = sending.outbox.process();
-      await prepared.promise;
+      await gate.reached;
       const edited = await sending.outbox.undo(id);
       expect(edited).not.toBe(false);
-      release.resolve(undefined);
+      gate.open();
       await delivering;
       expect(sending.graph.drafts.size).toBe(0);
       expect(sending.graph.sends).toStrictEqual([]);
@@ -529,7 +528,7 @@ describe('sending Microsoft mail through Graph', () => {
         drafts: [{ id: edited }],
       });
     } finally {
-      release.resolve(undefined);
+      gate.open();
       sending.outbox.dispose();
     }
   });

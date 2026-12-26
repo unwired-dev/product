@@ -7,6 +7,7 @@ import * as Schema from 'effect/Schema';
 
 import { ready } from './expectations.ts';
 import { withNativeHistory } from './native-history-store.ts';
+import { pauseGate } from './pause-gate-fixture.ts';
 
 type Graph = ReturnType<typeof createSyntheticGraph>;
 type Inbox = ReturnType<typeof createInboxStore>;
@@ -1513,9 +1514,8 @@ describe('microsoft downloaded history in lists and search', () => {
     expect.hasAssertions();
     const graph = createGraph();
     const ids = delivered(graph, 260, 'inbox').toReversed();
-    const reached = Promise.withResolvers<undefined>();
-    const release = Promise.withResolvers<undefined>();
-    onTestFinished(() => release.resolve(undefined));
+    const gate = pauseGate();
+    onTestFinished(() => gate.open());
     // Let only the first page through so a lost checkpoint cannot heal by downloading again.
     const held = answering(
       refusingAfter(graph, 0, () => 503),
@@ -1523,21 +1523,20 @@ describe('microsoft downloaded history in lists and search', () => {
       async (...args) => {
         held.disarm();
         const page = await graph.native.graphRequest(...args);
-        reached.resolve(undefined);
-        await release.promise;
+        await gate.pass();
         return page;
       },
     );
     held.arm();
     const slow = createInbox(held.native);
     await slow.load();
-    await reached.promise;
+    await gate.reached;
 
     const other = createInbox(graph.native);
     await other.load();
     await backfilled(other);
     other.forget();
-    release.resolve(undefined);
+    gate.open();
     await untilPaused(slow);
     slow.forget();
 
@@ -2103,15 +2102,13 @@ describe('microsoft downloaded history in lists and search', () => {
     const graph = createGraph();
     const projects = graph.createFolder('Projects');
     const oldest = defined(delivered(graph, 260, projects).at(0));
-    const reached = Promise.withResolvers<undefined>();
-    const release = Promise.withResolvers<undefined>();
+    const gate = pauseGate();
     const held = answering(
       graph.native,
       (url) => url.includes('/messages/delta'),
       async (...args) => {
         held.disarm();
-        reached.resolve(undefined);
-        await release.promise;
+        await gate.pass();
         return graph.native.graphRequest(...args);
       },
     );
@@ -2126,9 +2123,9 @@ describe('microsoft downloaded history in lists and search', () => {
     graph.deliver({ subject: 'Arrives during the read', folder: 'inbox' });
     held.arm();
     const syncing = writer.load();
-    await reached.promise;
+    await gate.reached;
     await reader.readMessage(oldest);
-    release.resolve(undefined);
+    gate.open();
     await syncing;
 
     const scope = await graph.native.openMailbox();

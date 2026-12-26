@@ -10,6 +10,8 @@ import { createInboxStore } from '@private-email/mail-core/inbox-store';
 import { createSyntheticGmail } from '@private-email/mail-core/testing/gmail-mailbox';
 import { createSyntheticGraph } from '@private-email/mail-core/testing/graph-mailbox';
 
+import { pauseGate } from './pause-gate-fixture.ts';
+
 type Inbox = ReturnType<typeof createInboxStore>;
 type Gmail = ReturnType<typeof createSyntheticGmail>;
 type Reads = 'openMailbox' | 'openCachedMailbox' | 'openMailboxSegment';
@@ -106,29 +108,23 @@ const holding = (
   native: Native,
   held: (path: string, query: ReadonlyMap<string, string>) => boolean,
 ) => {
-  const released = Promise.withResolvers<undefined>();
-  const reached = Promise.withResolvers<undefined>();
+  const gate = pauseGate();
   let armed = false;
-  onTestFinished(() => {
-    released.resolve(undefined);
-  });
+  onTestFinished(gate.open);
   const wait = async (
     path: string,
     query: ReadonlyArray<readonly [string, string]> = [],
   ) => {
     if (armed && held(path, new Map(query))) {
-      reached.resolve(undefined);
-      await released.promise;
+      await gate.pass();
     }
   };
   return {
-    reached: reached.promise,
+    reached: gate.reached,
     hold: () => {
       armed = true;
     },
-    release: () => {
-      released.resolve(undefined);
-    },
+    release: gate.open,
     native: {
       ...native,
       gmailRequest: async (path, query, owner) => {

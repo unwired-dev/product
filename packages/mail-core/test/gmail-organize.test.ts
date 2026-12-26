@@ -14,6 +14,7 @@ import {
 import { createInboxStore } from '../src/inbox-store.ts';
 import { createSyntheticGmail } from '../src/testing/gmail-mailbox.ts';
 import { present, ready } from './expectations.ts';
+import { pauseGate } from './pause-gate-fixture.ts';
 
 const parseJson = Schema.decodeSync(Schema.fromJsonString(Schema.Unknown));
 
@@ -47,10 +48,7 @@ const holdingPages = (
   native: ReturnType<typeof createSyntheticGmail>['native'],
   tokens: readonly string[],
 ) => {
-  const holds = tokens.map(() => ({
-    entered: Promise.withResolvers<undefined>(),
-    release: Promise.withResolvers<undefined>(),
-  }));
+  const holds = tokens.map(() => pauseGate());
   return {
     holds,
     native: {
@@ -60,8 +58,7 @@ const holdingPages = (
         const token = query.find(([name]) => name === 'pageToken')?.[1];
         const hold =
           path === 'messages' ? holds[tokens.indexOf(token ?? '')] : undefined;
-        hold?.entered.resolve(undefined);
-        await hold?.release.promise;
+        await hold?.pass();
         return native.gmailRequest(...args);
       },
     },
@@ -148,11 +145,9 @@ const holdingCommit = (
 ) => {
   let writes = 0;
   let heldWrite = 0;
-  const entered = Promise.withResolvers<undefined>();
-  const release = Promise.withResolvers<undefined>();
+  const gate = pauseGate();
   return {
-    entered,
-    release,
+    gate,
     arm: (ordinal: number) => {
       writes = 0;
       heldWrite = ordinal;
@@ -164,8 +159,7 @@ const holdingCommit = (
       ) => {
         writes += 1;
         if (writes === heldWrite) {
-          entered.resolve(undefined);
-          await release.promise;
+          await gate.pass();
         }
         return native.commitMailbox(...args);
       },
@@ -177,19 +171,16 @@ const holdingCommit = (
 const holdingModify = (
   native: ReturnType<typeof createSyntheticGmail>['native'],
 ) => {
-  const entered = Promise.withResolvers<undefined>();
-  const release = Promise.withResolvers<undefined>();
+  const gate = pauseGate();
   let held = false;
   return {
-    entered,
-    release,
+    gate,
     native: {
       ...native,
       gmailModify: async (...args: Parameters<typeof native.gmailModify>) => {
         if (!held) {
           held = true;
-          entered.resolve(undefined);
-          await release.promise;
+          await gate.pass();
         }
         return native.gmailModify(...args);
       },
@@ -204,10 +195,8 @@ const holdingBodyAndRemoval = (
   gmail: ReturnType<typeof createSyntheticGmail>,
   id: string,
 ) => {
-  const full = Promise.withResolvers<undefined>();
-  const downloaded = Promise.withResolvers<undefined>();
-  const pruning = Promise.withResolvers<undefined>();
-  const finishPruning = Promise.withResolvers<undefined>();
+  const bodyGate = pauseGate();
+  const pruneGate = pauseGate();
   let holdPrune = false;
   let interruptHistory = false;
   const native = {
@@ -222,8 +211,7 @@ const holdingBodyAndRemoval = (
         path === `messages/${id}` &&
         query.some(([name, value]) => name === 'format' && value === 'full')
       ) {
-        downloaded.resolve(undefined);
-        await full.promise;
+        await bodyGate.pass();
       }
       return reply;
     },
@@ -231,18 +219,15 @@ const holdingBodyAndRemoval = (
       const reply = await gmail.native.retainMessageBodies(...args);
       if (holdPrune && !args[1].includes(id)) {
         holdPrune = false;
-        pruning.resolve(undefined);
-        await finishPruning.promise;
+        await pruneGate.pass();
       }
       return reply;
     },
   } satisfies typeof gmail.native;
   return {
     native,
-    full,
-    downloaded,
-    pruning,
-    finishPruning,
+    bodyGate,
+    pruneGate,
     armRemoval: () => {
       holdPrune = true;
       interruptHistory = true;
@@ -372,7 +357,7 @@ describe('organizing Gmail mail', () => {
     gmail.deleteLabel(deleted);
     held.arm(1);
     const syncing = inbox.load();
-    await held.entered.promise;
+    await held.gate.reached;
     const catalogs: string[][] = [];
     const unsubscribe = inbox.subscribe(() => {
       catalogs.push(ready(inbox.getSnapshot()).labels.map(({ id }) => id));
@@ -386,7 +371,7 @@ describe('organizing Gmail mail', () => {
         name: 'Created',
       });
     } finally {
-      held.release.resolve(undefined);
+      held.gate.open();
       try {
         await Promise.all([syncing, creating]);
       } finally {
@@ -432,15 +417,15 @@ describe('organizing Gmail mail', () => {
     await inbox.load();
     const source = message(inbox, id);
     const reading = inbox.readMessage(id);
-    await held.downloaded.promise;
+    await held.bodyGate.reached;
     gmail.remove(id);
     held.armRemoval();
     const organizing = inbox.organize(source, gmailAction.star);
-    await held.pruning.promise;
-    held.full.resolve(undefined);
+    await held.pruneGate.reached;
+    held.bodyGate.open();
     // Drain the released transport response's promise continuations while native pruning is held.
     await setImmediate();
-    held.finishPruning.resolve(undefined);
+    held.pruneGate.open();
     await organizing;
     await reading;
     expect(ready(inbox.getSnapshot()).sync).toBe('retry');
@@ -821,8 +806,7 @@ describe('organizing Gmail mail', () => {
   it('persists intent while history is blocked and recovers it after leaving the Inbox', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail({ messages: 1 });
-    const entered = Promise.withResolvers<undefined>();
-    const release = Promise.withResolvers<undefined>();
+    const gate = pauseGate();
     let hold = false;
     const inbox = createInboxStore({
       ...gmail.native,
@@ -830,8 +814,7 @@ describe('organizing Gmail mail', () => {
         // oxlint-disable-next-line vitest/no-conditional-in-test -- Hold exactly one provider read.
         if (hold && path === 'history') {
           hold = false;
-          entered.resolve(undefined);
-          await release.promise;
+          await gate.pass();
         }
         return gmail.native.gmailRequest(path, query, scope);
       },
@@ -840,7 +823,7 @@ describe('organizing Gmail mail', () => {
     const target = firstMessage(inbox);
     hold = true;
     const syncing = inbox.load();
-    await entered.promise;
+    await gate.reached;
     const saved = until(inbox, oneDurableChange);
     const organizing = inbox.organize(target, gmailAction.archive);
     expect(ready(inbox.getSnapshot())).toMatchObject({
@@ -856,7 +839,7 @@ describe('organizing Gmail mail', () => {
     );
     expect(gmail.modifies).toStrictEqual([]);
     inbox.forget();
-    release.resolve(undefined);
+    gate.open();
     await Promise.all([syncing, organizing]);
     expect(inbox.getSnapshot()).toStrictEqual({ kind: 'loading' });
     const relaunched = createInboxStore(gmail.native);
@@ -885,7 +868,7 @@ describe('organizing Gmail mail', () => {
     const starred: GmailMessage[] = [];
     const organizing: Array<Promise<void>> = [];
     for (const [index, hold] of holds.entries()) {
-      await hold.entered.promise;
+      await hold.reached;
       const target = present(
         ready(inbox.getSnapshot()).messages[index],
         'a listed message',
@@ -895,7 +878,7 @@ describe('organizing Gmail mail', () => {
       organizing.push(inbox.organize(target, gmailAction.star));
       await saved;
       // The intake committed a newer revision under the waiting listing's next commit.
-      hold.release.resolve(undefined);
+      hold.open();
     }
     await Promise.all([listing, ...organizing]);
     stopWatching();
@@ -921,14 +904,14 @@ describe('organizing Gmail mail', () => {
     const target = firstMessage(inbox);
     held.arm(3);
     const first = inbox.organize(target, gmailAction.star);
-    await held.entered.promise;
+    await held.gate.reached;
     const durable = until(inbox, twoDurableChanges);
     const second = inbox.organize(
       message(inbox, target.id),
       gmailAction.unstar,
     );
     await durable;
-    held.release.resolve(undefined);
+    held.gate.open();
     await Promise.all([first, second]);
     expect(gmail.modifies).toStrictEqual([
       { id: target.id, add: ['STARRED'], remove: [] },
@@ -952,8 +935,7 @@ describe('organizing Gmail mail', () => {
       messages: 1,
     });
     await createInboxStore(second.native).load();
-    const entered = Promise.withResolvers<undefined>();
-    const release = Promise.withResolvers<undefined>();
+    const gate = pauseGate();
     let current = first;
     let writes = 0;
     let armed = false;
@@ -964,8 +946,7 @@ describe('organizing Gmail mail', () => {
         // oxlint-disable-next-line vitest/no-conditional-in-test -- Reselection happens while the conflict reopens its cache.
         if (reopening) {
           reopening = false;
-          entered.resolve(undefined);
-          await release.promise;
+          await gate.pass();
         }
         return current.native.openMailbox();
       },
@@ -991,11 +972,11 @@ describe('organizing Gmail mail', () => {
     armed = true;
     writes = 0;
     const organizing = inbox.organize(target, gmailAction.star);
-    await entered.promise;
+    await gate.reached;
     inbox.forget();
     current = second;
     const switched = inbox.load();
-    release.resolve(undefined);
+    gate.open();
     await Promise.all([organizing, switched]);
     expect(first.modifies).toStrictEqual([]);
     expect(second.modifies).toStrictEqual([]);
@@ -1209,8 +1190,7 @@ describe('organizing Gmail mail', () => {
     const label = gmail.createLabel('Receipts');
     const { native, interruptRead } = interruptingNextRead(gmail.native);
     let holdSettlement = false;
-    const entered = Promise.withResolvers<undefined>();
-    const released = Promise.withResolvers<undefined>();
+    const gate = pauseGate();
     const inbox = createInboxStore({
       ...native,
       commitMailbox: async (...args) => {
@@ -1218,8 +1198,7 @@ describe('organizing Gmail mail', () => {
         // oxlint-disable-next-line vitest/no-conditional-in-test -- Hold the old owner's successful settlement reply across mailbox reselection.
         if (holdSettlement) {
           holdSettlement = false;
-          entered.resolve(undefined);
-          await released.promise;
+          await gate.pass();
         }
         return reply;
       },
@@ -1232,7 +1211,7 @@ describe('organizing Gmail mail', () => {
     expect(ready(inbox.getSnapshot()).sync).toBe('retry');
     holdSettlement = true;
     const settling = inbox.load();
-    await entered.promise;
+    await gate.reached;
     inbox.forget();
     const seen: Array<ReturnType<typeof inbox.getSnapshot>> = [];
     const unsubscribe = inbox.subscribe(() => {
@@ -1242,7 +1221,7 @@ describe('organizing Gmail mail', () => {
       gmail.reselect('second-owner@example.invalid');
       gmail.deliver({ subject: 'Second owner message' });
       const reopened = inbox.load();
-      released.resolve(undefined);
+      gate.open();
       await Promise.all([settling, reopened]);
     } finally {
       unsubscribe();
@@ -1274,11 +1253,11 @@ describe('organizing Gmail mail', () => {
     held.arm(1);
     const second = createInboxStore(held.native);
     const resending = second.load();
-    await held.entered.promise;
+    await held.gate.reached;
     // Meanwhile the first instance sends the star and settles it.
     await first.load();
     expect(ready(first.getSnapshot()).pending).toBe(0);
-    held.release.resolve(undefined);
+    held.gate.open();
     await resending;
     const stars = gmail.modifies.filter(({ add }) => add.includes('STARRED'));
     expect(stars).toHaveLength(2);
@@ -1300,11 +1279,11 @@ describe('organizing Gmail mail', () => {
       await first.load();
       const target = firstMessage(first);
       organizing = first.organize(target, gmailAction.star);
-      await held.entered.promise;
+      await held.gate.reached;
       const second = createInboxStore(gmail.native);
       await second.load();
       await second.organize(message(second, target.id), gmailAction.unstar);
-      held.release.resolve(undefined);
+      held.gate.open();
       await organizing;
       await second.load();
       await first.load();
@@ -1316,7 +1295,7 @@ describe('organizing Gmail mail', () => {
       expect(ready(first.getSnapshot()).pending).toBe(0);
       expect(ready(second.getSnapshot()).pending).toBe(0);
     } finally {
-      held.release.resolve(undefined);
+      held.gate.open();
       await organizing;
       vi.useRealTimers();
     }
@@ -1446,8 +1425,7 @@ describe('organizing Gmail mail', () => {
     first.deliver({ subject: 'First owner' });
     const second = createSyntheticGmail();
     second.deliver({ subject: 'Second owner' });
-    const entered = Promise.withResolvers<undefined>();
-    const release = Promise.withResolvers<undefined>();
+    const gate = pauseGate();
     let hold = false;
     const firstNative = {
       ...first.native,
@@ -1465,8 +1443,7 @@ describe('organizing Gmail mail', () => {
         // oxlint-disable-next-line vitest/no-conditional-in-test -- Delay one acknowledged intake reply.
         if (hold) {
           hold = false;
-          entered.resolve(undefined);
-          await release.promise;
+          await gate.pass();
         }
         return result;
       },
@@ -1500,11 +1477,11 @@ describe('organizing Gmail mail', () => {
     const target = firstMessage(inbox);
     hold = true;
     const saving = inbox.organize(target, gmailAction.star);
-    await entered.promise;
+    await gate.reached;
     inbox.forget();
     current = secondNative;
     await inbox.load();
-    release.resolve(undefined);
+    gate.open();
     await saving;
     expect(
       ready(inbox.getSnapshot()).messages.map(({ subject }) => subject),
@@ -1600,7 +1577,7 @@ describe('organizing Gmail mail', () => {
       ({ path }) => path === 'messages',
     ).length;
     const upgrading = upgraded.load();
-    await listingHold?.entered.promise;
+    await listingHold?.reached;
     // Without its labels, a message offers no actions: Undo of a move could not tell that it
     // already had the target label.
     const unlabeled = message(upgraded, newest);
@@ -1613,7 +1590,7 @@ describe('organizing Gmail mail', () => {
     });
     expect(ready(upgraded.getSnapshot()).notice).toBeUndefined();
     await ignored;
-    listingHold?.release.resolve(undefined);
+    listingHold?.open();
     await upgrading;
     expect(gmail.modifies).toStrictEqual([]);
     expect(quickActions(english, message(upgraded, newest))).not.toStrictEqual(

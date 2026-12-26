@@ -22,6 +22,7 @@ import { createSyntheticGmail } from '@private-email/mail-core/testing/gmail-mai
 import { createSyntheticGraph } from '@private-email/mail-core/testing/graph-mailbox';
 
 import { omitNamedGroups } from './hermes-fixture.ts';
+import { pauseGate } from './pause-gate-fixture.ts';
 
 const me = 'alex@example.invalid';
 
@@ -995,16 +996,14 @@ describe('meeting invitations', () => {
     const gmail = createSyntheticGmail();
     const id = gmail.deliver({ subject: 'Updated invitation' });
     gmail.archive(id);
-    const lookup = Promise.withResolvers<undefined>();
-    const answered = Promise.withResolvers<undefined>();
+    const gate = pauseGate();
     const native: NativeGmail = {
       ...gmail.native,
       gmailRequest: async (path, query, request) => {
         const reply = gmail.native.gmailRequest(path, query, request);
         // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the lookup's answer is held.
         if (path === `messages/${id}`) {
-          answered.resolve(undefined);
-          await lookup.promise;
+          await gate.pass();
         }
         return reply;
       },
@@ -1012,10 +1011,10 @@ describe('meeting invitations', () => {
     const inbox = createInboxStore(native);
     await inbox.load();
     const found = inbox.findMessage(id);
-    await answered.promise;
+    await gate.reached;
     gmail.remove(id);
     const synchronized = inbox.load();
-    lookup.resolve(undefined);
+    gate.open();
     await Promise.all([found, synchronized]);
 
     expect(inbox.getSnapshot()).toMatchObject({ kind: 'ready' });
@@ -1268,8 +1267,7 @@ describe('meeting invitations', () => {
 
   it('keeps a confirmed response when a quick second response follows a refused one', async () => {
     expect.hasAssertions();
-    const restoring = Promise.withResolvers<undefined>();
-    const proceed = Promise.withResolvers<undefined>();
+    const gate = pauseGate();
     let held = -1;
     const { gmail, id, invitation, responses, close } = await invited(
       (native) => ({
@@ -1278,8 +1276,7 @@ describe('meeting invitations', () => {
           held -= 1;
           // oxlint-disable-next-line vitest/no-conditional-in-test -- Hold only the refused response's restore at the storage boundary.
           if (held === 0) {
-            restoring.resolve(undefined);
-            await proceed.promise;
+            await gate.pass();
           }
           return native.commitMailbox(...commit);
         },
@@ -1289,9 +1286,9 @@ describe('meeting invitations', () => {
     gmail.failSend({ status: 400 }, { status: 400 });
     held = 2;
     const declining = responses.respond(invitation, 'declined', english);
-    await restoring.promise;
+    await gate.reached;
     const retrying = responses.respond(invitation, 'tentative', english);
-    proceed.resolve(undefined);
+    gate.open();
     await Promise.all([declining, retrying]);
     close();
 
@@ -1334,8 +1331,7 @@ describe('meeting invitations', () => {
 
   it('does not resurrect a removed response when a concurrent synchronization rebases', async () => {
     expect.hasAssertions();
-    const reading = Promise.withResolvers<undefined>();
-    const proceed = Promise.withResolvers<undefined>();
+    const gate = pauseGate();
     let hold = false;
     const { gmail, id, inbox, invitation, responses, close } = await invited(
       (native) => ({
@@ -1344,8 +1340,7 @@ describe('meeting invitations', () => {
           // oxlint-disable-next-line vitest/no-conditional-in-test -- Hold only the next history request at the provider boundary.
           if (hold && path === 'history') {
             hold = false;
-            reading.resolve(undefined);
-            await proceed.promise;
+            await gate.pass();
           }
           return native.gmailRequest(path, query, scope);
         },
@@ -1354,9 +1349,9 @@ describe('meeting invitations', () => {
     await responses.respond(invitation, 'accepted', english);
     hold = true;
     const loading = inbox.load();
-    await reading.promise;
+    await gate.reached;
     await inbox.recordResponse(invitation, undefined);
-    proceed.resolve(undefined);
+    gate.open();
     await loading;
     close();
 

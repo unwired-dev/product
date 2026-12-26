@@ -35,6 +35,7 @@ import {
   notesText,
 } from '../src/testing/gmail-mailbox.ts';
 import { completed, present } from './expectations.ts';
+import { pauseGate } from './pause-gate-fixture.ts';
 import { pngBytes } from './remote-content-fixture.ts';
 
 // Two Mailbox Connections of one Product Account; mail is received in the second.
@@ -537,20 +538,18 @@ describe('replying to and forwarding a received message', () => {
       await reader();
     const notes = present(inbox.messageAttachments(id)?.[0], 'notes.txt');
     const save = gmail.native.saveAttachment;
-    const saving = Promise.withResolvers<undefined>();
-    const saveHeld = Promise.withResolvers<undefined>();
+    const gate = pauseGate();
     gmail.native.saveAttachment = async (...args) => {
-      saving.resolve(undefined);
-      await saveHeld.promise;
+      await gate.pass();
       return save(...args);
     };
     const downloading = inbox.downloadAttachment(id, notes.locator);
-    await saving.promise;
+    await gate.reached;
 
     // Forward is chosen while the file is still being saved.
     storage.readSavedAttachments(gmail.savedFiles);
     const forwarding = start('forward');
-    saveHeld.resolve(undefined);
+    gate.open();
     await downloading;
     const forward = draft(await forwarding);
     await vi.waitFor(() => {
@@ -793,11 +792,9 @@ describe('replying to and forwarding a received message', () => {
       const opened = await reader();
       const { gmail, navigation, drafts, inbox, message } = opened;
       const save = gmail.native.saveAttachment;
-      const saving = Promise.withResolvers<undefined>();
-      const saveHeld = Promise.withResolvers<undefined>();
+      const gate = pauseGate();
       gmail.native.saveAttachment = async (...args) => {
-        saving.resolve(undefined);
-        await saveHeld.promise;
+        await gate.pass();
         return save(...args);
       };
       // A Draft published and then removed would still flash in the Drafts list.
@@ -817,9 +814,9 @@ describe('replying to and forwarding a received message', () => {
         received: 'Sep 1, 2026',
         current: () => reading.open,
       });
-      await saving.promise;
+      await gate.reached;
       interrupt(opened, reading);
-      saveHeld.resolve(undefined);
+      gate.open();
       await expect(forwarding).resolves.toBeUndefined();
       unsubscribe();
       expect([...published]).toStrictEqual([]);

@@ -32,6 +32,7 @@ import {
   device,
 } from './draft-sync-fixture.ts';
 import { present, ready } from './expectations.ts';
+import { pauseGate } from './pause-gate-fixture.ts';
 
 const write = (draft: Draft, text: string): Draft => ({
   ...draft,
@@ -796,8 +797,7 @@ describe('synchronizing Drafts through Product Sync', () => {
     );
     const native = present(phone.storage.sync, 'sync boundary');
     const original = native.pullDrafts;
-    const reading = Promise.withResolvers<undefined>();
-    const release = Promise.withResolvers<undefined>();
+    const gate = pauseGate();
     // A pull that starts while the first one is held would overlap its pass.
     let held = true;
     let overlapped = false;
@@ -808,8 +808,7 @@ describe('synchronizing Drafts through Product Sync', () => {
         return original(...args);
       })
       .mockImplementationOnce(async (...args) => {
-        reading.resolve(undefined);
-        await release.promise;
+        await gate.pass();
         held = false;
         return original(...args);
       });
@@ -818,9 +817,9 @@ describe('synchronizing Drafts through Product Sync', () => {
       .spyOn(native, 'pushDraft')
       .mockResolvedValue({ owner: 'account-a', committed: false });
     const first = phone.drafts.sync();
-    await reading.promise;
+    await gate.reached;
     const during = [phone.drafts.sync(), phone.drafts.sync()];
-    release.resolve(undefined);
+    gate.open();
     await Promise.all([first, ...during]);
     // Three attempts for the first request, then three for the follow-up both later ones share.
     expect(overlapped).toBe(false);

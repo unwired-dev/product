@@ -29,6 +29,7 @@ import {
 } from '../src/testing/registration-vault.ts';
 import { reportingFixture } from './error-reporting-fixture.ts';
 import { present } from './expectations.ts';
+import { pauseGate } from './pause-gate-fixture.ts';
 
 // The IMAP Inbox of a host's first Mailbox Connection.
 const imapInbox = (host: ReturnType<typeof createHost>) => {
@@ -1314,15 +1315,13 @@ describe('the host assembly', () => {
     const { host, native, answered, reply, drafts } = await replyingHost();
     // The reply's save waits once the Draft exists, while another editor changes it.
     const commit = native.commitDrafts;
-    const saving = Promise.withResolvers<undefined>();
-    const held = Promise.withResolvers<undefined>();
+    const gate = pauseGate();
     const { create } = host.drafts;
     host.drafts.create = async (...args) => {
       const id = await create(...args);
       vi.spyOn(native, 'commitDrafts').mockImplementationOnce(
         async (...saved) => {
-          saving.resolve(undefined);
-          await held.promise;
+          await gate.pass();
           return commit(...saved);
         },
       );
@@ -1330,13 +1329,13 @@ describe('the host assembly', () => {
     };
 
     const replying = reply('reply', answered, 'Thursday works.');
-    await saving.promise;
+    await gate.reached;
     const editing = host.drafts.fill(
       present(drafts()[0]).id,
       (each) => ({ ...each, subject: 'Mine' }),
       [],
     );
-    held.resolve(undefined);
+    gate.open();
     await Promise.all([replying, editing]);
     expect({
       outbox: host.outbox.getSnapshot(),
@@ -1728,20 +1727,18 @@ describe('the host assembly', () => {
 
     // Moved again while its Inbox preferences synchronize, it groups with the Profile it is in then.
     const personal = present(await host.registration.createProfile('Personal'));
-    const pulling = Promise.withResolvers<undefined>();
-    const pulled = Promise.withResolvers<undefined>();
+    const pullGate = pauseGate();
     vi.spyOn(native, 'pullInboxPreferences').mockImplementationOnce(
       async (owner) => {
-        pulling.resolve(undefined);
-        await pulled.promise;
+        await pullGate.pass();
         return { owner, records: [], unreadable: [] };
       },
     );
     gmail.deliver({ subject: 'Moved while synchronizing' });
     loading = host.gmailMailboxes.load();
-    await pulling.promise;
+    await pullGate.reached;
     await host.registration.moveMailbox(connection, personal);
-    pulled.resolve(undefined);
+    pullGate.open();
     await loading;
     expect(notified.at(-1)).toStrictEqual(
       expect.objectContaining({

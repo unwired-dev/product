@@ -6,6 +6,7 @@ import { createInboxStore } from '@private-email/mail-core/inbox-store';
 import { createSyntheticGraph } from '@private-email/mail-core/testing/graph-mailbox';
 
 import { pair, ready } from './expectations.ts';
+import { pauseGate } from './pause-gate-fixture.ts';
 
 const microsoftInbox = (graph: ReturnType<typeof createSyntheticGraph>) =>
   createInboxStore(graph.native, { provider: 'microsoft-graph' });
@@ -446,8 +447,7 @@ describe('new Inbox notifications for Microsoft mail', () => {
     const fastRound = splitRound(graph);
     slowRound.split([firstArrival], [laterArrival]);
     fastRound.split([firstArrival], [laterArrival]);
-    const held = Promise.withResolvers<undefined>();
-    const release = Promise.withResolvers<undefined>();
+    const gate = pauseGate();
     let paused = false;
     const native = {
       ...slowRound.native,
@@ -458,8 +458,7 @@ describe('new Inbox notifications for Microsoft mail', () => {
         // oxlint-disable-next-line vitest/no-conditional-in-test -- Hold only the stale store's first delta page while the other commits the round.
         if (!paused && args[0].includes('$deltatoken')) {
           paused = true;
-          held.resolve(undefined);
-          await release.promise;
+          await gate.pass();
         }
         return reply;
       },
@@ -468,9 +467,9 @@ describe('new Inbox notifications for Microsoft mail', () => {
     const slow = createInboxStore(native, options);
     const fast = createInboxStore(fastRound.native, options);
     const loading = slow.load();
-    await held.promise;
+    await gate.reached;
     await fast.load();
-    release.resolve(undefined);
+    gate.open();
     await loading;
     expect(arrivals).toStrictEqual([[firstArrival], [laterArrival]]);
     expect(ready(slow.getSnapshot()).sync).toBe('current');

@@ -36,6 +36,7 @@ import {
 import { createRegistrationScenario } from '../src/testing/registration-scenarios.ts';
 import { syntheticMailboxes } from '../src/testing/registration-vault.ts';
 import { mailbox, present, ready } from './expectations.ts';
+import { pauseGate } from './pause-gate-fixture.ts';
 
 const alex = syntheticMailboxes['alex@example.invalid'];
 const other = syntheticMailboxes['other@example.invalid'];
@@ -892,18 +893,16 @@ describe('mailbox connections and the unified Inbox', () => {
 
   it('keeps a result sent to Trash out of a search that listed it before the move and read it after', async () => {
     expect.hasAssertions();
-    const listed = Promise.withResolvers<undefined>();
-    const reading = Promise.withResolvers<undefined>();
+    const gate = pauseGate();
     let searching = false;
     const { gmail, mailboxes } = await twoMailboxes((base) => ({
       ...base,
       gmailRequest: async (path, query, scope) => {
         const answer = await base.gmailRequest(path, query, scope);
-        // Gmail lists the matches at once, and their labels are read only after `reading`.
+        // Gmail lists the matches at once, and their labels are read only after `gate` opens.
         // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the search waits.
         if (searching && query.some(([name]) => name === 'q')) {
-          listed.resolve(undefined);
-          await reading.promise;
+          await gate.pass();
         }
         return answer;
       },
@@ -916,11 +915,11 @@ describe('mailbox connections and the unified Inbox', () => {
     const stop = online.subscribe(() => undefined);
     searching = true;
     const answering = online.search();
-    await listed.promise;
+    await gate.reached;
     const [message] = ready(inbox.getSnapshot()).messages;
     assert.ok(message);
     await inbox.organize(message, gmailAction.trash);
-    reading.resolve(undefined);
+    gate.open();
     await answering;
     expect(resultIds(online)).toStrictEqual([]);
     stop();
@@ -928,15 +927,13 @@ describe('mailbox connections and the unified Inbox', () => {
 
   it('asks Gmail again for a result archived before its search began, once Gmail confirms the move', async () => {
     expect.hasAssertions();
-    const applied = Promise.withResolvers<undefined>();
-    const confirmed = Promise.withResolvers<undefined>();
+    const moveGate = pauseGate();
     const { gmail, mailboxes } = await twoMailboxes((base) => ({
       ...base,
-      // Gmail applies the move at once and confirms it only after `confirmed`.
+      // Gmail applies the move at once and confirms it only after `moveGate` opens.
       gmailModify: async (change, scope) => {
         const answer = await base.gmailModify(change, scope);
-        applied.resolve(undefined);
-        await confirmed.promise;
+        await moveGate.pass();
         return answer;
       },
     }));
@@ -947,12 +944,12 @@ describe('mailbox connections and the unified Inbox', () => {
     const [message] = ready(inbox.getSnapshot()).messages;
     assert.ok(message);
     const archiving = inbox.organize(message, gmailAction.archive);
-    await applied.promise;
+    await moveGate.reached;
 
     const search = createGmailSearch(shown, 'invoice', everything);
     const stop = search.subscribe(() => undefined);
     const searching = search.search();
-    confirmed.resolve(undefined);
+    moveGate.open();
     await archiving;
     await searching;
     expect(
@@ -964,19 +961,16 @@ describe('mailbox connections and the unified Inbox', () => {
 
   it('lists a result restored from Trash during its search, found in the Inbox before Gmail applied the Delete', async () => {
     expect.hasAssertions();
-    const requested = Promise.withResolvers<undefined>();
-    const applying = Promise.withResolvers<undefined>();
-    const read = Promise.withResolvers<undefined>();
-    const answered = Promise.withResolvers<undefined>();
+    const deleteGate = pauseGate();
+    const readGate = pauseGate();
     let holding = false;
     const { gmail, mailboxes } = await twoMailboxes((base) => ({
       ...base,
-      // Gmail receives Delete at once and applies it only after `applying`.
+      // Gmail receives Delete at once and applies it only after `deleteGate` opens.
       gmailModify: async (change, scope) => {
         // oxlint-disable-next-line vitest/no-conditional-in-test -- Only Delete waits.
         if (change.add.includes('TRASH')) {
-          requested.resolve(undefined);
-          await applying.promise;
+          await deleteGate.pass();
         }
         return base.gmailModify(change, scope);
       },
@@ -984,8 +978,7 @@ describe('mailbox connections and the unified Inbox', () => {
         const answer = await base.gmailRequest(path, query, scope);
         // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the search's read waits.
         if (holding && path.startsWith('messages/')) {
-          read.resolve(undefined);
-          await answered.promise;
+          await readGate.pass();
         }
         return answer;
       },
@@ -998,24 +991,24 @@ describe('mailbox connections and the unified Inbox', () => {
     const [message] = ready(inbox.getSnapshot()).messages;
     assert.ok(message);
     const deleting = inbox.organize(message, gmailAction.trash);
-    await requested.promise;
+    await deleteGate.reached;
 
     // Gmail reads the result in the Inbox; the person restores it from the Trash row meanwhile.
     const online = createGmailSearch(shown, 'invoice', everything);
     const stop = online.subscribe(() => undefined);
     holding = true;
     const searching = online.search();
-    await read.promise;
+    await readGate.reached;
     holding = false;
     const trashed = ready(inbox.getSnapshot())
       .views?.find(({ label }) => label === 'TRASH')
       ?.messages.find((each) => each.id === id);
     assert.ok(trashed);
     const restoring = inbox.organize(trashed, gmailAction.restore('TRASH'));
-    applying.resolve(undefined);
+    deleteGate.open();
     await Promise.all([deleting, restoring]);
     expect(gmail.alex.labelsOf(id)).toContain('INBOX');
-    answered.resolve(undefined);
+    readGate.open();
     await searching;
     expect(resultIds(online)).toStrictEqual([id]);
     stop();
@@ -1023,20 +1016,17 @@ describe('mailbox connections and the unified Inbox', () => {
 
   it('lists a result read during its search in All Mail, where Gmail found it before confirming the Archive', async () => {
     expect.hasAssertions();
-    const applied = Promise.withResolvers<undefined>();
-    const confirmed = Promise.withResolvers<undefined>();
-    const read = Promise.withResolvers<undefined>();
-    const answered = Promise.withResolvers<undefined>();
+    const moveGate = pauseGate();
+    const readGate = pauseGate();
     let holding = false;
     const { gmail, mailboxes } = await twoMailboxes((base) => ({
       ...base,
-      // Gmail applies Archive at once and confirms it only after `confirmed`.
+      // Gmail applies Archive at once and confirms it only after `moveGate` opens.
       gmailModify: async (change, scope) => {
         const answer = await base.gmailModify(change, scope);
         // oxlint-disable-next-line vitest/no-conditional-in-test -- Only Archive waits.
         if (change.remove.includes('INBOX')) {
-          applied.resolve(undefined);
-          await confirmed.promise;
+          await moveGate.pass();
         }
         return answer;
       },
@@ -1044,8 +1034,7 @@ describe('mailbox connections and the unified Inbox', () => {
         const answer = await base.gmailRequest(path, query, scope);
         // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the search's read waits.
         if (holding && path.startsWith('messages/')) {
-          read.resolve(undefined);
-          await answered.promise;
+          await readGate.pass();
         }
         return answer;
       },
@@ -1058,23 +1047,23 @@ describe('mailbox connections and the unified Inbox', () => {
     const [message] = ready(inbox.getSnapshot()).messages;
     assert.ok(message);
     const archiving = inbox.organize(message, gmailAction.archive);
-    await applied.promise;
+    await moveGate.reached;
 
     // Gmail reads the result in All Mail; the person reads it there meanwhile.
     const online = createGmailSearch(shown, 'invoice', everything);
     const stop = online.subscribe(() => undefined);
     holding = true;
     const searching = online.search();
-    await read.promise;
+    await readGate.reached;
     holding = false;
     const archived = ready(inbox.getSnapshot())
       .views?.find(({ label }) => label === allMail)
       ?.messages.find((each) => each.id === id);
     assert.ok(archived);
     const reading = inbox.readOpened(archived);
-    confirmed.resolve(undefined);
+    moveGate.open();
     await Promise.all([archiving, reading]);
-    answered.resolve(undefined);
+    readGate.open();
     await searching;
     expect(resultIds(online)).toStrictEqual([id]);
     stop();
@@ -1082,20 +1071,17 @@ describe('mailbox connections and the unified Inbox', () => {
 
   it('keeps a result out of its search once it left All Mail, where Gmail read it between two moves not yet confirmed', async () => {
     expect.hasAssertions();
-    const applied = Promise.withResolvers<undefined>();
-    const confirmed = Promise.withResolvers<undefined>();
-    const read = Promise.withResolvers<undefined>();
-    const answered = Promise.withResolvers<undefined>();
+    const moveGate = pauseGate();
+    const readGate = pauseGate();
     let holding = false;
     const { gmail, mailboxes } = await twoMailboxes((base) => ({
       ...base,
-      // Gmail applies Archive at once and confirms it only after `confirmed`; Delete waits behind it.
+      // Gmail applies Archive at once and confirms it only after `moveGate` opens; Delete waits behind it.
       gmailModify: async (change, scope) => {
         const answer = await base.gmailModify(change, scope);
         // oxlint-disable-next-line vitest/no-conditional-in-test -- Only Archive waits.
         if (!change.add.includes('TRASH') && change.remove.includes('INBOX')) {
-          applied.resolve(undefined);
-          await confirmed.promise;
+          await moveGate.pass();
         }
         return answer;
       },
@@ -1103,8 +1089,7 @@ describe('mailbox connections and the unified Inbox', () => {
         const answer = await base.gmailRequest(path, query, scope);
         // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the search's read waits.
         if (holding && path.startsWith('messages/')) {
-          read.resolve(undefined);
-          await answered.promise;
+          await readGate.pass();
         }
         return answer;
       },
@@ -1122,7 +1107,7 @@ describe('mailbox connections and the unified Inbox', () => {
     const [message] = ready(inbox.getSnapshot()).messages;
     assert.ok(message);
     const archiving = inbox.organize(message, gmailAction.archive);
-    await applied.promise;
+    await moveGate.reached;
     const archived = row(allMail);
     assert.ok(archived);
     const trashing = inbox.organize(archived, gmailAction.trash);
@@ -1132,15 +1117,15 @@ describe('mailbox connections and the unified Inbox', () => {
     const stop = online.subscribe(() => undefined);
     holding = true;
     const searching = online.search();
-    await read.promise;
+    await readGate.reached;
     holding = false;
     const trashed = row('TRASH');
     assert.ok(trashed);
     const reading = inbox.readOpened(trashed);
-    confirmed.resolve(undefined);
+    moveGate.open();
     await Promise.all([archiving, trashing, reading]);
     expect(gmail.alex.labelsOf(id)).toContain('TRASH');
-    answered.resolve(undefined);
+    readGate.open();
     await searching;
     expect(onlineAnswer(online.getSnapshot().found).results).toStrictEqual([]);
     stop();
@@ -1148,21 +1133,18 @@ describe('mailbox connections and the unified Inbox', () => {
 
   it('keeps a result out of its search once deleted again, where Gmail listed it between a Delete and Restore not yet applied', async () => {
     expect.hasAssertions();
-    const waiting = Promise.withResolvers<undefined>();
-    const deleted = Promise.withResolvers<undefined>();
-    const listed = Promise.withResolvers<undefined>();
-    const answered = Promise.withResolvers<undefined>();
+    const deleteGate = pauseGate();
+    const listGate = pauseGate();
     let deletions = 0;
     let holding = false;
     const { gmail, mailboxes } = await twoMailboxes((base) => ({
       ...base,
-      // Gmail applies the first Delete only after `deleted`.
+      // Gmail applies the first Delete only after `deleteGate` opens.
       gmailModify: async (change, scope) => {
         deletions += Number(change.add.includes('TRASH'));
         // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the first Delete waits.
         if (deletions === 1 && change.add.includes('TRASH')) {
-          waiting.resolve(undefined);
-          await deleted.promise;
+          await deleteGate.pass();
         }
         return base.gmailModify(change, scope);
       },
@@ -1171,8 +1153,7 @@ describe('mailbox connections and the unified Inbox', () => {
         // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the search's listing waits.
         if (holding && query.some(([name]) => name === 'q')) {
           holding = false;
-          listed.resolve(undefined);
-          await answered.promise;
+          await listGate.pass();
         }
         return answer;
       },
@@ -1185,7 +1166,7 @@ describe('mailbox connections and the unified Inbox', () => {
     const [message] = ready(inbox.getSnapshot()).messages;
     assert.ok(message);
     const deleting = inbox.organize(message, gmailAction.trash);
-    await waiting.promise;
+    await deleteGate.reached;
     const trashed = ready(inbox.getSnapshot())
       .views?.find((view) => view.label === 'TRASH')
       ?.messages.find((each) => each.id === id);
@@ -1197,16 +1178,16 @@ describe('mailbox connections and the unified Inbox', () => {
     const stop = online.subscribe(() => undefined);
     holding = true;
     const searching = online.search();
-    await listed.promise;
+    await listGate.reached;
     const restored = ready(inbox.getSnapshot()).messages.find(
       (each) => each.id === id,
     );
     assert.ok(restored);
     const deletingAgain = inbox.organize(restored, gmailAction.trash);
-    deleted.resolve(undefined);
+    deleteGate.open();
     await Promise.all([deleting, restoring, deletingAgain]);
     expect(gmail.alex.labelsOf(id)).toContain('TRASH');
-    answered.resolve(undefined);
+    listGate.open();
     await searching;
     expect(onlineAnswer(online.getSnapshot().found).results).toStrictEqual([]);
     stop();
@@ -1625,8 +1606,7 @@ describe('mailbox connections and the unified Inbox', () => {
         verifyingRegistration(synthetic.vault);
       await registration.register('google');
       await registration.addMailbox();
-      const reading = Promise.withResolvers<undefined>();
-      const released = Promise.withResolvers<undefined>();
+      const gate = pauseGate();
       let paused = false;
       const base = pendingWhile(
         isVerifying,
@@ -1638,8 +1618,7 @@ describe('mailbox connections and the unified Inbox', () => {
           gmailRequest: async (path, query, scope) => {
             // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the selected synchronization read is held.
             if (paused && path === heldPath) {
-              reading.resolve(undefined);
-              await released.promise;
+              await gate.pass();
             }
             return base.gmailRequest(path, query, scope);
           },
@@ -1660,11 +1639,11 @@ describe('mailbox connections and the unified Inbox', () => {
       paused = true;
       const verify = holdVerification();
       const running = mailboxes.load();
-      await reading.promise;
+      await gate.reached;
       paused = false;
       const foreground = registration.refreshInbox(mailboxes.load);
       await forgotten;
-      released.resolve(undefined);
+      gate.open();
       await running;
       // The saved or first-sync Inbox stays shown while the restore verifies Gmail again.
       expect(ready(inbox.getSnapshot()).sync).toBe('syncing');

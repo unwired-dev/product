@@ -6,6 +6,7 @@ import {
   queuedId,
 } from './error-reporting-fixture.ts';
 import { omitNamedGroups } from './hermes-fixture.ts';
+import { pauseGate } from './pause-gate-fixture.ts';
 
 /* oxlint-disable vitest/max-expects -- Each journey proves the full consent/deletion boundary through the public store. */
 const retryDeleteRequests =
@@ -356,14 +357,12 @@ describe('installation error reporting at the protected native boundary', () => 
   it('revokes immediately while a capture is in flight and rejects late work across relaunch', async () => {
     expect.hasAssertions();
     const host = fixture();
-    const entered = Promise.withResolvers<undefined>();
-    const release = Promise.withResolvers<undefined>();
+    const gate = pauseGate();
     const original = host.native.errorReportingRequest;
     host.native.errorReportingRequest = async (operation, body, generation) => {
       // oxlint-disable-next-line vitest/no-conditional-in-test -- The protected transport fixture pauses only capture while revoke remains callable.
       if (operation === 'capture') {
-        entered.resolve(undefined);
-        await release.promise;
+        await gate.pass();
       }
       return original(operation, body, generation);
     };
@@ -372,11 +371,11 @@ describe('installation error reporting at the protected native boundary', () => 
       await store.load();
       await store.setEnabled(true);
       store.capture(new TypeError('Invalid time value'));
-      await entered.promise;
+      await gate.reached;
       const disabling = store.setEnabled(false);
       expect(host.state().enabled).toBe(false);
       store.capture(new Error('late callback'));
-      release.resolve(undefined);
+      gate.open();
       await disabling;
       store.dispose();
       store = createErrorReporting(host.native);
@@ -387,7 +386,7 @@ describe('installation error reporting at the protected native boundary', () => 
       ).toStrictEqual([]);
       expect(host.state().document).not.toContain('"id"');
     } finally {
-      release.resolve(undefined);
+      gate.open();
       store.dispose();
     }
   });
@@ -395,10 +394,8 @@ describe('installation error reporting at the protected native boundary', () => 
   it('persists empty deletion intent before the withdrawal bridge and resumes after interruption', async () => {
     expect.hasAssertions();
     const host = fixture();
-    const entered = Promise.withResolvers<undefined>();
-    const release = Promise.withResolvers<undefined>();
-    const saving = Promise.withResolvers<undefined>();
-    const saved = Promise.withResolvers<undefined>();
+    const consentGate = pauseGate();
+    const saveGate = pauseGate();
     const original = host.native.errorReportingConsent;
     const originalSave = host.native.errorReportingSave;
     let store = createErrorReporting(host.native);
@@ -410,27 +407,25 @@ describe('installation error reporting at the protected native boundary', () => 
       await store.refresh();
       expect(host.state().document).toContain('"id"');
       host.native.errorReportingConsent = async (...args) => {
-        entered.resolve(undefined);
-        await release.promise;
+        await consentGate.pass();
         return original(...args);
       };
       vi.spyOn(host.native, 'errorReportingSave').mockImplementationOnce(
         async (...args) => {
-          saving.resolve(undefined);
-          await saved.promise;
+          await saveGate.pass();
           return originalSave(...args);
         },
       );
       const deleting = store.deleteReports();
-      await saving.promise;
+      await saveGate.reached;
       await store.refresh();
       await store.retryDeletion();
       expect(store.getSnapshot()).toStrictEqual({
         kind: 'deleting',
         phase: 'pending',
       });
-      saved.resolve(undefined);
-      await entered.promise;
+      saveGate.open();
+      await consentGate.reached;
       expect(host.state().document).toBe(
         '{"version":1,"queue":[],"deletion":"pending"}',
       );
@@ -442,7 +437,7 @@ describe('installation error reporting at the protected native boundary', () => 
         phase: 'pending',
       });
       store.dispose();
-      release.resolve(undefined);
+      consentGate.open();
       await deleting;
       expect(host.state().enabled).toBe(false);
       expect(host.state().document).toContain('"deletion":"pending"');
@@ -463,8 +458,8 @@ describe('installation error reporting at the protected native boundary', () => 
         host.requests.filter((request) => request.operation === 'capture'),
       ).toStrictEqual([]);
     } finally {
-      saved.resolve(undefined);
-      release.resolve(undefined);
+      saveGate.open();
+      consentGate.open();
       store.dispose();
     }
   });
@@ -528,8 +523,7 @@ describe('installation error reporting at the protected native boundary', () => 
   it('refuses an enable that reaches native after a later withdrawal', async () => {
     expect.hasAssertions();
     const host = fixture();
-    const entered = Promise.withResolvers<undefined>();
-    const release = Promise.withResolvers<undefined>();
+    const gate = pauseGate();
     const original = host.native.errorReportingConsent;
     const store = createErrorReporting(host.native);
     try {
@@ -537,20 +531,19 @@ describe('installation error reporting at the protected native boundary', () => 
       host.native.errorReportingConsent = async (...args) => {
         // oxlint-disable-next-line vitest/no-conditional-in-test -- Reorder only the external enable, so a later withdrawal reaches native first.
         if (args[0]) {
-          entered.resolve(undefined);
-          await release.promise;
+          await gate.pass();
         }
         return original(...args);
       };
       const enabling = store.setEnabled(true);
-      await entered.promise;
+      await gate.reached;
       await store.setEnabled(false);
-      release.resolve(undefined);
+      gate.open();
       await enabling;
       expect(host.state().enabled).toBe(false);
       expect(store.getSnapshot()).toMatchObject({ enabled: false });
     } finally {
-      release.resolve(undefined);
+      gate.open();
       store.dispose();
     }
   });

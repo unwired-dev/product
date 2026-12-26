@@ -24,6 +24,7 @@ import { syntheticConnections } from '../src/testing/gmail-mailbox.ts';
 import { createSyntheticImap } from '../src/testing/imap-mailbox.ts';
 import { first, listed, ready } from './expectations.ts';
 import { imapRegistration } from './imap-registration-fixture.ts';
+import { pauseGate } from './pause-gate-fixture.ts';
 
 const foundMessages = (page: ImapSearchPage) => {
   if (page.kind !== 'found') {
@@ -92,12 +93,10 @@ const pinFollower = (pinned: string) => {
   };
 };
 const heldCommit = (native: NativeImapMailbox) => {
-  const entered = Promise.withResolvers<undefined>();
-  const release = Promise.withResolvers<undefined>();
+  const gate = pauseGate();
   let holding = false;
   return {
-    entered,
-    release,
+    gate,
     hold: () => {
       holding = true;
     },
@@ -106,8 +105,7 @@ const heldCommit = (native: NativeImapMailbox) => {
     ) => {
       if (holding) {
         holding = false;
-        entered.resolve(undefined);
-        await release.promise;
+        await gate.pass();
       }
       return native.commitMailbox(...args);
     },
@@ -115,20 +113,17 @@ const heldCommit = (native: NativeImapMailbox) => {
 };
 // Hold SELECT or the next cache reply after SELECT, once the attempt is durable.
 const pauseBeforeMove = (native: NativeImapMailbox, step: string) => {
-  const paused = Promise.withResolvers<undefined>();
-  const resume = Promise.withResolvers<undefined>();
+  const gate = pauseGate();
   const pause = async (result: Promise<unknown>) => {
     const reply = await result;
-    paused.resolve(undefined);
-    await resume.promise;
+    await gate.pass();
     return reply;
   };
   const commitMailbox = vi.fn<NativeImapMailbox['commitMailbox']>(
     native.commitMailbox,
   );
   return {
-    paused,
-    resume,
+    gate,
     native: {
       ...native,
       commitMailbox,
@@ -147,12 +142,10 @@ const pauseBeforeMove = (native: NativeImapMailbox, step: string) => {
 // Once armed, pauses a refresh after it chose the move to send and before it sends it.
 const pausedDispatch = () => {
   const base = createImapReceipts();
-  const entered = Promise.withResolvers<undefined>();
-  const release = Promise.withResolvers<undefined>();
+  const gate = pauseGate();
   let armed = false;
   return {
-    entered,
-    release,
+    gate,
     arm: () => {
       armed = true;
     },
@@ -161,8 +154,7 @@ const pausedDispatch = () => {
       answer: <A, E, R>(move: Effect.Effect<A, E, R>) =>
         Effect.promise(async () => {
           if (armed) {
-            entered.resolve(undefined);
-            await release.promise;
+            await gate.pass();
           }
         }).pipe(Effect.andThen(base.answer(move))),
     },
@@ -194,13 +186,12 @@ const interruptDeletion = (native: NativeImapMailbox) =>
     .mockRejectedValueOnce(interruption());
 
 // An Inbox whose `search` finds the invoice, then searches again and returns once that search read
-// its envelopes, which it holds until `release`.
+// its envelopes, which it holds until `searchGate` opens.
 const heldSearch = (
   imap: ReturnType<typeof createSyntheticImap>,
   overrides: Partial<NativeImapMailbox> = {},
 ) => {
-  const reading = Promise.withResolvers<undefined>();
-  const release = Promise.withResolvers<undefined>();
+  const searchGate = pauseGate();
   let holding = false;
   const inbox = createImapInbox({
     ...imap.native,
@@ -208,8 +199,7 @@ const heldSearch = (
       const envelopes = await imap.native.imapEnvelopes(...args);
       if (holding) {
         holding = false;
-        reading.resolve(undefined);
-        await release.promise;
+        await searchGate.pass();
       }
       return envelopes;
     },
@@ -217,13 +207,13 @@ const heldSearch = (
   });
   return {
     inbox,
-    release,
+    searchGate,
     search: async () => {
       await inbox.load();
       const result = first(foundMessages(await inbox.searchGmail('invoice')));
       holding = true;
       const searching = inbox.searchGmail('invoice');
-      await reading.promise;
+      await searchGate.reached;
       return { result, searching };
     },
   };
@@ -264,13 +254,11 @@ const reauthorizedMailboxes = (
   });
   let current = registered('connected');
   const changed = new Set<() => void>();
-  const applied = Promise.withResolvers<undefined>();
-  const release = Promise.withResolvers<undefined>();
+  const gate = pauseGate();
   let move: NativeImapMailbox['imapMove'] = async (...args) => {
     move = imap.native.imapMove;
     const receipt = await imap.native.imapMove(...args);
-    applied.resolve(undefined);
-    await release.promise;
+    await gate.pass();
     return receipt;
   };
   const mailboxes = createMailboxes(
@@ -294,10 +282,8 @@ const reauthorizedMailboxes = (
   );
   return {
     mailboxes,
-    applied: applied.promise,
-    release: () => {
-      release.resolve(undefined);
-    },
+    applied: gate.reached,
+    release: gate.open,
     register: (state: 'connected' | 'authorization', profile?: string) => {
       current = registered(state, profile);
       for (const listener of changed) {
@@ -725,10 +711,10 @@ describe('organizing IMAP mail', () => {
       },
     );
     try {
-      await held.entered.promise;
+      await held.gate.reached;
       const undoing = inbox.undo();
       expect(subjects(inbox.getSnapshot())).toStrictEqual(['Hello']);
-      held.release.resolve(undefined);
+      held.gate.open();
       await Promise.all([organizing, undoing]);
       inbox.forget();
       const reopened = createImapInbox(imap.native);
@@ -737,7 +723,7 @@ describe('organizing IMAP mail', () => {
       expect(ready(reopened.getSnapshot()).pending).toBe(0);
       expect(imap.server.changes).toStrictEqual([]);
     } finally {
-      held.release.resolve(undefined);
+      held.gate.open();
       await organizing;
       inbox.forget();
     }
@@ -761,16 +747,16 @@ describe('organizing IMAP mail', () => {
     dispatch.arm();
     const refreshing = inbox.load();
     try {
-      await dispatch.entered.promise;
+      await dispatch.gate.reached;
       expect(ready(inbox.getSnapshot()).undo).toBe(true);
       const undoing = inbox.undo();
-      dispatch.release.resolve(undefined);
+      dispatch.gate.open();
       await Promise.all([refreshing, undoing]);
       expect(imap.server.changes).toStrictEqual([]);
       expect(subjects(inbox.getSnapshot())).toStrictEqual(['Hello']);
       expect(ready(inbox.getSnapshot()).pending).toBe(0);
     } finally {
-      dispatch.release.resolve(undefined);
+      dispatch.gate.open();
       await refreshing;
       inbox.forget();
     }
@@ -782,7 +768,7 @@ describe('organizing IMAP mail', () => {
       expect.hasAssertions();
       const imap = organizedServer();
       imap.deliver('INBOX', { subject: 'Hello' });
-      const { native, paused, resume } = pauseBeforeMove(imap.native, step);
+      const { gate, native } = pauseBeforeMove(imap.native, step);
       const inbox = createImapInbox(native, { queueOwner });
       await inbox.load();
       const moving = inbox.organize(
@@ -792,14 +778,14 @@ describe('organizing IMAP mail', () => {
           destination: 'Archive',
         },
       );
-      await paused.promise;
+      await gate.reached;
       inbox.forget();
       const other = createImapInbox(imap.native, {
         queueOwner: { ...queueOwner, profile: 'personal' },
       });
       await other.load();
       other.forget();
-      resume.resolve(undefined);
+      gate.open();
       await moving;
       expect(imap.server.changes).toStrictEqual([]);
       const reopened = createImapInbox(imap.native, { queueOwner });
@@ -977,15 +963,13 @@ describe('organizing IMAP mail', () => {
 
     // A second window's move to C waits for its answer while a third moves the message on to D;
     // the third's first save of that receipt fails.
-    const applied = Promise.withResolvers<undefined>();
-    const release = Promise.withResolvers<undefined>();
+    const gate = pauseGate();
     const second = createImapInbox(
       {
         ...imap.native,
         imapMove: async (...args) => {
           const receipt = await imap.native.imapMove(...args);
-          applied.resolve(undefined);
-          await release.promise;
+          await gate.pass();
           return receipt;
         },
       },
@@ -994,7 +978,7 @@ describe('organizing IMAP mail', () => {
     await second.load();
     await second.openFolder('B');
     const moving = second.organize(inB, { kind: 'move', destination: 'C' });
-    await applied.promise;
+    await gate.reached;
     const recovery = failingRecovery(imap);
     const third = createImapInbox(
       {
@@ -1020,7 +1004,7 @@ describe('organizing IMAP mail', () => {
     await third.openFolder('D');
     const inD = first(listed(third, 'D'));
     third.forget();
-    release.resolve(undefined);
+    gate.open();
     await moving;
     second.forget();
 
@@ -1895,15 +1879,15 @@ describe('searching IMAP mail at the server', () => {
     const imap = createSyntheticImap();
     imap.addFolder('Trash', ['trash']);
     imap.deliver('INBOX', { subject: 'Invoice to trash' });
-    const { inbox, release, search } = heldSearch(imap);
+    const { inbox, search, searchGate } = heldSearch(imap);
     try {
       const { result, searching } = await search();
       await inbox.organize(result, { kind: 'trash', destination: 'Trash' });
-      release.resolve(undefined);
+      searchGate.open();
       expect(foundMessages(await searching)).toStrictEqual([]);
       expect(ready(inbox.getSnapshot()).found).toBeUndefined();
     } finally {
-      release.resolve(undefined);
+      searchGate.open();
       inbox.forget();
     }
   });
@@ -1913,10 +1897,9 @@ describe('searching IMAP mail at the server', () => {
     const imap = createSyntheticImap();
     imap.addFolder('Trash', ['trash']);
     imap.deliver('INBOX', { subject: 'Invoice to trash' });
-    const saving = Promise.withResolvers<undefined>();
-    const save = Promise.withResolvers<undefined>();
+    const saveGate = pauseGate();
     let moved = false;
-    const { inbox, release, search } = heldSearch(imap, {
+    const { inbox, search, searchGate } = heldSearch(imap, {
       imapMove: async (...args) => {
         const answer = await imap.native.imapMove(...args);
         moved = true;
@@ -1925,8 +1908,7 @@ describe('searching IMAP mail at the server', () => {
       commitMailbox: async (...args) => {
         // oxlint-disable-next-line vitest/no-conditional-in-test -- Only saving the move waits.
         if (moved) {
-          saving.resolve(undefined);
-          await save.promise;
+          await saveGate.pass();
         }
         return imap.native.commitMailbox(...args);
       },
@@ -1937,14 +1919,14 @@ describe('searching IMAP mail at the server', () => {
         kind: 'trash',
         destination: 'Trash',
       });
-      await saving.promise;
-      release.resolve(undefined);
+      await saveGate.reached;
+      searchGate.open();
       expect(foundMessages(await searching)).toStrictEqual([]);
-      save.resolve(undefined);
+      saveGate.open();
       await organizing;
     } finally {
-      release.resolve(undefined);
-      save.resolve(undefined);
+      searchGate.open();
+      saveGate.open();
       inbox.forget();
     }
   });
@@ -1954,10 +1936,9 @@ describe('searching IMAP mail at the server', () => {
     const imap = createSyntheticImap();
     imap.addFolder('Trash', ['trash']);
     imap.deliver('INBOX', { subject: 'Invoice to trash' });
-    const closing = Promise.withResolvers<undefined>();
-    const close = Promise.withResolvers<undefined>();
+    const closeGate = pauseGate();
     let moved = false;
-    const { inbox, release, search } = heldSearch(imap, {
+    const { inbox, search, searchGate } = heldSearch(imap, {
       imapMove: async (...args) => {
         const answer = await imap.native.imapMove(...args);
         moved = true;
@@ -1967,8 +1948,7 @@ describe('searching IMAP mail at the server', () => {
         // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the move's session waits.
         if (moved) {
           moved = false;
-          closing.resolve(undefined);
-          await close.promise;
+          await closeGate.pass();
         }
         return imap.native.imapClose(...args);
       },
@@ -1979,14 +1959,14 @@ describe('searching IMAP mail at the server', () => {
         kind: 'trash',
         destination: 'Trash',
       });
-      await closing.promise;
-      release.resolve(undefined);
+      await closeGate.reached;
+      searchGate.open();
       expect(foundMessages(await searching)).toStrictEqual([]);
-      close.resolve(undefined);
+      closeGate.open();
       await organizing;
     } finally {
-      release.resolve(undefined);
-      close.resolve(undefined);
+      searchGate.open();
+      closeGate.open();
       inbox.forget();
     }
   });
@@ -2002,19 +1982,19 @@ describe('searching IMAP mail at the server', () => {
       const imap = createSyntheticImap();
       imap.addFolder('Cases', ['archive']);
       imap.deliver('Cases', { subject: 'Invoice to change' });
-      const { inbox, release, search } = heldSearch(imap);
+      const { inbox, search, searchGate } = heldSearch(imap);
       try {
         const { result, searching } = await search();
         expect(result).toMatchObject({ unread: true, flagged: false });
         await Promise.all(
           changes.map((kind) => inbox.organize(result, { kind })),
         );
-        release.resolve(undefined);
+        searchGate.open();
         const confirmed = [{ unread: false, flagged }];
         expect(foundMessages(await searching)).toMatchObject(confirmed);
         expect(ready(inbox.getSnapshot()).found).toMatchObject(confirmed);
       } finally {
-        release.resolve(undefined);
+        searchGate.open();
         inbox.forget();
       }
     },
@@ -2025,8 +2005,7 @@ describe('searching IMAP mail at the server', () => {
     const imap = createSyntheticImap();
     imap.addFolder('Cases', ['archive']);
     imap.deliver('Cases', { subject: 'Invoice to mark read' });
-    const searching = Promise.withResolvers<undefined>();
-    const release = Promise.withResolvers<undefined>();
+    const gate = pauseGate();
     let holding = false;
     const inbox = createImapInbox({
       ...imap.native,
@@ -2035,8 +2014,7 @@ describe('searching IMAP mail at the server', () => {
         // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the second search waits.
         if (holding) {
           holding = false;
-          searching.resolve(undefined);
-          await release.promise;
+          await gate.pass();
         }
         return answer;
       },
@@ -2047,16 +2025,16 @@ describe('searching IMAP mail at the server', () => {
       assert.ok(result);
       holding = true;
       const again = inbox.searchGmail('invoice');
-      await searching.promise;
+      await gate.reached;
       await inbox.organize(result, { kind: 'read' });
       // Another client marks it unread before the search reads the folder's envelopes.
       imap.setFlags('Cases', result.uid, []);
-      release.resolve(undefined);
+      gate.open();
       expect(
         foundMessages(await again).map(({ unread }) => unread),
       ).toStrictEqual([true]);
     } finally {
-      release.resolve(undefined);
+      gate.open();
       inbox.forget();
     }
   });

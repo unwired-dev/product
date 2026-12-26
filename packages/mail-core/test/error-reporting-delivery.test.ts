@@ -5,6 +5,7 @@ import {
   queuedDocument,
   queuedId,
 } from './error-reporting-fixture.ts';
+import { pauseGate } from './pause-gate-fixture.ts';
 
 // Keep Effect's scheduler real while controlling wall time and polling delays.
 /* oxlint-disable vitest/max-expects -- Each journey proves retry timing and consent boundaries through the public store. */
@@ -157,26 +158,24 @@ describe('retrying installation error reports at the protected native boundary',
   it('does not restore an in-flight retry delay after withdrawal and re-enabling', async () => {
     expect.hasAssertions();
     const host = fixture({ enabled: true });
-    const entered = Promise.withResolvers<undefined>();
-    const release = Promise.withResolvers<undefined>();
+    const gate = pauseGate();
     const original = host.native.errorReportingRequest;
     vi.spyOn(host.native, 'errorReportingRequest')
       .mockImplementationOnce(original)
       .mockImplementationOnce(async (...args) => {
         await original(...args);
-        entered.resolve(undefined);
-        await release.promise;
+        await gate.pass();
         return { status: 'retry', retryAfterMs: 60_000 };
       });
     const store = createErrorReporting(host.native);
     try {
       await store.load();
       store.capture(new Error('withdrawn secret'));
-      await entered.promise;
+      await gate.reached;
       const withdrawal = store.setEnabled(false);
       expect(store.getSnapshot()).toMatchObject({ enabled: false });
       expect(host.state().enabled).toBe(false);
-      release.resolve(undefined);
+      gate.open();
       await withdrawal;
       await store.setEnabled(true);
       store.capture(new TypeError('Invalid time value'));
@@ -193,7 +192,7 @@ describe('retrying installation error reports at the protected native boundary',
       expect(host.requests.at(-1)?.body).not.toContain('withdrawn secret');
       expect(host.state().document).not.toContain('"id"');
     } finally {
-      release.resolve(undefined);
+      gate.open();
       store.dispose();
     }
   });
@@ -325,24 +324,22 @@ describe('retrying installation error reports at the protected native boundary',
     it('does not restore a stale failure deadline after renewed consent acknowledges', async () => {
       expect.hasAssertions();
       const host = fixture({ enabled: true });
-      const entered = Promise.withResolvers<undefined>();
-      const release = Promise.withResolvers<undefined>();
+      const gate = pauseGate();
       failNext(host.native, async () => {
-        entered.resolve(undefined);
-        await release.promise;
+        await gate.pass();
         throw new Error('withdrawn transport secret');
       });
       const store = createErrorReporting(host.native);
       try {
         await store.load();
         store.capture(new Error('withdrawn secret'));
-        await entered.promise;
+        await gate.reached;
         const withdrawal = store.setEnabled(false);
         await vi.waitUntil(() => store.getSnapshot().kind === 'ready');
         const renewal = store.setEnabled(true);
         await vi.waitUntil(() => store.getSnapshot().kind === 'ready');
         expect(store.getSnapshot()).toMatchObject({ enabled: true });
-        release.resolve(undefined);
+        gate.open();
         await withdrawal;
         await renewal;
         store.capture(new TypeError('Invalid time value'));
@@ -352,7 +349,7 @@ describe('retrying installation error reports at the protected native boundary',
         expect(host.requests.at(-1)?.body).not.toContain('withdrawn secret');
         expect(host.state().document).not.toContain('"id"');
       } finally {
-        release.resolve(undefined);
+        gate.open();
         store.dispose();
       }
     });

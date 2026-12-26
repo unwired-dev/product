@@ -12,6 +12,8 @@ import { createSyntheticGmail } from '@private-email/mail-core/testing/gmail-mai
 import { createSyntheticGraph } from '@private-email/mail-core/testing/graph-mailbox';
 import { createSyntheticImap } from '@private-email/mail-core/testing/imap-mailbox';
 
+import { pauseGate } from './pause-gate-fixture.ts';
+
 type Gmail = ReturnType<typeof createSyntheticGmail>;
 type Inbox = ReturnType<typeof createInboxStore>;
 type Answer = Awaited<ReturnType<Inbox['savedThreadMail']>>;
@@ -957,18 +959,16 @@ describe("the saved IMAP mail of an opened message's Thread", () => {
     const inbox = await downloaded(imap);
     const { generation } = imap.cache;
     const { openMailboxSegment } = imap.native;
-    const requested = Promise.withResolvers<undefined>();
-    const resume = Promise.withResolvers<undefined>();
+    const gate = pauseGate();
     vi.spyOn(imap.native, 'openMailboxSegment').mockImplementationOnce(
       async (...args) => {
         const segment = await openMailboxSegment(...args);
-        requested.resolve(undefined);
-        await resume.promise;
+        await gate.pass();
         return segment;
       },
     );
     const pending = inbox.savedThread(opened);
-    await requested.promise;
+    await gate.reached;
     vi.spyOn(imap.native, 'openMailbox').mockRejectedValueOnce({
       code: 'locked',
     });
@@ -980,7 +980,7 @@ describe("the saved IMAP mail of an opened message's Thread", () => {
       generation,
     ]);
 
-    resume.resolve(undefined);
+    gate.open();
     expect([await pending, inbox.message(sent)]).toStrictEqual([
       undefined,
       undefined,

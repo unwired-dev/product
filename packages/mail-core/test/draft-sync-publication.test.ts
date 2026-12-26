@@ -3,6 +3,7 @@ import { applyText, textOf } from '../src/semantic-document.ts';
 import { createSyntheticProductSync } from '../src/testing/drafts.ts';
 import { alex, attachNotes, device } from './draft-sync-fixture.ts';
 import { present, ready } from './expectations.ts';
+import { pauseGate } from './pause-gate-fixture.ts';
 
 type Phone = Awaited<ReturnType<typeof device>>;
 
@@ -42,17 +43,15 @@ const changeHeld = async (
 // Holds the next push before it reaches the server; `confirmed` runs before its reply returns.
 const holdNextPush = (phone: Phone, confirmed?: () => void) => {
   const sync = present(phone.storage.sync, 'Draft sync');
-  const started = Promise.withResolvers<undefined>();
-  const release = Promise.withResolvers<undefined>();
+  const gate = pauseGate();
   const push = sync.pushDraft;
   vi.spyOn(sync, 'pushDraft').mockImplementationOnce(async (...args) => {
-    started.resolve(undefined);
-    await release.promise;
+    await gate.pass();
     const result = await push(...args);
     confirmed?.();
     return result;
   });
-  return { started: started.promise, release: release.resolve };
+  return { started: gate.reached, release: gate.open };
 };
 
 // Controlled interruptions at the external write boundary, shared by the named recovery cases.
@@ -142,7 +141,7 @@ describe('draft publication recovery', () => {
       server.setReachable(true);
       await other.sync();
     } finally {
-      release(undefined);
+      release();
       await passing;
     }
     await phone.relaunch();
@@ -163,22 +162,20 @@ describe('draft publication recovery', () => {
     await phone.drafts.sync();
     await retitle(phone, id, 'First');
     const sync = present(phone.storage.sync, 'Draft sync');
-    const started = Promise.withResolvers<undefined>();
-    const release = Promise.withResolvers<undefined>();
+    const gate = pauseGate();
     const push = sync.pushDraft;
     const held = vi
       .spyOn(sync, 'pushDraft')
       .mockImplementationOnce(async (...args) => {
         const result = await push(...args);
-        started.resolve(undefined);
-        await release.promise;
+        await gate.pass();
         return result;
       });
     const passing = phone.drafts.sync();
     let first: string | undefined = undefined;
     let second: string | undefined = undefined;
     try {
-      await started.promise;
+      await gate.reached;
       first = present(
         server.get('account-a', `draft.${id}`),
         'first record',
@@ -197,7 +194,7 @@ describe('draft publication recovery', () => {
       // A local CAS rebase learns the newer floor before the earlier reply arrives.
       await phone.drafts.create(alex);
     } finally {
-      release.resolve(undefined);
+      gate.open();
       await passing;
       held.mockRestore();
     }
@@ -232,27 +229,23 @@ describe('draft publication recovery', () => {
     await phone.drafts.sync();
     await retitle(phone, id, 'First in flight');
     const sync = present(phone.storage.sync, 'Draft sync');
-    const first = Promise.withResolvers<undefined>();
-    const second = Promise.withResolvers<undefined>();
-    const releaseFirst = Promise.withResolvers<undefined>();
-    const releaseSecond = Promise.withResolvers<undefined>();
+    const firstGate = pauseGate();
+    const secondGate = pauseGate();
     const push = sync.pushDraft;
     const held = vi
       .spyOn(sync, 'pushDraft')
       .mockImplementationOnce(async (...args) => {
-        first.resolve(undefined);
-        await releaseFirst.promise;
+        await firstGate.pass();
         return push(...args);
       })
       .mockImplementationOnce(async (...args) => {
-        second.resolve(undefined);
-        await releaseSecond.promise;
+        await secondGate.pass();
         return push(...args);
       });
     const passing = phone.drafts.sync();
     let following: Promise<void> | undefined = undefined;
     try {
-      await first.promise;
+      await firstGate.reached;
       server.setReachable(false);
       const other = await writer(phone);
       const before = present(
@@ -262,14 +255,14 @@ describe('draft publication recovery', () => {
       await other.update({ ...before, subject: 'Second in flight' }, before);
       server.setReachable(true);
       following = other.sync();
-      await second.promise;
+      await secondGate.reached;
       await changeHeld(other, id, 'edit');
       server.loseNextReply();
-      releaseFirst.resolve(undefined);
+      firstGate.open();
       await passing;
     } finally {
-      releaseFirst.resolve(undefined);
-      releaseSecond.resolve(undefined);
+      firstGate.open();
+      secondGate.open();
       await Promise.all([passing, following]);
       held.mockRestore();
     }
@@ -362,7 +355,7 @@ describe('draft publication recovery', () => {
         await started;
         await interruptUpdate(phone, mac, { server, id, action, outcome });
       } finally {
-        release(undefined);
+        release();
         await passing;
       }
       await phone.relaunch();
@@ -489,7 +482,7 @@ describe('draft publication recovery', () => {
       await other.update({ ...before, subject: 'Second' }, before);
       await other.sync();
     } finally {
-      release(undefined);
+      release();
       await passing;
     }
     const localCopy = present(

@@ -13,6 +13,7 @@ import {
   RegistrationSnapshotSchema,
 } from '../src/registration.ts';
 import { createSyntheticVault } from '../src/testing/registration-vault.ts';
+import { pauseGate } from './pause-gate-fixture.ts';
 import { createRegistrationFlow, launch } from './registration-flow-fixture.ts';
 
 const { it } = Vitest;
@@ -31,21 +32,19 @@ describe('registration flow', () => {
         /* oxlint-disable vitest/no-standalone-expect -- Oxlint does not recognize @effect/vitest's effect test callback. */
         expect.hasAssertions();
         const { vault, device } = createSyntheticVault();
-        const signedIn = Promise.withResolvers<undefined>();
-        const started = Promise.withResolvers<undefined>();
+        const gate = pauseGate();
         const flow = registrationPrograms({
           ...vault,
           signInIdentity: async (provider, hint) => {
             const reply = await vault.signInIdentity(provider, hint);
-            started.resolve(undefined);
-            await signedIn.promise;
+            await gate.pass();
             return reply;
           },
         });
         const fiber = yield* Effect.forkChild(flow.signIn('google'));
-        yield* Effect.promise(() => started.promise);
+        yield* Effect.promise(() => gate.reached);
         yield* Fiber.interrupt(fiber);
-        signedIn.resolve(undefined);
+        gate.open();
         yield* Effect.yieldNow;
         expect(device.record).toBeUndefined();
       }),

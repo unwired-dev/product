@@ -25,6 +25,7 @@ import { createSyntheticVault } from '@private-email/mail-core/testing/registrat
 
 import { present } from './expectations.ts';
 import { conflictingSent, sentLists } from './outbox-fixture.ts';
+import { pauseGate } from './pause-gate-fixture.ts';
 
 // Native access verification gates provider writes independently of network reachability.
 async function offlineSender() {
@@ -159,15 +160,13 @@ async function offlineSender() {
     claims,
     setOnline,
     holdNextVerification: () => {
-      const started = Promise.withResolvers<undefined>();
-      const release = Promise.withResolvers<undefined>();
+      const gate = pauseGate();
       beforeVerification = async () => {
-        started.resolve(undefined);
-        await release.promise;
+        await gate.pass();
       };
       return {
-        started: started.promise,
-        release: () => release.resolve(undefined),
+        started: gate.reached,
+        release: gate.open,
       };
     },
   };

@@ -11,6 +11,7 @@ import { defaultProfile } from '@private-email/mail-core/registration';
 import { createSyntheticGraph } from '@private-email/mail-core/testing/graph-mailbox';
 
 import { first, ready } from './expectations.ts';
+import { pauseGate } from './pause-gate-fixture.ts';
 
 type Graph = ReturnType<typeof createSyntheticGraph>;
 type Inbox = ReturnType<typeof createInboxStore>;
@@ -349,8 +350,7 @@ describe('browsing Microsoft mail folders', () => {
     const projects = graph.createFolder('Projects');
     const travel = graph.createFolder('Travel');
     const flight = graph.deliver({ subject: 'Flight', folder: travel });
-    const entered = Promise.withResolvers<undefined>();
-    const release = Promise.withResolvers<undefined>();
+    const gate = pauseGate();
     let holding = false;
     const slow = await opened({
       ...graph.native,
@@ -358,8 +358,7 @@ describe('browsing Microsoft mail folders', () => {
         // oxlint-disable-next-line vitest/no-conditional-in-test -- Hold one stale commit while a second store durably opens another folder.
         if (holding) {
           holding = false;
-          entered.resolve(undefined);
-          await release.promise;
+          await gate.pass();
         }
         return graph.native.commitMailbox(...args);
       },
@@ -367,12 +366,12 @@ describe('browsing Microsoft mail folders', () => {
     const fast = await opened(graph.native);
     holding = true;
     const opening = slow.openView(projects);
-    await entered.promise;
+    await gate.reached;
     try {
       await fast.openView(travel);
       expect(ids(view(fast, travel).messages)).toStrictEqual([flight]);
     } finally {
-      release.resolve(undefined);
+      gate.open();
       await opening;
     }
     const relaunched = await opened(graph.native);

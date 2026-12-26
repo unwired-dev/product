@@ -91,6 +91,7 @@ import { createSyntheticDrafts } from '../src/testing/drafts.ts';
 import { translationInputLimit } from '../src/translation.ts';
 import { completed, present, ready } from './expectations.ts';
 import { omitNamedGroups } from './hermes-fixture.ts';
+import { pauseGate } from './pause-gate-fixture.ts';
 
 const alex = { id: 'connection-alex', address: 'alex@example.invalid' };
 const other = { id: 'connection-other', address: 'other@example.invalid' };
@@ -2595,8 +2596,7 @@ describe('storing Drafts', () => {
     expect.hasAssertions();
     const { session, storage, drafts: first, id, draft } = await opened();
     const before = draft();
-    const waiting = Promise.withResolvers<undefined>();
-    const entered = Promise.withResolvers<undefined>();
+    const gate = pauseGate();
     let held = false;
     const second = createDrafts(
       {
@@ -2605,8 +2605,7 @@ describe('storing Drafts', () => {
           // oxlint-disable-next-line vitest/no-conditional-in-test -- Hold only the stale deletion at the native boundary.
           if (held) {
             held = false;
-            entered.resolve(undefined);
-            await waiting.promise;
+            await gate.pass();
           }
           return storage.native.commitDrafts(...args);
         },
@@ -2617,7 +2616,7 @@ describe('storing Drafts', () => {
     held = true;
     let target = id;
     const deleting = second.discard(() => target);
-    await entered.promise;
+    await gate.reached;
     const editing = second.update(
       { ...before, subject: 'This editor' },
       before,
@@ -2626,7 +2625,7 @@ describe('storing Drafts', () => {
       },
     );
     await first.update({ ...before, subject: 'Other editor' }, before);
-    waiting.resolve(undefined);
+    gate.open();
     await expect(deleting).resolves.toBe(true);
     await editing;
     expect(target).not.toBe(id);

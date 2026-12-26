@@ -24,6 +24,7 @@ import {
   removeTrustedDevice,
   syntheticMailboxes,
 } from '../src/testing/registration-vault.ts';
+import { pauseGate } from './pause-gate-fixture.ts';
 
 // The connection list native code reports for one connected synthetic mailbox.
 const connectedTo = (
@@ -208,18 +209,16 @@ describe('product registration', () => {
       removalFailure: 'sign-out',
     });
     synthetic.backend.unregisterFailure = undefined;
-    const held = Promise.withResolvers<undefined>();
-    const entered = Promise.withResolvers<undefined>();
+    const gate = pauseGate();
     beforeRead(async () => {
-      entered.resolve(undefined);
-      await held.promise;
+      await gate.pass();
     });
     const removed = store.deviceRemoved();
-    await entered.promise;
+    await gate.reached;
     const resumed = store.resume();
     // Mailbox work found this device removed, and native code purged it.
     await synthetic.vault.purge('revoked');
-    held.resolve(undefined);
+    gate.open();
     await Promise.all([removed, resumed]);
     expect(store.getSnapshot()).toStrictEqual(
       settled({ kind: 'signed-out', notice: 'revoked' }),
@@ -237,18 +236,16 @@ describe('product registration', () => {
     expect.hasAssertions();
     const synthetic = await createRegistrationScenario('registration-success');
     const { vault, beforeRead } = holdingReads(synthetic);
-    const held = Promise.withResolvers<undefined>();
-    const entered = Promise.withResolvers<undefined>();
+    const gate = pauseGate();
     const store = createRegistration(vault);
     await store.register('google');
     beforeRead(async () => {
-      entered.resolve(undefined);
-      await held.promise;
+      await gate.pass();
     });
     const changing = store.deleteProductAccount();
-    await entered.promise;
+    await gate.reached;
     const removed = store.deviceRemoved();
-    held.resolve(undefined);
+    gate.open();
     await Promise.all([changing, removed]);
     expect(store.getSnapshot()).toStrictEqual(
       settled({ kind: 'signed-out', notice: 'deleted' }),

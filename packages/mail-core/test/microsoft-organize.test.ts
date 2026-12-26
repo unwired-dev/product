@@ -14,6 +14,7 @@ import { createSyntheticGraph } from '../src/testing/graph-mailbox.ts';
 import { createRegistrationScenario } from '../src/testing/registration-scenarios.ts';
 import { syntheticMailboxes } from '../src/testing/registration-vault.ts';
 import { present, ready } from './expectations.ts';
+import { pauseGate } from './pause-gate-fixture.ts';
 
 type Graph = ReturnType<typeof createSyntheticGraph>;
 type Inbox = ReturnType<typeof createInboxStore>;
@@ -65,8 +66,7 @@ const heldSearch = async (graph: Graph) => {
 // Graph as `graph` answers it, except that a change, applied at once, is confirmed only after
 // `release`; `applied` settles once Graph has it, and `searches` counts search requests.
 const heldChange = (graph: Graph) => {
-  const held = Promise.withResolvers<undefined>();
-  const applied = Promise.withResolvers<undefined>();
+  const gate = pauseGate();
   let searches = 0;
   const native: Graph['native'] = {
     ...graph.native,
@@ -76,15 +76,14 @@ const heldChange = (graph: Graph) => {
     },
     graphModify: async (request) => {
       const answer = await graph.native.graphModify(request);
-      applied.resolve(undefined);
-      await held.promise;
+      await gate.pass();
       return answer;
     },
   };
   return {
     native,
-    applied: applied.promise,
-    release: () => held.resolve(undefined),
+    applied: gate.reached,
+    release: gate.open,
     searches: () => searches,
   };
 };

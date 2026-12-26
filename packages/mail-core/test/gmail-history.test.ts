@@ -14,6 +14,7 @@ import * as Schema from 'effect/Schema';
 
 import { ready } from './expectations.ts';
 import { withNativeHistory } from './native-history-store.ts';
+import { pauseGate } from './pause-gate-fixture.ts';
 
 const createGmail = () => withNativeHistory(createSyntheticGmail());
 
@@ -169,8 +170,7 @@ const pausedInbox = async (gmail: Gmail) => {
 // Holds Historical Metadata Backfill's All Mail pages until released; the All Mail view lists
 // its newest messages in smaller pages, so it keeps going.
 const holdingHistory = (gmail: Gmail, pageToken?: string) => {
-  const listing = Promise.withResolvers<undefined>();
-  const reached = Promise.withResolvers<undefined>();
+  const gate = pauseGate();
   let holding = false;
   const native: Gmail['native'] = {
     ...gmail.native,
@@ -187,21 +187,20 @@ const holdingHistory = (gmail: Gmail, pageToken?: string) => {
         ) &&
         query.every(([name]) => name !== 'labelIds' && name !== 'q')
       ) {
-        reached.resolve(undefined);
-        await listing.promise;
+        await gate.pass();
       }
       return gmail.native.gmailRequest(path, query, request);
     },
   };
   return {
     native,
-    reached: reached.promise,
+    reached: gate.reached,
     hold: () => {
       holding = true;
     },
     release: () => {
       holding = false;
-      listing.resolve(undefined);
+      gate.open();
     },
   };
 };
@@ -227,21 +226,19 @@ const interruptedWrite = (
 
 // Holds commits that write history segments, as a fold does, once `hold` is called.
 const holdingSegmentWrites = (gmail: Gmail) => {
-  const reached = Promise.withResolvers<undefined>();
-  const release = Promise.withResolvers<undefined>();
+  const gate = pauseGate();
   let holding = false;
   return {
-    reached: reached.promise,
+    reached: gate.reached,
     hold: () => {
       holding = true;
     },
-    release: () => release.resolve(undefined),
+    release: gate.open,
     native: {
       ...gmail.native,
       commitMailbox: async (...args) => {
         if (holding && Object.keys(args[3]?.segments ?? {}).length > 0) {
-          reached.resolve(undefined);
-          await release.promise;
+          await gate.pass();
         }
         return gmail.native.commitMailbox(...args);
       },
@@ -293,15 +290,14 @@ const recentMailbox = (gmail: Gmail, count: number) => {
 
 // Holds recent-body prefetch's first metadata request until released.
 const holdingPrefetch = (gmail: Gmail, status = 200) => {
-  const metadata = Promise.withResolvers<undefined>();
-  const reached = Promise.withResolvers<undefined>();
+  const gate = pauseGate();
   let responseStatus = status;
   const native: Gmail['native'] = {
     ...gmail.native,
     gmailRequest: async (path, query, request) => {
       // Finish synchronization only once prefetch owns the speculative lane.
       if (path === 'labels') {
-        await reached.promise;
+        await gate.reached;
       }
       if (
         query.some(
@@ -309,8 +305,7 @@ const holdingPrefetch = (gmail: Gmail, status = 200) => {
             name === 'metadataHeaders' && value === 'Content-Disposition',
         )
       ) {
-        reached.resolve(undefined);
-        await metadata.promise;
+        await gate.pass();
         if (responseStatus !== 200) {
           return { status: responseStatus, body: '{}' };
         }
@@ -320,10 +315,8 @@ const holdingPrefetch = (gmail: Gmail, status = 200) => {
   };
   return {
     native,
-    reached: reached.promise,
-    release: () => {
-      metadata.resolve(undefined);
-    },
+    reached: gate.reached,
+    release: gate.open,
     resume: () => {
       responseStatus = 200;
     },
@@ -349,13 +342,10 @@ const recordingSyncPages = (gmail: Gmail, native: Gmail['native']) => {
 };
 
 const holdingBody = (native: Gmail['native'], id: string) => {
-  const body = Promise.withResolvers<undefined>();
-  const reached = Promise.withResolvers<undefined>();
+  const gate = pauseGate();
   return {
-    reached: reached.promise,
-    release: () => {
-      body.resolve(undefined);
-    },
+    reached: gate.reached,
+    release: gate.open,
     native: {
       ...native,
       gmailRequest: async (
@@ -365,8 +355,7 @@ const holdingBody = (native: Gmail['native'], id: string) => {
           path === `messages/${id}` &&
           query.some(([name, value]) => name === 'format' && value === 'full')
         ) {
-          reached.resolve(undefined);
-          await body.promise;
+          await gate.pass();
         }
         return native.gmailRequest(path, query, request);
       },
@@ -376,23 +365,21 @@ const holdingBody = (native: Gmail['native'], id: string) => {
 
 // Holds the first prune that removes this body, before its new metadata is published.
 const holdingBodyPrune = (native: Gmail['native'], id: string) => {
-  const reached = Promise.withResolvers<undefined>();
-  const release = Promise.withResolvers<undefined>();
+  const gate = pauseGate();
   let holding = false;
   return {
-    reached: reached.promise,
+    reached: gate.reached,
     hold: () => {
       holding = true;
     },
-    release: () => release.resolve(undefined),
+    release: gate.open,
     native: {
       ...native,
       retainMessageBodies: async (...args) => {
         const reply = await native.retainMessageBodies(...args);
         if (holding && !args[1].includes(id)) {
           holding = false;
-          reached.resolve(undefined);
-          await release.promise;
+          await gate.pass();
         }
         return reply;
       },
@@ -793,13 +780,11 @@ describe('gmail history backfill', () => {
     expect.hasAssertions();
     const gmail = createGmail();
     const everything = mailbox(gmail, 500, 0);
-    const reached = Promise.withResolvers<undefined>();
-    const release = Promise.withResolvers<undefined>();
+    const gate = pauseGate();
     const inbox = createInbox({
       ...gmail.native,
       openMailboxSegment: async (...request) => {
-        reached.resolve(undefined);
-        await release.promise;
+        await gate.pass();
         return gmail.native.openMailboxSegment(...request);
       },
     });
@@ -807,14 +792,14 @@ describe('gmail history backfill', () => {
       await inbox.load();
       await backfilled(inbox);
       const scroll = inbox.showOlder('INBOX');
-      await reached.promise;
+      await gate.reached;
       const search = inbox.showOlder('INBOX', Infinity);
-      release.resolve(undefined);
+      gate.open();
       await Promise.all([scroll, search]);
 
       expect(ids(shown(inbox, 'INBOX'))).toStrictEqual(everything);
     } finally {
-      release.resolve(undefined);
+      gate.open();
     }
   });
 
@@ -1677,8 +1662,7 @@ describe('gmail history backfill', () => {
     expect.hasAssertions();
     const gmail = createGmail();
     const everything = mailbox(gmail, 500, 0);
-    const reached = Promise.withResolvers<undefined>();
-    const release = Promise.withResolvers<undefined>();
+    const gate = pauseGate();
     const read = vi.fn<Gmail['native']['openMailboxSegment']>(
       gmail.native.openMailboxSegment,
     );
@@ -1701,25 +1685,24 @@ describe('gmail history backfill', () => {
     await changesFolded(gmail);
 
     read.mockImplementationOnce(async () => {
-      reached.resolve(undefined);
-      await release.promise;
+      await gate.pass();
       throw Object.assign(new Error('Controlled former-owner refusal'), {
         code: 'mailbox-revoked',
       });
     });
     const refreshing = inbox.load();
     try {
-      await reached.promise;
+      await gate.reached;
       inbox.forget();
       const reopening = inbox.load();
-      release.resolve(undefined);
+      gate.open();
       await refreshing;
       await reopening;
 
       expect(removed).not.toHaveBeenCalled();
       expect(ready(inbox.getSnapshot()).sync).toBe('current');
     } finally {
-      release.resolve(undefined);
+      gate.open();
     }
   });
 
@@ -2125,20 +2108,17 @@ describe('gmail history backfill', () => {
       expect.hasAssertions();
       const gmail = createGmail();
       const id = at(mailbox(gmail, 300, 0), -1);
-      const reached = Promise.withResolvers<undefined>();
-      const release = Promise.withResolvers<undefined>();
+      const gate = pauseGate();
       const first = createInbox({
         ...gmail.native,
         commitMessageBody: async (...args) => {
           /* oxlint-disable vitest/no-conditional-in-test -- Hold the native boundary on the table-selected side of admission. */
           if (when === 'before') {
-            reached.resolve(undefined);
-            await release.promise;
+            await gate.pass();
           }
           const result = await gmail.native.commitMessageBody(...args);
           if (when === 'after') {
-            reached.resolve(undefined);
-            await release.promise;
+            await gate.pass();
           }
           /* oxlint-enable vitest/no-conditional-in-test */
           return result;
@@ -2160,12 +2140,12 @@ describe('gmail history backfill', () => {
         await backfilled(first);
         await scrolled(first, 'INBOX', 300);
         const reading = first.readMessage(id);
-        await reached.promise;
+        await gate.reached;
         gmail.remove(id);
         // A failed best-effort prune must not let a late reader adopt the deleted body.
         refusePruning = when === 'after';
         await second.load();
-        release.resolve(undefined);
+        gate.open();
         await reading;
         refusePruning = false;
         await second.load();
@@ -2179,7 +2159,7 @@ describe('gmail history backfill', () => {
           stored: [],
         });
       } finally {
-        release.resolve(undefined);
+        gate.open();
       }
     },
   );
@@ -2188,8 +2168,7 @@ describe('gmail history backfill', () => {
     expect.hasAssertions();
     const gmail = createGmail();
     const id = at(mailbox(gmail, 300, 0), -1);
-    const reached = Promise.withResolvers<undefined>();
-    const release = Promise.withResolvers<undefined>();
+    const gate = pauseGate();
     let refuseHistory = false;
     let holdLabels = false;
     const native: Gmail['native'] = {
@@ -2206,8 +2185,7 @@ describe('gmail history backfill', () => {
           return { status: 503, body: '{}' };
         }
         if (holdLabels && path === 'labels') {
-          reached.resolve(undefined);
-          await release.promise;
+          await gate.pass();
         }
         /* oxlint-enable vitest/no-conditional-in-test */
         return gmail.native.gmailRequest(path, query, scope);
@@ -2229,18 +2207,18 @@ describe('gmail history backfill', () => {
       await scrolled(reader, 'INBOX', 301);
       holdLabels = true;
       const syncing = writer.load();
-      await reached.promise;
+      await gate.reached;
       await reader.readMessage(id);
       await expect(reader.savedBodies([id])).resolves.toStrictEqual(
         new Set([id]),
       );
-      release.resolve(undefined);
+      gate.open();
       await syncing;
       await expect(reader.savedBodies([id])).resolves.toStrictEqual(
         new Set([id]),
       );
     } finally {
-      release.resolve(undefined);
+      gate.open();
     }
   });
 

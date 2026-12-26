@@ -10,6 +10,7 @@ import { createSyntheticGmail } from '@private-email/mail-core/testing/gmail-mai
 import { createSyntheticGraph } from '@private-email/mail-core/testing/graph-mailbox';
 
 import { ready } from './expectations.ts';
+import { pauseGate } from './pause-gate-fixture.ts';
 
 type Inbox = ReturnType<typeof createInboxStore>;
 
@@ -436,16 +437,14 @@ describe('reading the rest of a Thread from its provider', () => {
 
     // The second file exists, but the store has not received its handle yet.
     const save = gmail.native.saveAttachment;
-    const saved = Promise.withResolvers<undefined>();
-    const release = Promise.withResolvers<undefined>();
+    const gate = pauseGate();
     gmail.native.saveAttachment = async (...args) => {
       const result = await save(...args);
-      saved.resolve(undefined);
-      await release.promise;
+      await gate.pass();
       return result;
     };
     const download = inbox.downloadAttachment(pending, notesOf(inbox, pending));
-    await saved.promise;
+    await gate.reached;
     expect(gmail.savedFiles.size).toBe(2);
 
     gmail.remove(reply);
@@ -457,7 +456,7 @@ describe('reading the rest of a Thread from its provider', () => {
     ]);
     expect(gmail.savedFiles.size).toBe(1);
 
-    release.resolve(undefined);
+    gate.open();
     await download;
     expect(gmail.savedFiles.size).toBe(0);
     expect(inbox.messageAttachments(pending)).toBeUndefined();

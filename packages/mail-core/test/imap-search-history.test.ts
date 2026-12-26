@@ -10,6 +10,7 @@ import { createSyntheticImap } from '@private-email/mail-core/testing/imap-mailb
 
 import { ready } from './expectations.ts';
 import { withNativeHistory } from './native-history-store.ts';
+import { pauseGate } from './pause-gate-fixture.ts';
 
 // Saved search of an IMAP folder's downloaded history (#3977), through the real store and the
 // native encrypted history store.
@@ -62,54 +63,48 @@ const searched = async (inbox: Inbox, folder: string) => {
 // Holds the next message download, already read from the server, until released.
 const holdDownload = (imap: Imap) => {
   const download = imap.native.imapMessage;
-  const started = Promise.withResolvers<undefined>();
-  const resume = Promise.withResolvers<undefined>();
+  const gate = pauseGate();
   vi.spyOn(imap.native, 'imapMessage').mockImplementationOnce(
     async (scope, request) => {
       const source = await download(scope, request);
-      started.resolve(undefined);
-      await resume.promise;
+      await gate.pass();
       return source;
     },
   );
   return {
-    started: started.promise,
-    resume: () => resume.resolve(undefined),
+    started: gate.reached,
+    resume: gate.open,
   };
 };
 
 // Holds each expunge check's server read until released.
 const holdChecks = (imap: Imap) => {
   const history = imap.native.imapHistory;
-  const checking = Promise.withResolvers<undefined>();
-  const release = Promise.withResolvers<undefined>();
+  const gate = pauseGate();
   vi.spyOn(imap.native, 'imapHistory').mockImplementation(
     async (scope, request) => {
       if (request.known.length > 0) {
-        checking.resolve(undefined);
-        await release.promise;
+        await gate.pass();
       }
       return history(scope, request);
     },
   );
   return {
-    checking: checking.promise,
-    release: () => release.resolve(undefined),
+    checking: gate.reached,
+    release: gate.open,
   };
 };
 
 const holdNextSegment = (imap: Imap) => {
   const read = imap.native.openMailboxSegment;
-  const started = Promise.withResolvers<undefined>();
-  const resume = Promise.withResolvers<undefined>();
+  const gate = pauseGate();
   const segments = vi
     .spyOn(imap.native, 'openMailboxSegment')
     .mockImplementationOnce(async (scope, name) => {
-      started.resolve(undefined);
-      await resume.promise;
+      await gate.pass();
       return read(scope, name);
     });
-  return { segments, started, resume };
+  return { segments, gate };
 };
 
 // Holds reads of segments saved from now on until released.
@@ -460,18 +455,16 @@ describe('saved search of IMAP downloaded history', () => {
     const inbox = createImapInbox(imap.native);
     await inbox.showSaved();
     const read = imap.native.openMailboxSegment;
-    const started = Promise.withResolvers<undefined>();
-    const resume = Promise.withResolvers<undefined>();
+    const gate = pauseGate();
     const segments = vi
       .spyOn(imap.native, 'openMailboxSegment')
       .mockImplementationOnce(async (scope, name) => {
         const segment = await read(scope, name);
-        started.resolve(undefined);
-        await resume.promise;
+        await gate.pass();
         return segment;
       });
     const searching = searched(inbox, 'Archive');
-    await started.promise;
+    await gate.reached;
     segments.mockClear();
     imap.renumber('Archive');
     const reads = imap.server.reads.length;
@@ -480,7 +473,7 @@ describe('saved search of IMAP downloaded history', () => {
       expect(imap.server.reads.slice(reads)).toContain('history Archive next');
       expect(ready(inbox.getSnapshot()).history?.complete).toBe(true);
     });
-    resume.resolve(undefined);
+    gate.open();
     const end = await searching;
     const before = imap.server.reads.length;
     await inbox.showOlder('Archive', 10);
@@ -644,20 +637,18 @@ describe('saved search of IMAP downloaded history', () => {
     expect.hasAssertions();
     const { imap, inbox } = await inboxOf(800);
     const read = imap.native.openMailboxSegment;
-    const started = Promise.withResolvers<undefined>();
-    const resume = Promise.withResolvers<undefined>();
+    const gate = pauseGate();
     // The older segment fails once, and its retry waits while Mark as Read settles.
     vi.spyOn(imap.native, 'openMailboxSegment')
       .mockImplementationOnce(read)
       .mockRejectedValueOnce(new Error('Synthetic damaged segment'))
       .mockImplementationOnce(async (scope, name) => {
-        started.resolve(undefined);
-        await resume.promise;
+        await gate.pass();
         return read(scope, name);
       });
     const end = await searched(inbox, 'INBOX');
     const retried = inbox.showOlder('INBOX', Infinity);
-    await started.promise;
+    await gate.reached;
     await inbox.organize(inboxRow(inbox, 'INBOX 400'), { kind: 'read' });
     await settled(inbox);
 
@@ -665,7 +656,7 @@ describe('saved search of IMAP downloaded history', () => {
     const unsubscribe = inbox.subscribe(() => {
       lengths.push(ready(inbox.getSnapshot()).messages.length);
     });
-    resume.resolve(undefined);
+    gate.open();
     await retried;
     unsubscribe();
     // Never published without the segment the change rewrote.
@@ -996,14 +987,14 @@ describe('saved search of IMAP downloaded history', () => {
     expect.hasAssertions();
     const { imap, inbox } = await inboxOf(501);
     const reads = imap.server.reads.length;
-    const { segments, started, resume } = holdNextSegment(imap);
+    const { segments, gate } = holdNextSegment(imap);
     const end = inbox.searchHistory('INBOX');
     const pending = inbox.showOlder('INBOX', Infinity);
-    await started.promise;
+    await gate.reached;
     const queued = inbox.showOlder('INBOX', Infinity);
     end();
     const replacement = inbox.searchHistory('INBOX');
-    resume.resolve(undefined);
+    gate.open();
     await Promise.all([pending, queued]);
 
     const recent = ready(inbox.getSnapshot());
@@ -1074,17 +1065,17 @@ describe('paging through downloaded IMAP history', () => {
     }
     await settled(writer);
 
-    const { started, resume } = holdNextSegment(imap);
+    const { gate } = holdNextSegment(imap);
     imap.cache.generation = 'generation-2';
     const refresh = inbox.load();
-    await started.promise;
+    await gate.reached;
     await inbox.showOlder('INBOX', 50);
     end();
     const revealed = ready(inbox.getSnapshot()).messages;
     const { id } = inboxRow(inbox, 'INBOX 0');
     const close = inbox.retainMessage(id);
     const reading = inbox.readMessage(id);
-    resume.resolve(undefined);
+    gate.open();
     await Promise.all([refresh, reading]);
     expect(revealed).toHaveLength(550);
     expect(ready(inbox.getSnapshot()).messages).toHaveLength(550);
@@ -1102,9 +1093,9 @@ describe('paging through downloaded IMAP history', () => {
     await writer.showSaved();
     await writer.showOlder('INBOX', 3);
     await writer.organize(inboxRow(writer, 'INBOX 4'), { kind: 'read' });
-    const { started, resume } = holdNextSegment(imap);
+    const { gate } = holdNextSegment(imap);
     const refresh = inbox.load();
-    await started.promise;
+    await gate.reached;
     await writer.organize(inboxRow(writer, 'INBOX 3'), {
       kind: 'archive',
       destination: 'Archive',
@@ -1112,7 +1103,7 @@ describe('paging through downloaded IMAP history', () => {
     await settled(writer);
 
     imap.server.failure = 'offline';
-    resume.resolve(undefined);
+    gate.open();
     await refresh;
     const page = () => subjects(ready(inbox.getSnapshot()).messages.slice(200));
     expect(page()).toStrictEqual(['INBOX 4', 'INBOX 2']);

@@ -21,6 +21,7 @@ import {
 import * as Schema from 'effect/Schema';
 
 import { present, ready } from './expectations.ts';
+import { pauseGate } from './pause-gate-fixture.ts';
 
 const oneClick = {
   'List-Id': 'Alza.cz newsletter <newsletter.alza.example>',
@@ -787,17 +788,15 @@ describe("a list's messages in the Inbox", () => {
 
     // Nor while the next synchronization is under way.
     const request = failing.native.gmailRequest;
-    const requesting = Promise.withResolvers<undefined>();
-    const answer = Promise.withResolvers<undefined>();
+    const gate = pauseGate();
     failing.native.gmailRequest = async (path, query, scope) => {
-      requesting.resolve(undefined);
-      await answer.promise;
+      await gate.pass();
       return request(path, query, scope);
     };
     const retrying = failingInbox.load();
-    await requesting.promise;
+    await gate.reached;
     expect(failingInbox.listCount('a.example', now)).toBeUndefined();
-    answer.resolve(undefined);
+    gate.open();
     await retrying;
     expect(failingInbox.listCount('a.example', now)).toBe(2);
   });
@@ -806,19 +805,17 @@ describe("a list's messages in the Inbox", () => {
       messages: Schema.Array(Schema.Record(Schema.String, Schema.Unknown)),
     }),
   );
-  // Holds the next IMAP examine of `imap` until `answer` resolves.
+  // Holds the next IMAP examine of `imap` until the returned gate opens.
   const holdNextExamine = (imap: ReturnType<typeof createSyntheticImap>) => {
     const examine = imap.native.imapExamine;
-    const examining = Promise.withResolvers<undefined>();
-    const answer = Promise.withResolvers<undefined>();
+    const gate = pauseGate();
     vi.spyOn(imap.native, 'imapExamine').mockImplementationOnce(
       async (...request) => {
-        examining.resolve(undefined);
-        await answer.promise;
+        await gate.pass();
         return examine(...request);
       },
     );
-    return { examining, answer };
+    return gate;
   };
   // The raw text of an IMAP message from the list with `identity`.
   const listRaw = (identity: string) =>
@@ -985,11 +982,11 @@ describe("a list's messages in the Inbox", () => {
     expect(inbox.listCount('a.example', now)).toBe(1);
 
     // Undo moves it back; the Inbox counts it once read again.
-    const { examining, answer } = holdNextExamine(imap);
+    const gate = holdNextExamine(imap);
     const undoing = inbox.undo();
-    await examining.promise;
+    await gate.reached;
     expect(inbox.listCount('a.example', now)).toBeUndefined();
-    answer.resolve(undefined);
+    gate.open();
     await undoing;
     expect(inbox.listCount('a.example', now)).toBe(2);
 
@@ -1068,11 +1065,11 @@ describe("a list's messages in the Inbox", () => {
 
     // Nor while the next synchronization is under way.
     imap.server.failure = undefined;
-    const { examining, answer } = holdNextExamine(imap);
+    const gate = holdNextExamine(imap);
     const retrying = inbox.load();
-    await examining.promise;
+    await gate.reached;
     expect(inbox.listCount('a.example', now)).toBeUndefined();
-    answer.resolve(undefined);
+    gate.open();
     await retrying;
     expect(inbox.listCount('a.example', now)).toBe(2);
   });

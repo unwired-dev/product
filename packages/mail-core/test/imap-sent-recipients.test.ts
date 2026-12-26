@@ -5,6 +5,7 @@ import type { ImapMessage } from '../src/imap-inbox.ts';
 import { createImapInbox } from '../src/imap-inbox.ts';
 import { createSyntheticImap } from '../src/testing/imap-mailbox.ts';
 import { first, listed, ready } from './expectations.ts';
+import { pauseGate } from './pause-gate-fixture.ts';
 
 type Imap = ReturnType<typeof createSyntheticImap>;
 type Inbox = ReturnType<typeof createImapInbox>;
@@ -189,22 +190,20 @@ describe('the recipients IMAP mail keeps on the device', () => {
     expect.hasAssertions();
     const imap = createServer();
     imap.deliver('Sent', { subject: 'Plan', recipients });
-    const closing = Promise.withResolvers<undefined>();
-    const held = Promise.withResolvers<undefined>();
+    const gate = pauseGate();
     const inbox = await opened(imap);
     const close = imap.native.imapClose;
     vi.spyOn(imap.native, 'imapClose').mockImplementationOnce(
       async (...request) => {
-        closing.resolve(undefined);
-        await held.promise;
+        await gate.pass();
         return close(...request);
       },
     );
     const searching = found(inbox, 'Plan');
-    await closing.promise;
+    await gate.reached;
     imap.addFolder('Sent');
     await inbox.load();
-    held.resolve(undefined);
+    gate.open();
     expect(bySubject(await searching)).toStrictEqual(
       new Map([['Plan', undefined]]),
     );

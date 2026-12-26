@@ -8,6 +8,7 @@ import {
   createSyntheticDevice,
   createSyntheticVault,
 } from '../src/testing/registration-vault.ts';
+import { pauseGate } from './pause-gate-fixture.ts';
 
 type Programs = ReturnType<typeof registrationPrograms>;
 // The registration programs as Promises, for the flow journeys; the store composes the programs.
@@ -71,19 +72,15 @@ export const heldActivation = async (vault: NativeRegistrationVault) => {
   return {
     store,
     hold: async () => {
-      const entered = Promise.withResolvers<undefined>();
-      const released = Promise.withResolvers<undefined>();
+      const gate = pauseGate();
       beforeRead = async () => {
-        entered.resolve(undefined);
-        await released.promise;
+        await gate.pass();
       };
       const resuming = store.resume();
-      await entered.promise;
+      await gate.reached;
       return {
         resuming,
-        release: () => {
-          released.resolve(undefined);
-        },
+        release: gate.open,
       };
     },
   };

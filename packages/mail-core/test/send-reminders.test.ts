@@ -32,6 +32,7 @@ import {
 } from '../src/testing/drafts.ts';
 import { alex, device } from './draft-sync-fixture.ts';
 import { present } from './expectations.ts';
+import { pauseGate } from './pause-gate-fixture.ts';
 
 // Tomorrow, 09:00 in Prague, as the approved banner shows it.
 const tomorrowMorning = Date.UTC(2026, 10, 13, 8);
@@ -390,26 +391,24 @@ describe('synchronized Send Reminders', () => {
     await mac.synchronize();
     await phone.synchronize();
     // The Mac's removal lands, and its reply waits until `reply` resolves.
-    const landed = Promise.withResolvers<undefined>();
-    const reply = Promise.withResolvers<undefined>();
+    const gate = pauseGate();
     const push = macSync.pushSendReminder;
     vi.spyOn(macSync, 'pushSendReminder').mockImplementationOnce(
       async (...args) => {
         const pushed = await push(...args);
-        landed.resolve(undefined);
-        await reply.promise;
+        await gate.pass();
         return pushed;
       },
     );
     await mac.cancel('work', keys.draft);
     const held = mac.synchronize();
-    await landed.promise;
+    await gate.reached;
     // The phone reads the removal, then reminds again; the Mac sends the Draft meanwhile.
     await phone.synchronize();
     await phone.remind('work', evening);
     await phone.synchronize();
     await mac.cancel('work', keys.draft);
-    reply.resolve(undefined);
+    gate.open();
     await held;
     await mac.synchronize();
     await phone.synchronize();

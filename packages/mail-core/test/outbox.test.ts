@@ -29,6 +29,7 @@ import {
   sharedAccount,
   write,
 } from './outbox-fixture.ts';
+import { pauseGate } from './pause-gate-fixture.ts';
 
 const parseJson = Schema.decodeSync(
   Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
@@ -384,8 +385,7 @@ describe('sending a Draft through the Outbox', () => {
     expect.hasAssertions();
     const { server, gmail } = sharedAccount();
     const sending = await sender(server, gmail, 'phone');
-    const checked = Promise.withResolvers<undefined>();
-    const resume = Promise.withResolvers<undefined>();
+    const gate = pauseGate();
     try {
       const mac = await device(server, account, 'mac');
       const id = await addressed(sending);
@@ -405,16 +405,15 @@ describe('sending a Draft through the Outbox', () => {
       const read = sending.storage.native.readDraftAsset;
       vi.spyOn(sending.storage.native, 'readDraftAsset').mockImplementationOnce(
         async (...args) => {
-          checked.resolve(undefined);
-          await resume.promise;
+          await gate.pass();
           return read(...args);
         },
       );
       const pending = sending.outbox.send(() => shown);
-      await checked.promise;
+      await gate.reached;
       await sending.drafts.sync();
       expect(shown.id).not.toBe(id);
-      resume.resolve(undefined);
+      gate.open();
 
       await expect(pending).resolves.toBeUndefined();
 
@@ -434,7 +433,7 @@ describe('sending a Draft through the Outbox', () => {
       ]);
       expect(gmail.sends).toStrictEqual([]);
     } finally {
-      resume.resolve(undefined);
+      gate.open();
       sending.outbox.dispose();
     }
   });

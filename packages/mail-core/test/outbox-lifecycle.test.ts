@@ -7,6 +7,7 @@ import { syntheticConnections } from '../src/testing/gmail-mailbox.ts';
 import { alex } from './draft-sync-fixture.ts';
 import { present } from './expectations.ts';
 import { account, addressed, sender, sharedAccount } from './outbox-fixture.ts';
+import { pauseGate } from './pause-gate-fixture.ts';
 
 // A connected Product Account whose last mailbox was removed.
 const withoutMailboxes = {
@@ -16,20 +17,18 @@ const withoutMailboxes = {
   mailboxes: '[]',
 } as const;
 
-// Holds Gmail's answer to each submission until `release`, once `entered` shows it is there.
+// Holds Gmail's answer to each submission until `gate` opens.
 const holdSubmit = (gmail: ReturnType<typeof sharedAccount>['gmail']) => {
-  const entered = Promise.withResolvers<undefined>();
-  const release = Promise.withResolvers<undefined>();
+  const gate = pauseGate();
   const submit = gmail.native.gmailSend;
   gmail.native.gmailSend = async (...args) => {
     try {
       return await submit(...args);
     } finally {
-      entered.resolve(undefined);
-      await release.promise;
+      await gate.pass();
     }
   };
-  return { entered, release, submit };
+  return { gate, submit };
 };
 
 describe('outbox execution opportunities', () => {
@@ -75,8 +74,7 @@ describe('outbox execution opportunities', () => {
     expect.hasAssertions();
     const { server, gmail } = sharedAccount();
     const phone = await sender(server, gmail, 'phone');
-    const entered = Promise.withResolvers<undefined>();
-    const release = Promise.withResolvers<undefined>();
+    const gate = pauseGate();
     let processing: Promise<void> | undefined = undefined;
     try {
       const id = await addressed(phone);
@@ -85,15 +83,14 @@ describe('outbox execution opportunities', () => {
       const read = gmail.native.gmailRequest;
       vi.spyOn(gmail.native, 'gmailRequest').mockImplementationOnce(
         async (...args) => {
-          entered.resolve(undefined);
-          await release.promise;
+          await gate.pass();
           return read(...args);
         },
       );
 
       vi.setSystemTime(Date.now() + undoSendWindow);
       processing = phone.outbox.process();
-      await entered.promise;
+      await gate.reached;
       await vi.waitFor(() => {
         expect(phone.drafts.getOutbox()).toMatchObject([
           { id, state: 'queued', claim: 'held', problem: 'offline' },
@@ -107,7 +104,7 @@ describe('outbox execution opportunities', () => {
       expect(gmail.sends).toHaveLength(0);
     } finally {
       phone.outbox.dispose();
-      release.resolve(undefined);
+      gate.open();
       await processing;
       await phone.mailboxes.load();
     }
@@ -252,8 +249,7 @@ describe('outbox execution opportunities', () => {
       try {
         const id = await addressed(phone);
         await phone.outbox.send(() => phone.draft(id));
-        const entered = Promise.withResolvers<undefined>();
-        const release = Promise.withResolvers<undefined>();
+        const gate = pauseGate();
         const claims = present(phone.storage.delivery, 'delivery claims');
         const claim = claims.claimDraftDelivery;
         const commit = phone.storage.native.commitDrafts;
@@ -262,8 +258,7 @@ describe('outbox execution opportunities', () => {
             async (...args) => {
               const reply = await commit(...args);
               if (args[2].document.includes('"state":"sending"')) {
-                entered.resolve(undefined);
-                await release.promise;
+                await gate.pass();
               }
               return reply;
             },
@@ -272,15 +267,14 @@ describe('outbox execution opportunities', () => {
           vi.spyOn(claims, 'claimDraftDelivery').mockImplementation(
             async (...args) => {
               const reply = await claim(...args);
-              entered.resolve(undefined);
-              await release.promise;
+              await gate.pass();
               return reply;
             },
           );
         }
         vi.setSystemTime(Date.now() + undoSendWindow);
         const processing = phone.outbox.process();
-        await entered.promise;
+        await gate.reached;
         if (boundary === 'dispose') {
           phone.outbox.dispose();
         } else {
@@ -289,7 +283,7 @@ describe('outbox execution opportunities', () => {
         const resuming = resumeEarly
           ? phone.outbox.resume()
           : Promise.resolve();
-        release.resolve(undefined);
+        gate.open();
         await processing;
         await resuming;
         expect(gmail.sends).toHaveLength(resumeEarly ? 1 : 0);
@@ -318,12 +312,12 @@ describe('outbox execution opportunities', () => {
         if (lost) {
           gmail.failSend({ lost: true });
         }
-        const { entered, release, submit } = holdSubmit(gmail);
+        const { gate, submit } = holdSubmit(gmail);
         vi.setSystemTime(Date.now() + undoSendWindow);
         const processing = phone.outbox.process();
-        await entered.promise;
+        await gate.reached;
         phone.outbox.pause();
-        release.resolve(undefined);
+        gate.open();
         await processing;
         expect(gmail.sends).toHaveLength(1);
         expect(phone.drafts.getOutbox()).toMatchObject([
@@ -390,16 +384,16 @@ describe('outbox execution opportunities', () => {
           const id = await addressed(phone);
           await phone.outbox.send(() => phone.draft(id));
           gmail.failSend({ lost: true });
-          const { entered, release } = holdSubmit(gmail);
+          const { gate } = holdSubmit(gmail);
           vi.setSystemTime(Date.now() + undoSendWindow);
           const processing = phone.outbox.process();
-          await entered.promise;
+          await gate.reached;
           phone.change(
             removal === 'connection'
               ? withoutMailboxes
               : { kind: 'signed-out' },
           );
-          release.resolve(undefined);
+          gate.open();
           await processing;
           await phone.outbox.process();
           await expect(

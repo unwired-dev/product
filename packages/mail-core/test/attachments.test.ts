@@ -12,6 +12,7 @@ import {
   notesText,
 } from '../src/testing/gmail-mailbox.ts';
 import { present } from './expectations.ts';
+import { pauseGate } from './pause-gate-fixture.ts';
 
 const report = [...Buffer.from('%PDF-1.7 synthetic report')];
 
@@ -357,17 +358,15 @@ describe('received attachments', () => {
 
     // Native code is still writing the file when the person cancels: the file is deleted.
     const save = gmail.native.saveAttachment;
-    const saving = Promise.withResolvers<undefined>();
-    const saveHeld = Promise.withResolvers<undefined>();
+    const saveGate = pauseGate();
     gmail.native.saveAttachment = async (...args) => {
-      saving.resolve(undefined);
-      await saveHeld.promise;
+      await saveGate.pass();
       return save(...args);
     };
     const second = inbox.downloadAttachment(id, notes);
-    await saving.promise;
+    await saveGate.reached;
     inbox.cancelAttachment(id, notes);
-    saveHeld.resolve(undefined);
+    saveGate.open();
     await second;
     await Promise.resolve();
 
@@ -378,19 +377,17 @@ describe('received attachments', () => {
     gmail.native.saveAttachment = save;
     await inbox.downloadAttachment(id, notes);
     const open = gmail.native.openMessageBody;
-    const opening = Promise.withResolvers<undefined>();
-    const held = Promise.withResolvers<undefined>();
+    const openGate = pauseGate();
     gmail.native.openMessageBody = async (...args) => {
-      opening.resolve(undefined);
-      await held.promise;
+      await openGate.pass();
       return open(...args);
     };
     const refresh = inbox.readMessage(id, { refresh: true });
-    await opening.promise;
+    await openGate.reached;
     // This journey's only reader ends before the body refresh can settle.
     close();
     expect(gmail.savedFiles.size).toBe(0);
-    held.resolve(undefined);
+    openGate.open();
     await refresh;
   });
 
@@ -399,11 +396,9 @@ describe('received attachments', () => {
     const { gmail, id, inbox } = await opened();
     const notes = locatorOf(inbox, id, 'notes.txt');
     const save = gmail.native.saveAttachment;
-    const saving = Promise.withResolvers<undefined>();
-    const saveHeld = Promise.withResolvers<undefined>();
+    const gate = pauseGate();
     gmail.native.saveAttachment = async (...args) => {
-      saving.resolve(undefined);
-      await saveHeld.promise;
+      await gate.pass();
       return save(...args);
     };
     // A subscriber asking again as the download starts receives the running operation.
@@ -422,9 +417,9 @@ describe('received attachments', () => {
       await second;
       settled = true;
     })();
-    await saving.promise;
+    await gate.reached;
     expect(settled).toBe(false);
-    saveHeld.resolve(undefined);
+    gate.open();
     await waiting;
     expect(stateOf(inbox, id, 'notes.txt')).toStrictEqual(downloaded);
     expect(attachmentRequests(gmail)).toHaveLength(1);
