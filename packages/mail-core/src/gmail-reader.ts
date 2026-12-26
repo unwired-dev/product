@@ -203,14 +203,33 @@ const bracketed = /<(?<address>[^<>]+)>\s*$/u;
 // when it never closes, so a name takes linear time (#3329).
 const quoted = /"(?<text>(?:\\.|[^"\\])*)(?:"|\\?$)/gsu;
 
+// Whether the text before a From header's last address holds another mailbox: one in brackets, or a
+// bare address before a separator. Closed quoted names separate nothing; one that never closes may
+// hide a mailbox, so its text counts.
+const namesAnotherMailbox = (before: string) => {
+  const outside = before.replaceAll(quoted, (match, text: string) =>
+    match === `"${text}"` ? '""' : match,
+  );
+  const separator = Math.max(
+    outside.lastIndexOf(','),
+    outside.lastIndexOf(';'),
+    0,
+  );
+  return (
+    /<[^<>@]*@[^<>]*>/u.test(outside) ||
+    /\S@\S/u.test(outside.slice(0, separator))
+  );
+};
+
 const sender = (from: string) => {
   // A comment, as in `"Maya" <maya@example.com> (work)`, may follow the address or stand for the name.
   const uncommented = withoutComments(from, ' ').trim();
+  const whole = uncommented === '' ? from.trim() : uncommented;
   // Positional captures: Hermes leaves `groups` unset on some named-group results.
   const match = bracketed.exec(from) ?? bracketed.exec(uncommented);
-  if (match === null) {
-    const address = uncommented === '' ? from.trim() : uncommented;
-    return { sender: address, address };
+  // A header with several mailboxes has no one sender to name or block, so it is kept whole.
+  if (match === null || namesAnotherMailbox(whole.replace(bracketed, ''))) {
+    return { sender: whole, address: whole };
   }
   const address = match[1]?.trim() ?? '';
   const name = match.input

@@ -236,6 +236,44 @@ describe('synchronizing a Gmail Inbox', () => {
     );
   });
 
+  it('names no single address to block for a sender header with several mailboxes', async () => {
+    expect.hasAssertions();
+    const other = 'Other <other@example.invalid>';
+    const several = [
+      `"Company" <real@example.invalid>, ${other}`,
+      `Company <real@example.invalid>, ${other} (work)`,
+      `real@example.invalid, ${other}`,
+      `real@example.invalid; ${other}`,
+      `real@example.invalid (a, b), ${other}`,
+      `"real"@example.invalid, ${other}`,
+      `"Company <real@example.invalid>, ${other}`,
+      `Company (work <real@example.invalid>, ${other}`,
+      `Company <real@example.invalid> ${other}`,
+    ];
+    // A comma in a name, a quoted name or a comment separates nothing.
+    const single = [
+      `"Company, real@example.invalid" ${other.slice(6)}`,
+      `Company (a, real@example.invalid) ${other.slice(6)}`,
+      `Company, Other ${other.slice(6)}`,
+      `real@example.invalid ${other.slice(6)}`,
+      `Company @ Work, Inc. ${other.slice(6)}`,
+    ];
+    const gmail = createSyntheticGmail({ messages: 0 });
+    for (const from of [...several, ...single]) {
+      gmail.deliver({ from });
+    }
+    const inbox = createInboxStore(gmail.native);
+    await inbox.load();
+    expect(
+      ready(inbox.getSnapshot())
+        .messages.map((message) => blockedAddress(message.address))
+        .toReversed(),
+    ).toStrictEqual([
+      ...several.map(() => undefined),
+      ...single.map(() => 'other@example.invalid'),
+    ]);
+  });
+
   it('fills the bounded Inbox when a listed message leaves before metadata arrives', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail({ messages: 300 });
