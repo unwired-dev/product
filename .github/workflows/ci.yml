@@ -37,15 +37,8 @@ jobs:
       - name: Check workflow permissions
         run: bash scripts/check-workflow-permissions.sh
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-
-      - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with:
-          node-version: 24
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
+      - name: Setup Node workspace
+        uses: ./.github/actions/setup-node-workspace
 
       - name: Setup Ruby for native autolinking fixtures
         uses: ruby/setup-ruby@f9c4492e86def3e644ab32a0ef185eda5b0c20d0 # v1
@@ -80,15 +73,8 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-
-      - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with:
-          node-version: 24
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
+      - name: Setup Node workspace
+        uses: ./.github/actions/setup-node-workspace
 
       - name: Restore Turbo cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -107,78 +93,41 @@ jobs:
           --filter=//
           --filter='./packages/*'
 
-  # The fallback hosts keep these checks until #4295 removes both jobs with them.
-  ts-mobile:
-    name: TypeScript (mobile)
+  # The fallback hosts keep these checks until #4295 removes this job with them.
+  ts-hosts:
+    name: TypeScript (${{ matrix.host }})
     if: github.event_name != 'pull_request' || (github.event.action != 'closed' && github.event.pull_request.draft == false)
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        host: [mobile, macos]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-
-      - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with:
-          node-version: 24
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
+      - name: Setup Node workspace
+        uses: ./.github/actions/setup-node-workspace
 
       - name: Restore Turbo cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .turbo/cache
-          key: turbo-${{ runner.os }}-${{ github.job }}-${{ github.sha }}
+          key: turbo-${{ runner.os }}-${{ github.job }}-${{ matrix.host }}-${{ github.sha }}
           restore-keys: |
-            turbo-${{ runner.os }}-${{ github.job }}-
+            turbo-${{ runner.os }}-${{ github.job }}-${{ matrix.host }}-
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --strict-peer-dependencies
 
-      - name: Check mobile host
-        run: pnpm exec turbo run check-types test --filter=@private-email/mobile
-
-  ts-macos:
-    name: TypeScript (macos)
-    if: github.event_name != 'pull_request' || (github.event.action != 'closed' && github.event.pull_request.draft == false)
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-
-      - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with:
-          node-version: 24
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
-
-      - name: Restore Turbo cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .turbo/cache
-          key: turbo-${{ runner.os }}-${{ github.job }}-${{ github.sha }}
-          restore-keys: |
-            turbo-${{ runner.os }}-${{ github.job }}-
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile --strict-peer-dependencies
-
-      - name: Check macOS host
-        run: pnpm exec turbo run check-types test --filter=@private-email/macos
+      - name: Check ${{ matrix.host }} host
+        run: pnpm exec turbo run check-types test --filter=@private-email/${{ matrix.host }}
 
   typescript:
     name: TypeScript
-    needs: [ts-scripts, ts-packages, ts-mobile, ts-macos]
+    needs: [ts-scripts, ts-packages, ts-hosts]
     if: always() && (github.event_name != 'pull_request' || (github.event.action != 'closed' && github.event.pull_request.draft == false))
     runs-on: ubuntu-24.04
     steps:
@@ -186,11 +135,10 @@ jobs:
         env:
           SCRIPTS: ${{ needs.ts-scripts.result }}
           PACKAGES: ${{ needs.ts-packages.result }}
-          MOBILE: ${{ needs.ts-mobile.result }}
-          MACOS: ${{ needs.ts-macos.result }}
+          HOSTS: ${{ needs.ts-hosts.result }}
         run: |
-          echo "ts-scripts=$SCRIPTS ts-packages=$PACKAGES ts-mobile=$MOBILE ts-macos=$MACOS"
-          [[ "$SCRIPTS" == success && "$PACKAGES" == success && "$MOBILE" == success && "$MACOS" == success ]]
+          echo "ts-scripts=$SCRIPTS ts-packages=$PACKAGES ts-hosts=$HOSTS"
+          [[ "$SCRIPTS" == success && "$PACKAGES" == success && "$HOSTS" == success ]]
 
   fallow:
     name: Fallow

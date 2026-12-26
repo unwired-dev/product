@@ -22,27 +22,7 @@ jobs:
   changes:
     name: Detect build changes
     if: github.event_name != 'pull_request' || github.event.action != 'closed'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    outputs:
-      skip: ${{ steps.changes.outputs.skip }}
-      skip-expo: ${{ steps.changes.outputs.skip-expo }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          filter: blob:none
-          persist-credentials: false
-      - id: changes
-        env:
-          DRAFT: ${{ github.event.pull_request.draft }}
-          HEAD_REF: ${{ github.head_ref }}
-          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
-          # Not the pull request's base: a stacked pull request reports the same required checks for
-          # its head as one that targets main, so both must reach the same decision.
-          BASE_SHA: origin/main
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: bash scripts/ci-skip-builds.sh >> "$GITHUB_OUTPUT"
+    uses: ./.github/workflows/detect-changes.yml
 
   mobile:
     name: Expo mobile
@@ -51,18 +31,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
-      CI: '1'
       EXPO_NO_TELEMETRY: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with:
-          node-version: 24
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
+      - uses: ./.github/actions/setup-node-workspace
       - name: Install workspace dependencies
         run: pnpm install --frozen-lockfile --strict-peer-dependencies
       - run: pnpm --filter @private-email/mobile exec expo install --check
@@ -81,7 +55,6 @@ jobs:
       run:
         shell: zsh -e -o pipefail {0}
     env:
-      CI: '1'
       EXPO_NO_TELEMETRY: '1'
       UNWIRED_MOCK_SCENARIO: open-read-relaunch
       # The visual report records the app's revision from its Info.plist (#1061).
@@ -92,12 +65,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with:
-          node-version: 24
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
+      - uses: ./.github/actions/setup-node-workspace
       - name: Cache CocoaPods
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -212,12 +180,14 @@ jobs:
           path: ~/Library/Caches/unwired-compilation-cache
           key: compilation-expo-v1-${{ runner.os }}-xcode27-${{ github.run_id }}
       - name: Package the app for the journey jobs
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         # A tar archive keeps the executable bits and symlinks that artifact uploads drop.
         run: |
           tar -cf artifacts/expo-bootstrap/UnwiredMail.app.tar \
             -C "$HOME/Library/Caches/unwired-expo-build/DerivedData/Build/Products/Release-iphonesimulator" \
             UnwiredMail.app
       - name: Upload packaged app
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           # No attempt suffix: re-run journey jobs reuse the app from the original build.
@@ -265,7 +235,6 @@ jobs:
       run:
         shell: zsh -e -o pipefail {0}
     env:
-      CI: '1'
       DEVELOPER_DIR: ${{ vars.APPLE_DEVELOPER_DIR || '/Applications/Xcode_27.0.app/Contents/Developer' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -350,7 +319,7 @@ jobs:
     # stay green; a missing or unaligned capture, reference or baseline fails the job.
     name: Expo visual report (${{ matrix.device.name }})
     needs: native-e2e
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.action != 'closed') && (needs.native-e2e.result == 'success' || needs.native-e2e.result == 'failure') }}
+    if: ${{ !cancelled() && (needs.native-e2e.result == 'success' || needs.native-e2e.result == 'failure') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     strategy:
@@ -361,18 +330,11 @@ jobs:
             type: com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro
           - name: iPad
             type: com.apple.CoreSimulator.SimDeviceType.iPad-Pro-11-inch-M5-12GB
-    env:
-      CI: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with:
-          node-version: 24
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
+      - uses: ./.github/actions/setup-node-workspace
       - name: Install visual comparison dependencies
         run: pnpm install --frozen-lockfile --strict-peer-dependencies --filter .
       - name: Download visual captures

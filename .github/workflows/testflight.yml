@@ -14,7 +14,6 @@ on:
       ref:
         description: Branch, tag or commit to build; defaults to the dispatched commit
         type: string
-        default: ''
       client:
         description: Client to upload (Swift is internal testing only)
         type: choice
@@ -27,12 +26,8 @@ on:
         default: false
   workflow_call:
     inputs:
-      platform:
-        type: string
-        default: both
       ref:
         type: string
-        default: ''
       # Versioned releases stay on the legacy hosts until the cutover (#4294).
       client:
         type: string
@@ -170,20 +165,11 @@ jobs:
       run:
         shell: zsh -e -o pipefail {0}
     env:
-      CI: '1'
       EXPO_NO_TELEMETRY: '1'
       DEVELOPER_DIR: ${{ vars.APPLE_DEVELOPER_DIR || '/Applications/Xcode_27.0.app/Contents/Developer' }}
       # Scheduled runs have no inputs and upload Swift. Qualification builds are legacy only.
       SWIFT_CLIENT: ${{ inputs.qualification != true && (inputs.client || 'swift') == 'swift' && '--swift' || '' }}
     steps:
-      - name: Validate host selection
-        env:
-          PLATFORM: ${{ inputs.platform || 'both' }}
-        run: |
-          case "$PLATFORM" in
-            ios|macos|both) ;;
-            *) print -u2 'Invalid TestFlight platform'; exit 2 ;;
-          esac
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The triggering commit, not the branch tip: the branch can move while the run is queued.
