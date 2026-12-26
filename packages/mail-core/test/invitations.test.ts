@@ -1168,19 +1168,19 @@ describe('meeting invitations', () => {
 
     it('keeps an unknown delivery and replaces it when the person responds again', async () => {
       expect.hasAssertions();
-      const { gmail, id, invitation, responses, close } = await invited(
+      const { gmail, id, inbox, invitation, close } = await invited(
         undefined,
         occurrence,
       );
-      gmail.failSend({ lost: true });
-      const { recurrenceWallClock: _unsaved, ...details } = invitation.details;
-      await responses.respond(
-        { ...invitation, details: { ...details, recurrence: misread } },
-        'accepted',
-        english,
-      );
+      const { uid, sequence } = invitation;
+      const old = { uid, sequence, recurrence: misread };
+      await inbox.recordResponse(old, {
+        ...old,
+        kind: 'unknown',
+        choice: 'accepted',
+        boundary: 'old',
+      });
       close();
-      const sends = gmail.sends.length;
       const later = await relaunched(gmail, id);
 
       expect(later.responses.state(invitation)).toMatchObject({
@@ -1190,7 +1190,7 @@ describe('meeting invitations', () => {
 
       await later.responses.respond(invitation, 'declined', english);
 
-      expect(gmail.sends).toHaveLength(sends);
+      expect(gmail.sends).toHaveLength(0);
 
       await later.responses.respondAgain(invitation, 'declined', english);
 
@@ -1240,6 +1240,39 @@ describe('meeting invitations', () => {
 
       close();
     });
+  });
+
+  it('keeps an unknown delivery when the same series meeting arrives with its time in UTC', async () => {
+    expect.hasAssertions();
+    const { gmail, id, invitation, responses, close } = await invited(
+      undefined,
+      [...meeting, 'RECURRENCE-ID;TZID=Europe/Prague:20261113T140000'],
+    );
+    gmail.failSend({ lost: true });
+    await responses.respond(invitation, 'accepted', english);
+    close();
+    const sends = gmail.sends.length;
+    const later = await relaunched(gmail, id);
+    const { recurrenceWallClock: _inUtc, ...details } = invitation.details;
+    const inUtc = { ...invitation, details };
+
+    expect(later.responses.state(inUtc)).toMatchObject({
+      kind: 'unknown',
+      choice: 'accepted',
+    });
+
+    await later.responses.respond(inUtc, 'declined', english);
+
+    expect(gmail.sends).toHaveLength(sends);
+    // The meeting an hour later starts at 14:00 UTC, the wall-clock time of the answered one.
+    expect(
+      later.responses.state({
+        ...inUtc,
+        details: { ...details, recurrence: Date.UTC(2026, 10, 13, 14) },
+      }),
+    ).toStrictEqual({ kind: 'unanswered' });
+
+    later.close();
   });
 
   it('does not say a meeting moved from a time an older build may have misread', async () => {

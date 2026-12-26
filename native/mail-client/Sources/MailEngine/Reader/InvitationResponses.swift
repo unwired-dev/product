@@ -7,6 +7,9 @@ public struct InvitationRecord: Codable, Equatable, Sendable {
   public let uid: String
   public let sequence: Int
   public let recurrence: Double?
+  // Set by the Expo and React Native apps, which misread some times before `zoned` marked them.
+  var recurrenceWallClock: Double?
+  var zoned: Bool?
   public let choice: InvitationChoice
   public let start, end: MeetingTime?
   public let message: String?
@@ -228,7 +231,7 @@ extension OutboxProcessor {
       draft, at: date, provider: mailbox.provider, calendar: calendar, token: token)
     var answer = InvitationRecord(
       uid: event.uid, sequence: event.sequence, recurrence: event.recurrence,
-      choice: choice, start: event.start, end: event.end, message: source.id)
+      zoned: true, choice: choice, start: event.start, end: event.end, message: source.id)
     try await reader.requireCurrent()
     guard try sender(for: context) == mailbox else { throw DraftFailure.stale }
     if mailbox.provider == .imap {

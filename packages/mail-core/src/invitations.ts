@@ -904,6 +904,7 @@ const answeredRevision = ({
   sequence,
   ...(recurrence === undefined ? {} : { recurrence }),
   ...(recurrenceWallClock === undefined ? {} : { recurrenceWallClock }),
+  zoned: true,
 });
 
 // The record that restores `state` after relaunch; other states are not recorded. It keeps the
@@ -918,7 +919,6 @@ const responseOf = (
     ...answeredRevision(invitation),
     start,
     ...(end === undefined ? {} : { end }),
-    zoned: true as const,
     message: invitation.message,
   };
   if (state.kind === 'sent') {
@@ -1383,7 +1383,6 @@ const answerOf = (
     choice,
     start,
     ...(end === undefined ? {} : { end }),
-    zoned: true,
     message: invitation.message,
     ...(summary === undefined ? {} : { summary }),
   };

@@ -635,6 +635,16 @@ func invitationCardSaysNotSentOnlyWhenNothingLeft(
   #expect(vault.submissions.isEmpty && vault.claims.isEmpty && vault.document == nil)
 }
 
+@Test func answersSavedByTheReactNativeAppsStayReadable() throws {
+  let saved = """
+    [{"kind":"sent","uid":"event-1","sequence":1,"recurrence":1794574800000,
+    "recurrenceWallClock":1794578400000,"zoned":true,"choice":"accepted","at":1793613120000,
+    "start":{"at":1794574800000,"allDay":false},"message":"m1"}]
+    """
+  let records = try decodeDraftValue([InvitationRecord].self, Data(saved.utf8))
+  #expect(records.first?.recurrence == 1_794_574_800_000)
+}
+
 @Test(arguments: [DeliveryProvider.gmail, .microsoft]) @MainActor
 func interruptedInvitationOnlyChecksSent(provider: DeliveryProvider) async throws {
   let vault = DeliveryFixture()

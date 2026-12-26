@@ -273,16 +273,21 @@ describe('imap invitation responses', () => {
       event: ['RECURRENCE-ID;TZID=Europe/Prague:20261106T140000'],
     });
     try {
-      const { recurrenceWallClock: _unsaved, ...details } =
-        mail.invitation.details;
-      await mail.responses.respond(
-        {
-          ...mail.invitation,
-          details: { ...details, recurrence: Date.UTC(2026, 10, 6, 14) },
-        },
-        'accepted',
-        english,
+      const { respond } = mail.outbox;
+      const { uid, sequence, message } = mail.invitation;
+      vi.spyOn(mail.outbox, 'respond').mockImplementationOnce((response) =>
+        respond({
+          ...response,
+          invitation: {
+            uid,
+            sequence,
+            recurrence: Date.UTC(2026, 10, 6, 14),
+            choice: 'accepted',
+            message,
+          },
+        }),
       );
+      await mail.respond('accepted');
 
       expect(mail.state()).toStrictEqual({
         kind: 'waiting',
