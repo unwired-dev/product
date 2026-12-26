@@ -81,8 +81,7 @@ describe('synchronizing a Gmail Inbox', () => {
     gmail.remove(removed);
 
     const relaunched = createInboxStore(gmail.native);
-    const opening = relaunched.load();
-    await opening;
+    await relaunched.load();
     const updated = ready(relaunched.getSnapshot());
     expect(updated.sync).toBe('current');
     expect(updated.messages).toHaveLength(120);
@@ -1137,9 +1136,8 @@ describe('synchronizing a Gmail Inbox', () => {
     const actual = ready(inbox.getSnapshot());
     expect(actual.sync).toBe('current');
     expect(actual.messages).toHaveLength(200);
-    expect(actual.messages.map(({ id }) => id)).not.toStrictEqual(
-      expect.arrayContaining(stale.map(({ id }) => id)),
-    );
+    const left = new Set(stale.map(({ id }) => id));
+    expect(actual.messages.filter(({ id }) => left.has(id))).toStrictEqual([]);
     expect(new Set(actual.messages.map(({ id }) => id)).size).toBe(200);
     // Removing a cached entry must admit an unchanged older Inbox entry.
     const larger = createSyntheticGmail({ messages: 201 });

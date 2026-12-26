@@ -478,7 +478,7 @@ describe('browsing Gmail views other than the Inbox', () => {
     const gmail = createSyntheticGmail();
     const travel = gmail.createLabel('Travel');
     const receipts = gmail.createLabel('Receipts');
-    const receiptIds = Array.from({ length: 200 }, (_, index) => {
+    const receiptIds = Array.from({ length: cacheLimit }, (_, index) => {
       const id = gmail.deliver({ subject: `Receipt ${index}` });
       gmail.setLabel(id, receipts, true);
       return id;
@@ -695,7 +695,7 @@ describe('browsing Gmail views other than the Inbox', () => {
 
   it('keeps a bounded number of views and lists a full view again when one of its messages leaves', async () => {
     expect.hasAssertions();
-    const gmail = createSyntheticGmail({ messages: 201 });
+    const gmail = createSyntheticGmail({ messages: cacheLimit + 1 });
     const inbox = createInboxStore(gmail.native);
     await inbox.load();
     const labels = Array.from({ length: cachedViews + 1 }, (_, index) =>
@@ -711,13 +711,13 @@ describe('browsing Gmail views other than the Inbox', () => {
     expect(open).not.toContain(labels[0]);
 
     await inbox.openView(allMail);
-    expect(view(inbox, allMail).messages).toHaveLength(200);
+    expect(view(inbox, allMail).messages).toHaveLength(cacheLimit);
     const newest = first(view(inbox, allMail).messages);
     gmail.setLabel(newest.id, 'TRASH', true);
     const listed = viewListings(gmail).length;
     await inbox.load();
     // The oldest message, which history never names, fills the place the trashed one left.
-    expect(view(inbox, allMail).messages).toHaveLength(200);
+    expect(view(inbox, allMail).messages).toHaveLength(cacheLimit);
     expect(ids(view(inbox, allMail).messages)).not.toContain(newest.id);
     expect(viewListings(gmail).length).toBeGreaterThan(listed);
   });

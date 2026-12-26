@@ -52,6 +52,9 @@ const required = <A>(value: A | null | undefined, name: string): A => {
   return value;
 };
 
+const firstMessage = (inbox: ReturnType<typeof createInboxStore>) =>
+  required(ready(inbox.getSnapshot()).messages[0], 'the first message');
+
 // The listing pages named by token wait until the test releases each one.
 const holdingPages = (
   native: ReturnType<typeof createSyntheticGmail>['native'],
@@ -112,33 +115,6 @@ const interruptingNextRead = (
           });
         }
         return native.gmailRequest(...args);
-      },
-    },
-  };
-};
-
-// The next cache commit waits until the test releases it.
-const holdingNextCommit = (
-  native: ReturnType<typeof createSyntheticGmail>['native'],
-) => {
-  const hold = {
-    entered: Promise.withResolvers<undefined>(),
-    release: Promise.withResolvers<undefined>(),
-  };
-  let held = false;
-  return {
-    hold,
-    native: {
-      ...native,
-      commitMailbox: async (
-        ...args: Parameters<typeof native.commitMailbox>
-      ) => {
-        if (!held) {
-          held = true;
-          hold.entered.resolve(undefined);
-          await hold.release.promise;
-        }
-        return native.commitMailbox(...args);
       },
     },
   };
@@ -298,6 +274,7 @@ const exposesFirstOwner = (
 
 const loseNextCommitReply = (
   native: ReturnType<typeof createSyntheticGmail>['native'],
+  code = 'unavailable',
 ) => {
   let loseReply = false;
   return {
@@ -309,9 +286,7 @@ const loseNextCommitReply = (
         const reply = await native.commitMailbox(...args);
         if (loseReply) {
           loseReply = false;
-          throw Object.assign(new Error('Synthetic interruption'), {
-            code: 'unavailable',
-          });
+          throw Object.assign(new Error('Synthetic interruption'), { code });
         }
         return reply;
       },
@@ -345,10 +320,7 @@ describe('organizing Gmail mail', () => {
     const travel = gmail.createLabel('Travel');
     const inbox = createInboxStore(gmail.native);
     await inbox.load();
-    const target = required(
-      ready(inbox.getSnapshot()).messages[0],
-      'the message',
-    );
+    const target = firstMessage(inbox);
 
     await expect(inbox.createLabel(target, 'Lisbon trip')).resolves.toBe(true);
     const lisbon = required(
@@ -382,10 +354,7 @@ describe('organizing Gmail mail', () => {
     const removed = vi.fn<() => void>();
     const inbox = createInboxStore(gmail.native, { removed });
     await inbox.load();
-    const target = required(
-      ready(inbox.getSnapshot()).messages[0],
-      'the message',
-    );
+    const target = firstMessage(inbox);
     gmail.failCreateLabel({ code: 'gmail-unavailable' });
     await expect(inbox.createLabel(target, 'Work')).resolves.toBe(false);
     expect(ready(inbox.getSnapshot()).sync).toBe('authentication');
@@ -412,10 +381,7 @@ describe('organizing Gmail mail', () => {
     const held = holdingCommit(gmail.native);
     const inbox = createInboxStore(held.native);
     await inbox.load();
-    const target = required(
-      ready(inbox.getSnapshot()).messages[0],
-      'the message',
-    );
+    const target = firstMessage(inbox);
     gmail.deleteLabel(deleted);
     held.arm(1);
     const syncing = inbox.load();
@@ -453,10 +419,7 @@ describe('organizing Gmail mail', () => {
     const gmail = createSyntheticGmail({ messages: 1 });
     const inbox = createInboxStore(gmail.native);
     await inbox.load();
-    const previous = required(
-      ready(inbox.getSnapshot()).messages[0],
-      'the message',
-    );
+    const previous = firstMessage(inbox);
     inbox.forget();
     gmail.reselect('replacement@example.invalid');
     gmail.deliver({ subject: 'Replacement mailbox' });
@@ -873,7 +836,6 @@ describe('organizing Gmail mail', () => {
     const gmail = createSyntheticGmail({ messages: 1 });
     const entered = Promise.withResolvers<undefined>();
     const release = Promise.withResolvers<undefined>();
-    const saved = Promise.withResolvers<undefined>();
     let hold = false;
     const inbox = createInboxStore({
       ...gmail.native,
@@ -888,27 +850,18 @@ describe('organizing Gmail mail', () => {
       },
     });
     await inbox.load();
-    const target = required(
-      ready(inbox.getSnapshot()).messages[0],
-      'the message',
-    );
+    const target = firstMessage(inbox);
     hold = true;
     const syncing = inbox.load();
     await entered.promise;
-    const unsubscribe = inbox.subscribe(() => {
-      const state = inbox.getSnapshot();
-      // oxlint-disable-next-line vitest/no-conditional-in-test -- Observe durable intake completion.
-      if (state.kind === 'ready' && state.pending === 1 && state.saving === 0) {
-        saved.resolve(undefined);
-      }
-    });
+    const saved = until(inbox, oneDurableChange);
     const organizing = inbox.organize(target, gmailAction.archive);
     expect(ready(inbox.getSnapshot())).toMatchObject({
       saving: 1,
       pending: 0,
       messages: [],
     });
-    await saved.promise;
+    await saved;
     const cache = await gmail.native.openMailbox();
     expect(parseJson(required(cache.document, 'the cache'))).toHaveProperty(
       'pending.length',
@@ -918,7 +871,6 @@ describe('organizing Gmail mail', () => {
     inbox.forget();
     release.resolve(undefined);
     await Promise.all([syncing, organizing]);
-    unsubscribe();
     expect(inbox.getSnapshot()).toStrictEqual({ kind: 'loading' });
     const relaunched = createInboxStore(gmail.native);
     await relaunched.load();
@@ -979,10 +931,7 @@ describe('organizing Gmail mail', () => {
     const held = holdingCommit(gmail.native);
     const inbox = createInboxStore(held.native);
     await inbox.load();
-    const target = required(
-      ready(inbox.getSnapshot()).messages[0],
-      'the message',
-    );
+    const target = firstMessage(inbox);
     held.arm(3);
     const first = inbox.organize(target, gmailAction.star);
     await held.entered.promise;
@@ -1051,10 +1000,7 @@ describe('organizing Gmail mail', () => {
         current.native.retainMessageBodies(...args),
     });
     await inbox.load();
-    const target = required(
-      ready(inbox.getSnapshot()).messages[0],
-      'the old mailbox message',
-    );
+    const target = firstMessage(inbox);
     armed = true;
     writes = 0;
     const organizing = inbox.organize(target, gmailAction.star);
@@ -1079,32 +1025,12 @@ describe('organizing Gmail mail', () => {
   it('does not duplicate intent after an acknowledged native commit loses its reply', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail({ messages: 1 });
-    let loseReply = false;
-    const inbox = createInboxStore({
-      ...gmail.native,
-      commitMailbox: async (scope, revision, document) => {
-        const result = await gmail.native.commitMailbox(
-          scope,
-          revision,
-          document,
-        );
-        // oxlint-disable-next-line vitest/no-conditional-in-test -- Lose one successful intake reply.
-        if (loseReply) {
-          loseReply = false;
-          throw Object.assign(new Error('Synthetic failure'), {
-            code: 'conflict',
-          });
-        }
-        return result;
-      },
-    });
+    const { native, loseNext } = loseNextCommitReply(gmail.native, 'conflict');
+    const inbox = createInboxStore(native);
     await inbox.load();
-    loseReply = true;
+    loseNext();
     gmail.failModify({ code: 'unavailable' });
-    const target = required(
-      ready(inbox.getSnapshot()).messages[0],
-      'the message',
-    );
+    const target = firstMessage(inbox);
     await inbox.organize(target, gmailAction.star);
     const cache = await gmail.native.openMailbox();
     expect(parseJson(required(cache.document, 'the cache'))).toHaveProperty(
@@ -1121,10 +1047,7 @@ describe('organizing Gmail mail', () => {
     const gmail = createSyntheticGmail({ messages: 1 });
     const inbox = createInboxStore(gmail.native);
     await inbox.load();
-    const target = required(
-      ready(inbox.getSnapshot()).messages[0],
-      'the message',
-    );
+    const target = firstMessage(inbox);
     gmail.failModify(
       ...Array.from({ length: 5 }, () => ({ code: 'unavailable' })),
     );
@@ -1191,10 +1114,7 @@ describe('organizing Gmail mail', () => {
       { removed },
     );
     await inbox.load();
-    const target = required(
-      ready(inbox.getSnapshot()).messages[0],
-      'the message',
-    );
+    const target = firstMessage(inbox);
     gmail.markRead(target.id);
     gmail.deleteLabel(label);
     // Refusal metadata succeeds, then history fails. The message still reflects Gmail's read state.
@@ -1219,10 +1139,7 @@ describe('organizing Gmail mail', () => {
     const removed = vi.fn<() => void>();
     const inbox = createInboxStore(gmail.native, { removed });
     await inbox.load();
-    const target = required(
-      ready(inbox.getSnapshot()).messages[0],
-      'the message',
-    );
+    const target = firstMessage(inbox);
     // The intake's cache preflight finds this device removed and native code purges it.
     gmail.failOpen('mailbox-revoked');
     await inbox.organize(target, gmailAction.star);
@@ -1244,10 +1161,7 @@ describe('organizing Gmail mail', () => {
     const { native, interruptRead } = interruptingNextRead(gmail.native);
     const inbox = createInboxStore(native);
     await inbox.load();
-    const target = required(
-      ready(inbox.getSnapshot()).messages[0],
-      'the message',
-    );
+    const target = firstMessage(inbox);
     gmail.deleteLabel(label);
     // Gmail refuses the label for good, then the read of current labels is interrupted.
     interruptRead();
@@ -1283,10 +1197,7 @@ describe('organizing Gmail mail', () => {
     const wrapped = loseNextCommitReply(native);
     const inbox = createInboxStore(wrapped.native);
     await inbox.load();
-    const target = required(
-      ready(inbox.getSnapshot()).messages[0],
-      'the message',
-    );
+    const target = firstMessage(inbox);
     gmail.deleteLabel(label);
     interruptRead();
     await inbox.organize(target, gmailAction.label(label));
@@ -1327,10 +1238,7 @@ describe('organizing Gmail mail', () => {
       },
     });
     await inbox.load();
-    const target = required(
-      ready(inbox.getSnapshot()).messages[0],
-      'the message',
-    );
+    const target = firstMessage(inbox);
     gmail.deleteLabel(label);
     interruptRead();
     await inbox.organize(target, gmailAction.label(label));
@@ -1369,23 +1277,21 @@ describe('organizing Gmail mail', () => {
     const gmail = createSyntheticGmail({ messages: 1 });
     const first = createInboxStore(gmail.native);
     await first.load();
-    const target = required(
-      ready(first.getSnapshot()).messages[0],
-      'the message',
-    );
+    const target = firstMessage(first);
     // The star waits after one interrupted attempt.
     gmail.failModify({ code: 'unavailable' });
     await first.organize(target, gmailAction.star);
     expect(ready(first.getSnapshot()).pending).toBe(1);
     // A second store instance prepares to send it again, and its preparation commit waits.
-    const { native, hold } = holdingNextCommit(gmail.native);
-    const second = createInboxStore(native);
+    const held = holdingCommit(gmail.native);
+    held.arm(1);
+    const second = createInboxStore(held.native);
     const resending = second.load();
-    await hold.entered.promise;
+    await held.entered.promise;
     // Meanwhile the first instance sends the star and settles it.
     await first.load();
     expect(ready(first.getSnapshot()).pending).toBe(0);
-    hold.release.resolve(undefined);
+    held.release.resolve(undefined);
     await resending;
     const stars = gmail.modifies.filter(({ add }) => add.includes('STARRED'));
     expect(stars).toHaveLength(2);
@@ -1405,10 +1311,7 @@ describe('organizing Gmail mail', () => {
     let organizing = Promise.resolve<unknown>(undefined);
     try {
       await first.load();
-      const target = required(
-        ready(first.getSnapshot()).messages[0],
-        'the message',
-      );
+      const target = firstMessage(first);
       organizing = first.organize(target, gmailAction.star);
       await held.entered.promise;
       const second = createInboxStore(gmail.native);
@@ -1440,10 +1343,7 @@ describe('organizing Gmail mail', () => {
     );
     const inbox = createInboxStore(native);
     await inbox.load();
-    const target = required(
-      ready(inbox.getSnapshot()).messages[0],
-      'the message',
-    );
+    const target = firstMessage(inbox);
     expect(ready(inbox.getSnapshot()).organize).toBe(true);
     // Foreground verification found Gmail unreachable after the Inbox offered organizing.
     becomeCacheOnly();
@@ -1490,10 +1390,7 @@ describe('organizing Gmail mail', () => {
     );
     const inbox = createInboxStore(native);
     await inbox.load();
-    const target = required(
-      ready(inbox.getSnapshot()).messages[0],
-      'the message',
-    );
+    const target = firstMessage(inbox);
     gmail.failModify({ code: 'unavailable' });
     await inbox.organize(target, gmailAction.star);
     expect(ready(inbox.getSnapshot()).pending).toBe(1);
@@ -1535,10 +1432,7 @@ describe('organizing Gmail mail', () => {
     const { native, becomeCacheOnly } = switchingToCacheOnly(gmail.native);
     const inbox = createInboxStore(native);
     await inbox.load();
-    const former = required(
-      ready(inbox.getSnapshot()).messages[0],
-      'the message',
-    );
+    const former = firstMessage(inbox);
     gmail.reselect('another@example.invalid');
     const other = gmail.deliver({ subject: 'Another mailbox message' });
     await createInboxStore(gmail.native).load();
@@ -1616,10 +1510,7 @@ describe('organizing Gmail mail', () => {
       retainMessageBodies: (...args) => current.retainMessageBodies(...args),
     });
     await inbox.load();
-    const target = required(
-      ready(inbox.getSnapshot()).messages[0],
-      'the first message',
-    );
+    const target = firstMessage(inbox);
     hold = true;
     const saving = inbox.organize(target, gmailAction.star);
     await entered.promise;
@@ -1679,10 +1570,7 @@ describe('organizing Gmail mail', () => {
         ),
     });
     await inbox.load();
-    const retained = required(
-      ready(inbox.getSnapshot()).messages[0],
-      'the first message',
-    );
+    const retained = firstMessage(inbox);
     generation = 'renewed-generation';
     await inbox.organize(retained, gmailAction.star);
     expect(first.labelsOf(retained.id)).toContain('STARRED');
