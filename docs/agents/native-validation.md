@@ -169,9 +169,9 @@ Before rerunning a failed native, visual or accessibility check, record
 the environment facts its baseline assumes (appearance, display layout, locale,
 host load, windows open during an audit) and compare them. When a native CI
 failure does not reproduce locally, compare CI's pinned Xcode and runtime with
-the host's, then download and unpack the `expo-native-app-<run>` tar artifact of
-a nightly or dispatched Mobile run and run it locally to separate the build from
-the test toolchain. If it stays
+the host's. For an Expo journey, also download and unpack the
+`expo-native-app-<run>` tar artifact of a nightly or dispatched Mobile run and
+run it locally to separate the build from the test toolchain. If it stays
 unexplained, follow the [diagnostic-push exception](pull-request-babysitting.md#implementer-pr-delivery).
 
 ## Required release checks

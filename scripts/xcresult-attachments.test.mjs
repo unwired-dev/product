@@ -151,6 +151,25 @@ test('fails clearly when a manifest-listed attachment file is missing on disk', 
   assert.match(result.stderr, /missing on disk/u);
 });
 
+test('refuses attachments that reach files outside the attachment directory', (t) => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'xcresult-att-sec-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const attachmentsDir = path.join(directory, 'exported');
+  const outDir = path.join(directory, 'out');
+  mkdirSync(attachmentsDir);
+  const secretPath = path.join(directory, 'secret.txt');
+  writeFileSync(secretPath, 'private-token\n');
+  symlinkSync(secretPath, path.join(attachmentsDir, 'linked.txt'));
+
+  for (const file of ['../secret.txt', 'linked.txt']) {
+    writeManifest(attachmentsDir, file);
+    const result = run(attachmentsDir, outDir);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /outside the source directory/u);
+    assert.equal(existsSync(outDir), false);
+  }
+});
+
 test('removes temporary export directory when xcrun export fails', (t) => {
   const directory = mkdtempSync(path.join(os.tmpdir(), 'xcresult-att-fail-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));

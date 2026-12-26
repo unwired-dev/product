@@ -9,6 +9,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
@@ -265,6 +266,13 @@ function run() {
       if (!existsSync(sourcePath)) {
         stderr.write(
           `xcresult-attachments: listed attachment missing on disk: ${entry.exportedFileName}\n`,
+        );
+        return 1;
+      }
+      // Exports are shared publicly, so a manifest path or symlink must not reach another local file.
+      if (path.dirname(realpathSync(sourcePath)) !== realpathSync(sourceDir)) {
+        stderr.write(
+          `xcresult-attachments: attachment is outside the source directory: ${entry.exportedFileName}\n`,
         );
         return 1;
       }
