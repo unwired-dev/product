@@ -134,6 +134,7 @@ const session = (initial, { upgrade, secure, untrusted = false }) => {
       write('250 SIZE 1000000');
     } else if (command === 'STARTTLS') {
       assert.ok(upgrade && !encrypted, 'STARTTLS only where offered');
+      assert.equal(input, '', 'Nothing follows STARTTLS in plaintext');
       record('starttls');
       write('220 Ready to start TLS');
       socket.removeAllListeners('data');
