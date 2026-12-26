@@ -348,6 +348,7 @@ struct MailWindow<Document: View, Settings: View>: View {
     private var compact: Bool { size == .compact }
     private var scale: CGFloat { compact ? 1 : MailScale.ipadList }
   #else
+    @Environment(\.showsSidebar) private var showsSidebar
     private var compact: Bool { false }
     private var scale: CGFloat { 1 }
   #endif
@@ -547,8 +548,10 @@ struct MailWindow<Document: View, Settings: View>: View {
     NavigationSplitView(columnVisibility: $visibility) {
       VStack(alignment: .leading, spacing: 0) {
         #if os(macOS)
-          desktop?.sidebar(colors: colors)
-          desktop?.sidebarActions(colors: colors)
+          if showsSidebar {
+            desktop?.sidebar(colors: colors)
+            desktop?.sidebarActions(colors: colors)
+          }
         #else
           if let mobile {
             MobileSidebar(scene: mobile) { withAnimation { visibility = .doubleColumn } }

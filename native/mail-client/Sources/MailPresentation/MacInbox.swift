@@ -10,6 +10,11 @@
     }
   }
 
+  extension EnvironmentValues {
+    /// False while a Mac window builds its list and reader, so the sidebar waits for the next pass.
+    @Entry public var showsSidebar = true
+  }
+
   public struct MacControlGlass: ViewModifier {
     @Environment(\.colorScheme) private var scheme
 
