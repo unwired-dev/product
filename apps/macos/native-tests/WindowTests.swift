@@ -5231,7 +5231,8 @@ final class WindowTests: XCTestCase {
       app.terminate()
       let start = uptime()
       app.launch()
-      return (start, until(outlook, from: start, and: gmail))
+      // The sidebar joins the window after the list.
+      return (start, until(outlook, from: start, and: gmail, window.buttons["All Inboxes"]))
     }
 
     let views = [
@@ -8714,12 +8715,12 @@ final class WindowTests: XCTestCase {
   // When `shown` exists, every `also` exists and `without` does not, querying as fast as XCUITest
   // answers; a result missing after 10 s fails the journey.
   private func until(
-    _ shown: XCUIElement, from start: Double, and also: XCUIElement? = nil,
+    _ shown: XCUIElement, from start: Double, and also: XCUIElement?...,
     without hidden: XCUIElement? = nil
   ) -> Double {
     var queries = 1
     defer { if queries == 1 { firstQueryResults += 1 } }
-    while !(shown.exists && also?.exists != false && hidden?.exists != true) {
+    while !(shown.exists && also.allSatisfy { $0?.exists != false } && hidden?.exists != true) {
       queries += 1
       if uptime() - start > 10_000 {
         XCTFail("No rendered result within 10 s: \(shown)")

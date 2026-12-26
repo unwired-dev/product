@@ -302,7 +302,10 @@ private struct InboxBar: View {
       )
       .textFieldStyle(.plain)
       .focused($focused)
-      .onChange(of: inbox.searchRequest) { focused = true }
+      // Find can run before the bar joins the window.
+      .onChange(of: inbox.searchRequest, initial: true) {
+        if inbox.searchRequest > 0 { focused = true }
+      }
       .onExitCommand {
         query = ""; focused = false
       }
