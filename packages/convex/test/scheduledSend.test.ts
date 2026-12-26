@@ -529,7 +529,7 @@ describe('scheduled Send admission', () => {
   });
 
   it('uses the deadline for a retry during the final minute', async () => {
-    expect.assertions(2);
+    expect.assertions(3);
     const { schedule, t } = await claimFixture();
     const deadlineAt = Date.now() + 30_000;
     await t.run(async (ctx) => {
@@ -543,17 +543,21 @@ describe('scheduled Send admission', () => {
       revision: 1,
       scheduleDocumentId: schedule._id,
     });
-    const retry = await t.run(async (ctx) => {
+    const { retried, retry } = await t.run(async (ctx) => {
       const retried = requireValue(
         await ctx.db.get('scheduledSends', schedule._id),
       );
-      return ctx.db.system.get(
-        '_scheduled_functions',
-        retried.scheduledFunctionId!,
-      );
+      return {
+        retried,
+        retry: await ctx.db.system.get(
+          '_scheduled_functions',
+          retried.scheduledFunctionId!,
+        ),
+      };
     });
 
     expect(persisted).toBe(true);
+    expect(retried.state).toBe('active');
     expect(retry?.scheduledTime).toBe(deadlineAt);
   });
 });
