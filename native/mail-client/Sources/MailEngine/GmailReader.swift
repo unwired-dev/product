@@ -109,6 +109,50 @@ struct GmailReader: Sendable {
       return String(seconds.dropLast()) + String(format: ".%03lldZ", milliseconds % 1000)
     }
 
+    // As `sender` in gmail-reader.ts. A header with several mailboxes has no one sender to name or
+    // block, so it is kept whole. Match scalars, so a combining mark cannot hide a delimiter.
+    private static func sender(_ header: String) -> (name: String, address: String) {
+      let from = header.trimmingCharacters(in: .whitespacesAndNewlines)
+      let uncommented = MIMEHeaders.unfolded(from)?.trimmingCharacters(in: .whitespacesAndNewlines)
+      let whole = uncommented.flatMap { $0.isEmpty ? nil : $0 } ?? from
+      let bracketed = #/(?s)(.*)<([^<>]+)>/#.matchingSemantics(.unicodeScalar)
+      // A comment may follow the address or be part of the name.
+      guard let match = from.wholeMatch(of: bracketed) ?? whole.wholeMatch(of: bracketed) else {
+        return (whole, whole)
+      }
+      let before = whole.wholeMatch(of: bracketed)?.1 ?? whole[...]
+      let several: Bool
+      if uncommented == nil {
+        // A quote or comment that never closes may hide a mailbox.
+        several = before.unicodeScalars.contains("@")
+      } else {
+        // Closed quoted names separate nothing. One that never closes matches to the end and stays,
+        // so a header takes linear time.
+        let quoted = #/(?s)"(?:\\.|[^"\\])*(?:(")|\\?\z)/#.matchingSemantics(.unicodeScalar)
+        func withoutQuotedNames(_ text: some StringProtocol) -> String {
+          String(text).replacing(quoted) { $0.1 == nil ? $0.0 : "\"\"" }
+        }
+        let outside = withoutQuotedNames(before)
+        let separator = outside.unicodeScalars.lastIndex { $0 == "," || $0 == ";" }
+        let listed = outside[..<(separator ?? outside.startIndex)]
+        // Only an `@` with space before it can belong to a name, such as `Company @ Work`, and only
+        // when no quoted text stands before that space, as in `"maya" @localhost`. A comment or
+        // folded line can leave the space in an address too, so the name must have neither.
+        several =
+          outside.contains(#/<[^<>@]*@[^<>]*>/#.matchingSemantics(.unicodeScalar))
+          || listed.contains(
+            #/\S@|""\s*@|@\s*(?:\[|[^\s,;@]+\s*\.\S)/#.matchingSemantics(.unicodeScalar))
+          || listed.unicodeScalars.contains("@")
+            && (listed.unicodeScalars.contains("\n")
+              || !withoutQuotedNames(from).hasPrefix(listed))
+      }
+      if several { return (whole, whole) }
+      let address = match.2.trimmingCharacters(in: .whitespacesAndNewlines)
+      let name = match.1.replacing(#/\\(.)|"/#.matchingSemantics(.unicodeScalar)) { $0.1 ?? "" }
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+      return (name.isEmpty ? address : name, address)
+    }
+
     func row(for expected: String) throws -> InboxMessage {
       guard id == expected else { throw MailboxFailure.unavailable }
       let received = try Self.receivedAt(internalDate)
@@ -116,12 +160,7 @@ struct GmailReader: Sendable {
       func header(_ key: String) -> String {
         headers.first { $0.name.lowercased() == key }?.value ?? ""
       }
-      let from = header("from").trimmingCharacters(in: .whitespaces)
-      var name = "", address = from
-      if let bracket = from.firstIndex(of: "<"), from.hasSuffix(">") {
-        name = from[..<bracket].trimmingCharacters(in: CharacterSet(charactersIn: " \"\t"))
-        address = from[bracket...].dropFirst().dropLast().trimmingCharacters(in: .whitespaces)
-      }
+      let from = Self.sender(header("from"))
       let labels = labelIds ?? []
       var recipients = [String]()
       if labels.contains("SENT") {
@@ -134,7 +173,7 @@ struct GmailReader: Sendable {
       }
       let list = header("list-id").firstMatch(of: #/<([^<>\s]+)>/#)?.1
       return InboxMessage(
-        id: id, thread: threadId, sender: name.isEmpty ? address : name, address: address,
+        id: id, thread: threadId, sender: from.name, address: from.address,
         subject: header("subject"),
         preview: Self.decoded(snippet ?? ""),
         receivedAt: received,
