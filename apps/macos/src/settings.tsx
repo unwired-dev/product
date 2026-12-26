@@ -22,7 +22,13 @@ import {
   View,
 } from 'react-native';
 
-import { BackButton, Button, Glass, SFSymbol } from './design.tsx';
+import {
+  BackButton,
+  Button,
+  Glass,
+  SFSymbol,
+  useOutcomeAnnouncement,
+} from './design.tsx';
 import { Label } from './label.tsx';
 import { useLocalization } from './localization.ts';
 import { textStyles, usePalette } from './theme.ts';
@@ -999,6 +1005,37 @@ export function SettingsBlock({ children }: { readonly children: ReactNode }) {
       {children}
     </View>
   );
+}
+
+// Makes a choice through `save`, which resolves whether this device stored it. Each refusal shows
+// `unsaved` and announces it; its Try Again makes the same choice again.
+export function useSavedChoice() {
+  const { t } = useLocalization();
+  const colors = usePalette();
+  const [refused, setRefused] = useState<
+    Readonly<{ write: () => Promise<boolean> }> | undefined
+  >(undefined);
+  const save = async (write: () => Promise<boolean>) => {
+    setRefused((await write()) ? undefined : { write });
+  };
+  // Each refusal is a new `refused`, so VoiceOver hears it again.
+  useOutcomeAnnouncement(
+    refused === undefined ? undefined : t('markRead.saveFailed'),
+    false,
+    refused,
+  );
+  const unsaved =
+    refused === undefined ? null : (
+      <SettingsBlock>
+        <Label
+          accessibilityRole="alert"
+          style={[textStyles.body, { color: colors.textPrimary }]}>
+          {t('markRead.saveFailed')}
+        </Label>
+        {settingsButton(false)(t('common.retry'), () => save(refused.write))}
+      </SettingsBlock>
+    );
+  return { save, unsaved };
 }
 
 // Settings push buttons; while registration is busy they are disabled.

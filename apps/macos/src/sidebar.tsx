@@ -48,6 +48,8 @@ import {
   ContextMenu,
   MenuButton,
   SFSymbol,
+  storeOrAsk,
+  useConfirmation,
   useNow,
 } from './design.tsx';
 import { useLocalization } from './localization.ts';
@@ -458,8 +460,12 @@ function FolderRows({
 }
 
 // The window's Profile's Favorites as its Inbox preferences keep them, which its other Trusted
-// Devices share.
-function useFavorites(profile: string) {
+// Devices share. A change storage refuses is asked about again in the sheet of `confirm`.
+function useFavorites(
+  profile: string,
+  confirm: ReturnType<typeof useConfirmation>['confirm'],
+) {
+  const { t } = useLocalization();
   const store = use(InboxPreferencesContext);
   const entries = useSyncExternalStore(store.subscribe, () =>
     store.favorites(profile),
@@ -469,7 +475,9 @@ function useFavorites(profile: string) {
     // Applies `change` to the stored rows, so an edit made before the last one is read keeps it.
     // Resolves the rows it stored, or undefined when storage failed.
     change: async (change: (stored: typeof entries) => typeof entries) =>
-      (await store.changeFavorites(profile, change))
+      (await storeOrAsk(t, confirm, () =>
+        store.changeFavorites(profile, change),
+      ))
         ? favoriteRows(store.favorites(profile))
         : undefined,
   };
@@ -807,7 +815,8 @@ export function Mailboxes({
       return next;
     });
   };
-  const { entries, change } = useFavorites(profile);
+  const { anchor, confirm } = useConfirmation();
+  const { entries, change } = useFavorites(profile, confirm);
   const rows = favoriteRows(entries);
   const shownRows = rows.filter(({ shown }) => shown);
   // Hiding the selected Unified Mailbox or Pins selects the first row still shown.
@@ -847,7 +856,12 @@ export function Mailboxes({
         }
       />
       <View style={styles.fill}>
-        <View style={styles.controls}>{toggle}</View>
+        <View
+          ref={anchor}
+          collapsable={false}
+          style={styles.controls}>
+          {toggle}
+        </View>
         <ScrollView
           style={styles.fill}
           contentContainerStyle={styles.list}>

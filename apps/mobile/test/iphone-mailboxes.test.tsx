@@ -71,9 +71,14 @@ const account = {
 };
 
 // Inbox preferences kept for one signed-in Product Account, as native storage keeps them. While
-// `gate.held` is set, writes wait for it, and while `gate.reading` is set, reads do.
+// `gate.held` is set, writes wait for it, and while `gate.reading` is set, reads do. While
+// `gate.refusing`, storage refuses each write.
 const preferences = (
-  gate: { held?: Promise<void>; reading?: Promise<void> } = {},
+  gate: {
+    held?: Promise<void>;
+    reading?: Promise<void>;
+    refusing?: boolean;
+  } = {},
 ) => {
   const kept = { revision: 0, document: null as string | null };
   const registration = {
@@ -97,12 +102,38 @@ const preferences = (
         },
         commitInboxPreferences: async (owner, expectedRevision, document) => {
           await gate.held;
+          if (gate.refusing === true) {
+            throw Object.assign(new Error('locked'), { code: 'locked' });
+          }
           Object.assign(kept, { revision: expectedRevision + 1, document });
           return { owner, revision: kept.revision };
         },
       },
       registration,
     );
+};
+
+// Runs `change` while storage refuses it, then chooses Try Again in the alert once storage works.
+const refusedOnce = async (
+  gate: { refusing?: boolean },
+  change: () => Promise<unknown>,
+) => {
+  const alert = jest.spyOn(Alert, 'alert').mockReturnValue(undefined);
+  const logged = jest.spyOn(console, 'error').mockReturnValue(undefined);
+  gate.refusing = true;
+  await change();
+  await waitFor(() => {
+    expect(alert.mock.calls.map(([title]) => title)).toStrictEqual([
+      'Your change wasn’t saved on this device. Choose Try Again.',
+    ]);
+  });
+  gate.refusing = false;
+  await act(async () => {
+    alert.mock.calls[0]?.[2]?.at(-1)?.onPress?.();
+  });
+  // The journey may count its own alerts.
+  alert.mockClear();
+  logged.mockRestore();
 };
 
 const touch = (pageY: number) => ({
@@ -288,7 +319,7 @@ describe('iPhone Mailboxes', () => {
 
   it('hides, shows and reorders Favorites in Edit mode, and keeps them after a relaunch', async () => {
     expect.hasAssertions();
-    const gate: { held?: Promise<void> } = {};
+    const gate: { held?: Promise<void>; refusing?: boolean } = {};
     const relaunch = preferences(gate);
     // The window's view, and how to select one as Go To would.
     let selected: MailboxView = {};
@@ -343,7 +374,9 @@ describe('iPhone Mailboxes', () => {
     await fireEvent.press(app.getByRole('button', { name: 'Edit' }));
     expect(app.queryByRole('button', { name: 'Account' })).toBeNull();
     // Hiding the selected Spam; All Inboxes stays shown.
-    await fireEvent.press(app.getByRole('button', { name: 'Spam' }));
+    await refusedOnce(gate, () =>
+      fireEvent.press(app.getByRole('button', { name: 'Spam' })),
+    );
     await fireEvent.press(app.getByRole('button', { name: 'All Inboxes' }));
     await fireEvent(
       app.getByRole('button', { name: 'Trash' }),
@@ -486,7 +519,7 @@ describe('iPhone Mailboxes', () => {
       registration,
     );
     await mailboxes.load();
-    const gate: { held?: Promise<void> } = {};
+    const gate: { held?: Promise<void>; refusing?: boolean } = {};
     const store = preferences(gate)();
     await store.load();
     // The account order is refused, as offline.
@@ -577,16 +610,20 @@ describe('iPhone Mailboxes', () => {
     await act(() => {
       select({ mailbox: alex, folder: 'SPAM' });
     });
-    await fireEvent.press(
-      app.getByRole('button', { name: 'Spam. In alex@example.invalid' }),
+    await refusedOnce(gate, () =>
+      fireEvent.press(
+        app.getByRole('button', { name: 'Spam. In alex@example.invalid' }),
+      ),
     );
     await fireEvent.press(
       app.getByRole('button', { name: 'Inbox. In alex@example.invalid' }),
     );
-    await fireEvent(
-      app.getByRole('button', { name: 'Trash. In alex@example.invalid' }),
-      'accessibilityAction',
-      { nativeEvent: { actionName: 'moveUp' } },
+    await refusedOnce(gate, () =>
+      fireEvent(
+        app.getByRole('button', { name: 'Trash. In alex@example.invalid' }),
+        'accessibilityAction',
+        { nativeEvent: { actionName: 'moveUp' } },
+      ),
     );
     await fireEvent(
       app.getByRole('button', { name: 'Gmail · other@example.invalid' }),

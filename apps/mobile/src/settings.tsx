@@ -65,6 +65,7 @@ import {
   ipadFrameSymbolSize,
   MenuButton,
   SFSymbol,
+  useOutcomeAnnouncement,
 } from './design.tsx';
 import { useLocalization } from './localization.ts';
 import { textStyles, useLargeText, usePalette } from './theme.ts';
@@ -1499,6 +1500,37 @@ export function PushButtonColumn({
   readonly children: ReactNode;
 }) {
   return <View style={styles.pushButtonColumn}>{children}</View>;
+}
+
+// Makes a choice through `save`, which resolves whether this device stored it. Each refusal shows
+// `unsaved` and announces it; its Try Again makes the same choice again.
+export function useSavedChoice() {
+  const { t } = useLocalization();
+  const colors = usePalette();
+  const [refused, setRefused] = useState<
+    Readonly<{ write: () => Promise<boolean> }> | undefined
+  >(undefined);
+  const save = async (write: () => Promise<boolean>) => {
+    setRefused((await write()) ? undefined : { write });
+  };
+  // Each refusal is a new `refused`, so VoiceOver hears it again.
+  useOutcomeAnnouncement(
+    refused === undefined ? undefined : t('markRead.saveFailed'),
+    false,
+    refused,
+  );
+  const unsaved =
+    refused === undefined ? null : (
+      <SettingsBlock>
+        <Text
+          accessibilityRole="alert"
+          style={[textStyles.body, { color: colors.textPrimary }]}>
+          {t('markRead.saveFailed')}
+        </Text>
+        {settingsButton(false)(t('common.retry'), () => save(refused.write))}
+      </SettingsBlock>
+    );
+  return { save, unsaved };
 }
 
 // Settings push buttons; while registration is busy they are disabled.

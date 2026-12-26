@@ -94,6 +94,7 @@ import {
   NavigationChrome,
   SFSymbol,
   SignInNotice,
+  storeOrAsk,
 } from './design.tsx';
 import { BarSpacer, FloatingBar, NewMessageButton } from './inbox-bar.tsx';
 import {
@@ -729,6 +730,7 @@ function FolderRows({
 // The window's Profile's Favorites as its Inbox preferences keep them, which its other Trusted
 // Devices share.
 function useFavorites(profile: string) {
+  const { t } = useLocalization();
   const store = use(InboxPreferencesContext);
   const entries = useSyncExternalStore(store.subscribe, () =>
     store.favorites(profile),
@@ -740,7 +742,7 @@ function useFavorites(profile: string) {
     change: async (
       change: (stored: FavoriteEntries) => FavoriteEntries | undefined,
     ) =>
-      (await store.changeFavorites(profile, change))
+      (await storeOrAsk(t, () => store.changeFavorites(profile, change)))
         ? favoriteRows(store.favorites(profile))
         : undefined,
   };
@@ -1210,7 +1212,12 @@ function EditConnections({
     );
   };
   const showOrHide = async (connection: string, shown: boolean) => {
-    if ((await store.showSection(profile, connection, !shown)) && shown) {
+    if (
+      (await storeOrAsk(t, () =>
+        store.showSection(profile, connection, !shown),
+      )) &&
+      shown
+    ) {
       leave(connection);
     }
   };
@@ -1221,8 +1228,10 @@ function EditConnections({
     folder: Readonly<{ name: string; shown: boolean }>,
   ) => {
     const { name } = folder;
-    const stored = await store.changeFolders(profile, connection, (folders) =>
-      showFolder(folders, names, { name, shown: !folder.shown }),
+    const stored = await storeOrAsk(t, () =>
+      store.changeFolders(profile, connection, (folders) =>
+        showFolder(folders, names, { name, shown: !folder.shown }),
+      ),
     );
     const hidden = folderRows(
       sectionFolders(store.sections(profile) ?? {}, connection),
@@ -1309,10 +1318,12 @@ function EditConnections({
                     const seen = orderOf(
                       folderRows(sectionFolders(sections, id), names),
                     );
-                    void store.changeFolders(profile, id, (folders) =>
-                      orderOf(folderRows(folders, names)) === seen
-                        ? moveFolder(folders, names, { name, to })
-                        : undefined,
+                    void storeOrAsk(t, () =>
+                      store.changeFolders(profile, id, (folders) =>
+                        orderOf(folderRows(folders, names)) === seen
+                          ? moveFolder(folders, names, { name, to })
+                          : undefined,
+                      ),
                     );
                   }}
                   onDragging={onDragging}

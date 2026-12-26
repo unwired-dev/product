@@ -1,3 +1,4 @@
+import type { Translate } from '@private-email/localization';
 import type {
   MenuSection,
   NativeMenuItem,
@@ -49,6 +50,7 @@ import {
 } from 'react';
 import {
   AccessibilityInfo,
+  Alert,
   Animated,
   Easing,
   Pressable,
@@ -1477,6 +1479,36 @@ export function OnDeviceMarker({
     </View>
   );
 }
+
+// Runs `write`, asking in an alert whether to try again each time storage refuses it. Resolves
+// whether it was stored.
+export const storeOrAsk = async (
+  t: Translate,
+  write: () => Promise<boolean>,
+): Promise<boolean> => {
+  if (await write()) {
+    return true;
+  }
+  // oxlint-disable-next-line promise/avoid-new -- Alert answers through its buttons' callbacks.
+  const again = await new Promise<boolean>((resolve) => {
+    Alert.alert(t('markRead.saveFailed'), undefined, [
+      {
+        text: t('common.cancel'),
+        style: 'cancel',
+        onPress: () => {
+          resolve(false);
+        },
+      },
+      {
+        text: t('common.retry'),
+        onPress: () => {
+          resolve(true);
+        },
+      },
+    ]);
+  });
+  return again && storeOrAsk(t, write);
+};
 
 // fallow-ignore-start code-duplication -- The Mac's design.tsx announces outcomes the same way: the apps share no UI package.
 // VoiceOver hears an assistance outcome once when it appears, since iOS and macOS ignore live

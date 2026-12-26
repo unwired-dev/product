@@ -2426,6 +2426,7 @@ describe('composing Drafts', () => {
     ];
     appleContacts.granted = true;
     const kept = { revision: 0, document: null as string | null };
+    let refusing = false;
     const preferences = createInboxPreferences(
       {
         openInboxPreferences: async () => ({
@@ -2433,6 +2434,9 @@ describe('composing Drafts', () => {
           ...kept,
         }),
         commitInboxPreferences: async (owner, revision, document) => {
+          if (refusing) {
+            throw Object.assign(new Error('locked'), { code: 'locked' });
+          }
           Object.assign(kept, { revision: revision + 1, document });
           return { owner, revision: kept.revision };
         },
@@ -2474,7 +2478,21 @@ describe('composing Drafts', () => {
 
       // Hidden, the address is no longer suggested in this Profile; the others stay, and the
       // field keeps its text.
+      // While storage refuses to hide it, an alert says so, and Try Again hides it.
+      jest.spyOn(console, 'error').mockReturnValue(undefined);
+      const alert = jest.spyOn(Alert, 'alert').mockReturnValue(undefined);
+      refusing = true;
       await chooseInMenu(anders, 'Don’t Suggest This Address');
+      await waitFor(() => {
+        expect(alert.mock.calls.map(([title]) => title)).toStrictEqual([
+          'Your change wasn’t saved on this device. Choose Try Again.',
+        ]);
+      });
+      refusing = false;
+      await act(async () => {
+        alert.mock.calls[0]?.[2]?.at(-1)?.onPress?.();
+      });
+      alert.mockRestore();
       await waitFor(() => {
         expect(
           screen.queryByRole('button', {

@@ -1559,12 +1559,18 @@ describe('mac window selection with the shared mock mailbox', () => {
     expect.hasAssertions();
     // Inbox preferences kept in memory for one signed-in Product Account, without Private Sync.
     const kept = { revision: 0, document: null as string | null };
+    let refusing = false;
     const store = () =>
       createInboxPreferences(
         {
           openInboxPreferences: () =>
             Promise.resolve({ owner: 'account-1', ...kept }),
           commitInboxPreferences: (owner, revision, document) => {
+            if (refusing) {
+              return Promise.reject(
+                Object.assign(new Error('locked'), { code: 'locked' }),
+              );
+            }
             Object.assign(kept, { revision: revision + 1, document });
             return Promise.resolve({ owner, revision: kept.revision });
           },
@@ -1639,7 +1645,24 @@ describe('mac window selection with the shared mock mailbox', () => {
       'Trash Shown',
       'Spam Hidden',
     ];
+    // While storage refuses the change, a sheet says so, and Try Again makes it again.
+    jest.spyOn(console, 'error').mockReturnValue(undefined);
+    refusing = true;
     await fireEvent.press(app.getByRole('button', { name: 'Spam' }));
+    await waitFor(() => {
+      expect(sheetShown()).toMatchObject({
+        title: 'Your change wasn’t saved on this device. Choose Try Again.',
+        buttons: ['Try Again', 'Cancel'],
+      });
+    });
+    expect(editRows()).toContain('Spam Shown');
+    refusing = false;
+    await act(() => {
+      chooseSheetButton('Try Again');
+    });
+    await waitFor(() => {
+      expect(editRows()).toContain('Spam Hidden');
+    });
     // All Inboxes stays shown.
     await fireEvent.press(app.getByRole('button', { name: 'All Inboxes' }));
     await fireEvent(

@@ -202,6 +202,7 @@ import {
   Popover,
   SFSymbol,
   showMenu,
+  storeOrAsk,
   ToolbarButton,
   useConfirmation,
   useOutcomeAnnouncement,
@@ -991,9 +992,8 @@ function useHiddenSuggestions(draft: Draft, reading: boolean) {
   }, [reading, store]);
   return {
     hidden,
-    hide: ({ address }: Recipient) => {
-      void store.hideSuggestion(profile, address);
-    },
+    // Resolves whether storage kept it.
+    hide: ({ address }: Recipient) => store.hideSuggestion(profile, address),
   };
 }
 
@@ -1251,7 +1251,9 @@ export function Recipients({
           sections={sections}
           active={suggestions[active]}
           onAccept={accept}
-          onHide={hide}
+          onHide={(recipient) => {
+            void storeOrAsk(t, confirm, () => hide(recipient));
+          }}
           style={styles.suggestions}
         />
       )}

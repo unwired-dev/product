@@ -10,6 +10,7 @@ import {
   settingsColumns,
   SettingsGroup,
   SettingsRow,
+  useSavedChoice,
 } from './settings.tsx';
 import { usePalette } from './theme.ts';
 
@@ -51,6 +52,7 @@ export function ListDensitySettings({ profile }: { readonly profile: string }) {
   const colors = usePalette();
   const store = use(InboxPreferencesContext);
   const density = useListDensity(profile);
+  const { save, unsaved } = useSavedChoice();
   // Settings can open before the Inbox, which otherwise reads the kept choice.
   useEffect(() => {
     void store.load();
@@ -67,7 +69,7 @@ export function ListDensitySettings({ profile }: { readonly profile: string }) {
           selected={each === density}
           disabled={false}
           onPress={() => {
-            void store.setListDensity(profile, each);
+            void save(() => store.setListDensity(profile, each));
           }}>
           <SettingsRow title={t(`listDensity.${each}`)}>
             {each === density ? (
@@ -80,6 +82,7 @@ export function ListDensitySettings({ profile }: { readonly profile: string }) {
           </SettingsRow>
         </SettingsActionRow>
       ))}
+      {unsaved}
     </SettingsGroup>
   );
 }

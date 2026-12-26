@@ -1,3 +1,4 @@
+import type { Translate } from '@private-email/localization';
 import type {
   MenuSection,
   NativeMenuItem,
@@ -617,6 +618,23 @@ export function useConfirmation() {
   };
   return { anchor, confirm };
 }
+
+// Runs `write`, asking in the sheet of `confirm` whether to try again each time storage refuses it.
+// Resolves whether it was stored.
+export const storeOrAsk = async (
+  t: Translate,
+  confirm: ReturnType<typeof useConfirmation>['confirm'],
+  write: () => Promise<boolean>,
+): Promise<boolean> =>
+  (await write()) ||
+  ((await confirm({
+    title: t('markRead.saveFailed'),
+    detail: '',
+    cancel: t('common.cancel'),
+    action: t('common.retry'),
+    destructive: false,
+  })) &&
+    storeOrAsk(t, confirm, write));
 
 // A Liquid Glass toolbar group on the navigation layer; never place it on content or other glass.
 export function GlassGroup({

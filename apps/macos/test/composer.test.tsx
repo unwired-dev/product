@@ -3075,6 +3075,7 @@ describe('composing Drafts', () => {
     ];
     appleContacts.granted = true;
     const kept = { revision: 0, document: null as string | null };
+    let refusing = false;
     const preferences = createInboxPreferences(
       {
         openInboxPreferences: async () => ({
@@ -3082,6 +3083,9 @@ describe('composing Drafts', () => {
           ...kept,
         }),
         commitInboxPreferences: async (owner, revision, document) => {
+          if (refusing) {
+            throw Object.assign(new Error('locked'), { code: 'locked' });
+          }
           Object.assign(kept, { revision: revision + 1, document });
           return { owner, revision: kept.revision };
         },
@@ -3145,8 +3149,19 @@ describe('composing Drafts', () => {
 
       // Hidden, the address is no longer suggested in this Profile; the others stay, and the
       // field keeps its text.
+      // While storage refuses to hide it, a sheet says so, and Try Again hides it.
+      jest.spyOn(console, 'error').mockReturnValue(undefined);
+      refusing = true;
       await act(async () => {
         menu.onSelect({ nativeEvent: { id: 'hide\nanders@example.invalid' } });
+      });
+      expect(sheetShown()).toMatchObject({
+        title: 'Your change wasn’t saved on this device. Choose Try Again.',
+        buttons: ['Try Again', 'Cancel'],
+      });
+      refusing = false;
+      await act(async () => {
+        chooseSheetButton('Try Again');
       });
       expect(
         screen.queryByRole('button', {

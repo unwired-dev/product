@@ -231,6 +231,7 @@ import {
   scaledToolbar,
   SFSymbol,
   SignInNotice,
+  storeOrAsk,
   ToolbarButton,
 } from './design.tsx';
 import { DraftAssistance, DroppedAssistance } from './draft-assistance.tsx';
@@ -1408,6 +1409,7 @@ export const ComposePreferencesContext = createContext(composePreferences);
 // The lowercase addresses the Recent Recipient Suggestions of the Draft's Mail Profile leave out,
 // read again each time `reading` starts, and what hides one there.
 function useHiddenSuggestions(draft: Draft, reading: boolean) {
+  const { t } = useLocalization();
   const store = use(ComposePreferencesContext);
   const profile = profileOf(
     draft.connection,
@@ -1424,7 +1426,7 @@ function useHiddenSuggestions(draft: Draft, reading: boolean) {
   return {
     hidden,
     hide: ({ address }: Recipient) => {
-      void store.hideSuggestion(profile, address);
+      void storeOrAsk(t, () => store.hideSuggestion(profile, address));
     },
   };
 }

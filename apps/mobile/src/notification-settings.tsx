@@ -20,6 +20,7 @@ import {
   SettingsGroup,
   SettingsRow,
   switchRowHeight,
+  useSavedChoice,
 } from './settings.tsx';
 import { textStyles, usePalette } from './theme.ts';
 
@@ -188,6 +189,7 @@ function Profiles({
 }) {
   const { t } = useLocalization();
   const colors = usePalette();
+  const { save, unsaved } = useSavedChoice();
   if (settings?.authorization !== 'authorized') {
     return null;
   }
@@ -209,12 +211,15 @@ function Profiles({
               value={!settings.badgeSoundOff.includes(profile)}
               trackColor={{ false: colors.fillTrack, true: colors.accentFill }}
               onValueChange={(on) => {
-                void device.setProfileBadgeSound(account, profile, on);
+                void save(() =>
+                  device.setProfileBadgeSound(account, profile, on),
+                );
               }}
             />
           </SettingsRow>
         );
       })}
+      {unsaved}
     </SettingsGroup>
   );
 }

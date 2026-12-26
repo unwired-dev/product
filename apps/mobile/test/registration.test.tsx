@@ -3958,6 +3958,7 @@ describe('product registration', () => {
       badgeSoundOff: [] as readonly string[],
     };
     const owners: string[] = [];
+    let refusing = true;
     const notifications = createNotifications(
       {
         notificationSettings: () => Promise.resolve({ ...device }),
@@ -3967,6 +3968,9 @@ describe('product registration', () => {
         setNotificationSound: () => Promise.resolve({ ...device }),
         // Only turning a switch off is exercised here.
         setNotificationProfile: (owner, profile) => {
+          if (refusing) {
+            return Promise.reject(new Error('Synthetic Keychain failure'));
+          }
           owners.push(owner);
           device.badgeSoundOff = [...device.badgeSoundOff, profile];
           return Promise.resolve({ ...device });
@@ -4002,9 +4006,17 @@ describe('product registration', () => {
       on: primary().props.value,
       detail: screen.getByText('Badge and sound') !== null,
     };
+    // A choice this device could not save says so, and Try Again saves it.
+    jest.spyOn(console, 'error').mockReturnValue(undefined);
     await act(async () => {
       await fireEvent(primary(), 'valueChange', false);
     });
+    const unsaved =
+      'Your change wasn’t saved on this device. Choose Try Again.';
+    expect(screen.getByRole('alert', { name: unsaved })).toBeOnTheScreen();
+    refusing = false;
+    await fireEvent.press(screen.getByRole('button', { name: 'Try Again' }));
+    expect(screen.queryByText(unsaved)).toBeNull();
     const off = {
       value: primary().props.value,
       saved: device.badgeSoundOff,

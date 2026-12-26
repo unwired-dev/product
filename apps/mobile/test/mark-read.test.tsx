@@ -16,6 +16,10 @@ import { createSyntheticImap } from '@private-email/mail-core/testing/imap-mailb
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { AccessibilityInfo, AppState } from 'react-native';
 
+import {
+  InboxPreferencesContext,
+  ListDensitySettings,
+} from '../src/list-density.tsx';
 import { InboxProvider } from '../src/mailbox.tsx';
 import {
   MarkReadSettings,
@@ -217,6 +221,32 @@ describe('settings › Reading › Mark as Read', () => {
       saved: 'manually',
       cleared: null,
     });
+  });
+});
+
+describe('settings › Appearance › List density', () => {
+  it('says a choice was not saved on this device and saves it on Try Again', async () => {
+    expect.hasAssertions();
+    jest.spyOn(console, 'error').mockReturnValue(undefined);
+    const { store, storage } = preferences();
+    await render(
+      <InboxPreferencesContext value={store}>
+        <ListDensitySettings profile={defaultProfile} />
+      </InboxPreferencesContext>,
+    );
+    await act(store.load);
+    storage.refusing = true;
+    const announce = jest.mocked(AccessibilityInfo.announceForAccessibility);
+    announce.mockClear();
+    await fireEvent.press(screen.getByRole('button', { name: 'Compact' }));
+    const unsaved =
+      'Your change wasn’t saved on this device. Choose Try Again.';
+    expect(screen.getByRole('alert', { name: unsaved })).toBeOnTheScreen();
+    expect(announce.mock.calls).toStrictEqual([[unsaved]]);
+    storage.refusing = false;
+    await fireEvent.press(screen.getByRole('button', { name: 'Try Again' }));
+    expect(store.listDensity(defaultProfile)).toBe('compact');
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 });
 

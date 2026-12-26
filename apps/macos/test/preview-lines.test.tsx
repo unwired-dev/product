@@ -3,7 +3,8 @@ import type { ReactNode } from 'react';
 
 import { fixtureMessages } from '@private-email/mail-core';
 import { createInboxPreferences } from '@private-email/mail-core/inbox-preferences';
-import { fireEvent, render } from '@testing-library/react-native';
+import { fireEvent, render, screen } from '@testing-library/react-native';
+import { AccessibilityInfo } from 'react-native';
 
 import { MessageRow } from '../src/inbox-rows.tsx';
 import { ProfileScope } from '../src/mailbox.tsx';
@@ -15,8 +16,9 @@ import { chooseMenuItem, menuItems } from './native-menu.ts';
 
 const [message] = fixtureMessages;
 
-// Inbox preferences kept in memory for one signed-in Product Account, without Private Sync.
-const preferences = () => {
+// Inbox preferences kept in memory for one signed-in Product Account, without Private Sync. While
+// `refusing`, storage refuses each write.
+const preferences = (storage = { refusing: false }) => {
   const kept: { revision: number; document: string | null } = {
     revision: 0,
     document: null,
@@ -25,6 +27,11 @@ const preferences = () => {
     openInboxPreferences: () =>
       Promise.resolve({ owner: 'account-1', ...kept }),
     commitInboxPreferences: (owner, revision, document) => {
+      if (storage.refusing) {
+        return Promise.reject(
+          Object.assign(new Error('locked'), { code: 'locked' }),
+        );
+      }
       Object.assign(kept, { revision: revision + 1, document });
       return Promise.resolve({ owner, revision: kept.revision });
     },
@@ -44,6 +51,32 @@ const preferences = () => {
 };
 
 describe('settings › Appearance › Message list', () => {
+  it('says a choice was not saved on this device and saves it on Try Again', async () => {
+    expect.hasAssertions();
+    jest.spyOn(console, 'error').mockReturnValue(undefined);
+    const announce = jest.mocked(AccessibilityInfo.announceForAccessibility);
+    announce.mockClear();
+    const storage = { refusing: true };
+    const store = preferences(storage);
+    await render(
+      <InboxPreferencesContext value={store}>
+        <PreviewLinesSettings profiles={['default']} />
+      </InboxPreferencesContext>,
+    );
+    await fireEvent.press(
+      screen.getByRole('button', { name: 'Preview lines' }),
+    );
+    await chooseMenuItem('3 Lines');
+    const unsaved =
+      'Your change wasn’t saved on this device. Choose Try Again.';
+    await expect(screen.findByText(unsaved)).resolves.toBeOnTheScreen();
+    expect(announce.mock.calls).toStrictEqual([[unsaved]]);
+    storage.refusing = false;
+    await fireEvent.press(screen.getByRole('button', { name: 'Try Again' }));
+    expect(store.previewLines('default')).toBe(3);
+    expect(screen.queryByText(unsaved)).toBeNull();
+  });
+
   it("sets every Profile's preview lines, which their rows show", async () => {
     expect.hasAssertions();
     const store = preferences();

@@ -17,12 +17,12 @@ import { PopUp } from './composer-controls.tsx';
 import { Label } from './label.tsx';
 import { useLocalization } from './localization.ts';
 import { notifications } from './registration.ts';
-import { SettingsGroup, SettingsRow } from './settings.tsx';
+import { SettingsGroup, SettingsRow, useSavedChoice } from './settings.tsx';
 import { textStyles, usePalette } from './theme.ts';
 
 type NotificationSettingsStore = Omit<typeof notifications, 'arrived'>;
 
-const NotificationsContext =
+export const NotificationsContext =
   createContext<NotificationSettingsStore>(notifications);
 
 type DeviceSettings = ReturnType<NotificationSettingsStore['getSnapshot']>;
@@ -156,6 +156,7 @@ function Profiles({
 }) {
   const { t } = useLocalization();
   const colors = usePalette();
+  const { save, unsaved } = useSavedChoice();
   if (settings === undefined || settings.authorization === 'undetermined') {
     return null;
   }
@@ -178,12 +179,15 @@ function Profiles({
               value={!settings.badgeSoundOff.includes(profile)}
               trackColor={{ false: colors.fillTrack, true: colors.accentFill }}
               onValueChange={(on) => {
-                void device.setProfileBadgeSound(account, profile, on);
+                void save(() =>
+                  device.setProfileBadgeSound(account, profile, on),
+                );
               }}
             />
           </SettingsRow>
         );
       })}
+      {unsaved}
     </SettingsGroup>
   );
 }

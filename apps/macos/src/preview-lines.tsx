@@ -6,7 +6,7 @@ import { createContext, use, useEffect, useSyncExternalStore } from 'react';
 import { PopUp } from './composer-controls.tsx';
 import { useLocalization } from './localization.ts';
 import { inboxPreferences } from './registration.ts';
-import { SettingsGroup, SettingsRow } from './settings.tsx';
+import { SettingsGroup, SettingsRow, useSavedChoice } from './settings.tsx';
 
 export const InboxPreferencesContext = createContext(inboxPreferences);
 const choices: readonly PreviewLines[] = [0, 1, 2, 3];
@@ -32,6 +32,7 @@ export function PreviewLinesSettings({
   const { t } = useLocalization();
   const store = use(InboxPreferencesContext);
   const lines = usePreviewLines(defaultProfile);
+  const { save, unsaved } = useSavedChoice();
   // Settings can open before the Inbox, which otherwise reads the kept choice.
   useEffect(() => {
     void store.load();
@@ -53,11 +54,12 @@ export function PreviewLinesSettings({
             title: title(count),
             checked: count === lines,
             run: () => {
-              void store.setPreviewLines(profiles, count);
+              void save(() => store.setPreviewLines(profiles, count));
             },
           }))}
         />
       </SettingsRow>
+      {unsaved}
     </SettingsGroup>
   );
 }

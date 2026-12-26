@@ -269,16 +269,23 @@ const settingsOf = (request: () => Promise<unknown>) =>
       ),
     ),
   );
-const logged = (
+// Whether `effect` succeeded; a failure is logged with `message`.
+const succeeded = (
   message: string,
   effect: Effect.Effect<unknown, NotificationNativeFailure>,
 ) =>
   effect.pipe(
-    Effect.asVoid,
+    Effect.as(true),
     Effect.catchTag('NotificationNativeFailure', ({ cause }) =>
-      Effect.logError(message, rejectionDiagnostic(cause)),
+      Effect.logError(message, rejectionDiagnostic(cause)).pipe(
+        Effect.as(false),
+      ),
     ),
   );
+const logged = (
+  message: string,
+  effect: Effect.Effect<unknown, NotificationNativeFailure>,
+) => succeeded(message, effect).pipe(Effect.asVoid);
 
 // What the App Icon Badge counts: Registration, and every connection whose Inbox can open.
 type BadgeSources = Readonly<{
@@ -379,13 +386,13 @@ export function createNotifications(
   // that Product Account does not run either.
   const requests = Semaphore.makeUnsafe(1);
   let account = 0;
-  const queued = (
+  const settled = (
     request: () => Promise<unknown>,
     failure: string,
     owned = false,
   ) => {
     const made = account;
-    return logged(
+    return succeeded(
       failure,
       requests.withPermit(
         Effect.suspend(() =>
@@ -404,6 +411,8 @@ export function createNotifications(
       ),
     );
   };
+  const queued = (request: () => Promise<unknown>, failure: string) =>
+    settled(request, failure).pipe(Effect.asVoid);
   const update = (request: () => Promise<unknown>, failure: string) =>
     runLogged(queued(request, failure));
   const read = () =>
@@ -441,9 +450,10 @@ export function createNotifications(
         () => native.setNotificationSound(sound),
         'The New Mail Sound choice could not be saved:',
       ),
+    // Resolves false when this device could not save the choice.
     setProfileBadgeSound: (owner: string, profile: string, on: boolean) =>
       runLogged(
-        queued(
+        settled(
           () => native.setNotificationProfile(owner, profile, on),
           'A Profile Badge and sound choice could not be saved:',
           true,
