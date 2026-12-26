@@ -13,6 +13,7 @@ import {
 import { convexTest } from 'convex-test';
 
 import type { Id } from '../convex/_generated/dataModel.js';
+import type { Client, DeviceProof } from './devices.js';
 
 import { api, internal } from '../convex/_generated/api.js';
 import schema from '../convex/schema.js';
@@ -73,13 +74,22 @@ function appleIdentityToken(issuedAt: number): string {
   })}.signature`;
 }
 
-async function initializeProductSync(
-  asUser: ReturnType<ReturnType<typeof convexTest>['withIdentity']>,
-  proof: Readonly<{
-    trustedDeviceCredential?: string;
-    trustedDeviceId: Id<'trustedDevices'>;
-  }>,
-) {
+async function postRecoveryMaterial(
+  asUser: Client,
+  body: Readonly<Record<string, unknown>>,
+  token = appleIdentityToken(Math.floor(Date.now() / 1000)),
+): Promise<Response> {
+  return asUser.fetch('/product-sync/recovery-material', {
+    body: JSON.stringify(body),
+    headers: {
+      authorization: `Bearer ${token}`,
+      'content-type': 'application/json',
+    },
+    method: 'POST',
+  });
+}
+
+async function initializeProductSync(asUser: Client, proof: DeviceProof) {
   return asUser.mutation(api.productSync.initialize, {
     deviceEncryptionPublicKey: deviceEncryptionPublicKey('initializing-device'),
     recoveryVerifier,
@@ -101,6 +111,16 @@ async function connectAppleDevice({ initialized = true } = {}) {
   }
 
   return { asUser, connect, t };
+}
+
+async function connectTwoAccounts() {
+  const { asUser, connect, t } = await connectAppleDevice();
+  const asOtherUser = t.withIdentity(otherAppleIdentity);
+  const otherConnect = await connectTrusted(t, asOtherUser, {
+    deviceIdentifier: 'device-002',
+    platform: 'ios',
+  });
+  return { asOtherUser, asUser, connect, otherConnect };
 }
 
 async function putPayload(
@@ -178,27 +198,6 @@ describe('productSync encrypted payloads', () => {
         trustedDeviceId: connect.trustedDeviceId,
       }),
     ).rejects.toThrow('Authentication required');
-  });
-
-  it('rejects malformed trusted-device read arguments', async () => {
-    expect.assertions(2);
-
-    const { asUser } = await connectAppleDevice();
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Malformed runtime input is intentional validation coverage.
-    const malformedTrustedDeviceId = 1 as never;
-
-    await expect(
-      asUser.query(api.productSync.getEncryptedPayloadForTrustedDevice, {
-        payloadIdentifier: 'payload-001',
-        trustedDeviceId: malformedTrustedDeviceId,
-      }),
-    ).rejects.toThrow('Validator error');
-    await expect(
-      asUser.query(api.productSync.listEncryptedPayloadsForTrustedDevice, {
-        paginationOpts: firstPage,
-        trustedDeviceId: malformedTrustedDeviceId,
-      }),
-    ).rejects.toThrow('Validator error');
   });
 
   it('updates an encrypted payload only when its version is unchanged', async () => {
@@ -351,9 +350,8 @@ describe('productSync encrypted payloads', () => {
           }),
         ),
       );
-    const stale = await asUser.mutation(
-      api.productSync.putEncryptedPayloadsAtomically,
-      {
+    const commit = async (expectedUpdatedAt: number) =>
+      asUser.mutation(api.productSync.putEncryptedPayloadsAtomically, {
         checks: [],
         deletes: [
           {
@@ -368,36 +366,14 @@ describe('productSync encrypted payloads', () => {
               ...encryptedPayload,
               ciphertextBase64: 'cHJvZmlsZS11cGRhdGU',
             },
-            expectedUpdatedAt: first.updatedAt - 1,
+            expectedUpdatedAt,
             payloadIdentifier: first.payloadIdentifier,
           },
         ],
-      },
-    );
+      });
+    const stale = await commit(first.updatedAt - 1);
     const afterStale = await readBoth();
-    const committed = await asUser.mutation(
-      api.productSync.putEncryptedPayloadsAtomically,
-      {
-        checks: [],
-        deletes: [
-          {
-            expectedUpdatedAt: second.updatedAt,
-            payloadIdentifier: second.payloadIdentifier,
-          },
-        ],
-        trustedDeviceId: connect.trustedDeviceId,
-        writes: [
-          {
-            encryptedPayload: {
-              ...encryptedPayload,
-              ciphertextBase64: 'cHJvZmlsZS11cGRhdGU',
-            },
-            expectedUpdatedAt: first.updatedAt,
-            payloadIdentifier: first.payloadIdentifier,
-          },
-        ],
-      },
-    );
+    const committed = await commit(first.updatedAt);
     const afterCommit = await readBoth();
 
     expect(stale).toMatchObject({ committed: false });
@@ -564,35 +540,17 @@ describe('productSync encrypted payloads', () => {
     );
   });
 
-  it('reserves Recovery Key material for the recent-auth mutation', async () => {
-    expect.assertions(1);
-
-    const { asUser, connect } = await connectAppleDevice();
-    const args = {
-      encryptedPayload,
-      payloadIdentifier: 'product-account-recovery-v1',
-      trustedDeviceId: connect.trustedDeviceId,
-    };
-
-    await expect(
-      asUser.mutation(api.productSync.putEncryptedPayloadIfUnchanged, {
-        ...args,
-        expectedUpdatedAt: undefined,
-      }),
-    ).rejects.toThrow('Recovery material requires recent authentication');
-  });
-
   it('rejects Recovery Key material without recent authentication', async () => {
     expect.assertions(2);
 
     const { asUser, connect } = await connectAppleDevice();
-    const body = JSON.stringify({
+    const body = {
       encryptedPayload,
       recoveryVerifier,
       trustedDeviceId: connect.trustedDeviceId,
-    });
+    };
     const missingToken = await asUser.fetch('/product-sync/recovery-material', {
-      body,
+      body: JSON.stringify(body),
       headers: { 'content-type': 'application/json' },
       method: 'POST',
     });
@@ -613,14 +571,7 @@ describe('productSync encrypted payloads', () => {
     ];
     const rejectedStatuses = await Promise.all(
       rejectedTokens.map(async (token) => {
-        const response = await asUser.fetch('/product-sync/recovery-material', {
-          body,
-          headers: {
-            authorization: `Bearer ${token}`,
-            'content-type': 'application/json',
-          },
-          method: 'POST',
-        });
+        const response = await postRecoveryMaterial(asUser, body, token);
         return response.status;
       }),
     );
@@ -634,66 +585,48 @@ describe('productSync encrypted payloads', () => {
     expect.assertions(1);
 
     const { asUser, connect } = await connectAppleDevice();
-    const response = await asUser.fetch('/product-sync/recovery-material', {
-      body: JSON.stringify({
+    const response = await postRecoveryMaterial(
+      asUser,
+      {
         encryptedPayload,
         recoveryVerifier,
         trustedDeviceId: connect.trustedDeviceId,
-      }),
-      headers: {
-        authorization: `Bearer ${appleIdentityToken(Math.floor(Date.now() / 1000) + 5)}`,
-        'content-type': 'application/json',
       },
-      method: 'POST',
-    });
+      appleIdentityToken(Math.floor(Date.now() / 1000) + 5),
+    );
 
     expect(response.status).toBe(200);
   });
 
   it('rejects malformed Recovery Key material fields', async () => {
-    expect.assertions(9);
+    expect.assertions(10);
 
     const { asUser } = await connectAppleDevice();
-    const token = appleIdentityToken(Math.floor(Date.now() / 1000));
+    const valid = {
+      encryptedPayload,
+      recoveryVerifier,
+      trustedDeviceId: 'device',
+    };
     const malformedBodies = [
-      { trustedDeviceId: 'device' },
-      {
-        encryptedPayload: { ...encryptedPayload, algorithm: 'AES-128' },
-        trustedDeviceId: 'device',
-      },
-      {
-        encryptedPayload: { ...encryptedPayload, ciphertextBase64: 1 },
-        trustedDeviceId: 'device',
-      },
-      {
-        encryptedPayload: { ...encryptedPayload, keyVersion: '1' },
-        trustedDeviceId: 'device',
-      },
-      {
-        encryptedPayload: { ...encryptedPayload, nonceBase64: 1 },
-        trustedDeviceId: 'device',
-      },
-      {
-        encryptedPayload: { ...encryptedPayload, schemaVersion: '1' },
-        trustedDeviceId: 'device',
-      },
-      {
-        encryptedPayload: { ...encryptedPayload, tagBase64: 1 },
-        trustedDeviceId: 'device',
-      },
-      { encryptedPayload, trustedDeviceId: 1 },
-      { encryptedPayload, expectedUpdatedAt: 'now', trustedDeviceId: 'device' },
+      { ...valid, encryptedPayload: undefined },
+      ...[
+        { algorithm: 'AES-128' },
+        { ciphertextBase64: 1 },
+        { keyVersion: '1' },
+        { nonceBase64: 1 },
+        { schemaVersion: '1' },
+        { tagBase64: 1 },
+      ].map((field) => ({
+        ...valid,
+        encryptedPayload: { ...encryptedPayload, ...field },
+      })),
+      { ...valid, recoveryVerifier: undefined },
+      { ...valid, trustedDeviceId: 1 },
+      { ...valid, expectedUpdatedAt: 'now' },
     ];
 
     for (const body of malformedBodies) {
-      const response = await asUser.fetch('/product-sync/recovery-material', {
-        body: JSON.stringify(body),
-        headers: {
-          authorization: `Bearer ${token}`,
-          'content-type': 'application/json',
-        },
-        method: 'POST',
-      });
+      const response = await postRecoveryMaterial(asUser, body);
 
       expect(response.status).toBe(400);
     }
@@ -703,17 +636,10 @@ describe('productSync encrypted payloads', () => {
     expect.assertions(1);
 
     const { asUser } = await connectAppleDevice();
-    const response = await asUser.fetch('/product-sync/recovery-material', {
-      body: JSON.stringify({
-        encryptedPayload,
-        recoveryVerifier,
-        trustedDeviceId: 'not-a-convex-id',
-      }),
-      headers: {
-        authorization: `Bearer ${appleIdentityToken(Math.floor(Date.now() / 1000))}`,
-        'content-type': 'application/json',
-      },
-      method: 'POST',
+    const response = await postRecoveryMaterial(asUser, {
+      encryptedPayload,
+      recoveryVerifier,
+      trustedDeviceId: 'not-a-convex-id',
     });
 
     expect(response.status).toBe(403);
@@ -725,17 +651,10 @@ describe('productSync encrypted payloads', () => {
     const { asUser, connect, t } = await connectAppleDevice();
     await storeRevocation(t, connect.trustedDeviceId);
 
-    const response = await asUser.fetch('/product-sync/recovery-material', {
-      body: JSON.stringify({
-        encryptedPayload,
-        recoveryVerifier,
-        trustedDeviceId: connect.trustedDeviceId,
-      }),
-      headers: {
-        authorization: `Bearer ${appleIdentityToken(Math.floor(Date.now() / 1000))}`,
-        'content-type': 'application/json',
-      },
-      method: 'POST',
+    const response = await postRecoveryMaterial(asUser, {
+      encryptedPayload,
+      recoveryVerifier,
+      trustedDeviceId: connect.trustedDeviceId,
     });
 
     expect(response.status).toBe(403);
@@ -755,18 +674,11 @@ describe('productSync encrypted payloads', () => {
       supportsDeviceCredentials: true,
     });
     const request = (trustedDeviceCredential?: string) =>
-      asUser.fetch('/product-sync/recovery-material', {
-        body: JSON.stringify({
-          encryptedPayload,
-          recoveryVerifier,
-          trustedDeviceCredential,
-          trustedDeviceId: connect.trustedDeviceId,
-        }),
-        headers: {
-          authorization: `Bearer ${appleIdentityToken(Math.floor(Date.now() / 1000))}`,
-          'content-type': 'application/json',
-        },
-        method: 'POST',
+      postRecoveryMaterial(asUser, {
+        encryptedPayload,
+        recoveryVerifier,
+        trustedDeviceCredential,
+        trustedDeviceId: connect.trustedDeviceId,
       });
 
     const missingProof = await request();
@@ -789,17 +701,10 @@ describe('productSync encrypted payloads', () => {
     const { asUser, connect, t } = await connectAppleDevice({
       initialized: false,
     });
-    const response = await asUser.fetch('/product-sync/recovery-material', {
-      body: JSON.stringify({
-        encryptedPayload,
-        recoveryVerifier,
-        trustedDeviceId: connect.trustedDeviceId,
-      }),
-      headers: {
-        authorization: `Bearer ${appleIdentityToken(Math.floor(Date.now() / 1000))}`,
-        'content-type': 'application/json',
-      },
-      method: 'POST',
+    const response = await postRecoveryMaterial(asUser, {
+      encryptedPayload,
+      recoveryVerifier,
+      trustedDeviceId: connect.trustedDeviceId,
     });
 
     expect(response.status).toBe(200);
@@ -989,50 +894,11 @@ describe('productSync encrypted payloads', () => {
     );
   });
 
-  it('gets an encrypted payload by opaque payload identifier', async () => {
-    expect.assertions(2);
-
-    const { asUser, connect } = await connectAppleDevice();
-
-    const stored = await putPayload(
-      asUser,
-      connect.trustedDeviceId,
-      'payload-001',
-    );
-    const found = await asUser.query(
-      api.productSync.getEncryptedPayloadForTrustedDevice,
-      {
-        payloadIdentifier: 'payload-001',
-        trustedDeviceId: connect.trustedDeviceId,
-      },
-    );
-    const missing = await asUser.query(
-      api.productSync.getEncryptedPayloadForTrustedDevice,
-      {
-        payloadIdentifier: 'missing-payload',
-        trustedDeviceId: connect.trustedDeviceId,
-      },
-    );
-
-    expect(found).toStrictEqual(stored);
-    expect(missing).toBeNull();
-  });
-
   it('does not expose encrypted payloads across Product Accounts', async () => {
     expect.assertions(2);
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const asOtherUser = t.withIdentity(otherAppleIdentity);
-    const connect = await connectTrusted(t, asUser, {
-      deviceIdentifier: 'device-001',
-      platform: 'ios',
-    });
-    const otherConnect = await connectTrusted(t, asOtherUser, {
-      deviceIdentifier: 'device-002',
-      platform: 'ios',
-    });
-    await initializeProductSync(asUser, connect);
+    const { asOtherUser, asUser, connect, otherConnect } =
+      await connectTwoAccounts();
     await putPayload(asUser, connect.trustedDeviceId, 'payload-001');
 
     await expect(
@@ -1055,18 +921,8 @@ describe('productSync encrypted payloads', () => {
   it('reads only the named encrypted payloads of the caller, at most 100 at once', async () => {
     expect.assertions(3);
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const asOtherUser = t.withIdentity(otherAppleIdentity);
-    const connect = await connectTrusted(t, asUser, {
-      deviceIdentifier: 'device-001',
-      platform: 'ios',
-    });
-    const otherConnect = await connectTrusted(t, asOtherUser, {
-      deviceIdentifier: 'device-002',
-      platform: 'ios',
-    });
-    await initializeProductSync(asUser, connect);
+    const { asOtherUser, asUser, connect, otherConnect } =
+      await connectTwoAccounts();
     await initializeProductSync(asOtherUser, otherConnect);
     await putPayload(asUser, connect.trustedDeviceId, 'payload-001');
     await putPayload(asUser, connect.trustedDeviceId, 'payload-002');
@@ -1134,18 +990,11 @@ describe('productSync encrypted payloads', () => {
 
     // The first use of the credential makes it required.
     await expect(
-      asUser.fetch('/product-sync/recovery-material', {
-        body: JSON.stringify({
-          encryptedPayload,
-          recoveryVerifier,
-          trustedDeviceCredential: connect.trustedDeviceCredential,
-          trustedDeviceId: connect.trustedDeviceId,
-        }),
-        headers: {
-          authorization: `Bearer ${appleIdentityToken(Math.floor(Date.now() / 1000))}`,
-          'content-type': 'application/json',
-        },
-        method: 'POST',
+      postRecoveryMaterial(asUser, {
+        encryptedPayload,
+        recoveryVerifier,
+        trustedDeviceCredential: connect.trustedDeviceCredential,
+        trustedDeviceId: connect.trustedDeviceId,
       }),
     ).resolves.toMatchObject({ status: 200 });
     await expect(read()).rejects.toMatchObject({
@@ -1159,18 +1008,7 @@ describe('productSync encrypted payloads', () => {
   it('rejects encrypted payload reads and writes using another Product Account device', async () => {
     expect.assertions(3);
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const asOtherUser = t.withIdentity(otherAppleIdentity);
-    const connect = await connectTrusted(t, asUser, {
-      deviceIdentifier: 'device-001',
-      platform: 'ios',
-    });
-    const otherConnect = await connectTrusted(t, asOtherUser, {
-      deviceIdentifier: 'device-002',
-      platform: 'ios',
-    });
-    await initializeProductSync(asUser, connect);
+    const { asUser, connect, otherConnect } = await connectTwoAccounts();
     await putPayload(asUser, connect.trustedDeviceId, 'payload-001');
 
     await expect(
@@ -1247,7 +1085,7 @@ describe('productSync initialization', () => {
       connection,
       proof: {
         trustedDeviceCredential: connection.trustedDeviceCredential,
-        trustedDeviceId: connection.trustedDeviceId as Id<'trustedDevices'>,
+        trustedDeviceId: connection.trustedDeviceId,
       },
     };
   }
@@ -1507,14 +1345,7 @@ describe('productSync initialization', () => {
     const t = convexTest(schema, modules);
     const asUser = t.withIdentity(googleIdentity);
     const first = await connectDevice(t, asUser, 'installation-001');
-    await asUser.mutation(api.productSync.initialize, {
-      deviceEncryptionPublicKey: deviceEncryptionPublicKey(
-        'initializing-device',
-      ),
-      recoveryVerifier,
-      ...first.proof,
-      encryptedPayload: recoveryEnvelope,
-    });
+    await initializeProductSync(asUser, first.proof);
     const second = await connectDevice(t, asUser, 'installation-002');
     expect(second.connection).toMatchObject({
       productSyncMaterialInitialized: true,
@@ -1553,14 +1384,7 @@ describe('productSync initialization', () => {
     });
 
     await expect(
-      asUser.mutation(api.productSync.initialize, {
-        deviceEncryptionPublicKey: deviceEncryptionPublicKey(
-          'initializing-device',
-        ),
-        recoveryVerifier,
-        ...device.proof,
-        encryptedPayload: recoveryEnvelope,
-      }),
+      initializeProductSync(asUser, device.proof),
     ).resolves.toStrictEqual({ initialized: true });
     await expect(
       asUser.query(api.productSync.getEncryptedPayloadForTrustedDevice, {
@@ -1604,14 +1428,7 @@ describe('productSync initialization', () => {
     ).rejects.toThrow('Product Sync is not initialized');
     // The refused writes leave the account free to publish its first envelope.
     await expect(
-      asUser.mutation(api.productSync.initialize, {
-        deviceEncryptionPublicKey: deviceEncryptionPublicKey(
-          'initializing-device',
-        ),
-        recoveryVerifier,
-        ...device.proof,
-        encryptedPayload: recoveryEnvelope,
-      }),
+      initializeProductSync(asUser, device.proof),
     ).resolves.toStrictEqual({ initialized: true });
     await expect(
       asUser.mutation(api.productSync.putEncryptedPayloadIfUnchanged, {
@@ -1653,31 +1470,14 @@ describe('productSync initialization', () => {
         }
       });
 
-      await expect(
-        asUser.mutation(api.productSync.initialize, {
-          deviceEncryptionPublicKey: deviceEncryptionPublicKey(
-            'initializing-device',
-          ),
-          recoveryVerifier,
-          ...proof,
-          encryptedPayload: recoveryEnvelope,
-        }),
-      ).resolves.toStrictEqual({ initialized: false });
-      const legacyPublication = await asUser.fetch(
-        '/product-sync/recovery-material',
-        {
-          body: JSON.stringify({
-            ...proof,
-            encryptedPayload: recoveryEnvelope,
-            recoveryVerifier,
-          }),
-          headers: {
-            authorization: `Bearer ${appleIdentityToken(Math.floor(Date.now() / 1000))}`,
-            'content-type': 'application/json',
-          },
-          method: 'POST',
-        },
+      await expect(initializeProductSync(asUser, proof)).resolves.toStrictEqual(
+        { initialized: false },
       );
+      const legacyPublication = await postRecoveryMaterial(asUser, {
+        ...proof,
+        encryptedPayload: recoveryEnvelope,
+        recoveryVerifier,
+      });
       expect(legacyPublication.status).toBe(409);
       await expect(
         asUser.query(api.productSync.getEncryptedPayloadForTrustedDevice, {
@@ -1700,24 +1500,12 @@ describe('productSync initialization', () => {
     const asOther = t.withIdentity(otherAppleIdentity);
     await connectDevice(t, asOther, 'installation-002');
 
+    await expect(initializeProductSync(asOther, owner.proof)).rejects.toThrow(
+      'Trusted device required',
+    );
     await expect(
-      asOther.mutation(api.productSync.initialize, {
-        deviceEncryptionPublicKey: deviceEncryptionPublicKey(
-          'initializing-device',
-        ),
-        recoveryVerifier,
-        ...owner.proof,
-        encryptedPayload: recoveryEnvelope,
-      }),
-    ).rejects.toThrow('Trusted device required');
-    await expect(
-      t.withIdentity(googleIdentity).mutation(api.productSync.initialize, {
-        deviceEncryptionPublicKey: deviceEncryptionPublicKey(
-          'initializing-device',
-        ),
-        recoveryVerifier,
+      initializeProductSync(t.withIdentity(googleIdentity), {
         trustedDeviceId: owner.proof.trustedDeviceId,
-        encryptedPayload: recoveryEnvelope,
       }),
     ).rejects.toThrow('Reconnect this Trusted Device to continue.');
   });

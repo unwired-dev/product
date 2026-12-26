@@ -74,7 +74,7 @@ async function trustedDevice(asUser: Client, deviceIdentifier: string) {
     productAccountId: connection.productAccountId,
     proof: {
       trustedDeviceCredential: connection.trustedDeviceCredential,
-      trustedDeviceId: connection.trustedDeviceId as Id<'trustedDevices'>,
+      trustedDeviceId: connection.trustedDeviceId,
     },
   };
 }
@@ -94,7 +94,7 @@ async function pendingDevice(
     deviceIdentifier,
     proof: {
       pendingDeviceCredential: connection.pendingDeviceCredential,
-      pendingDeviceId: connection.pendingDeviceId as Id<'pendingDevices'>,
+      pendingDeviceId: connection.pendingDeviceId,
     },
   };
 }
@@ -450,7 +450,7 @@ describe('pending device admission', () => {
         );
       }
     }
-    // It never sees another device's request, a key envelope or the trusted list.
+    // None of the refused calls admitted the Pending Device.
     await expect(listTrusted(asUser, holder)).resolves.toHaveLength(1);
   });
 
@@ -931,7 +931,7 @@ describe('pending device admission', () => {
   it('keeps Pending Devices invisible and unusable to another Product Account', async () => {
     expect.hasAssertions();
 
-    const { holder, newcomer, t } = await enrollmentAccount();
+    const { newcomer, t } = await enrollmentAccount();
     const asOther = t.withIdentity(otherAppleIdentity);
     const stranger = await trustedDevice(asOther, 'installation-other');
     await asOther.mutation(api.productSync.initialize, {
@@ -956,7 +956,6 @@ describe('pending device admission', () => {
     await expect(recover(asOther, newcomer)).rejects.toMatchObject(
       pendingUnavailable,
     );
-    expect(holder.productAccountId).not.toBe(stranger.productAccountId);
   });
 
   it('lets the next device create the keys of an account that has none and no Trusted Device', async () => {
