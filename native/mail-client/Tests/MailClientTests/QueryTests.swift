@@ -3174,7 +3174,9 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
           == padded.replacing(/\b0(?=\d[:.]\d\d)/, with: ""))
       #expect(message.readerTime(catalog, short: true) == time)
       #expect(message.listTime(catalog) == time)
-      #expect(catalog.rowDate(date, now: date).visible == time)
+      let row = catalog.rowDate(date, now: date)
+      #expect(row.visible == time && row.spoken.contains(time))
+      #expect(!row.spoken.contains(/\b0\d[:.]/))
     }
   }
 

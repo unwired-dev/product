@@ -128,7 +128,7 @@ extension InterfaceCatalog {
       return Int(floor(seconds / 86_400))
     }
     var style = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: zone)
-    let spoken = date.formatted(style.weekday(.wide).year().month(.wide).day().hour().minute())
+    let spoken = clock(date, on: style.weekday(.wide).year().month(.wide).day())
     switch localDay(now) - localDay(date) {
     case ...0: return (clock(date, zone: zone), spoken)
     case 1: return (text("inbox.yesterday"), spoken)

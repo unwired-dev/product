@@ -416,6 +416,38 @@ extension Gmail: GmailSource {
     #expect(notice(shown)?.detail.hasSuffix("Ask Lena to send it again.") == true)
     #expect(!shown.0.invites("from@example.org"))
   }
+
+  // Britain writes 09:00. The card leaves the hour unpadded, in both time zones.
+  let british = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  try FileManager.default.createDirectory(at: british, withIntermediateDirectories: false)
+  defer { try? FileManager.default.removeItem(at: british) }
+  try Data(#"[{"code":"en_GB","name":"Test"}]"#.utf8)
+    .write(to: british.appending(path: "languages.json"))
+  try FileManager.default.copyItem(
+    at: directory.appending(path: "en.json"), to: british.appending(path: "en_GB.json"))
+  let padding = InterfaceCatalog(directory: british, defaults: defaults)
+  padding.override = "en_GB"
+  func early(_ extra: String) throws -> (event: Invitation, summary: InvitationSummary) {
+    let event = try Invitation(
+      source.replacing("T130000", with: "T080000")
+        .replacing("DURATION:PT1H", with: "DURATION:PT1H" + extra))
+    return (event, InvitationSummary(event, catalog: padding, device: prague))
+  }
+  #expect(try early(rule + "7").summary.time.when == "Fridays, 9:00–10:00")
+  let morning = try early("")
+  #expect(morning.summary.time.when.hasSuffix(", 9:00–10:00"))
+  #expect(morning.summary.time.organizerTime?.hasSuffix(" in Lisbon: 8:00–9:00.") == true)
+  let sent = try #require(
+    Calendar.current.date(bySettingHour: 9, minute: 41, second: 0, of: .now))
+  let answer = try JSONDecoder().decode(
+    InvitationRecord.self,
+    from: Data(
+      #"{"uid":"u","sequence":0,"choice":"accepted","kind":"sent","at":\#(sent.timeIntervalSince1970 * 1000)}"#
+        .utf8))
+  let confirmed = InvitationResponse(status: .sent(answer), provider: .gmail).notice(
+    morning.event, summary: morning.summary, mailbox: "from@example.org", provider: "Gmail",
+    catalog: padding)
+  #expect(confirmed?.detail.contains(" at 9:41.") == true)
 }
 
 @Test @MainActor func invitationCardReportsEachOutboxState() async throws {
