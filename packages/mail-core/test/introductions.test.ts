@@ -17,10 +17,6 @@ const tomas = { name: 'Tomáš Král', address: 'tomas@example.invalid' };
 const lena = { name: 'Lena Fischer', address: 'lena@example.invalid' };
 
 type Headers = NonNullable<BodyDocument['headers']>;
-const received = (subject: string, headers: Headers) => ({
-  subject,
-  headers,
-});
 
 // The Reply All Draft the reader opens for a message.
 const replyAll = (subject: string, headers: Headers): Draft =>
@@ -55,7 +51,7 @@ describe('thank and Reply', () => {
       to: 'Mara Novak <MARA@example.invalid>',
       cc: 'Lena Fischer <lena@example.invalid>, Jonas <jonas@example.invalid>',
     };
-    const introduction = introductionOf(received(subject, headers), own);
+    const introduction = introductionOf({ subject, headers }, own);
     expect(introduction).toStrictEqual({
       introducers: [
         { name: 'Ondřej Beneš', address: 'ondrej@example.invalid' },
@@ -105,7 +101,7 @@ describe('thank and Reply', () => {
       to: 'mara.novak@example.invalid',
       cc: '"Beneš, Ondřej" <ondrej@example.invalid>, Tomáš Král <tomas@example.invalid>, Ondrej@Example.invalid',
     };
-    expect(introductionOf(received(subject, headers), own)).toStrictEqual({
+    expect(introductionOf({ subject, headers }, own)).toStrictEqual({
       introducers: [ondrej, tomas],
       introduced: lena,
     });
@@ -134,7 +130,7 @@ describe('thank and Reply', () => {
       string,
       Partial<Headers>?,
     ]) =>
-      introductionOf(received(subject, { ...headers, ...changed }), own) !==
+      introductionOf({ subject, headers: { ...headers, ...changed } }, own) !==
       undefined;
     const intro = 'Intro: Mara, meet Lena';
     const cases: ReadonlyArray<readonly [string, Partial<Headers>?]> = [

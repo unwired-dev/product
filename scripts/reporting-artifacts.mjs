@@ -14,8 +14,6 @@ import { parseArgs } from 'node:util';
 import * as Option from 'effect/Option';
 import * as Schema from 'effect/Schema';
 
-const cliVersion = '0.18.10';
-const cliRevision = 'e519ba6304903b31e5e3d74c6d1a5fe9a96c745e';
 const decodeJson = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
 );
@@ -174,7 +172,6 @@ function prepareHermes(options) {
     prepared,
     metadata: {
       canonical,
-      chunkId: canonical,
       bytecodeSha256: digest(bytecode),
       composedMapSha256: digest(sourceMapBytes),
     },
@@ -244,12 +241,6 @@ function main() {
       build: options.build,
       ...hermes?.metadata,
       nativeIds,
-      cli: {
-        version: cliVersion,
-        revision: cliRevision,
-        requirement:
-          'Build from this revision with POSTHOG_API_TOKEN absent; distributed binaries have separate built-in telemetry.',
-      },
       uploadCommands: [
         ...(hermes
           ? [
@@ -278,8 +269,6 @@ function main() {
           ...release,
         ],
       ],
-      qualification:
-        'pending: verify stack resolution against this archive in issue #1050',
     };
     writeFileSync(
       path.join(output, 'manifest.json'),

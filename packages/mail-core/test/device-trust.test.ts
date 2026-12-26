@@ -18,7 +18,6 @@ const decodeDevices = Schema.decodeUnknownOption(
 );
 describe('device trust', () => {
   /* oxlint-disable vitest/max-expects -- Each journey proves one enrollment, recovery or removal path end to end. */
-  // Replaces ProductSyncTests.trustedDeviceApprovalUnlocksANewDeviceWithoutReplacingAccountKeys.
   it('approves a new device only with the code it shows and never replaces the account keys', async () => {
     expect.hasAssertions();
     const { flow, sync, google, backend, keys, ring, install } = setup();
@@ -145,8 +144,6 @@ describe('device trust', () => {
     });
   });
 
-  // Replaces the device lists of the retired "lists other Trusted Devices and the newest
-  // enrollment request …" test.
   it('lists the newest enrollment request and the Trusted Devices with what each reported', async () => {
     expect.hasAssertions();
     const { flow, sync, trustedDevice, createKeys, install, recovered } =
@@ -282,8 +279,6 @@ describe('device trust', () => {
     expect(asked).not.toHaveProperty('approvalSignIn');
   });
 
-  // Replaces ProductSyncTests.recoveryKeyUnlocksANewDeviceWithoutReplacingAccountKeys; its Apple
-  // reauthentication stays in the registration flow tests.
   it('unlocks with the Recovery Key only after storing the keys, and changes nothing before', async () => {
     expect.hasAssertions();
     const { flow, sync, keys, ring, install, createKeys, device } = setup();
@@ -380,7 +375,6 @@ describe('device trust', () => {
     expect(keys().recovery).toBe(recovery);
   });
 
-  // Replaces ProductSyncTests.interruptedRecoveryDoesNotAcknowledgeANewerApprovalWithOlderKeys.
   it('admits a device whose interrupted recovery a removal overtook only through a newer approval', async () => {
     expect.hasAssertions();
     const { flow, sync, ring, install, createKeys, recovered, remove } =

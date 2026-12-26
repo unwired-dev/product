@@ -2,8 +2,6 @@ import assert from 'node:assert/strict';
 import { setImmediate } from 'node:timers/promises';
 
 import type { GmailInbox } from '@private-email/mail-core/inbox-store';
-import type { NativePins } from '@private-email/mail-core/pins';
-import type { RegistrationSnapshot } from '@private-email/mail-core/registration';
 
 import { gmailAction } from '@private-email/mail-core/gmail-actions';
 import { createImapInbox } from '@private-email/mail-core/imap-inbox';
@@ -17,55 +15,14 @@ import { createSyntheticGmail } from '@private-email/mail-core/testing/gmail-mai
 import { createSyntheticGraph } from '@private-email/mail-core/testing/graph-mailbox';
 import { createSyntheticImap } from '@private-email/mail-core/testing/imap-mailbox';
 
+import { storedDocument } from './stored-document-fixture.ts';
+
 const day = (index: number) => Date.UTC(2026, 8, index);
 
-// Pin storage for the signed-in `account`, which `locked` makes unreadable.
 const pinStorage = () => {
-  const state: {
-    account: string;
-    owner: string;
-    revision: number;
-    document: string | null;
-    locked: boolean;
-  } = {
-    account: 'account-1',
-    owner: 'account-1',
-    revision: 0,
-    document: null,
-    locked: false,
-  };
-  const locked = () =>
-    Promise.reject(Object.assign(new Error('locked'), { code: 'locked' }));
-  const native: NativePins = {
-    openPins: () =>
-      state.locked
-        ? locked()
-        : Promise.resolve({
-            owner: state.account,
-            revision: state.revision,
-            document: state.owner === state.account ? state.document : null,
-          }),
-    commitPins: (owner, expected, document) => {
-      if (state.locked) {
-        return locked();
-      }
-      Object.assign(state, { revision: expected + 1, owner, document });
-      return Promise.resolve({ owner, revision: state.revision });
-    },
-  };
-  const registration = {
-    getSnapshot: () => ({
-      snapshot: {
-        kind: 'connected',
-        productAccountId: state.account,
-        signInProvider: 'google',
-        mailboxes: '[]',
-      } satisfies RegistrationSnapshot,
-      busy: false,
-      failed: false,
-    }),
-  };
-  return { state, pins: createPins(native, registration) };
+  const { state, open, commit, registration } = storedDocument();
+  const pins = createPins({ openPins: open, commitPins: commit }, registration);
+  return { state, pins };
 };
 
 // Opened, with every message's metadata downloaded.

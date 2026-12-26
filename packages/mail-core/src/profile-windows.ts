@@ -261,7 +261,7 @@ export const profileMenu = (
 const restoredKey = 'window-profile';
 const startupKey = (account: string) => `startup-profile:${account}`;
 
-export type ProfileChoices = Readonly<{
+type ProfileChoices = Readonly<{
   restored: string | undefined;
   startup: string | undefined;
 }>;

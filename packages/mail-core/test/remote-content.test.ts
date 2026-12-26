@@ -11,7 +11,14 @@ import {
 } from '@private-email/mail-core/remote-content';
 import { createSyntheticGmail } from '@private-email/mail-core/testing/gmail-mailbox';
 
-import { open, png, waitForFetches } from './remote-content-fixture.ts';
+import {
+  deliverGallery,
+  html,
+  open,
+  png,
+  sources,
+  waitForFetches,
+} from './remote-content-fixture.ts';
 
 describe('remote message content', () => {
   /* oxlint-disable vitest/max-expects -- Each journey proves one consent and cache contract end to end. */
@@ -148,18 +155,8 @@ describe('remote message content', () => {
   it('preserves the network budget after twenty Ask cache misses', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail();
-    const urls = Array.from(
-      { length: 20 },
-      (_, index) => `https://images.example/consent/${index}.png`,
-    );
-    for (const url of urls) {
-      gmail.serveRemote(url, { data: png(2, 2) });
-    }
-    const id = gmail.deliver({
-      content: {
-        html: urls.map((url) => `<img src="${url}" alt="Photo">`).join(''),
-      },
-    });
+    const urls = sources('consent', 20);
+    const id = deliverGallery(gmail, urls);
     const inbox = createInboxStore(gmail.native);
     await inbox.load();
     const reader = await open(inbox, id);
@@ -182,17 +179,11 @@ describe('remote message content', () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail();
     const cachedUrl = 'https://images.example/later/20.png';
-    const urls = [
-      ...Array.from(
-        { length: 20 },
-        (_, index) => `https://images.example/later/${index}.png`,
-      ),
-      cachedUrl,
-    ];
+    const urls = [...sources('later', 20), cachedUrl];
     gmail.serveRemote(cachedUrl, { data: png(2, 2) });
     const id = gmail.deliver({
       content: {
-        html: urls.map((url) => `<img src="${url}" alt="Photo">`).join(''),
+        html: html(urls),
       },
     });
     const inbox = createInboxStore(gmail.native);
@@ -215,14 +206,11 @@ describe('remote message content', () => {
   it('does not restore the old viewport when a held cache-only batch continues', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail();
-    const urls = Array.from(
-      { length: 21 },
-      (_, index) => `https://images.example/withdrawn/${index}.png`,
-    );
+    const urls = sources('withdrawn', 21);
     const cachedUrl = urls[20]!;
     gmail.serveRemote(cachedUrl, { data: png(2, 2) });
     const id = gmail.deliver({
-      content: { html: urls.map((url) => `<img src="${url}">`).join('') },
+      content: { html: html(urls) },
     });
     let releaseCache: () => void = () => undefined;
     // oxlint-disable-next-line promise/avoid-new -- Hold cache reads until the viewport withdraws them.
@@ -352,10 +340,7 @@ describe('remote message content', () => {
     expect.hasAssertions();
     const shared = createBodyLoads();
     const gmail = createSyntheticGmail();
-    const urls = Array.from(
-      { length: 20 },
-      (_, index) => `https://images.example/repeated/${index}.png`,
-    );
+    const urls = sources('repeated', 20);
     const photo = urls[0]!;
     const data = png(3000, 3000);
     gmail.serveRemote(photo, { data });
@@ -538,14 +523,7 @@ describe('remote message content', () => {
       'https://images.example/window-a.png',
       'https://images.example/window-b.png',
     ];
-    for (const url of urls) {
-      gmail.serveRemote(url, { data: png(2, 2) });
-    }
-    const id = gmail.deliver({
-      content: {
-        html: urls.map((url) => `<img src="${url}" alt="Photo">`).join(''),
-      },
-    });
+    const id = deliverGallery(gmail, urls);
     const inbox = createInboxStore(gmail.native);
     await inbox.load();
     const a = await open(inbox, id);
@@ -562,7 +540,6 @@ describe('remote message content', () => {
         reader: b.reader,
       });
       await waitForFetches(gmail.remoteInFlight, 2);
-      expect(gmail.remoteInFlight()).toBe(2);
       releaseA();
       releaseA = () => undefined;
       await Promise.all([first, second]);
@@ -587,26 +564,9 @@ describe('remote message content', () => {
     const shared = createBodyLoads();
     const first = createSyntheticGmail();
     const second = createSyntheticGmail({ address: 'sam@example.invalid' });
-    const images = (prefix: string) =>
-      Array.from(
-        { length: 10 },
-        (_, index) => `https://images.example/${prefix}/${index}.png`,
-      );
-    const deliver = (gmail: typeof first, prefix: string) => {
-      for (const url of images(prefix)) {
-        gmail.serveRemote(url, { data: png(2, 2) });
-      }
-      return gmail.deliver({
-        content: {
-          html: images(prefix)
-            .map((url) => `<img src="${url}" alt="x">`)
-            .join(''),
-        },
-      });
-    };
-    const a1 = deliver(first, 'a1');
-    const a2 = deliver(first, 'a2');
-    const b1 = deliver(second, 'b1');
+    const a1 = deliverGallery(first, sources('a1', 10));
+    const a2 = deliverGallery(first, sources('a2', 10));
+    const b1 = deliverGallery(second, sources('b1', 10));
     const inboxA = createInboxStore(first.native, { shared });
     const inboxB = createInboxStore(second.native, { shared });
     await Promise.all([inboxA.load(), inboxB.load()]);
@@ -616,18 +576,16 @@ describe('remote message content', () => {
     try {
       first.pauseRemote();
       second.pauseRemote();
-      loads.push(inboxA.loadRemoteImages(a1, images('a1'), true));
+      loads.push(inboxA.loadRemoteImages(a1, sources('a1', 10), true));
       await waitForFetches(first.remoteInFlight, 6);
-      expect(first.remoteInFlight()).toBe(6);
       loads.push(
-        inboxA.loadRemoteImages(a2, images('a2'), true),
-        inboxB.loadRemoteImages(b1, images('b1'), true),
+        inboxA.loadRemoteImages(a2, sources('a2', 10), true),
+        inboxB.loadRemoteImages(b1, sources('b1', 10), true),
       );
       await waitForFetches(
         () => first.remoteInFlight() + second.remoteInFlight(),
         12,
       );
-      expect(first.remoteInFlight() + second.remoteInFlight()).toBe(12);
       first.resumeRemote();
       second.resumeRemote();
       await Promise.all(loads);
@@ -646,18 +604,8 @@ describe('remote message content', () => {
   it('retires active and queued requests on Never and last-reader close, including immediate reopening', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail();
-    const urls = Array.from(
-      { length: 10 },
-      (_, index) => `https://images.example/cancel/${index}.png`,
-    );
-    for (const url of urls) {
-      gmail.serveRemote(url, { data: png(2, 2) });
-    }
-    const id = gmail.deliver({
-      content: {
-        html: urls.map((url) => `<img src="${url}" alt="Photo">`).join(''),
-      },
-    });
+    const urls = sources('cancel', 10);
+    const id = deliverGallery(gmail, urls);
     const inbox = createInboxStore(gmail.native);
     await inbox.load();
     const first = await open(inbox, id);
@@ -667,7 +615,6 @@ describe('remote message content', () => {
       const pending = inbox.loadRemoteImages(id, urls, true);
       loads.push(pending);
       await waitForFetches(gmail.remoteInFlight, 6);
-      expect(gmail.remoteInFlight()).toBe(6);
       inbox.forgetRemoteImages(id);
       await pending;
       expect(gmail.remoteFetches).toHaveLength(6);
@@ -682,7 +629,6 @@ describe('remote message content', () => {
       const replacement = inbox.loadRemoteImages(id, urls, true);
       loads.push(replacement);
       await waitForFetches(gmail.remoteInFlight, 6);
-      expect(gmail.remoteInFlight()).toBe(6);
       expect(gmail.mostRemoteInFlight()).toBe(6);
       second.release();
       await Promise.all([reopened, replacement]);
@@ -698,18 +644,8 @@ describe('remote message content', () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail();
     const shared = createBodyLoads();
-    const urls = Array.from(
-      { length: 11 },
-      (_, index) => `https://images.example/viewport/${index}.png`,
-    );
-    for (const url of urls) {
-      gmail.serveRemote(url, { data: png(2, 2) });
-    }
-    const id = gmail.deliver({
-      content: {
-        html: urls.map((url) => `<img src="${url}" alt="Photo">`).join(''),
-      },
-    });
+    const urls = sources('viewport', 11);
+    const id = deliverGallery(gmail, urls);
     const fetch = vi.spyOn(gmail.native, 'fetchRemoteContent');
     const cancel = vi.spyOn(gmail.native, 'cancelRemoteContent');
     const inbox = createInboxStore(gmail.native, { shared });
@@ -763,18 +699,8 @@ describe('remote message content', () => {
   it('combines independent readers without allowing an offscreen or unconsented window to revoke another', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail();
-    const urls = Array.from(
-      { length: 10 },
-      (_, index) => `https://images.example/windows/${index}.png`,
-    );
-    for (const url of urls) {
-      gmail.serveRemote(url, { data: png(2, 2) });
-    }
-    const id = gmail.deliver({
-      content: {
-        html: urls.map((url) => `<img src="${url}" alt="Photo">`).join(''),
-      },
-    });
+    const urls = sources('windows', 10);
+    const id = deliverGallery(gmail, urls);
     const inbox = createInboxStore(gmail.native);
     await inbox.load();
     const a = await open(inbox, id);
@@ -819,18 +745,8 @@ describe('remote message content', () => {
   it('gives withdrawn queued requests their attempts back for the sources that replace them', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail();
-    const urls = Array.from(
-      { length: 24 },
-      (_, index) => `https://images.example/zoomed/${index}.png`,
-    );
-    for (const url of urls) {
-      gmail.serveRemote(url, { data: png(2, 2) });
-    }
-    const id = gmail.deliver({
-      content: {
-        html: urls.map((url) => `<img src="${url}" alt="Photo">`).join(''),
-      },
-    });
+    const urls = sources('zoomed', 24);
+    const id = deliverGallery(gmail, urls);
     const inbox = createInboxStore(gmail.native);
     await inbox.load();
     const reader = await open(inbox, id);
@@ -861,18 +777,8 @@ describe('remote message content', () => {
   it('keeps started and queued requests within the attempt limit as more sources come near', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail();
-    const urls = Array.from(
-      { length: 40 },
-      (_, index) => `https://images.example/near/${index}.png`,
-    );
-    for (const url of urls) {
-      gmail.serveRemote(url, { data: png(2, 2) });
-    }
-    const id = gmail.deliver({
-      content: {
-        html: urls.map((url) => `<img src="${url}" alt="Photo">`).join(''),
-      },
-    });
+    const urls = sources('near', 40);
+    const id = deliverGallery(gmail, urls);
     const inbox = createInboxStore(gmail.native);
     await inbox.load();
     const reader = await open(inbox, id);
@@ -899,18 +805,8 @@ describe('remote message content', () => {
   it('keeps a source that gains consent while queued for the cache within the attempt limit', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail();
-    const urls = Array.from(
-      { length: 24 },
-      (_, index) => `https://images.example/consent/${index}.png`,
-    );
-    for (const url of urls) {
-      gmail.serveRemote(url, { data: png(2, 2) });
-    }
-    const id = gmail.deliver({
-      content: {
-        html: urls.map((url) => `<img src="${url}" alt="Photo">`).join(''),
-      },
-    });
+    const urls = sources('consent', 24);
+    const id = deliverGallery(gmail, urls);
     const inbox = createInboxStore(gmail.native);
     await inbox.load();
     const first = await open(inbox, id);
@@ -960,16 +856,13 @@ describe('remote message content', () => {
       shared,
       connection: 'connection-b',
     });
-    const urls = Array.from(
-      { length: 30 },
-      (_, index) => `https://images.example/bounded/${index}.png`,
-    );
+    const urls = sources('bounded', 30);
     for (const url of urls) {
       second.serveRemote(url, { data: large });
     }
     const secondId = second.deliver({
       content: {
-        html: urls.map((url) => `<img src="${url}" alt="Photo">`).join(''),
+        html: html(urls),
       },
     });
     await Promise.all([inboxA.load(), inboxB.load()]);

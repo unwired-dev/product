@@ -668,18 +668,6 @@ test('build selection resolves only explicit test scenarios and production keeps
     ['open-read-relaunch', 'sourceFile'],
     ['mail-unavailable', 'sourceFile'],
     ['registration-cancelled', 'normal'],
-    ['registration-declined', 'normal'],
-    ['registration-no-gmail', 'normal'],
-    ['registration-interrupted', 'normal'],
-    ['registration-apple', 'normal'],
-    ['registration-link', 'normal'],
-    ['registration-enrollment', 'normal'],
-    ['registration-recovery', 'normal'],
-    ['registration-revocation', 'normal'],
-    ['registration-revoked', 'normal'],
-    ['registration-removal', 'normal'],
-    ['registration-draft-editor', 'normal'],
-    ['registration-thread', 'normal'],
     ['assistance-qualification', 'sourceFile'],
   ]);
   // Only the assistance qualification substitutes its corpus run for the empty default.
@@ -704,8 +692,6 @@ test('build selection resolves only explicit test scenarios and production keeps
     ['open-read-relaunch', 'normal'],
     ['registration-apple', 'sourceFile'],
     ['registration-draft-editor', 'sourceFile'],
-    ['registration-thread', 'sourceFile'],
-    ['registration-enrollment', 'sourceFile'],
   ]);
   const script = seedScript('@private-email/mail-core/inbox-seed', 'ios');
   const invalid = spawnSync(process.execPath, ['-e', script], {

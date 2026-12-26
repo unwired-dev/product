@@ -51,7 +51,8 @@ separately.
   **Declined** with the confirmation time, and the chosen button shows a check.
 - When Gmail refuses the message the card says **Not sent** and the buttons
   stay available. Offline, it says **You’re offline** and keeps nothing to send
-  later. When Gmail needs a new sign-in it says so with **Sign In…**.
+  later. When Gmail needs a new sign-in it says so with **Sign In…**; after
+  signing in, the card shows the earlier confirmed response again, if any.
 - When the mailbox is removed from Unwired while the response is sending, the
   card says **Not sent**, names the removed address and offers no buttons:
   Unwired never sends the response from another mailbox
@@ -59,7 +60,9 @@ separately.
 - When Gmail may have sent the response but did not confirm it, the card says
   **Delivery unknown** and never sends it again on its own. **Check Again** looks
   for the message in Gmail's Sent; **Respond Again…** asks first, because a second
-  response could reach the organizer.
+  response could reach the organizer. When that second response is refused or
+  finds no connection, the card keeps **Delivery unknown**; when it needs a new
+  sign-in, **Delivery unknown** returns after signing in.
 - Responses survive relaunch
   ([#1642](https://github.com/unwired-dev/product/issues/1642)). Before sending,
   the response is recorded in the mailbox's encrypted cache, which the Apple host

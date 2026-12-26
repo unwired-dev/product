@@ -30,7 +30,7 @@ const TemplateRecipientsSchema = Schema.Array(
 // A Mail Template: a reusable name, subject and body, whose variables are text such as {First Name},
 // and the To, Cc and Bcc recipients it proposes. It never carries attachments, Inline Images or
 // signatures, and never sends anything.
-export const MailTemplateSchema = Schema.Struct({
+const MailTemplateSchema = Schema.Struct({
   name: Schema.String.check(Schema.makeFilter((name) => name.trim() !== '')),
   subject: Schema.String,
   body: SemanticDocumentSchema.check(
@@ -211,7 +211,7 @@ export const applyTemplate = (
 
 // A stored Mail Template: its identifier and the Mail Profile that owns it. A conflict copy keeps
 // this device's edit of a template another device changed first.
-export const StoredMailTemplateSchema = Schema.Struct({
+const StoredMailTemplateSchema = Schema.Struct({
   id: Schema.NonEmptyString,
   profile: Schema.NonEmptyString,
   ...MailTemplateSchema.fields,

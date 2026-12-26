@@ -19,6 +19,7 @@ import {
   createSyntheticDevice,
   createSyntheticVault,
 } from '../src/testing/registration-vault.ts';
+import { pauseGate } from './pause-gate-fixture.ts';
 
 const smtp = {
   host: 'smtp.mail.me.com',
@@ -105,11 +106,11 @@ describe('decoding IMAP connections and repairing iCloud Mail', () => {
   });
 
   it.each([
-    { username: 'alex', code: 'imap-refused', logins: 2 },
-    { username: 'alex', code: 'imap-offline', logins: 1 },
+    { code: 'imap-refused', logins: 2 },
+    { code: 'imap-offline', logins: 1 },
   ])(
-    'keeps iCloud setup resumable after $code for $username with $logins login attempts',
-    async ({ username, code, logins }) => {
+    'keeps iCloud setup resumable after $code with $logins login attempts',
+    async ({ code, logins }) => {
       expect.hasAssertions();
       const device = createSyntheticDevice();
       const store = createRegistration(createSyntheticVault(device).vault);
@@ -119,7 +120,7 @@ describe('decoding IMAP connections and repairing iCloud Mail', () => {
         address: 'alex@icloud.example.invalid',
         host: 'imap.mail.me.com',
         port: 993,
-        username,
+        username: 'alex',
         password: device.imap.password,
         smtp,
       });
@@ -237,15 +238,13 @@ describe('decoding IMAP connections and repairing iCloud Mail', () => {
     mailboxes.subscribe(() => {
       states.push(...mailboxes.getConnections().map(({ state }) => state.kind));
     });
-    const checking = Promise.withResolvers<undefined>();
-    const timedOut = Promise.withResolvers<undefined>();
+    const gate = pauseGate();
     // Opens after the check, when the restore keeps the connection as saved mail only.
     const reopened = vi.fn<typeof imap.native.openMailbox>(
       imap.native.openMailbox,
     );
     verifyImap = async () => {
-      checking.resolve(undefined);
-      await timedOut.promise;
+      await gate.pass();
       openMailbox = reopened;
       throw Object.assign(new Error('Synthetic'), { code: 'offline' });
     };
@@ -258,7 +257,7 @@ describe('decoding IMAP connections and repairing iCloud Mail', () => {
       mailboxes,
       states,
       reopened,
-      checking: checking.promise,
+      checking: gate.reached,
       invalidated,
       // The server stops answering, and work on the forgotten access is invalidated.
       forget: (open: typeof imap.native.openMailbox = invalidated) => {
@@ -268,7 +267,7 @@ describe('decoding IMAP connections and repairing iCloud Mail', () => {
       timeOut: () => {
         imap.cache.availability = 'retry';
         imap.cache.generation = 'generation-2';
-        timedOut.resolve(undefined);
+        gate.open();
       },
     };
   };

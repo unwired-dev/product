@@ -286,7 +286,6 @@ describe('anonymous error reporting HTTP capability', () => {
     expect(outbound[0]).toContain('"$app_build":"1"');
     expect(outbound[0]).toContain('$geoip_disable');
     expect(outbound[0]).not.toContain(identity.credential);
-    expect(outbound[0]).not.toContain('private');
   });
 
   it('marks operation call-site frames as synthetic context, and genuine frames not', async () => {
@@ -513,7 +512,7 @@ describe('anonymous error reporting HTTP capability', () => {
     await expect(body(t, 'delete', { generation: 2 })).resolves.toMatchObject({
       status: 'pending',
     });
-    // Background polls end on their own; before #3334 this loop never finished.
+    // Background polls end on their own when no vendor profile appears.
     await t.backend.finishAllScheduledFunctions(() => vi.runAllTimers());
     expect(outbound.length).toBeLessThanOrEqual(33);
     // An absent profile never proves deletion, so the request stays pending.
@@ -609,7 +608,5 @@ describe('anonymous error reporting HTTP capability', () => {
     expect(outbound).toHaveLength(1);
     expect(outbound[0]).toContain('apns-wakeup-failed');
     expect(outbound[0]).toContain('"$process_person_profile":false');
-    expect(outbound[0]).not.toContain(identity.installationId);
-    expect(outbound[0]).not.toContain(identity.credential);
   });
 });

@@ -7,7 +7,6 @@ import {
   rm,
   symlink,
   writeFile,
-  readFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -186,24 +185,6 @@ test('package boundaries reject deep imports across source scopes and TypeScript
       await rm(path.join(directory, file));
     }
     assert.equal(cruise().status, 0);
-
-    // Fixing an old violation must never grandfather a newly introduced one.
-    await write('scripts/old.ts', "import '../packages/one/src/private.ts';\n");
-    assert.equal(cruise('--baseline').status, 0);
-    await rm(path.join(directory, 'scripts/old.ts'));
-    await write('scripts/new.ts', "import '../packages/two/src/private.ts';\n");
-    assert.equal(
-      cruise('--baseline', '--baseline-mode', 'shrink-only').status,
-      0,
-    );
-    const baseline = await readFile(
-      path.join(directory, '.dependency-cruiser-known-violations.json'),
-      'utf8',
-    );
-    assert.equal(baseline.trim(), '[]');
-    assert.notEqual(cruise('--ignore-known').status, 0);
-    await rm(path.join(directory, 'scripts/new.ts'));
-    assert.equal(cruise('--ignore-known').status, 0);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

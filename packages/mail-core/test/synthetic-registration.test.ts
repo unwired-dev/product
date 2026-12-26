@@ -26,8 +26,8 @@ const approvalVector = {
     'LbIyKdbb6gpUjiVZMVlUiSKdVk9l5bY0nmGvQ+d1yYTIIsN/PxwHn79g+o0Z6DNOVU3+NOeqFUAbyCLfEP3Lmujm0DIuGNxIB2rq3qGgwT3DvcXkJx8ofSXv75v391WKseSvlYSQC9hs',
 };
 
-// One launch's relay over the run's state, as the native relay keeps it between launches.
-function launch(scenario: string, storage: { state: string | null }) {
+// The synthetic relay of one launch.
+function launch(scenario: string) {
   const listeners: Array<(value: unknown) => void> = [];
   const waiting = new Map<string, (outcome: Outcome) => void>();
   const relay: SyntheticRegistrationRelay = {
@@ -42,11 +42,8 @@ function launch(scenario: string, storage: { state: string | null }) {
       waiting.get(id)?.({ code });
     },
     progress: () => undefined,
-    readState: () => Promise.resolve(storage.state),
-    saveState: (state) => {
-      storage.state = state;
-      return Promise.resolve(null);
-    },
+    readState: () => Promise.resolve(null),
+    saveState: () => Promise.resolve(null),
   };
   answerSyntheticRegistration(relay);
   let next = 0;
@@ -87,10 +84,10 @@ describe('the synthetic trusted device approves as CryptoKit seals', () => {
   });
 });
 
-describe('the synthetic backend keeps its state across launches', () => {
+describe('the synthetic sign-in and connection replies', () => {
   it('answers sign-in and connection seams with non-secret fields only', async () => {
     expect.hasAssertions();
-    const ask = launch('registration-declined', { state: null });
+    const ask = launch('registration-declined');
     for (const [operation, payload] of [
       ['google.signIn', { mail: false, hint: null, settings: false }],
       ['apple.signIn', {}],

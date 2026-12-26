@@ -108,8 +108,8 @@ Dir.mktmpdir('testflight-certificates-', scratchpad) do |directory|
   end
   records = [unrelated] # A manually revoked certificate disappears from Apple.
   assert(prepare.call.check_private_key(key), 'Revoked identity was not replaced')
-  [[:incomplete, 'App Store Connect response is incomplete'], [:http, 'App Store Connect notes request failed (HTTP 403)'],
-   [:quota, 'App Store Connect notes request failed (HTTP 409)'],
+  [[:incomplete, 'App Store Connect response is incomplete'], [:http, 'App Store Connect request failed (HTTP 403)'],
+   [:quota, 'App Store Connect request failed (HTTP 409)'],
    [:wrong_team, 'Signing certificate belongs to another team'], [:wrong_key, 'Invalid issued signing certificate']].each do |scenario, expected|
     next_page = scenario == :incomplete ? 'https://api.appstoreconnect.apple.com/v1/certificates?cursor=next' : nil
     failure = scenario == :http
