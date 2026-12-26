@@ -34,6 +34,14 @@ if (( $# > 1 )); then
 else
   export UNWIRED_STORAGE_PROBE=$(mktemp -d "$root/artifacts/private-inbox/integration.XXXXXX")
 fi
+derived="$UNWIRED_STORAGE_PROBE/DerivedData"
+host_dir=''
+if [[ "$platform" == macos ]]; then
+  # StorageHost runs from its build products. run-stage.py finds it by the probe's name.
+  source "$root/scripts/mac-test-host.zsh"
+  host_dir=$(make_mac_test_host)
+  derived="$host_dir/${UNWIRED_STORAGE_PROBE:t}"
+fi
 owned_device=''
 imap_server=''
 smtp_server=''
@@ -66,7 +74,7 @@ cleanup() {
     fi
   done
   dispose_device || outcome=1
-  $stage_runner cleanup 120 0 rm -rf "$UNWIRED_STORAGE_PROBE/DerivedData" || {
+  $stage_runner cleanup 120 0 rm -rf "${host_dir:-$derived}" || {
     print -u2 'Failed to remove storage probe DerivedData'
     outcome=1
   }
@@ -102,7 +110,7 @@ if [[ "$platform" != macos ]]; then
 fi
 run_stage project "${RUBY:-ruby}" "$root/native/private-inbox/integration/create-project.rb" "$platform"
 xcodebuild=(xcodebuild -project "$UNWIRED_STORAGE_PROBE/StorageProbe.xcodeproj" -scheme StorageProbe
-  -onlyUsePackageVersionsFromResolvedFile -derivedDataPath "$UNWIRED_STORAGE_PROBE/DerivedData")
+  -onlyUsePackageVersionsFromResolvedFile -derivedDataPath "$derived")
 destination='platform=macOS'
 [[ "$platform" == macos ]] || destination='generic/platform=iOS Simulator'
 # Build before booting the simulator. Retry only a SwiftPM binary download timeout,

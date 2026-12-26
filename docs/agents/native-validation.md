@@ -71,6 +71,30 @@ The replacement targets iOS, iPadOS, and macOS 27 or newer.
   active-window checks while locked. After a probe, inspect on-screen windows
   for permission dialogs it caused before reporting cleanup complete.
 
+### Keep Mac test apps off external drives
+
+macOS treats an external drive as a removable volume and asks before an app opens
+a file on it. A disposable test app has a new identity on every run, so macOS asks
+every time. An unanswered prompt stays open after the app exits and blocks the drive
+for every process, including T3 Code
+([#4763](https://github.com/unwired-dev/product/issues/4763)).
+
+- Run a Mac test app, its build products and every file it opens from the internal
+  disk, even when the checkout is on an external drive. A script that launches one
+  through XCTest or `open` creates that directory with `make_mac_test_host` from
+  [`scripts/mac-test-host.zsh`](../../scripts/mac-test-host.zsh) and moves the evidence
+  to `artifacts/` afterwards. Check any other path, such as a probe cache, with
+  `require_internal_disk`.
+- Simulator apps need no such step: installing them copies them to the internal disk.
+- Run journeys through [`scripts/run-xctest.py`](../../scripts/run-xctest.py), as both
+  native runners do. It stops the run when the app raises a file-access prompt or
+  passes its time limit, and says which.
+- To clear a prompt, click **Don't Allow**, never **Allow**. Over SSH nothing can click
+  it. Once the app that asked has exited, find the process that shows the prompt with
+  `ps -axo pid,lstart,command | grep '[U]serNotificationCenter.app'`. If it started when
+  the prompt appeared, end that PID with `kill -TERM <pid>`. macOS then records no
+  permission.
+
 Follow the [execution-environment policy](testing.md#execution-environment) for
 sandbox restrictions and the separate PR babysitter validation boundary.
 

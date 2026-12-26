@@ -79,6 +79,10 @@ for (const [
         path.join(directory, 'scripts/record-host-load.sh'),
       );
       cpSync(
+        path.join(root, 'scripts/run-xctest.py'),
+        path.join(directory, 'scripts/run-xctest.py'),
+      );
+      cpSync(
         path.join(root, 'scripts/prepare-mock-app.py'),
         path.join(directory, 'scripts/prepare-mock-app.py'),
       );
@@ -91,6 +95,7 @@ for (const [
         `<?xml version="1.0"?><plist version="1.0"><dict><key>UnwiredMockScenario</key><string>open-read-relaunch</string></dict></plist>`,
       );
       const stub = `#!${process.execPath}
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 const base = ${JSON.stringify(directory)};
@@ -118,7 +123,11 @@ if (command === 'xcodebuild' && args[0] === 'build-for-testing') {
 }
 if (command === 'xcodebuild' && args[0] === 'test-without-building') {
   const attempt = next('attempts');
-  if (scenario === 'terminated') { process.kill(process.ppid, 'SIGTERM'); process.exit(143); }
+  if (scenario === 'terminated') {
+    // The runner started run-xctest.py, which started this command.
+    process.kill(Number(spawnSync('ps', ['-o', 'ppid=', '-p', String(process.ppid)]).stdout), 'SIGTERM');
+    process.exit(143);
+  }
   if (scenario === 'no-results') process.exit(0);
   if (scenario === 'multiple-tests') { console.log('Executed 2 tests, with 0 failures'); process.exit(0); }
   if (scenario === 'assertion-with-connection-log') { console.log('testmanagerd connection established'); console.log('XCTAssertTrue failed'); process.exit(65); }
@@ -132,7 +141,13 @@ if (command === 'xcodebuild' && args[0] === 'test-without-building') {
   console.log('Executed 1 test, with 0 failures');
 }
 `;
-      for (const command of ['xcrun', 'xcodebuild', 'ruby', 'codesign']) {
+      for (const command of [
+        'xcrun',
+        'xcodebuild',
+        'ruby',
+        'codesign',
+        'log',
+      ]) {
         writeFileSync(path.join(bin, command), stub, { mode: 0o755 });
       }
       const result = spawnSync(
@@ -249,6 +264,10 @@ test('native runner: caches InboxProbe build and runs multi-appearance on one si
     path.join(directory, 'scripts/record-host-load.sh'),
   );
   cpSync(
+    path.join(root, 'scripts/run-xctest.py'),
+    path.join(directory, 'scripts/run-xctest.py'),
+  );
+  cpSync(
     path.join(root, 'scripts/prepare-mock-app.py'),
     path.join(directory, 'scripts/prepare-mock-app.py'),
   );
@@ -338,7 +357,7 @@ if (command === 'xcodebuild' && args[0] === 'test-without-building') {
   console.log('Executed 1 test, with 0 failures');
 }
 `;
-  for (const command of ['xcrun', 'xcodebuild', 'ruby', 'codesign']) {
+  for (const command of ['xcrun', 'xcodebuild', 'ruby', 'codesign', 'log']) {
     writeFileSync(path.join(bin, command), stub, { mode: 0o755 });
   }
   const runOnce = (

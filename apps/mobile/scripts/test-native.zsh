@@ -403,7 +403,9 @@ for device_type in "${device_types[@]}"; do
           rm -f "$xctestrun_plan" || true
           run_visual_cmd "" "$repo_root/scripts/record-host-load.sh" "$run_dir/host-load.txt" "after $load_label" || true
         else
-          xcodebuild test-without-building -xctestrun "$xctestrun_plan" \
+          # The longest iPad journey takes over an hour on a busy host.
+          python3 "$repo_root/scripts/run-xctest.py" "$active_bundle_id" 10800 \
+            xcodebuild test-without-building -xctestrun "$xctestrun_plan" \
             -destination "platform=iOS Simulator,id=$device_id" \
             -resultBundlePath "$result_bundle" \
             -only-testing:"InboxProbe/InboxTests/$journey" \

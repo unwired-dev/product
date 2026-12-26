@@ -2,6 +2,7 @@
 set -euo pipefail
 builtin cd -q "${0:A:h}/.."
 repo_root="${PWD:h:h}"
+source "$repo_root/scripts/mac-test-host.zsh"
 app_path=${1:-}
 source_app="${app_path:A}"
 export UNWIRED_APP_PATH="$source_app"
@@ -13,12 +14,14 @@ artifact_root="${PWD}/../../artifacts/macos-inbox"
 mkdir -p "$artifact_root"
 UNWIRED_TEST_ARTIFACTS=$(mktemp -d "$artifact_root/journey.XXXXXX")
 export UNWIRED_TEST_ARTIFACTS
-probe_dir=$(mktemp -d "$artifact_root/probe.XXXXXX")
+# The app, the files it opens and the test runner stay here until cleanup keeps the evidence.
+host_dir=$(make_mac_test_host)
+probe_dir="$host_dir/probe"
 bundle_id=""
 cleanup() {
   local cleanup_exit=0
   if [[ -n "$bundle_id" ]]; then
-    "$UNWIRED_TEST_ARTIFACTS/Cleanup.app/Contents/MacOS/cleanup" "$bundle_id" || cleanup_exit=$?
+    "$host_dir/Cleanup.app/Contents/MacOS/cleanup" "$bundle_id" || cleanup_exit=$?
     # The sandbox gives each disposable identity its own container.
     if [[ "$bundle_id" =~ '^dev\.unwired\.mock\.[0-9a-f]{32}$' ]]; then
       rm -rf "$HOME/Library/Containers/$bundle_id" || cleanup_exit=1
@@ -27,22 +30,26 @@ cleanup() {
   if [[ -n "${probe_derived_data:-}" ]]; then
     rm -f "$probe_derived_data"/Build/Products/run-"${UNWIRED_TEST_ARTIFACTS:t}".xctestrun || cleanup_exit=1
   fi
-  rm -rf "$probe_dir" "$UNWIRED_TEST_ARTIFACTS/Mock.app" "$UNWIRED_TEST_ARTIFACTS/cleanup" || cleanup_exit=1
+  rm -rf "$probe_dir" "$host_dir/Mock.app" "$host_dir/cleanup" || cleanup_exit=1
   if (( cleanup_exit == 0 )); then
-    rm -rf "$UNWIRED_TEST_ARTIFACTS/Cleanup.app" || cleanup_exit=1
+    rm -rf "$host_dir/Cleanup.app" || cleanup_exit=1
   else
     print -u2 "Cleanup failed; retained the signed helper and ownership record: $UNWIRED_TEST_ARTIFACTS"
   fi
+  mv "$host_dir"/*(N) "$UNWIRED_TEST_ARTIFACTS/" && rmdir "$host_dir" || cleanup_exit=1
   return "$cleanup_exit"
 }
 trap 'run_exit=$?; cleanup || run_exit=1; print "{\"exitCode\":$run_exit,\"kind\":\"mock-mail-session\"}" > "$UNWIRED_TEST_ARTIFACTS/result.json"; exit "$run_exit"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-swiftc ../../scripts/cleanup-mock-macos.swift -o "$UNWIRED_TEST_ARTIFACTS/cleanup"
-bundle_id=$(python3 ../../scripts/prepare-mock-app.py macos "$source_app" "$UNWIRED_TEST_ARTIFACTS/Mock.app" "$UNWIRED_TEST_ARTIFACTS/cleanup")
-export UNWIRED_APP_PATH="$UNWIRED_TEST_ARTIFACTS/Mock.app"
-: > "$UNWIRED_TEST_ARTIFACTS/lifecycle.jsonl"
-export UNWIRED_TEST_SCENARIO=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["scenario"])' "$UNWIRED_TEST_ARTIFACTS/ownership.json")
+swiftc ../../scripts/cleanup-mock-macos.swift -o "$host_dir/cleanup"
+bundle_id=$(python3 ../../scripts/prepare-mock-app.py macos "$source_app" "$host_dir/Mock.app" "$host_dir/cleanup")
+# A killed run never reaches cleanup; the record then names what to recover.
+cp "$host_dir/ownership.json" "$UNWIRED_TEST_ARTIFACTS/"
+export UNWIRED_APP_PATH="$host_dir/Mock.app"
+: > "$host_dir/lifecycle.jsonl"
+export UNWIRED_TEST_SCENARIO=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["scenario"])' "$host_dir/ownership.json")
+mkdir "$probe_dir"
 cp native-tests/{WindowTests.swift,create-project.rb} "$probe_dir/"
 builtin cd -q "$probe_dir"
 "${RUBY:-ruby}" create-project.rb
@@ -105,6 +112,7 @@ for p in sys.argv[2:]:
 print(h.hexdigest()[:24])
 ' "$xcode_version" "$probe_dir/WindowTests.swift" "$probe_dir/create-project.rb")
   probe_cache_root="${UNWIRED_PROBE_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/unwired-mail/probes}"
+  require_internal_disk "$probe_cache_root"
   mkdir -p "$probe_cache_root"
   probe_derived_data="$probe_cache_root/macos-$probe_hash"
 fi
@@ -179,7 +187,9 @@ fi
 (print $$ > "$journey_lock")
 "$repo_root/scripts/record-host-load.sh" "$UNWIRED_TEST_ARTIFACTS/host-load.txt" "before $journey"
 test_exit=0
-xcodebuild test-without-building "-only-testing:WindowProbe/WindowTests/$journey" \
+# XCTest ends a slow test itself; the extra 15 minutes cover its start and diagnostics.
+python3 "$repo_root/scripts/run-xctest.py" "$bundle_id" $(( allowance + 900 )) \
+  xcodebuild test-without-building "-only-testing:WindowProbe/WindowTests/$journey" \
   -xctestrun "$xctestrun_plan" -destination 'platform=macOS' -test-timeouts-enabled YES \
   -maximum-test-execution-time-allowance "$allowance" \
   -resultBundlePath "$UNWIRED_TEST_ARTIFACTS/WindowProbe.xcresult" \
