@@ -839,9 +839,10 @@ export function Mailboxes({
         ? showFavorite(stored, row, press.showing)
         : undefined,
     );
-    if (pressed.current.get(key) === press) {
-      pressed.current.delete(key);
+    if (pressed.current.get(key) !== press) {
+      return;
     }
+    pressed.current.delete(key);
     if (
       showsFavorite(view, row) &&
       after?.some((entry) => entry.row === row && !entry.shown) === true
