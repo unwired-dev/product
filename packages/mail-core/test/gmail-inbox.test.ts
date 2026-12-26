@@ -5,6 +5,7 @@ import type { GmailInboxState, GmailMessage } from '../src/inbox-store.ts';
 import { gmailAction } from '../src/gmail-actions.ts';
 import { createInboxStore, threadMessages } from '../src/inbox-store.ts';
 import { createSyntheticGmail } from '../src/testing/gmail-mailbox.ts';
+import { omitNamedGroups } from './hermes-fixture.ts';
 
 const ready = (state: GmailInboxState) => {
   if (state.kind !== 'ready') {
@@ -156,17 +157,7 @@ describe('synchronizing a Gmail Inbox', () => {
     gmail.deliver({ from: 'oliver@example.invalid' });
     gmail.deliver({ from: '"Chen, Maya" <maya@example.invalid>' });
     const inbox = createInboxStore(gmail.native);
-    const nativeExec = RegExp.prototype.exec;
-    const spy = vi
-      .spyOn(RegExp.prototype, 'exec')
-      .mockImplementation(function withoutNamedGroups(this: RegExp, text) {
-        const result = nativeExec.call(this, text);
-        // oxlint-disable-next-line vitest/no-conditional-in-test -- Only a match carries groups to drop.
-        if (result !== null) {
-          delete result.groups;
-        }
-        return result;
-      });
+    const spy = omitNamedGroups();
     await inbox.load();
     spy.mockRestore();
     expect(

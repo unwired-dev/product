@@ -18,16 +18,7 @@ import {
 } from '../src/message-body.ts';
 import { messageLinkLimit, readableText } from '../src/readable-text.ts';
 import { createSyntheticGmail } from '../src/testing/gmail-mailbox.ts';
-
-// Models the host transform while retaining positional captures.
-const nativeExec = RegExp.prototype.exec;
-function withoutNamedGroups(this: RegExp, text: string) {
-  const result = nativeExec.call(this, text);
-  if (result !== null) {
-    delete result.groups;
-  }
-  return result;
-}
+import { omitNamedGroups } from './hermes-fixture.ts';
 
 const parseJson = Schema.decodeSync(Schema.fromJsonString(Schema.Unknown));
 
@@ -1217,39 +1208,27 @@ describe('sender HTML sanitizing', () => {
 
   it('retains remote destinations when regex results omit named groups on Hermes', () => {
     expect.hasAssertions();
-    const spy = vi
-      .spyOn(RegExp.prototype, 'exec')
-      .mockImplementation(withoutNamedGroups);
-    try {
-      const result = sanitizeHtml(
-        '<img src="HTTPS://IMAGES.EXAMPLE:443/photo.png?token=A%2fb#open">',
-      );
-      expect(result.remoteImages).toStrictEqual([
-        'https://images.example/photo.png?token=A%2fb',
-      ]);
-    } finally {
-      spy.mockRestore();
-    }
+    omitNamedGroups();
+    const result = sanitizeHtml(
+      '<img src="HTTPS://IMAGES.EXAMPLE:443/photo.png?token=A%2fb#open">',
+    );
+    expect(result.remoteImages).toStrictEqual([
+      'https://images.example/photo.png?token=A%2fb',
+    ]);
   });
 
   it('keeps sender box widths and offsets when regex results omit named groups on Hermes', () => {
     expect.hasAssertions();
-    const spy = vi
-      .spyOn(RegExp.prototype, 'exec')
-      .mockImplementation(withoutNamedGroups);
-    try {
-      const { document } = sanitizeHtml(
-        '<div style="width:300px"><span style="display:inline-block;width:600px">Short</span><div style="width:100%;padding-left:20px">Padded</div></div>',
-      );
-      expect(document).toContain(
-        '<span style="display: inline-block; width: min(100%, 600px)">',
-      );
-      expect(document).toContain(
-        '<div style="width: min(calc(100% - 20px), 100%); padding-left: 20px">',
-      );
-    } finally {
-      spy.mockRestore();
-    }
+    omitNamedGroups();
+    const { document } = sanitizeHtml(
+      '<div style="width:300px"><span style="display:inline-block;width:600px">Short</span><div style="width:100%;padding-left:20px">Padded</div></div>',
+    );
+    expect(document).toContain(
+      '<span style="display: inline-block; width: min(100%, 600px)">',
+    );
+    expect(document).toContain(
+      '<div style="width: min(calc(100% - 20px), 100%); padding-left: 20px">',
+    );
   });
 
   it('retains admitted remote placeholder geometry without collecting tracking pixels', () => {

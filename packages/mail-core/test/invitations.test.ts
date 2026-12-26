@@ -21,6 +21,8 @@ import { calendarPart } from '@private-email/mail-core/message-body';
 import { createSyntheticGmail } from '@private-email/mail-core/testing/gmail-mailbox';
 import { createSyntheticGraph } from '@private-email/mail-core/testing/graph-mailbox';
 
+import { omitNamedGroups } from './hermes-fixture.ts';
+
 const me = 'alex@example.invalid';
 
 const calendar = (event: readonly string[], method = 'REQUEST') =>
@@ -179,28 +181,14 @@ async function relaunched(
 describe('meeting invitations', () => {
   it('reads an invitation when the host omits named capture groups', () => {
     expect.hasAssertions();
-    const nativeExec = RegExp.prototype.exec;
-    const spy = vi
-      .spyOn(RegExp.prototype, 'exec')
-      .mockImplementation(function withoutNamedGroups(this: RegExp, input) {
-        const result = nativeExec.call(this, input);
-        // oxlint-disable-next-line vitest/no-conditional-in-test -- Only matches carry groups to remove.
-        if (result !== null) {
-          delete result.groups;
-        }
-        return result;
-      });
-    try {
-      expect(invitationOf(documentOf(calendar(meeting)), me)).toMatchObject({
-        kind: 'invited',
-        details: {
-          organizer: { address: 'lena@northwind.example' },
-          start: { at: Date.UTC(2026, 10, 6, 13), allDay: false },
-        },
-      });
-    } finally {
-      spy.mockRestore();
-    }
+    omitNamedGroups();
+    expect(invitationOf(documentOf(calendar(meeting)), me)).toMatchObject({
+      kind: 'invited',
+      details: {
+        organizer: { address: 'lena@northwind.example' },
+        start: { at: Date.UTC(2026, 10, 6, 13), allDay: false },
+      },
+    });
   });
 
   it('reads one meeting for the mailbox the invitation names', () => {
@@ -581,22 +569,15 @@ describe('meeting invitations', () => {
     expect.hasAssertions();
     const { join } = Array.prototype;
     let joinedCharacters = 0;
-    const spy = vi
-      .spyOn(Array.prototype, 'join')
-      .mockImplementation(function countJoinedCharacters(
-        this: unknown[],
-        separator?: string,
-      ) {
+    vi.spyOn(Array.prototype, 'join').mockImplementation(
+      function countJoinedCharacters(this: unknown[], separator?: string) {
         const result = join.call(this, separator);
         joinedCharacters += result.length;
         return result;
-      });
-    try {
-      expect(invitationOf(documentOf(input), me)?.kind).toBe('invited');
-      expect(joinedCharacters).toBeLessThanOrEqual(input.length);
-    } finally {
-      spy.mockRestore();
-    }
+      },
+    );
+    expect(invitationOf(documentOf(input), me)?.kind).toBe('invited');
+    expect(joinedCharacters).toBeLessThanOrEqual(input.length);
   });
 
   it('reads a message’s first calendar part, whether or not it is a named file', () => {

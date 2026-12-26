@@ -5,6 +5,7 @@ import {
   queuedDocument,
   queuedId,
 } from './error-reporting-fixture.ts';
+import { omitNamedGroups } from './hermes-fixture.ts';
 
 /* oxlint-disable vitest/max-expects -- Each journey proves the full consent/deletion boundary through the public store. */
 const retryDeleteRequests =
@@ -558,20 +559,10 @@ describe('installation error reporting at the protected native boundary', () => 
     expect.hasAssertions();
     const host = fixture();
     const store = createErrorReporting(host.native);
-    const nativeExec = RegExp.prototype.exec;
     try {
       await store.load();
       await store.setEnabled(true);
-      const spy = vi
-        .spyOn(RegExp.prototype, 'exec')
-        .mockImplementation(function (this: RegExp, text: string) {
-          const result = nativeExec.call(this, text);
-          // oxlint-disable-next-line vitest/no-conditional-in-test -- Match the host result while preserving ordinary nonmatches.
-          if (result !== null) {
-            delete result.groups;
-          }
-          return result;
-        });
+      const spy = omitNamedGroups();
       const error = new Error('private body');
       error.stack = 'Error: private body\n at read (index.bundle:12:9)';
       store.capture(error);

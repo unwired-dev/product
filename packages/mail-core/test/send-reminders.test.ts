@@ -970,22 +970,18 @@ describe('reminder menu times', () => {
   it('reads the same times where the engine splits the time zone offset into parts, as Hermes does', () => {
     expect.hasAssertions();
     const { formatToParts } = Intl.DateTimeFormat.prototype;
-    const split = vi
-      .spyOn(Intl.DateTimeFormat.prototype, 'formatToParts')
-      .mockImplementation(function (this: Intl.DateTimeFormat, at) {
+    vi.spyOn(Intl.DateTimeFormat.prototype, 'formatToParts').mockImplementation(
+      function (this: Intl.DateTimeFormat, at) {
         return formatToParts.call(this, at).flatMap(splitOffset);
-      });
-    try {
-      // Friday 13 November 2026, 14:28 in Prague.
-      const afternoon = Date.UTC(2026, 10, 13, 13, 28);
-      expect(reminderTimes(afternoon, 'Europe/Prague')).toStrictEqual([
-        { time: 'thisEvening', dueAt: Date.UTC(2026, 10, 13, 17) },
-        { time: 'tomorrowMorning', dueAt: Date.UTC(2026, 10, 14, 7) },
-        { time: 'nextWeek', dueAt: Date.UTC(2026, 10, 16, 7) },
-      ]);
-      expect(reminderDay(keys, Date.UTC(2026, 10, 12, 23, 30))).toBe(0);
-    } finally {
-      split.mockRestore();
-    }
+      },
+    );
+    // Friday 13 November 2026, 14:28 in Prague.
+    const afternoon = Date.UTC(2026, 10, 13, 13, 28);
+    expect(reminderTimes(afternoon, 'Europe/Prague')).toStrictEqual([
+      { time: 'thisEvening', dueAt: Date.UTC(2026, 10, 13, 17) },
+      { time: 'tomorrowMorning', dueAt: Date.UTC(2026, 10, 14, 7) },
+      { time: 'nextWeek', dueAt: Date.UTC(2026, 10, 16, 7) },
+    ]);
+    expect(reminderDay(keys, Date.UTC(2026, 10, 12, 23, 30))).toBe(0);
   });
 });

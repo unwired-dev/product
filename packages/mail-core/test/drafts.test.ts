@@ -91,6 +91,7 @@ import {
 } from '../src/semantic-document.ts';
 import { createSyntheticDrafts } from '../src/testing/drafts.ts';
 import { translationInputLimit } from '../src/translation.ts';
+import { omitNamedGroups } from './hermes-fixture.ts';
 
 const alex = { id: 'connection-alex', address: 'alex@example.invalid' };
 const other = { id: 'connection-other', address: 'other@example.invalid' };
@@ -969,16 +970,6 @@ describe('editing a Semantic Message Document', () => {
   /* oxlint-enable vitest/max-expects */
 });
 
-// A regular expression result as Hermes can return it: positional captures without `groups`.
-const nativeExec = RegExp.prototype.exec;
-function withoutNamedGroups(this: RegExp, text: string) {
-  const result = nativeExec.call(this, text);
-  if (result !== null) {
-    delete result.groups;
-  }
-  return result;
-}
-
 describe('entering Draft recipients', () => {
   /* oxlint-disable vitest/max-expects -- One journey proves recipient entry end to end. */
   const draft: Draft = {
@@ -1771,9 +1762,7 @@ describe('entering Draft recipients', () => {
 
   it('parses named recipients when regular expression results carry no named groups, as on Hermes', () => {
     expect.hasAssertions();
-    const spy = vi
-      .spyOn(RegExp.prototype, 'exec')
-      .mockImplementation(withoutNamedGroups);
+    const spy = omitNamedGroups();
     const added = addRecipients(draft, {
       field: 'to',
       text: 'Maya Chen <maya@example.com>, "Park, Oliver" <oliver@example.com>',

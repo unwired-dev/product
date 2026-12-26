@@ -8,6 +8,7 @@ import type { GmailPart } from '../src/message-body.ts';
 
 import { bodyParts, partText } from '../src/message-body.ts';
 import { parseMime } from '../src/mime.ts';
+import { omitNamedGroups } from './hermes-fixture.ts';
 
 // A part's text as the reader decodes it; absent parts read as undefined.
 const decoded = (part: GmailPart | undefined) =>
@@ -81,43 +82,29 @@ describe('parsing raw IMAP messages into MIME trees', () => {
 
   it('retains multipart and HTML media types when the host omits named capture groups', () => {
     expect.hasAssertions();
-    const { exec } = RegExp.prototype;
-    const transformed = vi
-      .spyOn(RegExp.prototype, 'exec')
-      .mockImplementation(function (this: RegExp, text: string) {
-        const match = exec.call(this, text);
-        // oxlint-disable-next-line vitest/no-conditional-in-test -- Simulates the host transform only for successful regex matches.
-        if (match !== null) {
-          delete match.groups;
-        }
-        return match;
-      });
-    try {
-      const tree = treeOf(new TextEncoder().encode(corpus[1]));
-      const { text, html } = bodyParts(tree);
-      expect(tree.mimeType).toBe('multipart/alternative');
-      expect(text?.mimeType).toBe('text/plain');
-      expect(html?.mimeType).toBe('text/html');
-      // A quoted boundary with a quoted-pair still unescapes to the delimiter the parts use.
-      const escaped = treeOf(
-        new TextEncoder().encode(
-          crlf([
-            String.raw`Content-Type: multipart/mixed; boundary="part\=one"`,
-            '',
-            '--part=one',
-            'Content-Type: text/plain',
-            '',
-            'Escaped boundary',
-            '--part=one--',
-          ]),
-        ),
-      );
-      expect(escaped.parts?.map(({ mimeType }) => mimeType)).toStrictEqual([
-        'text/plain',
-      ]);
-    } finally {
-      transformed.mockRestore();
-    }
+    omitNamedGroups();
+    const tree = treeOf(new TextEncoder().encode(corpus[1]));
+    const { text, html } = bodyParts(tree);
+    expect(tree.mimeType).toBe('multipart/alternative');
+    expect(text?.mimeType).toBe('text/plain');
+    expect(html?.mimeType).toBe('text/html');
+    // A quoted boundary with a quoted-pair still unescapes to the delimiter the parts use.
+    const escaped = treeOf(
+      new TextEncoder().encode(
+        crlf([
+          String.raw`Content-Type: multipart/mixed; boundary="part\=one"`,
+          '',
+          '--part=one',
+          'Content-Type: text/plain',
+          '',
+          'Escaped boundary',
+          '--part=one--',
+        ]),
+      ),
+    );
+    expect(escaped.parts?.map(({ mimeType }) => mimeType)).toStrictEqual([
+      'text/plain',
+    ]);
   });
 
   it('keeps every leaf byte through the one-byte-per-character view', () => {
