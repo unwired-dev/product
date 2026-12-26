@@ -460,7 +460,6 @@ extension InvitationChoice {
         .padding(14).background(colors.commandField, in: .rect(cornerRadius: compact ? 16 : 10))
         .task { await response.refresh(reader: reader, in: scene) }
         .task(id: response.underWay) { await response.follow(reader: reader, in: scene) }
-        .tint(colors.primary)
         .alert(
           title("respondAgainTitle"),
           isPresented: Binding(
@@ -468,7 +467,6 @@ extension InvitationChoice {
           presenting: response.asking
         ) { answer in
           Button(title("respondAgainConfirm")) { update(answer.choice, again: answer) }
-            .keyboardShortcut(.defaultAction)
           Button(catalog.text("common.cancel"), role: .cancel) {
             Task { await response.cancelRepeat(reader: reader, in: scene) }
           }
@@ -481,8 +479,6 @@ extension InvitationChoice {
                 "choice": title(answer.choice.label), "name": summary.organizer,
               ]))
         }
-        // The inbox's tint would color the default button's label like its fill.
-        .tint(nil)
       }
     }
 
