@@ -232,6 +232,17 @@ function assertValidImmediateAdmission(
   }
 }
 
+// From this time on, the due time of every revision refuses a repeated admission.
+function latestDueAt(schedule: Readonly<Doc<'scheduledSends'>>): number {
+  if (schedule.latestDueAt !== undefined) {
+    return schedule.latestDueAt;
+  }
+  // A record without the field may have had any earlier due time that admission allows.
+  return schedule.revision === 1
+    ? schedule.dueAt
+    : schedule.updatedAt + yearMilliseconds;
+}
+
 function admissionConflicts(
   existing: Readonly<Doc<'scheduledSends'>>,
   args: Readonly<AdmissionArguments>,
@@ -455,6 +466,7 @@ export const admit = mutation({
       dueAt: args.dueAt,
       encryptedPayloadIdentifier: args.encryptedPayloadIdentifier,
       encryptedPayloadUpdatedAt: args.encryptedPayloadUpdatedAt,
+      latestDueAt: args.dueAt,
       productAccountId: account.productAccountId,
       revision: args.revision,
       scheduleId: args.scheduleId,
@@ -774,9 +786,9 @@ export const cancel = mutation({
     if (schedule.scheduledFunctionId !== undefined) {
       await ctx.scheduler.cancel(schedule.scheduledFunctionId);
     }
-    // The cancelled record refuses a late retry of its admission until the due time refuses it too.
+    // The cancelled record refuses a late retry of any admission until its due time refuses it too.
     const scheduledFunctionId = await ctx.scheduler.runAt(
-      Math.max(schedule.dueAt, now + dayMilliseconds),
+      Math.max(latestDueAt(schedule), now + dayMilliseconds),
       internal.scheduledSend.deleteCancelled,
       { scheduleDocumentId: schedule._id },
     );
@@ -860,6 +872,7 @@ async function replaceRevision(
     dueAt: args.dueAt,
     encryptedPayloadIdentifier: args.encryptedPayloadIdentifier,
     encryptedPayloadUpdatedAt: args.encryptedPayloadUpdatedAt,
+    latestDueAt: Math.max(latestDueAt(schedule), args.dueAt),
     revision: args.revision,
     scheduledFunctionId,
     state: 'active',

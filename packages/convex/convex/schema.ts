@@ -195,6 +195,8 @@ export default defineSchema({
     dueAt: v.number(),
     encryptedPayloadIdentifier: v.string(),
     encryptedPayloadUpdatedAt: v.number(),
+    // The latest due time of any revision; absent on records that an earlier version stored.
+    latestDueAt: v.optional(v.number()),
     editExpiresAt: v.optional(v.number()),
     editGeneration: v.optional(v.number()),
     editOwnerTrustedDeviceId: v.optional(v.id('trustedDevices')),

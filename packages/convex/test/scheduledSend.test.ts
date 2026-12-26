@@ -125,6 +125,50 @@ async function fixture() {
   return { asUser, device, payload, t };
 }
 
+const minute = 60 * 1000;
+const day = 24 * 60 * minute;
+
+// Admits a Scheduled Send, then reschedules the same payload to each further due time.
+async function admitAndReschedule([firstDueIn, ...dueIns]: readonly number[]) {
+  const { asUser, device, payload, t } = await fixture();
+  const { trustedDeviceId } = device;
+  const schedule = { scheduleId: 'schedule-001', trustedDeviceId };
+  const admission = (dueIn: number, revision: number) => ({
+    ...schedule,
+    deadlineAt: Date.now() + dueIn + day,
+    dueAt: Date.now() + dueIn,
+    encryptedPayloadIdentifier: payload.payloadIdentifier,
+    encryptedPayloadUpdatedAt: payload.updatedAt,
+    revision,
+  });
+  const admissions = [admission(requireValue(firstDueIn), 1)];
+  await asUser.mutation(api.scheduledSend.admit, admissions[0]!);
+  for (const dueIn of dueIns) {
+    const expectedRevision = admissions.length;
+    const edit = await asUser.mutation(api.scheduledSend.beginEdit, {
+      ...schedule,
+      revision: expectedRevision,
+    });
+    const next = admission(dueIn, expectedRevision + 1);
+    await asUser.mutation(api.scheduledSend.reschedule, {
+      ...next,
+      editGeneration: acquiredEditGeneration(edit),
+      expectedRevision,
+    });
+    admissions.push(next);
+  }
+  return {
+    admissions,
+    asUser,
+    cancel: async () =>
+      asUser.mutation(api.scheduledSend.cancel, {
+        ...schedule,
+        revision: admissions.length,
+      }),
+    t,
+  };
+}
+
 async function claimFixture() {
   const base = await fixture();
   const secondDevice = await connectTrusted(base.t, base.asUser, {
@@ -283,6 +327,7 @@ describe('scheduled Send admission', () => {
       'dueAt',
       'encryptedPayloadIdentifier',
       'encryptedPayloadUpdatedAt',
+      'latestDueAt',
       'productAccountId',
       'revision',
       'scheduleId',
@@ -331,42 +376,85 @@ describe('scheduled Send admission', () => {
     expect(repeated).toStrictEqual(first);
   });
 
-  it('refuses a repeated admission after cancellation and then deletes the record', async () => {
-    expect.assertions(4);
-    fakeTimers();
-    const { asUser, device, payload, t } = await fixture();
-    const dueAt = Date.now() + 48 * 60 * 60 * 1000;
-    const args = {
-      deadlineAt: dueAt + 24 * 60 * 60 * 1000,
-      dueAt,
-      encryptedPayloadIdentifier: payload.payloadIdentifier,
-      encryptedPayloadUpdatedAt: payload.updatedAt,
-      revision: 1,
-      scheduleId: 'schedule-001',
-      trustedDeviceId: device.trustedDeviceId,
-    };
-    await asUser.mutation(api.scheduledSend.admit, args);
-    await expect(
-      asUser.mutation(api.scheduledSend.cancel, {
-        revision: 1,
-        scheduleId: 'schedule-001',
-        trustedDeviceId: device.trustedDeviceId,
-      }),
-    ).resolves.toBe(true);
+  it.each([
+    ['at its first due time', [2 * day]],
+    ['rescheduled earlier', [10 * day, 10 * minute]],
+    [
+      'rescheduled later and earlier again',
+      [2 * day, 10 * day, 3 * day, 10 * minute],
+    ],
+  ])(
+    'refuses every repeated admission of a Scheduled Send cancelled %s and then deletes the record',
+    async (_case, dueIns) => {
+      expect.hasAssertions();
+      fakeTimers();
+      const { admissions, asUser, cancel, t } =
+        await admitAndReschedule(dueIns);
+      await expect(cancel()).resolves.toBe(true);
 
-    vi.setSystemTime(dueAt - 2 * 60 * 1000);
-    await expect(
-      asUser.mutation(api.scheduledSend.admit, args),
-    ).rejects.toThrow('Scheduled Send admission conflicts with its revision');
-    await t.finishAllScheduledFunctions(vi.runAllTimers);
-    await expect(
-      t.run((ctx) => ctx.db.query('scheduledSends').collect()),
-    ).resolves.toStrictEqual([]);
-    // By then the due time itself refuses the repeated admission.
-    await expect(
-      asUser.mutation(api.scheduledSend.admit, args),
-    ).rejects.toThrow('Invalid Scheduled Send admission');
-  });
+      const lastDueAt = Math.max(...admissions.map(({ dueAt }) => dueAt));
+      for (const now of [Date.now() + day + minute, lastDueAt - 2 * minute]) {
+        vi.advanceTimersByTime(now - Date.now());
+        await t.finishInProgressScheduledFunctions();
+        for (const admission of admissions) {
+          await expect(
+            asUser.mutation(api.scheduledSend.admit, admission),
+          ).rejects.toThrow('Scheduled Send admission');
+        }
+      }
+      await t.finishAllScheduledFunctions(vi.runAllTimers);
+      await expect(
+        t.run((ctx) => ctx.db.query('scheduledSends').collect()),
+      ).resolves.toStrictEqual([]);
+      // By then the due times themselves refuse the repeated admissions.
+      for (const admission of admissions) {
+        await expect(
+          asUser.mutation(api.scheduledSend.admit, admission),
+        ).rejects.toThrow('Invalid Scheduled Send admission');
+      }
+    },
+  );
+
+  it.each([
+    [
+      'never rescheduled',
+      [2 * day],
+      ({ dueAt }: Doc<'scheduledSends'>) => dueAt,
+    ],
+    // Its earlier due times are unknown, and none can be more than a year ahead.
+    [
+      'rescheduled',
+      [10 * day, 10 * minute],
+      ({ updatedAt }: Doc<'scheduledSends'>) => updatedAt + 365 * day,
+    ],
+  ] as const)(
+    'keeps a cancelled record stored without its latest due time and %s until no admission is valid',
+    async (_case, dueIns, keptUntil) => {
+      expect.assertions(1);
+      fakeTimers();
+      const { cancel, t } = await admitAndReschedule(dueIns);
+      const stored = await t.run(async (ctx) => {
+        const schedule = requireValue(
+          await ctx.db.query('scheduledSends').unique(),
+        );
+        await ctx.db.patch('scheduledSends', schedule._id, {
+          latestDueAt: undefined,
+        });
+        return schedule;
+      });
+      await cancel();
+
+      const deletions = await t.run(async (ctx) => {
+        const jobs = await ctx.db.system
+          .query('_scheduled_functions')
+          .collect();
+        return jobs
+          .filter(({ name }) => name === 'scheduledSend:deleteCancelled')
+          .map(({ scheduledTime }) => scheduledTime);
+      });
+      expect(deletions).toStrictEqual([keptUntil(stored)]);
+    },
+  );
 
   it('moves a delivery that missed the 24-hour start deadline to Needs Attention', async () => {
     expect.assertions(2);
