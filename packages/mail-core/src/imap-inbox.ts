@@ -3859,7 +3859,10 @@ export function createImapInbox(
     return shown === undefined ? undefined : projectMessage(shown);
   };
   // A folder refresh can retire a UIDVALIDITY while its saved segments or a search are being read.
-  const hasCurrentUidValidity = ({ folder, uidValidity }: ImapMessage) =>
+  const hasCurrentUidValidity = ({
+    folder,
+    uidValidity,
+  }: Pick<ImapMessage, 'folder' | 'uidValidity'>) =>
     uidValidity >=
     Math.max(
       cacheOf(folder)?.uidValidity ?? 0,
@@ -4916,8 +4919,10 @@ export function createImapInbox(
         const eligible = new Set(
           searchedFolders(roleFolders(document?.folders ?? [])),
         );
+        // A folder renumbered since it answered counts as not searched.
+        const answered = searched.filter(hasCurrentUidValidity);
         const messages = newestFirst(
-          searched
+          answered
             .filter(({ folder }) => eligible.has(folder))
             .flatMap(({ folder, uidValidity, messages: matches, since }) =>
               addressed(folder, matches).map((match) => {
@@ -4932,7 +4937,6 @@ export function createImapInbox(
             )
             .filter(
               (message) =>
-                hasCurrentUidValidity(message) &&
                 !gone.has(message.id) &&
                 (!attachment || message.attachment === true),
             ),
@@ -4946,8 +4950,8 @@ export function createImapInbox(
           messages,
           limited:
             [...eligible].some((folder) => !asked.includes(folder)) ||
-            searched.length < asked.length ||
-            searched.some(({ more }) => more),
+            answered.length < asked.length ||
+            answered.some(({ more }) => more),
         } as const;
       }).pipe(
         Effect.scoped,

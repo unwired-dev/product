@@ -2213,11 +2213,12 @@ describe('searching IMAP mail at the server', () => {
     try {
       await inbox.load();
       reopening = true;
-      expect(
-        foundMessages(await inbox.searchGmail('invoice')).map(
-          ({ subject }) => subject,
-        ),
-      ).toStrictEqual(['Invoice found only by search']);
+      expect(await inbox.searchGmail('invoice')).toMatchObject({
+        kind: 'found',
+        messages: [{ subject: 'Invoice found only by search' }],
+        // The renumbered Inbox was not searched as it is now.
+        limited: true,
+      });
       expect(ready(inbox.getSnapshot()).found).toHaveLength(1);
     } finally {
       inbox.forget();
