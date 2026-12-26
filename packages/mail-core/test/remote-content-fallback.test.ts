@@ -1,15 +1,7 @@
-import type { MessageBodyState } from '../src/inbox-store.ts';
-
 import { createBodyLoads, createInboxStore } from '../src/inbox-store.ts';
 import { createSyntheticGmail } from '../src/testing/gmail-mailbox.ts';
-import { open, png, remote, waitForFetches } from './remote-content-fixture.ts';
-
-const readyBody = (state: MessageBodyState | undefined) => {
-  if (state?.kind !== 'ready') {
-    throw new Error(`Expected a ready body, received ${state?.kind}`);
-  }
-  return state;
-};
+import { ready, rich } from './expectations.ts';
+import { open, png, waitForFetches } from './remote-content-fixture.ts';
 
 describe('remote content after rich rendering fails', () => {
   /* oxlint-disable vitest/max-expects -- Each journey proves fallback ownership and recovery end to end. */
@@ -30,21 +22,16 @@ describe('remote content after rich rendering fails', () => {
     const healthy = await open(inbox, id);
     let releaseNew: () => void = () => undefined;
     try {
-      inbox.discardRichMessage(
-        id,
-        readyBody(inbox.messageBody(id)).presentation,
-      );
+      inbox.discardRichMessage(id, ready(inbox.messageBody(id)).presentation);
       await inbox.loadRemoteImages(id, [photo], {
         network: true,
         reader: healthy.reader,
       });
       expect(healthy.shown().remote.pending).toStrictEqual([later]);
-      expect(
-        readyBody(inbox.messageBody(id)).presentation.rich,
-      ).toBeUndefined();
+      expect(ready(inbox.messageBody(id)).presentation.rich).toBeUndefined();
       releaseNew = inbox.retainMessage(id);
       await inbox.loadRemoteImages(id, [later], true);
-      expect(remote(inbox.messageBody(id)).remote.pending).toStrictEqual([]);
+      expect(rich(inbox.messageBody(id)).remote.pending).toStrictEqual([]);
       expect(gmail.remoteFetches).toStrictEqual([photo, later]);
     } finally {
       releaseNew();
@@ -79,7 +66,7 @@ describe('remote content after rich rendering fails', () => {
       });
       inbox.discardRichMessage(
         first,
-        readyBody(inbox.messageBody(first, failed.reader)).presentation,
+        ready(inbox.messageBody(first, failed.reader)).presentation,
         failed.reader,
       );
       await inbox.loadRemoteImages(second, [later, last], {
@@ -90,7 +77,7 @@ describe('remote content after rich rendering fails', () => {
       expect(other.shown().remote.pending).toStrictEqual([last]);
       inbox.discardRichMessage(
         first,
-        readyBody(inbox.messageBody(first, healthy.reader)).presentation,
+        ready(inbox.messageBody(first, healthy.reader)).presentation,
         healthy.reader,
       );
       // The fallback windows stay open; only their unused image budget returns.
@@ -105,7 +92,7 @@ describe('remote content after rich rendering fails', () => {
         ['', second, last],
       ]);
       expect(
-        readyBody(inbox.messageBody(first, failed.reader)).presentation.rich,
+        ready(inbox.messageBody(first, failed.reader)).presentation.rich,
       ).toBeUndefined();
     } finally {
       failed.release();
@@ -152,7 +139,7 @@ describe('remote content after rich rendering fails', () => {
       await waitForFetches(gmail.remoteInFlight, 1);
       inbox.discardRichMessage(
         id,
-        readyBody(inbox.messageBody(id, failed.reader)).presentation,
+        ready(inbox.messageBody(id, failed.reader)).presentation,
         failed.reader,
       );
       gmail.resumeRemote();
@@ -223,7 +210,7 @@ describe('remote content after rich rendering fails', () => {
       await waitForFetches(gmail.remoteInFlight, 1);
       inbox.discardRichMessage(
         id,
-        readyBody(inbox.messageBody(id, failed.reader)).presentation,
+        ready(inbox.messageBody(id, failed.reader)).presentation,
         failed.reader,
       );
       gmail.resumeRemote();
@@ -272,13 +259,13 @@ describe('remote content after rich rendering fails', () => {
       try {
         await waitForFetches(gmail.remoteInFlight, 1);
         // WebKit reports the rich view failed while the image is in flight.
-        const failed = readyBody(inbox.messageBody(id, reader));
+        const failed = ready(inbox.messageBody(id, reader));
         inbox.discardRichMessage(id, failed.presentation, reader);
         await waitForFetches(gmail.remoteInFlight, 0);
         gmail.resumeRemote();
         await loading;
         expect(
-          readyBody(inbox.messageBody(id, reader)).presentation.rich,
+          ready(inbox.messageBody(id, reader)).presentation.rich,
         ).toBeUndefined();
         expect(gmail.remoteCommits).toStrictEqual([]);
         expect(gmail.remoteTouches).toStrictEqual([]);
@@ -289,7 +276,7 @@ describe('remote content after rich rendering fails', () => {
         await inbox.readMessage(id, { refresh: true });
         await inbox.loadRemoteImages(id, [photo], authorization);
         expect(
-          remote(inbox.messageBody(id, reader)).remote.pending,
+          rich(inbox.messageBody(id, reader)).remote.pending,
         ).toStrictEqual([]);
       } finally {
         gmail.resumeRemote();

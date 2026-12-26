@@ -1,14 +1,12 @@
 import { createInboxStore, threadMessages } from '../src/inbox-store.ts';
 import { createSyntheticGmail } from '../src/testing/gmail-mailbox.ts';
-import { open, png, waitForFetches } from './remote-content-fixture.ts';
-
-const sources = (prefix: string, count: number) =>
-  Array.from(
-    { length: count },
-    (_, index) => `https://images.example/${prefix}/${index}.png`,
-  );
-const html = (urls: readonly string[]) =>
-  urls.map((url) => `<img src="${url}" alt="Photo">`).join('');
+import {
+  html,
+  open,
+  png,
+  sources,
+  waitForFetches,
+} from './remote-content-fixture.ts';
 
 describe('remote message content ownership', () => {
   /* oxlint-disable vitest/max-expects -- Each journey proves one ownership contract end to end. */

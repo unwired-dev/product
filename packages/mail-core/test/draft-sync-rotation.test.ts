@@ -5,10 +5,10 @@ import {
   createSyntheticDrafts,
   createSyntheticProductSync,
 } from '../src/testing/drafts.ts';
-import { alex, connected, device, present } from './draft-sync-fixture.ts';
+import { alex, connected, device } from './draft-sync-fixture.ts';
+import { present } from './expectations.ts';
 
 describe('draft key rotation', () => {
-  // Replaces the native adoption half of ProductSyncTests.draftWritesAtAnOvertakenEpochAdoptBeforeRetrying.
   it('adopts the newer key epoch a refused write names before the next pass retries it', async () => {
     expect.hasAssertions();
     const server = createSyntheticProductSync();

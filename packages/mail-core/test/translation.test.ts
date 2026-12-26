@@ -60,7 +60,7 @@ function scriptedTranslation(languages: unknown = []) {
     }
     return call;
   };
-  return { native, asked, nth, cancelled };
+  return { native, nth, cancelled };
 }
 
 const message = (body: string, target = 'es'): TranslationInput => {

@@ -97,12 +97,13 @@ test('record rejects anything but a running PID', () => {
   }
 });
 
+const lsof = spawnSync('sh', ['-c', 'command -v lsof'], {
+  encoding: 'utf8',
+}).stdout.trim();
+
 // Substitute process inspection to exercise PID reuse and inaccessible cwd
 // without ever assigning a real unrelated PID to a kill target.
 function inspected(directory, body) {
-  const lsof = spawnSync('sh', ['-c', 'command -v lsof'], {
-    encoding: 'utf8',
-  }).stdout.trim();
   const bin = path.join(directory, 'bin');
   mkdirSync(bin);
   writeFileSync(
@@ -277,9 +278,6 @@ test('a process that exits before its signal still counts as stopped', async (t)
   const sleep = await child(shell.pid);
   assert.equal(owned('record', ledger, String(sleep)).status, 0);
   const directory = path.dirname(ledger);
-  const lsof = spawnSync('sh', ['-c', 'command -v lsof'], {
-    encoding: 'utf8',
-  }).stdout.trim();
   // The second inspection is the identity check right before TERM.
   const invoke = inspected(
     directory,

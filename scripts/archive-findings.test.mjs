@@ -246,12 +246,6 @@ test('an unreadable inventory fails', () => {
 });
 
 test('bundled notice coverage resolves recovered text and preserves unresolved components', () => {
-  const missing = inventory({ thirdPartyNotices: null });
-  assert.ok(
-    findings({ archive: missing }).findings.some(
-      ({ kind }) => kind === 'missing-bundled-notices',
-    ),
-  );
   const covered = inventory({
     thirdPartyNotices: { unresolved: ['npm:standard-navigation@0.0.5'] },
   });

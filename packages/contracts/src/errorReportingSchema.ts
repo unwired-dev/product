@@ -103,7 +103,7 @@ const version = Schema.String.check(
 );
 export const ReportingMetadataSchema = Schema.Struct({
   appNamespace: Schema.Literal('dev.unwired.mail'),
-  platform: Schema.Literals(['ios', 'macos', 'backend']),
+  platform: Schema.Literals(['ios', 'macos']),
   appVersion: version,
   build: Schema.String.check(Schema.isPattern(/^[0-9]{1,18}$/u)),
   osVersion: version,

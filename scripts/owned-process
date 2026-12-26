@@ -27,7 +27,7 @@ snapshot() {
     return 2
   fi
   # TSV cannot represent empty fields or embedded record delimiters safely.
-  [[ -n $cwd && -n $command && $cwd != *$'\t'* && $cwd != *$'\n'* && $command != *$'\t'* && $command != *$'\n'* ]] || return 2
+  [[ -n $command && $cwd != *$'\t'* && $cwd != *$'\n'* && $command != *$'\t'* ]] || return 2
   printf '%s\t%s\t%s %s %s %s %s\t%s\n' "$1" "$cwd" "$weekday" "$month" "$day" "$clock" "$year" "$command"
 }
 

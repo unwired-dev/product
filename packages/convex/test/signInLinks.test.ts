@@ -1,5 +1,6 @@
-import { convexTest } from 'convex-test';
 /// <reference types="vite/client" />
+
+import { convexTest } from 'convex-test';
 import { ConvexError } from 'convex/values';
 import * as Schema from 'effect/Schema';
 
@@ -7,7 +8,12 @@ import type { Id } from '../convex/_generated/dataModel.js';
 
 import { api, internal } from '../convex/_generated/api.js';
 import schema from '../convex/schema.js';
-import { connectTrusted } from './devices.js';
+import {
+  connectTrusted,
+  fakeTimers,
+  pendingDeletionRequestId,
+  requiredTrustedDeviceCredential,
+} from './devices.js';
 
 const modules = import.meta.glob('../convex/**/*.ts');
 
@@ -106,23 +112,6 @@ function ticket(response: { linkTicket?: string }): string {
   return response.linkTicket;
 }
 
-function pendingRequestId(result: {
-  requestId?: Id<'productAccountDeletionRequests'>;
-  state: string;
-}): Id<'productAccountDeletionRequests'> {
-  if (result.state !== 'pending' || result.requestId === undefined) {
-    throw new Error('Expected a pending deletion request');
-  }
-  return result.requestId;
-}
-
-function credential(response: { trustedDeviceCredential?: string }): string {
-  if (response.trustedDeviceCredential === undefined) {
-    throw new Error('Expected a Trusted Device Credential');
-  }
-  return response.trustedDeviceCredential;
-}
-
 async function registered(
   t: ReturnType<typeof convexTest>,
   account: ReturnType<typeof apple>,
@@ -136,7 +125,7 @@ async function registered(
   return {
     productAccountId: connected.productAccountId,
     proof: {
-      trustedDeviceCredential: credential(connected),
+      trustedDeviceCredential: requiredTrustedDeviceCredential(connected),
       trustedDeviceId: connected.trustedDeviceId,
     },
   };
@@ -505,55 +494,48 @@ describe('linked sign-ins', () => {
     async (device) => {
       expect.hasAssertions();
       // Hold cleanup until the second identity redeems the live ticket.
-      vi.useFakeTimers();
-      try {
-        const t = convexTest(schema, modules);
-        const saved = google('saved');
-        const owner = await connectTrusted(t, t.withIdentity(saved), {
-          deviceIdentifier: 'installation-001',
-          platform: 'ios',
-          supportsDeviceCredentials: device === 'credentialed',
+      fakeTimers();
+      const t = convexTest(schema, modules);
+      const saved = google('saved');
+      const owner = await connectTrusted(t, t.withIdentity(saved), {
+        deviceIdentifier: 'installation-001',
+        platform: 'ios',
+        supportsDeviceCredentials: device === 'credentialed',
+      });
+      const proof = {
+        trustedDeviceId: owner.trustedDeviceId,
+        trustedDeviceCredential: owner.trustedDeviceCredential,
+      };
+      const linkTicket = ticket(
+        await linkClient(t, saved).request({ ...proof, provider: 'apple' }),
+      );
+      const complete = (credentials = proof) =>
+        linkClient(t, apple('other')).complete({
+          ...credentials,
+          linkTicket,
         });
-        const proof = {
-          trustedDeviceId: owner.trustedDeviceId,
-          trustedDeviceCredential: owner.trustedDeviceCredential,
-        };
-        const linkTicket = ticket(
-          await linkClient(t, saved).request({ ...proof, provider: 'apple' }),
-        );
-        const complete = (credentials = proof) =>
-          linkClient(t, apple('other')).complete({
-            ...credentials,
-            linkTicket,
-          });
 
-        await t
-          .withIdentity(saved)
-          .mutation(internal.productAccountDeletionData.prepareDeletion, {
-            ...proof,
-            attemptId: 'deletion-attempt-001',
-          });
-        const reconnect = { code: 'TRUSTED_DEVICE_RECONNECT_REQUIRED' };
-        await expect(
-          complete({ ...proof, trustedDeviceCredential: '0'.repeat(64) }),
-        ).rejects.toHaveProperty('data', reconnect);
-        const expected = {
-          credentialed: {
-            code: 'PRODUCT_ACCOUNT_DELETED',
-            productAccountId: owner.productAccountId,
-          },
-          legacy: reconnect,
-        };
-        await expect(complete()).rejects.toHaveProperty(
-          'data',
-          expected[device],
-        );
-        await expect(
-          linkClient(t, saved).request({ ...proof, provider: 'apple' }),
-        ).rejects.toMatchObject({ data: { code: 'PRODUCT_ACCOUNT_DELETED' } });
-      } finally {
-        vi.useRealTimers();
-      }
+      await t
+        .withIdentity(saved)
+        .mutation(internal.productAccountDeletionData.prepareDeletion, {
+          ...proof,
+          attemptId: 'deletion-attempt-001',
+        });
+      const reconnect = { code: 'TRUSTED_DEVICE_RECONNECT_REQUIRED' };
+      await expect(
+        complete({ ...proof, trustedDeviceCredential: '0'.repeat(64) }),
+      ).rejects.toHaveProperty('data', reconnect);
+      const expected = {
+        credentialed: {
+          code: 'PRODUCT_ACCOUNT_DELETED',
+          productAccountId: owner.productAccountId,
+        },
+        legacy: reconnect,
+      };
+      await expect(complete()).rejects.toHaveProperty('data', expected[device]);
+      await expect(
+        linkClient(t, saved).request({ ...proof, provider: 'apple' }),
+      ).rejects.toMatchObject({ data: { code: 'PRODUCT_ACCOUNT_DELETED' } });
     },
   );
 
@@ -581,7 +563,7 @@ describe('linked sign-ins', () => {
         authorizationCode: 'recent-apple-authorization-code',
       },
     );
-    const requestId = pendingRequestId(prepared);
+    const requestId = pendingDeletionRequestId(prepared);
     await linkedUser.mutation(
       internal.productAccountDeletionData.markRevocationComplete,
       { attemptId: 'deletion-attempt-001', requestId },

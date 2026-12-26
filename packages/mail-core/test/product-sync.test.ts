@@ -13,7 +13,6 @@ import {
 describe('product sync', () => {
   /* oxlint-disable vitest/max-expects -- Each journey proves one synchronization path end to end. */
 
-  // Replaces ProductSyncTests.newAccountInitializesProductSyncOnceAndRelaunchKeepsItsKeys.
   it('initializes a new account once, keeps its keys across relaunch and stores only opaque records', async () => {
     expect.hasAssertions();
     const {
@@ -150,7 +149,6 @@ describe('product sync', () => {
     },
   );
 
-  // Replaces ProductSyncTests.mailboxDescriptorsThisDeviceCannotOpenAreNeverReplaced.
   it('never shows or replaces a descriptor this device cannot open', async () => {
     expect.hasAssertions();
     const { flow, put, record, records } = setup();
@@ -175,8 +173,7 @@ describe('product sync', () => {
     expect(stored()).not.toStrictEqual(stale);
   });
 
-  // Replaces ProductSyncTests.missingLocalKeysNeverReplaceAnExistingAccountsKeyMaterial and covers
-  // a kill between storing keys and their acknowledgement.
+  // Covers a kill between storing keys and their acknowledgement.
   it('resumes an interrupted initialization with the same keys and never replaces the account key material', async () => {
     expect.hasAssertions();
     const { flow, relaunch, otherDevice, sync, device, keysOf } = setup();
@@ -240,7 +237,6 @@ describe('product sync', () => {
     expect(records().size).toBe(0);
   });
 
-  // Replaces ProductSyncTests.unknownProductSyncStateWaitsForVerificationWithoutCreatingKeys.
   it('waits for verification without creating keys while the account state is unknown', async () => {
     expect.hasAssertions();
     const { flow, relaunch, sync } = setup();
@@ -261,7 +257,6 @@ describe('product sync', () => {
     expect(sync.initializations).toBe(1);
   });
 
-  // Replaces ProductSyncTests.unreadableProductSyncKeysLeaveRegistrationAndGmailUsable.
   it('keeps registration and Gmail usable while Product Sync keys are unreadable', async () => {
     expect.hasAssertions();
     const { flow, relaunch, sync, device, google } = setup();
@@ -283,7 +278,6 @@ describe('product sync', () => {
     expect(sync.initializations).toBe(1);
   });
 
-  // Replaces ProductSyncTests.appleRelaunchAsksToSignInAgainBeforeSavingANewMailbox.
   it('saves a mailbox chosen after an Apple relaunch once Apple sign-in renews the session', async () => {
     expect.hasAssertions();
     const { flow, relaunch, google, records } = setup();
@@ -386,7 +380,6 @@ describe('product sync', () => {
     });
   });
 
-  // Replaces ProductSyncTests.writesSealedAtAnOvertakenEpochAreSealedAgainAfterAdoptingIt.
   it('seals a write again at the newest epoch after a removal overtakes it', async () => {
     expect.hasAssertions();
     const { flow, google, beforeWrite, rotate, records, record } = setup();
@@ -403,7 +396,6 @@ describe('product sync', () => {
     ).toBe(2);
   });
 
-  // Replaces the first half of MailboxConnectionTests.removalsReachProductSyncAndEveryTrustedDevice.
   // fallow-ignore-next-line complexity -- One journey proves each removal and recreation rule in order.
   it('marks removals in Product Sync and purges connections another device removed', async () => {
     expect.hasAssertions();
@@ -482,7 +474,6 @@ describe('product sync', () => {
     });
   });
 
-  // Replaces the second half of MailboxConnectionTests.removalsReachProductSyncAndEveryTrustedDevice.
   it('keeps a removal until its tombstone is stored and never lets restore resurrect it', async () => {
     expect.hasAssertions();
     const {
@@ -547,8 +538,6 @@ describe('product sync', () => {
     expect(connection().epoch).toBe('another-device-recreated');
   });
 
-  // Replaces the descriptor journeys of
-  // MailboxConnectionTests.concurrentAdditionsConvergeAndLegacyBodiesCountTowardTheLimit.
   it('converges concurrent additions on the compare-and-set winner', async () => {
     expect.hasAssertions();
     const {
@@ -663,7 +652,6 @@ describe('product sync', () => {
     expect(connections()).toHaveLength(0);
   });
 
-  // Replaces MailboxConnectionTests.offlineAuthorizationAdoptsAnUnchangedDescriptor.
   it('adopts only an unchanged descriptor after an offline authorization', async () => {
     expect.hasAssertions();
     const { flow, relaunch, sync, put, connections, google, failWrites } =
@@ -728,8 +716,6 @@ describe('product sync', () => {
     expect(subjects()).not.toContain('synthetic-unobserved-mailbox');
   });
 
-  // Replaces the descriptor journeys of
-  // MailboxConnectionTests.legacyConnectionsConvergeOnOneEpochAndStayFenced.
   it('converges connections from before epochs on the legacy epoch and fences later incarnations', async () => {
     expect.hasAssertions();
     const {
@@ -823,8 +809,6 @@ describe('product sync', () => {
     expect(descriptor()?.epoch).not.toBe('legacy');
   });
 
-  // Replaces the enrollment decision of ProductSyncTests.aDeviceThatLostItsKeysEnrollsAgainAsANewDevice
-  // and aLostDeviceKeyNeverDiscardsAnUnconfirmedRecoveryKey, whose native halves stay there.
   it('enrolls again as a new device after losing its key, but never discards an unconfirmed Recovery Key', async () => {
     expect.hasAssertions();
     const { flow, relaunch, sync, device, google, put, confirmHeldKey } =

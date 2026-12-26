@@ -1,20 +1,14 @@
-import type { GmailInboxState, GmailView } from '../src/inbox-store.ts';
+import type { GmailView } from '../src/inbox-store.ts';
 
 import { allMail, gmailAction } from '../src/gmail-actions.ts';
 import { createInboxStore, threadMessages } from '../src/inbox-store.ts';
 import { createSyntheticGmail } from '../src/testing/gmail-mailbox.ts';
+import { first, ready } from './expectations.ts';
 
 // The views a mailbox keeps besides its Inbox.
 const cachedViews = 8;
 // The newest messages each view keeps.
 const cacheLimit = 200;
-
-const ready = (state: GmailInboxState) => {
-  if (state.kind !== 'ready') {
-    throw new Error(`Expected a ready Inbox, received ${state.kind}`);
-  }
-  return state;
-};
 
 const view = (
   inbox: ReturnType<typeof createInboxStore>,
@@ -31,14 +25,6 @@ const view = (
 
 const ids = (messages: ReadonlyArray<Readonly<{ id: string }>>) =>
   messages.map(({ id }) => id);
-
-const first = <A>(messages: readonly A[]): A => {
-  const [message] = messages;
-  if (message === undefined) {
-    throw new Error('Expected a listed message');
-  }
-  return message;
-};
 
 // Gmail answers a listing of any view but the Inbox with a server error while `failing` says so.
 const failingViews = (
@@ -478,7 +464,7 @@ describe('browsing Gmail views other than the Inbox', () => {
     const gmail = createSyntheticGmail();
     const travel = gmail.createLabel('Travel');
     const receipts = gmail.createLabel('Receipts');
-    const receiptIds = Array.from({ length: 200 }, (_, index) => {
+    const receiptIds = Array.from({ length: cacheLimit }, (_, index) => {
       const id = gmail.deliver({ subject: `Receipt ${index}` });
       gmail.setLabel(id, receipts, true);
       return id;
@@ -695,7 +681,7 @@ describe('browsing Gmail views other than the Inbox', () => {
 
   it('keeps a bounded number of views and lists a full view again when one of its messages leaves', async () => {
     expect.hasAssertions();
-    const gmail = createSyntheticGmail({ messages: 201 });
+    const gmail = createSyntheticGmail({ messages: cacheLimit + 1 });
     const inbox = createInboxStore(gmail.native);
     await inbox.load();
     const labels = Array.from({ length: cachedViews + 1 }, (_, index) =>
@@ -711,13 +697,13 @@ describe('browsing Gmail views other than the Inbox', () => {
     expect(open).not.toContain(labels[0]);
 
     await inbox.openView(allMail);
-    expect(view(inbox, allMail).messages).toHaveLength(200);
+    expect(view(inbox, allMail).messages).toHaveLength(cacheLimit);
     const newest = first(view(inbox, allMail).messages);
     gmail.setLabel(newest.id, 'TRASH', true);
     const listed = viewListings(gmail).length;
     await inbox.load();
     // The oldest message, which history never names, fills the place the trashed one left.
-    expect(view(inbox, allMail).messages).toHaveLength(200);
+    expect(view(inbox, allMail).messages).toHaveLength(cacheLimit);
     expect(ids(view(inbox, allMail).messages)).not.toContain(newest.id);
     expect(viewListings(gmail).length).toBeGreaterThan(listed);
   });

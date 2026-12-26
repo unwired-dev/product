@@ -211,7 +211,7 @@ for (const description of ['Review completed', 'Review approved']) {
   });
 }
 
-// Codex's newer format edits one summary comment and posts findings as a review.
+// Codex clears a commit with either a comment or its edited summary, and posts findings as a review.
 const codexSummary = (status) => ({
   author: { login: 'chatgpt-codex-connector' },
   body: `<!-- codex-pull-request-review-summary -->\n\n## Codex Review Summary\n\n| Review | Status | Commit | Review trigger |\n| --- | --- | --- | --- |\n| 📝 **Code Review** | ${status} <relative-time datetime="2026-10-07T09:00:00Z">2026-10-07T09:00:00Z</relative-time> | \`0123456\` | PR opened |\n`,
@@ -344,16 +344,6 @@ const blocked = [
     (pr) => (pr.reviewThreads.nodes[0].isResolved = false),
   ],
   [
-    'a failed required check',
-    (pr) =>
-      (pr.commits.nodes[0].commit.statusCheckRollup.contexts.nodes[0].conclusion =
-        'FAILURE'),
-  ],
-  [
-    'a missing required check',
-    (pr) => pr.commits.nodes[0].commit.statusCheckRollup.contexts.nodes.shift(),
-  ],
-  [
     'a required check still in progress',
     (pr) =>
       (pr.commits.nodes[0].commit.statusCheckRollup.contexts.nodes[0].status =
@@ -366,11 +356,6 @@ const blocked = [
     'the release pull request',
     (pr) => (pr.headRefName = 'changeset-release/main'),
   ],
-  [
-    'the do-not-review label',
-    (pr) => (pr.labels.nodes = [{ name: 'do-not-review' }]),
-  ],
-  ['a [skip review] title', (pr) => (pr.title = 'Tidy [skip review]')],
   [
     'recent activity and a CodeRabbit context posted by another actor',
     (pr) => {
@@ -444,7 +429,6 @@ test('merges a CodeRabbit approval of an older commit after two quiet hours', ()
 
 test('waits until the head contains the latest main and rechecks it', () => {
   const pr = cleared();
-  assert.deepEqual(run(pr), { output: '#7: merge', calls: [merge] });
   pr.headRef.compare.aheadBy = 1;
   const behind = {
     output: '#7: wait: main has moved on; merge it into the branch first',

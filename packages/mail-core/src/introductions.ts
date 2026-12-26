@@ -160,7 +160,7 @@ export const calledBy = ({ name, address }: Recipient) =>
 type RecipientField = 'to' | 'cc' | 'bcc';
 
 // One recipient Thank and Reply moves, from the field it was in.
-export type RecipientMove = Readonly<{
+type RecipientMove = Readonly<{
   recipient: Recipient;
   from: RecipientField;
   to: 'to' | 'bcc';

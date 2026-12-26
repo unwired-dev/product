@@ -563,8 +563,10 @@ actions as [Gmail's received attachments](gmail-inbox.md#received-attachments):
 - **Listing.** The list comes from the message source read to open the body, is kept
   with the saved body and makes no further server request.
 - **Download.** **Download** reads the message's source again at its folder's
-  UIDVALIDITY and saves the attachment only if its position, name, type and size are
-  unchanged and its bytes decode to that size. Attachments over 25 MiB are listed as
+  UIDVALIDITY and saves the attachment only if its position, type and size are
+  unchanged and its bytes decode to that size. A UID's message never changes, so the
+  name may differ: a body saved by an earlier version can list a name that version
+  read wrongly. Attachments over 25 MiB are listed as
   **Too large to download on this device.**
 - **Cancel.** **Cancel** returns the attachment row to **Download** at once and
   discards the cancelled result. It also cancels the native read of the source, which
@@ -957,10 +959,10 @@ reply to its bounded window, dropping unsolicited FETCH replies, refusal of a fl
 them and of header literals beyond a message's budget, and IDLE over a session waking on
 a change, timing out, and ending when its session closes. A
 TLS SMTP fixture beside it, with the same certificate, checks real SwiftMail submission
-over implicit TLS and STARTTLS, leaving a server without STARTTLS before any password,
-a refused password, a temporary refusal, a refused recipient without partial delivery,
-a permanent refusal after the message, and interruptions at MAIL FROM, RCPT TO, DATA,
-during content, and after the message's end. Content-phase interruptions remain unknown;
+over implicit TLS and STARTTLS, leaving a server without STARTTLS or with an untrusted
+certificate before any password, a refused password, a temporary refusal, a refused
+recipient without partial delivery, a permanent refusal after the message, and
+interruptions at MAIL FROM, RCPT TO, DATA, during content, and after the message's end. Content-phase interruptions remain unknown;
 earlier interruptions remain safe to retry. The IMAP fixture checks
 a session's Message-ID search of the Sent folder and a single APPEND that the search
 then finds. XCTest can relaunch the tests against the same fixture, so each launch names

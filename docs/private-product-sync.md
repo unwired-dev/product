@@ -695,7 +695,7 @@ and Device Revocation: offline devices adopting the newest of several removals,
 lost and failed activation replies, rotations that land during settlement,
 refused and renewed proposals and lost device keys.
 `packages/mail-core/test/draft-sync-rotation.test.ts` covers Draft writes refused
-for an earlier key epoch. Each retired Swift coordination test names its replacement.
+for an earlier key epoch.
 
 The hosted native storage suite (`native/private-inbox/integration/test.zsh`)
 runs the real Keychain, CryptoKit and registration store against a synthetic

@@ -7,7 +7,7 @@ import { mergeCommands } from './commands.ts';
 // A context menu's items as the hosts' native menu views receive them. An action's key names what
 // it does to which message or destination, so an open menu runs that action's latest callback after
 // a live update, never another action, and nothing once the action is gone.
-export type MenuAction = () => void | Promise<void>;
+type MenuAction = () => void | Promise<void>;
 
 type Monogram = Readonly<{ color: string; symbol: string; letter: string }>;
 

@@ -34,7 +34,7 @@ test('with-native-build-lock serializes standalone generators and allows re-entr
   assert.equal(nested.status, 0, nested.stderr);
   assert.equal(nested.stdout.trim(), 'nested-ok');
 
-  // Standalone generator blocks while another process holds the build lock (S15).
+  // Standalone generator blocks while another process holds the build lock.
   const holder = spawn('zsh', [
     '-c',
     'zmodload zsh/system; zsystem flock -f fd "$1"; (print $$ > "$1"); print held; read -r',

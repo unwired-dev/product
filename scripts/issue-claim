@@ -54,23 +54,9 @@ bodies() {
   jq -r '.[].body' <<<"$1"
 }
 
-# A jq function over comments: the active claims, one {owner, ids, at} per
-# owner in the order they claimed, where ids are the owner's claim comments with
-# no matching release or retirement and at is the newest one's date. A release
-# cancels its owner's claim comments; a retirement only the comment it names, so
-# a claim its owner posts later stays.
-claims='def claims: reduce (.[] | . as $c | .body
-    | capture("<!-- issue-(?<kind>claim|release|retire) (?<arg>\\{.*?\\}) -->"; "g") | .id = $c.id | .at = $c.created_at) as $m
-  ([]; if $m.kind == "claim" then . + [{owner: $m.arg, id: $m.id, at: $m.at}]
-    elif $m.kind == "release" then map(select(.owner != $m.arg))
-    else (($m.arg | fromjson? | .comment?) // null) as $retired | map(select(.id != $retired)) end)
-  | reduce .[] as $c ([]; if any(.[]; .owner == $c.owner)
-    then map(if .owner == $c.owner then .ids += [$c.id] | .at = $c.at else . end)
-    else . + [{owner: $c.owner, ids: [$c.id], at: $c.at}] end);'
-
 # Prints the owners of active claims, one JSON object per line, in the order they claimed.
 active_claims() {
-  jq -r "$claims claims[].owner" <<<"$1"
+  jq -L "$(dirname "$0")" -r 'include "issue-claims"; claims[].owner' <<<"$1"
 }
 
 # Posts a comment ending in marker $3 unless it already appears after the last
@@ -94,7 +80,7 @@ IFS='|' read -r issue_state parent labelled <<<"$state"
 mine=false
 grep -qxF "$owner" <<<"$(active_claims "$before")" && mine=true
 # The other active claims' newest dates and comment ids.
-others=$(jq -r --arg owner "$owner" "$claims"' claims[] | select(.owner != $owner) | "\(.at) \(.ids | join(" "))"' <<<"$before")
+others=$(jq -L "$(dirname "$0")" -r --arg owner "$owner" 'include "issue-claims"; claims[] | select(.owner != $owner) | "\(.at) \(.ids | join(" "))"' <<<"$before")
 
 case $command in
   claim)

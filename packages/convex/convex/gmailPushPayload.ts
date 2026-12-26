@@ -1,5 +1,19 @@
+import { v } from 'convex/values';
 import * as Option from 'effect/Option';
 import * as Schema from 'effect/Schema';
+
+export const apnsEnvironmentValidator = v.union(
+  v.literal('production'),
+  v.literal('sandbox'),
+);
+
+export const apnsRecipientValidator = v.object({
+  apnsEnvironment: apnsEnvironmentValidator,
+  apnsToken: v.string(),
+  pushCleanupGeneration: v.number(),
+  routeId: v.string(),
+  trustedDeviceId: v.id('trustedDevices'),
+});
 
 const GmailMinimalPushMetadataSchema = Schema.Struct({
   emailAddress: Schema.NonEmptyString,
@@ -32,21 +46,4 @@ export function decodeGmailPushEnvelope(
   return Option.getOrNull(
     Option.map(decodePubSubEnvelope(envelope), ({ message }) => message.data),
   );
-}
-
-export function gmailWakeupPayload(
-  historyId: string,
-  routeId: string,
-): Readonly<{
-  aps: Readonly<{ 'content-available': 1 }>;
-  historyId: string;
-  provider: 'gmail';
-  routeId: string;
-}> {
-  return {
-    aps: { 'content-available': 1 },
-    historyId,
-    provider: 'gmail',
-    routeId,
-  };
 }

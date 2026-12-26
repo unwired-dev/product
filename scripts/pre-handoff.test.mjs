@@ -6,6 +6,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -17,7 +18,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 
-function makeRepo(t, { failCheck = '' } = {}) {
+function makeRepo(t, { failTooling = false } = {}) {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'pre-handoff-test-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const bin = path.join(dir, 'bin');
@@ -30,16 +31,12 @@ function makeRepo(t, { failCheck = '' } = {}) {
   );
   writeFileSync(
     path.join(dir, 'scripts/check-workflow-permissions.sh'),
-    failCheck === 'workflow'
-      ? '#!/usr/bin/env bash\necho workflow-failed\nexit 1\n'
-      : '#!/usr/bin/env bash\necho workflow-ok\n',
+    '#!/usr/bin/env bash\necho workflow-ok\n',
     { mode: 0o755 },
   );
   writeFileSync(
     path.join(dir, 'scripts/check-changesets.mjs'),
-    failCheck === 'changesets'
-      ? 'console.error("changesets-failed"); process.exit(1);\n'
-      : 'console.log("changesets-ok");\n',
+    'console.log("changesets-ok");\n',
   );
   for (const name of [
     'check-changesets.test.mjs',
@@ -54,7 +51,7 @@ function makeRepo(t, { failCheck = '' } = {}) {
   const fakePnpm = `#!${process.execPath}
 const args = process.argv.slice(2).join(' ');
 console.log('pnpm ' + args);
-if (${JSON.stringify(failCheck)} === 'tooling' && args === 'test:tooling') {
+if (${failTooling} && args === 'test:tooling') {
   console.error('tooling-failed');
   process.exit(1);
 }
@@ -118,7 +115,7 @@ test('pre-handoff runs parallel script steps and reports PASS when every check s
 });
 
 test('pre-handoff reports failing parallel steps and still completes remaining checks', (t) => {
-  const repo = makeRepo(t, { failCheck: 'tooling' });
+  const repo = makeRepo(t, { failTooling: true });
   const res = repo.run();
   assert.equal(res.status, 1);
   assert.match(
@@ -132,7 +129,7 @@ test('pre-handoff reports failing parallel steps and still completes remaining c
 });
 
 test('CI runs the shared script suites without origin/main and propagates failures', (t) => {
-  const repo = makeRepo(t, { failCheck: 'tooling' });
+  const repo = makeRepo(t, { failTooling: true });
   const result = repo.run(['--scripts-only']);
   assert.equal(result.status, 1);
   assert.match(result.stdout, /tooling-failed/u);
@@ -150,10 +147,9 @@ test('pre-handoff fails cleanly when comparison base cannot be resolved', (t) =>
 test('pre-handoff stops background parallel checks and their descendants when terminated', async (t) => {
   const repo = makeRepo(t);
   const started = path.join(repo.dir, 'started');
-  const finished = path.join(repo.dir, 'finished');
   writeFileSync(
     path.join(repo.dir, 'scripts/check-workflow-permissions.sh'),
-    `#!/usr/bin/env bash\n(touch ${JSON.stringify(started)}; sleep 10; touch ${JSON.stringify(finished)}) &\nwait\n`,
+    `#!/usr/bin/env bash\nsleep 60 &\necho $! >${JSON.stringify(started)}.tmp\nmv ${JSON.stringify(started)}.tmp ${JSON.stringify(started)}\nwait\n`,
     { mode: 0o755 },
   );
   const child = spawn(
@@ -173,8 +169,23 @@ test('pre-handoff stops background parallel checks and their descendants when te
   }
   assert.equal(existsSync(started), true);
   child.kill('SIGTERM');
-  const [status] = await once(child, 'close');
+  // The descendant ends by itself after 60 s, so the limit stays below that.
+  const [status] = await once(child, 'exit', {
+    signal: AbortSignal.timeout(30_000),
+  });
   assert.notEqual(status, 0);
-  await delay(200);
-  assert.equal(existsSync(finished), false);
+  const descendant = Number(readFileSync(started, 'utf8'));
+  // A container without a reaping PID 1 keeps the ended process as a zombie (Z).
+  const running = () =>
+    /^[^Z]/u.test(
+      spawnSync('ps', ['-o', 'stat=', '-p', String(descendant)], {
+        encoding: 'utf8',
+      }).stdout.trim(),
+    );
+  t.after(() => running() && process.kill(descendant, 'SIGKILL'));
+  const reaped = Date.now() + 2000;
+  while (running() && Date.now() < reaped) {
+    await delay(50);
+  }
+  assert.equal(running(), false);
 });
