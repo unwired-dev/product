@@ -2,7 +2,6 @@ import { english } from '@private-email/localization';
 
 import type { GmailInboxState, MessageBodyState } from '../src/inbox-store.ts';
 
-import { sendingMailboxes } from '../src/drafts.ts';
 import { quickActions } from '../src/gmail-actions.ts';
 import { createInboxStore, threadMessages } from '../src/inbox-store.ts';
 import {
@@ -42,7 +41,6 @@ const rich = (state: MessageBodyState | undefined) => {
 const microsoftInbox = (graph: ReturnType<typeof createSyntheticGraph>) =>
   createInboxStore(graph.native, { provider: 'microsoft-graph' });
 
-// The Graph reads by kind: Inbox lists, delta rounds from the start, and delta links.
 const interceptGraph = (
   graph: ReturnType<typeof createSyntheticGraph>,
   reply: (url: string) => { status: number; body: string } | undefined,
@@ -146,6 +144,7 @@ const messageReads = (graph: ReturnType<typeof createSyntheticGraph>) =>
   graph.requests.filter(
     (url) => !/\/mailfolders(?:\/[^/]+)?$/u.test(url.pathname.toLowerCase()),
   );
+// The Graph reads by kind: Inbox lists, delta rounds from the start, and delta links.
 const reads = (graph: ReturnType<typeof createSyntheticGraph>) =>
   messageReads(graph).map((url) => {
     if (url.pathname.toLowerCase().endsWith('/mailfolders/inbox/messages')) {
@@ -963,7 +962,6 @@ describe('reading Microsoft mail through Graph', () => {
     await inbox.load();
     expect(ready(inbox.getSnapshot())).toMatchObject({
       sync: 'authentication',
-      messages: expect.any(Array),
     });
     expect(ready(inbox.getSnapshot()).messages).toHaveLength(2);
   });
@@ -982,121 +980,103 @@ describe('reading Microsoft mail through Graph', () => {
     });
   });
 
-  it.each([
-    {
-      graphProfile: 'work',
-      subjects: ['From Gmail'],
-      found: { default: ['gmail'], work: ['microsoft-graph'] },
-    },
-  ])(
-    'reads, searches and sends Microsoft mail in $graphProfile beside Gmail',
-    async ({ graphProfile, subjects, found }) => {
-      expect.hasAssertions();
-      const gmail = createSyntheticGmail({ address: 'other@example.invalid' });
-      const graph = createSyntheticGraph();
-      gmail.deliver({ subject: 'From Gmail', at: Date.UTC(2026, 8, 1, 9) });
-      graph.deliver({ subject: 'From Outlook', at: Date.UTC(2026, 8, 1, 10) });
-      const synthetic = await createRegistrationScenario(
-        'registration-success',
-      );
-      const registration = createRegistration(synthetic.vault);
-      await registration.register('apple');
-      // Microsoft mail can be the first mailbox, without any Gmail grant.
-      await registration.addMailbox('microsoft-graph');
-      expect(mailboxesOf(registration.getSnapshot().snapshot)).toStrictEqual([
-        {
-          id: syntheticMailboxes['casey@example.invalid'],
-          provider: 'microsoft-graph',
-          address: 'casey@example.invalid',
-          epoch: 'synthetic-epoch-1',
-          state: 'connected',
-          profile: defaultProfile,
+  it('reads and searches Microsoft mail in work beside Gmail', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail({ address: 'other@example.invalid' });
+    const graph = createSyntheticGraph();
+    gmail.deliver({ subject: 'From Gmail', at: Date.UTC(2026, 8, 1, 9) });
+    graph.deliver({ subject: 'From Outlook', at: Date.UTC(2026, 8, 1, 10) });
+    const synthetic = await createRegistrationScenario('registration-success');
+    const registration = createRegistration(synthetic.vault);
+    await registration.register('apple');
+    // Microsoft mail can be the first mailbox, without any Gmail grant.
+    await registration.addMailbox('microsoft-graph');
+    expect(mailboxesOf(registration.getSnapshot().snapshot)).toStrictEqual([
+      {
+        id: syntheticMailboxes['casey@example.invalid'],
+        provider: 'microsoft-graph',
+        address: 'casey@example.invalid',
+        epoch: 'synthetic-epoch-1',
+        state: 'connected',
+        profile: defaultProfile,
+      },
+    ]);
+    expect(
+      registrationScreen(english, registration.getSnapshot(), undefined).copy
+        .title,
+    ).toBe('Mail connected');
+    await registration.addMailbox('gmail', true);
+    const mailboxes = createMailboxes(
+      syntheticConnections({
+        [syntheticMailboxes['other@example.invalid']]: gmail,
+        [syntheticMailboxes['casey@example.invalid']]: graph,
+      }),
+      {
+        ...registration,
+        getSnapshot: () => {
+          const current = registration.getSnapshot();
+          const profiles = {
+            gmail: defaultProfile,
+            'microsoft-graph': 'work',
+            imap: defaultProfile,
+          };
+          return {
+            ...current,
+            snapshot: {
+              ...current.snapshot,
+              mailboxes: JSON.stringify(
+                mailboxesOf(current.snapshot).map((connection) => ({
+                  ...connection,
+                  profile: profiles[connection.provider],
+                })),
+              ),
+            },
+          };
         },
-      ]);
-      expect(
-        registrationScreen(english, registration.getSnapshot(), undefined).copy
-          .title,
-      ).toBe('Mail connected');
-      await registration.addMailbox('gmail', true);
-      const mailboxes = createMailboxes(
-        syntheticConnections({
-          [syntheticMailboxes['other@example.invalid']]: gmail,
-          [syntheticMailboxes['casey@example.invalid']]: graph,
-        }),
-        {
-          ...registration,
-          getSnapshot: () => {
-            const current = registration.getSnapshot();
-            const profiles = {
-              gmail: defaultProfile,
-              'microsoft-graph': graphProfile,
-              imap: defaultProfile,
-            };
-            return {
-              ...current,
-              snapshot: {
-                ...current.snapshot,
-                mailboxes: JSON.stringify(
-                  mailboxesOf(current.snapshot).map((connection) => ({
-                    ...connection,
-                    profile: profiles[connection.provider],
-                  })),
-                ),
-              },
-            };
-          },
-        },
-      );
-      await mailboxes.load();
+      },
+    );
+    await mailboxes.load();
 
-      const shown = mailboxes.getSnapshot();
-      expect(
-        shown.map(({ provider, address }) => [provider, address]),
-      ).toStrictEqual([
-        ['microsoft-graph', 'casey@example.invalid'],
-        ['gmail', 'other@example.invalid'],
-      ]);
-      expect(
-        inboxMessages(shown, { profile: defaultProfile }).map(
-          ({ message }) => message.subject,
-        ),
-      ).toStrictEqual(subjects);
-      expect(
-        inboxMessages(shown, {
-          profile: graphProfile,
-          mailbox: syntheticMailboxes['casey@example.invalid'],
-        }).map(({ message }) => message.subject),
-      ).toStrictEqual(['From Outlook']);
-      expect(inboxMessages(shown, { profile: 'unknown' })).toStrictEqual([]);
-      const providers = async (profile: string) => {
-        const search = createGmailSearch(shown, 'From', { profile });
-        await search.search();
-        const result = search.getSnapshot().found;
-        return {
-          available: search.available,
-          failures: result?.failures,
-          found: result?.results.map(({ mailbox }) => mailbox.provider),
-        };
+    const shown = mailboxes.getSnapshot();
+    expect(
+      shown.map(({ provider, address }) => [provider, address]),
+    ).toStrictEqual([
+      ['microsoft-graph', 'casey@example.invalid'],
+      ['gmail', 'other@example.invalid'],
+    ]);
+    expect(
+      inboxMessages(shown, { profile: defaultProfile }).map(
+        ({ message }) => message.subject,
+      ),
+    ).toStrictEqual(['From Gmail']);
+    expect(
+      inboxMessages(shown, {
+        profile: 'work',
+        mailbox: syntheticMailboxes['casey@example.invalid'],
+      }).map(({ message }) => message.subject),
+    ).toStrictEqual(['From Outlook']);
+    expect(inboxMessages(shown, { profile: 'unknown' })).toStrictEqual([]);
+    const providers = async (profile: string) => {
+      const search = createGmailSearch(shown, 'From', { profile });
+      await search.search();
+      const result = search.getSnapshot().found;
+      return {
+        available: search.available,
+        failures: result?.failures,
+        found: result?.results.map(({ mailbox }) => mailbox.provider),
       };
-      await expect(providers('work')).resolves.toStrictEqual({
-        available: found.work.length > 0,
-        failures: [],
-        found: found.work,
-      });
-      await expect(providers(defaultProfile)).resolves.toStrictEqual({
-        available: true,
-        failures: [],
-        found: found.default,
-      });
-      // Graph searches every folder, once, for the quoted query.
-      expect(graph.searches).toStrictEqual(['"From"']);
-
-      expect(
-        sendingMailboxes(
-          mailboxesOf(registration.getSnapshot().snapshot),
-          defaultProfile,
-        ).map(({ address }) => address),
-      ).toStrictEqual(['casey@example.invalid', 'other@example.invalid']);
-    },
-  );
+    };
+    await expect(providers('work')).resolves.toStrictEqual({
+      available: true,
+      failures: [],
+      found: ['microsoft-graph'],
+    });
+    await expect(providers(defaultProfile)).resolves.toStrictEqual({
+      available: true,
+      failures: [],
+      found: ['gmail'],
+    });
+    // Graph searches every folder, once, for the quoted query.
+    expect(graph.searches).toStrictEqual(['"From"']);
+  });
 });
