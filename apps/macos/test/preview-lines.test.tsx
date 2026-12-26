@@ -1,9 +1,12 @@
+import { setImmediate } from 'node:timers/promises';
+
 import type { NativeInboxPreferences } from '@private-email/mail-core/inbox-preferences';
 import type { ReactNode } from 'react';
 
 import { fixtureMessages } from '@private-email/mail-core';
 import { createInboxPreferences } from '@private-email/mail-core/inbox-preferences';
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -87,7 +90,8 @@ describe('settings › Appearance › Message list', () => {
   it('takes back Try Again once a newer choice is made, also when the older one is refused later', async () => {
     expect.hasAssertions();
     jest.spyOn(console, 'error').mockReturnValue(undefined);
-    const held = deferred();
+    const older = deferred();
+    const newer = deferred();
     const storage: Parameters<typeof preferences>[0] = { refusals: 2 };
     const store = preferences(storage);
     await render(
@@ -105,16 +109,21 @@ describe('settings › Appearance › Message list', () => {
     await expect(
       screen.findByRole('button', { name: 'Try Again' }),
     ).resolves.toBeOnTheScreen();
-    // The next write is held, then refused once a newer choice waits behind it.
-    storage.held = held.promise;
+    // The next write is refused while a newer choice waits behind it.
+    storage.held = older.promise;
     await choose('None');
     expect(screen.queryByRole('button', { name: 'Try Again' })).toBeNull();
     await choose('3 Lines');
-    held.resolve();
+    storage.held = newer.promise;
+    await act(async () => {
+      older.resolve();
+      await setImmediate();
+    });
+    expect(screen.queryByRole('button', { name: 'Try Again' })).toBeNull();
+    newer.resolve();
     await waitFor(() => {
       expect(store.previewLines('default')).toBe(3);
     });
-    expect(screen.queryByRole('button', { name: 'Try Again' })).toBeNull();
   });
 
   it("sets every Profile's preview lines, which their rows show", async () => {
