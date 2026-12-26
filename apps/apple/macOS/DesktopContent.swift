@@ -10,6 +10,9 @@ import SwiftUI
 struct DesktopContent: View {
   @Environment(\.colorScheme) private var scheme
   @Bindable var host: DesktopWindow
+  /// Building the whole Inbox at once blocks the main thread for over 100 ms (#4714). The sidebar,
+  /// search bar and reader commands follow the list and reader in the next pass.
+  @State private var built = false
   private var current: MacMail? { MacRuntime.shared.mail }
   private var catalog: InterfaceCatalog { UnwiredMac.shared.catalog }
 
@@ -26,6 +29,7 @@ struct DesktopContent: View {
             if let inbox = host.inbox {
               inbox.view { IsolatedDocument(rich: $0, fallback: $1) }
                 .environment(current.writing.list(inbox.profile))
+                .environment(\.showsSidebar, built)
                 #if PILOT_TESTING
                   .transformEnvironment(\.dynamicTypeSize) { size in
                     if ProcessInfo.processInfo.environment["UNWIRED_MAC_DESIGN"]
@@ -67,7 +71,7 @@ struct DesktopContent: View {
           if let inbox = host.inbox, host.composer == nil { inbox.syncStatus }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-          if let inbox = host.inbox {
+          if let inbox = host.inbox, built {
             // The bar's own 16pt padding leaves 12pt between the notice and Search.
             VStack(spacing: -4) {
               if host.composer == nil {
@@ -109,6 +113,10 @@ struct DesktopContent: View {
       }
     }
     .onChange(of: current.map(ObjectIdentifier.init), initial: true) { host.connect(current) }
+    .task(id: host.inbox == nil) {
+      await Task.yield()
+      built = host.inbox != nil
+    }
     .onChange(of: current?.writing.exitFailure, initial: true) {
       guard let writing = current?.writing, let key = writing.exitFailure,
         let window = NSApp.keyWindow ?? UnwiredMac.shared.windows.first?.window
@@ -124,7 +132,7 @@ struct DesktopContent: View {
         let reader = host.kind == .inbox
         let leading = max(8, (source?.minX ?? max(0, bounds.size.width - 687)) + 16)
         let available = bounds.size.width - leading - 16
-        if reader, host.inbox != nil {
+        if reader, host.inbox != nil, built {
           ReaderCommands(host: host, catalog: catalog, width: available)
             .offset(x: leading, y: 12)
         }

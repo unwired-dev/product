@@ -5277,6 +5277,13 @@ final class WindowTests: XCTestCase {
     print("PERFORMANCE peak footprint bytes \(usage.ri_lifetime_max_phys_footprint)")
     try reportPerformance(
       groups, evidence: evidence, overhead: queryOverhead(gmail), name: "Swift pilot")
+    // #4714: building the first Inbox must not block the main thread.
+    let events = try String(contentsOf: evidence, encoding: .utf8).split(separator: "\n")
+    for launch in events.split(whereSeparator: { $0.contains(#""event":"launch""#) }) {
+      let opened = launch.drop { !$0.contains(#""event":"bootstrap""#) }
+      let work = opened.prefix { !$0.contains(#""event":"mouse-down""#) }
+      XCTAssertEqual(work.filter { $0.contains(#""event":"stall""#) }, [], "Stall after bootstrap")
+    }
   }
 
   // #626: warm encrypted-cache timings on this Mac for the local-mail budgets, over the
