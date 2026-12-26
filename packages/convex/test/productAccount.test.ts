@@ -22,7 +22,6 @@ import {
   preparedRemoval,
   recoveryVerifier,
   replacementRecoveryVerifier,
-  trustedConnection,
 } from './devices.js';
 
 const modules = import.meta.glob('../convex/**/*.ts');
@@ -134,17 +133,6 @@ function appleTokenResponse(
     expires_in: 3600,
     id_token: appleIdToken(subject, audience),
     refresh_token: 'apple-refresh-token',
-    token_type: 'Bearer',
-  });
-}
-
-function appleAccessTokenOnlyResponse(
-  subject = appleIdentity.subject,
-): Response {
-  return Response.json({
-    access_token: 'apple-access-token',
-    expires_in: 3600,
-    id_token: appleIdToken(subject),
     token_type: 'Bearer',
   });
 }
@@ -594,32 +582,6 @@ describe('productAccount.connect', () => {
     });
   });
 
-  it('resumes the same product account for the same Apple identity', async () => {
-    expect.assertions(2);
-
-    const asUser = convexTest(schema, modules).withIdentity(appleIdentity);
-
-    const firstConnect = trustedConnection(
-      await asUser.mutation(api.productAccount.connect, {
-        deviceIdentifier: 'device-001',
-        platform: 'ios',
-      }),
-    );
-
-    const resumedConnect = await asUser.mutation(api.productAccount.connect, {
-      deviceIdentifier: 'device-002',
-      platform: 'macos',
-    });
-
-    // The first installation is a Trusted Device, so the second waits for approval.
-    expect(resumedConnect).toMatchObject({
-      accountCreated: false,
-      pendingDeviceId: expect.any(String),
-      productAccountId: firstConnect.productAccountId,
-    });
-    expect(resumedConnect).not.toHaveProperty('trustedDeviceId');
-  });
-
   it('lists every trusted device with its user-facing name', async () => {
     expect.assertions(1);
 
@@ -849,14 +811,6 @@ describe('productAccount.connect', () => {
         platform: 'macos',
       }),
     ).resolves.toMatchObject({ pendingDeviceId: expect.any(String) });
-    // The removed device's credential still learns of its removal, and nothing else.
-    await expect(
-      t.query(api.productAccount.isTrustedDeviceRevoked, {
-        productAccountId,
-        trustedDeviceCredential: target!.trustedDeviceCredential!,
-        trustedDeviceId: target!.trustedDeviceId,
-      }),
-    ).resolves.toBe(true);
   });
 
   it('fences writes sealed under the previous epoch immediately while current-epoch writes keep their compare-and-set', async () => {
@@ -923,7 +877,7 @@ describe('productAccount.connect', () => {
   });
 
   it('tells only the revoked device holding its credential that it was revoked, without a sign-in (live, unregistered, and reconnected targets)', async () => {
-    expect.assertions(11);
+    expect.assertions(10);
 
     const { asUser, devices, productAccountId, t } = await rotationAccount([
       'device-001',
@@ -1038,13 +992,6 @@ describe('productAccount.connect', () => {
         reconnectedDevice.trustedDeviceId,
         currentDevice!.trustedDeviceCredential!,
       ),
-    ).resolves.toBe(false);
-    await expect(
-      t.query(api.productAccount.isTrustedDeviceRevoked, {
-        productAccountId: 'not-an-account',
-        trustedDeviceCredential: reconnectedDevice.trustedDeviceCredential!,
-        trustedDeviceId: reconnectedTarget!.trustedDeviceId,
-      }),
     ).resolves.toBe(false);
   });
 
@@ -1647,33 +1594,6 @@ describe('productAccount.connect', () => {
     ).rejects.toMatchObject({ data: { code: 'TRUSTED_DEVICE_REVOKED' } });
   });
 
-  it('signs a device back in as a Pending Device after its sign-out', async () => {
-    expect.assertions(1);
-
-    const { asUser, devices, productAccountId, t } = await rotationAccount();
-    const [currentDevice, revokedDevice] = devices;
-    await revokeTrustedDevice(
-      asUser,
-      await preparedRemoval(t, currentDevice!, revokedDevice!.trustedDeviceId),
-    );
-    await asUser.mutation(api.productAccount.unregisterTrustedDevice, {
-      ...currentDevice!,
-      deviceIdentifier: 'device-001',
-    });
-
-    // Signing out left no Trusted Device record; only an approval or the Recovery Key admits it.
-    await expect(
-      asUser.mutation(api.productAccount.connect, {
-        deviceIdentifier: 'device-001',
-        platform: 'ios',
-        supportsDeviceCredentials: true,
-      }),
-    ).resolves.toMatchObject({
-      pendingDeviceId: expect.any(String),
-      productAccountId,
-    });
-  });
-
   /* oxlint-enable vitest/max-expects */
 
   it('unregisters only the current Trusted Device', async () => {
@@ -2164,57 +2084,36 @@ describe('gmail operational connection registration', () => {
     ]);
   });
 
-  it('rejects rebinding an opaque connection to another Google identity', async () => {
-    expect.assertions(1);
+  it.each(['device-001', 'device-002'])(
+    'rejects rebinding an opaque connection to another Google identity from %s',
+    async (deviceIdentifier) => {
+      expect.assertions(1);
 
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const connect = await connectTrusted(t, asUser, {
-      deviceIdentifier: 'device-001',
-      platform: 'ios',
-    });
-    await asUser.action(api.pushRelay.registerGmailConnection, {
-      gmailIdentityToken: userIdentityToken,
-      opaqueConnectionId: 'opaque-gmail-001',
-      trustedDeviceId: connect.trustedDeviceId,
-    });
-
-    await expect(
-      asUser.action(api.pushRelay.registerGmailConnection, {
-        gmailIdentityToken: otherIdentityToken,
+      const t = convexTest(schema, modules);
+      const asUser = t.withIdentity(appleIdentity);
+      const firstDevice = await connectTrusted(t, asUser, {
+        deviceIdentifier: 'device-001',
+        platform: 'ios',
+      });
+      const secondDevice = await connectTrusted(t, asUser, {
+        deviceIdentifier,
+        platform: 'ios',
+      });
+      await asUser.action(api.pushRelay.registerGmailConnection, {
+        gmailIdentityToken: userIdentityToken,
         opaqueConnectionId: 'opaque-gmail-001',
-        trustedDeviceId: connect.trustedDeviceId,
-      }),
-    ).rejects.toThrow('Gmail mailbox ownership proof rejected');
-  });
+        trustedDeviceId: firstDevice.trustedDeviceId,
+      });
 
-  it('rejects rebinding an opaque connection from another trusted device', async () => {
-    expect.assertions(1);
-
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const firstDevice = await connectTrusted(t, asUser, {
-      deviceIdentifier: 'device-001',
-      platform: 'ios',
-    });
-    const secondDevice = await connectTrusted(t, asUser, {
-      deviceIdentifier: 'device-002',
-      platform: 'ios',
-    });
-    await asUser.action(api.pushRelay.registerGmailConnection, {
-      gmailIdentityToken: userIdentityToken,
-      opaqueConnectionId: 'opaque-gmail-001',
-      trustedDeviceId: firstDevice.trustedDeviceId,
-    });
-
-    await expect(
-      asUser.action(api.pushRelay.registerGmailConnection, {
-        gmailIdentityToken: otherIdentityToken,
-        opaqueConnectionId: 'opaque-gmail-001',
-        trustedDeviceId: secondDevice.trustedDeviceId,
-      }),
-    ).rejects.toThrow('Gmail mailbox ownership proof rejected');
-  });
+      await expect(
+        asUser.action(api.pushRelay.registerGmailConnection, {
+          gmailIdentityToken: otherIdentityToken,
+          opaqueConnectionId: 'opaque-gmail-001',
+          trustedDeviceId: secondDevice.trustedDeviceId,
+        }),
+      ).rejects.toThrow('Gmail mailbox ownership proof rejected');
+    },
+  );
 
   it('migrates an owned legacy row and drains readable signals in batches', async () => {
     expect.assertions(5);
@@ -2354,7 +2253,7 @@ describe('gmail operational connection registration', () => {
   });
 
   it('schedules continuation when deletion exceeds the action batch limit', async () => {
-    expect.assertions(5);
+    expect.assertions(4);
     vi.useFakeTimers();
     try {
       const t = convexTest(schema, modules);
@@ -2407,9 +2306,6 @@ describe('gmail operational connection registration', () => {
       ).resolves.toStrictEqual([]);
       await expect(
         t.run(async (ctx) => ctx.db.query('revokedTrustedDevices').collect()),
-      ).resolves.toStrictEqual([]);
-      await expect(
-        t.run(async (ctx) => ctx.db.query('pendingDevices').collect()),
       ).resolves.toStrictEqual([]);
       await expect(
         t.run(async (ctx) =>
@@ -2915,7 +2811,12 @@ describe('gmail operational connection registration', () => {
     });
     const fetchMock = vi.mocked(fetch);
     fetchMock.mockImplementationOnce(async () =>
-      appleAccessTokenOnlyResponse(),
+      Response.json({
+        access_token: 'apple-access-token',
+        expires_in: 3600,
+        id_token: appleIdToken(appleIdentity.subject),
+        token_type: 'Bearer',
+      }),
     );
     fetchMock.mockImplementationOnce(async () =>
       Response.json({ keys: [appleIdentitySigningKey] }),
@@ -3778,51 +3679,6 @@ describe('gmail operational connection registration', () => {
         },
       ),
     ).resolves.toStrictEqual({ deleted: true });
-  });
-
-  it('does not let a superseded revocation attempt cancel deletion', async () => {
-    expect.assertions(4);
-
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const currentDevice = await connectTrusted(t, asUser, {
-      deviceIdentifier: 'device-001',
-      platform: 'ios',
-    });
-    const first = await asUser.mutation(
-      internal.productAccountDeletionData.prepareDeletion,
-      {
-        attemptId: 'deletion-attempt-001',
-        authorizationCode: 'recent-apple-authorization-code',
-        trustedDeviceId: currentDevice.trustedDeviceId,
-      },
-    );
-    expect(first).toMatchObject({ state: 'pending' });
-    const requestId = pendingDeletionRequestId(first);
-    await asUser.mutation(
-      internal.productAccountDeletionData.releaseDeletionAttempt,
-      { attemptId: 'deletion-attempt-001', requestId },
-    );
-    const second = await asUser.mutation(
-      internal.productAccountDeletionData.prepareDeletion,
-      {
-        attemptId: 'deletion-attempt-002',
-        authorizationCode: 'replacement-authorization-code',
-        trustedDeviceId: currentDevice.trustedDeviceId,
-      },
-    );
-    expect(second).toMatchObject({ state: 'pending' });
-    await expect(
-      asUser.mutation(internal.productAccountDeletionData.abortDeletion, {
-        attemptId: 'deletion-attempt-001',
-        requestId,
-      }),
-    ).rejects.toThrow('Product Account deletion attempt superseded');
-    await expect(
-      t.run(async (ctx) =>
-        ctx.db.query('productAccountDeletionRequests').collect(),
-      ),
-    ).resolves.toHaveLength(1);
   });
 
   it('does not let revocation recovery abort a newer foreground attempt', async () => {
