@@ -71,15 +71,20 @@ const account = {
 };
 
 // Inbox preferences kept for one signed-in Product Account, as native storage keeps them. While
-// `gate.held` is set, writes wait for it, and while `gate.reading` is set, reads do. While
-// `gate.refusing`, storage refuses each write.
+// `gate.held` is set, writes wait for it, and while `gate.reading` is set, reads do. Storage
+// refuses each read or write that `gate.refusing` names.
 const preferences = (
   gate: {
     held?: Promise<void>;
     reading?: Promise<void>;
-    refusing?: boolean;
+    refusing?: 'read' | 'write';
   } = {},
 ) => {
+  const refuse = (step: 'read' | 'write') => {
+    if (gate.refusing === step) {
+      throw Object.assign(new Error('locked'), { code: 'locked' });
+    }
+  };
   const kept = { revision: 0, document: null as string | null };
   const registration = {
     getSnapshot: () => ({
@@ -98,13 +103,12 @@ const preferences = (
       {
         openInboxPreferences: async () => {
           await gate.reading;
+          refuse('read');
           return { owner: 'account-1', ...kept };
         },
         commitInboxPreferences: async (owner, expectedRevision, document) => {
           await gate.held;
-          if (gate.refusing === true) {
-            throw Object.assign(new Error('locked'), { code: 'locked' });
-          }
+          refuse('write');
           Object.assign(kept, { revision: expectedRevision + 1, document });
           return { owner, revision: kept.revision };
         },
@@ -115,19 +119,20 @@ const preferences = (
 
 // Runs `change` while storage refuses it, then chooses Try Again in the alert once storage works.
 const refusedOnce = async (
-  gate: { refusing?: boolean },
+  gate: { refusing?: 'read' | 'write' },
   change: () => Promise<unknown>,
+  step: 'read' | 'write' = 'write',
 ) => {
   const alert = jest.spyOn(Alert, 'alert').mockReturnValue(undefined);
   const logged = jest.spyOn(console, 'error').mockReturnValue(undefined);
-  gate.refusing = true;
+  gate.refusing = step;
   await change();
   await waitFor(() => {
     expect(alert.mock.calls.map(([title]) => title)).toStrictEqual([
       'Your change wasn’t saved on this device. Choose Try Again.',
     ]);
   });
-  gate.refusing = false;
+  delete gate.refusing;
   await act(async () => {
     alert.mock.calls[0]?.[2]?.at(-1)?.onPress?.();
   });
@@ -319,7 +324,7 @@ describe('iPhone Mailboxes', () => {
 
   it('drops Try Again for a Favorites change once the window shows another Profile', async () => {
     expect.hasAssertions();
-    const gate = { refusing: true };
+    const gate: Parameters<typeof preferences>[0] = { refusing: 'write' };
     const store = preferences(gate)();
     await store.load();
     const inbox = createInboxStore(createSyntheticGmail().native);
@@ -352,7 +357,7 @@ describe('iPhone Mailboxes', () => {
       ]);
     });
     await app.rerender(shownIn('work'));
-    gate.refusing = false;
+    delete gate.refusing;
     await act(async () => {
       alert.mock.calls[0]?.[2]?.at(-1)?.onPress?.();
     });
@@ -365,7 +370,7 @@ describe('iPhone Mailboxes', () => {
 
   it('hides, shows and reorders Favorites in Edit mode, and keeps them after a relaunch', async () => {
     expect.hasAssertions();
-    const gate: { held?: Promise<void>; refusing?: boolean } = {};
+    const gate: Parameters<typeof preferences>[0] = {};
     const relaunch = preferences(gate);
     // The window's view, and how to select one as Go To would.
     let selected: MailboxView = {};
@@ -565,7 +570,7 @@ describe('iPhone Mailboxes', () => {
       registration,
     );
     await mailboxes.load();
-    const gate: { held?: Promise<void>; refusing?: boolean } = {};
+    const gate: Parameters<typeof preferences>[0] = {};
     const store = preferences(gate)();
     await store.load();
     // The account order is refused, as offline.
@@ -656,11 +661,19 @@ describe('iPhone Mailboxes', () => {
     await act(() => {
       select({ mailbox: alex, folder: 'SPAM' });
     });
-    await refusedOnce(gate, () =>
-      fireEvent.press(
-        app.getByRole('button', { name: 'Spam. In alex@example.invalid' }),
-      ),
+    // A failed read also ends Edit mode, and Try Again still hides Spam.
+    await refusedOnce(
+      gate,
+      () =>
+        fireEvent.press(
+          app.getByRole('button', { name: 'Spam. In alex@example.invalid' }),
+        ),
+      'read',
     );
+    await waitFor(() => {
+      expect(selected).toStrictEqual({});
+    });
+    await fireEvent.press(app.getByRole('button', { name: 'Edit' }));
     await fireEvent.press(
       app.getByRole('button', { name: 'Inbox. In alex@example.invalid' }),
     );

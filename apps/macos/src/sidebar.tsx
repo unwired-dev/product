@@ -822,14 +822,9 @@ export function Mailboxes({
   const shownRows = rows.filter(({ shown }) => shown);
   // Hiding the selected Unified Mailbox or Pins selects the first row still shown.
   const showOrHide = async (row: Favorite) => {
-    // The rows stored at the press decide, and Try Again asks for the same.
-    let showing: boolean | undefined = undefined;
-    const after = await change((stored) => {
-      showing ??= favoriteRows(stored).some(
-        (entry) => entry.row === row && !entry.shown,
-      );
-      return showFavorite(stored, row, showing);
-    });
+    // The opposite of what the row showed at the press, which Try Again asks for too.
+    const showing = !shownRows.some((entry) => entry.row === row);
+    const after = await change((stored) => showFavorite(stored, row, showing));
     if (
       showsFavorite(view, row) &&
       after?.some((entry) => entry.row === row && !entry.shown) === true

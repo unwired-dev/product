@@ -1567,14 +1567,20 @@ describe('mac window selection with the shared mock mailbox', () => {
     expect.hasAssertions();
     // Inbox preferences kept in memory for one signed-in Product Account, without Private Sync.
     const kept = { revision: 0, document: null as string | null };
-    let refusing = false;
+    let refusing: 'open' | 'commit' | undefined = undefined as
+      | 'open'
+      | 'commit'
+      | undefined;
     let owner = 'account-1';
     const store = () =>
       createInboxPreferences(
         {
-          openInboxPreferences: () => Promise.resolve({ owner, ...kept }),
+          openInboxPreferences: async () => {
+            refuseWhen(refusing === 'open');
+            return { owner, ...kept };
+          },
           commitInboxPreferences: async (writer, revision, document) => {
-            refuseWhen(refusing);
+            refuseWhen(refusing === 'commit');
             Object.assign(kept, { revision: revision + 1, document });
             return { owner: writer, revision: kept.revision };
           },
@@ -1649,10 +1655,10 @@ describe('mac window selection with the shared mock mailbox', () => {
       'Trash Shown',
       'Spam Hidden',
     ];
-    // While storage refuses the change, a sheet says so, and Try Again makes it again.
+    // While storage refuses to read or keep the change, a sheet says so, and Try Again makes it again.
     jest.spyOn(console, 'error').mockReturnValue(undefined);
-    const refuseSpam = async () => {
-      refusing = true;
+    const refuseSpam = async (step: 'open' | 'commit') => {
+      refusing = step;
       await fireEvent.press(app.getByRole('button', { name: 'Spam' }));
       await waitFor(() => {
         expect({
@@ -1668,16 +1674,16 @@ describe('mac window selection with the shared mock mailbox', () => {
           rows: expect.arrayContaining(['Spam Shown']),
         });
       });
-      refusing = false;
+      refusing = undefined;
     };
-    await refuseSpam();
+    await refuseSpam('commit');
     // Under another account, Try Again writes nothing.
     owner = 'account-2';
     await act(() => {
       chooseSheetButton('Try Again');
     });
     owner = 'account-1';
-    await refuseSpam();
+    await refuseSpam('open');
     // Try Again asks to hide Spam again, also once another device hid it.
     await store().changeFavorites(defaultProfile, (stored) =>
       showFavorite(stored, 'SPAM', false),

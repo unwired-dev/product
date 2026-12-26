@@ -1190,10 +1190,13 @@ type Hidden = (
 // All Inboxes. A refused reorder says so.
 function EditConnections({
   entries,
+  storeOrAsk,
   onHidden,
   onDragging,
 }: {
   readonly entries: readonly SidebarEntry[];
+  // Of Mailboxes, which outlives Edit mode: a failed read ends it before the alert asks.
+  readonly storeOrAsk: ReturnType<typeof useStoreOrAsk>;
   readonly onHidden: Hidden;
   readonly onDragging: (dragging: boolean) => void;
 }) {
@@ -1202,7 +1205,6 @@ function EditConnections({
   const account = use(AccountContext);
   const profile = useProfile();
   const store = use(InboxPreferencesContext);
-  const storeOrAsk = useStoreOrAsk(t, store, profile);
   const sections = useSections(profile);
   const leave = (connection: string, folder?: string) => {
     onHidden(
@@ -1807,6 +1809,7 @@ export function Mailboxes({
   const read = useReadSections(profile);
   // Edit Favorites, and whether a row is being dragged, while the list must not scroll.
   const { editing, setEditing } = useEditing(read !== undefined);
+  const storeOrAsk = useStoreOrAsk(t, use(InboxPreferencesContext), profile);
   const shown = sidebar.entries.filter(
     ({ id }) => read !== undefined && sectionShown(read, id),
   );
@@ -2009,6 +2012,7 @@ export function Mailboxes({
               {editing ? (
                 <EditConnections
                   entries={sidebar.entries}
+                  storeOrAsk={storeOrAsk}
                   onHidden={leave}
                   onDragging={setDragging}
                 />
