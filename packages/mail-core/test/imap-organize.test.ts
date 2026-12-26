@@ -2458,6 +2458,24 @@ describe('searching IMAP mail at the server', () => {
       [2, 0],
     );
   });
+
+  it.each(['imap-interrupted', 'imap-rejected', 'imap-unsupported'])(
+    'names the native code %s when it logs a failed search',
+    async (code) => {
+      expect.hasAssertions();
+      const logs = vi.spyOn(console, 'error').mockReturnValue(undefined);
+      const imap = organizedServer();
+      const inbox = createImapInbox(imap.native);
+      await inbox.load();
+      vi.spyOn(imap.native, 'imapSearch').mockRejectedValueOnce({ code });
+      await inbox.searchGmail('invoice');
+      expect(logs).toHaveBeenCalledWith(
+        expect.any(String),
+        'IMAP search failed:',
+        `code ${code}`,
+      );
+    },
+  );
 });
 
 describe('keeping IMAP mail fresh with IDLE', () => {
