@@ -126,8 +126,13 @@ struct GmailReader: Sendable {
         // A quote or comment that never closes may hide a mailbox.
         several = before.unicodeScalars.contains("@")
       } else {
-        let quoted = #/(?s)"(?:\\.|[^"\\])*"/#.matchingSemantics(.unicodeScalar)
-        let outside = before.replacing(quoted, with: "\"\"")
+        // Closed quoted names separate nothing. One that never closes matches to the end and stays,
+        // so a header takes linear time.
+        let quoted = #/(?s)"(?:\\.|[^"\\])*(?:(")|\\?\z)/#.matchingSemantics(.unicodeScalar)
+        func withoutQuotedNames(_ text: some StringProtocol) -> String {
+          String(text).replacing(quoted) { $0.1 == nil ? $0.0 : "\"\"" }
+        }
+        let outside = withoutQuotedNames(before)
         let separator = outside.unicodeScalars.lastIndex { $0 == "," || $0 == ";" }
         let listed = outside[..<(separator ?? outside.startIndex)]
         // Only an `@` with space before it can belong to a name, such as `Company @ Work`. A comment
@@ -138,7 +143,7 @@ struct GmailReader: Sendable {
             #/\S@|@\s*(?:\[|[^\s,;@]+\s*\.\S)/#.matchingSemantics(.unicodeScalar))
           || listed.unicodeScalars.contains("@")
             && (listed.unicodeScalars.contains("\n")
-              || !from.replacing(quoted, with: "\"\"").hasPrefix(listed))
+              || !withoutQuotedNames(from).hasPrefix(listed))
       }
       if several { return (whole, whole) }
       let address = match.2.trimmingCharacters(in: .whitespacesAndNewlines)

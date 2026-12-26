@@ -559,7 +559,10 @@ func readsALongSenderHeaderInOnePass(part: String) async throws {
   let worker = await gmail.worker()
   let inbox = try await worker.open(profile: "personal")
   let filler = String(repeating: part, count: 200_000 / part.utf8.count)
-  let headers = [filler + " <a@example.org>", filler + ", <a@example.org>", "\"" + filler, filler]
+  let headers = [
+    filler + " <a@example.org>", filler + ", <a@example.org>", "\"" + filler, filler,
+    "real(" + filler + ")@localhost, Other <a@example.org>",
+  ]
   for (index, from) in headers.enumerated() {
     await gmail.deliver("\(index + 2)", from: from, subject: "")
   }
