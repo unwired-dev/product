@@ -430,6 +430,16 @@ func filesBeforeTheBodyStayFiles(
   #expect(try parsed.attachments().map(\.name) == [file.name])
 }
 
+// A name on the wrong header marks a file only when a parameter cannot be read.
+@Test(arguments: [
+  "inline; name=body", "inline; name=body;; size=3;", "inline; name=body; x-{id}=1",
+])
+func readableHeadersIgnoreANameOnTheWrongOne(disposition: String) throws {
+  let parsed = try mime("Content-Disposition: \(disposition)\n\nBODY")
+  #expect(try parsed.presentation().plainText == "BODY")
+  #expect(try parsed.attachments().isEmpty)
+}
+
 @Test func charsetAfterAMalformedParameterIsNotRead() throws {
   let parsed = try mime("Content-Type: text/plain; format=; charset=windows-1250\n\nPřehled")
   #expect(try parsed.presentation().plainText == "Přehled")

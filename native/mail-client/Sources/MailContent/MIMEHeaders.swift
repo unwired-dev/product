@@ -115,7 +115,7 @@ package struct MIMEHeaders {
         .trimmingCharacters(in: .whitespaces).lowercased()
       // Built once per field: a hostile header can hold 100,000 parameters.
       let parameter =
-        #/[ \t]*([a-zA-Z0-9!#$%&'*+.^_`|~-]+)[ \t]*=[ \t]*(?:"((?:[^"\\]|\\.)*)"|([^; \t"]+))[ \t]*/#
+        #/[ \t]*([a-zA-Z0-9!#$%&'*+.^_`{|}~-]+)[ \t]*=[ \t]*(?:"((?:[^"\\]|\\.)*)"|([^; \t"]+))[ \t]*/#
       let escape = #/\\(.)/#
       let mention = #/(?:^|[^a-z0-9_-])((?:file)?name)(?![a-z0-9_-])/#
         .ignoresCase().matchingSemantics(.unicodeScalar)
