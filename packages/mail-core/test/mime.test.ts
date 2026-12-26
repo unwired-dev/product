@@ -60,6 +60,20 @@ describe('parsing raw IMAP messages into MIME trees', () => {
       '',
       'Last part',
     ].join('\n'),
+    // A part without headers is plain text, whichever line ending its message uses.
+    ...['\r\n', '\n'].map((ending) =>
+      [
+        'Subject: Bare part',
+        'Content-Type: multipart/mixed; boundary=b2',
+        '',
+        '--b2',
+        '',
+        'First paragraph',
+        '',
+        'Second paragraph: with a colon',
+        '--b2--',
+      ].join(ending),
+    ),
   ];
 
   // oxlint-disable-next-line vitest/require-hook -- This @effect/vitest call declares parameterized tests, not setup work.
@@ -73,7 +87,10 @@ describe('parsing raw IMAP messages into MIME trees', () => {
         const { text, html } = bodyParts(treeOf(bytes));
         const reference = yield* Effect.promise(() => PostalMime.parse(bytes));
         const [plain, rich] = yield* Effect.all([decoded(text), decoded(html)]);
-        expect(plain?.trim()).toBe(reference.text?.trim());
+        // The reference parser reads text with LF line endings.
+        expect(plain?.trim().replaceAll('\r\n', '\n')).toBe(
+          reference.text?.trim(),
+        );
         expect(rich?.trim()).toBe(reference.html?.trim());
         /* oxlint-enable vitest/no-standalone-expect */
       }),

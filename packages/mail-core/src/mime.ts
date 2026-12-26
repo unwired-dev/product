@@ -24,7 +24,8 @@ const headerText = (text: string) => {
 };
 
 const split = (entity: string) => {
-  const end = /\r?\n\r?\n/u.exec(entity);
+  // A blank first line ends an empty header block, as in a body part without headers (RFC 2046).
+  const end = /^\r?\n|\r?\n\r?\n/u.exec(entity);
   const head = end === null ? entity : entity.slice(0, end.index);
   const body = end === null ? '' : entity.slice(end.index + end[0].length);
   const headers =
