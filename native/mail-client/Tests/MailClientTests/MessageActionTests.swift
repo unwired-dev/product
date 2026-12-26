@@ -904,7 +904,8 @@ private func consentRepeatsOnlyTheSameMeeting(
   #expect(vault.submissions.count == (same ? 2 : 1))
 }
 
-// The time that the record wrongly holds names another meeting of the series, moved to the same start.
+// The time that the record wrongly holds names another meeting of the series, moved to the same
+// start.
 @Test(.hangLimit) @MainActor func consentDoesNotCoverAnotherMeetingOfTheSeries() async throws {
   let vault = DeliveryFixture()
   vault.answer = .unknown

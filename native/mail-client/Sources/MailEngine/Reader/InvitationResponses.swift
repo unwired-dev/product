@@ -170,7 +170,8 @@ extension OutboxProcessor {
     guard let latest else { return .unanswered }
     if latest.sequence == event.sequence {
       if latest.at != nil { return .sent(latest) }
-      return await answers(latest, event, in: context) ? .unknown(latest) : .unknownElsewhere(latest)
+      return await answers(latest, event, in: context)
+        ? .unknown(latest) : .unknownElsewhere(latest)
     }
     // An older build may have misread a time without the `zoned` mark; an all-day time names no zone.
     if latest.at != nil, let start = latest.start, latest.zoned == true || start.allDay,
