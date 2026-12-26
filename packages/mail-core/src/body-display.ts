@@ -20,6 +20,9 @@ type Span = Readonly<
 export const isListKind = (kind: string) =>
   kind === 'bulleted' || kind === 'numbered';
 
+// Lists nest three levels deep.
+export const listLevels = 3;
+
 // Each numbered item's number, zero for any other block. Consecutive numbered items of one level
 // count from one, across items nested between them; any block that is not a list item restarts
 // every count, and a bulleted item restarts its level's.

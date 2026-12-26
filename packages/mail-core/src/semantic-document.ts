@@ -1,7 +1,7 @@
 import * as Schema from 'effect/Schema';
 import * as Struct from 'effect/Struct';
 
-import { isListKind, markersOf } from './body-display.ts';
+import { isListKind, listLevels, markersOf } from './body-display.ts';
 import { linkDestination } from './link-inspection.ts';
 
 export { formatStyleOf, isListKind, listNumbersOf } from './body-display.ts';
@@ -391,9 +391,6 @@ const joinSpans = (...parts: ReadonlyArray<readonly Span[]>) => {
   }
   return spans;
 };
-
-// Lists nest three levels deep.
-export const listLevels = 3;
 
 // A block that stops being a list item stops nesting.
 const withoutIndent = (block: Block): Block => Struct.omit(block, ['indent']);
