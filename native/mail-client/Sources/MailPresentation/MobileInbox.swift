@@ -56,9 +56,11 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         return pages
       }
       set {
-        if account, !newValue.contains(.settings) { account = false }
-        if inbox.selected != nil, !newValue.contains(.reader) { inbox.select(nil) }
-        if showsMailboxes == newValue.contains(.list) { showsMailboxes.toggle() }
+        // Going back is all SwiftUI does here. A cover or a message out of sight stays.
+        let left = Set(pages).subtracting(newValue)
+        if left.contains(.settings) { account = false }
+        if left.contains(.reader) { inbox.select(nil) }
+        if left.contains(.list) { showsMailboxes = true }
       }
     }
   }
