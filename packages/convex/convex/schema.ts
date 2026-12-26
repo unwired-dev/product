@@ -68,7 +68,7 @@ export default defineSchema({
     phase: v.union(v.literal('revocation-pending'), v.literal('deleting-data')),
     productAccountId: v.id('productAccounts'),
     requestedAt: v.number(),
-    // Exactly one: a Trusted Device, or a Pending Device that may delete the account.
+    // No longer written. Drop both once no stored request carries them.
     requestedByPendingDeviceId: v.optional(v.id('pendingDevices')),
     requestedByTrustedDeviceId: v.optional(v.id('trustedDevices')),
     revocationAttemptedAt: v.optional(v.number()),

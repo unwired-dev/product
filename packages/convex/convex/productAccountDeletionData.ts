@@ -2,7 +2,7 @@ import type { Infer } from 'convex/values';
 
 import { v } from 'convex/values';
 
-import type { Doc, Id } from './_generated/dataModel.js';
+import type { Doc, Id, TableNames } from './_generated/dataModel.js';
 import type { MutationCtx } from './_generated/server.js';
 
 import { internal } from './_generated/api.js';
@@ -60,9 +60,46 @@ async function ownedDeletionRequest(
   return request;
 }
 
+async function activeRevocation(
+  ctx: MutationCtx,
+  args: Readonly<{
+    attemptId: string;
+    requestId: Id<'productAccountDeletionRequests'>;
+  }>,
+): Promise<Doc<'productAccountDeletionRequests'>> {
+  const request = await ownedDeletionRequest(ctx, args.requestId);
+  if (
+    request.phase !== 'revocation-pending' ||
+    request.activeAttemptId !== args.attemptId
+  ) {
+    throw new Error('Product Account deletion attempt superseded');
+  }
+  return request;
+}
+
+async function startDataDeletion(
+  ctx: MutationCtx,
+  requestId: Id<'productAccountDeletionRequests'>,
+): Promise<void> {
+  await ctx.db.patch('productAccountDeletionRequests', requestId, {
+    activeAttemptId: undefined,
+    phase: 'deleting-data',
+    revocationAttemptedAt: undefined,
+    revocationMaterial: undefined,
+    revocationRecoveryScheduledAt: undefined,
+    revocationSucceededAt: undefined,
+    updatedAt: Date.now(),
+  });
+  await ctx.scheduler.runAfter(
+    0,
+    internal.productAccountDeletionData.continueProductAccountDeletion,
+    { requestId },
+  );
+}
+
 async function scheduleRevocationExpiry(
   ctx: MutationCtx,
-  request: Readonly<Doc<'productAccountDeletionRequests'>>,
+  request: Pick<Doc<'productAccountDeletionRequests'>, '_id' | 'requestedAt'>,
 ): Promise<void> {
   await ctx.scheduler.runAfter(
     Math.max(
@@ -96,10 +133,7 @@ async function requireDeletingDevice(
   ctx: MutationCtx,
   account: Readonly<Doc<'productAccounts'>>,
   device: DeletingDevice,
-): Promise<
-  | { requestedByPendingDeviceId: Id<'pendingDevices'> }
-  | { requestedByTrustedDeviceId: Id<'trustedDevices'> }
-> {
+): Promise<void> {
   if (device.pendingDeviceId !== undefined) {
     const pendingDeviceId = ctx.db.normalizeId(
       'pendingDevices',
@@ -117,7 +151,7 @@ async function requireDeletingDevice(
       pendingDeviceCredential: device.pendingDeviceCredential,
       pendingDeviceId,
     });
-    return { requestedByPendingDeviceId: pendingDeviceId };
+    return;
   }
   const trustedDeviceId =
     device.trustedDeviceId === undefined
@@ -138,7 +172,6 @@ async function requireDeletingDevice(
       trustedDeviceId,
     },
   );
-  return { requestedByTrustedDeviceId: trustedDeviceId };
 }
 
 // Authentication owns deletion. The saved account can only narrow it, even
@@ -210,7 +243,7 @@ export const prepareDeletion = internalMutation({
         state: 'pending' as const,
       };
     }
-    const requestedBy = await requireDeletingDevice(ctx, account, args);
+    await requireDeletingDevice(ctx, account, args);
     // An account Sign in with Apple opens revokes that authorization, so it needs a fresh code.
     const { authorizationCode } = args;
     const signInProviders =
@@ -267,7 +300,6 @@ export const prepareDeletion = internalMutation({
         phase: 'deleting-data',
         productAccountId: account._id,
         requestedAt: now,
-        ...requestedBy,
         tokenIdentifier,
         updatedAt: now,
       });
@@ -293,18 +325,11 @@ export const prepareDeletion = internalMutation({
       phase: 'revocation-pending',
       productAccountId: account._id,
       requestedAt: now,
-      ...requestedBy,
       revocationMaterial,
       tokenIdentifier,
       updatedAt: now,
     });
-    const request = await ctx.db.get(
-      'productAccountDeletionRequests',
-      requestId,
-    );
-    if (request !== null) {
-      await scheduleAuthorizationCodeExpiry(ctx, request);
-    }
+    await scheduleRevocationExpiry(ctx, { _id: requestId, requestedAt: now });
     return {
       phase: 'revocation-pending' as const,
       requestId,
@@ -338,13 +363,7 @@ export const storeRevocationToken = internalMutation({
     token: revocationTokenValidator,
   },
   handler: async (ctx, args) => {
-    const request = await ownedDeletionRequest(ctx, args.requestId);
-    if (
-      request.phase !== 'revocation-pending' ||
-      request.activeAttemptId !== args.attemptId
-    ) {
-      throw new Error('Product Account deletion attempt superseded');
-    }
+    const request = await activeRevocation(ctx, args);
     await ctx.db.patch('productAccountDeletionRequests', args.requestId, {
       revocationMaterial: args.token,
       updatedAt: Date.now(),
@@ -362,13 +381,7 @@ export const markRevocationAttemptStarted = internalMutation({
   },
   // fallow-ignore-next-line complexity -- A single durable recovery chain is scheduled only for the active lease.
   handler: async (ctx, args) => {
-    const request = await ownedDeletionRequest(ctx, args.requestId);
-    if (
-      request.phase !== 'revocation-pending' ||
-      request.activeAttemptId !== args.attemptId
-    ) {
-      throw new Error('Product Account deletion attempt superseded');
-    }
+    const request = await activeRevocation(ctx, args);
     const now = Date.now();
     await ctx.db.patch('productAccountDeletionRequests', args.requestId, {
       revocationAttemptedAt: Date.now(),
@@ -395,13 +408,7 @@ export const markRevocationSucceeded = internalMutation({
     requestId: v.id('productAccountDeletionRequests'),
   },
   handler: async (ctx, args) => {
-    const request = await ownedDeletionRequest(ctx, args.requestId);
-    if (
-      request.phase !== 'revocation-pending' ||
-      request.activeAttemptId !== args.attemptId
-    ) {
-      throw new Error('Product Account deletion attempt superseded');
-    }
+    await activeRevocation(ctx, args);
     await ctx.db.patch('productAccountDeletionRequests', args.requestId, {
       revocationMaterial: undefined,
       revocationSucceededAt: Date.now(),
@@ -435,20 +442,7 @@ export const scheduleRevocationRecovery = internalMutation({
       return null;
     }
     if (request.revocationSucceededAt !== undefined) {
-      await ctx.db.patch('productAccountDeletionRequests', args.requestId, {
-        activeAttemptId: undefined,
-        phase: 'deleting-data',
-        revocationAttemptedAt: undefined,
-        revocationMaterial: undefined,
-        revocationRecoveryScheduledAt: undefined,
-        revocationSucceededAt: undefined,
-        updatedAt: Date.now(),
-      });
-      await ctx.scheduler.runAfter(
-        0,
-        internal.productAccountDeletionData.continueProductAccountDeletion,
-        { requestId: args.requestId },
-      );
+      await startDataDeletion(ctx, args.requestId);
       return null;
     }
     if (
@@ -507,19 +501,9 @@ export const prepareRevocationRecovery = internalMutation({
       activeAttemptId: args.attemptId,
       updatedAt: Date.now(),
     });
-    return {
-      revocationPreviouslySucceeded:
-        request.revocationSucceededAt !== undefined,
-      token: request.revocationMaterial,
-    };
+    return { token: request.revocationMaterial };
   },
-  returns: v.union(
-    v.null(),
-    v.object({
-      revocationPreviouslySucceeded: v.boolean(),
-      token: revocationTokenValidator,
-    }),
-  ),
+  returns: v.union(v.null(), v.object({ token: revocationTokenValidator })),
 });
 
 // fallow-ignore-next-line code-duplication -- Recovery abort retains its destructive semantics and exact lease guard.
@@ -580,13 +564,7 @@ export const abortDeletion = internalMutation({
     requestId: v.id('productAccountDeletionRequests'),
   },
   handler: async (ctx, args) => {
-    const request = await ownedDeletionRequest(ctx, args.requestId);
-    if (
-      request.phase !== 'revocation-pending' ||
-      request.activeAttemptId !== args.attemptId
-    ) {
-      throw new Error('Product Account deletion attempt superseded');
-    }
+    await activeRevocation(ctx, args);
     await ctx.db.delete('productAccountDeletionRequests', args.requestId);
     return null;
   },
@@ -627,20 +605,7 @@ export const markRevocationComplete = internalMutation({
       request.phase === 'revocation-pending' &&
       request.activeAttemptId === args.attemptId
     ) {
-      await ctx.scheduler.runAfter(
-        0,
-        internal.productAccountDeletionData.continueProductAccountDeletion,
-        { requestId: args.requestId },
-      );
-      await ctx.db.patch('productAccountDeletionRequests', args.requestId, {
-        activeAttemptId: undefined,
-        phase: 'deleting-data',
-        revocationAttemptedAt: undefined,
-        revocationMaterial: undefined,
-        revocationRecoveryScheduledAt: undefined,
-        revocationSucceededAt: undefined,
-        updatedAt: Date.now(),
-      });
+      await startDataDeletion(ctx, args.requestId);
     } else if (request.phase === 'revocation-pending') {
       throw new Error('Product Account deletion attempt superseded');
     }
@@ -666,20 +631,7 @@ export const completeRecoveredRevocation = internalMutation({
       request.revocationAttemptedAt !== undefined &&
       request.activeAttemptId === args.attemptId
     ) {
-      await ctx.scheduler.runAfter(
-        0,
-        internal.productAccountDeletionData.continueProductAccountDeletion,
-        { requestId: args.requestId },
-      );
-      await ctx.db.patch('productAccountDeletionRequests', args.requestId, {
-        activeAttemptId: undefined,
-        phase: 'deleting-data',
-        revocationAttemptedAt: undefined,
-        revocationMaterial: undefined,
-        revocationRecoveryScheduledAt: undefined,
-        revocationSucceededAt: undefined,
-        updatedAt: Date.now(),
-      });
+      await startDataDeletion(ctx, args.requestId);
     }
     return null;
   },
@@ -733,24 +685,26 @@ async function deleteMailRoutes(
   return deleted > 0;
 }
 
-async function tombstoneSignIn(
+async function writeTombstone(
   ctx: MutationCtx,
-  link: Readonly<Doc<'linkedSignIns'>>,
+  signIn: Readonly<{
+    productAccountId: Id<'productAccounts'>;
+    tokenIdentifier: string;
+  }>,
 ): Promise<void> {
   const tombstone = await ctx.db
     .query('productAccountDeletionTombstones')
     .withIndex('by_tokenIdentifier', (q) =>
-      q.eq('tokenIdentifier', link.tokenIdentifier),
+      q.eq('tokenIdentifier', signIn.tokenIdentifier),
     )
     .unique();
   if (tombstone === null) {
     await ctx.db.insert('productAccountDeletionTombstones', {
       deletedAt: Date.now(),
-      productAccountId: link.productAccountId,
-      tokenIdentifier: link.tokenIdentifier,
+      productAccountId: signIn.productAccountId,
+      tokenIdentifier: signIn.tokenIdentifier,
     });
   }
-  await ctx.db.delete('linkedSignIns', link._id);
 }
 
 // Every Linked Sign-In is tombstoned with the account so it cannot reopen or recreate it.
@@ -774,9 +728,23 @@ async function deleteSignInLinks(
     ...requests.map(async (request) =>
       ctx.db.delete('signInLinkRequests', request._id),
     ),
-    ...links.map(async (link) => tombstoneSignIn(ctx, link)),
+    ...links.map(async (link) => {
+      await writeTombstone(ctx, link);
+      await ctx.db.delete('linkedSignIns', link._id);
+    }),
   ]);
   return requests.length + links.length > 0;
+}
+
+async function deleteRows<Table extends TableNames>(
+  ctx: MutationCtx,
+  table: Table,
+  rows: ReadonlyArray<Doc<Table>>,
+): Promise<boolean> {
+  for (const row of rows) {
+    await ctx.db.delete(table, row._id);
+  }
+  return rows.length > 0;
 }
 
 // oxlint-disable complexity -- Ordered bounded deletion drains each account-owned table before the tombstone.
@@ -804,10 +772,7 @@ async function deleteNextBatchData(
       q.eq('productAccountId', request.productAccountId),
     )
     .take(deletionBatchSize);
-  if (pendingDevices.length > 0) {
-    for (const pendingDevice of pendingDevices) {
-      await ctx.db.delete('pendingDevices', pendingDevice._id);
-    }
+  if (await deleteRows(ctx, 'pendingDevices', pendingDevices)) {
     return false;
   }
   const scheduledSends = await ctx.db
@@ -831,10 +796,7 @@ async function deleteNextBatchData(
       q.eq('productAccountId', request.productAccountId),
     )
     .take(deletionBatchSize);
-  if (deliveryClaims.length > 0) {
-    for (const deliveryClaim of deliveryClaims) {
-      await ctx.db.delete('draftDeliveryClaims', deliveryClaim._id);
-    }
+  if (await deleteRows(ctx, 'draftDeliveryClaims', deliveryClaims)) {
     return false;
   }
   const keyEnvelopes = await ctx.db
@@ -843,10 +805,7 @@ async function deleteNextBatchData(
       q.eq('productAccountId', request.productAccountId),
     )
     .take(deletionBatchSize);
-  if (keyEnvelopes.length > 0) {
-    for (const keyEnvelope of keyEnvelopes) {
-      await ctx.db.delete('productSyncKeyEnvelopes', keyEnvelope._id);
-    }
+  if (await deleteRows(ctx, 'productSyncKeyEnvelopes', keyEnvelopes)) {
     return false;
   }
   const rotationProposals = await ctx.db
@@ -855,10 +814,9 @@ async function deleteNextBatchData(
       q.eq('productAccountId', request.productAccountId),
     )
     .take(deletionBatchSize);
-  if (rotationProposals.length > 0) {
-    for (const proposal of rotationProposals) {
-      await ctx.db.delete('productSyncKeyRotationProposals', proposal._id);
-    }
+  if (
+    await deleteRows(ctx, 'productSyncKeyRotationProposals', rotationProposals)
+  ) {
     return false;
   }
   const devices = await ctx.db
@@ -895,10 +853,7 @@ async function deleteNextBatchData(
       q.eq('productAccountId', request.productAccountId),
     )
     .take(deletionBatchSize);
-  if (revokedDevices.length > 0) {
-    for (const revokedDevice of revokedDevices) {
-      await ctx.db.delete('revokedTrustedDevices', revokedDevice._id);
-    }
+  if (await deleteRows(ctx, 'revokedTrustedDevices', revokedDevices)) {
     return false;
   }
   const revocationTargets = await ctx.db
@@ -907,10 +862,9 @@ async function deleteNextBatchData(
       q.eq('productAccountId', request.productAccountId),
     )
     .take(deletionBatchSize);
-  if (revocationTargets.length > 0) {
-    for (const target of revocationTargets) {
-      await ctx.db.delete('trustedDeviceRevocationTargets', target._id);
-    }
+  if (
+    await deleteRows(ctx, 'trustedDeviceRevocationTargets', revocationTargets)
+  ) {
     return false;
   }
   const payloads = await ctx.db
@@ -919,10 +873,7 @@ async function deleteNextBatchData(
       q.eq('productAccountId', request.productAccountId),
     )
     .take(encryptedPayloadDeletionBatchSize);
-  if (payloads.length > 0) {
-    for (const payload of payloads) {
-      await ctx.db.delete('encryptedProductSyncPayloads', payload._id);
-    }
+  if (await deleteRows(ctx, 'encryptedProductSyncPayloads', payloads)) {
     return false;
   }
   const bindings = await ctx.db
@@ -931,25 +882,10 @@ async function deleteNextBatchData(
       q.eq('productAccountId', request.productAccountId),
     )
     .take(deletionBatchSize);
-  if (bindings.length > 0) {
-    for (const binding of bindings) {
-      await ctx.db.delete('gmailOpaqueIdentityBindings', binding._id);
-    }
+  if (await deleteRows(ctx, 'gmailOpaqueIdentityBindings', bindings)) {
     return false;
   }
-  const tombstone = await ctx.db
-    .query('productAccountDeletionTombstones')
-    .withIndex('by_tokenIdentifier', (q) =>
-      q.eq('tokenIdentifier', request.tokenIdentifier),
-    )
-    .unique();
-  if (tombstone === null) {
-    await ctx.db.insert('productAccountDeletionTombstones', {
-      deletedAt: Date.now(),
-      productAccountId: request.productAccountId,
-      tokenIdentifier: request.tokenIdentifier,
-    });
-  }
+  await writeTombstone(ctx, request);
   const account = await ctx.db.get('productAccounts', request.productAccountId);
   if (account !== null) {
     await ctx.db.delete('productAccounts', request.productAccountId);
