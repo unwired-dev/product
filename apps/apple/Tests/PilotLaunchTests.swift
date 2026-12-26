@@ -4,7 +4,10 @@ import XCTest
 final class PilotLaunchTests: XCTestCase {
   /// #4724: on a busy CPU, SwiftUI kept rebuilding the iPhone stack for seconds before it drew the
   /// Inbox.
-  @MainActor func testTheInboxOpensOnABusyCPU() {
+  @MainActor func testTheInboxOpensOnABusyCPU() throws {
+    // iPad and a wide iPhone in landscape show columns, not the stack.
+    try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone)
+    XCUIDevice.shared.orientation = .portrait
     let app = XCUIApplication()
     app.launchArguments = ["-AppleLanguages", "(en)", "-interfaceLanguage", "en"]
     let message = app.buttons.matching(
