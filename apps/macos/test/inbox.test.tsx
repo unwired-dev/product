@@ -191,12 +191,18 @@ describe('message list', () => {
         screen.getByLabelText('Search senders and subjects'),
         'zagreb',
       );
-      // The saved row, not the mail servers' copy that the search may already list.
-      const saved = 'Unread. Maya Chen. Flight to Zagreb. Attachment';
-      expect(screen.queryByRole('button', { name: saved })).toBeNull();
+      // The Inbox lists only the mail servers' copy, once their search answers. Sent adds the
+      // saved row, which alone says where it opens from.
+      const server = 'Unread. Maya Chen. Flight to Zagreb. Attachment';
+      await screen.findByRole('button', { name: server });
+      expect(
+        screen.getAllByRole('button', { name: /Flight to Zagreb/u }),
+      ).toHaveLength(1);
       await app.rerender(show({ unified: 'SENT' }));
       await expect(
-        screen.findByRole('button', { name: saved }),
+        screen.findByRole('button', {
+          name: `${server}. Downloads from the mail server when opened`,
+        }),
       ).resolves.toBeVisible();
       expect(
         screen.queryByRole('button', { name: /Lunch in Split/u }),
@@ -726,6 +732,10 @@ describe('message list', () => {
           'cafe river',
         );
         await searching.findByText('Café by the river');
+        // The mail server search asks once typing pauses. Its answer comes before every scroll.
+        await searching.findByText(
+          'Mail servers found no mail matching “cafe river”.',
+        );
         await fireEvent(
           searching.getByLabelText('Inbox messages'),
           'endReached',
@@ -738,12 +748,12 @@ describe('message list', () => {
         await expect(
           listing.findByText('Café by the river'),
         ).resolves.toBeVisible();
-        // Only the mail server search asked the server.
-        expect(
-          imap.server.reads
-            .slice(reads)
-            .filter((read) => !read.startsWith('search ')),
-        ).toStrictEqual([]);
+        // Only the mail server search, in a session of its own, asked the server.
+        expect(imap.server.reads.slice(reads)).toStrictEqual([
+          'login',
+          'search INBOX',
+          'search Filed',
+        ]);
       } finally {
         await cleanup();
         inbox.forget();
@@ -924,7 +934,12 @@ describe('message list', () => {
       await renderSelecting(inbox);
       const field = await screen.findByLabelText('Search senders and subjects');
       await fireEvent.changeText(field, 'Found');
-      await screen.findByRole('button', { name: /Found second/u });
+      // Once the mail server search answers, each result is listed twice: saved, then the server's.
+      await waitFor(() => {
+        expect(
+          screen.getAllByRole('button', { name: /Found second/u }),
+        ).toHaveLength(2);
+      });
       // The field keeps the keys it takes, without modifiers, from the caret.
       expect(field.props.keyDownEvents).toStrictEqual([
         expect.objectContaining({ key: 'ArrowDown', shiftKey: false }),
@@ -938,10 +953,10 @@ describe('message list', () => {
       const opened = () =>
         ['Found first', 'Found second'].find(
           (subject) =>
-            screen.queryByRole('button', {
+            screen.queryAllByRole('button', {
               selected: true,
               name: new RegExp(subject, 'u'),
-            }) !== null,
+            }).length > 0,
         );
       // Up opens nothing, Down the first result, then the next; other keys and modified
       // arrows open nothing.
@@ -1103,12 +1118,12 @@ describe('message list', () => {
     const { gmail, inbox } = await renderGmailInbox();
     try {
       gmail.archive(gmail.deliver({ subject: 'Saved in archive' }));
+      // Gmail answers the search with Not Found, a failure the app can't name.
+      gmail.fail({ status: 404 });
       await fireEvent.changeText(
         screen.getByLabelText('Search senders and subjects'),
         'Saved',
       );
-      // Gmail answers the search with Not Found, a failure the app can't name.
-      gmail.fail({ status: 404 });
       await expect(
         screen.findByText(
           'The mail server search didn’t finish. Mail saved on this device is still shown. Choose Try Again to search again.',
