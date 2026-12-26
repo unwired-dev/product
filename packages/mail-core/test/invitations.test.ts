@@ -18,6 +18,8 @@ import { calendarPart } from '@private-email/mail-core/message-body';
 import { createSyntheticGmail } from '@private-email/mail-core/testing/gmail-mailbox';
 import { createSyntheticGraph } from '@private-email/mail-core/testing/graph-mailbox';
 
+import { splitOffsets } from './hermes-fixture.ts';
+
 const me = 'alex@example.invalid';
 
 const calendar = (event: readonly string[], method = 'REQUEST') =>
@@ -375,6 +377,59 @@ describe('meeting invitations', () => {
         .starts,
     ).toHaveLength(9999);
   });
+
+  // The last two are in the hour Prague repeats, whose first pass counts, and the one New York skips.
+  it.each([
+    ['Europe/Prague:20261106T140000', Date.UTC(2026, 10, 6, 13)],
+    ['Europe/Prague:20260706T140000', Date.UTC(2026, 6, 6, 12)],
+    ['Central Europe Standard Time:20261106T140000', Date.UTC(2026, 10, 6, 13)],
+    ['America/New_York:20261106T140000', Date.UTC(2026, 10, 6, 19)],
+    ['Asia/Kolkata:20261106T140015', Date.UTC(2026, 10, 6, 8, 30, 15)],
+    ['Europe/Prague:20261025T023000', Date.UTC(2026, 9, 25, 0, 30)],
+    ['America/New_York:20260308T023000', Date.UTC(2026, 2, 8, 7, 30)],
+  ])(
+    'reads a start at %s where the engine splits the time zone offset into parts, as Hermes does',
+    (from, at) => {
+      expect.hasAssertions();
+      const split = splitOffsets();
+      try {
+        expect(
+          offered(
+            calendar(
+              meeting
+                .filter((line) => !line.startsWith('DTEND'))
+                .map((line) =>
+                  line.replace('Europe/Prague:20261106T140000', from),
+                ),
+            ),
+          ).details.start,
+        ).toStrictEqual({ at, allDay: false });
+      } finally {
+        split.mockRestore();
+      }
+    },
+  );
+
+  it.each(['UNTIL=20261106T130000Z', 'COUNT=4'])(
+    'reads a weekly series that ends with %s where the engine splits the time zone offset into parts, as Hermes does',
+    (end) => {
+      expect.hasAssertions();
+      const split = splitOffsets();
+      try {
+        expect(
+          offered(calendar([...series, `RRULE:FREQ=WEEKLY;${end}`])).details
+            .starts,
+        ).toStrictEqual([
+          Date.UTC(2026, 9, 16, 12),
+          Date.UTC(2026, 9, 23, 12),
+          Date.UTC(2026, 9, 30, 13),
+          Date.UTC(2026, 10, 6, 13),
+        ]);
+      } finally {
+        split.mockRestore();
+      }
+    },
+  );
 
   it.each([
     ['daily', 'FREQ=DAILY;COUNT=4'],

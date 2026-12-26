@@ -24,6 +24,7 @@ import {
   randomBoundary,
   sendableAddress,
 } from './outgoing-message.ts';
+import { instantAt, wallClock } from './wall-clock.ts';
 import { windowsZones } from './windows-zones.ts';
 import { zoneLinks } from './zone-links.ts';
 
@@ -166,11 +167,8 @@ const zonedTime = (
   if (zone === undefined) {
     return undefined;
   }
-  return DateTime.zoneMakeNamed(zone).pipe(
-    Option.flatMap((timeZone) =>
-      DateTime.makeZoned(naive, { timeZone, adjustForTimeZone: true }),
-    ),
-    Option.map((time) => ({ at: DateTime.toEpochMillis(time), allDay: false })),
+  return wallClock(zone).pipe(
+    Option.map((clock) => ({ at: instantAt(clock, naive), allDay: false })),
     Option.getOrUndefined,
   );
 };
@@ -430,8 +428,8 @@ const weeklyStarts = (dtstart: Line | undefined, start: InvitationTime) => {
     .slice(1, 7)
     .map(Number);
   const zoneName = (dtstart && zoneOf(dtstart)) ?? 'UTC';
-  const timeZone = DateTime.zoneMakeNamed(zoneName).pipe(Option.getOrUndefined);
-  if (dtstart === undefined || start.allDay || timeZone === undefined) {
+  const clock = wallClock(zoneName).pipe(Option.getOrUndefined);
+  if (dtstart === undefined || start.allDay || clock === undefined) {
     return undefined;
   }
   const cache = new Map<number, number | undefined>();
@@ -444,14 +442,8 @@ const weeklyStarts = (dtstart: Line | undefined, start: InvitationTime) => {
       cache.set(week, naive);
       return naive;
     }
-    const meeting = DateTime.makeZoned(naive, {
-      timeZone,
-      adjustForTimeZone: true,
-    }).pipe(Option.getOrUndefined);
-    const resolved =
-      meeting !== undefined && DateTime.toDate(meeting).getTime() === naive
-        ? DateTime.toEpochMillis(meeting)
-        : undefined;
+    const meeting = instantAt(clock, naive);
+    const resolved = clock(meeting) === naive ? meeting : undefined;
     cache.set(week, resolved);
     return resolved;
   };
