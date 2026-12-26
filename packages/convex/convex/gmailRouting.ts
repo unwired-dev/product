@@ -52,25 +52,31 @@ function identityBindingKey(): string {
   return key;
 }
 
-export async function gmailIdentityBindingDigest(
-  productAccountId: string,
-  providerAccountIdentifier: string,
-): Promise<string> {
-  const key = await crypto.subtle.importKey(
+async function hmacBase64Url(key: string, message: string): Promise<string> {
+  const signingKey = await crypto.subtle.importKey(
     'raw',
-    new TextEncoder().encode(identityBindingKey()),
+    new TextEncoder().encode(key),
     { hash: 'SHA-256', name: 'HMAC' },
     false,
     ['sign'],
   );
-  const digest = await crypto.subtle.sign(
+  const signature = await crypto.subtle.sign(
     'HMAC',
-    key,
-    new TextEncoder().encode(
-      `identity-binding\0${productAccountId}\0${providerAccountIdentifier}`,
-    ),
+    signingKey,
+    new TextEncoder().encode(message),
   );
-  return `identity:${base64url.encode(new Uint8Array(digest))}`;
+  return base64url.encode(new Uint8Array(signature));
+}
+
+export async function gmailIdentityBindingDigest(
+  productAccountId: string,
+  providerAccountIdentifier: string,
+): Promise<string> {
+  const digest = await hmacBase64Url(
+    identityBindingKey(),
+    `identity-binding\0${productAccountId}\0${providerAccountIdentifier}`,
+  );
+  return `identity:${digest}`;
 }
 
 export async function opaqueGmailConnectionId(
@@ -86,41 +92,34 @@ export async function opaqueGmailConnectionId(
   return base64url.encode(new Uint8Array(digest));
 }
 
+type GmailRouting = Readonly<{ digest: string; keyVersion: number }>;
+
 async function routingDigest(
   canonicalEmailAddress: string,
   routingKey: GmailRoutingKey,
-): Promise<Readonly<{ digest: string; keyVersion: number }>> {
-  const key = await crypto.subtle.importKey(
-    'raw',
-    new TextEncoder().encode(routingKey.key),
-    { hash: 'SHA-256', name: 'HMAC' },
-    false,
-    ['sign'],
-  );
-  const digest = await crypto.subtle.sign(
-    'HMAC',
-    key,
-    new TextEncoder().encode(
-      `${String(routingKey.version)}\0${canonicalEmailAddress}`,
-    ),
+): Promise<GmailRouting> {
+  const digest = await hmacBase64Url(
+    routingKey.key,
+    `${String(routingKey.version)}\0${canonicalEmailAddress}`,
   );
   return {
-    digest: `${String(routingKey.version)}:${base64url.encode(new Uint8Array(digest))}`,
+    digest: `${String(routingKey.version)}:${digest}`,
     keyVersion: routingKey.version,
   };
 }
 
 export async function gmailRoutingDigests(
   canonicalEmailAddress: string,
-): Promise<ReadonlyArray<Readonly<{ digest: string; keyVersion: number }>>> {
+): Promise<readonly [GmailRouting, ...GmailRouting[]]> {
   const current = currentRoutingKey();
   const previous = previousRoutingKey();
   if (previous?.version === current.version) {
     throw new Error('Gmail routing key versions must be distinct');
   }
-  return Promise.all(
-    [current, ...(previous === null ? [] : [previous])].map((key) =>
-      routingDigest(canonicalEmailAddress, key),
-    ),
-  );
+  return Promise.all([
+    routingDigest(canonicalEmailAddress, current),
+    ...(previous === null
+      ? []
+      : [routingDigest(canonicalEmailAddress, previous)]),
+  ]);
 }

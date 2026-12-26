@@ -25,10 +25,12 @@ import {
 } from './productAccount.js';
 import {
   enrollmentLifetimeMilliseconds,
+  findEncryptedPayload,
   isSealedKeyRing,
   newestProductSyncKeyEpoch,
   pendingDeviceProofArgs,
   provesCurrentRecoveryKey,
+  recoveryPayloadIdentifier,
   requireAuthenticatedPendingDevice,
   requireAuthenticatedTrustedDevice,
   requireCurrentProductSyncKeyEpoch,
@@ -38,9 +40,8 @@ import {
   x25519KeyPattern,
 } from './productAccountAuth.js';
 
-// An account has at most three Pending Devices; expired ones are skipped after the index scan.
+// An account has at most three open Pending Devices.
 const pendingDeviceScanLimit = 10;
-const recoveryPayloadIdentifier = 'product-account-recovery-v1';
 
 const productSyncEnrollmentErrorCodes = {
   notInitialized: 'PRODUCT_SYNC_NOT_INITIALIZED',
@@ -233,8 +234,7 @@ export const approve = mutation({
     );
     requireInitialized(account);
     requireCurrentProductSyncKeyEpoch(account, args.keyVersion);
-    const approver = await ctx.db.get('trustedDevices', args.trustedDeviceId);
-    if (approver?.productSyncKeyEpoch !== args.keyVersion) {
+    if (account.trustedDevice.productSyncKeyEpoch !== args.keyVersion) {
       throwProductSyncKeyRotationRequired();
     }
     const pendingDevice = await openRequest(ctx, account, args.pendingDeviceId);
@@ -337,14 +337,11 @@ export const recover = mutation({
     requireInitialized(account);
     const [productAccount, recovery] = await Promise.all([
       ctx.db.get('productAccounts', account.productAccountId),
-      ctx.db
-        .query('encryptedProductSyncPayloads')
-        .withIndex('by_productAccountId_and_payloadIdentifier', (q) =>
-          q
-            .eq('productAccountId', account.productAccountId)
-            .eq('payloadIdentifier', recoveryPayloadIdentifier),
-        )
-        .unique(),
+      findEncryptedPayload(
+        ctx,
+        account.productAccountId,
+        recoveryPayloadIdentifier,
+      ),
     ]);
     if (
       productAccount === null ||

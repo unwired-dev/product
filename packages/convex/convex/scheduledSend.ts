@@ -6,9 +6,12 @@ import type { MutationCtx, QueryCtx } from './_generated/server.js';
 import { internal } from './_generated/api.js';
 import { internalMutation, mutation, query } from './_generated/server.js';
 import {
+  findEncryptedPayload,
+  issueSecret,
   productAccountDeletionIsFenced,
   productAccountDeletedError,
   requireAuthenticatedTrustedDevice,
+  sha256Hex,
   trustedDeviceCredentialArgs,
 } from './productAccountAuth.js';
 
@@ -18,7 +21,6 @@ const yearMilliseconds = 365 * dayMilliseconds;
 const claimDurationMilliseconds = 15 * minuteMilliseconds;
 const editDurationMilliseconds = 15 * minuteMilliseconds;
 const scheduledDeliveryCapabilityVersion = 1;
-const authorizationByteCount = 32;
 const scheduledWakeupPageSize = 20;
 const scheduledWakeupPageByteLimit = 1024 * 1024;
 const apnsTokenMaximumLength = 256;
@@ -93,25 +95,38 @@ const wakeupPageArgs = {
   remainingDeviceCount: v.number(),
 };
 
-function bytesToHex(bytes: Readonly<Uint8Array>): string {
-  return [...bytes].map((byte) => byte.toString(16).padStart(2, '0')).join('');
-}
+const clearedClaim = {
+  claimAuthorizationGeneration: undefined,
+  claimExpiresAt: undefined,
+  claimOwnerTrustedDeviceId: undefined,
+  claimPhase: undefined,
+};
 
-function issueScheduledDeliveryAuthorization(): string {
-  return bytesToHex(
-    crypto.getRandomValues(new Uint8Array(authorizationByteCount)),
-  );
-}
+// The generation stays, so a late release of an ended edit cannot match the next one.
+const clearedEdit = {
+  editExpiresAt: undefined,
+  editOwnerTrustedDeviceId: undefined,
+};
 
-async function authorizationDigest(authorization: string): Promise<string> {
-  return bytesToHex(
-    new Uint8Array(
-      await crypto.subtle.digest(
-        'SHA-256',
-        new TextEncoder().encode(authorization),
-      ),
-    ),
-  );
+const emptyWakeupPage = {
+  inspectedDeviceCount: 0,
+  nextCursor: null,
+  recipients: [],
+};
+
+async function findSchedule(
+  ctx: QueryCtx | MutationCtx,
+  owner: Readonly<{ productAccountId: Id<'productAccounts'> }>,
+  scheduleId: string,
+): Promise<Doc<'scheduledSends'> | null> {
+  return ctx.db
+    .query('scheduledSends')
+    .withIndex('by_productAccountId_and_scheduleId', (q) =>
+      q
+        .eq('productAccountId', owner.productAccountId)
+        .eq('scheduleId', scheduleId),
+    )
+    .unique();
 }
 
 // Scheduled delivery acts without a Product Sign-In, so it checks the account's deletion fence itself.
@@ -141,7 +156,7 @@ async function requireScheduledDeliveryAuthorization(
     device.scheduledDeliveryCapabilityVersion !==
       scheduledDeliveryCapabilityVersion ||
     !/^[0-9a-f]{64}$/u.test(args.scheduledDeliveryAuthorization) ||
-    (await authorizationDigest(args.scheduledDeliveryAuthorization)) !==
+    (await sha256Hex(args.scheduledDeliveryAuthorization)) !==
       device.scheduledDeliveryAuthorizationDigest
   ) {
     throw new Error('Scheduled Delivery Authorization required');
@@ -159,7 +174,12 @@ async function requireScheduledDeliveryAuthorization(
   };
 }
 
-function admissionResponse(schedule: Readonly<Doc<'scheduledSends'>>) {
+function admissionResponse(
+  schedule: Pick<
+    AdmissionArguments,
+    'dueAt' | 'encryptedPayloadUpdatedAt' | 'revision' | 'scheduleId'
+  >,
+) {
   return {
     dueAt: schedule.dueAt,
     encryptedPayloadUpdatedAt: schedule.encryptedPayloadUpdatedAt,
@@ -212,11 +232,23 @@ function assertValidImmediateAdmission(
   }
 }
 
+// From this time on, the due time of every revision refuses a repeated admission.
+function latestDueAt(schedule: Readonly<Doc<'scheduledSends'>>): number {
+  if (schedule.latestDueAt !== undefined) {
+    return schedule.latestDueAt;
+  }
+  // A record without the field may have had any earlier due time that admission allows.
+  return schedule.revision === 1
+    ? schedule.dueAt
+    : schedule.updatedAt + yearMilliseconds;
+}
+
 function admissionConflicts(
   existing: Readonly<Doc<'scheduledSends'>>,
   args: Readonly<AdmissionArguments>,
 ) {
   return [
+    existing.state === 'active',
     existing.trustedDeviceId === args.trustedDeviceId,
     existing.revision === args.revision,
     existing.dueAt === args.dueAt,
@@ -224,17 +256,6 @@ function admissionConflicts(
     existing.encryptedPayloadIdentifier === args.encryptedPayloadIdentifier,
     existing.encryptedPayloadUpdatedAt === args.encryptedPayloadUpdatedAt,
   ].some((matches) => !matches);
-}
-
-function isCurrentActiveSchedule(
-  schedule: Readonly<Doc<'scheduledSends'>> | null,
-  revision: number,
-): schedule is Doc<'scheduledSends'> {
-  return (
-    schedule !== null &&
-    schedule.state === 'active' &&
-    schedule.revision === revision
-  );
 }
 
 async function currentActiveSchedule(
@@ -245,7 +266,9 @@ async function currentActiveSchedule(
   }>,
 ): Promise<Doc<'scheduledSends'> | null> {
   const schedule = await ctx.db.get('scheduledSends', args.scheduleDocumentId);
-  return isCurrentActiveSchedule(schedule, args.revision) ? schedule : null;
+  return schedule?.state === 'active' && schedule.revision === args.revision
+    ? schedule
+    : null;
 }
 
 function hasPushRecipient(
@@ -325,6 +348,11 @@ function matchesClaim(
   ].every(Boolean);
 }
 
+// A handoff past the deadline may have reached the provider, so only its owner can record the outcome.
+function stateAfterDeadline(schedule: Readonly<Doc<'scheduledSends'>>) {
+  return schedule.claimPhase === 'handing-off' ? 'active' : 'needs-attention';
+}
+
 function hasActiveEdit(schedule: Readonly<Doc<'scheduledSends'>>, now: number) {
   return (
     schedule.editOwnerTrustedDeviceId !== undefined &&
@@ -357,7 +385,7 @@ export const registerDeliveryCapability = mutation({
   },
   // fallow-ignore-next-line complexity -- Registration atomically validates credentials, rotates authorization, and invalidates stale claims.
   handler: async (ctx, args) => {
-    await requireAuthenticatedTrustedDevice(
+    const { trustedDevice: device } = await requireAuthenticatedTrustedDevice(
       ctx,
       args.trustedDeviceId,
       args.trustedDeviceCredential,
@@ -365,17 +393,13 @@ export const registerDeliveryCapability = mutation({
     if (args.capabilityVersion !== scheduledDeliveryCapabilityVersion) {
       throw new Error('Unsupported Scheduled Delivery capability');
     }
-    const device = await ctx.db.get('trustedDevices', args.trustedDeviceId);
-    if (device === null) {
-      throw new Error('Trusted device required');
-    }
     if (
       args.scheduledDeliveryAuthorization !== undefined &&
       device.scheduledDeliveryAuthorizationDigest !== undefined &&
       device.scheduledDeliveryAuthorizationGeneration !== undefined &&
       device.scheduledDeliveryCapabilityVersion ===
         scheduledDeliveryCapabilityVersion &&
-      (await authorizationDigest(args.scheduledDeliveryAuthorization)) ===
+      (await sha256Hex(args.scheduledDeliveryAuthorization)) ===
         device.scheduledDeliveryAuthorizationDigest
     ) {
       return {
@@ -384,12 +408,11 @@ export const registerDeliveryCapability = mutation({
         generation: device.scheduledDeliveryAuthorizationGeneration,
       };
     }
-    const authorization = issueScheduledDeliveryAuthorization();
+    const authorization = issueSecret();
     const generation =
       (device.scheduledDeliveryAuthorizationGeneration ?? 0) + 1;
     await ctx.db.patch('trustedDevices', args.trustedDeviceId, {
-      scheduledDeliveryAuthorizationDigest:
-        await authorizationDigest(authorization),
+      scheduledDeliveryAuthorizationDigest: await sha256Hex(authorization),
       scheduledDeliveryAuthorizationGeneration: generation,
       scheduledDeliveryCapabilityVersion,
     });
@@ -422,25 +445,15 @@ export const admit = mutation({
     );
     const now = Date.now();
     assertValidAdmission(args, now);
-    const payload = await ctx.db
-      .query('encryptedProductSyncPayloads')
-      .withIndex('by_productAccountId_and_payloadIdentifier', (q) =>
-        q
-          .eq('productAccountId', account.productAccountId)
-          .eq('payloadIdentifier', args.encryptedPayloadIdentifier),
-      )
-      .unique();
+    const payload = await findEncryptedPayload(
+      ctx,
+      account.productAccountId,
+      args.encryptedPayloadIdentifier,
+    );
     if (payload?.updatedAt !== args.encryptedPayloadUpdatedAt) {
       throw new Error('Exact encrypted Scheduled Send payload required');
     }
-    const existing = await ctx.db
-      .query('scheduledSends')
-      .withIndex('by_productAccountId_and_scheduleId', (q) =>
-        q
-          .eq('productAccountId', account.productAccountId)
-          .eq('scheduleId', args.scheduleId),
-      )
-      .unique();
+    const existing = await findSchedule(ctx, account, args.scheduleId);
     if (existing !== null) {
       if (admissionConflicts(existing, args)) {
         throw new Error('Scheduled Send admission conflicts with its revision');
@@ -453,6 +466,7 @@ export const admit = mutation({
       dueAt: args.dueAt,
       encryptedPayloadIdentifier: args.encryptedPayloadIdentifier,
       encryptedPayloadUpdatedAt: args.encryptedPayloadUpdatedAt,
+      latestDueAt: args.dueAt,
       productAccountId: account.productAccountId,
       revision: args.revision,
       scheduleId: args.scheduleId,
@@ -468,12 +482,7 @@ export const admit = mutation({
     await ctx.db.patch('scheduledSends', scheduleDocumentId, {
       scheduledFunctionId,
     });
-    return {
-      dueAt: args.dueAt,
-      encryptedPayloadUpdatedAt: args.encryptedPayloadUpdatedAt,
-      revision: args.revision,
-      scheduleId: args.scheduleId,
-    };
+    return admissionResponse(args);
   },
   returns: admissionResponseValidator,
 });
@@ -487,14 +496,7 @@ export const claim = mutation({
   // fallow-ignore-next-line complexity -- Claim acquisition atomically enforces schedule state, timing, ownership, and authorization fencing.
   handler: async (ctx, args) => {
     const device = await requireScheduledDeliveryAuthorization(ctx, args);
-    const schedule = await ctx.db
-      .query('scheduledSends')
-      .withIndex('by_productAccountId_and_scheduleId', (q) =>
-        q
-          .eq('productAccountId', device.productAccountId)
-          .eq('scheduleId', args.scheduleId),
-      )
-      .unique();
+    const schedule = await findSchedule(ctx, device, args.scheduleId);
     if (
       schedule === null ||
       schedule.state !== 'active' ||
@@ -507,7 +509,7 @@ export const claim = mutation({
     if (now < schedule.dueAt) {
       return { status: 'unavailable' as const };
     }
-    if (now > schedule.deadlineAt) {
+    if (now > schedule.deadlineAt && schedule.claimPhase !== 'handing-off') {
       await ctx.db.patch('scheduledSends', schedule._id, {
         scheduledFunctionId: undefined,
         state: 'needs-attention',
@@ -531,16 +533,13 @@ export const claim = mutation({
     const generation = (schedule.claimGeneration ?? 0) + 1;
     const expiresAt = now + claimDurationMilliseconds;
     await ctx.db.patch('scheduledSends', schedule._id, {
-      editExpiresAt: undefined,
-      editGeneration: undefined,
-      editOwnerTrustedDeviceId: undefined,
+      ...clearedEdit,
       claimAuthorizationGeneration:
         device.scheduledDeliveryAuthorizationGeneration,
       claimExpiresAt: expiresAt,
       claimGeneration: generation,
       claimOwnerTrustedDeviceId: args.trustedDeviceId,
       claimPhase: 'pre-handoff',
-      claimUpdatedAt: now,
       updatedAt: now,
     });
     return {
@@ -565,14 +564,7 @@ export const advanceClaimToHandoff = mutation({
   // fallow-ignore-next-line complexity -- Handoff advancement validates the complete revision-bound claim fence before one state transition.
   handler: async (ctx, args) => {
     const device = await requireScheduledDeliveryAuthorization(ctx, args);
-    const schedule = await ctx.db
-      .query('scheduledSends')
-      .withIndex('by_productAccountId_and_scheduleId', (q) =>
-        q
-          .eq('productAccountId', device.productAccountId)
-          .eq('scheduleId', args.scheduleId),
-      )
-      .unique();
+    const schedule = await findSchedule(ctx, device, args.scheduleId);
     if (schedule === null || !matchesClaim(schedule, device, args)) {
       return false;
     }
@@ -588,7 +580,6 @@ export const advanceClaimToHandoff = mutation({
     await ctx.db.patch('scheduledSends', schedule._id, {
       claimExpiresAt: undefined,
       claimPhase: 'handing-off',
-      claimUpdatedAt: Date.now(),
       updatedAt: Date.now(),
     });
     return true;
@@ -606,14 +597,7 @@ export const revalidateClaim = mutation({
   // fallow-ignore-next-line complexity -- Revalidation checks every claim identity field at the authorization boundary.
   handler: async (ctx, args) => {
     const device = await requireScheduledDeliveryAuthorization(ctx, args);
-    const schedule = await ctx.db
-      .query('scheduledSends')
-      .withIndex('by_productAccountId_and_scheduleId', (q) =>
-        q
-          .eq('productAccountId', device.productAccountId)
-          .eq('scheduleId', args.scheduleId),
-      )
-      .unique();
+    const schedule = await findSchedule(ctx, device, args.scheduleId);
     if (
       schedule === null ||
       !matchesClaim(schedule, device, args) ||
@@ -638,14 +622,7 @@ export const releaseClaim = mutation({
   },
   handler: async (ctx, args) => {
     const device = await requireScheduledDeliveryAuthorization(ctx, args);
-    const schedule = await ctx.db
-      .query('scheduledSends')
-      .withIndex('by_productAccountId_and_scheduleId', (q) =>
-        q
-          .eq('productAccountId', device.productAccountId)
-          .eq('scheduleId', args.scheduleId),
-      )
-      .unique();
+    const schedule = await findSchedule(ctx, device, args.scheduleId);
     if (
       schedule === null ||
       schedule.claimPhase !== 'pre-handoff' ||
@@ -654,11 +631,7 @@ export const releaseClaim = mutation({
       return false;
     }
     await ctx.db.patch('scheduledSends', schedule._id, {
-      claimAuthorizationGeneration: undefined,
-      claimExpiresAt: undefined,
-      claimOwnerTrustedDeviceId: undefined,
-      claimPhase: undefined,
-      claimUpdatedAt: Date.now(),
+      ...clearedClaim,
       updatedAt: Date.now(),
     });
     return true;
@@ -678,14 +651,7 @@ export const status = query({
       args.trustedDeviceId,
       args.trustedDeviceCredential,
     );
-    const schedule = await ctx.db
-      .query('scheduledSends')
-      .withIndex('by_productAccountId_and_scheduleId', (q) =>
-        q
-          .eq('productAccountId', account.productAccountId)
-          .eq('scheduleId', args.scheduleId),
-      )
-      .unique();
+    const schedule = await findSchedule(ctx, account, args.scheduleId);
     if (schedule === null) {
       return null;
     }
@@ -716,14 +682,7 @@ export const beginEdit = mutation({
       args.trustedDeviceId,
       args.trustedDeviceCredential,
     );
-    const schedule = await ctx.db
-      .query('scheduledSends')
-      .withIndex('by_productAccountId_and_scheduleId', (q) =>
-        q
-          .eq('productAccountId', account.productAccountId)
-          .eq('scheduleId', args.scheduleId),
-      )
-      .unique();
+    const schedule = await findSchedule(ctx, account, args.scheduleId);
     if (
       schedule === null ||
       (schedule.state !== 'active' && schedule.state !== 'needs-attention') ||
@@ -746,11 +705,7 @@ export const beginEdit = mutation({
     const generation = (schedule.editGeneration ?? 0) + 1;
     const expiresAt = now + editDurationMilliseconds;
     await ctx.db.patch('scheduledSends', schedule._id, {
-      claimAuthorizationGeneration: undefined,
-      claimExpiresAt: undefined,
-      claimOwnerTrustedDeviceId: undefined,
-      claimPhase: undefined,
-      claimUpdatedAt: now,
+      ...clearedClaim,
       editExpiresAt: expiresAt,
       editGeneration: generation,
       editOwnerTrustedDeviceId: args.trustedDeviceId,
@@ -775,14 +730,7 @@ export const releaseEdit = mutation({
       args.trustedDeviceId,
       args.trustedDeviceCredential,
     );
-    const schedule = await ctx.db
-      .query('scheduledSends')
-      .withIndex('by_productAccountId_and_scheduleId', (q) =>
-        q
-          .eq('productAccountId', account.productAccountId)
-          .eq('scheduleId', args.scheduleId),
-      )
-      .unique();
+    const schedule = await findSchedule(ctx, account, args.scheduleId);
     if (
       schedule === null ||
       schedule.revision !== args.revision ||
@@ -792,9 +740,7 @@ export const releaseEdit = mutation({
       return false;
     }
     await ctx.db.patch('scheduledSends', schedule._id, {
-      editExpiresAt: undefined,
-      editGeneration: undefined,
-      editOwnerTrustedDeviceId: undefined,
+      ...clearedEdit,
       updatedAt: Date.now(),
     });
     return true;
@@ -816,14 +762,7 @@ export const cancel = mutation({
       args.trustedDeviceId,
       args.trustedDeviceCredential,
     );
-    const schedule = await ctx.db
-      .query('scheduledSends')
-      .withIndex('by_productAccountId_and_scheduleId', (q) =>
-        q
-          .eq('productAccountId', account.productAccountId)
-          .eq('scheduleId', args.scheduleId),
-      )
-      .unique();
+    const schedule = await findSchedule(ctx, account, args.scheduleId);
     if (schedule === null) {
       return false;
     }
@@ -847,16 +786,16 @@ export const cancel = mutation({
     if (schedule.scheduledFunctionId !== undefined) {
       await ctx.scheduler.cancel(schedule.scheduledFunctionId);
     }
+    // The cancelled record refuses a late retry of any admission until its due time refuses it too.
+    const scheduledFunctionId = await ctx.scheduler.runAt(
+      Math.max(latestDueAt(schedule), now + dayMilliseconds),
+      internal.scheduledSend.deleteCancelled,
+      { scheduleDocumentId: schedule._id },
+    );
     await ctx.db.patch('scheduledSends', schedule._id, {
-      scheduledFunctionId: undefined,
-      editExpiresAt: undefined,
-      editGeneration: undefined,
-      editOwnerTrustedDeviceId: undefined,
-      claimAuthorizationGeneration: undefined,
-      claimExpiresAt: undefined,
-      claimOwnerTrustedDeviceId: undefined,
-      claimPhase: undefined,
-      claimUpdatedAt: Date.now(),
+      scheduledFunctionId,
+      ...clearedEdit,
+      ...clearedClaim,
       state: 'cancelled',
       updatedAt: Date.now(),
     });
@@ -864,6 +803,84 @@ export const cancel = mutation({
   },
   returns: v.boolean(),
 });
+
+export const deleteCancelled = internalMutation({
+  args: { scheduleDocumentId: v.id('scheduledSends') },
+  handler: async (ctx, args) => {
+    const schedule = await ctx.db.get(
+      'scheduledSends',
+      args.scheduleDocumentId,
+    );
+    if (schedule?.state === 'cancelled') {
+      await ctx.db.delete('scheduledSends', schedule._id);
+    }
+    return null;
+  },
+  returns: v.null(),
+});
+
+// Moves an edited schedule to its next revision, which replaces the pending wakeup.
+// fallow-ignore-next-line complexity -- The payload, state, revision and edit fences commit with the replacement.
+async function replaceRevision(
+  ctx: MutationCtx,
+  productAccountId: Id<'productAccounts'>,
+  args: Readonly<
+    AdmissionArguments & { editGeneration: number; expectedRevision: number }
+  >,
+) {
+  const payload = await findEncryptedPayload(
+    ctx,
+    productAccountId,
+    args.encryptedPayloadIdentifier,
+  );
+  if (payload?.updatedAt !== args.encryptedPayloadUpdatedAt) {
+    throw new Error('Exact encrypted Scheduled Send payload required');
+  }
+  const schedule = await findSchedule(
+    ctx,
+    { productAccountId },
+    args.scheduleId,
+  );
+  if (
+    schedule === null ||
+    (schedule.state !== 'active' && schedule.state !== 'needs-attention') ||
+    schedule.revision !== args.expectedRevision ||
+    schedule.claimPhase === 'handing-off' ||
+    !matchesEdit(schedule, {
+      generation: args.editGeneration,
+      now: Date.now(),
+      trustedDeviceId: args.trustedDeviceId,
+    })
+  ) {
+    throw new Error('Scheduled Send revision is no longer editable');
+  }
+  if (schedule.scheduledFunctionId !== undefined) {
+    await ctx.scheduler.cancel(schedule.scheduledFunctionId);
+  }
+  const scheduledFunctionId = await ctx.scheduler.runAt(
+    args.dueAt,
+    internal.apns.deliverScheduledSendWakeup,
+    {
+      revision: args.revision,
+      scheduleDocumentId: schedule._id,
+    },
+  );
+  await ctx.db.patch('scheduledSends', schedule._id, {
+    ...clearedEdit,
+    ...clearedClaim,
+    deadlineAt: args.deadlineAt,
+    dueAt: args.dueAt,
+    encryptedPayloadIdentifier: args.encryptedPayloadIdentifier,
+    encryptedPayloadUpdatedAt: args.encryptedPayloadUpdatedAt,
+    latestDueAt: Math.max(latestDueAt(schedule), args.dueAt),
+    revision: args.revision,
+    scheduledFunctionId,
+    state: 'active',
+    trustedDeviceId: args.trustedDeviceId,
+    updatedAt: Date.now(),
+  });
+  return admissionResponse(args);
+}
 
 export const reschedule = mutation({
   args: {
@@ -878,7 +895,6 @@ export const reschedule = mutation({
     scheduleId: v.string(),
     trustedDeviceId: v.id('trustedDevices'),
   },
-  // fallow-ignore-next-line complexity -- Rescheduling compares the encrypted and operational revisions before replacing due work.
   handler: async (ctx, args) => {
     const account = await requireAuthenticatedTrustedDevice(
       ctx,
@@ -889,75 +905,7 @@ export const reschedule = mutation({
       throw new Error('Scheduled Send revision must advance exactly once');
     }
     assertValidAdmission(args, Date.now());
-    const payload = await ctx.db
-      .query('encryptedProductSyncPayloads')
-      .withIndex('by_productAccountId_and_payloadIdentifier', (q) =>
-        q
-          .eq('productAccountId', account.productAccountId)
-          .eq('payloadIdentifier', args.encryptedPayloadIdentifier),
-      )
-      .unique();
-    if (payload?.updatedAt !== args.encryptedPayloadUpdatedAt) {
-      throw new Error('Exact encrypted Scheduled Send payload required');
-    }
-    const schedule = await ctx.db
-      .query('scheduledSends')
-      .withIndex('by_productAccountId_and_scheduleId', (q) =>
-        q
-          .eq('productAccountId', account.productAccountId)
-          .eq('scheduleId', args.scheduleId),
-      )
-      .unique();
-    if (
-      schedule === null ||
-      (schedule.state !== 'active' && schedule.state !== 'needs-attention') ||
-      schedule.revision !== args.expectedRevision ||
-      schedule.claimPhase === 'handing-off' ||
-      !matchesEdit(schedule, {
-        generation: args.editGeneration,
-        now: Date.now(),
-        trustedDeviceId: args.trustedDeviceId,
-      })
-    ) {
-      throw new Error('Scheduled Send revision is no longer editable');
-    }
-    if (schedule.scheduledFunctionId !== undefined) {
-      await ctx.scheduler.cancel(schedule.scheduledFunctionId);
-    }
-    const scheduledFunctionId = await ctx.scheduler.runAt(
-      args.dueAt,
-      internal.apns.deliverScheduledSendWakeup,
-      {
-        revision: args.revision,
-        scheduleDocumentId: schedule._id,
-      },
-    );
-    await ctx.db.patch('scheduledSends', schedule._id, {
-      editExpiresAt: undefined,
-      editGeneration: undefined,
-      editOwnerTrustedDeviceId: undefined,
-      claimAuthorizationGeneration: undefined,
-      claimExpiresAt: undefined,
-      claimOwnerTrustedDeviceId: undefined,
-      claimPhase: undefined,
-      claimUpdatedAt: Date.now(),
-      deadlineAt: args.deadlineAt,
-      dueAt: args.dueAt,
-      encryptedPayloadIdentifier: args.encryptedPayloadIdentifier,
-      encryptedPayloadUpdatedAt: args.encryptedPayloadUpdatedAt,
-      revision: args.revision,
-      scheduledFunctionId,
-      state: 'active',
-      trustedDeviceId: args.trustedDeviceId,
-      updatedAt: Date.now(),
-      wakeAttemptedAt: undefined,
-    });
-    return {
-      dueAt: args.dueAt,
-      encryptedPayloadUpdatedAt: args.encryptedPayloadUpdatedAt,
-      revision: args.revision,
-      scheduleId: args.scheduleId,
-    };
+    return replaceRevision(ctx, account.productAccountId, args);
   },
   returns: admissionResponseValidator,
 });
@@ -976,7 +924,6 @@ export const sendNow = mutation({
     scheduleId: v.string(),
     trustedDeviceId: v.id('trustedDevices'),
   },
-  // fallow-ignore-next-line complexity -- Send Now replaces one fenced revision and schedules its immediate opaque wake atomically.
   handler: async (ctx, args) => {
     const account = await requireAuthenticatedTrustedDevice(
       ctx,
@@ -987,77 +934,7 @@ export const sendNow = mutation({
       throw new Error('Scheduled Send revision must advance exactly once');
     }
     assertValidImmediateAdmission(args, Date.now());
-    const payload = await ctx.db
-      .query('encryptedProductSyncPayloads')
-      .withIndex('by_productAccountId_and_payloadIdentifier', (q) =>
-        q
-          .eq('productAccountId', account.productAccountId)
-          .eq('payloadIdentifier', args.encryptedPayloadIdentifier),
-      )
-      .unique();
-    if (payload?.updatedAt !== args.encryptedPayloadUpdatedAt) {
-      throw new Error('Exact encrypted Scheduled Send payload required');
-    }
-    const schedule = await ctx.db
-      .query('scheduledSends')
-      .withIndex('by_productAccountId_and_scheduleId', (q) =>
-        q
-          .eq('productAccountId', account.productAccountId)
-          .eq('scheduleId', args.scheduleId),
-      )
-      .unique();
-    if (
-      schedule === null ||
-      (schedule.state !== 'active' && schedule.state !== 'needs-attention') ||
-      schedule.revision !== args.expectedRevision ||
-      schedule.claimPhase === 'handing-off' ||
-      !matchesEdit(schedule, {
-        generation: args.editGeneration,
-        now: Date.now(),
-        trustedDeviceId: args.trustedDeviceId,
-      })
-    ) {
-      throw new Error('Scheduled Send revision is no longer editable');
-    }
-    if (schedule.scheduledFunctionId !== undefined) {
-      await ctx.scheduler.cancel(schedule.scheduledFunctionId);
-    }
-    const scheduledFunctionId = await ctx.scheduler.runAt(
-      args.dueAt,
-      internal.apns.deliverScheduledSendWakeup,
-      {
-        revision: args.revision,
-        scheduleDocumentId: schedule._id,
-      },
-    );
-    await ctx.db.patch('scheduledSends', schedule._id, {
-      claimAuthorizationGeneration: undefined,
-      claimExpiresAt: undefined,
-      claimOwnerTrustedDeviceId: undefined,
-      claimPhase: undefined,
-      claimUpdatedAt: Date.now(),
-      deadlineAt: args.deadlineAt,
-      dueAt: args.dueAt,
-      editExpiresAt: undefined,
-      editGeneration: undefined,
-      editOwnerTrustedDeviceId: undefined,
-      encryptedPayloadIdentifier: args.encryptedPayloadIdentifier,
-      encryptedPayloadUpdatedAt: args.encryptedPayloadUpdatedAt,
-      revision: args.revision,
-      scheduledFunctionId,
-      state: 'active',
-      trustedDeviceId: args.trustedDeviceId,
-      updatedAt: Date.now(),
-      wakeAttemptedAt: undefined,
-    });
-    return admissionResponse({
-      ...schedule,
-      deadlineAt: args.deadlineAt,
-      dueAt: args.dueAt,
-      encryptedPayloadIdentifier: args.encryptedPayloadIdentifier,
-      encryptedPayloadUpdatedAt: args.encryptedPayloadUpdatedAt,
-      revision: args.revision,
-    });
+    return replaceRevision(ctx, account.productAccountId, args);
   },
   returns: admissionResponseValidator,
 });
@@ -1072,14 +949,7 @@ export const complete = mutation({
   },
   handler: async (ctx, args) => {
     const device = await requireScheduledDeliveryAuthorization(ctx, args);
-    const schedule = await ctx.db
-      .query('scheduledSends')
-      .withIndex('by_productAccountId_and_scheduleId', (q) =>
-        q
-          .eq('productAccountId', device.productAccountId)
-          .eq('scheduleId', args.scheduleId),
-      )
-      .unique();
+    const schedule = await findSchedule(ctx, device, args.scheduleId);
     if (schedule === null) {
       return true;
     }
@@ -1091,11 +961,7 @@ export const complete = mutation({
     }
     if (args.state === 'needs-attention') {
       await ctx.db.patch('scheduledSends', schedule._id, {
-        claimAuthorizationGeneration: undefined,
-        claimExpiresAt: undefined,
-        claimOwnerTrustedDeviceId: undefined,
-        claimPhase: undefined,
-        claimUpdatedAt: Date.now(),
+        ...clearedClaim,
         state: 'needs-attention',
         updatedAt: Date.now(),
       });
@@ -1116,42 +982,19 @@ export const claimWakeup = internalMutation({
       schedule === null ||
       (await productAccountRefusesDelivery(ctx, schedule.productAccountId))
     ) {
-      return {
-        inspectedDeviceCount: 0,
-        isDone: true,
-        nextCursor: null,
-        recipients: [],
-      };
+      return emptyWakeupPage;
     }
     const now = Date.now();
     if (now < schedule.dueAt) {
-      return {
-        inspectedDeviceCount: 0,
-        isDone: true,
-        nextCursor: null,
-        recipients: [],
-      };
+      return emptyWakeupPage;
     }
     if (now > schedule.deadlineAt) {
       await ctx.db.patch('scheduledSends', args.scheduleDocumentId, {
         scheduledFunctionId: undefined,
-        state: 'needs-attention',
+        state: stateAfterDeadline(schedule),
         updatedAt: now,
       });
-      return {
-        inspectedDeviceCount: 0,
-        isDone: true,
-        nextCursor: null,
-        recipients: [],
-      };
-    }
-    if (args.remainingDeviceCount <= 0) {
-      return {
-        inspectedDeviceCount: 0,
-        isDone: true,
-        nextCursor: null,
-        recipients: [],
-      };
+      return emptyWakeupPage;
     }
     const devices = await ctx.db
       .query('trustedDevices')
@@ -1166,7 +1009,6 @@ export const claimWakeup = internalMutation({
     await ctx.db.patch('scheduledSends', args.scheduleDocumentId, {
       scheduledFunctionId: undefined,
       updatedAt: now,
-      wakeAttemptedAt: now,
     });
     const recipients = devices.page.flatMap((device) => {
       if (
@@ -1193,7 +1035,6 @@ export const claimWakeup = internalMutation({
     const reachedDeviceLimit = devices.page.length >= args.remainingDeviceCount;
     return {
       inspectedDeviceCount: devices.page.length,
-      isDone: devices.isDone || reachedDeviceLimit,
       nextCursor:
         devices.isDone || reachedDeviceLimit ? null : devices.continueCursor,
       recipients,
@@ -1201,7 +1042,6 @@ export const claimWakeup = internalMutation({
   },
   returns: v.object({
     inspectedDeviceCount: v.number(),
-    isDone: v.boolean(),
     nextCursor: v.union(v.string(), v.null()),
     recipients: v.array(
       v.object({
@@ -1232,7 +1072,7 @@ export const retryWakeup = internalMutation({
     const now = Date.now();
     if (now >= schedule.deadlineAt) {
       await ctx.db.patch('scheduledSends', args.scheduleDocumentId, {
-        state: 'needs-attention',
+        state: stateAfterDeadline(schedule),
         updatedAt: now,
       });
       return false;
