@@ -531,12 +531,10 @@ export function createErrorReporting(
     next,
     expected,
     enabled,
-    renew,
   }: Readonly<{
     next: typeof BridgeState.Type | undefined;
     expected: number;
     enabled: boolean;
-    renew: boolean;
   }>) => {
     if (!isCurrent(expected)) {
       return;
@@ -548,7 +546,8 @@ export function createErrorReporting(
     }
     state = next;
     collecting = enabled && consentEnabled(state);
-    if (renew) {
+    if (enabled) {
+      // A completed deletion or an earlier installation's lost credential no longer applies.
       document.deletion = 'idle';
     }
     publish();
@@ -590,7 +589,7 @@ export function createErrorReporting(
     const next = Option.getOrUndefined(
       await runLogged(consent.pipe(Effect.option)),
     );
-    await applyConsent({ next, expected, enabled, renew });
+    await applyConsent({ next, expected, enabled });
   };
   const deleteReports = async () => {
     if (disposed || state?.available !== true) {

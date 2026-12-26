@@ -240,7 +240,7 @@ import SwiftUI
   @MainActor final class ApplicationSession {
     static let shared = ApplicationSession()
     private var window: ASPresentationAnchor?
-    let reporting = ReportingPolicy(AppleReporting())
+    let reporting = errorReporting.policy
     let catalog = InterfaceCatalog()
     private(set) var adapter: AppleSession?
     private var coordinator: SessionCoordinator?
@@ -288,6 +288,9 @@ import SwiftUI
             self?.refresh?.retire()
             self?.refresh = nil
             AppleSession.withdrawNotifications(connection)
+            // Losing the account, also from another device, turns reporting off right after this
+            // call. An open page then shows it.
+            if connection == nil { Task { errorReporting.refresh() } }
           })
         guard adapter == nil else { return }
         adapter = opened
@@ -566,7 +569,7 @@ import SwiftUI
 
     private func refreshForeground(restoring: Bool) {
       guard active, window == nil, activation == nil else { return }
-      if restoring { Task { try? await reporting.flush() } }
+      if restoring { Task { await errorReporting.flush() } }
       activation = Task {
         defer { if !Task.isCancelled { activation = nil } }
         let prepared = await prepare(restoring: restoring)

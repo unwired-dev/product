@@ -21,6 +21,7 @@
     @State private var confirmation = RecoveryKeyConfirmation()
     @State private var notice: Notice?
     @State private var saving = false
+    @State private var reporting = false
     @FocusState private var focused: Bool
     @Environment(\.horizontalSizeClass) private var size
     @Environment(\.scenePhase) private var phase
@@ -45,13 +46,19 @@
             if let failure = confirmation.failure {
               line(text(failure.rawValue), color: MailColors(scheme: .dark).destructive)
             }
-            if !regular { Spacer(minLength: 0) }
+            if !regular {
+              Spacer(minLength: 0)
+              // The link's own height is space enough, and keeps Confirm at the frame's place.
+              privacy.padding(.vertical, -7)
+            }
             Button(text("confirm"), action: submit)
               .buttonStyle(StepButton(primary: true, regular: regular))
               .disabled(!confirmation.ready)
               .padding(.horizontal, regular ? 0 : -8).padding(.top, regular ? 14.5 : 0)
+            if regular { privacy }
           }
-          .padding(.horizontal, 24).padding(.top, regular ? 24 : 88).padding(.bottom, 24)
+          // The iPad's top padding matches the link's height to keep the centre.
+          .padding(.horizontal, 24).padding(.top, regular ? 82 : 88).padding(.bottom, 24)
           .frame(maxWidth: regular ? 528 : .infinity, minHeight: proxy.size.height)
           .frame(maxWidth: .infinity)
         }.scrollBounceBehavior(.basedOnSize)
@@ -62,6 +69,19 @@
       // The surface is dark in both appearances, so the status bar and keyboard are too.
       .preferredColorScheme(.dark)
       .onChange(of: phase) { if phase != .active { confirmation.entry = "" } }
+      .sheet(isPresented: $reporting) {
+        InstallationPrivacy(catalog: catalog, regular: regular)
+      }
+    }
+
+    /// The Inbox and its Settings wait for this step, but the reporting choice must not.
+    private var privacy: some View {
+      Button {
+        reporting = true
+      } label: {
+        Text(catalog.text("settings.destinations.privacy")).font(bodyFont)
+          .frame(maxWidth: .infinity, minHeight: 44).contentShape(.rect)
+      }.buttonStyle(.plain)
     }
 
     @ViewBuilder private var heading: some View {
@@ -191,6 +211,7 @@
     /// The style's size without its leading when nil, so that `lineHeight` is exact.
     var font: UIFont?
     var lineHeight: CGFloat?
+    var tracking: CGFloat = 0
     let color: Color
     var isHeader = false
 
@@ -212,6 +233,7 @@
       paragraph.lineBreakStrategy = []
       var attributes: [NSAttributedString.Key: Any] = [
         .font: font, .foregroundColor: UIColor(color), .paragraphStyle: paragraph,
+        .tracking: metrics.scaledValue(for: tracking, compatibleWith: traits),
       ]
       if let lineHeight {
         let height = metrics.scaledValue(for: lineHeight, compatibleWith: traits)
@@ -226,6 +248,32 @@
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: UILabel, context: Context) -> CGSize? {
       uiView.sizeThatFits(
         CGSize(width: proposal.width ?? .infinity, height: .greatestFiniteMagnitude))
+    }
+  }
+
+  /// Privacy & Data over a setup step that has no page to push it from.
+  struct InstallationPrivacy: View {
+    let catalog: InterfaceCatalog
+    let regular: Bool
+    @Environment(\.dismiss) private var dismiss
+    private let colors = AccountColors()
+
+    var body: some View {
+      let title = catalog.text("settings.destinations.privacy")
+      NavigationStack {
+        ScrollView {
+          ReportingPage(catalog: catalog, regular: regular)
+            .font(regular ? .subheadline : .body).padding(16)
+        }
+        .background(colors.content.ignoresSafeArea())
+        .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+          ToolbarItem(placement: .principal) { MobileAccountTitle(title) }
+          ToolbarItem(placement: .topBarLeading) {
+            Button(catalog.text("onboarding.back"), systemImage: "chevron.left") { dismiss() }
+          }
+        }
+      }.foregroundStyle(colors.primary).tint(colors.ink)
     }
   }
 

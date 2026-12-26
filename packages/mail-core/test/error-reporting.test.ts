@@ -311,6 +311,36 @@ describe('installation error reporting at the protected native boundary', () => 
     }
   });
 
+  it('reports and deletes for itself after an earlier installation lost its deletion access', async () => {
+    expect.hasAssertions();
+    const host = fixture({
+      document: JSON.stringify({ version: 1, queue: [], deletion: 'missing' }),
+    });
+    const store = createErrorReporting(host.native);
+    try {
+      await store.load();
+      expect(store.getSnapshot()).toMatchObject({
+        enabled: false,
+        deletion: 'missing',
+      });
+      await store.setEnabled(true);
+      await store.refresh();
+      expect(store.getSnapshot()).toMatchObject({
+        enabled: true,
+        deletion: 'idle',
+      });
+      expect(host.state().document).toContain('"idle"');
+      host.complete();
+      await store.deleteReports();
+      expect(store.getSnapshot()).toMatchObject({
+        enabled: false,
+        deletion: 'complete',
+      });
+    } finally {
+      store.dispose();
+    }
+  });
+
   it('revokes immediately while a capture is in flight and rejects late work across relaunch', async () => {
     expect.hasAssertions();
     const host = fixture();

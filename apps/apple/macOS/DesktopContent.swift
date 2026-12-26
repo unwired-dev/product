@@ -438,34 +438,57 @@ private struct DesktopSettings: View {
     ("accounts", [("mailboxes", "at"), ("profiles", "rectangle.stack.person.crop")]),
     ("mail", [("reading", "text.book.closed")]),
     ("composing", [("signatures", "signature"), ("templates", "doc.on.doc")]),
-    ("application", [("appearance", "paintbrush"), ("language", "translate")]),
+    (
+      "application",
+      [("appearance", "paintbrush"), ("language", "translate"), ("privacy", "hand.raised")]
+    ),
   ]
+  /// Until setup ends, Settings offers only the error reporting choice.
+  private var settingUp: Bool {
+    #if REGISTRATION
+      MacRuntime.shared.settingUp
+    #else
+      false
+    #endif
+  }
+  private var signedOut: Bool {
+    #if REGISTRATION
+      MacRuntime.shared.signedOut
+    #else
+      false
+    #endif
+  }
+  private var destination: String { settingUp ? "privacy" : selection }
   private var colors: MailColors { MailColors(scheme: scheme) }
 
-  private var writingOrAppearance: Bool {
-    ["signatures", "templates", "appearance"].contains(selection)
+  /// Whether the page's title and cards start 12pt from the sidebar.
+  private var closeToSidebar: Bool {
+    ["signatures", "templates", "appearance", "privacy", "reporting"].contains(destination)
   }
 
-  private func title(_ key: String) -> String { catalog.text("settings.destinations." + key) }
+  private func title(_ key: String) -> String {
+    catalog.text(key == "reporting" ? "errorReporting.title" : "settings.destinations." + key)
+  }
 
   /// Matches the Inbox sidebar's rows, whose selection stays quiet while focused.
   private func row(_ name: String, _ symbol: String) -> some View {
-    Button {
+    let selected = destination == name || name == "privacy" && destination == "reporting"
+    return Button {
       host.showSettingsSection(name)
     } label: {
       HStack(spacing: 8) {
         // The Language symbol is wider than the 16pt icon slot.
         Image(systemName: symbol).font(.system(size: name == "language" ? 11 : 13))
           .frame(width: 16).foregroundStyle(colors.ink).accessibilityHidden(true)
-        Text(title(name)).fontWeight(selection == name ? .semibold : .regular)
+        Text(title(name)).fontWeight(selected ? .semibold : .regular)
       }
       .padding(.horizontal, 8).frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
       .background(
-        selection == name ? colors.selection : .clear, in: .rect(cornerRadius: 6)
+        selected ? colors.selection : .clear, in: .rect(cornerRadius: 6)
       )
       .contentShape(Rectangle())
     }
-    .buttonStyle(.plain).accessibilityAddTraits(selection == name ? .isSelected : [])
+    .buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
   }
 
   /// The frames' Settings group: a heading, one card of 40pt rows and an optional footer.
@@ -661,7 +684,11 @@ private struct DesktopSettings: View {
   }
 
   @ViewBuilder private var groups: some View {
-    if selection == "appearance" {
+    if settingUp || selection == "reporting" {
+      ReportingPage(catalog: catalog, regular: true, signedOut: signedOut)
+    } else if selection == "privacy" {
+      ReportingGroup(catalog: catalog, regular: true) { host.showSettingsSection("reporting") }
+    } else if selection == "appearance" {
       AppearancePage(catalog: catalog, regular: true, list: mail?.writing.list("default"))
     } else if selection == "language" {
       group(catalog.text("language.title"), footer: catalog.text("language.detail")) {
@@ -728,32 +755,50 @@ private struct DesktopSettings: View {
     }
   }
 
+  private var leaveSetup: some View {
+    Button {
+      #if REGISTRATION
+        UnwiredMac.shared.showInbox().welcomed = false
+      #endif
+      host.window.close()
+    } label: {
+      Text(catalog.text(signedOut ? "errorReporting.backToWelcome" : "onboarding.back"))
+        .frame(maxWidth: .infinity, minHeight: 28)
+        .background(colors.quiet, in: .rect(cornerRadius: 6)).contentShape(.rect)
+    }.buttonStyle(.plain)
+  }
+
   var body: some View {
     NavigationSplitView {
       ScrollView {
         VStack(spacing: 0) {
-          HStack(spacing: 5) {
-            Image(systemName: "magnifyingglass").font(.system(size: 11)).accessibilityHidden(true)
-              .foregroundStyle(colors.secondary)
-            TextField(
-              catalog.text("search.placeholder"), text: $search,
-              prompt: Text(catalog.text("search.placeholder")).foregroundStyle(colors.secondary)
-            )
-            .textFieldStyle(.plain).onExitCommand { search = "" }
-          }
-          .padding(.horizontal, 8).frame(height: 28)
-          .background(colors.quiet, in: .rect(cornerRadius: 6)).padding(.bottom, 20)
-          ForEach(sections, id: \.0) { section, items in
-            let rows = items.filter {
-              search.isEmpty || title($0.0).localizedStandardContains(search)
+          if settingUp {
+            leaveSetup
+            row("privacy", "hand.raised")
+          } else {
+            HStack(spacing: 5) {
+              Image(systemName: "magnifyingglass").font(.system(size: 11)).accessibilityHidden(true)
+                .foregroundStyle(colors.secondary)
+              TextField(
+                catalog.text("search.placeholder"), text: $search,
+                prompt: Text(catalog.text("search.placeholder")).foregroundStyle(colors.secondary)
+              )
+              .textFieldStyle(.plain).onExitCommand { search = "" }
             }
-            if !rows.isEmpty {
-              Text(catalog.text("settings.sections." + section))
-                .font(.subheadline.weight(.semibold)).foregroundStyle(colors.secondary)
-                .padding(.bottom, 4)
-                .frame(maxWidth: .infinity, minHeight: 28, alignment: .bottomLeading)
-                .padding(.leading, 8).accessibilityAddTraits(.isHeader)
-              ForEach(rows, id: \.0) { name, symbol in row(name, symbol) }
+            .padding(.horizontal, 8).frame(height: 28)
+            .background(colors.quiet, in: .rect(cornerRadius: 6)).padding(.bottom, 20)
+            ForEach(sections, id: \.0) { section, items in
+              let rows = items.filter {
+                search.isEmpty || title($0.0).localizedStandardContains(search)
+              }
+              if !rows.isEmpty {
+                Text(catalog.text("settings.sections." + section))
+                  .font(.subheadline.weight(.semibold)).foregroundStyle(colors.secondary)
+                  .padding(.bottom, 4)
+                  .frame(maxWidth: .infinity, minHeight: 28, alignment: .bottomLeading)
+                  .padding(.leading, 8).accessibilityAddTraits(.isHeader)
+                ForEach(rows, id: \.0) { name, symbol in row(name, symbol) }
+              }
             }
           }
         }.padding(.horizontal, 16).padding(.top, -2)
@@ -765,15 +810,15 @@ private struct DesktopSettings: View {
     } detail: {
       ScrollView {
         VStack(spacing: 8) { groups }
-          .padding(.leading, selection == "reading" || writingOrAppearance ? MailSpacing.m : 20)
+          .padding(.leading, destination == "reading" || closeToSidebar ? MailSpacing.m : 20)
           .padding(.trailing, 24).padding(.top, 12).padding(.bottom, 24)
       }
       .background(colors.content.ignoresSafeArea())
-      .navigationTitle(title(selection))
+      .navigationTitle(title(destination))
       .toolbar {
         ToolbarItem(placement: .navigation) {
-          Text(title(selection)).font(.title3.weight(.semibold))
-            .padding(.leading, writingOrAppearance ? 8 : 16).padding(.top, 12)
+          Text(title(destination)).font(.title3.weight(.semibold))
+            .padding(.leading, closeToSidebar ? 8 : 16).padding(.top, 12)
         }.sharedBackgroundVisibility(.hidden)
       }
     }

@@ -564,10 +564,12 @@ func quietChoicesRequireTheDisplayedEditsAndConfirmSeparately()
 
 @MainActor private final class Collector: ReportingCollector {
   var active = false
+  var broken = false
   var deliver: (() -> Void)?
   func start(
     generation: Int, receive: @escaping @MainActor @Sendable (Int, ReportingReport) -> Void
-  ) {
+  ) throws {
+    if broken { throw SessionFailure.unavailable }
     active = true
     deliver = {
       receive(
@@ -587,12 +589,18 @@ private final class Receiver: URLProtocol, @unchecked Sendable {
   override static func canonicalRequest(for request: URLRequest) -> URLRequest { request }
   override func startLoading() {
     guard let url = request.url else { return }
+    if url.host()?.hasPrefix("offline") == true {
+      client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+      return
+    }
     if url.lastPathComponent == "capture" {
       Self.captured.continuation.yield()
       return  // Hold until the consent change cancels this request.
     }
     let status = url.lastPathComponent == "enable" ? "enabled" : "complete"
-    let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+    let failing = url.host()?.hasPrefix("failing") == true
+    let response = HTTPURLResponse(
+      url: url, statusCode: failing ? 500 : 200, httpVersion: nil, headerFields: nil)!
     client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
     client?.urlProtocol(self, didLoad: Data("{\"status\":\"\(status)\"}".utf8))
     client?.urlProtocolDidFinishLoading(self)
@@ -600,19 +608,34 @@ private final class Receiver: URLProtocol, @unchecked Sendable {
   override func stopLoading() {}
 }
 
-@Test(.hangLimit) @MainActor func withdrawalCancelsAndPurgesBeforeReopening()
-  async throws
-{
+/// One device's saved reporting state. Each `open` is a launch, and the service's host names how
+/// the service answers.
+@MainActor private final class ReportingDevice {
   let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-  defer { try? FileManager.default.removeItem(at: directory) }
   let collector = Collector()
   var data: Data?
-  func open() -> ReportingPolicy {
+  /// How many of the next saves the device refuses.
+  var refusals = 0
+  /// Whether the device refuses to read the saved state.
+  var locked = false
+
+  func open(_ service: String = "synthetic") -> ReportingPolicy {
     let config = URLSessionConfiguration.ephemeral
     config.protocolClasses = [Receiver.self]
     let store = ErrorReportingStore(
-      persistence: ReportingPersistence(read: { data }, write: { data = $0 }),
-      directory: directory, base: URL(string: "https://synthetic.convex.cloud"),
+      persistence: ReportingPersistence(
+        read: {
+          if self.locked { throw SessionFailure.unavailable }
+          return self.data
+        },
+        write: {
+          if self.refusals > 0 {
+            self.refusals -= 1
+            throw SessionFailure.unavailable
+          }
+          self.data = $0
+        }),
+      directory: directory, base: URL(string: "https://\(service).convex.cloud"),
       available: true, nativeQualified: true,
       metadata: ReportingMetadata(
         appNamespace: "dev.unwired.mail", platform: "macos",
@@ -620,7 +643,269 @@ private final class Receiver: URLProtocol, @unchecked Sendable {
       collector: collector, session: URLSession(configuration: config))
     return ReportingPolicy(AppleReporting(ReportingVault(store)))
   }
-  let policy = open()
+
+  /// What the legacy app leaves for the update.
+  func saveLegacy(enabled: Bool, deletion: String, reports: [[String: Any]] = []) throws {
+    let document = try JSONSerialization.data(withJSONObject: [
+      "version": 1, "queue": reports, "deletion": deletion,
+    ])
+    data = try JSONSerialization.data(withJSONObject: [
+      "installationId": "6f1c1f0e-6f0f-4a57-9a53-0d6c3f3f9b11",
+      "credential": String(repeating: "a1", count: 32), "generation": 3, "enabled": enabled,
+      "everEnabled": true, "revocationPending": false,
+      "document": String(decoding: document, as: UTF8.self), "native": [],
+    ])
+  }
+
+  isolated deinit { try? FileManager.default.removeItem(at: directory) }
+}
+
+@Test(.hangLimit) @MainActor func anUpdatedDeviceTurnsLegacyReportingOffAndRetriesItsDeletion()
+  async throws
+{
+  let device = ReportingDevice()
+  var waiting: Bool { device.data?.contains(Data("unhandled-js".utf8)) == true }
+  try device.saveLegacy(
+    enabled: true, deletion: "idle",
+    reports: [
+      [
+        "id": "0b8f5a52-3f0e-4c0b-8d55-3a8a3f6b1c22",
+        "createdAt": (Date().timeIntervalSince1970 * 1000).rounded(.down),
+        "code": "unhandled-js", "name": "Error", "frames": [], "causes": [], "breadcrumbs": [],
+      ]
+    ])
+  let updated = ReportingSettings(device.open())
+  updated.refresh()
+  #expect(updated.state?.enabled == true && device.collector.active && waiting)
+  updated.setEnabled(false)
+  #expect(updated.state?.enabled == false && !device.collector.active && !waiting)
+  let restarted = ReportingSettings(device.open())
+  restarted.refresh()
+  #expect(restarted.state?.enabled == false && !device.collector.active)
+
+  // The legacy app's request continues. Neither an offline nor a refused try completes it.
+  let deleting = ReportingDevice()
+  try deleting.saveLegacy(enabled: false, deletion: "pending")
+  let offline = ReportingSettings(deleting.open("offline"))
+  offline.refresh()
+  #expect(offline.state?.deletion == .pending)
+  await offline.flush()
+  #expect(offline.state?.deletion == .offline)
+  offline.setEnabled(true)
+  #expect(offline.state?.enabled == false)
+  let failing = ReportingSettings(deleting.open("failing"))
+  await failing.flush()
+  #expect(failing.state?.deletion == .failed && !failing.checking)
+  let retried = ReportingSettings(deleting.open())
+  await retried.flush()
+  #expect(retried.state?.deletion == .complete && retried.state?.enabled == false)
+
+  retried.setEnabled(true)
+  #expect(retried.state?.enabled == true && retried.state?.deletion == .idle)
+  let requesting = ReportingSettings(deleting.open("offline"))
+  requesting.refresh()
+  #expect(requesting.state?.enabled == true)
+  await requesting.deleteReports(observed: try #require(requesting.state))
+  #expect(requesting.state?.enabled == false && requesting.state?.deletion == .offline)
+}
+
+@Test(.hangLimit) @MainActor func aDeletionTheDeviceCannotSaveStaysFailedUntilARetry() async throws
+{
+  let device = ReportingDevice()
+  let policy = device.open()
+  let reporting = ReportingSettings(policy)
+  reporting.refresh()
+  reporting.setEnabled(true)
+  policy.record(SessionFailure.unavailable)
+  let enabled = device.data
+  device.refusals = .max
+  // Neither the Keychain nor the request file can be written at first.
+  try Data().write(to: device.directory)
+  await reporting.deleteReports(observed: try #require(reporting.state))
+  #expect(reporting.state?.enabled == false && reporting.state?.deletion == .failed)
+  try FileManager.default.removeItem(at: device.directory)
+  await reporting.flush()
+  #expect(reporting.state?.deletion == .failed)
+  #expect(!device.collector.active)
+  reporting.setEnabled(true)
+  #expect(reporting.state?.enabled == false)
+  // The saved choice is still on, so only the request file keeps the restarted app from collecting.
+  #expect(device.data == enabled)
+  let cache = device.directory.appending(path: "collector")
+  try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
+  let reopened = device.open()
+  let restarted = ReportingSettings(reopened)
+  restarted.refresh()
+  #expect(restarted.state?.enabled == false && restarted.state?.deletion == .failed)
+  #expect(!device.collector.active && !FileManager.default.fileExists(atPath: cache.path))
+  await restarted.flush()
+  #expect(restarted.state?.deletion == .failed)
+  device.refusals = 0
+  reopened.record(SessionFailure.unavailable)
+  restarted.refresh()
+  #expect(restarted.state?.enabled == false && restarted.state?.deletion == .pending)
+  let saved = String(decoding: try #require(device.data), as: UTF8.self)
+  #expect(!saved.contains("operation-failed"))
+  await restarted.flush()
+  #expect(restarted.state?.deletion == .complete)
+  let finished = ReportingSettings(device.open())
+  finished.refresh()
+  #expect(finished.state?.deletion == .complete)
+}
+
+@Test(.hangLimit) @MainActor func aRestoredDeletionRequestWithoutItsCredentialNeverCompletes()
+  async throws
+{
+  let device = ReportingDevice()
+  let reporting = ReportingSettings(device.open())
+  reporting.refresh()
+  reporting.setEnabled(true)
+  device.refusals = .max
+  await reporting.deleteReports(observed: try #require(reporting.state))
+  #expect(reporting.state?.deletion == .failed)
+  // A restore brings the request file back, but not the device-only Keychain item.
+  device.data = nil
+  device.refusals = 0
+  let restored = ReportingSettings(device.open())
+  await restored.flush()
+  #expect(restored.state?.enabled == false && restored.state?.deletion == .missing)
+  let restarted = ReportingSettings(device.open())
+  await restarted.flush()
+  #expect(restarted.state?.deletion == .missing)
+  // The new installation can report and delete for itself.
+  restarted.setEnabled(true)
+  #expect(restarted.state?.enabled == true && restarted.state?.deletion == .idle)
+  // A request that cannot be read stops collection, but never deletes for this installation.
+  let request = device.directory.appending(path: "deletion-requested")
+  let policy = device.open()
+  _ = try policy.state()
+  policy.record(SessionFailure.unavailable)
+  let saved = device.data
+  func expectClosed() async {
+    let unreadable = ReportingSettings(device.open())
+    await unreadable.flush()
+    #expect(unreadable.state == nil && !device.collector.active && device.data == saved)
+  }
+  // The last is another installation's valid identifier.
+  for damaged in [
+    Data(), Data([0xFF]), Data("6f1c1f0e-6f0f".utf8),
+    Data("6f1c1f0e-6f0f-4a57-9a53-0d6c3f3f9b11".utf8),
+  ] {
+    try damaged.write(to: request)
+    await expectClosed()
+  }
+  try FileManager.default.removeItem(at: request)
+  // A folder that cannot be searched hides whether a request exists.
+  let folder = device.directory.path
+  try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: folder)
+  await expectClosed()
+  try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder)
+  await restarted.deleteReports(observed: try #require(restarted.state))
+  #expect(restarted.state?.deletion == .complete)
+  // This installation's finished deletion does not answer another installation's request.
+  try Data("6f1c1f0e-6f0f-4a57-9a53-0d6c3f3f9b11".utf8).write(to: request)
+  let foreign = ReportingSettings(device.open())
+  await foreign.flush()
+  #expect(foreign.state == nil && FileManager.default.fileExists(atPath: request.path))
+}
+
+@Test(.hangLimit) @MainActor func aDeletionOfAnUnreadableInstallationOnlyTurnsReportingOff()
+  async throws
+{
+  let device = ReportingDevice()
+  let reporting = ReportingSettings(device.open())
+  reporting.refresh()
+  reporting.setEnabled(true)
+  device.locked = true
+  await reporting.deleteReports(observed: try #require(reporting.state))
+  #expect(reporting.state == nil && !device.collector.active)
+  // A request without an installation could delete another one's reports, so none waits.
+  device.locked = false
+  let restarted = ReportingSettings(device.open())
+  await restarted.flush()
+  #expect(restarted.state?.enabled == false && restarted.state?.deletion == .idle)
+  await restarted.deleteReports(observed: try #require(restarted.state))
+  #expect(restarted.state?.deletion == .complete)
+}
+
+@Test(.hangLimit, arguments: [DeletionPhase.complete, .missing])
+@MainActor func aRequestThatCannotBeRemovedKeepsReportingOff(finished: DeletionPhase) async throws {
+  let device = ReportingDevice()
+  let request = device.directory.appending(path: "deletion-requested")
+  try FileManager.default.createDirectory(at: device.directory, withIntermediateDirectories: true)
+  var named = UUID().uuidString.lowercased()
+  if finished == .complete {
+    try device.saveLegacy(enabled: false, deletion: "complete")
+    named = "6f1c1f0e-6f0f-4a57-9a53-0d6c3f3f9b11"
+  }
+  try Data(named.utf8).write(to: request)
+  try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: request.path)
+  let reporting = ReportingSettings(device.open())
+  reporting.refresh()
+  #expect(reporting.state?.deletion == finished)
+  reporting.setEnabled(true)
+  #expect(reporting.state?.enabled == false && reporting.state?.deletion == finished)
+  #expect(reporting.refused)
+  try FileManager.default.setAttributes([.immutable: false], ofItemAtPath: request.path)
+  reporting.setEnabled(true)
+  #expect(!reporting.refused)
+  let restarted = ReportingSettings(device.open())
+  restarted.refresh()
+  #expect(restarted.state?.enabled == true && restarted.state?.deletion == .idle)
+}
+
+@Test(.hangLimit) @MainActor func aRestoredRequestStaysUntilItsStateIsSaved() async throws {
+  let device = ReportingDevice()
+  let reporting = ReportingSettings(device.open())
+  reporting.refresh()
+  await reporting.deleteReports(observed: try #require(reporting.state))
+  let finished = try #require(reporting.state)
+  #expect(finished.deletion == .complete)
+  let request = device.directory.appending(path: "deletion-requested")
+  try Data("6f1c1f0e-6f0f-4a57-9a53-0d6c3f3f9b11".utf8).write(to: request)
+  device.refusals = .max
+  let refused = device.open()
+  #expect(throws: (any Error).self) { try refused.state() }
+  #expect(throws: (any Error).self) { try refused.setEnabled(true, observed: finished) }
+  #expect(FileManager.default.fileExists(atPath: request.path))
+  device.refusals = 0
+  let restarted = ReportingSettings(device.open())
+  restarted.refresh()
+  #expect(restarted.state?.deletion == .missing)
+}
+
+@Test(.hangLimit) @MainActor func aLateConfirmationSparesTheNextInstallationsReports()
+  async throws
+{
+  let device = ReportingDevice()
+  let reporting = ReportingSettings(device.open())
+  reporting.refresh()
+  reporting.setEnabled(true)
+  let asked = try #require(reporting.state)
+  // Another window deletes and turns reporting on again while this one still asks.
+  await reporting.deleteReports(observed: asked)
+  #expect(reporting.state?.deletion == .complete)
+  reporting.setEnabled(true)
+  let saved = device.data
+  await reporting.deleteReports(observed: asked)
+  #expect(reporting.state?.enabled == true && reporting.state?.deletion == .idle)
+  #expect(device.collector.active && device.data == saved)
+  // The state cannot be read when the collector fails, but the installation still can.
+  device.collector.broken = true
+  let restarted = ReportingSettings(device.open())
+  await restarted.deleteReports(observed: asked)
+  #expect(restarted.state == nil && device.data == saved)
+  device.collector.broken = false
+  await restarted.flush()
+  #expect(restarted.state?.enabled == true && restarted.state?.deletion == .idle)
+}
+
+@Test(.hangLimit) @MainActor func withdrawalCancelsAndPurgesBeforeReopening()
+  async throws
+{
+  let device = ReportingDevice()
+  let collector = device.collector
+  let policy = device.open()
   let initial = try policy.state()
   #expect(!initial.enabled && !collector.active)
   try policy.setEnabled(true, observed: initial)
@@ -632,13 +917,13 @@ private final class Receiver: URLProtocol, @unchecked Sendable {
     SessionFailure.unavailable, SyncFailure.rejected, SessionFailure.offline, SessionFailure.locked,
     MailboxFailure.cancelled, DraftFailure.stale, SyncFailure.changed,
   ] as [any Error] { policy.record(error) }
-  let recorded = String(decoding: try #require(data), as: UTF8.self)
+  let recorded = String(decoding: try #require(device.data), as: UTF8.self)
   #expect(recorded.components(separatedBy: "operation-failed").count == 2)
   #expect(recorded.components(separatedBy: "sync-failed").count == 2)
   let sending = Task { try await policy.flush() }
   var events = Receiver.captured.stream.makeAsyncIterator()
   _ = await events.next()
-  let cache = directory.appending(path: "collector")
+  let cache = device.directory.appending(path: "collector")
   try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
   try Data("raw".utf8).write(to: cache.appending(path: "event"))
   try policy.setEnabled(false, observed: enabled)
@@ -646,12 +931,13 @@ private final class Receiver: URLProtocol, @unchecked Sendable {
   collector.deliver?()
   await #expect(throws: (any Error).self) { try await sending.value }
   #expect(throws: (any Error).self) { try policy.setEnabled(true, observed: initial) }
-  let restarted = open()
+  let restarted = device.open()
   #expect(try !restarted.state().enabled)
   restarted.record(SessionFailure.unavailable)
-  let withdrawn = String(decoding: try #require(data), as: UTF8.self)
+  let withdrawn = String(decoding: try #require(device.data), as: UTF8.self)
   #expect(!withdrawn.contains("NativeCrash") && !withdrawn.contains("-failed"))
-  try await restarted.deleteReports()
+  try restarted.requestDeletion(observed: restarted.state())
+  try await restarted.flush()
   let deleted = try restarted.state()
   #expect(deleted.deletion == .complete && !deleted.enabled)
   try restarted.setEnabled(true, observed: deleted)

@@ -161,12 +161,33 @@ import Observation
 
   #if REGISTRATION
     private(set) var registration = MacRegistration.opening
+    /// Settings then offers only what needs no Product Account. A pending removal offers nothing
+    /// but its retry.
+    var settingUp: Bool {
+      switch registration {
+      case .setup(.removing): false
+      case .setup: true
+      default: false
+      }
+    }
+    var signedOut: Bool {
+      switch registration {
+      case .setup(.signedOut), .setup(.interrupted): true
+      default: false
+      }
+    }
     // A renewed code, or a confirmed or replaced backup, need not change the account snapshot.
     private(set) var setupRevision = 0
 
     private func update() {
       let session = ApplicationSession.shared
       registration = MacRegistration { try session.adapter?.state() }
+      switch registration {
+      case .inbox, .setup(.account), .setup(.removing):
+        // The next sign-out starts at Welcome.
+        for host in UnwiredMac.shared.inboxes { host.welcomed = nil }
+      default: break
+      }
       guard case .inbox(let current) = registration else {
         replaceMail(nil)
         if case .setup(let state) = registration {
@@ -180,6 +201,12 @@ import Observation
           // AppKit can restore several old Inbox windows. Only one may enter setup or
           // inherit the newly connected account.
           for host in UnwiredMac.shared.inboxes.dropFirst() { host.window.close() }
+          // The vault ends the session, which leads here, before it asks the server.
+          if case .removing = state {
+            for host in UnwiredMac.shared.windows where host.kind == .settings {
+              host.window.close()
+            }
+          }
         }
         return
       }

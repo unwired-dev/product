@@ -72,7 +72,23 @@ Account cleanup requires successful native consent persistence or a fresh
 wildcard marker write; an older marker is insufficient. If both fail, the
 throwing callback stops account-record, session and purge mutations while
 collection stays blocked in the current process. Cleanup does not wait for the
-receiver; restart retries withdrawal until acknowledgement. An installation that
+receiver; restart retries withdrawal until acknowledgement. The Swift client writes a
+deletion request and its installation UUID to a second file before it changes the Keychain,
+and removes the file once the Keychain holds the request. While the file exists, loading keeps
+collection closed, whatever consent the Keychain still holds. If the file names the saved
+installation and the Keychain does not hold the request yet, loading also clears waiting
+reports and advances the generation. A refused save shows as a failed request, also after a restart, and each try writes a file
+that could not be written before. If neither can be written, collection stays closed only in
+the current process. A file
+restored without its Keychain credential shows missing deletion access and never completes;
+until the Keychain saves that, reporting is unavailable and the file stays.
+A file that cannot be read, is damaged or names another installation than one that opted in
+keeps reporting unavailable, requests nothing and leaves the saved state unchanged. A
+confirmation left open while another window changes the choice closes and requests nothing,
+because a deletion followed by a new opt-in belongs to a new installation. An opt-in first
+removes a finished request's file, and reporting stays off when that fails. A request made while the Keychain cannot be
+read writes only the withdrawal marker: reporting stays off, and the person asks again.
+An installation that
 never opted in does not send a capability for revoke, delete or status. Its deletion
 completes locally using durable `everEnabled` authority, without inferring report absence
 from an empty queue. An installation that previously opted in retains remote
@@ -133,6 +149,9 @@ outgoing inventory or withdrawal purge.
 
 [ReportingPolicy](../../native/mail-client/Sources/MailEngine/Preferences/ReportingPolicy.swift)
 shares consent and deletion decisions across the Swift registration host's windows.
+[ReportingPage](../../apps/apple/Shared/ReportingPage.swift) shows them on Welcome and in
+Settings › Privacy & Data, without a Product Account too. The saved choice is the legacy
+apps' own, so an updated device shows its reporting or outstanding deletion and can change it.
 On activation it retries outstanding deletion or drains eligible reports. The
 [typed adapter](../../native/mail-client/Sources/AppleAdapters/AppleReporting.swift)
 can request delivery of a validated batch and record a fixed `operation-failed`

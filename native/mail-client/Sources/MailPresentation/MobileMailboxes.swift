@@ -137,9 +137,9 @@
           Spacer(minLength: 0)
           HStack(spacing: MailSpacing.s) {
             SidebarCount(count: count, failed: failed, catalog: scene.catalog, colors: colors)
-              .foregroundStyle(colors.mailboxCount)
+              .foregroundStyle(colors.rowValue)
             Image(systemName: "chevron.right").fontWeight(.semibold)
-              .foregroundStyle(colors.mailboxChevron)
+              .foregroundStyle(colors.rowChevron)
               .accessibilityHidden(true)
           }
         }

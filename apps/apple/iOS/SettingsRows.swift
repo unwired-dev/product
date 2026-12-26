@@ -86,11 +86,11 @@
       HStack(spacing: regular ? 10 : 8) {
         if let value {
           Text(value).fontWeight(regular ? .medium : nil)
-            .foregroundStyle(colors.secondary)
+            .foregroundStyle(regular ? colors.secondary : colors.rowValue)
         }
         Image(systemName: "chevron.right")
           .font(regular ? .footnote.weight(.semibold) : .body.weight(.semibold))
-          .foregroundStyle(regular ? colors.secondary : Color(.label).opacity(0.25))
+          .foregroundStyle(regular ? colors.secondary : colors.rowChevron)
           .accessibilityHidden(true)
       }
     }

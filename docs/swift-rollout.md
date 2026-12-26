@@ -55,9 +55,8 @@ Then, on the device:
    Profile, but delivery covers the whole account. The legacy apps hide the Outbox row when it is
    empty. Do not switch with a pending or uncertain message, or with a Profile that you cannot open.
 3. Record the Draft count of each Mail Profile.
-4. In the legacy app, turn error reporting off and finish any **Delete My Error Reports** request.
-   The Swift client can do neither, but it keeps sending reports where reporting is on.
-   A device that already runs Swift with reporting on waits until Swift has these controls.
+4. Note the error reporting choice and any **Delete My Error Reports** request. The Swift client
+   keeps both, and Settings › Privacy & Data › Error Reporting must show them after the update.
 5. Quit the app, then install the new build over it.
 
 ## Stages
@@ -85,7 +84,7 @@ last-consumer audit (#4300) and equivalent recovery coverage.
 
 ### Daily check
 
-Error reporting is off on every device in a stage, so nothing reports a problem by itself. On each
+Error reporting is off unless someone turned it on, so a problem may go unreported. On each
 day of a stage, on each device in it:
 
 - Write down every message you send, and include one to an address you control. Check that each is

@@ -57,6 +57,8 @@ private final class ReportingHTTPDelegate: NSObject, URLSessionTaskDelegate, @un
   private var blocked = false
   private var unreadable = false
   private var revokingGeneration: Int?
+  /// The installation whose deletion request the saved state does not hold yet.
+  private var unsavedDeletion: String?
 
   init(
     persistence: ReportingPersistence, directory: URL, base: URL?, available: Bool,
@@ -80,6 +82,7 @@ private final class ReportingHTTPDelegate: NSObject, URLSessionTaskDelegate, @un
   deinit { session.finishTasksAndInvalidate() }
 
   private var marker: URL { directory.appending(path: "withdrawn") }
+  private var deletionMarker: URL { directory.appending(path: "deletion-requested") }
   var cache: URL { directory.appending(path: "collector", directoryHint: .isDirectory) }
 
   private func fresh() throws -> State {
@@ -116,16 +119,38 @@ private final class ReportingHTTPDelegate: NSObject, URLSessionTaskDelegate, @un
       try? purgeCache()
       throw ReportingError.unavailable
     }
+    var recovered = false
+    if let requested = try requestedDeletion() {
+      if stored != nil, requested == value.installationId {
+        recovered = document.deletion == "idle"
+        if recovered { document.deletion = "pending" }
+      } else if !value.everEnabled {
+        // A restore without the Keychain item leaves no credential for the requested deletion.
+        recovered = document.deletion != "missing"
+        document.deletion = "missing"
+      } else {
+        // Another installation's request, or a damaged one, must not leave collection open.
+        throw ReportingError.unavailable
+      }
+    }
     let pendingDeletion = ["pending", "offline", "failed"].contains(document.deletion)
     if pendingDeletion { blockCollection() }
-    if (pendingWithdrawal || !available || blocked) && value.enabled {
+    if recovered || ((pendingWithdrawal || !available || blocked) && value.enabled) {
       value.enabled = false
       value.generation += 1
       value.revocationPending = value.revocationPending || (pendingDeletion && value.everEnabled)
       document.queue = []
       value.document = try document.encoded()
       value.native = []
-      try persist(value)
+      do { try persist(value) } catch {
+        // An unsaved "missing" would let an opt-in remove the only record of the request.
+        guard recovered, pendingDeletion else { throw error }
+        // The request file keeps the deletion until a later save succeeds. Each try writes it again,
+        // in case the first write also failed.
+        document.deletion = "failed"
+        keepRequest(value.installationId)
+        value.document = try document.encoded()
+      }
       if hasMarker { try? Data(String(value.generation).utf8).write(to: marker, options: .atomic) }
     } else if stored == nil {
       try persist(value)
@@ -136,6 +161,9 @@ private final class ReportingHTTPDelegate: NSObject, URLSessionTaskDelegate, @un
 
   private func persist(_ value: State) throws {
     try persistence.write(JSONEncoder().encode(value))
+    // Every saved value comes from `load`, which has applied the request.
+    unsavedDeletion = nil
+    try? FileManager.default.removeItem(at: deletionMarker)
   }
 
   private func advance(_ value: inout State) throws {
@@ -234,6 +262,10 @@ private final class ReportingHTTPDelegate: NSObject, URLSessionTaskDelegate, @un
     if enabled && ["pending", "offline", "failed"].contains(document.deletion) {
       throw ReportingError.disabled
     }
+    // A finished request that stayed behind would name another installation than the one turned on.
+    if enabled, try requestedDeletion() != nil {
+      try FileManager.default.removeItem(at: deletionMarker)
+    }
     if renewIdentity {
       guard enabled, !value.enabled, document.deletion == "complete" else {
         throw ReportingError.invalid
@@ -243,6 +275,8 @@ private final class ReportingHTTPDelegate: NSObject, URLSessionTaskDelegate, @un
       value.credential = identity.credential
       document = ReportingDocument()
     }
+    // The credential that is missing belonged to an earlier installation, not to this one.
+    if enabled && document.deletion == "missing" { document.deletion = "idle" }
     try advance(&value)
     value.enabled = enabled
     value.everEnabled = value.everEnabled || enabled
@@ -290,6 +324,39 @@ private final class ReportingHTTPDelegate: NSObject, URLSessionTaskDelegate, @un
       try purgeCache()
     }
     return true
+  }
+
+  /// The installation a request names. The file survives a restart, unlike `unsavedDeletion`.
+  /// Throws for a request that cannot be read, which keeps reporting unavailable.
+  private func requestedDeletion() throws -> String? {
+    if let unsavedDeletion { return unsavedDeletion }
+    var info = stat()
+    // Any other failure leaves open whether a request exists.
+    if lstat(deletionMarker.path, &info) != 0, [ENOENT, ENOTDIR].contains(errno) { return nil }
+    let installation = try String(contentsOf: deletionMarker, encoding: .utf8)
+    guard UUID(uuidString: installation) != nil else { throw ReportingError.unavailable }
+    return installation
+  }
+
+  fileprivate func requestDeletion(generation: Int) throws {
+    guard let value = try? load() else {
+      // A request that names no installation could delete another one's reports. Reporting turns
+      // off, also after a restart, and the person asks again once the installation is readable.
+      _ = try consent(enabled: false, renewIdentity: false)
+      throw ReportingError.unavailable
+    }
+    // Another window can delete and turn reporting on again, for a new installation, meanwhile.
+    guard value.generation == generation else { throw ReportingError.stale }
+    keepRequest(value.installationId)
+    blockCollection()
+    _ = try load()
+    try purgeCache()
+  }
+
+  private func keepRequest(_ installation: String) {
+    unsavedDeletion = installation
+    try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    try? Data(installation.utf8).write(to: deletionMarker, options: .atomic)
   }
 
   private func synchronizeCollector(_ value: State) throws {
@@ -538,15 +605,7 @@ private final class ReportingHTTPDelegate: NSObject, URLSessionTaskDelegate, @un
   }
 
   public func beginDeletion(generation: Int) throws {
-    do {
-      guard
-        try store.save(
-          generation: generation, document: ReportingDocument(deletion: "pending").encoded())
-      else { throw ReportingError.stale }
-    } catch {
-      try store.disableForAccountRemoval()
-      throw error
-    }
+    try store.requestDeletion(generation: generation)
   }
 
   public func delete(generation: Int) async throws {
