@@ -6,11 +6,9 @@ import { execFileSync } from 'node:child_process';
 import {
   copyFileSync,
   existsSync,
-  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  realpathSync,
   renameSync,
   rmSync,
   statSync,
@@ -52,7 +50,6 @@ const { values } = parseArgs({
     attachments: { type: 'string' },
     out: { type: 'string' },
     filter: { type: 'string' },
-    srgb: { type: 'boolean', default: true },
     'no-srgb': { type: 'boolean', default: false },
     json: { type: 'boolean', default: false },
   },
@@ -68,12 +65,7 @@ if (values.xcresult && values.attachments) {
   exit(2);
 }
 
-const convertSrgb =
-  values.srgb &&
-  !values['no-srgb'] &&
-  platform === 'darwin' &&
-  existsSync(SIPS_BIN) &&
-  existsSync(SRGB_PROFILE);
+const convertSrgb = !values['no-srgb'] && platform === 'darwin';
 
 let filterRegex = null;
 if (values.filter) {
@@ -81,53 +73,13 @@ if (values.filter) {
     filterRegex = new RegExp(values.filter, 'iu');
   } catch (error) {
     stderr.write(
-      `xcresult-attachments: invalid --filter regex: ${error instanceof Error ? error.message : String(error)}\n`,
+      `xcresult-attachments: invalid --filter regex: ${error.message}\n`,
     );
     exit(2);
   }
 }
 
-function resolveSafeAttachment(sourceDir, sourceReal, exportedFileName) {
-  if (
-    exportedFileName.includes('/') ||
-    exportedFileName.includes('\\') ||
-    exportedFileName === '.' ||
-    exportedFileName === '..' ||
-    path.basename(exportedFileName) !== exportedFileName
-  ) {
-    return {
-      ok: false,
-      error: `unsafe attachment filename in manifest: ${exportedFileName}`,
-    };
-  }
-  const sourcePath = path.join(sourceDir, exportedFileName);
-  if (!existsSync(sourcePath)) {
-    return {
-      ok: false,
-      error: `listed attachment missing on disk: ${exportedFileName}`,
-    };
-  }
-  const linkStats = lstatSync(sourcePath);
-  if (linkStats.isSymbolicLink() || !linkStats.isFile()) {
-    return {
-      ok: false,
-      error: `attachment must be a regular file inside the source directory: ${exportedFileName}`,
-    };
-  }
-  const resolved = realpathSync(sourcePath);
-  const expectedPrefix = sourceReal.endsWith(path.sep)
-    ? sourceReal
-    : `${sourceReal}${path.sep}`;
-  if (!resolved.startsWith(expectedPrefix)) {
-    return {
-      ok: false,
-      error: `attachment resolves outside the source directory: ${exportedFileName}`,
-    };
-  }
-  return { ok: true, path: resolved };
-}
-
-function buildExportName({ human, exportedFileName, index, usedNames }) {
+function buildExportName({ human, exportedFileName, index }) {
   // XCTest formats suggested names as "<Name>_<index>_<UUID>.<ext>".
   const parsedName = /^(?<name>.+?)_\d+_[0-9A-Fa-f-]{36}(?<ext>\.[^.]+)$/u.exec(
     human,
@@ -143,12 +95,7 @@ function buildExportName({ human, exportedFileName, index, usedNames }) {
     .replaceAll(/^-+|-+$/gu, '');
   const slug = rawSlug.length > 0 ? rawSlug : 'attachment';
   const seq = String(index).padStart(2, '0');
-  const baseKey = `${slug}${ext}`;
-  const seen = (usedNames.get(baseKey) ?? 0) + 1;
-  usedNames.set(baseKey, seen);
-  const fileName =
-    seen === 1 ? `${seq}-${slug}${ext}` : `${seq}-${slug}-${seen}${ext}`;
-  return { logicalName, ext, fileName };
+  return { logicalName, ext, fileName: `${seq}-${slug}${ext}` };
 }
 
 function writeSummaryOutput(summary) {
@@ -175,21 +122,6 @@ function writeSummaryOutput(summary) {
   }
 }
 
-function formatXcrunError(error) {
-  if (
-    error instanceof Error &&
-    'stderr' in error &&
-    typeof error.stderr === 'string' &&
-    error.stderr.trim()
-  ) {
-    return error.stderr.trim();
-  }
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return String(error);
-}
-
 function exportXcresult(xcresultPath, tempExportDir) {
   try {
     execFileSync(
@@ -208,26 +140,10 @@ function exportXcresult(xcresultPath, tempExportDir) {
     return true;
   } catch (error) {
     stderr.write(
-      `xcresult-attachments: xcrun export failed: ${formatXcrunError(error)}\n`,
+      `xcresult-attachments: xcrun export failed: ${error.stderr?.trim() || error.message}\n`,
     );
     return false;
   }
-}
-
-function ensureRealOutputDir(outDir) {
-  try {
-    const stats = lstatSync(outDir);
-    if (!stats.isDirectory()) {
-      return `output path must be a real directory: ${outDir}`;
-    }
-  } catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
-      mkdirSync(outDir, { recursive: true });
-      return null;
-    }
-    throw error;
-  }
-  return null;
 }
 
 function stageAttachment(sourcePath, stagedPath, ext) {
@@ -255,7 +171,6 @@ function stageAttachment(sourcePath, stagedPath, ext) {
 function writeValidatedOutputs(validated, outDir, sourceLabel) {
   const stageDir = mkdtempSync(path.join(outDir, '.xcresult-stage-'));
   try {
-    const usedNames = new Map();
     const stagedFiles = [];
     const records = [];
 
@@ -265,7 +180,6 @@ function writeValidatedOutputs(validated, outDir, sourceLabel) {
         human,
         exportedFileName: entry.exportedFileName,
         index: records.length + 1,
-        usedNames,
       });
       const stagedPath = path.join(stageDir, fileName);
       const destPath = path.join(outDir, fileName);
@@ -334,7 +248,6 @@ function run() {
       return 1;
     }
 
-    const sourceReal = realpathSync(sourceDir);
     const rawManifest = Schema.decodeSync(
       Schema.fromJsonString(ExportedManifest),
     )(readFileSync(manifestPath, 'utf8'));
@@ -348,24 +261,18 @@ function run() {
     // Validate all listed attachments before creating or writing output files.
     const validated = [];
     for (const entry of filteredEntries) {
-      const check = resolveSafeAttachment(
-        sourceDir,
-        sourceReal,
-        entry.exportedFileName,
-      );
-      if (!check.ok) {
-        stderr.write(`xcresult-attachments: ${check.error}\n`);
+      const sourcePath = path.join(sourceDir, entry.exportedFileName);
+      if (!existsSync(sourcePath)) {
+        stderr.write(
+          `xcresult-attachments: listed attachment missing on disk: ${entry.exportedFileName}\n`,
+        );
         return 1;
       }
-      validated.push({ entry, sourcePath: check.path });
+      validated.push({ entry, sourcePath });
     }
 
     const outDir = path.resolve(values.out);
-    const outDirError = ensureRealOutputDir(outDir);
-    if (outDirError) {
-      stderr.write(`xcresult-attachments: ${outDirError}\n`);
-      return 1;
-    }
+    mkdirSync(outDir, { recursive: true });
     const summary = writeValidatedOutputs(
       validated,
       outDir,

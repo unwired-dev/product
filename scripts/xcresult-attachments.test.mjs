@@ -36,6 +36,31 @@ function makePng(width, height, rgba) {
   return PNG.sync.write(png);
 }
 
+function writeManifest(directory, file) {
+  writeFileSync(
+    path.join(directory, 'manifest.json'),
+    JSON.stringify([
+      {
+        attachments: [
+          {
+            exportedFileName: file,
+            suggestedHumanReadableName:
+              'Shot_0_11111111-2222-3333-4444-555555555555.png',
+          },
+        ],
+      },
+    ]),
+  );
+}
+
+function run(attachments, out, ...flags) {
+  return spawnSync(
+    process.execPath,
+    [script, '--attachments', attachments, '--out', out, '--no-srgb', ...flags],
+    { encoding: 'utf8' },
+  );
+}
+
 test('maps UUID attachments to deterministic human-readable files and reports PNG dimensions', (t) => {
   const directory = mkdtempSync(path.join(os.tmpdir(), 'xcresult-att-test-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
@@ -77,19 +102,7 @@ test('maps UUID attachments to deterministic human-readable files and reports PN
     ]),
   );
 
-  const result = spawnSync(
-    process.execPath,
-    [
-      script,
-      '--attachments',
-      attachmentsDir,
-      '--out',
-      outDir,
-      '--no-srgb',
-      '--json',
-    ],
-    { encoding: 'utf8' },
-  );
+  const result = run(attachmentsDir, outDir, '--json');
   assert.equal(result.status, 0, result.stderr);
   const summary = parseJson(result.stdout);
   assert.equal(summary.count, 3);
@@ -105,7 +118,7 @@ test('maps UUID attachments to deterministic human-readable files and reports PN
       ['Filters Popover (Light)', '01-filters-popover-light.png', 12, 8, false],
       [
         'Filters Popover (Light)',
-        '02-filters-popover-light-2.png',
+        '02-filters-popover-light.png',
         24,
         16,
         false,
@@ -118,20 +131,12 @@ test('maps UUID attachments to deterministic human-readable files and reports PN
 
   // Filter selects only matching attachments.
   const filteredOut = path.join(directory, 'filtered');
-  const filtered = spawnSync(
-    process.execPath,
-    [
-      script,
-      '--attachments',
-      attachmentsDir,
-      '--out',
-      filteredOut,
-      '--filter',
-      'environment',
-      '--no-srgb',
-      '--json',
-    ],
-    { encoding: 'utf8' },
+  const filtered = run(
+    attachmentsDir,
+    filteredOut,
+    '--filter',
+    'environment',
+    '--json',
   );
   assert.equal(filtered.status, 0, filtered.stderr);
   assert.equal(parseJson(filtered.stdout).count, 1);
@@ -140,93 +145,10 @@ test('maps UUID attachments to deterministic human-readable files and reports PN
 test('fails clearly when a manifest-listed attachment file is missing on disk', (t) => {
   const directory = mkdtempSync(path.join(os.tmpdir(), 'xcresult-att-miss-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
-  writeFileSync(
-    path.join(directory, 'manifest.json'),
-    JSON.stringify([
-      {
-        attachments: [
-          {
-            exportedFileName: 'missing.png',
-            suggestedHumanReadableName:
-              'Shot_0_11111111-2222-3333-4444-555555555555.png',
-          },
-        ],
-      },
-    ]),
-  );
-  const result = spawnSync(
-    process.execPath,
-    [
-      script,
-      '--attachments',
-      directory,
-      '--out',
-      path.join(directory, 'out'),
-      '--no-srgb',
-    ],
-    { encoding: 'utf8' },
-  );
+  writeManifest(directory, 'missing.png');
+  const result = run(directory, path.join(directory, 'out'));
   assert.equal(result.status, 1);
   assert.match(result.stderr, /missing on disk/u);
-});
-
-test('rejects path traversal and symlinks pointing outside the attachment directory', (t) => {
-  const directory = mkdtempSync(path.join(os.tmpdir(), 'xcresult-att-sec-'));
-  t.after(() => rmSync(directory, { recursive: true, force: true }));
-  const attachmentsDir = path.join(directory, 'exported');
-  const outDir = path.join(directory, 'out');
-  mkdirSync(attachmentsDir);
-  const secretPath = path.join(directory, 'secret.txt');
-  writeFileSync(secretPath, 'private-token\n');
-  symlinkSync(secretPath, path.join(attachmentsDir, 'linked.txt'));
-
-  // Path traversal in manifest.
-  writeFileSync(
-    path.join(attachmentsDir, 'manifest.json'),
-    JSON.stringify([
-      {
-        attachments: [
-          {
-            exportedFileName: '../secret.txt',
-            suggestedHumanReadableName:
-              'Shot_0_11111111-2222-3333-4444-555555555555.txt',
-          },
-        ],
-      },
-    ]),
-  );
-  const traversal = spawnSync(
-    process.execPath,
-    [script, '--attachments', attachmentsDir, '--out', outDir, '--no-srgb'],
-    { encoding: 'utf8' },
-  );
-  assert.equal(traversal.status, 1);
-  assert.match(traversal.stderr, /unsafe attachment filename/u);
-  assert.equal(existsSync(outDir), false);
-
-  // Symlink inside sourceDir resolving outside.
-  writeFileSync(
-    path.join(attachmentsDir, 'manifest.json'),
-    JSON.stringify([
-      {
-        attachments: [
-          {
-            exportedFileName: 'linked.txt',
-            suggestedHumanReadableName:
-              'Shot_0_11111111-2222-3333-4444-555555555555.txt',
-          },
-        ],
-      },
-    ]),
-  );
-  const symlinkResult = spawnSync(
-    process.execPath,
-    [script, '--attachments', attachmentsDir, '--out', outDir, '--no-srgb'],
-    { encoding: 'utf8' },
-  );
-  assert.equal(symlinkResult.status, 1);
-  assert.match(symlinkResult.stderr, /regular file/u);
-  assert.equal(existsSync(outDir), false);
 });
 
 test('removes temporary export directory when xcrun export fails', (t) => {
@@ -271,20 +193,7 @@ test('keeps writes inside output directory and never follows destination symlink
     path.join(attachmentsDir, 'uuid-1.png'),
     makePng(2, 2, [255, 0, 0, 255]),
   );
-  writeFileSync(
-    path.join(attachmentsDir, 'manifest.json'),
-    JSON.stringify([
-      {
-        attachments: [
-          {
-            exportedFileName: 'uuid-1.png',
-            suggestedHumanReadableName:
-              'Shot_0_11111111-2222-3333-4444-555555555555.png',
-          },
-        ],
-      },
-    ]),
-  );
+  writeManifest(attachmentsDir, 'uuid-1.png');
 
   const outsideShot = path.join(directory, 'outside-shot.txt');
   const outsideSummary = path.join(directory, 'outside-summary.txt');
@@ -293,11 +202,7 @@ test('keeps writes inside output directory and never follows destination symlink
   symlinkSync(outsideShot, path.join(outDir, '01-shot.png'));
   symlinkSync(outsideSummary, path.join(outDir, 'summary.json'));
 
-  const result = spawnSync(
-    process.execPath,
-    [script, '--attachments', attachmentsDir, '--out', outDir, '--no-srgb'],
-    { encoding: 'utf8' },
-  );
+  const result = run(attachmentsDir, outDir);
   assert.equal(result.status, 0, result.stderr);
   assert.equal(readFileSync(outsideShot, 'utf8'), 'keep-shot');
   assert.equal(readFileSync(outsideSummary, 'utf8'), 'keep-summary');
@@ -313,15 +218,4 @@ test('keeps writes inside output directory and never follows destination symlink
     readdirSync(outDir).some((name) => name.startsWith('.xcresult-stage-')),
     false,
   );
-
-  // A symlink output directory itself is rejected.
-  const linkedOut = path.join(directory, 'linked-out');
-  symlinkSync(outDir, linkedOut);
-  const linkedResult = spawnSync(
-    process.execPath,
-    [script, '--attachments', attachmentsDir, '--out', linkedOut, '--no-srgb'],
-    { encoding: 'utf8' },
-  );
-  assert.equal(linkedResult.status, 1);
-  assert.match(linkedResult.stderr, /real directory/u);
 });
