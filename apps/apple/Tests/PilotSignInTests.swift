@@ -16,8 +16,8 @@ final class PilotSignInTests: XCTestCase {
     XCTAssertTrue(proceed.waitForExistence(timeout: 20))
     proceed.tap()
     XCTAssertTrue(signIn.waitForExistence(timeout: 10))
-    let pad = UIDevice.current.userInterfaceIdiom == .pad
-    (pad ? app.buttons["Back to Welcome"] : app.navigationBars.buttons.firstMatch).tap()
+    let back = app.buttons["Back to Welcome"]
+    (back.exists ? back : app.navigationBars.buttons.firstMatch).tap()
     XCTAssertTrue(signIn.waitForNonExistence(timeout: 10))
 
     proceed.tap()

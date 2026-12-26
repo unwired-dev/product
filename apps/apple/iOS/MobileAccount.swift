@@ -496,14 +496,6 @@
     }
   }
 
-  /// The root of a page in the navigation stack. With an `if` there instead, SwiftUI on iOS 27.0
-  /// can update the stack without end and freeze the app.
-  private struct PushedPage<Content: View>: View {
-    @ViewBuilder let content: () -> Content
-
-    var body: some View { content() }
-  }
-
   struct MobileAccount: View {
     #if REGISTRATION
       let anchor: UIView
@@ -717,7 +709,7 @@
 
     // Elsewhere the root wraps the stack, so it covers the pushed pages too.
     private func pushed<Content: View>(_ content: Content) -> some View {
-      PushedPage {
+      Observed {
         if inPhoneStack { content.modifier(status) } else { content }
       }
     }
@@ -745,7 +737,7 @@
       ZStack { root }
         .navigationDestination(isPresented: $signingIn[while: signedOut]) { pushed(signIn) }
         .navigationDestination(isPresented: $reporting[while: signedOut || settingUp]) {
-          PushedPage { installationPrivacy(signedOut: signedOut) }
+          Observed { installationPrivacy(signedOut: signedOut) }
         }
     }
 
@@ -2729,7 +2721,8 @@
   }
 
   // A page pushed on iPhone is built in its destination's closure, which does not redraw when a
-  // model it read changes. A view of its own does.
+  // model it read changes. A view of its own does. It also keeps an `if` from being the page's
+  // root, where SwiftUI on iOS 27.0 can update the stack without end and freeze the app.
   private struct Observed<Content: View>: View {
     @ViewBuilder let content: () -> Content
     var body: some View { content() }
