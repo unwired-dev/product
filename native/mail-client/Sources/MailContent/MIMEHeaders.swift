@@ -64,9 +64,9 @@ package struct MIMEHeaders {
     filename =
       suppliedName ?? dispositions.lazy.compactMap { $0.name("filename") }.first
       ?? types.lazy.compactMap { $0.name("name") }.first
-      // A malformed name still marks a file when it is on the other header.
-      ?? (dispositions + types).first { !$0.declared.isEmpty }
-      .flatMap { $0.name("filename") ?? $0.name("name") }
+      // On a malformed header, a name still marks a file when it belongs on the other header.
+      ?? (dispositions + types).lazy.filter { !$0.exact }
+      .compactMap { $0.name("filename") ?? $0.name("name") }.first
     attached = dispositions.contains { $0.token != "inline" }
     inline = !dispositions.isEmpty && !attached
     let transfers = (fields["content-transfer-encoding"] ?? ["7bit"]).map { $0.lowercased() }
