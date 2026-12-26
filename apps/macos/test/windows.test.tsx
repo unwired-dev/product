@@ -1851,13 +1851,13 @@ describe('mac window selection with the shared mock mailbox', () => {
       chooseSheetButton('Try Again');
     });
     await waitFor(() => {
-      expect(
-        again.getByRole('button', { name: 'Trash' }),
-      ).toHaveAccessibilityValue({ text: 'Hidden' });
+      expect({
+        trash: again.getByRole('button', { name: 'Trash' }).props
+          .accessibilityValue.text,
+        inboxSelected: again.getByRole('button', { name: 'Inbox. In preview' })
+          .props.accessibilityState?.selected,
+      }).toStrictEqual({ trash: 'Hidden', inboxSelected: true });
     });
-    expect(
-      again.getByRole('button', { name: 'Inbox. In preview' }),
-    ).toBeSelected();
     await again.unmount();
   });
 
@@ -1942,6 +1942,72 @@ describe('mac window selection with the shared mock mailbox', () => {
     } finally {
       focus.mockRestore();
     }
+  });
+
+  it('keeps a Saved Search opened while hiding the mailbox it searches is stored', async () => {
+    expect.hasAssertions();
+    const session = {
+      getSnapshot: () => ({
+        snapshot: {
+          kind: 'connected' as const,
+          productAccountId: 'synthetic-product-account',
+          signInProvider: 'google' as const,
+          mailboxes: '[]',
+        },
+        busy: false,
+        failed: false,
+      }),
+    };
+    const saved = documentStorage();
+    const searches = createSavedSearches(
+      { openSavedSearches: saved.open, commitSavedSearches: saved.commit },
+      session,
+    );
+    await searches.save(defaultProfile, {
+      id: 'maya',
+      name: 'Maya in Trash',
+      query: 'maya',
+      view: { unified: 'TRASH' },
+    });
+    const held = Promise.withResolvers<void>();
+    const kept = documentStorage();
+    const store = createInboxPreferences(
+      {
+        openInboxPreferences: kept.open,
+        commitInboxPreferences: async (...write) => {
+          await held.promise;
+          return kept.commit(...write);
+        },
+      },
+      session,
+    );
+    const app = await render(
+      <InboxPreferencesContext value={store}>
+        <SavedSearchesContext value={watchedSavedSearches(searches)}>
+          <Windows
+            first
+            second={false}
+          />
+        </SavedSearchesContext>
+      </InboxPreferencesContext>,
+    );
+    await chooseFromMenu(
+      contextMenuOf(await app.findByRole('button', { name: 'Favorites' })),
+      'Edit Favorites…',
+    );
+    await fireEvent.press(app.getByRole('button', { name: 'Trash' }));
+    await fireEvent.press(
+      await app.findByRole('button', { name: 'Maya in Trash' }),
+    );
+    held.resolve();
+    await waitFor(() => {
+      expect({
+        trash: app.getByRole('button', { name: 'Trash' }).props
+          .accessibilityValue.text,
+        searchSelected: app.getByRole('button', { name: 'Maya in Trash' }).props
+          .accessibilityState?.selected,
+      }).toStrictEqual({ trash: 'Hidden', searchSelected: true });
+    });
   });
 
   /* oxlint-disable vitest/max-expects -- One Saved Search is saved, reopened, renamed and deleted across two windows. */

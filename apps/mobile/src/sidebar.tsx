@@ -1822,13 +1822,13 @@ export function Mailboxes({
   const { list, edge, onScroll, onContentSizeChange, onLayout } =
     useEdgeScroll();
   // The window's Profile and selection now, which an Edit write may outlive, even past Done.
-  const latest = useRef({ profile, view });
+  const latest = useRef({ profile, view, viewShown });
   useLayoutEffect(() => {
-    latest.current = { profile, view };
+    latest.current = { profile, view, viewShown };
   });
   const leave: Hidden = (from, hidden, next) => {
-    const { profile: now, view: selected } = latest.current;
-    if (now === from && hidden(selected)) {
+    const { profile: now, view: selected, viewShown: shows } = latest.current;
+    if (now === from && shows && hidden(selected)) {
       onSelect(next);
     }
   };

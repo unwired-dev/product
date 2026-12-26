@@ -462,27 +462,74 @@ function FolderRows({
 
 // The window's Profile's Favorites as its Inbox preferences keep them, which its other Trusted
 // Devices share. A change storage refuses is asked about again in the sheet of `confirm`.
-function useFavorites(
-  profile: string,
-  confirm: ReturnType<typeof useConfirmation>['confirm'],
-) {
+function useFavorites({
+  profile,
+  view,
+  viewShown,
+  onView,
+  confirm,
+}: Readonly<{
+  profile: string;
+  view: MailboxView;
+  // False while a Saved Search shows in place of the view.
+  viewShown: boolean;
+  onView: (view: MailboxView) => void;
+  confirm: ReturnType<typeof useConfirmation>['confirm'];
+}>) {
   const { t } = useLocalization();
   const store = use(InboxPreferencesContext);
   const storeOrAsk = useStoreOrAsk(t, store, profile);
   const entries = useSyncExternalStore(store.subscribe, () =>
     store.favorites(profile),
   );
-  return {
-    entries,
-    // Applies `change` to the stored rows, so an edit made before the last one is read keeps it.
-    // Resolves the rows stored now, or undefined when storage failed.
-    change: async (
-      change: (stored: typeof entries) => typeof entries | undefined,
-    ) =>
-      (await storeOrAsk(confirm, () => store.changeFavorites(profile, change)))
-        ? favoriteRows(store.favorites(profile))
-        : undefined,
+  const rows = favoriteRows(entries);
+  // Applies `edit` to the stored rows, so an edit made before the last one is read keeps it.
+  // Resolves the rows stored now, or undefined when storage failed.
+  const change = async (
+    edit: (stored: typeof entries) => typeof entries | undefined,
+  ) =>
+    (await storeOrAsk(confirm, () => store.changeFavorites(profile, edit)))
+      ? favoriteRows(store.favorites(profile))
+      : undefined;
+  // Each row's last press that is not stored yet.
+  const pressed = useRef(new Map<string, Readonly<{ showing: boolean }>>());
+  // What the window shows once a change is stored, which Try Again can delay past more navigation.
+  const latest = useRef({ profile, view, viewShown });
+  useLayoutEffect(() => {
+    latest.current = { profile, view, viewShown };
+  });
+  // Hiding the selected Unified Mailbox or Pins selects the first row still shown.
+  const showOrHide = async (row: Favorite) => {
+    // Decided at the press, so Try Again asks for the same again; a second press before the first is
+    // stored takes it back, and the first then changes nothing.
+    const key = `${profile} ${row}`;
+    const press = {
+      showing: !(
+        pressed.current.get(key)?.showing ??
+        rows.some((entry) => entry.row === row && entry.shown)
+      ),
+    };
+    pressed.current.set(key, press);
+    let newest = false;
+    const after = await change((stored) => {
+      newest = pressed.current.get(key) === press;
+      return newest ? showFavorite(stored, row, press.showing) : undefined;
+    });
+    if (pressed.current.get(key) === press) {
+      pressed.current.delete(key);
+    }
+    if (
+      newest &&
+      latest.current.profile === profile &&
+      latest.current.viewShown &&
+      showsFavorite(latest.current.view, row) &&
+      after?.some((entry) => entry.row === row && !entry.shown) === true
+    ) {
+      const first = after.find(({ shown }) => shown)?.row;
+      onView(first === undefined ? {} : favoriteView(first));
+    }
   };
+  return { rows, change, showOrHide };
 }
 
 // The keys an Edit Favorites row handles: Space and Return show or hide it, as a Pressable's do,
@@ -818,46 +865,14 @@ export function Mailboxes({
     });
   };
   const { anchor, confirm } = useConfirmation();
-  const { entries, change } = useFavorites(profile, confirm);
-  const rows = favoriteRows(entries);
-  const shownRows = rows.filter(({ shown }) => shown);
-  // Each row's last press that is not stored yet.
-  const pressed = useRef(new Map<string, Readonly<{ showing: boolean }>>());
-  // What the window shows once a change is stored, which Try Again can delay past more navigation.
-  const latest = useRef({ profile, view });
-  useLayoutEffect(() => {
-    latest.current = { profile, view };
+  const { rows, change, showOrHide } = useFavorites({
+    profile,
+    view,
+    viewShown,
+    onView,
+    confirm,
   });
-  // Hiding the selected Unified Mailbox or Pins selects the first row still shown.
-  const showOrHide = async (row: Favorite) => {
-    // Decided at the press, so Try Again asks for the same again; a second press before the first is
-    // stored takes it back, and the first then changes nothing.
-    const key = `${profile} ${row}`;
-    const press = {
-      showing: !(
-        pressed.current.get(key)?.showing ??
-        shownRows.some((entry) => entry.row === row)
-      ),
-    };
-    pressed.current.set(key, press);
-    let newest = false;
-    const after = await change((stored) => {
-      newest = pressed.current.get(key) === press;
-      return newest ? showFavorite(stored, row, press.showing) : undefined;
-    });
-    if (pressed.current.get(key) === press) {
-      pressed.current.delete(key);
-    }
-    if (
-      newest &&
-      latest.current.profile === profile &&
-      showsFavorite(latest.current.view, row) &&
-      after?.some((entry) => entry.row === row && !entry.shown) === true
-    ) {
-      const first = after.find(({ shown }) => shown)?.row;
-      onView(first === undefined ? {} : favoriteView(first));
-    }
-  };
+  const shownRows = rows.filter(({ shown }) => shown);
   // The Outbox follows Sent, or ends Favorites while Sent is hidden.
   const outboxRow =
     outbox.length > 0 ? (

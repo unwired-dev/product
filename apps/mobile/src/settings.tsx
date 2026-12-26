@@ -1511,6 +1511,8 @@ export function useSavedChoice() {
     Readonly<{ write: () => Promise<boolean> }> | undefined
   >(undefined);
   const save = async (write: () => Promise<boolean>) => {
+    // A newer choice takes back the Try Again of an older one.
+    setRefused(undefined);
     setRefused((await write()) ? undefined : { write });
   };
   // Each refusal is a new `refused`, so VoiceOver hears it again.
