@@ -88,7 +88,7 @@ if [[ "$platform" != macos ]]; then
   done
   export UNWIRED_IMAP_TLS_TEST_PORT=$(cat "$UNWIRED_STORAGE_PROBE/imap/port")
   [[ "$UNWIRED_IMAP_TLS_TEST_PORT" == <1-65535> ]]
-  # The SMTP fixture reuses the IMAP fixture's synthetic certificate.
+  # The SMTP fixture reuses the IMAP fixture's synthetic certificate and adds an untrusted one.
   node "$root/native/private-inbox/integration/smtp-server.mjs" "$UNWIRED_STORAGE_PROBE/imap" \
     > "$UNWIRED_STORAGE_PROBE/imap/smtp.log" 2>&1 &
   smtp_server=$!
@@ -98,7 +98,7 @@ if [[ "$platform" != macos ]]; then
     sleep 0.1
   done
   export UNWIRED_SMTP_TLS_TEST_PORTS=$(cat "$UNWIRED_STORAGE_PROBE/imap/smtp-ports")
-  [[ "$UNWIRED_SMTP_TLS_TEST_PORTS" == <1-65535>,<1-65535>,<1-65535> ]]
+  [[ "$UNWIRED_SMTP_TLS_TEST_PORTS" == <1-65535>,<1-65535>,<1-65535>,<1-65535>,<1-65535> ]]
 fi
 run_stage project "${RUBY:-ruby}" "$root/native/private-inbox/integration/create-project.rb" "$platform"
 xcodebuild=(xcodebuild -project "$UNWIRED_STORAGE_PROBE/StorageProbe.xcodeproj" -scheme StorageProbe
