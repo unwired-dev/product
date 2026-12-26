@@ -521,6 +521,7 @@ private func snapshot(_ inbox: MailboxWorker.Inbox) async throws -> MailboxWorke
     "real@\r\n example.\r\n org, \(other)", "real@ example. org, \(other)",
     "real(a)@example.(b) org, \(other)", "real @\r\n example.\r\n org, \(other)",
     "real(comment)@localhost, \(other)",
+    "\"real\" @localhost, \(other)", "\"real\" @ localhost; \(other)",
     "real(comment)@[IPv6:2001:db8::1], \"Acme <support>\" <other@example.org>",
   ]
   let gmail = Gmail(count: 1)

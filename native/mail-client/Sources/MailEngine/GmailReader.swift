@@ -135,12 +135,13 @@ struct GmailReader: Sendable {
         let outside = withoutQuotedNames(before)
         let separator = outside.unicodeScalars.lastIndex { $0 == "," || $0 == ";" }
         let listed = outside[..<(separator ?? outside.startIndex)]
-        // Only an `@` with space before it can belong to a name, such as `Company @ Work`. A comment
-        // or folded line can leave that space in an address too, so the name must have neither.
+        // Only an `@` with space before it can belong to a name, such as `Company @ Work`, and only
+        // when no quoted text stands before that space, as in `"maya" @localhost`. A comment or
+        // folded line can leave the space in an address too, so the name must have neither.
         several =
           outside.contains(#/<[^<>@]*@[^<>]*>/#.matchingSemantics(.unicodeScalar))
           || listed.contains(
-            #/\S@|@\s*(?:\[|[^\s,;@]+\s*\.\S)/#.matchingSemantics(.unicodeScalar))
+            #/\S@|""\s*@|@\s*(?:\[|[^\s,;@]+\s*\.\S)/#.matchingSemantics(.unicodeScalar))
           || listed.unicodeScalars.contains("@")
             && (listed.unicodeScalars.contains("\n")
               || !withoutQuotedNames(from).hasPrefix(listed))
