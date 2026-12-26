@@ -119,6 +119,7 @@ type NativeGmail = ReturnType<typeof createSyntheticGmail>['native'];
 // An Inbox showing one received invitation and the mailbox's responses to it.
 async function invited(
   native: (gmail: NativeGmail) => NativeGmail = (gmail) => gmail,
+  event: readonly string[] = meeting,
 ) {
   const gmail = createSyntheticGmail();
   const id = gmail.deliver({
@@ -131,7 +132,7 @@ async function invited(
         {
           filename: 'invite.ics',
           mimeType: 'text/calendar',
-          bytes: [...Buffer.from(calendar(meeting))],
+          bytes: [...Buffer.from(calendar(event))],
         },
       ],
     },
@@ -171,6 +172,7 @@ async function relaunched(
   await inbox.readMessage(id);
   return {
     close,
+    inbox,
     responses: invitationResponses(inbox, () => Date.UTC(2026, 10, 2, 10, 5)),
   };
 }
@@ -1154,6 +1156,85 @@ describe('meeting invitations', () => {
     expect(gmail.sends).toHaveLength(2);
 
     later.close();
+  });
+
+  describe('responses saved with a series meeting’s time misread as UTC', () => {
+    const original = Date.UTC(2026, 10, 13, 13);
+    const misread = Date.UTC(2026, 10, 13, 14);
+    const occurrence = [
+      ...meeting.map((line) => line.replace('20261106', '20261113')),
+      'RECURRENCE-ID;TZID=Europe/Prague:20261113T140000',
+    ];
+
+    it('keeps an unknown delivery and replaces it when the person responds again', async () => {
+      expect.hasAssertions();
+      const { gmail, id, invitation, responses, close } = await invited(
+        undefined,
+        occurrence,
+      );
+      gmail.failSend({ lost: true });
+      await responses.respond(
+        {
+          ...invitation,
+          details: { ...invitation.details, recurrence: misread },
+        },
+        'accepted',
+        english,
+      );
+      close();
+      const sends = gmail.sends.length;
+      const later = await relaunched(gmail, id);
+
+      expect(later.responses.state(invitation)).toMatchObject({
+        kind: 'unknown',
+        choice: 'accepted',
+      });
+
+      await later.responses.respond(invitation, 'declined', english);
+
+      expect(gmail.sends).toHaveLength(sends);
+
+      await later.responses.respondAgain(invitation, 'declined', english);
+
+      expect(replyOf(gmail.sends.at(-1))).toContain(
+        'RECURRENCE-ID:20261113T130000Z',
+      );
+      expect(later.inbox.getSnapshot()).toMatchObject({
+        responses: [{ kind: 'sent', choice: 'declined', recurrence: original }],
+      });
+
+      later.close();
+    });
+
+    it('does not take the response to another meeting that starts at the misread time', async () => {
+      expect.hasAssertions();
+      const { inbox, invitation, responses, close } = await invited(
+        undefined,
+        occurrence,
+      );
+      const { uid, sequence } = invitation;
+      const other = { uid, sequence, recurrence: misread, message: 'other' };
+      await inbox.recordResponse(other, {
+        ...other,
+        kind: 'sent',
+        choice: 'accepted',
+        at: 0,
+      });
+
+      expect(responses.state(invitation)).toStrictEqual({ kind: 'unanswered' });
+
+      await responses.respond(invitation, 'declined', english);
+
+      // Both meetings keep their own response.
+      expect(inbox.getSnapshot()).toMatchObject({
+        responses: [
+          { choice: 'declined', recurrence: original },
+          { choice: 'accepted', recurrence: misread },
+        ],
+      });
+
+      close();
+    });
   });
 
   it('names the earlier answer to a revision that moved the meeting', async () => {

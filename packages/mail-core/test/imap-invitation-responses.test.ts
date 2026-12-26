@@ -40,7 +40,7 @@ const snapshot = (smtp: boolean): RegistrationSnapshot => ({
   ]),
 });
 
-const calendar = (sequence: number) =>
+const calendar = (sequence: number, event: readonly string[]) =>
   [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
@@ -51,13 +51,14 @@ const calendar = (sequence: number) =>
     'SUMMARY:Q4 roadmap review',
     'DTSTART:20261106T130000Z',
     'DTEND:20261106T140000Z',
+    ...event,
     'ORGANIZER;CN=Lena Fischer:mailto:lena@northwind.example',
     `ATTENDEE;CN=Alex;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:${work.address}`,
     'END:VEVENT',
     'END:VCALENDAR',
   ].join('\r\n');
 
-const invitationMessage = (sequence: number) =>
+const invitationMessage = (sequence: number, event: readonly string[]) =>
   [
     'From: Lena Fischer <lena@northwind.example>',
     `To: ${work.address}`,
@@ -73,7 +74,7 @@ const invitationMessage = (sequence: number) =>
     '--alt',
     'Content-Type: text/calendar; charset=utf-8; method=REQUEST',
     '',
-    calendar(sequence),
+    calendar(sequence, event),
     '--alt--',
   ].join('\r\n');
 
@@ -88,14 +89,20 @@ async function invited({
   smtp = true,
   sent = true,
   sequence = 2,
-}: Readonly<{ smtp?: boolean; sent?: boolean; sequence?: number }> = {}) {
+  event = [],
+}: Readonly<{
+  smtp?: boolean;
+  sent?: boolean;
+  sequence?: number;
+  event?: readonly string[];
+}> = {}) {
   const server = createSyntheticImap({ address: work.address });
   if (sent) {
     server.addFolder('Sent', ['sent']);
   }
   const uid = server.deliver('INBOX', {
     subject: 'Invitation: Q4 roadmap review',
-    raw: invitationMessage(sequence),
+    raw: invitationMessage(sequence, event),
   });
   const phone = await device(createSyntheticProductSync(), account, 'phone');
   phone.change(snapshot(smtp));
@@ -255,6 +262,37 @@ describe('imap invitation responses', () => {
       await mail.respond('accepted');
       await mail.deliver();
       expect(mail.server.smtp.accepted).toHaveLength(1);
+    } finally {
+      mail.outbox.dispose();
+    }
+  });
+
+  it('sends a queued response to one meeting only once when its time was saved misread as UTC', async () => {
+    expect.hasAssertions();
+    const mail = await invited({
+      event: ['RECURRENCE-ID;TZID=Europe/Prague:20261106T140000'],
+    });
+    try {
+      const { details } = mail.invitation;
+      await mail.responses.respond(
+        {
+          ...mail.invitation,
+          details: { ...details, recurrence: Date.UTC(2026, 10, 6, 14) },
+        },
+        'accepted',
+        english,
+      );
+
+      expect(mail.state()).toStrictEqual({
+        kind: 'waiting',
+        choice: 'accepted',
+      });
+
+      await mail.respond('declined');
+      await mail.deliver();
+
+      expect(mail.server.smtp.accepted).toHaveLength(1);
+      expect(mail.state()).toMatchObject({ kind: 'sent', choice: 'accepted' });
     } finally {
       mail.outbox.dispose();
     }

@@ -9,7 +9,10 @@ import * as Semaphore from 'effect/Semaphore';
 import type { Draft, Recipient } from './draft-model.ts';
 import type { ImapInbox } from './imap-inbox.ts';
 import type { GmailInbox, SendOutcome } from './inbox-store.ts';
-import type { InvitationAnswer } from './invitation-record.ts';
+import type {
+  AnsweredRevision,
+  InvitationAnswer,
+} from './invitation-record.ts';
 import type { InvitationResponse } from './mailbox-document.ts';
 import type { BodyDocument } from './message-body.ts';
 import type { Outbox, OutboxSnapshotEntry } from './outbox.ts';
@@ -18,6 +21,7 @@ import type { MailProvider } from './registration-snapshot.ts';
 import { firstNameOf } from './drafts.ts';
 import { imapPresetOf } from './imap-setup.ts';
 import { listedMessage } from './inbox-store.ts';
+import { sameMeeting } from './invitation-record.ts';
 import {
   boundaryOf,
   outgoingMessage,
@@ -48,6 +52,8 @@ export type InvitationDetails = Readonly<{
   // The original start of the one meeting of a series the invitation is for (its RECURRENCE-ID),
   // which identifies that meeting.
   recurrence?: number;
+  // That start as responses saved before its time zone was read correctly carry it.
+  misreadRecurrence?: number;
 }>;
 
 // One iCalendar content line: its name, its raw parameters and its value.
@@ -523,19 +529,34 @@ const seriesOf = (
   return meetings === undefined ? undefined : { starts: meetings };
 };
 
-// One meeting of a series: its RECURRENCE-ID's instant, of the same value type as DTSTART. null
+// One meeting of a series: its RECURRENCE-ID's instant, of the same value type as DTSTART. {}
 // without one, undefined for a range of meetings, which it can't read.
-const recurrenceOf = (event: readonly Line[], start: InvitationTime) => {
+const recurrenceOf = (
+  event: readonly Line[],
+  start: InvitationTime,
+): Pick<InvitationDetails, 'recurrence' | 'misreadRecurrence'> | undefined => {
   const line = find(event, 'RECURRENCE-ID');
   if (line === undefined) {
-    return null;
+    return {};
   }
   const time = timeOf(line);
-  return time === undefined ||
+  if (
+    time === undefined ||
     time.allDay !== start.allDay ||
     parameterOf(line, 'RANGE') !== undefined
-    ? undefined
-    : time.at;
+  ) {
+    return undefined;
+  }
+  // Its wall-clock time as if in UTC; none for a date or a time already in UTC.
+  const misread = timeOf({
+    ...line,
+    parameters: [],
+    value: `${line.value.trim()}Z`,
+  });
+  return {
+    recurrence: time.at,
+    ...(misread === undefined ? {} : { misreadRecurrence: misread.at }),
+  };
 };
 
 // The IANA zone a timed start names with its TZID; a UTC or all-day start names none.
@@ -566,9 +587,7 @@ const detailsOf = (
     organizer,
     ...zoneOfStart(event, start),
     ...series,
-    ...(recurrence === null || series.starts !== undefined
-      ? {}
-      : { recurrence }),
+    ...(series.starts === undefined ? recurrence : {}),
   };
 };
 
@@ -1012,6 +1031,20 @@ const responseMessage = (
   };
 };
 
+// The revision a response to `invitation` answers.
+const answeredRevision = ({
+  uid,
+  sequence,
+  message,
+  details: { recurrence, misreadRecurrence },
+}: Invitation): AnsweredRevision => ({
+  uid,
+  sequence,
+  message,
+  ...(recurrence === undefined ? {} : { recurrence }),
+  ...(misreadRecurrence === undefined ? {} : { misreadRecurrence }),
+});
+
 // What the opened mailbox's recorded responses say about an invitation.
 const recordReader = (
   getSnapshot: () => Readonly<{
@@ -1026,10 +1059,8 @@ const recordReader = (
     const state = getSnapshot();
     return state.kind === 'ready' &&
       state.address?.toLowerCase() === invitation.address.toLowerCase()
-      ? (state.responses ?? []).filter(
-          ({ uid, recurrence }) =>
-            uid === invitation.uid &&
-            recurrence === invitation.details.recurrence,
+      ? (state.responses ?? []).filter((saved) =>
+          sameMeeting(saved, answeredRevision(invitation)),
         )
       : [];
   };
@@ -1118,20 +1149,8 @@ function createInvitationResponses(
     invitation: Invitation,
     response: InvitationResponse | undefined,
   ) => {
-    const {
-      uid,
-      sequence,
-      details: { recurrence },
-    } = invitation;
     const saved = await inbox
-      .recordResponse(
-        {
-          uid,
-          sequence,
-          ...(recurrence === undefined ? {} : { recurrence }),
-        },
-        response,
-      )
+      .recordResponse(answeredRevision(invitation), response)
       .catch(() => false);
     return saved;
   };
@@ -1405,8 +1424,8 @@ function createImapInvitationResponses(
         ({ draft, invitation: answer }) =>
           draft.connection === connection &&
           draft.from.toLowerCase() === invitation.address.toLowerCase() &&
-          answer?.uid === invitation.uid &&
-          answer.recurrence === invitation.details.recurrence,
+          answer !== undefined &&
+          sameMeeting(answer, answeredRevision(invitation)),
       );
   const entryOf = (invitation: Invitation) =>
     Option.getOrUndefined(

@@ -41,19 +41,37 @@ export const InvitationAnswerSchema = Schema.Struct({
 });
 export type InvitationAnswer = typeof InvitationAnswerSchema.Type;
 
+// The invitation revision a response answers. Hermes used to read a RECURRENCE-ID in a named time
+// zone as if it were UTC, so responses saved then carry `misreadRecurrence` instead.
+export type AnsweredRevision = Readonly<
+  Pick<InvitationAnswer, 'uid' | 'sequence' | 'recurrence'> & {
+    message?: string;
+    misreadRecurrence?: number;
+  }
+>;
+
+// Whether `saved` answered the meeting of `revision`, in any revision of it. A misread instant may be
+// another meeting's real one, so it counts only from the same message and sequence.
+export const sameMeeting = (
+  saved: AnsweredRevision,
+  revision: AnsweredRevision,
+) =>
+  saved.uid === revision.uid &&
+  (saved.recurrence === revision.recurrence ||
+    (revision.misreadRecurrence !== undefined &&
+      saved.recurrence === revision.misreadRecurrence &&
+      saved.sequence === revision.sequence &&
+      saved.message === revision.message));
+
 // `responses` with `response` in place of any record of the same revision, or without one.
 export const withResponse = (
   responses: readonly InvitationResponse[] | undefined,
-  revision: Readonly<
-    Pick<InvitationResponse, 'uid' | 'sequence' | 'recurrence'>
-  >,
+  revision: AnsweredRevision,
   response: InvitationResponse | undefined,
 ) => [
   ...(response === undefined ? [] : [response]),
   ...(responses ?? []).filter(
-    ({ uid, sequence, recurrence }) =>
-      uid !== revision.uid ||
-      sequence !== revision.sequence ||
-      recurrence !== revision.recurrence,
+    (saved) =>
+      saved.sequence !== revision.sequence || !sameMeeting(saved, revision),
   ),
 ];

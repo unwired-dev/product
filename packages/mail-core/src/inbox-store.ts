@@ -22,6 +22,7 @@ import type {
   GmailVacation,
   GmailVacationChange,
 } from './gmail-actions.ts';
+import type { AnsweredRevision } from './invitation-record.ts';
 import type {
   Cache,
   GmailMessage,
@@ -3819,9 +3820,7 @@ export function createInboxStore(
   // Replaces the record of one invitation revision's response, or one series meeting's, or removes
   // it, in the opened mailbox's cache. Resolves whether it was saved.
   const recordResponse = (
-    revision: Readonly<
-      Pick<InvitationResponse, 'uid' | 'sequence' | 'recurrence'>
-    >,
+    revision: AnsweredRevision,
     response: InvitationResponse | undefined,
   ) => {
     const scope = opened;
@@ -5455,9 +5454,7 @@ export function createInboxStore(
       );
     },
     recordResponse: (
-      revision: Readonly<
-        Pick<InvitationResponse, 'uid' | 'sequence' | 'recurrence'>
-      >,
+      revision: AnsweredRevision,
       response: InvitationResponse | undefined,
     ) => runLogged(persistence.withPermit(recordResponse(revision, response))),
     // How many messages in the Inbox the list with Mailing List Identity `identity` sent in the 30
