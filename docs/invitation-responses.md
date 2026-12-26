@@ -300,7 +300,30 @@ mail server** for a reviewed provider, **The mail server** for any other.
   chosen one's checkmark in iPad's narrow three-column reader.
 - **Respond Again…** asks in the system alert, with **Respond Again** and
   **Cancel**. Closing the message dismisses the alert without sending.
-- VoiceOver hears each status change once, since iOS ignores live regions.
+  In the Swift client, **Respond Again** repeats only the unknown response that the alert
+  asked about. If the response saved on this device has changed since, as from another
+  window, it sends nothing and shows the current one. **Cancel** also shows it.
+  Another meeting can use the same UID, so the card offers **Respond Again…** only for the
+  message that the response answered, or for one with the same start, end, `RECURRENCE-ID`,
+  weekly series and organizer. The client reads these from the answered message on this device,
+  because the saved response does not name the organizer and an older build may have saved a
+  wrong time. When it cannot, as for older records, the card offers only **Check Again**.
+  Otherwise the open card shows such a change at the mailbox's next update. An update that
+  arrives during a response, a check or the open alert shows as soon as that ends. A first
+  response that ends in **Not sent** is the exception: that card stays until the person acts
+  again, also when another window has sent a response since.
+  The frames fill **Respond Again** in graphite. The system
+  [alert card](../DESIGN.md#known-frame-differences) does not, but it stacks the buttons
+  as the frames do, because **Respond Again** is too long to sit beside **Cancel**.
+- In the Swift client, **Check Again** and **Respond Again…** are capsules in one
+  row, stacked when they do not fit. A second response that fails, as when the
+  provider refuses it, the mailbox needs signing in or the device is offline, keeps
+  **Delivery unknown**, because it says nothing about the first one
+  ([#4730](https://github.com/unwired-dev/product/issues/4730)).
+- VoiceOver hears each status change once, since iOS ignores live regions. In the
+  Swift client it hears how each action ends, also when delivery stays unknown, and
+  any later change that the card shows, but not the status that the card opens with.
+  Two iPad windows that show the same invitation can both announce one change.
 
 ## Validation
 
@@ -333,6 +356,10 @@ mail server** for a reviewed provider, **The mail server** for any other.
 - `apps/macos/test/invitation.test.tsx` and `apps/mobile/test/invitation.test.tsx`
   render each reader with a synthetic Gmail mailbox, and an IMAP cancellation and an
   invitation for a receive-only IMAP mailbox with a synthetic IMAP server; they are component tests, not native evidence.
+- `native/mail-client/Tests/MailClientTests/MessageActionTests.swift` drives the
+  Swift client's responses through synthetic Gmail and Microsoft mailboxes: after an
+  unknown delivery, a second response only with consent, a failed one that stays
+  unknown, and none once the message is closed.
 - The iPhone and iPad `registration-invitation`
   [Mock Mail journey](mock-mail-sessions.md) opens a Gmail invitation and accepts
   it, keeping captures of the card before and after. It also captures an invitation

@@ -96,6 +96,8 @@ import Testing
   var claimedElsewhere = false
   var afterClaim: (() throws -> Void)?
   var onRequest: (() -> Void)?
+  // Holds the provider's reply to one submission.
+  var duringSubmit: (() async -> Void)?
   var submissions = [FrozenMessage]()
   var answer = Submission.response(GmailReply(status: 200, body: #"{"id":"sent"}"#))
   var evidence = [String]()
@@ -188,6 +190,9 @@ import Testing
     if let prepared { sentDrafts.append(prepared) }
     submissions.append(message)
     onRequest?()
+    let hook = duringSubmit
+    duringSubmit = nil
+    await hook?()
     return answer
   }
 

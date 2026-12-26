@@ -1,3 +1,4 @@
+import Accessibility
 import Foundation
 import MailDomain
 import MailEngine
@@ -181,20 +182,38 @@ struct InvitationNotice: Equatable {
     self.title = title
     self.detail = detail
   }
+
+  var spoken: String { "\(title). \(detail)" }
 }
 
 @Observable final class InvitationResponse {
   private(set) var status: InvitationStatus?
   private(set) var busy = false
   private(set) var failure: DeliveryFailure?
-  // The choice being sent, or the one that is known not to have left this device.
+  // The choice being sent, or, with a failure, the one that is known not to have left this device.
   private(set) var choice: InvitationChoice?
   // Gmail, Microsoft and IMAP mailboxes describe some outcomes differently.
   private(set) var provider: DeliveryProvider?
+  // The unknown response an open alert asks to send again.
+  var asking: InvitationRecord?
+  // What the card said when it was last read, so that VoiceOver hears each change once.
+  @ObservationIgnored private var said: String?
+  // Counts the person's actions. Each one makes a new read due and replaces one under way.
+  private var actions = 0
+  @ObservationIgnored private let announce: (String) -> Void
 
-  init(status: InvitationStatus? = nil, provider: DeliveryProvider? = nil) {
+  init(
+    status: InvitationStatus? = nil, provider: DeliveryProvider? = nil,
+    announce: @escaping (String) -> Void = {
+      // The pressed button or the alert closes, and VoiceOver's new focus would cut this short.
+      var text = AttributedString($0)
+      text.accessibilitySpeechAnnouncementPriority = .high
+      AccessibilityNotification.Announcement(text).post()
+    }
+  ) {
     self.status = status
     self.provider = provider
+    self.announce = announce
   }
 
   /// The Outbox still has work to do for this response.
@@ -203,13 +222,64 @@ struct InvitationNotice: Equatable {
     return entry.state != .failed && entry.state != .unknown
   }
 
-  /// Reads the status, and again after each commit that the reader follows. One read ends before
-  /// the next begins.
+  // A response keeps its own outcome, and a read must not replace the card under its open alert.
+  private var free: Bool { !busy && choice == nil && asking == nil }
+
+  /// Reads the status, and again after each commit to the mailbox and each action. One read ends
+  /// before the next begins. A read stays due until one that began later reaches the card, so what
+  /// changes while the card is not free is read as soon as it is.
   func refresh(reader: MessageReader, in scene: MobileScene) async {
-    // A response keeps its own outcome.
-    for await _ in Observations({ scene.inbox.readings }) where choice == nil {
-      await update(reader: reader, in: scene)
+    let changes = Observations { () -> [Int?]? in
+      guard self.free else { return nil }
+      // A row with a revision refuses reads until its reader has followed the commit. The Inbox's
+      // first page lists rows without one, whose reader follows nothing.
+      let inbox = scene.inbox, row = inbox.selected
+      guard let row, row.readerRevision == nil else { return [self.actions, inbox.readings] }
+      let coverage = inbox.snapshot?.coverage.first { $0.scope == row.id.thread.scope }
+      return [self.actions, inbox.readings, coverage?.revision]
     }
+    var seen: [Int?]?
+    for await change in changes {
+      guard let change, change != seen else { continue }
+      if await reread(reader: reader, in: scene) { seen = change }
+    }
+  }
+
+  /// Leaves the card as it is until the status is known, so that the person can act meanwhile.
+  /// Returns whether the read reached the card.
+  private func reread(reader: MessageReader, in scene: MobileScene) async -> Bool {
+    guard free, scene.inbox.presentation === reader else { return false }
+    let started = actions
+    let next = await Result { try await current(reader: reader, in: scene) }
+    guard actions == started, asking == nil, !Task.isCancelled, scene.inbox.presentation === reader
+    else { return false }
+    switch next {
+    case .success(let next):
+      failure = nil
+      status = next
+    case .failure(let error):
+      // A read that another commit overtook says nothing about the status already shown.
+      let reason = error as? DeliveryFailure
+      guard reason != nil || status == nil else { return false }
+      failure = reason ?? .locked
+    }
+    speak(reader: reader, in: scene, acted: false)
+    return true
+  }
+
+  private func current(
+    reader: MessageReader, in scene: MobileScene
+  ) async throws -> InvitationStatus {
+    if let outbox = scene.outbox {
+      provider = outbox.deliveryProvider(reader)
+      return try await outbox.invitationStatus(reader)
+    }
+    // The local transcript can read invitations but never submit or queue a reply.
+    try await reader.requireCurrent()
+    guard let mailbox = scene.readerMailbox, let event = reader.invitation else {
+      return .unavailable
+    }
+    return mailbox.canSend && event.invites(mailbox.address) ? .unanswered : .unavailable
   }
 
   /// Shows the Outbox's progress while a response is on its way.
@@ -218,40 +288,59 @@ struct InvitationNotice: Equatable {
       guard !busy, let outbox = scene.outbox else { continue }
       let next = await Result { try await outbox.invitationStatus(reader) }
       guard !busy, !Task.isCancelled, scene.inbox.presentation === reader else { continue }
-      do { status = try next.get() } catch {
-        choice = nil
-        failure = error as? DeliveryFailure ?? .locked
-      }
+      do { status = try next.get() } catch { failure = error as? DeliveryFailure ?? .locked }
+      speak(reader: reader, in: scene, acted: false)
     }
   }
 
+  /// VoiceOver hears how each action of the person's ends, also when that changes nothing, and
+  /// any other change, but not what the card opens with.
+  private func speak(reader: MessageReader, in scene: MobileScene, acted: Bool) {
+    guard scene.inbox.presentation === reader, let mailbox = scene.readerMailbox,
+      let event = reader.invitation,
+      let text = notice(
+        event, summary: InvitationSummary(event, catalog: scene.catalog), mailbox: mailbox.address,
+        provider: mailbox.providerLabel ?? mailbox.address, catalog: scene.catalog)?.spoken
+    else { return }
+    if acted || said != nil && said != text { announce(text) }
+    said = text
+  }
+
+  /// Cancelling the alert sends nothing, and shows what changed while it was open.
+  func cancelRepeat() {
+    asking = nil
+    actions += 1
+  }
+
+  /// Acts for the person. `again` is the unknown response that they agreed to repeat.
   func update(
     reader: MessageReader, in scene: MobileScene, choice: InvitationChoice? = nil,
-    check: Bool = false
+    again: InvitationRecord? = nil, check: Bool = false
   ) async {
-    guard !busy, scene.inbox.presentation === reader, let mailbox = scene.readerMailbox,
-      let event = reader.invitation
+    guard !busy, scene.inbox.presentation === reader, scene.readerMailbox != nil,
+      reader.invitation != nil
     else { return }
+    actions += 1
     busy = true
     failure = nil
     self.choice = choice
-    defer { busy = false }
+    defer {
+      busy = false
+      if failure == nil { self.choice = nil }
+      speak(reader: reader, in: scene, acted: true)
+    }
     do {
       let next: InvitationStatus
-      if let outbox = scene.outbox {
+      if let outbox = scene.outbox, choice != nil || check {
         provider = outbox.deliveryProvider(reader)
         if let choice {
-          next = try await outbox.respond(choice, to: reader)
-        } else if check {
-          next = try await outbox.checkResponse(reader)
+          next = try await outbox.respond(choice, to: reader, again: again)
         } else {
-          next = try await outbox.invitationStatus(reader)
+          next = try await outbox.checkResponse(reader)
         }
       } else {
-        // The local transcript can read invitations but never submit or queue a reply.
-        try await reader.requireCurrent()
+        next = try await current(reader: reader, in: scene)
         guard choice == nil && !check else { throw DeliveryFailure.offline }
-        next = mailbox.canSend && event.invites(mailbox.address) ? .unanswered : .unavailable
       }
       guard scene.inbox.presentation === reader else { return }
       status = next
@@ -259,12 +348,18 @@ struct InvitationNotice: Equatable {
       // A check that fails leaves delivery as unknown as it was.
       guard scene.inbox.presentation === reader, !check else { return }
       let reason = error as? DeliveryFailure
-      if let choice, reason == nil {
+      if let choice, reason == nil || again != nil {
         // Storage can fail after the provider took the response, so its record decides.
         let recorded = try? await scene.outbox?.invitationStatus(reader)
         guard scene.inbox.presentation === reader else { return }
+        // The refusal of a repeated response says nothing about the first one, so the card follows
+        // the record again.
+        if again != nil {
+          if let recorded { status = recorded }
+          return
+        }
         switch recorded {
-        case .unknown, .pending:
+        case .unknown, .unknownElsewhere, .pending:
           status = recorded
           return
         case .sent(let answer) where answer.choice == choice:
@@ -343,7 +438,7 @@ struct InvitationNotice: Equatable {
         imap
           ? text("sentDetail_imap", server.merging(["time": time]) { $1 })
           : text("sentDetail", ["provider": provider, "name": summary.organizer, "time": time]))
-    case .unknown(let answer):
+    case .unknown(let answer), .unknownElsewhere(let answer):
       return .init(
         warning, .warning, text("unknown"),
         text("unknownDetail", ["provider": provider, "choice": label(answer.choice)]))
@@ -449,6 +544,26 @@ extension InvitationChoice {
         .padding(14).background(colors.commandField, in: .rect(cornerRadius: compact ? 16 : 10))
         .task { await response.refresh(reader: reader, in: scene) }
         .task(id: response.underWay) { await response.follow(reader: reader, in: scene) }
+        .tint(colors.primary)
+        .alert(
+          title("respondAgainTitle"),
+          isPresented: Binding(
+            get: { response.asking != nil }, set: { if !$0 { response.asking = nil } }),
+          presenting: response.asking
+        ) { answer in
+          Button(title("respondAgainConfirm")) { update(answer.choice, again: answer) }
+          Button(catalog.text("common.cancel"), role: .cancel) { response.cancelRepeat() }
+        } message: { answer in
+          Text(
+            title(
+              "respondAgainDetail",
+              [
+                "provider": mailbox.providerLabel ?? mailbox.address,
+                "choice": title(answer.choice.label), "name": summary.organizer,
+              ]))
+        }
+        // Colors the alert's Cancel, which the system draws opaque. The card keeps the reader's tint.
+        .tint(.primary)
       }
     }
 
@@ -566,9 +681,24 @@ extension InvitationChoice {
       case (_, .sent(let answer)): choices(answer.choice)
       case (_, .pending(let entry)) where entry.state == .failed && entry.problem != .mailbox:
         choices(nil)
-      case (_, .unknown): Button(title("checkAgain")) { update(check: true) }
+      case (_, .unknown(let answer)): unknown(answer)
+      case (_, .unknownElsewhere): unknown(nil)
       default: EmptyView()
       }
+    }
+
+    private func unknown(_ answer: InvitationRecord?) -> some View {
+      let buttons = Group {
+        Button(title("checkAgain")) { update(check: true) }
+        if let answer { Button(title("respondAgain")) { response.asking = answer } }
+      }
+      return ViewThatFits(in: .horizontal) {
+        HStack(spacing: 8) { buttons }
+        VStack(alignment: .leading, spacing: 8) { buttons }
+      }
+      .fontWeight(.semibold)
+      .buttonStyle(
+        OutboxCapsule(height: 36, inset: compact ? 14 : 16, ink: colors.ink, fill: colors.content))
     }
 
     private func choices(_ chosen: InvitationChoice?) -> some View {
@@ -602,8 +732,13 @@ extension InvitationChoice {
       }
     }
 
-    private func update(_ choice: InvitationChoice? = nil, check: Bool = false) {
-      Task { await response.update(reader: reader, in: scene, choice: choice, check: check) }
+    private func update(
+      _ choice: InvitationChoice? = nil, again: InvitationRecord? = nil, check: Bool = false
+    ) {
+      Task {
+        await response.update(
+          reader: reader, in: scene, choice: choice, again: again, check: check)
+      }
     }
   }
 #endif
