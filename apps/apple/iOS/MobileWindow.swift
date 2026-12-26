@@ -227,6 +227,8 @@
     #else
       private static let mode =
         Bundle.main.object(forInfoDictionaryKey: "UnwiredMobileFixtures") as? String
+        ?? UserDefaults.standard.string(forKey: "MobileFixture")
+      @State private var signedIn = false
       @State private var unavailable = MobileWindow.mode == "unavailable"
       @State private var offer: MobileMailbox?
       @State private var recoveryKey =
@@ -321,7 +323,7 @@
             if let mode = Self.mode,
               ["signin", "pending", "connect", "signout", "deletion"].contains(mode)
             {
-              MobileAccount.fixture(mode)
+              MobileAccount.fixture(signedIn ? "pending" : mode) { signedIn = mode == "signin" }
             } else {
               ProgressView().task { load() }
             }
