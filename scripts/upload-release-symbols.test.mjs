@@ -15,7 +15,6 @@ import {
   cliVersionMatches,
   credentialFailure,
   euHost,
-  planUploads,
   redact,
   uploadEnvironment,
   uploadSucceeded,
@@ -25,46 +24,6 @@ import {
 const root = path.resolve(import.meta.dirname, '..');
 const script = path.join(root, 'scripts/upload-release-symbols.mjs');
 const key = 'phx_synthetic_upload_key';
-
-function manifest(output) {
-  const release = [
-    '--release-name',
-    'dev.unwired.mail',
-    '--release-version',
-    '0.1.0',
-    '--build',
-    '202611111200',
-  ];
-  return {
-    appNamespace: 'dev.unwired.mail',
-    appVersion: '0.1.0',
-    build: '202611111200',
-    uploadCommands: [
-      [
-        'posthog-cli',
-        '--host',
-        euHost,
-        'hermes',
-        'upload',
-        '--directory',
-        path.join(output, 'hermes'),
-        ...release,
-        '--release-mode',
-        'symbol-set',
-      ],
-      [
-        'posthog-cli',
-        '--host',
-        euHost,
-        'dsym',
-        'upload',
-        '--directory',
-        path.join(output, 'native'),
-        ...release,
-      ],
-    ],
-  };
-}
 
 test('symbol upload fails closed without a key, project id, or EU host', () => {
   const env = {
@@ -129,40 +88,7 @@ test('symbol upload fails closed without a key, project id, or EU host', () => {
   }
 });
 
-test('symbol upload keeps the manifest commands and drops compile-time telemetry', () => {
-  const output = mkdtempSync(path.join(tmpdir(), 'symbol-plan-'));
-  try {
-    const planned = planUploads(manifest(output), output);
-    assert.equal(
-      planned[0][planned[0].indexOf('--release-mode') + 1],
-      'symbol-set',
-    );
-    assert.equal(
-      planned.some((command) => command.includes('--force')),
-      false,
-    );
-    const swift = manifest(output);
-    swift.uploadCommands.shift();
-    assert.deepEqual(planUploads(swift, output, true), swift.uploadCommands);
-    assert.throws(() => planUploads(swift, output), /expected/u);
-    swift.uploadCommands = [planned[0]];
-    assert.throws(() => planUploads(swift, output, true), /expected/u);
-    const forced = manifest(output);
-    forced.uploadCommands[0].push('--force', 'true');
-    assert.throws(() => planUploads(forced, output), /refused/u);
-    const eventMode = manifest(output);
-    eventMode.uploadCommands[0][
-      eventMode.uploadCommands[0].indexOf('symbol-set')
-    ] = 'event';
-    assert.throws(() => planUploads(eventMode, output), /symbol-set/u);
-    const outside = manifest(output);
-    outside.uploadCommands[1][
-      outside.uploadCommands[1].indexOf('--directory') + 1
-    ] = tmpdir();
-    assert.throws(() => planUploads(outside, output), /outside/u);
-  } finally {
-    rmSync(output, { recursive: true, force: true });
-  }
+test('symbol upload drops compile-time telemetry, redacts the key and detects skipped uploads', () => {
   const env = uploadEnvironment({
     PATH: '/usr/bin',
     POSTHOG_CLI_API_KEY: key,

@@ -162,22 +162,41 @@ test(
       assert.equal(manifest.canonical, map.chunk_id);
       assert.equal(manifest.nativeIds.length, 1);
       assert.equal(manifest.appNamespace, 'dev.unwired.mail');
-      for (const command of manifest.uploadCommands) {
-        assert.equal(
-          command[command.indexOf('--release-name') + 1],
-          manifest.appNamespace,
-        );
-        assert.equal(
-          command[command.indexOf('--release-version') + 1],
-          manifest.appVersion,
-        );
-        assert.equal(command[command.indexOf('--build') + 1], manifest.build);
-      }
+      // upload-release-symbols.mjs runs these exact arguments with the live API key.
+      const release = [
+        '--release-name',
+        'dev.unwired.mail',
+        '--release-version',
+        '1.0.0',
+        '--build',
+        '202610181230',
+      ];
+      const eu = ['posthog-cli', '--host', 'https://eu.posthog.com'];
+      const prepared = path.join(directory, 'prepared');
+      assert.deepEqual(manifest.uploadCommands, [
+        [
+          ...eu,
+          'hermes',
+          'upload',
+          '--directory',
+          path.join(prepared, 'hermes'),
+          ...release,
+          '--release-mode',
+          'symbol-set',
+        ],
+        [
+          ...eu,
+          'dsym',
+          'upload',
+          '--directory',
+          path.join(prepared, 'native'),
+          ...release,
+        ],
+      ]);
       assert.deepEqual(
         readFileSync(path.join(directory, 'main.hbc')),
         originalBytecode,
       );
-      assert.equal(manifest.uploadCommands[0][2], 'https://eu.posthog.com');
       rmSync(path.join(directory, 'prepared'), { recursive: true });
       const swift = invocation(directory);
       swift.splice(swift.indexOf('--bundle'), 4, '--swift');
