@@ -349,6 +349,8 @@ extension InterfaceCatalog {
     ) {
       guard !busy, scene.inbox.presentation === reader else { return }
       busy = true
+      // Only the notice of a waiting request offers its Undo.
+      request = nil
       Task {
         defer { busy = false }
         do { try await action() } catch {

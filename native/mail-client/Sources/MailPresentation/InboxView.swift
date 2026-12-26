@@ -7,11 +7,10 @@ extension InboxMessage {
     (try? Date(receivedAt, strategy: .iso8601))
       ?? (try? Date(receivedAt, strategy: .iso8601.time(includingFractionalSeconds: true)))
   }
-  var time: String { received?.formatted(date: .omitted, time: .shortened) ?? "" }
   /// When a message came, in the reader. The iPhone reader names only the time of a message from
   /// today, the weekday of one from the last week and the date of an older one.
   func readerTime(_ catalog: InterfaceCatalog, short: Bool = false) -> String {
-    guard let received else { return time }
+    guard let received else { return "" }
     let locale = catalog.locale
     let calendar = catalog.override == nil ? Calendar.current : locale.calendar
     let style = Date.FormatStyle(locale: locale, calendar: calendar)
@@ -36,7 +35,8 @@ extension InboxMessage {
 
   #if os(macOS)
     func listTime(_ catalog: InterfaceCatalog) -> String {
-      guard let received, !Calendar.current.isDateInToday(received) else { return time }
+      guard let received else { return "" }
+      if Calendar.current.isDateInToday(received) { return catalog.clock(received) }
       if Calendar.current.isDateInYesterday(received) { return day(catalog) }
       return received.formatted(.dateTime.weekday(.wide).locale(catalog.locale))
     }
@@ -100,13 +100,22 @@ nonisolated struct InboxDayMarks {
 
 extension InterfaceCatalog {
   /// The hour and minute, without the leading zero that some regions write.
-  func clock(_ date: Date, zone: TimeZone = .current) -> String {
+  public func clock(_ date: Date, zone: TimeZone = .current) -> String {
     let calendar = override == nil ? Calendar.current : locale.calendar
-    var clock = date.formatted(
-      Date.FormatStyle(locale: locale, calendar: calendar, timeZone: zone).hour().minute())
+    return clock(date, on: Date.FormatStyle(calendar: calendar, timeZone: zone))
+  }
+
+  /// A day with its time, joined as the region writes them, around the same hour as `clock`.
+  public func clock(_ date: Date, on day: Date.FormatStyle) -> String {
+    var text = date.formatted(day.locale(locale).hour().minute().attributedStyle)
     let zero = 0.formatted(.number.locale(locale))
-    if clock.hasPrefix(zero) { clock.removeFirst(zero.count) }
-    return clock
+    // A region that writes 0:05 keeps the only digit of its hour.
+    if let hour = text.runs[\.dateField].first(where: { $0.0 == .hour })?.1,
+      text.characters[hour].count > 1, text.characters[hour].starts(with: zero)
+    {
+      text.characters.remove(at: hour.lowerBound)
+    }
+    return String(text.characters)
   }
 
   func rowDate(_ date: Date, now: Date, calendar: Calendar = .autoupdatingCurrent) -> (
@@ -119,9 +128,9 @@ extension InterfaceCatalog {
       return Int(floor(seconds / 86_400))
     }
     var style = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: zone)
-    let spoken = date.formatted(style.weekday(.wide).year().month(.wide).day().hour().minute())
+    let spoken = clock(date, on: style.weekday(.wide).year().month(.wide).day())
     switch localDay(now) - localDay(date) {
-    case ...0: style = style.hour().minute()
+    case ...0: return (clock(date, zone: zone), spoken)
     case 1: return (text("inbox.yesterday"), spoken)
     case 2..<7: style = style.weekday(.wide)
     default: style = style.month(.abbreviated).day()
@@ -283,11 +292,18 @@ public struct InboxConnection: Identifiable {
     reconnect = {}
   }
 
-  /// IMAP at an Apple address is iCloud.
-  var isICloud: Bool {
+  /// The catalog key of a mailbox's provider. IMAP at an Apple address is iCloud Mail.
+  public static func providerKey(_ provider: String, address: String) -> String {
+    isICloud(provider, address: address) ? "imap.providers.icloud" : "mailProviders." + provider
+  }
+
+  private static func isICloud(_ provider: String, address: String) -> Bool {
     let domain = address.split(separator: "@").last?.lowercased() ?? ""
-    return workers.first?.provider == "imap"
-      && ["icloud.com", "me.com", "mac.com"].contains(domain)
+    return provider == "imap" && ["icloud.com", "me.com", "mac.com"].contains(domain)
+  }
+
+  var isICloud: Bool {
+    workers.first.map { Self.isICloud($0.provider, address: address) } ?? false
   }
 
   func name(_ catalog: InterfaceCatalog) -> String {
@@ -1222,7 +1238,7 @@ struct MailWindow<Document: View, Settings: View>: View {
         strongSender = true
       }
       let stamp = mobile == nil ? nil : message.received.map { catalog.rowDate($0, now: today) }
-      let time = stamp?.visible ?? message.time
+      let time = stamp?.visible ?? message.received.map { catalog.clock($0) } ?? ""
       if let stamp { label = catalog.rowLabel(label, adding: stamp.spoken) }
       let mailbox = mobile?.rowMailbox(for: row.id)
       if let mailbox {

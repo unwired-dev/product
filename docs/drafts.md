@@ -605,7 +605,9 @@ or None, and edits the chosen one with bold, italic, underline and links
 ([#2056](https://github.com/unwired-dev/product/issues/2056),
 [#2059](https://github.com/unwired-dev/product/issues/2059)). Leaving the editor,
 or a format or link change, stores the signature; empty text or Delete clears it.
-An edit that does not commit shows the stored signature again and says so. On iPhone
+An edit that does not commit shows the stored signature again and says so. In the
+Swift clients, **Retry** then saves that edit over the signature shown. If another
+Trusted Device changed it since, the newer signature is shown first. On iPhone
 and iPad, account verification that starts while a signature is typed leaves the
 editor focused; the signature is stored when the editor is left
 ([#3562](https://github.com/unwired-dev/product/issues/3562)).

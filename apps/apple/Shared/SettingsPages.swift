@@ -359,15 +359,24 @@
     let catalog: InterfaceCatalog
     let regular: Bool
     let identities: [WritingSettings.Identity]
-    let perform: (SessionCoordinator.SyncCommand) async throws -> Void
-    @State private var selected: WritingSettings.Identity?
+    let perform: SignatureEditor.Perform
+    @State private var editor: SignatureEditor
     @Environment(\.colorScheme) private var scheme
     @State private var visible = false
-    @State private var original: WritingSettings.Signature?
-    @State private var document = SettingsDocument(Draft.paragraphs(""))
     @State private var linking = false
-    @State private var failed = false
-    @State private var saving = false
+
+    init(
+      model: WritingSettings, catalog: InterfaceCatalog, regular: Bool,
+      identities: [WritingSettings.Identity], perform: @escaping SignatureEditor.Perform
+    ) {
+      self.model = model
+      self.catalog = catalog
+      self.regular = regular
+      self.identities = identities
+      self.perform = perform
+      _editor = State(
+        initialValue: SignatureEditor(model, font: editorFont(regular: regular)))
+    }
 
     var body: some View {
       Card(title: catalog.text("settings.destinations.signatures"), regular: regular) {
@@ -384,19 +393,20 @@
             save(selecting: identity)
           }
         }
-      }.disabled(saving)
+      }.disabled(editor.saving)
+        .onChange(of: regular) { editor.font = editorFont(regular: regular) }
         .onChange(of: identities.map(\.id), initial: true) {
-          if !identities.contains(where: { $0.id == selected?.id }) { select(identities.first) }
+          if !identities.contains(where: { $0.id == editor.selected?.id }) {
+            editor.select(identities.first)
+          }
         }
-        .onChange(of: model.signatureRevision) {
-          if !saving && !dirty && !failed { select(selected) }
-        }
-      if let selected, original != nil {
+        .onChange(of: model.signatureRevision) { editor.refresh() }
+      if let selected = editor.selected, editor.readable {
         let title = catalog.text("signatures.edit", values: ["address": selected.address])
         Card(title: title, regular: regular) {
           VStack(spacing: 0) {
             DocumentEditor(
-              document: document, catalog: catalog, label: title, regular: regular,
+              document: editor.document, catalog: catalog, label: title, regular: regular,
               signature: true, linking: $linking
             ) { save() }
             if regular {
@@ -406,7 +416,7 @@
             }
           }.padding(.vertical, regular ? editorPadding : MailSpacing.m)
             .padding(.horizontal, regular ? 2 : 0)
-        }.disabled(saving)
+        }.disabled(editor.saving)
           .onAppear { visible = true }
           .onDisappear {
             visible = false
@@ -420,59 +430,27 @@
                   .foregroundStyle(MailColors(scheme: scheme).destructive)
                   .frame(maxWidth: .infinity, alignment: .leading)
                   .settingsRow(regular: false).contentShape(.rect)
-              }.disabled(saving)
+              }.disabled(editor.saving)
             }.padding(.top, -14)
           }
         #endif
       }
-      if failed {
+      if editor.failed {
         Text(catalog.text("signatures.changeFailed"))
-        Button(catalog.text("common.retry")) { if dirty { save() } else { select(selected) } }
+        Button(catalog.text("common.retry")) {
+          editor.retry(perform: perform, exited: { !visible })
+        }
+        .disabled(editor.saving)
       }
     }
 
     private func delete() {
-      document = SettingsDocument(Draft.paragraphs(""), font: editorFont(regular: regular))
+      editor.clear()
       save()
     }
 
-    private func select(_ identity: WritingSettings.Identity?) {
-      selected = identity
-      original = identity.flatMap { try? model.signature($0) }
-      failed = identity != nil && original == nil
-      document = SettingsDocument(
-        original?.body ?? Draft.paragraphs(""), font: editorFont(regular: regular))
-    }
-
-    private var value: [Draft.Block]? {
-      document.blocks.text.allSatisfy(\.isWhitespace) ? nil : document.blocks
-    }
-    private var dirty: Bool { original?.body != value }
-
     private func save(selecting next: WritingSettings.Identity? = nil) {
-      guard !saving else { return }
-      guard let selected, let original, dirty else {
-        if let next { select(next) }
-        return
-      }
-      saving = true
-      let body = value
-      Task {
-        defer { saving = false }
-        do {
-          try await model.save(body, for: selected, replacing: original.revision, perform: perform)
-          if let next {
-            select(next)
-          } else {
-            self.original = try model.signature(selected)
-            failed = false
-          }
-        } catch {
-          select(selected)
-          failed = true
-          if !visible { model.exitFailure = "signatures.changeFailed" }
-        }
-      }
+      editor.save(selecting: next, perform: perform, exited: { !visible })
     }
   }
 

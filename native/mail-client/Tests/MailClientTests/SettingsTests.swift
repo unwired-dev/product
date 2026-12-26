@@ -72,6 +72,34 @@ func quietOffSurvivesAnEarlierOnPublishFinishingLast() async throws {
   #expect(published.choice == .quietEnabled(false) && published.edit == local.edit)
 }
 
+@Test @MainActor func quietOffersTheEveningOnlyWhileItIsAhead() throws {
+  var calendar = Calendar(identifier: .gregorian)
+  calendar.timeZone = try #require(TimeZone(identifier: "Europe/Prague"))
+  func evening(_ now: String) throws -> Date? {
+    QuietSettings.evening(after: try Date(now, strategy: .iso8601), calendar: calendar)
+  }
+  let six = try Date("2026-12-26T17:00:00Z", strategy: .iso8601)
+  #expect(try evening("2026-12-26T08:00:00Z") == six)
+  #expect(try evening("2026-12-26T16:59:59Z") == six)
+  #expect(try evening("2026-12-26T17:00:00Z") == nil)
+  #expect(try evening("2026-12-26T18:00:00Z") == nil)
+}
+
+@Test @MainActor func imapAtAnAppleAddressIsICloudMail() {
+  let directory = URL(filePath: #filePath).deletingLastPathComponent()
+    .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
+  let catalog = InterfaceCatalog(directory: directory)
+  func name(_ provider: String, _ address: String) -> String {
+    catalog.text(InboxConnection.providerKey(provider, address: address))
+  }
+  for address in ["mara@icloud.com", "mara@me.com", "Mara@Mac.com"] {
+    #expect(name("imap", address) == "iCloud Mail")
+  }
+  #expect(name("imap", "mara@example.org") == "IMAP")
+  #expect(name("imap", "") == "IMAP")
+  #expect(name("gmail", "mara@icloud.com") == "Gmail")
+}
+
 @Test(.hangLimit) @MainActor
 func quietEditsSurviveConfirmationAndAnOlderClientsUnrelatedPublish() async throws {
   let phone = ScenarioPreferences()
@@ -1059,6 +1087,113 @@ private final class Receiver: URLProtocol, @unchecked Sendable {
   }
 }
 
+@Test @MainActor func retryShowsANewerSignatureBeforeAnEditReplacesIt() async throws {
+  let server = DeliveryFixture().server
+  var stored: (body: [Draft.Block], revision: Double) = (Draft.paragraphs("First"), 1)
+  let settings = WritingSettings(
+    preferences: PreferenceStore(ScenarioPreferences(), account: server.scope.account),
+    templates: TemplateFixture().store
+  ) { _, _ in
+    (String(decoding: try JSONEncoder().encode(stored.body), as: UTF8.self), stored.revision)
+  }
+  var offline = true
+  // As in the vault, a save replaces only the revision that it names.
+  let perform: SignatureEditor.Perform = { command in
+    guard case .signature(_, _, let body?, let revision) = command, !offline else {
+      throw SessionFailure.offline
+    }
+    guard revision == stored.revision else { throw SyncFailure.changed }
+    stored = (body, stored.revision + 1)
+  }
+  let worker = MailboxWorker(mailbox: server, profile: "personal")
+  let editor = SignatureEditor(settings)
+  editor.select(WritingSettings.Identity(InboxConnection(address: "a@b.c", worker: worker) {}))
+  editor.document.text = AttributedString("Mine")
+  await editor.save(perform: perform, exited: { false })?.value
+  #expect(editor.failed && editor.document.blocks.text == "First")
+
+  offline = false
+  stored = (Draft.paragraphs("Second device"), 2)
+  editor.refresh()
+  await editor.retry(perform: perform, exited: { false })?.value
+  #expect(stored.body.text == "Second device")
+  #expect(editor.failed && editor.document.blocks.text == "Second device")
+
+  await editor.retry(perform: perform, exited: { false })?.value
+  #expect(stored.body.text == "Mine" && stored.revision == 3)
+  #expect(!editor.failed && editor.document.blocks.text == "Mine")
+}
+
+@Test(arguments: [false, true]) @MainActor func signatureRetryReportsAFailureAfterItsPageIsLeft(
+  _ leaveDuringRetry: Bool
+) async throws {
+  let server = DeliveryFixture().server
+  let settings = WritingSettings(
+    preferences: PreferenceStore(ScenarioPreferences(), account: server.scope.account),
+    templates: TemplateFixture().store
+  ) { _, _ in (nil, 1) }
+  let worker = MailboxWorker(mailbox: server, profile: "personal")
+  let editor = SignatureEditor(settings)
+  editor.select(WritingSettings.Identity(InboxConnection(address: "a@b.c", worker: worker) {}))
+  editor.document.text = AttributedString("Mine")
+  var visible = true
+  await editor.save(perform: { _ in throw SyncFailure.rejected }, exited: { !visible })?.value
+  #expect(editor.failed && settings.exitFailure == nil)
+  let retry = editor.retry(
+    perform: { _ in
+      visible = !leaveDuringRetry
+      throw SyncFailure.rejected
+    }, exited: { !visible })
+  await retry?.value
+  #expect(settings.exitFailure == (leaveDuringRetry ? "signatures.changeFailed" : nil))
+}
+
+@Test @MainActor func deleteForgetsASignatureThatDidNotSave() async throws {
+  let server = DeliveryFixture().server
+  var stored: (body: [Draft.Block]?, revision: Double?) = (nil, nil)
+  let settings = WritingSettings(
+    preferences: PreferenceStore(ScenarioPreferences(), account: server.scope.account),
+    templates: TemplateFixture().store
+  ) { _, _ in
+    let text = try stored.body.map { String(decoding: try JSONEncoder().encode($0), as: UTF8.self) }
+    return (text, stored.revision)
+  }
+  var offline = true
+  var saves = 0
+  let perform: SignatureEditor.Perform = { command in
+    guard case .signature(_, _, let body, _) = command, !offline else {
+      throw SessionFailure.offline
+    }
+    saves += 1
+    stored = (body, (stored.revision ?? 0) + 1)
+  }
+  let worker = MailboxWorker(mailbox: server, profile: "personal")
+  let editor = SignatureEditor(settings)
+  editor.select(WritingSettings.Identity(InboxConnection(address: "a@b.c", worker: worker) {}))
+  editor.document.text = AttributedString("Mine")
+  await editor.save(perform: perform, exited: { false })?.value
+  #expect(editor.failed)
+
+  // Nothing is stored, so Delete has nothing to save and Retry nothing to bring back.
+  offline = false
+  editor.clear()
+  await editor.save(perform: perform, exited: { false })?.value
+  #expect(!editor.failed)
+  await editor.retry(perform: perform, exited: { false })?.value
+  #expect(saves == 0 && stored.body == nil && !editor.failed)
+
+  // A Delete that does not save still fails, and Retry deletes the stored signature.
+  stored = (Draft.paragraphs("Stored"), 1)
+  editor.refresh()
+  offline = true
+  editor.clear()
+  await editor.save(perform: perform, exited: { false })?.value
+  #expect(editor.failed && editor.document.blocks.text == "Stored")
+  offline = false
+  await editor.retry(perform: perform, exited: { false })?.value
+  #expect(saves == 1 && stored.body == nil && !editor.failed)
+}
+
 #if os(macOS)
   @Test(.hangLimit) @MainActor func previewLengthRetriesWithoutChangingReading()
     async throws
@@ -1079,6 +1214,21 @@ private final class Receiver: URLProtocol, @unchecked Sendable {
       try await store.selection(.previewLines, profile: "default").choice == .previewLines(3)
     }
     #expect(try device.open(.reading, account: "account").document == nil)
+  }
+
+  @Test(.hangLimit) @MainActor func previewLengthWaitsForTheSessionGate() async throws {
+    let device = ScenarioPreferences()
+    let store = PreferenceStore(device, account: MacInboxFixture.personal.scope.account)
+    let list = WritingSettings(sample: store).list("default")
+    await list.load()
+    device.busy = true
+    device.beforeAcquire = { device.busy = false }
+    list.choose(.previewLines(3))
+    try await waitUntil { list.failed || !device.busy }
+    #expect(!list.failed)
+    try await waitUntil {
+      try await store.selection(.previewLines, profile: "default").choice == .previewLines(3)
+    }
   }
 #endif
 

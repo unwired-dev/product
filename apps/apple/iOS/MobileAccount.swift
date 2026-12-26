@@ -22,6 +22,10 @@
 
   var interfaceLocale: Locale { catalog.locale }
 
+  /// The shared clock, which leaves the hour unpadded.
+  func clock(_ date: Date, zone: TimeZone = .current) -> String { catalog.clock(date, zone: zone) }
+  func clock(_ date: Date, on day: Date.FormatStyle) -> String { catalog.clock(date, on: day) }
+
   // A pushed Settings page can remain visible while its parent is offscreen.
   // Resolve the shared palette against the visible control's current traits.
   @dynamicMemberLookup
@@ -1627,7 +1631,8 @@
       guard let activeAt = device.activeAt else {
         let added = Date(timeIntervalSince1970: device.registeredAt / 1000)
         return text(
-          "revocation.added", ["date": added.formatted(date: .abbreviated, time: .omitted)])
+          "revocation.added",
+          ["date": added.formatted(Date.FormatStyle(date: .abbreviated, locale: interfaceLocale))])
       }
       let date = Date(timeIntervalSince1970: activeAt / 1000)
       let calendar = Calendar.autoupdatingCurrent
@@ -1635,10 +1640,11 @@
       if today || calendar.isDateInYesterday(date) {
         return text(
           today ? "revocation.lastActiveToday" : "revocation.lastActiveYesterday",
-          ["time": date.formatted(date: .omitted, time: .shortened)])
+          ["time": clock(date)])
       }
       return text(
-        "revocation.lastActive", ["date": date.formatted(.relative(presentation: .named))])
+        "revocation.lastActive",
+        ["date": date.formatted(.relative(presentation: .named).locale(interfaceLocale))])
     }
 
     private var selectedSummary: TrustedDeviceSummary? {
@@ -1679,13 +1685,16 @@
                 Divider()
               }
               let added = Date(timeIntervalSince1970: device.registeredAt / 1000)
-              deviceRow("addedLabel", added.formatted(date: .abbreviated, time: .omitted))
+              deviceRow(
+                "addedLabel",
+                added.formatted(Date.FormatStyle(date: .abbreviated, locale: interfaceLocale)))
               if !device.current, let active = device.activeAt {
                 Divider()
                 deviceRow(
                   "lastActiveLabel",
-                  Date(timeIntervalSince1970: active / 1000)
-                    .formatted(date: .abbreviated, time: .shortened))
+                  clock(
+                    Date(timeIntervalSince1970: active / 1000),
+                    on: Date.FormatStyle(date: .abbreviated)))
               }
             }
           }
@@ -2052,19 +2061,19 @@
       #if REGISTRATION
         let adapter = session.adapter
         let scope = scopes.first { $0.connection.id == mailbox.id }
-        let drafts = try? adapter?.drafts(account: account.account) as? any DeliveryOperations
         let address =
           scope.flatMap { try? adapter?.identity(in: $0).address }
-          ?? (try? drafts?.sender(mailbox.id)?.address)
-        let provider = text("mailProviders." + (mailbox.consent?.rawValue ?? "imap"))
+          ?? (try? adapter?.mailboxAddress(mailbox.id))
+        let provider = session.providerName(mailbox, address: address ?? "")
+        let imap = mailbox.consent == nil ? "imap-" : ""
         let profile = scope?.profile ?? (try? adapter?.assignedProfile(mailbox.id))
         let name = profiles(account).first { $0.id == profile }?.name ?? ""
         let status: String =
           switch mailbox.access {
           case .verified: text("mailboxes.states.connected")
-          case .cached: text("mailboxes.states.cached", ["provider": provider])
+          case .cached: text("mailboxes.states." + imap + "cached", ["provider": provider])
           case .authorizationRequired:
-            text("mailboxes.states.authorization", ["provider": provider])
+            text("mailboxes.states." + imap + "authorization", ["provider": provider])
           case .unverified: text("registration.connecting")
           }
         return (address ?? provider, provider, name, status)
@@ -3160,7 +3169,9 @@
               ForEach(scopes, id: \.self) { scope in
                 if scope != scopes.first { Divider() }
                 let mailbox = account.mailboxes.first { $0.id == scope.connection.id }
-                let provider = text("mailProviders." + (mailbox?.consent?.rawValue ?? "imap"))
+                let session = ApplicationSession.shared
+                let address = try? session.adapter?.identity(in: scope).address
+                let provider = session.providerName(mailbox, address: address ?? "")
                 MailboxNotifications(scope: scope, provider: provider, request: request).padding(
                   .vertical, 10)
               }
