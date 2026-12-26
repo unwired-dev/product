@@ -190,7 +190,7 @@ struct InvitationNotice: Equatable {
   private(set) var status: InvitationStatus?
   private(set) var busy = false
   private(set) var failure: DeliveryFailure?
-  // The choice being sent, or the one that is known not to have left this device.
+  // The choice being sent, or, with a failure, the one that is known not to have left this device.
   private(set) var choice: InvitationChoice?
   // Gmail, Microsoft and IMAP mailboxes describe some outcomes differently.
   private(set) var provider: DeliveryProvider?
@@ -222,10 +222,15 @@ struct InvitationNotice: Equatable {
     return entry.state != .failed && entry.state != .unknown
   }
 
+  // A response keeps its own outcome, and a read must not replace the card under its open alert.
+  private var free: Bool { !busy && choice == nil && asking == nil }
+
   /// Reads the status, and again after each commit to the mailbox. One read ends before the next
-  /// begins.
+  /// begins. A commit stays due until a read that began after it reaches the card, so one that
+  /// arrives while the card is not free is read as soon as it is.
   func refresh(reader: MessageReader, in scene: MobileScene) async {
-    let commits = Observations { () -> [Int?] in
+    let commits = Observations { () -> [Int?]? in
+      guard self.free else { return nil }
       // A row with a revision refuses reads until its reader has followed the commit. The Inbox's
       // first page lists rows without one, whose reader follows nothing.
       let inbox = scene.inbox, row = inbox.selected
@@ -234,33 +239,33 @@ struct InvitationNotice: Equatable {
       return [inbox.readings, coverage?.revision]
     }
     var seen: [Int?]?
-    // A response keeps its own outcome, and a read must not replace the card under its open alert.
-    for await commit in commits where commit != seen && choice == nil && asking == nil {
-      seen = commit
-      await reread(reader: reader, in: scene)
+    for await commit in commits {
+      guard let commit, commit != seen else { continue }
+      if await reread(reader: reader, in: scene) { seen = commit }
     }
   }
 
   /// Leaves the card as it is until the status is known, so that the person can act meanwhile.
-  private func reread(reader: MessageReader, in scene: MobileScene) async {
-    guard !busy, scene.inbox.presentation === reader else { return }
+  /// Returns whether the read reached the card.
+  @discardableResult
+  private func reread(reader: MessageReader, in scene: MobileScene) async -> Bool {
+    guard free, scene.inbox.presentation === reader else { return false }
     let started = actions
     let next = await Result { try await current(reader: reader, in: scene) }
     guard actions == started, asking == nil, !Task.isCancelled, scene.inbox.presentation === reader
-    else { return }
+    else { return false }
     switch next {
     case .success(let next):
-      choice = nil
       failure = nil
       status = next
     case .failure(let error):
       // A read that another commit overtook says nothing about the status already shown.
       let reason = error as? DeliveryFailure
-      guard reason != nil || status == nil else { return }
-      choice = nil
+      guard reason != nil || status == nil else { return false }
       failure = reason ?? .locked
     }
     speak(reader: reader, in: scene, acted: false)
+    return true
   }
 
   private func current(
@@ -284,10 +289,7 @@ struct InvitationNotice: Equatable {
       guard !busy, let outbox = scene.outbox else { continue }
       let next = await Result { try await outbox.invitationStatus(reader) }
       guard !busy, !Task.isCancelled, scene.inbox.presentation === reader else { continue }
-      do { status = try next.get() } catch {
-        choice = nil
-        failure = error as? DeliveryFailure ?? .locked
-      }
+      do { status = try next.get() } catch { failure = error as? DeliveryFailure ?? .locked }
       speak(reader: reader, in: scene, acted: false)
     }
   }
@@ -325,6 +327,7 @@ struct InvitationNotice: Equatable {
     self.choice = choice
     defer {
       busy = false
+      if failure == nil { self.choice = nil }
       speak(reader: reader, in: scene, acted: true)
     }
     do {
@@ -353,7 +356,6 @@ struct InvitationNotice: Equatable {
         // The refusal of a repeated response says nothing about the first one, so the card follows
         // the record again.
         if again != nil {
-          self.choice = nil
           if let recorded { status = recorded }
           return
         }

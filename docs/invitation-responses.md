@@ -305,8 +305,8 @@ mail server** for a reviewed provider, **The mail server** for any other.
   message that the response answered, or for one with the same start, end and organizer. The
   saved response does not name the organizer: the client reads it from the answered message on
   this device. When it cannot, as for older records, the card offers only **Check Again**.
-  Otherwise the open card shows such a change at the mailbox's next update, without
-  replacing a response being sent or the card under the open alert.
+  Otherwise the open card shows such a change at the mailbox's next update. An update that
+  arrives during a response, a check or the open alert shows as soon as that ends.
   The frames fill **Respond Again** in graphite. The system
   [alert card](../DESIGN.md#known-frame-differences) does not, but it stacks the buttons
   as the frames do, because **Respond Again** is too long to sit beside **Cancel**.

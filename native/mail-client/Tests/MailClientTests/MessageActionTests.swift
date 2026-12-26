@@ -797,6 +797,50 @@ func mailboxChangesDoNotDisturbAnInvitationResponse(query: String) async throws 
   #expect(response.status == chosen && vault.submissions.count == 1 && spoken.count == 1)
 }
 
+// Another window confirms the response while this one repeats or checks it.
+@Test(.hangLimit, arguments: ["", "pat"], [true, false]) @MainActor
+func unknownDeliveryFollowsAnotherWindow(query: String, checking: Bool) async throws {
+  let vault = DeliveryFixture()
+  vault.answer = .unknown
+  let letters = Letters(calendar: invitation)
+  let worker = MailboxWorker(mailbox: letters, profile: "personal")
+  let (scene, observing) = try await openFirst(
+    worker, vault: vault, catalog: InterfaceCatalog(), query: query)
+  defer { observing.cancel() }
+  let reader = try #require(scene.inbox.presentation)
+  var spoken = [String]()
+  let response = InvitationResponse { spoken.append($0) }
+  let refreshing = Task { await response.refresh(reader: reader, in: scene) }
+  defer { refreshing.cancel() }
+  try await waitUntil { response.status == .unanswered }
+  await response.update(reader: reader, in: scene, choice: .accepted)
+  guard case .unknown(var latest) = response.status else {
+    Issue.record("Delivery is known"); return
+  }
+  func confirmElsewhere() async throws {
+    vault.evidence = [try #require(latest.boundary)]
+    _ = try await scene.outbox?.checkResponse(reader)
+    vault.evidence = []
+    try await letters.publish(worker, to: reader, in: scene)
+  }
+  if checking {
+    vault.duringCheck = { try await confirmElsewhere() }
+    await response.update(reader: reader, in: scene, check: true)
+  } else {
+    await response.update(reader: reader, in: scene, choice: .accepted, again: latest)
+    guard case .unknown(let second) = response.status, second != latest else {
+      Issue.record("Nothing was repeated"); return
+    }
+    latest = second
+    try await confirmElsewhere()
+  }
+  try await waitUntil {
+    if case .sent = response.status { true } else { false }
+  }
+  // The first response, the action, and what the other window found.
+  #expect(spoken.count == 3 && vault.submissions.count == (checking ? 1 : 2))
+}
+
 // Another organizer can use the same UID, and the record names only the message it answered.
 @Test(
   .hangLimit,
