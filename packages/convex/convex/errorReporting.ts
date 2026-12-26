@@ -121,8 +121,7 @@ function event(
           in_app: true,
         }
       : {
-          platform:
-            metadata.platform === 'backend' ? 'web:javascript' : 'hermes',
+          platform: 'hermes',
           chunk_id: `app:///${metadata.platform}/${metadata.appVersion}/${metadata.build}/index.bundle`,
           filename: `app:///${metadata.platform}/${metadata.appVersion}/${metadata.build}/index.bundle`,
           function: '<unknown>',
