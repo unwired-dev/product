@@ -296,8 +296,8 @@ mail server** for a reviewed provider, **The mail server** for any other.
 - **Respond Again…** asks in the system alert, with **Respond Again** and
   **Cancel**. Closing the message dismisses the alert without sending.
   In the Swift client, **Respond Again** repeats only the unknown response that the alert
-  asked about. If another window or device has changed the response since, it sends nothing
-  and shows the current one. **Cancel** also shows it.
+  asked about. If the response saved on this device has changed since, as from another
+  window, it sends nothing and shows the current one. **Cancel** also shows it.
   The frames fill **Respond Again** in graphite and stack the buttons. The system
   [alert card](../DESIGN.md#known-frame-differences) does neither.
 - In the Swift client, **Check Again** and **Respond Again…** are capsules in one
