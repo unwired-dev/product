@@ -139,6 +139,8 @@ cases:
   maintained reader accepts deeper nesting and cuts it at WebKit's depth of 512.
 - A message whose only content is inline images that did not arrive stays plain
   text instead of a page of empty boxes.
+- A `mailto:` link without a recipient, such as `mailto:?subject=News`, shows as
+  plain text, as it did before #4749.
 - A link or image whose host is invalid, such as `:443:443`, is dropped, and so
   is an inline image whose Content-ID contains spaces or markup.
 

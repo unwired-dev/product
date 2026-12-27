@@ -137,6 +137,14 @@ func linksKeepWorkingWithUnencodedCharacters(href: String, opened: String?) thro
   }
 }
 
+@Test func aLaterInlineImageLeavesABlockedImagesLabelReadable() throws {
+  let html = #"<img src="https://a.example/b.png" style="font-size:0" alt="Sale"><img src="cid:a">"#
+  let image = ReaderImage(source: "data:image/png;base64,AA==", width: 9, height: 9, bytes: 1)
+  let blocked = try sanitize(html) { _ in [:] }.0.markup
+  let shown = try sanitize(html) { _ in [0: image] }.0.markup
+  #expect(shown.hasPrefix(blocked))
+}
+
 @Test func inlineImagesKeepTheirStylesUntilTheSharedBudgetEnds() throws {
   let image = ReaderImage(source: "data:image/png;base64,AA==", width: 4096, height: 4096, bytes: 1)
   let body = readerBody(
