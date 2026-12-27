@@ -1489,6 +1489,11 @@ decides for what cannot be customized in a provided control:
   above each template row and hide the last one. The app's shared Settings
   group draws separators between the template rows instead (owner decision,
   2026-12-09, [#3739](https://github.com/unwired-dev/product/issues/3739)).
+- **Delete in the Signatures editor:** the iPad frames (101:56480, 101:56707) and the Mac
+  frames (93:24861, 94:42289) fill the button with `fill/quiet` on the card's own
+  `fill/quiet`, where `status/destructive` reaches 4.31:1 in Light and 4.16:1 in Dark. The
+  app fills a destructive editor button with `surface/content`, as the fields in the same
+  card, for 5.38:1 and 5.91:1 ([#4771](https://github.com/unwired-dev/product/issues/4771)).
 - **Export Synced Data size:** the E1 frames (iPhone 3245:2439, iPad 3248:5763)
   repeat the 4.1 GB of Downloaded Mail. An export holds message text only, so the
   app shows the size of the saved message bodies without attachments. The

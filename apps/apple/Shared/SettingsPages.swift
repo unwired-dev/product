@@ -240,18 +240,17 @@
 
     func makeBody(configuration: Configuration) -> some View {
       let height: CGFloat = regular ? actionHeight : 50
+      let destructive = configuration.role == .destructive
+      // The quiet fill adds to the card's own, where red text is too faint.
+      let fill = prominent ? colors.accent : destructive ? colors.content : colors.quiet
       configuration.label
         .fontWeight(prominent ? .semibold : .regular)
         .foregroundStyle(
-          configuration.role == .destructive
-            ? colors.destructive : prominent ? colors.accentOnFill : colors.primary
+          destructive ? colors.destructive : prominent ? colors.accentOnFill : colors.primary
         )
         .padding(.horizontal, actionInset)
         .frame(maxWidth: regular ? nil : .infinity, minHeight: height)
-        .background(
-          prominent ? colors.accent : colors.quiet,
-          in: .rect(cornerRadius: regular ? MailRadius.row : 25)
-        )
+        .background(fill, in: .rect(cornerRadius: regular ? MailRadius.row : 25))
         .opacity(configuration.isPressed ? 0.6 : 1)
         #if os(iOS)
           .touchTarget(height: height)
@@ -555,11 +554,11 @@
                 .frame(minHeight: 44)
             }
             if local.loaded && (shelf !== local || original == nil) {
-              newButton(local)
-                #if os(iOS)
-                  .foregroundStyle(colors.ink)
-                #endif
-                .frame(minHeight: 44)
+              #if os(iOS)
+                newButton(local, row: true).foregroundStyle(colors.ink)
+              #else
+                newButton(local).frame(minHeight: 44)
+              #endif
             }
           }.disabled(saving)
         }
@@ -733,13 +732,16 @@
       #endif
     }
 
-    private func newButton(_ target: WritingSettings.Shelf) -> some View {
+    private func newButton(_ target: WritingSettings.Shelf, row: Bool = false) -> some View {
       Button {
         leave {
           name = ""; creating = target
         }
       } label: {
+        // Only the label takes the tap, so a row's size belongs here and not around the button.
         actionLabel("templates.new", icon: "plus")
+          .frame(maxWidth: row ? .infinity : nil, minHeight: row ? 44 : nil, alignment: .leading)
+          .contentShape(.rect)
       }
     }
 

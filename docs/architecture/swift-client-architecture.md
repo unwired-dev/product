@@ -1189,6 +1189,9 @@ The [composer accessibility test](../../apps/apple/Tests/PilotComposerAccessibil
 audits the composer for controls without a name, before and after it has a recipient.
 The [Settings text size test](../../apps/apple/Tests/PilotSettingsTextSizeTests.swift) checks
 that Settings icons keep their default size at the largest text size, on iPhone and iPad.
+The [editor accessibility test](../../apps/apple/Tests/PilotEditorAccessibilityTests.swift)
+runs on iPad only. It audits Delete in Signatures and New Template in Templates for touch
+size and contrast, in Light and Dark.
 Run one test with `-only-testing:PilotReadingTests/<class>`, the
 [native validation guide](../agents/native-validation.md) and the simulator's
 UDID in `DEVICE_ID`.
