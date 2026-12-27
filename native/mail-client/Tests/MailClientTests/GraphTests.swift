@@ -26,6 +26,7 @@
     let isMicrosoft = true
     let provider = Process()
     let input = Pipe(), output = Pipe()
+    private let exit: AsyncStream<Int32>
     private var revision = 0
     private var document: String?
     private var segments = [String: String]()
@@ -182,12 +183,12 @@
       ]
       provider.standardInput = input
       provider.standardOutput = output
-      try provider.run()
+      exit = try provider.start()
     }
 
-    func close() {
+    func close() async {
       try? input.fileHandleForWriting.close()
-      provider.waitUntilExit()
+      for await _ in exit {}
     }
 
     private func send(_ value: [String: Any]) throws(MailboxFailure) -> GmailReply {

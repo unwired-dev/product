@@ -186,6 +186,9 @@ API you reach for is the current one.
   In `MailClientTests`, limit a test that could hang with `.hangLimit`, not a
   shorter time limit: its clock also counts the tests that run beside it. Make
   sure that no slower app timer can pass the test within that limit.
+  Run a child process with the helpers in
+  [`ChildProcess.swift`](../../native/mail-client/Tests/MailClientTests/ChildProcess.swift),
+  never `waitUntilExit()`, which can wait forever after the child exited.
 - **Dependencies:** a new Swift package needs the owner's approval. The vault's
   dependencies are pinned and checked by `scripts/private-inbox-pins.test.mjs`.
 
