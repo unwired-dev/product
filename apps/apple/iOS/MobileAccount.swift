@@ -1393,6 +1393,8 @@
           .font(regular && row == .language ? .footnote : .subheadline)
           .accessibilityHidden(true)
           .frame(width: regular ? 18 : 24).foregroundStyle(colors.ink)
+          // The icon keeps its size while the name grows, as in Mailboxes.
+          .dynamicTypeSize(.large)
         Text(row.title).fontWeight(selected ? .semibold : .regular)
           .foregroundStyle(colors.primary)
         Spacer()
