@@ -11,7 +11,7 @@ import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
 import { useWindowIdentifier } from './command-palette.tsx';
 import { PopUp } from './composer-controls.tsx';
-import { Button, SFSymbol } from './design.tsx';
+import { Button, SFSymbol, useOutcomeAnnouncement } from './design.tsx';
 import { Label } from './label.tsx';
 import { useLocalization } from './localization.ts';
 import { useMailboxes, useProfile } from './mailbox.tsx';
@@ -143,6 +143,8 @@ function FolderSheet({
     saving,
     failed,
   });
+  // The same warning can also show as the sheet opens; only a failed save is an outcome.
+  useOutcomeAnnouncement(failed ? choice.warning : undefined, false);
   const close = () => {
     windowHost()?.closeSheet(window);
   };

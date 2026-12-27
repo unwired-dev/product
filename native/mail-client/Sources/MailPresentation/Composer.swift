@@ -185,6 +185,8 @@ struct RecipientEntry: View {
         }),
       prompt: prompt
     )
+    // The prompt names the field only while it has no recipients.
+    .accessibilityLabel(name)
     .focused($field, equals: role)
     .onChange(of: [text, entry], initial: true) {
       text = entry
@@ -205,19 +207,20 @@ struct ComposerSignature: View {
   let model: ComposerModel
   let catalog: InterfaceCatalog
   @State private var quoted = false
+  @Environment(\.colorScheme) private var scheme
   private var draft: Draft { model.draft }
   private func label(_ name: String) -> String { catalog.text("drafts." + name) }
 
   var body: some View {
     if let signature = draft.signature {
-      Label(
+      let title =
         draft.signatureEdit == .unedited
-          ? catalog.text("signatures.signature", values: ["address": draft.from])
-          : label("signature.edited"),
-        systemImage: "signature"
-      ).font(.caption).foregroundStyle(.secondary)
+        ? catalog.text("signatures.signature", values: ["address": draft.from])
+        : label("signature.edited")
+      Label(title, systemImage: "signature")
+        .font(.caption).foregroundStyle(MailColors(scheme: scheme).secondary)
       TextField(
-        label("signature.edited"),
+        title,
         text: Binding(
           get: { signature.text },
           set: { text in
@@ -226,7 +229,9 @@ struct ComposerSignature: View {
                 text.allSatisfy(\.isWhitespace) ? nil : try signature.editing(text)
               if $0.signatureEdit != .kept { $0.signatureEdit = .edited }
             }
-          }), axis: .vertical)
+          }), axis: .vertical
+      )
+      .accessibilityLabel(title)
     }
     if model.signatureUnavailable {
       Text(label("signature.unreadable"))

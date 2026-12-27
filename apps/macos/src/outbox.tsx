@@ -70,14 +70,23 @@ const summaryOf = (t: Translate, { draft, invitation }: OutboxSnapshotEntry) =>
 // iOS and macOS ignore live regions.
 const announced = new Map<string, string>();
 const sendOf = ({ id, sendAt }: OutboxSnapshotEntry) => `${id}:${sendAt}`;
-const announce = (key: string, heard: string | undefined, words = heard) => {
+const announce = (
+  key: string,
+  heard: string | undefined,
+  { words = heard, queue = true } = {},
+) => {
   if (heard === undefined) {
     announced.delete(key);
   } else if (announced.get(key) !== heard) {
     announced.set(key, heard);
-    AccessibilityInfo.announceForAccessibilityWithOptions(words ?? heard, {
-      queue: true,
-    });
+    // React Native macOS queues with any options, so only the plain call is heard at once.
+    if (queue) {
+      AccessibilityInfo.announceForAccessibilityWithOptions(words ?? heard, {
+        queue,
+      });
+    } else {
+      AccessibilityInfo.announceForAccessibility(words ?? heard);
+    }
   }
 };
 
@@ -95,10 +104,15 @@ function useOutboxAnnouncements(entries: readonly OutboxSnapshotEntry[]) {
         entry,
         mailboxes?.find(({ id }) => id === entry.draft.connection)?.provider,
       );
+      // Each refused Undo is heard at once, while the request can still be stopped.
+      const { undoRefusals } = entry;
       announce(
         sendOf(entry),
-        status,
-        t('outbox.rowLabel', { subject, recipients, status }),
+        undoRefusals === undefined ? status : `${status} ${undoRefusals}`,
+        {
+          words: t('outbox.rowLabel', { subject, recipients, status }),
+          queue: undoRefusals === undefined,
+        },
       );
       announce(`${sendOf(entry)}:check`, unconfirmed);
     }
@@ -337,7 +351,7 @@ function ResponseRow({
         accessibilityLabel={t('outbox.rowLabel', {
           subject,
           recipients,
-          status,
+          status: unconfirmed ?? status,
         })}
         style={styles.grow}>
         <View style={styles.responseHeading}>

@@ -86,8 +86,18 @@ import WebKit
     // Nothing may ask the other host yet, and no event marks that.
     try await Task.sleep(for: .milliseconds(200))
     #expect(await images.paths == ["/near"])
+    // Tests never draw this window, so WebKit soon suspends the idle page, which holds back scroll
+    // events. Waiting for the event here keeps the page running until the host has it. The time
+    // limit cannot end this call, so the script gives up as `waitUntil` does.
     _ = try await view.callAsyncJavaScript(
-      "scrollTo(document.documentElement.scrollWidth, 0)", contentWorld: .defaultClient)
+      """
+      const scrolled = new Promise((done, fail) => {
+        addEventListener('scroll', done, { once: true });
+        setTimeout(() => fail(new Error('No scroll event after 120 seconds')), 120_000);
+      });
+      scrollTo(document.documentElement.scrollWidth, 0);
+      await scrolled;
+      """, contentWorld: .defaultClient)
     try await waitUntil { await images.paths == ["/near", "/beside"] }
   }
 

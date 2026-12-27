@@ -710,9 +710,12 @@ public actor MailboxWorker {
     }
   }
 
-  func validate(_ row: Row, in inbox: Inbox) throws {
+  /// `acknowledged` is the revision of the reader's own save, which this worker can publish before
+  /// the search follows it.
+  func validate(_ row: Row, in inbox: Inbox, acknowledged: Int? = nil) throws {
     guard row.window == inbox.id, windows[inbox.id] != nil,
-      row.searchRevision == nil || row.searchRevision == latest.revision,
+      row.searchRevision == nil || row.searchRevision == latest.revision
+        || acknowledged == latest.revision,
       let published, row.current(in: published) != nil
     else { throw MailboxFailure.invalidated }
   }
@@ -721,7 +724,7 @@ public actor MailboxWorker {
     -> (cacheOnly: Bool, admission: BodyAdmission?)
   {
     let (base, state) = try await read(displayOnly: true)
-    try validate(row, in: inbox)
+    try validate(row, in: inbox, acknowledged: acknowledged)
     guard row.current(in: state) != nil,
       row.searchRevision == nil || (acknowledged ?? row.searchRevision) == base.revision.number
     else { throw MailboxFailure.invalidated }
@@ -818,7 +821,7 @@ public actor MailboxWorker {
     guard let first = rows.first, Set(rows.map { $0.message.id }).count == rows.count,
       rows.allSatisfy({ $0.searchRevision == first.searchRevision })
     else { throw MailboxFailure.invalidated }
-    for row in rows { try validate(row, in: inbox) }
+    for row in rows { try validate(row, in: inbox, acknowledged: acknowledged) }
     let change = Pending.Change(action)
     // Not Spam is the one move back to the Inbox with an Undo, which reports the mail as spam again.
     let notSpam = change.kind == .restore && change.remove == ["SPAM"]
@@ -1726,6 +1729,7 @@ actor ReadScheduler {
     case gmail(id: String, thread: ProviderThread.ID?, receivedAt: String)
   }
   private var bodies = [BodyKey: BodyLoad]()
+  private(set) var endedDownloads = 0
 
   func body(
     _ id: BodyKey, scope: MailboxScope,
@@ -1756,6 +1760,7 @@ actor ReadScheduler {
       return
     }
     bodies.removeValue(forKey: id)?.task.cancel()
+    if case .gmail = id { endedDownloads += 1 }
   }
 
   /// Joins the refresh under way unless `joining` is false: then a new one runs after it, as a

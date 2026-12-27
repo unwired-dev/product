@@ -304,7 +304,13 @@ extension InterfaceCatalog {
         if let entry = request, entry.state == .waiting {
           Button(scene.catalog.text("native.undo")) {
             perform {
-              try await scene.outbox?.undoRequest(entry, profile: scene.connection.profile)
+              do {
+                try await scene.outbox?.undoRequest(entry, profile: scene.connection.profile)
+              } catch {
+                // Until the request is sent, a failed Undo can be tried again.
+                if Date.now.timeIntervalSince1970 < entry.sendAt / 1000 { request = entry }
+                throw error
+              }
             }
           }
         }
@@ -349,6 +355,8 @@ extension InterfaceCatalog {
     ) {
       guard !busy, scene.inbox.presentation === reader else { return }
       busy = true
+      // Only the notice of a waiting request offers its Undo.
+      request = nil
       Task {
         defer { busy = false }
         do { try await action() } catch {

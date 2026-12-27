@@ -1,3 +1,4 @@
+import type { Translate } from '@private-email/localization';
 import type {
   MenuSection,
   NativeMenuItem,
@@ -44,11 +45,14 @@ import {
   use,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import {
   AccessibilityInfo,
+  Alert,
   Animated,
   Easing,
   Pressable,
@@ -1476,6 +1480,64 @@ export function OnDeviceMarker({
       </Text>
     </View>
   );
+}
+
+const storeOrAsk = async (
+  t: Translate,
+  current: () => boolean,
+  write: () => Promise<boolean>,
+): Promise<boolean> => {
+  if (await write()) {
+    return true;
+  }
+  if (!current()) {
+    return false;
+  }
+  // oxlint-disable-next-line promise/avoid-new -- Alert answers through its buttons' callbacks.
+  const again = await new Promise<boolean>((resolve) => {
+    Alert.alert(t('markRead.saveFailed'), undefined, [
+      {
+        text: t('common.cancel'),
+        style: 'cancel',
+        onPress: () => {
+          resolve(false);
+        },
+      },
+      {
+        text: t('common.retry'),
+        onPress: () => {
+          resolve(true);
+        },
+      },
+    ]);
+  });
+  return again && current() && storeOrAsk(t, current, write);
+};
+
+// Runs a write of `profile`'s preferences to `store`, asking in an alert whether to try again each
+// time storage refuses it. Resolves whether it was stored. Once the Product Account or the Profile
+// changed, which remounts the window's views, or the caller unmounted, it no longer asks, and Try
+// Again in an alert still open writes nothing.
+export function useStoreOrAsk(
+  t: Translate,
+  store: Readonly<{ account: () => string | undefined }>,
+  profile: string,
+) {
+  const shown = useRef<string>(undefined);
+  useLayoutEffect(() => {
+    shown.current = profile;
+    return () => {
+      shown.current = undefined;
+    };
+  }, [profile]);
+  return (write: () => Promise<boolean>) => {
+    const account = store.account();
+    return storeOrAsk(
+      t,
+      () => store.account() === account && shown.current === profile,
+      write,
+    );
+  };
 }
 
 // fallow-ignore-start code-duplication -- The Mac's design.tsx announces outcomes the same way: the apps share no UI package.

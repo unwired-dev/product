@@ -402,7 +402,7 @@ import MailDomain
   // The Mac Settings window has no selected Profile. Its preview length applies to all of them.
   public func setPreviewLines(_ lines: Int) async throws {
     guard (0...3).contains(lines) else { throw SyncFailure.rejected }
-    try vault.beginPreferences(account: account, profile: "default")
+    try await vault.acquirePreferences(account: account, profile: "default")
     defer { vault.endPreferences() }
     let local = try await vault.open(.inbox, account: account)
     var document = try WorkflowPreferences(local.document, profile: "default")

@@ -21,7 +21,8 @@ Matching start and end times cover the full day. Quiet hours suppress
 new mail alerts and reminders due then. Mail and badge updates continue.
 
 Open a Profile under **Profile Interruptions** to choose how long it stays
-quiet or to end Quiet. An edited row shows **Waiting to sync** until Private
+quiet or to end Quiet. The menu offers 18:00 only while it is still ahead that
+day. An edited row shows **Waiting to sync** until Private
 Sync confirms that field, even after reopening Mail offline. Edits to different
 fields merge automatically. If two devices change the same field, compare the
 values and edit times, then choose which to keep everywhere. If a Quiet period
@@ -70,7 +71,8 @@ The settings and navigation below describe the maintained release clients.
   out or a purge removes the choices. Until notifications are allowed, and while they are off
   in the system's settings, the group is not shown and the choices are kept. The Mac has the
   same switches ([#2811](https://github.com/unwired-dev/product/issues/2811)); as its design
-  shows, while notifications are off there they stay, dimmed, instead of hiding.
+  shows, while notifications are off there they stay, dimmed, instead of hiding. A choice this
+  device could not save says so below its own switch, with **Try Again**.
 - **Per Mailbox** has a switch for each Mailbox Connection, named by its provider
   and address. Every connection starts off. Turning one on the first time also asks for permission. The switch is
   a Mail Workflow Preference of the Profile that owns the connection: it

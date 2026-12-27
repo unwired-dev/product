@@ -1369,7 +1369,8 @@ func closingDuringPeerOpenStillRevokesOtherWindows() async throws {
 }
 
 @Test(.hangLimit) func gmailOpensServerMatchesAndCachesOnlyListedBodies() async throws {
-  let store = Gmail(count: 1)
+  // Body reads share four places per account, and this test holds one while it needs another.
+  let store = Gmail(count: 1, account: UUID().uuidString)
   let worker = MailboxWorker(mailbox: store, profile: "personal", now: { 1_797_242_410_000 })
   try await worker.refresh()
   await store.change(["2"], to: ["INBOX"], event: "messagesAdded")
@@ -1396,10 +1397,18 @@ func closingDuringPeerOpenStillRevokesOtherWindows() async throws {
   try await worker.refresh(allowBackfill: { false })
   let refreshed = try await other.project(.inboxes)
   try #require(refreshed.rows.contains { $0.id == listed })
-  async let second = other.reader(listed)
+  // The second read finds no saved body, then stops until the first one has saved it and ended.
+  let missed = Gate()
+  defer { missed.open() }
+  await store.duringRead { try? await missed.hold() }
+  let second = Task { try await other.reader(listed) }
+  await missed.entered()
+  // A cancelled wait ends early, and the first read would then stop at the gate instead.
+  try Task.checkCancellation()
   release.finish()
   await #expect(throws: MailboxFailure.invalidated) { try await first.value }
-  let opened = try await second
+  missed.open()
+  let opened = try await second.value
   #expect(opened.plainText == "Invoice 1")
   let reads = await store.mailboxReads
   #expect(try await other.reader(listed).plainText == "Invoice 1")
@@ -3136,6 +3145,48 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
     let recent = try (-6...(-1)).map { try header($0, from: today, short: true) }
     #expect(Set(recent).count == 6 && recent.allSatisfy { $0.count == 3 })
     #expect(try header(-7, from: today, short: true).contains(/\d/))
+  }
+
+  /// Regions pad the hour differently. The interface never does, in any list or header.
+  @Test(arguments: [
+    ("en_GB", ":"), ("de_DE", ":"), ("cs_CZ", ":"), ("en_FI", "."), ("en_HU", ":"),
+  ])
+  @MainActor func messageTimesLeaveTheHourUnpaddedInTheChosenLanguage(
+    region: String, separator: String
+  ) throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    try Data(#"[{"code":"\#(region)","name":"Test"}]"#.utf8)
+      .write(to: directory.appending(path: "languages.json"))
+    try Data("{}".utf8).write(to: directory.appending(path: region + ".json"))
+    let suite = UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let catalog = InterfaceCatalog(directory: directory, defaults: defaults)
+    catalog.override = region
+    #expect(catalog.override == region)
+    let times = [(9, 41, ["9", "41"]), (0, 5, ["0", "05"]), (14, 5, ["14", "05"])]
+    for (hour, minute, digits) in times {
+      let date = try #require(
+        Calendar.current.date(bySettingHour: hour, minute: minute, second: 0, of: .now))
+      let time = digits.joined(separator: separator)
+      let message = InboxMessage(
+        id: "m", thread: "t", sender: "", address: "", subject: "", preview: "",
+        receivedAt: date.ISO8601Format(), labels: [], recipients: nil, attachment: nil, list: nil)
+      #expect(catalog.clock(date) == time)
+      #expect(catalog.clock(date, zone: .current) == time)
+      let padded = date.formatted(
+        .dateTime.weekday(.wide).hour().minute().locale(Locale(identifier: region)))
+      #expect(
+        catalog.clock(date, on: .dateTime.weekday(.wide))
+          == padded.replacing(/\b0(?=\d[:.]\d\d)/, with: ""))
+      #expect(message.readerTime(catalog, short: true) == time)
+      #expect(message.listTime(catalog) == time)
+      let row = catalog.rowDate(date, now: date)
+      #expect(row.visible == time && row.spoken.contains(time))
+      #expect(!row.spoken.contains(/\b0\d[:.]/))
+    }
   }
 
   @Test @MainActor func macEmptyOutboxReturnsToAllInboxes() async throws {

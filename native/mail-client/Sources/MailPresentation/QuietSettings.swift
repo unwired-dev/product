@@ -39,6 +39,12 @@ import Observation
     self.reconcile = reconcile
   }
 
+  /// Today's 18:00, only while it is still ahead.
+  public static func evening(after now: Date, calendar: Calendar = .current) -> Date? {
+    let evening = calendar.date(bySettingHour: 18, minute: 0, second: 0, of: now)
+    return evening.flatMap { $0 > now ? $0 : nil }
+  }
+
   public func load() async {
     revision += 1
     let reading = revision

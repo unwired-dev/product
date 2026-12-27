@@ -670,6 +670,17 @@ function OnlineResults({
   );
 }
 
+// VoiceOver hears why mail servers could not be searched once the search has settled.
+function useFailureAnnouncement(
+  searching: boolean,
+  failure: string | undefined,
+) {
+  useOutcomeAnnouncement(
+    searching || failure === '' ? undefined : failure,
+    true,
+  );
+}
+
 // Below the results: No Results when neither saved mail nor a complete mail server answer matches,
 // which VoiceOver hears once as it appears and which says alone that the mail servers found
 // nothing, as the frames draw it; otherwise the mail server search. iPhone draws No Results
@@ -683,6 +694,7 @@ export function SearchFooter({
   unlisted,
   scopeName,
   folderName,
+  failure,
 }: {
   readonly search: ReturnType<typeof useInboxSearch>;
   // What search widened to every Inbox covers; undefined while that is unknown, so it has not answered.
@@ -693,6 +705,8 @@ export function SearchFooter({
   readonly unlisted: boolean;
   readonly scopeName: string;
   readonly folderName: string | undefined;
+  // Why mail servers could not be searched, as the list says above their results.
+  readonly failure: string | undefined;
 }) {
   const colors = usePalette();
   const { t } = useLocalization();
@@ -711,6 +725,7 @@ export function SearchFooter({
     !searchIncomplete(search);
   const title = t('search.noResults');
   useOutcomeAnnouncement(noResults ? title : undefined, true);
+  useFailureAnnouncement(search.searching, failure);
   const online = (
     <OnlineResults
       query={query}
