@@ -865,6 +865,30 @@
       try await waitUntil { mobile.destination == .mailbox(store.scope, folder: nil) }
     }
 
+    @Test func theMacReopensAServerFolderNamedLikeGmailsArchiveUntilItIsRemoved() async throws {
+      let store = IMAPFixture()
+      await store.listFolder("ARCHIVED")
+      let worker = MailboxWorker(mailbox: store, profile: "personal")
+      try await worker.refresh(allowBackfill: { false })
+      let connections = [InboxConnection(address: "home@example.org", worker: worker) {}]
+      let folder = MacInbox.Destination.mailbox(store.scope, folder: "ARCHIVED")
+      let first = try #require(MacInbox(profile: "personal", connections: connections))
+      first.go(folder)
+      let opening = Task { await first.observe() }
+      defer { opening.cancel() }
+      try await waitUntil { first.place?.view.folder == "ARCHIVED" }
+
+      let restored = try #require(
+        MacInbox(profile: "personal", connections: connections, restoring: first.place))
+      #expect(restored.destination == folder)
+      let watch = Task { await restored.observe() }
+      defer { watch.cancel() }
+      try await waitUntil { restored.title == "ARCHIVED" }
+      await store.listFolder(nil)
+      try await worker.refresh(allowBackfill: { false })
+      try await waitUntil { restored.destination == .mailbox(store.scope, folder: nil) }
+    }
+
     @Test func openingMicrosoftAllMailReadsNothing() async throws {
       let store = try Outlook()
       defer { Task { await store.close() } }

@@ -21,7 +21,8 @@ Matching start and end times cover the full day. Quiet hours suppress
 new mail alerts and reminders due then. Mail and badge updates continue.
 
 Open a Profile under **Profile Interruptions** to choose how long it stays
-quiet or to end Quiet. An edited row shows **Waiting to sync** until Private
+quiet or to end Quiet. The menu offers 18:00 only while it is still ahead that
+day. An edited row shows **Waiting to sync** until Private
 Sync confirms that field, even after reopening Mail offline. Edits to different
 fields merge automatically. If two devices change the same field, compare the
 values and edit times, then choose which to keep everywhere. If a Quiet period

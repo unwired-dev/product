@@ -24,7 +24,7 @@ struct InvitationTime {
       catalog.text("invitation.dateRange", values: ["start": a, "end": b])
     }
     func describe(_ style: Date.FormatStyle, includeDay: Bool) -> String {
-      func time(_ date: Date) -> String { date.formatted(style.hour().minute()) }
+      func time(_ date: Date) -> String { catalog.clock(date, zone: style.timeZone) }
       func instant(_ date: Date) -> String {
         catalog.text("invitation.dateTime", values: ["date": day(date, style), "time": time(date)])
       }
@@ -94,14 +94,13 @@ struct InvitationTime {
     else { return nil }
     let day = catalog.text(
       "invitation.weekdays_" + ["SU", "MO", "TU", "WE", "TH", "FR", "SA"][weekday - 1])
-    let style = Date.FormatStyle(locale: catalog.locale, timeZone: device).hour().minute()
+    let start = catalog.clock(first, zone: device)
     guard let last else {
-      return catalog.text(
-        "invitation.dateTime", values: ["date": day, "time": first.formatted(style)])
+      return catalog.text("invitation.dateTime", values: ["date": day, "time": start])
     }
     return catalog.text(
       "invitation.timeRange",
-      values: ["date": day, "start": first.formatted(style), "end": last.formatted(style)])
+      values: ["date": day, "start": start, "end": catalog.clock(last, zone: device)])
   }
 }
 
@@ -336,8 +335,7 @@ struct InvitationNotice: Equatable {
       return .init(
         "info.circle", .quiet, text("older"), text("olderDetail"))
     case .sent(let answer):
-      let time = Date(timeIntervalSince1970: (answer.at ?? 0) / 1000)
-        .formatted(Date.FormatStyle(locale: catalog.locale).hour().minute())
+      let time = catalog.clock(Date(timeIntervalSince1970: (answer.at ?? 0) / 1000))
       return .init(
         "checkmark.circle.fill", .accent, text(answer.choice.rawValue),
         imap
