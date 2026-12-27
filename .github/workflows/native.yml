@@ -143,7 +143,7 @@ jobs:
           UNWIRED_PILOT_ARCHIVE_DERIVED_DATA="$RUNNER_TEMP/pilot-archives" \
           UNWIRED_SWIFT_SOURCE_PACKAGES="$HOME/Library/Caches/unwired-swift-packages" \
           ruby apps/apple/check-archives.rb
-      # Same DerivedData folders as the two steps above, so the packages are not built again.
+      # Same DerivedData folders as the two steps above, to reuse their matching package builds.
       - name: Compile the registration and testing apps
         run: |
           UNWIRED_IOS_TESTS_DERIVED_DATA="$RUNNER_TEMP/ios-package-tests" \
