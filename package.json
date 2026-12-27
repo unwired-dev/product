@@ -120,7 +120,7 @@
   },
   "type": "module",
   "scripts": {
-    "build": "env -i PATH=\"$PATH\" HOME=\"$HOME\" TMPDIR=\"${TMPDIR:-/tmp}\" UNWIRED_MOCK_SCENARIO=\"$UNWIRED_MOCK_SCENARIO\" UNWIRED_CONVEX_URL=\"$UNWIRED_CONVEX_URL\" UNWIRED_GOOGLE_CLIENT_ID=\"$UNWIRED_GOOGLE_CLIENT_ID\" UNWIRED_MICROSOFT_CLIENT_ID=\"$UNWIRED_MICROSOFT_CLIENT_ID\" vp run --filter './apps/*' build",
+    "build": "env -i PATH=\"$PATH\" HOME=\"$HOME\" TMPDIR=\"${TMPDIR:-/tmp}\" ${UNWIRED_MOCK_SCENARIO+UNWIRED_MOCK_SCENARIO=\"$UNWIRED_MOCK_SCENARIO\"} ${UNWIRED_CONVEX_URL+UNWIRED_CONVEX_URL=\"$UNWIRED_CONVEX_URL\"} ${UNWIRED_GOOGLE_CLIENT_ID+UNWIRED_GOOGLE_CLIENT_ID=\"$UNWIRED_GOOGLE_CLIENT_ID\"} ${UNWIRED_MICROSOFT_CLIENT_ID+UNWIRED_MICROSOFT_CLIENT_ID=\"$UNWIRED_MICROSOFT_CLIENT_ID\"} vp run --filter './apps/*' build",
     "changeset": "changeset",
     "check-types": "vp run -r --cache check-types",
     "design-judge:diff": "node scripts/design-judge-diff.mjs",
