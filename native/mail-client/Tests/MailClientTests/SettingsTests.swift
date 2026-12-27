@@ -1112,6 +1112,10 @@ private final class Receiver: URLProtocol, @unchecked Sendable {
   await editor.save(perform: perform, exited: { false })?.value
   #expect(editor.failed && editor.document.blocks.text == "First")
 
+  // Choosing the row that is already open keeps the edit for Retry.
+  editor.save(selecting: editor.selected, perform: perform, exited: { false })
+  #expect(editor.failed)
+
   offline = false
   stored = (Draft.paragraphs("Second device"), 2)
   editor.refresh()
@@ -1222,10 +1226,15 @@ private final class Receiver: URLProtocol, @unchecked Sendable {
     let list = WritingSettings(sample: store).list("default")
     await list.load()
     device.busy = true
-    device.beforeAcquire = { device.busy = false }
+    var held: CheckedContinuation<Void, Never>?
+    device.beforeAcquire = { await withCheckedContinuation { held = $0 } }
     list.choose(.previewLines(3))
-    try await waitUntil { list.failed || !device.busy }
+    try await waitUntil { list.failed || held != nil }
     #expect(!list.failed)
+    #expect(try device.open(.inbox, account: "account").document == nil)
+    device.busy = false
+    device.beforeAcquire = nil
+    held?.resume()
     try await waitUntil {
       try await store.selection(.previewLines, profile: "default").choice == .previewLines(3)
     }

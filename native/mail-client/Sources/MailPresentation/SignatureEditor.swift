@@ -74,7 +74,8 @@ import SwiftUI
   ) -> Task<Void, Never>? {
     guard !saving else { return nil }
     guard let selected, let original, dirty else {
-      if let next { select(next) }
+      // The row of a refused edit keeps that edit for Retry.
+      if let next, refused == nil || next.id != self.selected?.id { select(next) }
       return nil
     }
     saving = true

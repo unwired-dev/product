@@ -304,7 +304,13 @@ extension InterfaceCatalog {
         if let entry = request, entry.state == .waiting {
           Button(scene.catalog.text("native.undo")) {
             perform {
-              try await scene.outbox?.undoRequest(entry, profile: scene.connection.profile)
+              do {
+                try await scene.outbox?.undoRequest(entry, profile: scene.connection.profile)
+              } catch {
+                // A stale request cannot be undone. After any other failure, Undo can be tried again.
+                if error as? DraftFailure != .stale { request = entry }
+                throw error
+              }
             }
           }
         }
