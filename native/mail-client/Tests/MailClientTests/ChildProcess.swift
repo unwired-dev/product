@@ -8,7 +8,7 @@
   extension Process {
     /// Starts the child and returns a stream that gives its exit status once. The stream keeps the
     /// status for a wait that starts after the exit. Cancelling the wait or releasing the stream
-    /// ends the child.
+    /// asks the child to stop with SIGTERM and does not wait for it.
     func start() throws -> AsyncStream<Int32> {
       let (statuses, status) = AsyncStream.makeStream(of: Int32.self)
       terminationHandler = {
@@ -21,30 +21,24 @@
       return statuses
     }
 
-    /// Starts the child, writes `input` to it, and returns its exit status and standard output.
+    /// Runs the child with `input` as its standard input, and returns its exit status and standard
+    /// output. Files carry both: a pipe can block the writer, kill this process with SIGPIPE when
+    /// the child exits early, or stay open in a grandchild.
     nonisolated(nonsending) func finish(
-      input: Data? = nil
+      input: Data = Data()
     ) async throws -> (status: Int32, output: Data) {
-      let stdin = Pipe(), stdout = Pipe()
-      let (chunks, chunk) = AsyncStream.makeStream(of: Data.self)
-      stdout.fileHandleForReading.readabilityHandler = {
-        let data = $0.availableData
-        guard data.isEmpty else {
-          chunk.yield(data)
-          return
-        }
-        $0.readabilityHandler = nil
-        chunk.finish()
+      try Task.checkCancellation()
+      let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+      defer { try? FileManager.default.removeItem(at: folder) }
+      let stdin = folder.appending(path: "stdin"), stdout = folder.appending(path: "stdout")
+      try input.write(to: stdin)
+      try Data().write(to: stdout)
+      standardInput = try FileHandle(forReadingFrom: stdin)
+      standardOutput = try FileHandle(forWritingTo: stdout)
+      for await status in try start() where !Task.isCancelled {
+        return (status, try Data(contentsOf: stdout))
       }
-      standardOutput = stdout
-      if input != nil { standardInput = stdin }
-      let statuses = try start()
-      if let input {
-        try stdin.fileHandleForWriting.write(contentsOf: input)
-        try stdin.fileHandleForWriting.close()
-      }
-      let output = await chunks.reduce(into: Data()) { $0.append($1) }
-      for await status in statuses where !Task.isCancelled { return (status, output) }
       throw CancellationError()
     }
   }

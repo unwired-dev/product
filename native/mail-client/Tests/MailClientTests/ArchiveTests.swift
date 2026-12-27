@@ -1268,7 +1268,7 @@
     #expect(reply.body.contains("UNREAD"))
   }
 
-  @Test func archiveAcrossRestart() async throws {
+  @Test(.hangLimit) func archiveAcrossRestart() async throws {
     let root = URL(filePath: #filePath).deletingLastPathComponent()
       .appending(path: "../../../..").standardizedFileURL
     let fixture = root.appending(path: "native/mail-client/Tests/Fixtures/archive-v1.json")

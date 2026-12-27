@@ -1120,9 +1120,9 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
 #if os(macOS)
   // The rollback client must be able to read a Swift admission, including
   // its nested MIME and exact asset offsets, without rendering it again.
-  @Test(arguments: [true, false]) @MainActor func maintainedClientReadsSwiftAdmission(graph: Bool)
-    async throws
-  {
+  @Test(.hangLimit, arguments: [true, false]) @MainActor func maintainedClientReadsSwiftAdmission(
+    graph: Bool
+  ) async throws {
     let vault = DeliveryFixture()
     let repository = DraftRepository(vault)
     let outbox = OutboxProcessor(repository, delivery: vault, now: { 0 })

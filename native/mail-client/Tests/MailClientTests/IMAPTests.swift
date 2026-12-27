@@ -1316,7 +1316,7 @@ func idleRefreshesReminderPreferencesBeforeReconciliation() async throws {
 #if os(macOS)
   // Rollback must preserve the no-replay marker and the exact COPYUID even
   // if the maintained client is the next process to open the document.
-  @Test func imapRollbackReadsTheInterruptedCopy() async throws {
+  @Test(.hangLimit) func imapRollbackReadsTheInterruptedCopy() async throws {
     let store = IMAPFixture()
     await store.useCopy()
     let worker = MailboxWorker(mailbox: store, profile: "personal")

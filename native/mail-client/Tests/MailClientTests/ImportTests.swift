@@ -4,7 +4,7 @@
 
   // Swift can see transitive modules even when they aren't declared as direct dependencies.
   // Ask the compiler about each platform so attributes and scoped imports are handled too.
-  @Test(arguments: ["macosx", "iphoneos", "iphonesimulator"], ["Debug", "Release"])
+  @Test(.hangLimit, arguments: ["macosx", "iphoneos", "iphonesimulator"], ["Debug", "Release"])
   func directImports(sdk: String, configuration: String) async throws {
     let root = URL(filePath: #filePath).deletingLastPathComponent()
       .appending(path: "../../../..").standardizedFileURL
