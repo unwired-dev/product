@@ -68,6 +68,7 @@ public enum SessionState: Sendable, Equatable {
 // in custody across the steps of one command.
 @MainActor public protocol SessionOperations: PrivateSyncOperations {
   func state() throws -> SessionState
+  func drafts(account: MailboxScope.Account) throws -> any DraftOperations
   func checkRevocation() async throws
   func beginRestoration() async
   func beginCommand() throws
