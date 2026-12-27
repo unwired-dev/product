@@ -28,6 +28,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # Changesets reads the commit that added each changeset. On a shallow
+          # clone it fetches 50 commits at a time and can outlast the timeout.
+          fetch-depth: 0
       - uses: ./.github/actions/setup-node-workspace
       - name: Install workspace dependencies
         run: bun install --frozen-lockfile
