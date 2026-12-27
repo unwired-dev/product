@@ -63,6 +63,7 @@ journey=${2:-testIndependentWindowsCloseReopenAndQuit}
 allowance=120
 [[ "$journey" == testWarmCachePerformance ]] && allowance=1200
 [[ "$journey" == testTypingResponse ]] && allowance=600
+[[ "$journey" == testSwiftPilotPerformance ]] && allowance=600
 [[ "$journey" == testKeyboardAndAccessibility* ]] && allowance=600
 [[ "$journey" == testMailProfileIsolation ]] && allowance=600
 [[ "$journey" == testImapSpamAndTrashFolders* ]] && allowance=600

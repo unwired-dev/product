@@ -114,6 +114,8 @@ struct DesktopContent: View {
     }
     .onChange(of: current.map(ObjectIdentifier.init), initial: true) { host.connect(current) }
     .task(id: host.inbox == nil) {
+      // The yield alone can return before the first pass, which then builds the whole window.
+      CATransaction.flush()
       await Task.yield()
       built = host.inbox != nil
     }

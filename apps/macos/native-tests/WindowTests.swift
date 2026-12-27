@@ -5208,7 +5208,6 @@ final class WindowTests: XCTestCase {
     let app = XCUIApplication(url: url)
     app.launchArguments += ["-ApplePersistenceIgnoreState", "YES"]
     app.launchEnvironment["UNWIRED_LIFECYCLE_PATH"] = evidence.path
-    app.launch()
     addTeardownBlock { if app.state != .notRunning { app.terminate() } }
     let window = app.windows.firstMatch
     func row(_ subject: String) -> XCUIElement {
@@ -5216,8 +5215,19 @@ final class WindowTests: XCTestCase {
     }
     let outlook = row("Outlook update 001")
     let gmail = row("Gmail update 001")
-    XCTAssertTrue(outlook.waitForExistence(timeout: 90))
-    XCTAssertTrue(gmail.exists)
+    // XCUITest evaluates its queries on the app's main thread, and the first one in a new window can
+    // block it for over 100 ms (#4714). The stall check reads launches that nothing queries.
+    var quiet = [ClosedRange<Double>]()
+    func launchQuietly(for seconds: Double) {
+      app.terminate()
+      let start = uptime()
+      app.launch()
+      Thread.sleep(forTimeInterval: seconds)
+      quiet.append(start...uptime())
+      XCTAssertTrue(outlook.exists && gmail.exists, "The list came after the stall check")
+    }
+    // The first launch fills the cache before it builds the Inbox.
+    launchQuietly(for: 10)
 
     var groups = [PerformanceGroup]()
     func measure(_ name: String, _ count: Int, _ sample: (Int) -> (Double, Double)) {
@@ -5234,6 +5244,8 @@ final class WindowTests: XCTestCase {
       // The sidebar joins the window after the list.
       return (start, until(outlook, from: start, and: gmail, window.buttons["All Inboxes"]))
     }
+
+    for _ in 0..<10 { launchQuietly(for: 3) }
 
     let views = [
       "Inbox. In casey@example.invalid", "Inbox. In other@example.invalid", "All Inboxes",
@@ -5286,14 +5298,12 @@ final class WindowTests: XCTestCase {
     }
     let events = try String(contentsOf: evidence, encoding: .utf8).split(separator: "\n")
       .map { try JSONDecoder().decode(Event.self, from: Data($0.utf8)) }
-    let launches = events.split(omittingEmptySubsequences: false) { $0.event == "launch" }
-    for launch in launches.dropFirst() {
+    for launch in quiet {
+      let events = events.filter { launch.contains($0.uptime) }
       let bootstrap = try XCTUnwrap(
-        launch.first { $0.event == "bootstrap" }?.uptime, "A launch recorded no bootstrap")
-      let click = launch.first { $0.event == "mouse-down" }?.uptime ?? .infinity
-      let stalls = launch.filter {
-        $0.event == "stall" && $0.uptime < click
-          && $0.uptime + $0.milliseconds - max($0.uptime, bootstrap) >= 100
+        events.first { $0.event == "bootstrap" }?.uptime, "A launch recorded no bootstrap")
+      let stalls = events.filter {
+        $0.event == "stall" && $0.uptime + $0.milliseconds - max($0.uptime, bootstrap) >= 100
       }
       XCTAssertEqual(stalls.map(\.milliseconds), [], "Stall after bootstrap")
     }
