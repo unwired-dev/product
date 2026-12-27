@@ -1063,7 +1063,9 @@ struct InboxFilter: Equatable {
     case .sendingIdentities:
       showSendingIdentities = true
       account = true
-    case .drafts: draftList = true
+    case .drafts:
+      draftList = true
+      drafts.requestSync()
     case .draft(let id, let refused): open(id: id, refused: refused)
     case .outbox:
       inbox.closeReader()
