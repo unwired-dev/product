@@ -320,6 +320,11 @@ mail server** for a reviewed provider, **The mail server** for any other.
   provider refuses it, the mailbox needs signing in or the device is offline, keeps
   **Delivery unknown**, because it says nothing about the first one
   ([#4730](https://github.com/unwired-dev/product/issues/4730)).
+  The device keeps one saved response for each revision, so a second response replaces the
+  first one before it is sent, and a failed one puts it back. If that last save fails too,
+  or the app stops before it, the card still shows **Delivery unknown**, but **Check Again**
+  can no longer find the first response. Keeping both needs a new stored format
+  ([#4756](https://github.com/unwired-dev/product/issues/4756)).
 - VoiceOver hears each status change once, since iOS ignores live regions. In the
   Swift client it hears how each action ends, also when delivery stays unknown, and
   any later change that the card shows, but not the status that the card opens with.
