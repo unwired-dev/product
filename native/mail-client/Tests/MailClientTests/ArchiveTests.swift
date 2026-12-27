@@ -71,18 +71,14 @@
     let expected: [String: Observation]
   }
 
-  private func maintained(in root: URL) throws -> [Observation] {
+  private func maintained(in root: URL) async throws -> [Observation] {
     let process = Process()
     process.executableURL = URL(filePath: "/usr/bin/env")
     process.currentDirectoryURL = root
     process.arguments = ["node", "packages/mail-core/scripts/replay-archive.ts"]
-    let pipe = Pipe()
-    process.standardOutput = pipe
-    try process.run()
-    let data = pipe.fileHandleForReading.readDataToEndOfFile()
-    process.waitUntilExit()
-    try #require(process.terminationStatus == 0)
-    return try JSONDecoder().decode([Observation].self, from: data)
+    let (status, output) = try await process.finish()
+    try #require(status == 0)
+    return try JSONDecoder().decode([Observation].self, from: output)
   }
 
   // Synthetic messages only. Reopen the file (including the revision) on every read.
@@ -1278,7 +1274,7 @@
     let fixture = root.appending(path: "native/mail-client/Tests/Fixtures/archive-v1.json")
     let trace = try JSONDecoder().decode(Trace.self, from: Data(contentsOf: fixture))
     try #require(trace.version == 1)
-    let baseline = try maintained(in: root)
+    let baseline = try await maintained(in: root)
     var replay: [Observation] = []
     var recoveredOfflineArchive = false
     var reconciledLostUndo = false

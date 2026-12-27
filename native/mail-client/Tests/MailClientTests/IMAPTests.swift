@@ -1347,17 +1347,9 @@ func idleRefreshesReminderPreferencesBeforeReconciliation() async throws {
       process.stdout.write(Effect.runSync(encodeDocument(document)))
       """,
     ]
-    let input = Pipe()
-    let output = Pipe()
-    process.standardOutput = output
-    process.standardInput = input
-    try process.run()
-    try input.fileHandleForWriting.write(contentsOf: Data(text.utf8))
-    try input.fileHandleForWriting.close()
-    let rewritten = String(
-      decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-    process.waitUntilExit()
-    #expect(process.terminationStatus == 0)
+    let (status, output) = try await process.finish(input: Data(text.utf8))
+    #expect(status == 0)
+    let rewritten = String(decoding: output, as: UTF8.self)
     let moved = IMAPFixture(profile: "work")
     _ = try await moved.commit(document: rewritten, expectedRevision: moved.read().revision)
     let other = MailboxWorker(mailbox: moved, profile: "work")
