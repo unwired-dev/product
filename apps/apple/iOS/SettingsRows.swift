@@ -52,7 +52,8 @@
             Image(systemName: icon)
               .font(iconFont)
               .foregroundStyle(colors.ink).frame(width: regular ? 20 : 22)
-              .accessibilityHidden(true)
+              // The icon keeps its size while the name grows, as in Mailboxes.
+              .dynamicTypeSize(.large).accessibilityHidden(true)
           }
           VStack(alignment: .leading, spacing: 2) {
             Text(title).lineHeight(regular ? nil : .multiple(factor: 22 / 17))
