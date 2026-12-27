@@ -1244,7 +1244,7 @@
             #else
               Image(systemName: "person.fill").foregroundStyle(MailColors.brandOnDeep)
             #endif
-          }.accessibilityHidden(true)
+          }.dynamicTypeSize(.large).accessibilityHidden(true)
         VStack(alignment: .leading, spacing: 3) {
           Text(name).font(
             regular
