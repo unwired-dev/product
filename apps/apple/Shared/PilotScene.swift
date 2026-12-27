@@ -474,9 +474,6 @@ import SwiftUI
         }
         do {
           let account = session.account
-          if restoring {
-            synchronizeSettings()
-          }
           let stores = try stores(session, adapter)
           if refresh?.matches(account: account, scopes: stores.map(\.scope)) == true { return }
           let outbox = try coordinator.outbox {
@@ -530,13 +527,15 @@ import SwiftUI
     private var settings: Task<Void, Never>?
     private var settingsDue = false
 
-    /// Mail opens with the saved settings meanwhile. An activation during a pass starts another one
-    /// after it, which sends the edits made since.
+    /// Runs after the mailboxes open with the saved settings. An activation during a pass starts
+    /// another one after it, which sends the edits made since.
     private func synchronizeSettings() {
       settingsDue = true
       guard settings == nil else { return }
       settings = Task {
         defer { settings = nil }
+        // Publishing holds the session gate during its network waits, so saved mail reads first.
+        await refresh?.updateNotifications()
         while settingsDue {
           settingsDue = false
           guard let adapter, let account = currentAccount else { return }
@@ -552,15 +551,23 @@ import SwiftUI
             Task { await model.refresh() }
             if let reading, reading.account == account { await reading.model.refresh() }
           }
-          guard active, !settingsDue else { continue }
-          // Publishing can show that another device moved a mailbox, which needs a new runtime.
-          if outdated { reactivate(); continue }
-          #if os(iOS)
-            publish()
-          #else
-            refreshAssistance()
-          #endif
-          // Alerts that are already scheduled follow the new Quiet Schedule.
+          // Publishing can show that another device moved a mailbox, which needs a new runtime. As
+          // the old one loses its Outbox, its activation first ends, outside this pass.
+          if active, stale {
+            Task {
+              await activation?.value
+              if stale { refreshForeground(restoring: false) }
+            }
+            continue
+          }
+          if active {
+            #if os(iOS)
+              publish()
+            #else
+              refreshAssistance()
+            #endif
+          }
+          // Alerts that are already scheduled follow the new Quiet Schedule, also in the background.
           await refresh?.updateNotifications()
         }
       }
@@ -608,8 +615,11 @@ import SwiftUI
 
     /// Whether the runtime misses a new password. After another change it cannot keep its Outbox, so
     /// a running activation first waits for the answers to the messages that it is sending.
-    private var outdated: Bool {
-      guard let refresh, refresh.outbox.isCurrent, let adapter,
+    private var outdated: Bool { refresh?.outbox.isCurrent == true && stale }
+
+    /// Whether the runtime was made for other mailboxes or Profiles than the saved ones.
+    private var stale: Bool {
+      guard let refresh, let adapter,
         case .account(let session) = try? adapter.state(),
         let stores = try? stores(session, adapter)
       else { return false }
@@ -627,6 +637,7 @@ import SwiftUI
         #else
           refreshAssistance()
         #endif
+        if restoring, active { synchronizeSettings() }
         guard prepared != nil else { return }
         while active, !Task.isCancelled, let current = refresh {
           if restoring || !current.active { await current.resumeDelivery(foreground: true) }

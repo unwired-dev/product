@@ -286,8 +286,9 @@ protected registration for pending Profile names and styles, the maintained encr
 documents and the existing opaque Private Sync identifiers. Opening a destination
 reads locally. Foreground activation in the registration build retries publication
 after it opens the mailboxes, so saved mail never waits for settings. Lists, Quiet and
-notifications use the saved settings until that pass ends. A list reads again if the pass
-changes which mailboxes it shows, and scheduled reminders follow the new Quiet Schedule.
+notifications use the saved settings until that pass ends. A list without an open message
+reads again if the pass changes which mailboxes it shows, and scheduled reminders follow
+the new Quiet Schedule. A mailbox that moved to another Profile gets a new runtime.
 File transfers release the session gate during network waits and recheck the local
 revision before saving. A conflicting write defers that step while other files
 continue. Profile names and styles publish last, because that holds the session gate.

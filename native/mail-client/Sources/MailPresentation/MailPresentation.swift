@@ -465,11 +465,11 @@ import Observation
   @ObservationIgnored private var listed: (profile: String, scopes: Set<MailboxScope>)?
 
   /// Whether the saved settings now show other mailboxes, as when a sync brings another device's
-  /// choice after the list opened.
+  /// choice after the list opened. An open message keeps its list, as reading it again closes both.
   func listsOtherMailboxes() async -> Bool {
     guard let listed,
       let eligible = try? await preferences?.visibleInboxes(workers, profile: listed.profile),
-      let current = self.listed, current == listed
+      let current = self.listed, current == listed, selection == nil
     else { return false }
     return Set(eligible.map(\.scope)) != current.scopes
   }

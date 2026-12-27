@@ -475,8 +475,12 @@ struct MailWindow<Document: View, Settings: View>: View {
     .tint(colors.primary)
     .task(id: listSettings.map(ObjectIdentifier.init)) { await listSettings?.load() }
     .onReceive(NotificationCenter.default.publisher(for: PreferenceStore.inboxChanged)) { _ in
-      let current = model
-      Task { if await current.listsOtherMailboxes(), model === current { attempt += 1 } }
+      Task {
+        #if os(iOS)
+          await mobile?.readHidden()
+        #endif
+        if await model.listsOtherMailboxes() { attempt += 1 }
+      }
     }
     #if os(iOS)
       .onReceive(

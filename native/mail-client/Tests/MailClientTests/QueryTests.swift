@@ -1494,6 +1494,10 @@ func closingDuringPeerOpenStillRevokesOtherWindows() async throws {
     try await vault.push(
       .inbox, account: account.id, profile: "personal", document: remote, over: nil))
   try await store.synchronize(.inbox, profile: "personal")
+  // Reading the list again would close an open message.
+  model.select(model.snapshot?.rows.first?.id)
+  #expect(await !model.listsOtherMailboxes())
+  model.select(nil)
   #expect(await model.listsOtherMailboxes())
   observing.cancel()
   observing = Task { await model.observe(profile: "personal") }
