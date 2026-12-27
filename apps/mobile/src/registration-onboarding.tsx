@@ -6,9 +6,9 @@ import type {
 import type { ReactNode } from 'react';
 
 import { useState, useSyncExternalStore } from 'react';
-import { ActivityIndicator, Text } from 'react-native';
+import { ActivityIndicator } from 'react-native';
 
-import { Button } from './design.tsx';
+import { AnnouncedAlert, Button } from './design.tsx';
 import { PrivacyAccess } from './error-reporting.tsx';
 import { ImapForm } from './imap-setup.tsx';
 import { LanguageSelector } from './language-selector.tsx';
@@ -86,11 +86,9 @@ function SignedOutContent({
         <ActivityIndicator accessibilityLabel={t('registration.connecting')} />
       ) : null}
       {failed ? (
-        <Text
-          accessibilityRole="alert"
-          style={[styles.text, { color: colors.textPrimary }]}>
+        <AnnouncedAlert style={[styles.text, { color: colors.textPrimary }]}>
           {t('registration.setupFailed')}
-        </Text>
+        </AnnouncedAlert>
       ) : null}
       {actions.retry ? (
         <Button

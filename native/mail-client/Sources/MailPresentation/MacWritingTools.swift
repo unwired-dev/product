@@ -250,6 +250,7 @@
           prompt: Text(catalog.text("assistance.generatePrompt")).foregroundStyle(colors.secondary),
           axis: .vertical
         )
+        .accessibilityLabel(catalog.text("assistance.generatePromptLabel"))
         .textFieldStyle(.plain).lineLimit(2, reservesSpace: true).font(.callout)
         .focused($focused).onSubmit(generate)
         Button(action: generate) { Text(catalog.text("assistance.generateAction")).font(.callout) }

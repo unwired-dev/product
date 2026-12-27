@@ -10,6 +10,8 @@ import { createSyntheticGmail } from '@private-email/mail-core/testing/gmail-mai
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { useState } from 'react';
 
+import { languageStorage } from '../src/language-storage.ts';
+import { localization } from '../src/localization.ts';
 import { InboxProvider, MailboxScope, ProfileScope } from '../src/mailbox.tsx';
 import { MessageBody } from '../src/message-body.tsx';
 import { AccountContext } from '../src/registration-gate.tsx';
@@ -23,6 +25,12 @@ const oneClick = {
   'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
 };
 const receivedAt = Date.UTC(2026, 10, 20, 9);
+// The list's stored request, without when it was sent.
+const record = {
+  profile,
+  identity: 'newsletter.alza.example',
+  list: 'Alza.cz newsletter',
+};
 
 type Menu = ReturnType<typeof useUnsubscribeMenu>['items'];
 
@@ -266,6 +274,66 @@ describe('the reader’s one-click Unsubscribe', () => {
     await screen.findByText('Unsubscribe request sent');
     expect(screen.queryByRole('button', { name: 'Unsubscribe' })).toBeNull();
     expect(requests).toStrictEqual([profile]);
+  });
+
+  it('keeps a request found sent meanwhile over a late failure', async () => {
+    expect.hasAssertions();
+    const request = deferred<UnsubscribeOutcome>();
+    const { show } = await opened({
+      count: 2,
+      outcomes: [() => request.promise],
+      stored: [
+        Promise.resolve(undefined),
+        Promise.resolve(undefined),
+        Promise.resolve({ ...record, sentAt: receivedAt }),
+      ],
+    });
+    await screen.findByRole('button', { name: 'Unsubscribe…' });
+    await press('Unsubscribe…');
+    await press('Unsubscribe');
+    await show(1);
+    await show(0);
+    await screen.findByText('Unsubscribe request sent');
+    await act(() => {
+      request.resolve('failed');
+    });
+    expect(screen.getByText('Unsubscribe request sent')).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: 'Try Again' })).toBeNull();
+  });
+
+  it('shows the newest stored request’s date, ending the sentence once where dates end in a period', async () => {
+    expect.hasAssertions();
+    jest.spyOn(languageStorage, 'getSettings').mockResolvedValueOnce({
+      ...languageStorage.initial,
+      locale: 'cs-CZ',
+    });
+    await act(localization.refresh);
+    try {
+      const { show } = await opened({
+        count: 2,
+        stored: [
+          Promise.resolve({ ...record, sentAt: receivedAt }),
+          Promise.resolve(undefined),
+          Promise.resolve({
+            ...record,
+            sentAt: receivedAt + 6 * 24 * 60 * 60 * 1000,
+          }),
+        ],
+      });
+      const sentence = async () => {
+        const { props } = await screen.findByText(/^To Alza\.cz/u);
+        return props.children;
+      };
+      const first = await sentence();
+      await show(1);
+      await show(0);
+      expect([first, await sentence()]).toStrictEqual([
+        'To Alza.cz on 20. 11. If their mail keeps coming after 14 days, you can try again.',
+        'To Alza.cz on 26. 11. If their mail keeps coming after 14 days, you can try again.',
+      ]);
+    } finally {
+      await act(localization.refresh);
+    }
   });
 
   it('shows a late result only on the message it was sent from', async () => {

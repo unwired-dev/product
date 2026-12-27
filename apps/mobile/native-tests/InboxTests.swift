@@ -8502,7 +8502,7 @@ final class InboxTests: XCTestCase {
     waitUntil({ (body.value as? String)?.lowercased().contains("seats") == true }, timeout: 30)
     let typed = try XCTUnwrap(body.value as? String)
     app.typeKey("\n", modifierFlags: .command)
-    XCTAssertTrue(app.staticTexts["Add a recipient before sending."].waitForExistence(timeout: 30))
+    XCTAssertTrue(app.staticTexts["Add a recipient to send."].waitForExistence(timeout: 30))
     XCTAssertTrue(body.exists, "Command-Return sent a Draft without a recipient")
     XCTAssertEqual(body.value as? String, typed, "Command-Return typed into the body")
     attachScreen("Draft editor page Command-Return without a recipient", of: app, to: self)

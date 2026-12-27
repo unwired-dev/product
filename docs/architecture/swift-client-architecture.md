@@ -1168,6 +1168,8 @@ The [sign-in UI test](../../apps/apple/Tests/PilotSignInTests.swift) runs on
 iPhone and iPad. It returns from Sign In to Welcome, then signs in and checks that
 Add This Device replaces Sign In. It launches with `-MobileFixture signin`, which
 opens the `signin` fixture below without another project.
+The [launch test](../../apps/apple/Tests/PilotLaunchTests.swift) keeps the CPU busy with
+150 threads and checks that the Inbox opens on iPhone within six seconds of the launch.
 The [composer accessibility test](../../apps/apple/Tests/PilotComposerAccessibilityTests.swift)
 audits the composer for controls without a name, before and after it has a recipient.
 Run one test with `-only-testing:PilotReadingTests/<class>`, the
