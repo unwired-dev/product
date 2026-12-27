@@ -478,7 +478,7 @@ extension MailboxWorker {
 
   func dispatchTransfers() async throws {
     guard readsSource else { return }
-    for item in try await read().1.transfers ?? [] where !item.isBlocked {
+    for item in try await readAgain().1.transfers ?? [] where !item.isBlocked {
       guard let target = TransferPeers.shared.worker(item.destination) else {
         // An unreachable destination counts as a failed attempt, so the move can block for the
         // person to retry or discard instead of hiding the message indefinitely.

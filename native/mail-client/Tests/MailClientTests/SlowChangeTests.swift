@@ -78,6 +78,25 @@ import Testing
     }
   }
 
+  // #4615: another change saved while the mailbox reads what to send is no failure to send. Each
+  // case overtakes another of the reads that sending one Archive makes.
+  @Test(arguments: 0...5) func aSaveDuringTheSendIsNoFailure(earlierReads: Int) async throws {
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    let inbox = try await worker.open(profile: "personal")
+    let rows = try await worker.historyPage(0, in: inbox)
+    let archived = try #require(rows.first { $0.message.id == "1" })
+    let other = try #require(rows.first { $0.message.id == "2" })
+    try await worker.organize(.archive, archived, in: inbox)
+    await gmail.overtakeReads(after: earlierReads) { _ in
+      do { try await worker.organize(.star, other, in: inbox) } catch { Issue.record(error) }
+    }
+    try await worker.reconnect()
+    #expect(await !gmail.state("1").contains("INBOX"))
+    #expect(await gmail.state("2").contains("STARRED"))
+    #expect(try await worker.read().1.pending?.isEmpty != false)
+  }
+
   @Test(arguments: [false, true]) func savingShowsTheArchiveAtOnce(failing: Bool) async throws {
     let (model, observing) = try await open()
     defer { observing.cancel() }

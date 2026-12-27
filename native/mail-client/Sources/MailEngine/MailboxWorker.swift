@@ -582,6 +582,15 @@ public actor MailboxWorker {
 
   /// Nil when the mailbox cannot be read now. Throws only when this device was removed.
   func readable() async throws -> (MailboxDocument, InboxState)? {
+    do { return try await readAgain() } catch {
+      if error as? MailboxFailure == .deviceRevoked { throw error }
+      return nil
+    }
+  }
+
+  /// Reads the mailbox again whenever a commit overtakes the read, so that another change saved
+  /// meanwhile does not fail the caller.
+  func readAgain() async throws -> (MailboxDocument, InboxState) {
     var conflicts = 0
     while true {
       let started = latest.revision
@@ -590,9 +599,6 @@ public actor MailboxWorker {
       {
         // Commits such as a provider's replies can overtake the read many times.
         conflicts += 1
-      } catch {
-        if error as? MailboxFailure == .deviceRevoked { throw error }
-        return nil
       }
     }
   }
@@ -1131,7 +1137,7 @@ public actor MailboxWorker {
   func dispatch(_ recovery: (UUID, Recovery)?, transfers: Bool = true) async throws {
     var recovery = recovery
     if let (id, action) = recovery {
-      let (base, state) = try await read()
+      let (base, state) = try await readAgain()
       guard !base.cacheOnly else { throw MailboxFailure.unavailable }
       if let transfer = state.transfers?.first(where: { $0.id == id && $0.isBlocked }) {
         try await recoverTransfer(transfer, action)
@@ -1148,7 +1154,7 @@ public actor MailboxWorker {
     // A manual retry authorizes one additional write, never a new automatic budget.
     while true {
       try Task.checkCancellation()
-      let (base, state) = try await read()
+      let (base, state) = try await readAgain()
       publish(state, revision: base.revision, cacheOnly: base.cacheOnly)
       if let (id, _) = recovery {
         guard !base.cacheOnly, let head = state.pending?.first, head.id == id, head.count >= 5
@@ -1244,7 +1250,7 @@ public actor MailboxWorker {
             current.pending?[0].attempts.append(attempt)
           }
           head.attempts.append(attempt)
-          let (saved, prepared) = try await read()
+          let (saved, prepared) = try await readAgain()
           guard !saved.cacheOnly else { throw MailboxFailure.invalidated }
           try requireHead(head, prepared)
           observed = prepared
@@ -2301,7 +2307,8 @@ extension MailboxWorker {
   private func dispatchIMAP(_ imap: IMAPReader, _ recovery: (UUID, Recovery)?) async throws {
     if let (token, recovery) = recovery {
       guard let blockedMove, token == blockedMove.token,
-        let head = try await read().1.imap?.pending?.first, head.id == blockedMove.id, head.blocked
+        let head = try await readAgain().1.imap?.pending?.first, head.id == blockedMove.id,
+        head.blocked
       else { throw MailboxFailure.invalidated }
       if recovery == .retry {
         let answer = try await imap.recheck(head)
@@ -2318,7 +2325,7 @@ extension MailboxWorker {
     }
     while true {
       try Task.checkCancellation()
-      let (base, state) = try await read()
+      let (base, state) = try await readAgain()
       publish(state, revision: base.revision, cacheOnly: base.cacheOnly)
       guard !base.cacheOnly else { return }
       guard let head = state.imap?.pending?.first else {

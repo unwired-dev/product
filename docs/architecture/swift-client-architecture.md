@@ -732,6 +732,8 @@ A change has two waits, and only the first holds back the next command:
    refuses that command as `invalidated` or `conflict`, and the coordinator runs it again
    on the new list if the message still offers it, also when that list no longer shows the
    message or a search has closed the list. A refusal returns only its own message.
+   Another save can also overtake a read the mailbox makes while it sends. The mailbox then
+   reads again and keeps sending, so the change neither fails nor waits for the next refresh.
    A move to another connection is the exception: it cannot queue behind the message's
    own unsent change, so its first wait also covers sending that change.
 
