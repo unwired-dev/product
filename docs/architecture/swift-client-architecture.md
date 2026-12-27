@@ -1172,6 +1172,9 @@ The [launch test](../../apps/apple/Tests/PilotLaunchTests.swift) keeps the CPU b
 150 threads and checks that the Inbox opens on iPhone within six seconds of the launch.
 The [composer accessibility test](../../apps/apple/Tests/PilotComposerAccessibilityTests.swift)
 audits the composer for controls without a name, before and after it has a recipient.
+The [editor accessibility test](../../apps/apple/Tests/PilotEditorAccessibilityTests.swift)
+runs on iPad only. It audits Delete in Signatures and New Template in Templates for touch
+size and contrast, in Light and Dark.
 Run one test with `-only-testing:PilotReadingTests/<class>`, the
 [native validation guide](../agents/native-validation.md) and the simulator's
 UDID in `DEVICE_ID`.

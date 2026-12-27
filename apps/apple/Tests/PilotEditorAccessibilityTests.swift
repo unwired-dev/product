@@ -20,6 +20,10 @@ final class PilotEditorAccessibilityTests: XCTestCase {
         row.tap()
         let button = app.buttons[action].firstMatch
         XCTAssertTrue(button.waitForExistence(timeout: 10))
+        let capture = XCTAttachment(screenshot: app.screenshot())
+        capture.name = "\(page) \(appearance == .dark ? "Dark" : "Light"), \(action) \(button.frame)"
+        capture.lifetime = .keepAlways
+        add(capture)
         XCTAssertGreaterThanOrEqual(button.frame.height, page == "Templates" ? 44 : 32)
         try app.performAccessibilityAudit(for: [.contrast, .hitRegion]) { issue in
           issue.element?.label != action
