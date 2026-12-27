@@ -2076,9 +2076,7 @@ describe('mac window selection with the shared mock mailbox', () => {
       native,
       press: async (times: number) => {
         for (let time = 0; time < times; time += 1) {
-          // oxlint-disable-next-line no-await-in-loop -- Each press follows the last.
           await fireEvent.press(row());
-          // oxlint-disable-next-line no-await-in-loop -- The press reaches storage before the next.
           await act(() => delay(0));
         }
       },
@@ -2091,7 +2089,6 @@ describe('mac window selection with the shared mock mailbox', () => {
       answer: async (button: 'Try Again' | 'Cancel') => {
         while (sheetShown() !== undefined) {
           chooseSheetButton(button);
-          // oxlint-disable-next-line no-await-in-loop -- The next alert follows the answer.
           await act(() => delay(0));
         }
       },
