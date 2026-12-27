@@ -22,7 +22,7 @@ if [[ $mode == check ]]; then
       *.md|*.js|*.jsx|*.mjs|*.cjs|*.ts|*.tsx|*.mts|*.cts|*.json|*.jsonc|*.yml|*.yaml|*.toml) format+=("./$file") ;;
     esac
   done
-  if (( ${#format} )); then run_check pnpm exec oxfmt --check "${format[@]}"; fi
+  if (( ${#format} )); then run_check bun run oxfmt --check "${format[@]}"; fi
   exit 0
 fi
 
@@ -38,17 +38,17 @@ if [[ $mode != native ]]; then
   if [[ $selection == *'skip=true'* ]]; then
     print 'Skipped Expo bundle (unaffected)'
   else
-    run_check pnpm --filter @private-email/mobile exec expo install --check
+    run_check bun run --cwd apps/mobile expo install --check
     if [[ $mode == release ]]; then
-      run_check pnpm verify:bundle
+      run_check bun run verify:bundle
     else
-      run_check pnpm --filter @private-email/mobile build
-      run_check pnpm --filter @private-email/mobile verify:bundle
+      run_check bun run --cwd apps/mobile build
+      run_check bun run --cwd apps/mobile verify:bundle
     fi
   fi
 fi
-run_check pnpm format:swift
-run_check pnpm lint:swift
+run_check bun run format:swift
+run_check bun run lint:swift
 if [[ $selection != *'skip-client=true'* || $selection != *'skip-storage=true'* ]]; then
   source scripts/native-build-lock.zsh
   acquire_native_build_lock

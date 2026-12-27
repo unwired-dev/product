@@ -46,9 +46,9 @@ for (const map of maps) {
 }
 
 const inventory = [
-  ['React 19.3.0', /react@19\.3\.0[/_]/u],
-  ['React Native 0.88.2', /react-native@0\.88\.2[/_]/u],
-  ['Effect v4', /effect@4\.2\.1[/_]/u],
+  ['React 19.3.0', /react@19\.3\.0[/+]/u],
+  ['React Native 0.88.2', /react-native@0\.88\.2[/+]/u],
+  ['Effect v4', /effect@4\.2\.1[/+]/u],
   ['Shared mail core', /mail-core.*[/\\]src[/\\]index\.ts$/u],
   [
     'Native split view',
@@ -64,12 +64,12 @@ for (const [name, pattern] of inventory) {
 }
 for (const source of sources) {
   if (source.includes('/node_modules/react/')) {
-    assert.match(source, /react@19\.3\.0[/_]/u, 'Unexpected React version.');
+    assert.match(source, /react@19\.3\.0[/+]/u, 'Unexpected React version.');
   }
   if (source.includes('/node_modules/react-native/')) {
     assert.match(
       source,
-      /react-native@0\.88\.2[/_]/u,
+      /react-native@0\.88\.2[/+]/u,
       'Unexpected native renderer.',
     );
   }

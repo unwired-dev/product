@@ -493,7 +493,7 @@ simply not offered. Set the application ID when generating each host:
 
 ```sh
 UNWIRED_MICROSOFT_CLIENT_ID='<application (client) ID>' \
-  mise exec -- pnpm native:generate
+  mise exec -- bun run native:generate
 ```
 
 The variable is optional: without it the hosts offer no **Microsoft 365 and Outlook**

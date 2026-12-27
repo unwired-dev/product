@@ -39,7 +39,7 @@ test('the Mac archive phase compiles Hermes after the Metro bundle is verified',
   );
   assert.match(
     source,
-    /pnpm verify:bundle\n {2}\/bin\/sh scripts\/compile-hermes-bundle\.sh/u,
+    /bun run verify:bundle\n {2}\/bin\/sh scripts\/compile-hermes-bundle\.sh/u,
   );
   assert.match(
     source,

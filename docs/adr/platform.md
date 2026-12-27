@@ -107,17 +107,23 @@ React views. The [import graph](../architecture/swift-client-architecture.md#all
 allows shared `MailPresentation` views and models and bounded conversion in
 `MailContent`. Keep platform lifecycle and service assembly in the app targets,
 AppKit in charge of Mac windows and `MailScenarios` out of distribution.
-Check both archives independently. The pnpm workspace, lockfile, renderer
+Check both archives independently. The Bun workspace, lockfile, renderer
 isolation and build checks below still apply to their existing consumers.
 
 ### Maintained clients
 
-Use one root pnpm workspace and lockfile, replacing independent installs.
+Use one root Bun workspace and lockfile, replacing independent installs.
 The default catalog owns shared tooling and Effect; `catalogs.mobile` and
 `catalogs.macos` pin separate supported renderer and native dependency lines.
 The hosts require different versions. Do not force a common renderer or treat
-catalogs as runtime isolation. Check strict peers, production Metro bundle
-inventory and native autolinking for each host, including Mac CI.
+catalogs as runtime isolation. Check production Metro bundle inventory and native
+autolinking for each host, including Mac CI.
+
+Peer dependency ranges are not enforced (amended 2026-12-27). Bun installs
+mismatched peers without a warning and has no equivalent of pnpm's strict peer
+check. `expo install --check` covers the versions Expo recommends for the mobile
+host, and the bundle checks cover the inventory above; other mismatches can pass.
+Check peer ranges by hand when upgrading dependencies.
 
 Share application logic through `workspace:*` packages without React, React
 Native, Expo or native-module imports. Each host owns its React views and platform

@@ -1,7 +1,7 @@
 /* oxlint-disable node/no-sync -- A short-lived recording script runs its steps in order. */
 // Records how macOS WebKit reads each inline style in test/webkit-css.json, beside the declarations
 // the sanitizer parses from it. Add a style as `{ "style": "…" }` and rerun on a Mac with
-// `pnpm record:webkit-css` (set DEVELOPER_DIR when Xcode is not the selected toolchain).
+// `bun run record:webkit-css` (set DEVELOPER_DIR when Xcode is not the selected toolchain).
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -47,4 +47,4 @@ return JSON.stringify(${JSON.stringify(parsed)}.map(([style, declared]) => {
   },
 );
 writeFileSync(oracle, judged);
-execFileSync('pnpm', ['exec', 'oxfmt', '--write', fileURLToPath(oracle)]);
+execFileSync('bun', ['run', 'oxfmt', '--write', fileURLToPath(oracle)]);

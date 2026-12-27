@@ -275,8 +275,8 @@ Use task-owned DerivedData and at least 6 GiB free space:
 
 ```sh
 UNWIRED_MOCK_SCENARIO=open-read-relaunch \
-mise exec -- pnpm --filter @private-email/mobile native:build
-mise exec -- pnpm --filter @private-email/mobile test:native \
+mise exec -- bun run --cwd apps/mobile native:build
+mise exec -- bun run --cwd apps/mobile test:native \
   "$PWD/artifacts/expo-bootstrap/DerivedData/Build/Products/Release-iphonesimulator/UnwiredMail.app"
 ```
 
@@ -301,10 +301,10 @@ mock marker. Follow [Mac setup](macos-client.md#build-and-run):
 
 ```sh
 UNWIRED_MOCK_SCENARIO=open-read-relaunch \
-mise exec -- pnpm --filter @private-email/macos native:build Testing
+mise exec -- bun run --cwd apps/macos native:build Testing
 UNWIRED_SIGNING_IDENTITY='Apple Development' \
 UNWIRED_MOCK_PROFILE='/absolute/path/to/mock-only.provisionprofile' \
-mise exec -- pnpm --filter @private-email/macos test:native \
+mise exec -- bun run --cwd apps/macos test:native \
   "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app"
 ```
 
@@ -362,9 +362,11 @@ or missing journey results.
 ## Verification and limits
 
 ```sh
-mise exec -- pnpm test:legacy-hosts
-mise exec -- pnpm exec turbo run lint format check-types test --filter=// \
-  --filter=@private-email/mobile... --filter=@private-email/macos...
+mise exec -- bun run test:legacy-hosts
+mise exec -- bun run lint
+mise exec -- bun run format
+mise exec -- bun run check-types
+mise exec -- bun run test
 ```
 
 CI runs synthetic provider/application tests and both native runner contracts

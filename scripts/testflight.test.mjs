@@ -209,12 +209,7 @@ if (command === 'pod') {
   }
   if (scenario === 'pod-retry' && attempts < 3) process.exit(77);
 }
-if (command === 'pnpm' && args.includes('exec')) {
-  const { spawnSync } = await import('node:child_process');
-  const result = spawnSync(${JSON.stringify(process.execPath)}, args.slice(args.indexOf('node') + 1), { cwd: value('--dir'), env: process.env, stdio: 'inherit' });
-  process.exit(result.status ?? 1);
-}
-if (command === 'pnpm' && args.includes('native:generate') && args.includes('@private-email/macos')) {
+if (command === 'bun' && args.includes('native:generate') && args.includes(path.join(checkout, 'apps/macos'))) {
   fs.writeFileSync(path.join(base, 'generated-profile'), process.env.UNWIRED_MAC_PROFILE ?? '');
 }
 if (command === 'xcodebuild') {
@@ -319,7 +314,7 @@ if (command === 'xcodebuild') {
   }
 }
 `;
-  for (const command of ['pnpm', 'pod', 'git', 'xcodebuild', 'codesign']) {
+  for (const command of ['bun', 'pod', 'git', 'xcodebuild', 'codesign']) {
     writeFileSync(path.join(bin, command), stub, { mode: 0o755 });
   }
   return { directory, checkout, env };
@@ -754,7 +749,7 @@ test('TestFlight rejects tracked changes and untracked source files before gener
     git('config', 'status.showUntrackedFiles', 'no');
     // Stop at generation so no Apple tools or provider credentials are needed.
     writeFileSync(
-      path.join(directory, 'bin/pnpm'),
+      path.join(directory, 'bin/bun'),
       '#!/bin/sh\necho GENERATION_REACHED\nexit 77\n',
     );
     const run = (expected) => {

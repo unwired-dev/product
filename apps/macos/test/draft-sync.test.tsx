@@ -15,11 +15,6 @@ import { AppState, View } from 'react-native';
 
 import { InboxProvider } from '../src/mailbox.tsx';
 
-// oxlint-disable-next-line vitest/prefer-import-in-mock -- Jest requires a module name, not a dynamic import.
-jest.mock('react-native-screens/experimental', () => ({
-  SafeAreaView: jest.requireActual('react-native').View,
-}));
-
 const alex = { id: 'connection-alex', address: 'alex@example.invalid' };
 const snapshot: RegistrationSnapshot = {
   kind: 'connected',

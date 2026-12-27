@@ -1,6 +1,6 @@
-# CocoaPods 1.17.0 group creation with lexical base paths for pnpm symlinks.
+# CocoaPods 1.17.0 group creation with lexical base paths for symlinked packages.
 # Remove when CocoaPods/CocoaPods#12798 is fixed upstream. See cocoapods-paths.LICENSE.
-module CocoaPodsPnpmPaths
+module CocoaPodsSymlinkedPaths
   private
 
   def group_for_path_in_group(absolute_pathname, group, reflect_file_system_structure, base_path = nil)
@@ -36,4 +36,4 @@ module CocoaPodsPnpmPaths
   end
 end
 
-Pod::Project.prepend(CocoaPodsPnpmPaths)
+Pod::Project.prepend(CocoaPodsSymlinkedPaths)

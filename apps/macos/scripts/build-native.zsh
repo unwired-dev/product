@@ -37,12 +37,12 @@ if (( reuse_project )); then
   print "Native Mac project and Pods unchanged; reusing existing workspace (set UNWIRED_FORCE_REGENERATE=1 to regenerate)"
 else
   rm -f "$stamp_file"
-  pnpm native:generate
-  # CocoaPods intermittently fails Pods project generation in pnpm workspaces
+  bun run native:generate
+  # CocoaPods intermittently fails Pods project generation in symlinked workspaces
   # (CocoaPods/CocoaPods#12866); a repeat succeeds.
   pods_installed=0
   for attempt in 1 2 3; do
-    pnpm native:pods && { pods_installed=1; break; }
+    bun run native:pods && { pods_installed=1; break; }
   done
   (( pods_installed )) || { print -u2 'CocoaPods installation failed'; exit 1; }
   if [[ -d "macos/UnwiredMail.xcodeproj" && -d "macos/UnwiredMail.xcworkspace" && -f "macos/Podfile.lock" && -f "macos/Pods/Manifest.lock" ]]; then

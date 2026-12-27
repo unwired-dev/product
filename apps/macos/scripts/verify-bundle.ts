@@ -30,10 +30,10 @@ const { sources, sourcesContent } = Schema.decodeSync(sourceMap)(
   await readFile(new URL('../dist/main.jsbundle.map', import.meta.url), 'utf8'),
 );
 for (const pattern of [
-  /react@19\.2\.0[/_]/u,
-  /react-native-macos@0\.83\.1[/_]/u,
-  /effect@4\.2\.1[/_]/u,
-  /fast-text-encoding@1\.0\.6[/_]/u,
+  /react@19\.2\.0[/+]/u,
+  /react-native-macos@0\.83\.1[/+]/u,
+  /effect@4\.2\.1[/+]/u,
+  /fast-text-encoding@1\.0\.6[/+]/u,
 ]) {
   assert.ok(
     sources.some((source) => pattern.test(source)),
@@ -61,10 +61,10 @@ for (const source of sources) {
     `Foreign graph: ${source}`,
   );
   if (source.includes('/node_modules/react/')) {
-    assert.match(source, /react@19\.2\.0[/_]/u);
+    assert.match(source, /react@19\.2\.0[/+]/u);
   }
   if (source.includes('/node_modules/react-native-macos/')) {
-    assert.match(source, /react-native-macos@0\.83\.1[/_]/u);
+    assert.match(source, /react-native-macos@0\.83\.1[/+]/u);
   }
 }
 // Selected scenarios carry their synthetic providers. Registration JavaScript otherwise stays

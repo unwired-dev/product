@@ -109,7 +109,7 @@ that SDK does not require raising the current minimum OS version by itself.
 
 [Expo's Duo guide](https://expo.dev/blog/supporting-iphone-duo) documents an SDK 58
 path. Evaluate and qualify that supported path with the existing native host and
-its dependencies; [the mobile catalog](../../pnpm-workspace.yaml) owns selected
+its dependencies; [the mobile catalog](../../package.json) owns selected
 package versions. Do not infer production readiness from an experimental
 navigation example or assume scene lifecycle support supplies independent windows.
 

@@ -6,7 +6,7 @@ builtin cd -q "${0:A:h}/.."
 tools=${0:A:h}/error-reporting-qualification
 source_app="${1:-}"
 if [[ -z "$source_app" || ! -d "$source_app" ]]; then
-  print -u2 'Usage: pnpm qualify:error-reporting /absolute/path/to/Testing/UnwiredMail.app [scenario...]'
+  print -u2 'Usage: bun run qualify:error-reporting /absolute/path/to/Testing/UnwiredMail.app [scenario...]'
   exit 1
 fi
 source_app="${source_app:A}"

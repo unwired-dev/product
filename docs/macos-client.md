@@ -39,7 +39,7 @@ The Mac Podfile declares only the `GoogleSignIn` pod. The generated project link
 Sentry, SwiftMail and swift-log at the revisions [Private Inbox pins](imap-mailboxes.md#engine-and-dependencies).
 Update the [Mac verifier](../apps/macos/scripts/verify-native.ts) for new native
 modules or pods. The [shared Swift package check](../scripts/private-inbox-pins.test.mjs)
-in `pnpm test:tooling` checks those three revisions and the SwiftPM-only GoogleSignIn exact version
+in `bun run test:tooling` checks those three revisions and the SwiftPM-only GoogleSignIn exact version
 against the Private Inbox lockfile. Update its list for new Swift packages.
 The generated project currently also compiles `native/design`, the first-party
 SF Symbol and Liquid Glass views shared with the iPhone/iPad host, the Mac-only
@@ -435,16 +435,16 @@ accessibility qualification gap.
 
 ## Build and run
 
-Use the [mise Node/pnpm toolchain](../README.md#local-development), Xcode 27, and
+Use the [mise Node/Bun toolchain](../README.md#local-development), Xcode 27, and
 Ruby with CocoaPods and the `xcodeproj` gem. Keep the Ruby gem executables and
-pnpm on `PATH` for Xcode build phases. `native:build` adds the active Ruby's gem
+Bun on `PATH` for Xcode build phases. `native:build` adds the active Ruby's gem
 executable directory to `PATH`, so installed CocoaPods remains available after
 a Ruby upgrade. `RUBY` selects the test runner's Ruby.
 
 ```sh
-mise exec -- pnpm install --frozen-lockfile --strict-peer-dependencies
+mise exec -- bun install --frozen-lockfile
 cd apps/macos
-mise exec -- pnpm native:build
+mise exec -- bun run native:build
 open ../../artifacts/macos-inbox/DerivedData/Build/Products/Release/UnwiredMail.app
 ```
 
@@ -454,12 +454,12 @@ regenerates the ignored Xcode project and installs Pods using the committed
 JS-only rebuilds unless `UNWIRED_FORCE_REGENERATE=1` is set), and builds arm64
 with isolated DerivedData.
 The Mac Podfile loads `scripts/cocoapods-paths.rb` to avoid CocoaPods' intermittent
-`pathname contains null byte` failure when creating groups for pnpm-linked pods
+`pathname contains null byte` failure when creating groups for symlinked pods
 ([upstream #12798](https://github.com/CocoaPods/CocoaPods/issues/12798)). The
 regression check uses real CocoaPods/Xcodeproj objects and injects the reported filesystem
 failure; run `mise exec -- ruby apps/macos/scripts/cocoapods-paths.test.rb` from
 the repository root. The Mac CI job also runs it against CocoaPods 1.17.0.
-Remove the workaround once the upstream fix has been verified with this pnpm layout.
+Remove the workaround once the upstream fix has been verified with this symlinked layout.
 
 Local builds default to ad-hoc signing and
 disable hardened runtime because ad-hoc dynamic frameworks have no Team ID. The
@@ -484,17 +484,17 @@ The composed source map stays with the archive build, not inside the app.
 Debug still loads from Metro. Distribution signing and App Store archives
 remain unqualified.
 
-For development, run `mise exec -- pnpm dev` from `apps/macos` to start Metro.
+For development, run `mise exec -- bun run dev` from `apps/macos` to start Metro.
 In another terminal in the same directory, build Debug. `native:build` loads the
 root `.env.local` if it exists; exported shell variables take precedence:
 
 ```sh
-mise exec -- pnpm native:build Debug
+mise exec -- bun run native:build Debug
 open ../../artifacts/macos-inbox/DerivedData/Build/Products/Debug/UnwiredMail.app
 ```
 
-From the repository root, `mise exec -- pnpm macos` starts Metro, builds Debug and
-opens the app in one Turborepo run; `mise exec -- pnpm dev:macos` starts only Metro.
+From the repository root, `mise exec -- bun run macos` starts Metro, builds Debug and
+opens the app in one run; `mise exec -- bun run dev:macos` starts only Metro.
 
 For real sign-in, set `UNWIRED_SIGNING_IDENTITY="Apple Development"` and
 `UNWIRED_DEVELOPMENT_TEAM="<your team ID>"` in that local file, alongside the
@@ -515,10 +515,10 @@ Run relevant [shared validation commands](../README.md#validation) once from the
 root, then the Mac-specific checks:
 
 ```sh
-mise exec -- pnpm --filter @private-email/macos check-types
-mise exec -- pnpm --filter @private-email/macos test
-mise exec -- pnpm --filter @private-email/macos build
-mise exec -- pnpm --filter @private-email/macos verify:bundle
+mise exec -- bun run --cwd apps/macos check-types
+mise exec -- bun run --cwd apps/macos test
+mise exec -- bun run --cwd apps/macos build
+mise exec -- bun run --cwd apps/macos verify:bundle
 ```
 
 The [Mac CI workflow](../.github/workflows/macos.yml) runs the production

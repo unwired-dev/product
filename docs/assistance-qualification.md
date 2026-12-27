@@ -119,10 +119,10 @@ prerequisites, then run the corpus from a disposable copy:
 
 ```sh
 UNWIRED_MOCK_SCENARIO=assistance-qualification \
-mise exec -- pnpm --filter @private-email/macos native:build Testing
+mise exec -- bun run --cwd apps/macos native:build Testing
 UNWIRED_SIGNING_IDENTITY='Apple Development' \
 UNWIRED_MOCK_PROFILE='/absolute/path/to/mock-only.provisionprofile' \
-mise exec -- pnpm --filter @private-email/macos qualify:assistance \
+mise exec -- bun run --cwd apps/macos qualify:assistance \
   "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app"
 ```
 
@@ -143,7 +143,7 @@ installed Unwired Mail or reads its data:
 
 ```sh
 UNWIRED_MOCK_SCENARIO=assistance-qualification UNWIRED_COMMIT="$(git rev-parse HEAD)" \
-mise exec -- pnpm --filter @private-email/mobile native:generate --no-install
+mise exec -- bun run --cwd apps/mobile native:generate --no-install
 (cd apps/mobile/ios && pod install)
 xcodebuild build -workspace apps/mobile/ios/UnwiredMail.xcworkspace \
   -scheme UnwiredMail -configuration Release -destination 'generic/platform=iOS' \

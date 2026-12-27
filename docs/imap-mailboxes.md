@@ -843,7 +843,7 @@ Expo generation must update the pin and restore missing product links.
 To update the engine, change the revision in `Package.swift`, run `swift package
 resolve` in `native/private-inbox`, and commit both files. Update the
 [shared package list](../scripts/private-inbox-pins.test.mjs) only when a
-reviewed package location or requirement type changes. `pnpm test:tooling`
+reviewed package location or requirement type changes. `bun run test:tooling`
 checks the resolved revisions against the manifest. The synthetic metadata check compiles
 the sources without Swift packages and gets an engine stub instead.
 
@@ -933,7 +933,7 @@ exercise native gestures or live accounts.
 From the workspace root:
 
 ```sh
-mise exec -- pnpm --filter @private-email/mail-core exec vitest run test/imap.test.ts test/imap-organize.test.ts test/imap-send.test.ts test/imap-registration.test.ts test/imap-remote-content.test.ts test/imap-attachments.test.ts test/imap-prefetch.test.ts test/imap-history.test.ts test/imap-search-history.test.ts
+mise exec -- bun run --cwd packages/mail-core vitest run test/imap.test.ts test/imap-organize.test.ts test/imap-send.test.ts test/imap-registration.test.ts test/imap-remote-content.test.ts test/imap-attachments.test.ts test/imap-prefetch.test.ts test/imap-history.test.ts test/imap-search-history.test.ts
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer mise exec -- zsh native/private-inbox/integration/test.zsh ios
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer mise exec -- zsh native/private-inbox/integration/history.zsh
 ```

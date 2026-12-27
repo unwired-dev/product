@@ -59,12 +59,12 @@ const command = path.basename(process.argv[1]);
 const args = process.argv.slice(2);
 fs.appendFileSync(${JSON.stringify(log)}, [command, ...args].join(' ') + '\\n');
 if (command === 'ruby') process.stdout.write(${JSON.stringify(bin)});
-if (command === 'pnpm' && args[0] === 'native:generate') {
+if (command === 'bun' && args[1] === 'native:generate') {
   fs.mkdirSync(path.join(process.cwd(), ${JSON.stringify(nativeDir)}, 'UnwiredMail.xcodeproj'), { recursive: true });
   fs.mkdirSync(path.join(process.cwd(), ${JSON.stringify(nativeDir)}, 'UnwiredMail.xcworkspace'), { recursive: true });
 }
-if ((command === 'pnpm' && args[0] === 'native:pods') || (command === 'pod' && args[0] === 'install')) {
-  const expected = command === 'pod' ? 'pod install' : 'pnpm native:pods';
+if ((command === 'bun' && args[1] === 'native:pods') || (command === 'pod' && args[0] === 'install')) {
+  const expected = command === 'pod' ? 'pod install' : 'bun run native:pods';
   const attempts = fs.readFileSync(${JSON.stringify(log)}, 'utf8').split('\\n').filter((line) => line === expected).length;
   if (attempts <= ${podFailures}) process.exit(77);
   const podsBase = command === 'pod' ? process.cwd() : path.join(process.cwd(), 'macos');
@@ -73,7 +73,7 @@ if ((command === 'pnpm' && args[0] === 'native:pods') || (command === 'pod' && a
   fs.writeFileSync(path.join(podsBase, 'Pods/Manifest.lock'), 'PODS: 1\\n');
 }
 `;
-  for (const name of ['pnpm', 'pod', 'ruby', 'xcodebuild']) {
+  for (const name of ['bun', 'pod', 'ruby', 'xcodebuild']) {
     writeFileSync(path.join(bin, name), stub, { mode: 0o755 });
   }
   const lockFile = path.join(directory, 'native-build.lock');
@@ -119,7 +119,7 @@ test('a failed pod install is repeated, then the signed build runs', (t) => {
   const { status, commands, stdout } = fixture.run('Debug');
   assert.equal(status, 0);
   assert.equal(
-    commands.filter((line) => line === 'pnpm native:pods').length,
+    commands.filter((line) => line === 'bun run native:pods').length,
     2,
   );
   const xcodebuild = commands.filter((line) => line.startsWith('xcodebuild '));
@@ -137,7 +137,7 @@ test('three failed pod installs stop the build', (t) => {
   assert.equal(status, 1);
   assert.match(stderr, /CocoaPods installation failed/u);
   assert.equal(
-    commands.filter((line) => line === 'pnpm native:pods').length,
+    commands.filter((line) => line === 'bun run native:pods').length,
     3,
   );
   assert.ok(!commands.some((line) => line.startsWith('xcodebuild ')));
@@ -150,11 +150,11 @@ test('Mac build reuses unchanged workspace and regenerates on input change or fo
   });
   assert.equal(first.status, 0, first.stderr);
   assert.equal(
-    first.commands.filter((line) => line === 'pnpm native:generate').length,
+    first.commands.filter((line) => line === 'bun run native:generate').length,
     1,
   );
   assert.equal(
-    first.commands.filter((line) => line === 'pnpm native:pods').length,
+    first.commands.filter((line) => line === 'bun run native:pods').length,
     1,
   );
 
@@ -164,11 +164,11 @@ test('Mac build reuses unchanged workspace and regenerates on input change or fo
   });
   assert.equal(second.status, 0, second.stderr);
   assert.equal(
-    second.commands.filter((line) => line === 'pnpm native:generate').length,
+    second.commands.filter((line) => line === 'bun run native:generate').length,
     0,
   );
   assert.equal(
-    second.commands.filter((line) => line === 'pnpm native:pods').length,
+    second.commands.filter((line) => line === 'bun run native:pods').length,
     0,
   );
   assert.equal(
@@ -182,7 +182,8 @@ test('Mac build reuses unchanged workspace and regenerates on input change or fo
   });
   assert.equal(changed.status, 0, changed.stderr);
   assert.equal(
-    changed.commands.filter((line) => line === 'pnpm native:generate').length,
+    changed.commands.filter((line) => line === 'bun run native:generate')
+      .length,
     1,
   );
 
@@ -194,7 +195,7 @@ test('Mac build reuses unchanged workspace and regenerates on input change or fo
   });
   assert.equal(forced.status, 0, forced.stderr);
   assert.equal(
-    forced.commands.filter((line) => line === 'pnpm native:generate').length,
+    forced.commands.filter((line) => line === 'bun run native:generate').length,
     1,
   );
   const afterForced = fixture.run('Testing', {
@@ -202,7 +203,7 @@ test('Mac build reuses unchanged workspace and regenerates on input change or fo
   });
   assert.equal(afterForced.status, 0, afterForced.stderr);
   assert.equal(
-    afterForced.commands.filter((line) => line === 'pnpm native:generate')
+    afterForced.commands.filter((line) => line === 'bun run native:generate')
       .length,
     0,
   );
@@ -219,7 +220,7 @@ test('Mac build reuses unchanged workspace and regenerates on input change or fo
   assert.equal(autolinkingChanged.status, 0, autolinkingChanged.stderr);
   assert.equal(
     autolinkingChanged.commands.filter(
-      (line) => line === 'pnpm native:generate',
+      (line) => line === 'bun run native:generate',
     ).length,
     1,
   );
@@ -238,7 +239,7 @@ test('Mac build reuses unchanged workspace and regenerates on input change or fo
   assert.equal(afterStandaloneGen.status, 0, afterStandaloneGen.stderr);
   assert.equal(
     afterStandaloneGen.commands.filter(
-      (line) => line === 'pnpm native:generate',
+      (line) => line === 'bun run native:generate',
     ).length,
     1,
   );
@@ -252,7 +253,7 @@ test('Mobile build retries pod install, reuses unchanged workspace, and regenera
   assert.equal(first.status, 0, first.stderr);
   assert.equal(
     first.commands.filter(
-      (line) => line === 'pnpm native:generate --no-install',
+      (line) => line === 'bun run native:generate --no-install',
     ).length,
     1,
   );
@@ -270,7 +271,7 @@ test('Mobile build retries pod install, reuses unchanged workspace, and regenera
   });
   assert.equal(second.status, 0, second.stderr);
   assert.equal(
-    second.commands.filter((line) => line.startsWith('pnpm native:generate'))
+    second.commands.filter((line) => line.startsWith('bun run native:generate'))
       .length,
     0,
   );
@@ -294,7 +295,7 @@ test('Mobile build retries pod install, reuses unchanged workspace, and regenera
   assert.equal(third.status, 0, third.stderr);
   assert.equal(
     third.commands.filter(
-      (line) => line === 'pnpm native:generate --no-install',
+      (line) => line === 'bun run native:generate --no-install',
     ).length,
     1,
   );
@@ -317,7 +318,7 @@ test('Mobile build retries pod install, reuses unchanged workspace, and regenera
   assert.equal(fourth.status, 0, fourth.stderr);
   assert.equal(
     fourth.commands.filter(
-      (line) => line === 'pnpm native:generate --no-install',
+      (line) => line === 'bun run native:generate --no-install',
     ).length,
     1,
   );
@@ -331,7 +332,7 @@ test('Mobile build retries pod install, reuses unchanged workspace, and regenera
   assert.equal(prodA.status, 0, prodA.stderr);
   assert.equal(
     prodA.commands.filter(
-      (line) => line === 'pnpm native:generate --no-install',
+      (line) => line === 'bun run native:generate --no-install',
     ).length,
     1,
   );
@@ -342,7 +343,7 @@ test('Mobile build retries pod install, reuses unchanged workspace, and regenera
   assert.equal(mockB.status, 0, mockB.stderr);
   assert.equal(
     mockB.commands.filter(
-      (line) => line === 'pnpm native:generate --no-install',
+      (line) => line === 'bun run native:generate --no-install',
     ).length,
     1,
   );
@@ -353,7 +354,7 @@ test('Mobile build retries pod install, reuses unchanged workspace, and regenera
   assert.equal(prodAgain.status, 0, prodAgain.stderr);
   assert.equal(
     prodAgain.commands.filter(
-      (line) => line === 'pnpm native:generate --no-install',
+      (line) => line === 'bun run native:generate --no-install',
     ).length,
     1,
   );
@@ -366,7 +367,7 @@ test('Mobile build retries pod install, reuses unchanged workspace, and regenera
   assert.equal(prodOtherDir.status, 0, prodOtherDir.stderr);
   assert.equal(
     prodOtherDir.commands.filter(
-      (line) => line === 'pnpm native:generate --no-install',
+      (line) => line === 'bun run native:generate --no-install',
     ).length,
     0,
   );
@@ -380,7 +381,7 @@ test('Mobile build retries pod install, reuses unchanged workspace, and regenera
   assert.equal(modeChanged.status, 0, modeChanged.stderr);
   assert.equal(
     modeChanged.commands.filter(
-      (line) => line === 'pnpm native:generate --no-install',
+      (line) => line === 'bun run native:generate --no-install',
     ).length,
     1,
   );
@@ -395,7 +396,7 @@ test('Mobile build retries pod install, reuses unchanged workspace, and regenera
   assert.equal(podSwitchChanged.status, 0, podSwitchChanged.stderr);
   assert.equal(
     podSwitchChanged.commands.filter(
-      (line) => line === 'pnpm native:generate --no-install',
+      (line) => line === 'bun run native:generate --no-install',
     ).length,
     1,
   );
@@ -474,12 +475,12 @@ test('fingerprint distinguishes unset vs empty env vars and refuses stamping mid
     );
     const markerFile = path.join(fixture.directory, 'mutated');
     // Inject a pod stub that mutates the generation input mid-build on the first run.
-    const mutateCmd = host === 'mobile' ? 'pod' : 'pnpm';
+    const mutateCmd = host === 'mobile' ? 'pod' : 'bun';
     const original = readFileSync(path.join(fixture.bin, mutateCmd), 'utf8');
     writeFileSync(
       path.join(fixture.bin, mutateCmd),
       `${original}
-if (((command === 'pod' && args[0] === 'install') || (command === 'pnpm' && args[0] === 'native:pods')) && !fs.existsSync(${JSON.stringify(markerFile)})) {
+if (((command === 'pod' && args[0] === 'install') || (command === 'bun' && args[1] === 'native:pods')) && !fs.existsSync(${JSON.stringify(markerFile)})) {
   fs.writeFileSync(${JSON.stringify(markerFile)}, '1');
   fs.writeFileSync(${JSON.stringify(inputPath)}, '// v2 mid-build\\n');
 }
@@ -492,8 +493,9 @@ if (((command === 'pod' && args[0] === 'install') || (command === 'pnpm' && args
     const second = fixture.run('Release');
     assert.equal(second.status, 0, second.stderr);
     assert.equal(
-      second.commands.filter((line) => line.startsWith('pnpm native:generate'))
-        .length,
+      second.commands.filter((line) =>
+        line.startsWith('bun run native:generate'),
+      ).length,
       1,
       `expected ${host} (${nativeDir}) to regenerate after mid-build input mutation`,
     );

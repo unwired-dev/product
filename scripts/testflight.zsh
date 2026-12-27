@@ -107,7 +107,7 @@ report() {
   exit 1
 }
 
-# CocoaPods intermittently fails Pods project generation in pnpm workspaces
+# CocoaPods intermittently fails Pods project generation in symlinked workspaces
 # (CocoaPods/CocoaPods#12866); a repeat succeeds.
 pods() {
   for attempt in 1 2 3; do
@@ -206,7 +206,7 @@ upload() {
   if [[ "$client" == --swift ]]; then
     codesign --verify --deep --strict "$app[1]" > "$artifacts/$host-signature.log" 2>&1 || report "$artifacts/$host-signature.log"
   elif [[ "$host" == ios ]]; then
-    pnpm --dir "$root/apps/mobile" exec node scripts/verify-bundle.ts "${map:h}/" > "$artifacts/$host-inspection.log" 2>&1 || report "$artifacts/$host-inspection.log"
+    (cd "$root/apps/mobile" && node scripts/verify-bundle.ts "${map:h}/") > "$artifacts/$host-inspection.log" 2>&1 || report "$artifacts/$host-inspection.log"
   else
     # The Mac archive phase verifies dist; bind that map and bundle to this archive.
     cmp "$map" "$root/apps/macos/dist/main.jsbundle.map" &&
@@ -266,7 +266,7 @@ if [[ "$client" == --swift ]]; then
   exit 0
 fi
 if [[ "$platform" != macos ]]; then
-  pnpm --dir "$root" --filter @private-email/mobile native:generate --clean --no-install
+  bun run --cwd "$root/apps/mobile" native:generate --clean --no-install
   # The Podfile resolves Expo and its autolinking script from its own directory.
   (builtin cd -q "$root/apps/mobile/ios" && pods pod install)
   upload ios "$root/apps/mobile/ios/UnwiredMail.xcworkspace" 'generic/platform=iOS' Info.plist
@@ -275,8 +275,8 @@ if [[ "$platform" != ios ]]; then
   unset UNWIRED_MAC_PROFILE
   export UNWIRED_BUILD_CONFIGURATION=Release UNWIRED_SIGNING_IDENTITY='Apple Development' UNWIRED_DEVELOPMENT_TEAM="$team"
   export PATH="$(ruby -e 'print Gem.bindir'):$PATH"
-  pnpm --dir "$root" --filter @private-email/macos native:generate
-  pods pnpm --dir "$root" --filter @private-email/macos native:pods
+  bun run --cwd "$root/apps/macos" native:generate
+  pods bun run --cwd "$root/apps/macos" native:pods
   upload macos "$root/apps/macos/macos/UnwiredMail.xcworkspace" 'generic/platform=macOS' Contents/Info.plist ARCHS=arm64
 fi
 print "TestFlight evidence: $artifacts"

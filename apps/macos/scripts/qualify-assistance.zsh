@@ -6,7 +6,7 @@ builtin cd -q "${0:A:h}/.."
 source ../../scripts/mac-test-host.zsh
 source_app="${1:-}"
 if [[ -z "$source_app" || ! -d "$source_app" ]]; then
-  print -u2 'Usage: pnpm qualify:assistance /absolute/path/to/Testing/UnwiredMail.app'
+  print -u2 'Usage: bun run qualify:assistance /absolute/path/to/Testing/UnwiredMail.app'
   exit 1
 fi
 source_app="${source_app:A}"

@@ -58,7 +58,7 @@ Select an explicit Mock Mail Session to run the synthetic Inbox journeys.
 ## Dependencies and coding rules
 
 - Mobile framework and test versions belong to `catalogs.mobile` in
-  [`pnpm-workspace.yaml`](../pnpm-workspace.yaml). Shared tooling uses the default catalog.
+  the root [`package.json`](../package.json). Shared tooling uses the default catalog.
 - Use the provided [navigation](#navigation); route parameters identify the selected message.
 - The message reader's Copy Link action uses `expo-clipboard`, with the native
   module included in the reviewed Expo autolinking scope. Regenerate and rebuild
@@ -80,7 +80,7 @@ Select an explicit Mock Mail Session to run the synthetic Inbox journeys.
 - Vitest tests the shared core; Jest Expo and React Native Testing Library test
   message selection and unavailable routes. Their animation resolver uses the
   Worklets and Reanimated web implementations that Reanimated's own Jest resolver
-  selects, matching package directories exactly because pnpm names Worklets in
+  selects, matching package directories exactly because Bun names Worklets in
   other packages' directories; native motion still needs device qualification.
   The root Fallow configuration covers the mobile and Mac apps with the shared
   packages, so the blocking audit gate also checks app changes.
@@ -92,7 +92,7 @@ Select an explicit Mock Mail Session to run the synthetic Inbox journeys.
   ([react-native-webview#3970](https://github.com/react-native-webview/react-native-webview/issues/3970)),
   so typed refs use `WebView<object>`.
 
-One root `pnpm-workspace.yaml` and lockfile manage all packages under
+One root `package.json` and `bun.lock` manage all packages under
 [ADR 0064](adr/platform.md#adr-0064-isolate-mobile-and-macos-native-dependencies). Shared tooling
 and Effect use the default catalog; mobile renderer, Expo and test packages use
 `catalog:mobile`. The app consumes `mail-core` through `workspace:*`, so source
@@ -121,7 +121,7 @@ the same way, as do any re-export or dynamic `import()` of the `effect` barrel.
 Namespace type imports, `export * as Module from 'effect/Module'` and dynamic
 imports of a subpath are allowed. The TypeScript Effect plugin also suggests namespace imports for the
 installed Effect packages; Oxlint is the enforcement layer. Run
-`pnpm test:tooling` from the root to check every configuration against accepted
+`bun run test:tooling` from the root to check every configuration against accepted
 and rejected import forms and the [boundary rules](agents/effect.md#enforcement).
 
 ### Compatibility pins
@@ -129,7 +129,7 @@ and rejected import forms and the [boundary rules](agents/effect.md#enforcement)
 Native packages follow the selected Expo version's exact
 compatibility map, rather than independently upgrading the renderer or native
 peers. Keep the mobile Babel preset within the selected Expo package's declared
-dependency range; [`catalogs.mobile`](../pnpm-workspace.yaml) holds both pins.
+dependency range; [`catalogs.mobile`](../package.json) holds both pins.
 Keep React paired with the selected React Native renderer. Router's transitive
 native peers (gesture handler, Reanimated and Worklets) are explicitly installed
 for reproducible autolinking. `react-dom` is a development peer requirement and
@@ -171,10 +171,10 @@ excluded from `expo install --check` because Expo recommends TypeScript 6 while
 the selected Effect tooling patches TypeScript 7. Jest follows the major
 `jest-expo` builds on (30 for SDK 58), and Testing Library's `test-renderer`
 follows the version `jest-expo` depends on. When updating the Expo companion versions,
-replace the exact `minimumReleaseAgeExclude` entries in
-[`pnpm-workspace.yaml`](../pnpm-workspace.yaml) they needed, drop obsolete
+replace the exact `minimumReleaseAgeExcludes` entries in
+[`bunfig.toml`](../bunfig.toml) they needed, drop obsolete
 exceptions for the same packages, then verify a frozen install and
-`expo install --check`. Node and pnpm versions belong to
+`expo install --check`. Node and Bun versions belong to
 [the root toolchain](../README.md#local-development).
 
 ### Navigation
@@ -289,35 +289,35 @@ A save that fails keeps the last Color and shows a toast naming both Colors, wit
 From the repository root, activate the [mise toolchain](../README.md#local-development):
 
 ```sh
-mise exec -- pnpm install --frozen-lockfile --strict-peer-dependencies
+mise exec -- bun install --frozen-lockfile
 cd apps/mobile
-mise exec -- pnpm ios --device
+mise exec -- bun run ios --device
 ```
 
-Use Xcode 27, an iOS 27 simulator runtime, and CocoaPods. `pnpm ios` generates and
+Use Xcode 27, an iOS 27 simulator runtime, and CocoaPods. `bun run ios` generates and
 builds the development client and starts Metro; subsequent JavaScript work can
-use `pnpm dev`. These commands use a development build, not Expo Go. From the
-repository root, `mise exec -- pnpm ios --device` and `mise exec -- pnpm dev:ios` run the same commands
-through Turborepo. `pnpm ios` loads the root `.env.local` if it exists; set
+use `bun run dev`. These commands use a development build, not Expo Go. From the
+repository root, `mise exec -- bun run ios --device` and `mise exec -- bun run dev:ios` run the same commands
+through Vite+. `bun run ios` loads the root `.env.local` if it exists; set
 `UNWIRED_DEVELOPMENT_TEAM="<your team ID>"` there so Expo signs with that team
 instead of asking which keychain identity to use. The Sign in with Apple
 entitlement makes even simulator builds sign.
 
 If `apps/mobile/ios` already exists, apply the team before the next build. From
 `apps/mobile`, run
-`UNWIRED_DEVELOPMENT_TEAM="<your team ID>" mise exec -- pnpm native:generate`.
+`UNWIRED_DEVELOPMENT_TEAM="<your team ID>" mise exec -- bun run native:generate`.
 This command takes the team from the environment; it does not load the root
-`.env.local`. `pnpm ios` reuses an existing native project and its signing team.
+`.env.local`. `bun run ios` reuses an existing native project and its signing team.
 
-Native projects are generated and ignored. Regenerate with `pnpm native:generate`
-after changing native dependencies or app configuration. Root `pnpm install`
+Native projects are generated and ignored. Regenerate with `bun run native:generate`
+after changing native dependencies or app configuration. Root `bun install`
 applies the pinned `expo-glass-effect` patch; regenerate and rebuild after changing
 it, and verify reader toolbar padding dismisses an open menu while buttons still work.
 The pinned `react-native-screens` patch is native as well: CocoaPods records the
 patched package's directory, whose name carries the patch hash, so after changing
 the patch regenerate before rebuilding, or Xcode keeps compiling the previous patch.
 Check the built binary contains the changed symbol.
-Root `pnpm install` also applies the pinned `@expo/ui` patch. Changes to its JavaScript
+Root `bun install` also applies the pinned `@expo/ui` patch. Changes to its JavaScript
 require rebundling without regenerating the native project. Verify by swiping
 the Filters sheet away and confirming the floating bar stays visible throughout
 dismissal; repeat after Apply. Its Swift change to `Popover` draws iPad popovers
@@ -351,7 +351,7 @@ For a packaged Release build with no running Metro server:
 
 ```sh
 cd apps/mobile
-mise exec -- pnpm ios --configuration Release --device
+mise exec -- bun run ios --configuration Release --device
 ```
 
 For automated native checks, follow the [Simulator ownership policy](agents/native-validation.md):
@@ -365,11 +365,11 @@ root, including the pinned Fallow audit when required. The root diagnostic scan
 does not substitute for that gate. Run the additional mobile checks from `apps/mobile`:
 
 ```sh
-mise exec -- pnpm check-types
-mise exec -- pnpm test
-mise exec -- pnpm exec expo install --check
-mise exec -- pnpm build
-mise exec -- pnpm verify:bundle
+mise exec -- bun run check-types
+mise exec -- bun run test
+mise exec -- bun run expo install --check
+mise exec -- bun run build
+mise exec -- bun run verify:bundle
 ```
 
 `build` exports production Hermes bytecode and source maps. `verify:bundle`
@@ -379,7 +379,7 @@ It then requires Expo's native autolinking result to match the allowed Expo and
 React Native modules exactly. Adding a native module requires an explicit update to
 the [mobile verifier](../apps/mobile/scripts/verify-native.ts). Update the
 [shared Swift package check](../scripts/private-inbox-pins.test.mjs) for new
-Private Inbox packages. It runs in `pnpm test:tooling` and checks revision pins and the exact SwiftPM version of
+Private Inbox packages. It runs in `bun run test:tooling` and checks revision pins and the exact SwiftPM version of
 GoogleSignIn against the lockfile. The Expo host gets GoogleSignIn from CocoaPods.
 Run native builds and interaction tests separately.
 The primary CI job lints and formats the whole repository from the root, and
@@ -396,12 +396,12 @@ Legacy Swift CI and manual qualification jobs are disabled by maintainer decisio
 A focused native XCTest journey is also available through the
 [isolated Mock Mail Session runner](mock-mail-sessions.md). Select
 `UNWIRED_MOCK_SCENARIO=open-read-relaunch` when building the simulator Release
-app (from `apps/mobile`, or root `pnpm native:build:ios`); ordinary builds are
+app (from `apps/mobile`, or root `bun run native:build:ios`); ordinary builds are
 rejected by this runner:
 
 ```sh
-UNWIRED_MOCK_SCENARIO=open-read-relaunch mise exec -- pnpm native:build
-mise exec -- pnpm test:native ../../artifacts/expo-bootstrap/DerivedData/Build/Products/Release-iphonesimulator/UnwiredMail.app
+UNWIRED_MOCK_SCENARIO=open-read-relaunch mise exec -- bun run native:build
+mise exec -- bun run test:native ../../artifacts/expo-bootstrap/DerivedData/Build/Products/Release-iphonesimulator/UnwiredMail.app
 ```
 
 The runner requires Ruby with CocoaPods' `xcodeproj` gem (`RUBY` may select that
@@ -414,7 +414,7 @@ device renders its wallpaper gallery for minutes, and on CI's three-core runners
 that stalled XCUITest's launch and terminate (#2336). It prints how long the wait took and whether the device went quiet. Simulator device type identifiers after the
 app path limit the run to those devices; without them both devices run in turn. A testmanagerd socket/CoreSimulator disconnect
 or zero-test success triggers one retry on a fresh owned device; assertion
-failures fail immediately. The root `pnpm test:legacy-hosts` command exercises
+failures fail immediately. The root `bun run test:legacy-hosts` command exercises
 these retry and cleanup paths with stub tools (requires zsh). The native runner uses Dark appearance by default;
 `UNWIRED_APPEARANCE=light` repeats the journey in Light. In Dark, the bottom-edge pixel comparison verifies that the iPhone Inbox
 surface reaches the screen edge after scrolling to the list's end and after leaving the reader. In Light, the window matches the surface,

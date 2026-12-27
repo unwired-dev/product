@@ -27,7 +27,7 @@ when generating the native project so the app records its revision (the report r
 `unstamped` otherwise), then from `apps/mobile`:
 
 ```sh
-mise exec -- pnpm test:visual /absolute/path/to/Release-iphonesimulator/UnwiredMail.app
+mise exec -- bun run test:visual /absolute/path/to/Release-iphonesimulator/UnwiredMail.app
 ```
 
 The second argument selects another simulator device type; the default is

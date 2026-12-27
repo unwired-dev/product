@@ -162,8 +162,8 @@ bundle.shell_script = <<~SH
   if [ "$CONFIGURATION" = "Debug" ]; then exit 0; fi
   cd "$SRCROOT/.."
   export SOURCEMAP_FILE="${SOURCEMAP_FILE:-$DERIVED_FILE_DIR/Unwired-main.jsbundle.map}"
-  pnpm build
-  pnpm verify:bundle
+  bun run build
+  bun run verify:bundle
   /bin/sh scripts/compile-hermes-bundle.sh
   /bin/sh ../../scripts/bundle-third-party-notices.sh
 SH

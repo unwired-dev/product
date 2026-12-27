@@ -97,7 +97,7 @@ else
 fi
 # RetirementTests reads both legacy hosts, so only the backend and non-macOS configs are unread here.
 skip_mac skip-client "${unread[@]}" ':!.github/workflows/mobile.yml'
-# Native storage checks run only SwiftPM/Xcode, and their runner tests are pure Node (no pnpm or workspace packages).
+# Native storage checks run only SwiftPM/Xcode, and their runner tests are pure Node (no Bun or workspace packages).
 skip_mac skip-storage "${unread[@]}" ':!.github/workflows/mobile.yml' ':!apps' ':!packages' \
   ':!native/app-icon' ':!native/design' ':!native/localization' \
-  ':!pnpm-lock.yaml' ':!pnpm-workspace.yaml' ':!package.json' ':!turbo.json' ':!patches'
+  ':!bun.lock' ':!bunfig.toml' ':!package.json' ':!patches'

@@ -50,9 +50,13 @@ function fixture() {
       .version;
   write(
     'package.json',
-    JSON.stringify({ name: '@fixture/root', private: true }),
+    JSON.stringify({
+      name: '@fixture/root',
+      private: true,
+      workspaces: { packages: ['apps/*', 'packages/*'] },
+    }),
   );
-  write('pnpm-workspace.yaml', 'packages:\n  - apps/*\n  - packages/*\n');
+  write('bun.lock', '');
   write(
     '.changeset/config.json',
     readFileSync(path.join(root, '.changeset/config.json')),
@@ -82,13 +86,13 @@ function fixture() {
   mkdirSync(bin);
   // Exercise real Changesets; only the GitHub API is a fake boundary.
   writeFileSync(
-    path.join(bin, 'pnpm'),
+    path.join(bin, 'bun'),
     `#!/bin/sh
-if [ "$1" = exec ]; then
+if [ "$1" = x ]; then
   shift
   exec "node_modules/.bin/$@"
 fi
-[ "$1" = version-packages ] || exit 1
+[ "$*" = "run version-packages" ] || exit 1
 exec "${process.execPath}" "${path.join(root, 'node_modules/@changesets/cli/bin.js')}" version\n`,
     { mode: 0o755 },
   );

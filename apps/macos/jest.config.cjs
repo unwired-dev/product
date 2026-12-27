@@ -17,6 +17,6 @@ module.exports = {
   // @csstools publishes only ES modules, as .mjs files.
   transform: { '\\.mjs$': 'babel-jest' },
   transformIgnorePatterns: [
-    'node_modules/(?!(?:.pnpm/)?(?:react-native|@react-native|@private-email|@exodus|@csstools|effect|parse5|entities))',
+    'node_modules/(?!(?:.bun/)?(?:react-native|@react-native|@private-email|@exodus|@csstools|effect|parse5|entities))',
   ],
 };

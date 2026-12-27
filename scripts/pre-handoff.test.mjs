@@ -48,15 +48,15 @@ function makeRepo(t, { failTooling = false } = {}) {
       `import { test } from 'node:test'; test(${JSON.stringify(name)}, () => {});\n`,
     );
   }
-  const fakePnpm = `#!${process.execPath}
+  const fakeBun = `#!${process.execPath}
 const args = process.argv.slice(2).join(' ');
-console.log('pnpm ' + args);
-if (${failTooling} && args === 'test:tooling') {
+console.log('bun ' + args);
+if (${failTooling} && args === 'run test:tooling') {
   console.error('tooling-failed');
   process.exit(1);
 }
 `;
-  writeFileSync(path.join(bin, 'pnpm'), fakePnpm, { mode: 0o755 });
+  writeFileSync(path.join(bin, 'bun'), fakeBun, { mode: 0o755 });
 
   const git = (args) => {
     const res = spawnSync('git', args, {
@@ -110,7 +110,7 @@ test('pre-handoff runs parallel script steps and reports PASS when every check s
     res.stdout,
     /[=]=> node scripts\/check-changesets\.mjs\nchangesets-ok/u,
   );
-  assert.match(res.stdout, /[=]=> pnpm test:tooling\npnpm test:tooling/u);
+  assert.match(res.stdout, /[=]=> bun run test:tooling\nbun run test:tooling/u);
   assert.match(res.stdout, /pre-handoff: PASS at /u);
 });
 
@@ -120,12 +120,12 @@ test('pre-handoff reports failing parallel steps and still completes remaining c
   assert.equal(res.status, 1);
   assert.match(
     res.stdout,
-    /[=]=> pnpm test:tooling\npnpm test:tooling\ntooling-failed/u,
+    /[=]=> bun run test:tooling\nbun run test:tooling\ntooling-failed/u,
   );
-  // Turbo and fallow still ran after the parallel step failure.
-  assert.match(res.stdout, /[=]=> pnpm exec turbo run/u);
-  assert.match(res.stdout, /[=]=> pnpm exec fallow audit/u);
-  assert.match(res.stdout, /pre-handoff: FAIL at .*pnpm test:tooling/u);
+  // Vite+ and fallow still ran after the parallel step failure.
+  assert.match(res.stdout, /[=]=> bun run vp run --cache lint/u);
+  assert.match(res.stdout, /[=]=> bun x --no-install fallow audit/u);
+  assert.match(res.stdout, /pre-handoff: FAIL at .*bun run test:tooling/u);
 });
 
 test('CI runs the shared script suites without origin/main and propagates failures', (t) => {
@@ -133,8 +133,8 @@ test('CI runs the shared script suites without origin/main and propagates failur
   const result = repo.run(['--scripts-only']);
   assert.equal(result.status, 1);
   assert.match(result.stdout, /tooling-failed/u);
-  assert.match(result.stdout, /pnpm test:legacy-hosts/u);
-  assert.doesNotMatch(result.stdout, /turbo run|fallow audit/u);
+  assert.match(result.stdout, /bun run test:legacy-hosts/u);
+  assert.doesNotMatch(result.stdout, /vp run|fallow audit/u);
 });
 
 test('pre-handoff fails cleanly when comparison base cannot be resolved', (t) => {

@@ -1,0 +1,6 @@
+[install]
+# Seconds. Bun does not install versions published in the last day.
+minimumReleaseAge = 86400
+# Packages that tools load from workspace folders without a package.json declaring them: Babel's
+# helpers in Jest, and a plugin that @rajzik/oxlint-config names for Oxlint.
+publicHoistPattern = ["@babel/runtime", "eslint-plugin-react-hooks"]
