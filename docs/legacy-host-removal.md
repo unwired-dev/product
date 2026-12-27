@@ -39,7 +39,7 @@ An absent required check blocks every pull request. Update
   and `verify:bundle` scripts in `package.json`, and
   `visual-report.test.mjs` in `test:tooling`.
 - The test files `test:legacy-hosts` names, and in `scripts/`: `mock-mail-build.cjs`,
-  `mock-mail-scenarios.json`,
+  `mock-mail-scenarios.json`, `dev-macos.mjs`,
   `prepare-mock-app.py`, `cleanup-mock-macos.swift`, `record-host-load.sh`,
   `verify-assistance-evidence.py`, `native-build-fingerprint.mjs`, `run-zsh.mjs`,
   `oxlint-app-config.ts` and `visual-report.mjs` with its test.

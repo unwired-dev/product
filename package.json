@@ -120,7 +120,7 @@
   },
   "type": "module",
   "scripts": {
-    "build": "vp run -r build",
+    "build": "env -i PATH=\"$PATH\" HOME=\"$HOME\" TMPDIR=\"${TMPDIR:-/tmp}\" UNWIRED_MOCK_SCENARIO=\"$UNWIRED_MOCK_SCENARIO\" UNWIRED_CONVEX_URL=\"$UNWIRED_CONVEX_URL\" UNWIRED_GOOGLE_CLIENT_ID=\"$UNWIRED_GOOGLE_CLIENT_ID\" UNWIRED_MICROSOFT_CLIENT_ID=\"$UNWIRED_MICROSOFT_CLIENT_ID\" vp run --filter './apps/*' build",
     "changeset": "changeset",
     "check-types": "vp run -r --cache check-types",
     "design-judge:diff": "node scripts/design-judge-diff.mjs",
@@ -137,7 +137,7 @@
     "lint:boundaries": "depcruise . --ignore-known",
     "lint:fix": "oxlint --type-aware --type-check --report-unused-disable-directives --fix",
     "lint:swift": "swiftlint lint --strict",
-    "macos": "set -m; bun run --cwd apps/macos macos & trap 'kill -- -$! 2>/dev/null' EXIT; bun run --cwd apps/macos dev",
+    "macos": "node scripts/dev-macos.mjs",
     "native:build:ios": "vp run @private-email/mobile#native:build",
     "native:build:macos": "vp run @private-email/macos#native:build",
     "native:generate": "vp run -r native:generate",
@@ -149,7 +149,7 @@
     "test:native:macos": "vp run @private-email/macos#test:native",
     "test:tooling": "node --test scripts/check-workflow-permissions.test.mjs scripts/oxlint-effect-imports.test.mjs scripts/oxlint-effect-boundaries.test.mjs scripts/owned-process.test.mjs scripts/dependency-boundaries.test.mjs scripts/private-inbox-pins.test.mjs scripts/private-inbox-runner.test.mjs scripts/native-build-lock.test.mjs scripts/upload-release-symbols.test.mjs scripts/ci-skip-builds.test.mjs scripts/issue-claim.test.mjs scripts/next-issue.test.mjs scripts/stale-claims.test.mjs scripts/visual-report.test.mjs scripts/xcresult-attachments.test.mjs scripts/design-judge-diff.test.mjs scripts/pre-handoff.test.mjs scripts/worktrees.test.mjs",
     "testflight": "node scripts/testflight-env.mjs",
-    "verify:bundle": "vp run -r build && vp run -r verify:bundle",
+    "verify:bundle": "bun run build && vp run --filter './apps/*' verify:bundle",
     "version-packages": "changeset version && bun install --lockfile-only",
     "xcresult:attachments": "node scripts/xcresult-attachments.mjs"
   },

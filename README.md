@@ -152,7 +152,9 @@ and `bun run format:fix` apply fixes. CI and
 `vp run --cache`, which replays a task when nothing it used has changed. Vite+ records the files each
 task reads, so inputs need no declaration. A cached task sees only a few common
 environment variables such as `PATH` and `CI`; run a script that needs others
-without `--cache`, as the root `build`, `dev:*` and `native:*` scripts do.
+without `--cache`, as the root `dev:*` and `native:*` scripts do. The root `build`
+passes only the variables its script names, so a stray export cannot change a
+production bundle.
 Run `bun run format:fix` after `bun run changeset` to format generated frontmatter before CI.
 
 Use [the testing policy](docs/agents/testing.md) to select meaningful checks and
