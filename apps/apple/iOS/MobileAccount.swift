@@ -2826,6 +2826,15 @@
     @State private var smtpPassword = ""
     private let colors = AccountColors()
 
+    // The app-specific password of these providers signs in to both of their servers.
+    private var onePassword: Bool {
+      switch (repair.setup.host, repair.setup.smtpHost) {
+      case ("imap.mail.me.com", "smtp.mail.me.com"), ("imap.fastmail.com", "smtp.fastmail.com"):
+        true
+      default: false
+      }
+    }
+
     // Only these providers have a name here, and both require an app-specific password.
     private var provider: String? {
       switch repair.setup.host {
@@ -2859,8 +2868,7 @@
               .accessibilityLabel(text("imap.password"))
           }
         }
-        // An app-specific password signs in to both servers of the providers named here.
-        if repair.separateSMTPPassword || provider == nil {
+        if repair.separateSMTPPassword || !onePassword {
           IMAPGroup(title: "imap.outgoing", regular: regular) {
             FormRow(title: text("imap.password"), regular: regular) {
               SecureField("", text: $smtpPassword, prompt: Text(text("imap.sameAsIncoming")))

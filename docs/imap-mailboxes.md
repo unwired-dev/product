@@ -47,8 +47,8 @@ The form shows the address but cannot change it or the servers, which its notes 
 closes when the mailbox is removed or replaced, and the password is refused before any server
 is contacted if the saved servers are no longer those. The form also has a field for
 the SMTP password; left empty, it is the same as the incoming password. iCloud Mail and
-Fastmail use one app-specific password for both servers, so their form has that field only for
-a mailbox added with a separate SMTP password. Both servers must accept
+Fastmail use one app-specific password for both of their servers, so a mailbox on those has
+that field only if it was added with a separate SMTP password. Both servers must accept
 before anything is saved, and a refusal keeps the mailbox and its saved mail. A mailbox
 saved before SMTP shows the status without the action, because this client cannot add the
 missing SMTP server to it.

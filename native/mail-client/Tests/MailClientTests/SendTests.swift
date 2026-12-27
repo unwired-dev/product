@@ -1399,6 +1399,7 @@ func aReplacedRuntimeKeepsAnUnansweredSubmission(dropped: Bool) async throws {
   defer { second.retire() }
   let takeover = Task { await second.resumeDelivery(foreground: true) }
   try await waitUntil { second.active }
+  #expect(second.outbox === first.outbox)
   // Try Again could send the message twice now.
   let sending = try #require(try await second.outbox.list(profile: "personal").first)
   #expect(sending.state == .sending && vault.checks == 0)
