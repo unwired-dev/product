@@ -38,8 +38,9 @@ repository adds:
   This repository is public and uploads cannot be deleted, so check the report
   and files for secrets, account details and mail content first. After a push
   that changes what the report proves, repeat the affected checks and publish
-  again under the same name. If publishing fails, put the full report in the
-  body and report the error. The merger does not check for the artifact.
+  again under the same name before you mark the PR ready for Codex's review of
+  that head. If publishing fails, put the full report in the body and report the
+  error. The merger does not check for the artifact.
 
 - **Media and design reference**: a PR that changes what the app shows or says
   (UI or user-facing copy) carries, in the body, screenshots of each touched
