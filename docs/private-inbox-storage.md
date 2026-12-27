@@ -728,7 +728,7 @@ already installed:
 ```sh
 UNWIRED_SIGNING_IDENTITY='Apple Development' \
 UNWIRED_DEVELOPMENT_TEAM='<your team>' \
-mise exec -- pnpm --filter @private-email/macos native:build Testing
+mise exec -- bun run --cwd apps/macos native:build Testing
 ```
 
 For an installed developer-portal profile, also set `UNWIRED_MAC_PROFILE` to its

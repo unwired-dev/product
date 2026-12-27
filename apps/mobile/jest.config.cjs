@@ -28,10 +28,13 @@ module.exports = {
   },
   // @csstools publishes only ES modules, as .mjs files.
   transform: { '\\.mjs$': expoPreset.transform[String.raw`\.[jt]sx?$`] },
+  // The preset's patterns name pnpm's package store, not Bun's.
   transformIgnorePatterns: expoPreset.transformIgnorePatterns.map((pattern) =>
-    pattern.replace(
-      '|standard-navigation',
-      '|standard-navigation|@private-email|@exodus|@csstools|effect|parse5|entities',
-    ),
+    pattern
+      .replace('(.pnpm|', '(.bun|')
+      .replace(
+        '|standard-navigation',
+        '|standard-navigation|@private-email|@exodus|@csstools|effect|parse5|entities',
+      ),
   ),
 };

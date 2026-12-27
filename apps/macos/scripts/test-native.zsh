@@ -7,7 +7,7 @@ app_path=${1:-}
 source_app="${app_path:A}"
 export UNWIRED_APP_PATH="$source_app"
 if [[ ! -d "$UNWIRED_APP_PATH" || -z "${1:-}" ]]; then
-  print -u2 'Usage: pnpm test:native /absolute/path/to/Testing/UnwiredMail.app [testName]'
+  print -u2 'Usage: bun run test:native /absolute/path/to/Testing/UnwiredMail.app [testName]'
   exit 1
 fi
 artifact_root="${PWD}/../../artifacts/macos-inbox"

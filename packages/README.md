@@ -19,9 +19,9 @@ path into its folder. Add an entry point by adding a small file and naming it in
 `exports`. Do not add barrel files that re-export a whole package: several small
 entry points keep each consumer's dependency narrow.
 
-`pnpm lint:boundaries` runs [dependency-cruiser](../.dependency-cruiser.cjs) over
+`bun run lint:boundaries` runs [dependency-cruiser](../.dependency-cruiser.cjs) over
 repository sources, including packages, apps and root tooling. It runs in CI through
-`turbo run lint:boundaries` and enforces these rules:
+`vp run --cache lint:boundaries` and enforces these rules:
 
 - **Entry-point boundary.** Apps and other packages import only a package's
   entry points, never its other files.
@@ -41,5 +41,5 @@ repository sources, including packages, apps and root tooling. It runs in CI thr
 Violations that predate the check are recorded in
 [`.dependency-cruiser-known-violations.json`](../.dependency-cruiser-known-violations.json)
 and ignored. New violations fail. After fixing a recorded one, regenerate the
-baseline with `pnpm exec depcruise . --baseline --baseline-mode shrink-only`.
+baseline with `bun run depcruise . --baseline --baseline-mode shrink-only`.
 This removes fixed violations without accepting new ones.

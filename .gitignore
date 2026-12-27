@@ -26,12 +26,6 @@ node_modules/
 # Build output
 dist
 
-# pnpm
-.pnpm-store
-
-# Turbo
-.turbo/
-
 # Xcode
 DerivedData/
 *.xcuserdata/

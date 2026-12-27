@@ -338,10 +338,10 @@ UNWIRED_ERROR_REPORTING_QUALIFICATION=1 \
 UNWIRED_ERROR_REPORTING_CHANNEL=qualification \
 UNWIRED_NATIVE_ERROR_REPORTING_QUALIFIED=1 \
 UNWIRED_CONVEX_URL=https://qualification-loopback.convex.site \
-mise exec -- pnpm --filter @private-email/macos native:build Testing
+mise exec -- bun run --cwd apps/macos native:build Testing
 UNWIRED_SIGNING_IDENTITY='Apple Development' \
 UNWIRED_MOCK_PROFILE='/absolute/path/to/mock-only.provisionprofile' \
-mise exec -- pnpm --filter @private-email/macos qualify:error-reporting \
+mise exec -- bun run --cwd apps/macos qualify:error-reporting \
   "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app"
 UNWIRED_KEYCHAIN_TESTS=1 \
 UNWIRED_SIGNING_IDENTITY='Apple Development' \

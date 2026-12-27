@@ -42,9 +42,9 @@ reads and up to five in-plugin screenshots into each `use_figma` call.
 Capture each state with Mock Mail Sessions under
 [native validation](native-validation.md), at the frame's device size and
 appearance (record the capture's pixels per point), on iPhone and iPad Simulators and the Mac host. Convert Display P3
-captures to sRGB before colour comparison: `pnpm xcresult:attachments --xcresult <bundle> --out <dir>`
+captures to sRGB before colour comparison: `bun run xcresult:attachments --xcresult <bundle> --out <dir>`
 exports named attachments, converts PNGs to sRGB on macOS, and reports pixel
-dimensions. Use `pnpm design-judge:diff --frame <frame.png> --app <app.png> --out <dir>`
+dimensions. Use `bun run design-judge:diff --frame <frame.png> --app <app.png> --out <dir>`
 (with `--scale-frame`, `--scale-app`, and `--sample` / `--sample-pt`) to write
 `side-by-side.png`, `overlay.png`, `diff.png`, tight diff bounds, and exact sRGB
 hex samples without throwaway scripts. A capture you cannot take leaves its

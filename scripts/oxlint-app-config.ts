@@ -10,7 +10,6 @@ export const buildAppOxlintConfig = (): OxlintConfig =>
   buildOxlintConfig({
     react: true,
     jsdoc: true,
-    turbo: true,
     overrides: {
       extends: [effectConfig],
       rules: {

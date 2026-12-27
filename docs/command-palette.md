@@ -271,9 +271,9 @@ input while it fades and reopens empty.
 From the root:
 
 ```sh
-mise exec -- pnpm --filter @private-email/mail-core exec vitest run test/commands.test.ts
-mise exec -- pnpm --filter @private-email/mobile test -- test/inbox.test.tsx test/thread.test.tsx test/profile-routing.test.tsx test/composer.test.tsx test/ipad-reader.test.tsx
-mise exec -- pnpm --filter @private-email/macos test -- test/windows.test.tsx test/registration.test.tsx test/composer.test.tsx
+mise exec -- bun run --cwd packages/mail-core vitest run test/commands.test.ts
+mise exec -- bun run --cwd apps/mobile test -- test/inbox.test.tsx test/thread.test.tsx test/profile-routing.test.tsx test/composer.test.tsx test/ipad-reader.test.tsx
+mise exec -- bun run --cwd apps/macos test -- test/windows.test.tsx test/registration.test.tsx test/composer.test.tsx
 ```
 
 The Command-K menu item, the saved hint preference and the header swipe are

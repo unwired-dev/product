@@ -1,7 +1,7 @@
 #!/bin/sh
 # Compile the verified Metro bundle to the Hermes bytecode the archive ships.
 # Plain Metro maps cannot symbolicate Hermes stacks, so the composed map keeps
-# the compiler's x_hermes_function_offsets. Run from apps/macos after pnpm build.
+# the compiler's x_hermes_function_offsets. Run from apps/macos after bun run build.
 set -eu
 root=${UNWIRED_MAC_BUNDLE_ROOT:-.}
 cd "$root"

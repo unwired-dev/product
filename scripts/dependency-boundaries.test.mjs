@@ -43,6 +43,10 @@ test('package boundaries reject deep imports across source scopes and TypeScript
       path.join(directory, '.dependency-cruiser.cjs'),
     );
     await write('.dependency-cruiser-known-violations.json', '[]');
+    await write(
+      'package.json',
+      JSON.stringify({ workspaces: { packages: ['packages/*'] } }),
+    );
     await mkdir(path.join(directory, 'apps/mobile'), { recursive: true });
     await mkdir(path.join(directory, 'apps/macos'), { recursive: true });
     // Package one declares package two; two names its entry points through nested export conditions.

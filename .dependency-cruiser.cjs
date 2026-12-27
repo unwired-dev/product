@@ -39,7 +39,7 @@ const ENTRY_POINTS = PACKAGES.flatMap(({ folder, manifest }) =>
 ).join('|');
 /**
  * A regex for the given packages: their folders, and their names, which an
- * import keeps when pnpm has not linked the package where it could resolve.
+ * import keeps when Bun has not linked the package where it could resolve.
  *
  * @param {readonly {
  *   readonly folder: string;
@@ -119,7 +119,12 @@ module.exports = {
         'App/root code imports a package by its name, never by a relative path into its folder, even to an entry point.',
       severity: 'error',
       from: { pathNot: `^${R}/` },
-      to: { path: `^${R}/`, dependencyTypes: ['local'] },
+      // An import by name is local too, but the root manifest's workspaces also mark it as aliased.
+      to: {
+        path: `^${R}/`,
+        dependencyTypes: ['local'],
+        dependencyTypesNot: ['aliased-workspace'],
+      },
     },
     {
       name: 'package-by-name-across-packages',
@@ -162,7 +167,7 @@ module.exports = {
   options: {
     // Generated output, task probes and native projects are outside the source graph.
     exclude: {
-      path: String.raw`(^|/)(node_modules|\.git|\.turbo|\.expo)/|^(artifacts|scratchpad)/|^apps/mobile/(ios|android)/|^apps/macos/macos/`,
+      path: String.raw`(^|/)(node_modules|\.git|\.expo)/|^(artifacts|scratchpad)/|^apps/mobile/(ios|android)/|^apps/macos/macos/`,
     },
     tsPreCompilationDeps: true,
     enhancedResolveOptions: {

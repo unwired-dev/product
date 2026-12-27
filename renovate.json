@@ -8,13 +8,13 @@
   "packageRules": [
     {
       "description": "Expo pins these through `expo install --check`, and some carry version-pinned patches: update them by hand as one SDK step (docs/expo-client.md)",
-      "matchDepTypes": ["pnpm.catalog.mobile"],
+      "matchDepTypes": ["bun.catalog.mobile"],
       "groupName": "Expo SDK",
       "dependencyDashboardApproval": true
     },
     {
       "description": "React Native macOS fixes the React Native and React versions, and react-native-macos carries a version-pinned patch",
-      "matchDepTypes": ["pnpm.catalog.macos"],
+      "matchDepTypes": ["bun.catalog.macos"],
       "groupName": "React Native macOS",
       "dependencyDashboardApproval": true
     },

@@ -30,14 +30,14 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-node-workspace
-      - run: pnpm install --frozen-lockfile --strict-peer-dependencies
+      - run: bun install --frozen-lockfile
       - uses: ruby/setup-ruby@f9c4492e86def3e644ab32a0ef185eda5b0c20d0 # v1
         with:
           ruby-version: '3.3.12'
-      - name: Check CocoaPods pnpm paths and localized resources
+      - name: Check CocoaPods symlinked paths and localized resources
         run: |
           gem install cocoapods --version 1.17.0 --no-document
           ruby apps/macos/scripts/cocoapods-paths.test.rb
           ruby apps/macos/native-tests/create-project.test.rb
-      - run: pnpm --filter @private-email/macos build
-      - run: pnpm --filter @private-email/macos verify:bundle
+      - run: bun run --cwd apps/macos build
+      - run: bun run --cwd apps/macos verify:bundle

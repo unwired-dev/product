@@ -8,16 +8,16 @@ Nothing here authorizes an earlier removal.
 
 ## Checks before and after
 
-| Checks                                                                | Command or workflow                                                                          | At removal            |
-| --------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- | --------------------- |
-| Lint, boundaries, format, types and tests for `packages/*`            | `turbo run lint lint:boundaries format check-types test --filter=// --filter='./packages/*'` | Keep                  |
-| Repository tooling and the Private Inbox package pins                 | `pnpm test:tooling`                                                                          | Keep                  |
-| TestFlight, archive inventories, licences and notices                 | `pnpm test:distribution`                                                                     | Keep the Swift checks |
-| Swift client, dependency graph, Release archives, vault and reporting | [Native workflow](../.github/workflows/native.yml)                                           | Keep                  |
-| Runners, builds, autolinking, Hermes and source maps                  | `pnpm test:legacy-hosts`                                                                     | Delete                |
-| Host types and component tests                                        | `turbo run check-types test` for both hosts                                                  | Delete                |
-| Expo bundle, contracts, build, journeys and visual report             | [Mobile workflow](../.github/workflows/mobile.yml)                                           | Delete                |
-| React Native macOS bundle                                             | [Mac workflow](../.github/workflows/macos.yml)                                               | Delete                |
+| Checks                                                                | Command or workflow                                                                                                       | At removal            |
+| --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- | --------------------- |
+| Lint, boundaries, format, types and tests for `packages/*`            | `vp run --cache` for `lint`, `lint:boundaries` and `format`, then `check-types` and `test` with `--filter './packages/*'` | Keep                  |
+| Repository tooling and the Private Inbox package pins                 | `bun run test:tooling`                                                                                                    | Keep                  |
+| TestFlight, archive inventories, licences and notices                 | `bun run test:distribution`                                                                                               | Keep the Swift checks |
+| Swift client, dependency graph, Release archives, vault and reporting | [Native workflow](../.github/workflows/native.yml)                                                                        | Keep                  |
+| Runners, builds, autolinking, Hermes and source maps                  | `bun run test:legacy-hosts`                                                                                               | Delete                |
+| Host types and component tests                                        | `vp run --cache` of `check-types` and `test` for both hosts                                                               | Delete                |
+| Expo bundle, contracts, build, journeys and visual report             | [Mobile workflow](../.github/workflows/mobile.yml)                                                                        | Delete                |
+| React Native macOS bundle                                             | [Mac workflow](../.github/workflows/macos.yml)                                                                            | Delete                |
 
 `main` requires **TypeScript**, **Fallow**, **Expo mobile**, **Swift client**,
 **Swift lint** and **Native storage checks**. The Native workflow skips
@@ -34,12 +34,12 @@ An absent required check blocks every pull request. Update
 - `.github/workflows/mobile.yml` and `.github/workflows/macos.yml`, with `skip` and `skip-expo` in
   `.github/workflows/detect-changes.yml`, `scripts/ci-skip-builds.sh` and its test.
 - Every file in `patches/`, with `patchedDependencies`, both legacy app entries, and the `mobile` and `macos`
-  catalogs in `pnpm-workspace.yaml`.
+  catalogs in `package.json`.
 - The `test:legacy-hosts`, `ios`, `macos`, `dev:ios`, `dev:macos`, `native:*`, `test:native:*`,
-  and `verify:bundle` scripts in `package.json`, their tasks in `turbo.json`, and
+  and `verify:bundle` scripts in `package.json`, and
   `visual-report.test.mjs` in `test:tooling`.
 - The test files `test:legacy-hosts` names, and in `scripts/`: `mock-mail-build.cjs`,
-  `mock-mail-scenarios.json` with its `turbo.json` inputs,
+  `mock-mail-scenarios.json`,
   `prepare-mock-app.py`, `cleanup-mock-macos.swift`, `record-host-load.sh`,
   `verify-assistance-evidence.py`, `native-build-fingerprint.mjs`, `run-zsh.mjs`,
   `oxlint-app-config.ts` and `visual-report.mjs` with its test.
@@ -68,7 +68,7 @@ directories.
 
 ## Keep
 
-- **Node, pnpm and Turbo.** Convex, contracts, localization, the editor and the checks above need
+- **Node, Bun and Vite+.** Convex, contracts, localization, the editor and the checks above need
   them. The Swift tests also run Node against `packages/mail-core` for the
   [Archive replay](../packages/mail-core/scripts/replay-archive.ts), Graph, IMAP and Send comparisons.
 - **`packages/convex` and `packages/contracts`**, with the [Convex](../.github/workflows/convex.yml)
@@ -78,7 +78,7 @@ directories.
   still selects it behind the [Tiptap gates](adr/0080-edit-the-draft-body-in-the-tiptap-page.md).
   Its tests and build keep the page offline.
 - **`packages/mail-core`**, as the comparison and rollback client. After removal, run
-  `pnpm fallow` to find modules with no remaining consumer.
+  `bun run fallow` to find modules with no remaining consumer.
 - **`apps/apple`, `native/mail-client` and `native/private-inbox/Sources`**, with the fixture and
   direct-import checks in `check-archives.rb` and `check-graph.rb`.
 - **The vault suites in `native/private-inbox/integration`**: `test.zsh`, `create-project.rb`, the

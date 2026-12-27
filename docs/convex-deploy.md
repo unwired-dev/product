@@ -24,7 +24,7 @@ dashboard or, using the [local deployment configuration](../README.md#local-deve
 run this from the repository root:
 
 ```sh
-mise exec -- pnpm --filter @private-email/convex exec -- convex env set \
+mise exec -- bun run --cwd packages/convex convex env set \
   --env-file ../../.env.local --prod NAME 'value'
 ```
 

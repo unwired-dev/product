@@ -80,7 +80,7 @@ page's launch-selected unattended run drove the actions its buttons perform, fro
 
 ```sh
 cd apps/mobile
-UNWIRED_MOCK_SCENARIO=categorization-spike mise exec -- pnpm native:generate
+UNWIRED_MOCK_SCENARIO=categorization-spike mise exec -- bun run native:generate
 mise exec -- xcodebuild build -workspace ios/UnwiredMail.xcworkspace -scheme UnwiredMail \
   -configuration Release -destination 'generic/platform=iOS' \
   -derivedDataPath ../../scratchpad/DerivedData -allowProvisioningUpdates

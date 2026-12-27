@@ -4,7 +4,7 @@ set -uo pipefail
 # Captures the visual journey through the native runner, then writes the visual report
 # (docs/visual-report.md). Exits non-zero when the journey fails or the report is incomplete.
 if [[ $# == 0 ]]; then
-  print -u2 'Usage: pnpm test:visual /absolute/path/to/Release-iphonesimulator/UnwiredMail.app [simulator device type]'
+  print -u2 'Usage: bun run test:visual /absolute/path/to/Release-iphonesimulator/UnwiredMail.app [simulator device type]'
   exit 2
 fi
 mobile_root="${0:A:h:h}"

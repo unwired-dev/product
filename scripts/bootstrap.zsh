@@ -16,7 +16,7 @@ if [[ ! -f $lock ]] || ! cmp -s "$pins" "$lock"; then
   exit 1
 fi
 
-pnpm install --frozen-lockfile --strict-peer-dependencies
+bun install --frozen-lockfile
 if (( $# )); then
   graft build
 fi

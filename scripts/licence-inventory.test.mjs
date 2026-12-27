@@ -16,7 +16,7 @@ const write = (file, text = '') => {
   writeFileSync(file, text);
 };
 
-// A pnpm-layout checkout: a scoped package, a package nested in another, a
+// A Bun-layout checkout: a scoped package, a package nested in another, a
 // second install of the same version listed from the Metro server root as
 // Expo does, one with a legacy licence object and a workspace package.
 function fixture() {
@@ -24,7 +24,7 @@ function fixture() {
   const directory = mkdtempSync(
     path.join(root, 'scratchpad/licence-inventory-'),
   );
-  const store = path.join(directory, 'node_modules/.pnpm');
+  const store = path.join(directory, 'node_modules/.bun');
   const install = (folder, manifest, ...files) => {
     write(path.join(folder, 'package.json'), JSON.stringify(manifest));
     for (const file of files) {
@@ -170,7 +170,7 @@ test('licence inventory lists the packages bundled into an embedded page', () =>
     const dist = path.join(directory, 'packages/draft-editor/dist');
     const kit = path.join(
       directory,
-      'node_modules/.pnpm/@tiptap+core@3.0.0/node_modules/@tiptap/core',
+      'node_modules/.bun/@tiptap+core@3.0.0/node_modules/@tiptap/core',
     );
     write(
       path.join(kit, 'package.json'),

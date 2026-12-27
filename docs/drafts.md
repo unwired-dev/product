@@ -1518,9 +1518,9 @@ Notifications describes how.
 ## Verification
 
 ```sh
-mise exec -- pnpm --filter @private-email/mail-core test
-mise exec -- pnpm --filter @private-email/mobile test
-mise exec -- pnpm --filter @private-email/macos test
+mise exec -- bun run --cwd packages/mail-core test
+mise exec -- bun run --cwd apps/mobile test
+mise exec -- bun run --cwd apps/macos test
 mise exec -- zsh native/private-inbox/integration/test.zsh ios
 ```
 

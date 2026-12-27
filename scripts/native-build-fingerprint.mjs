@@ -86,8 +86,8 @@ function addEnvPrefix(prefix) {
 }
 
 const sharedFiles = [
-  'pnpm-lock.yaml',
-  'pnpm-workspace.yaml',
+  'bun.lock',
+  'bunfig.toml',
   'scripts/mock-mail-scenarios.json',
   'scripts/mock-mail-build.cjs',
   '.env.local',

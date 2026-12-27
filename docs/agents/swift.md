@@ -265,13 +265,13 @@ Both run from the repository root, and CI fails on any finding.
 
 - **swift-format** owns layout: 100 columns and two-space indents
   ([`.swift-format`](../../.swift-format)). It ships with Xcode, so it needs
-  nothing installed. `mise exec -- pnpm format:swift:fix` formats every
-  tracked Swift file and `mise exec -- pnpm format:swift` checks them. Both
+  nothing installed. `mise exec -- bun run format:swift:fix` formats every
+  tracked Swift file and `mise exec -- bun run format:swift` checks them. Both
   list files with `git ls-files`, because `--recursive` also formats `.build`,
   Pods and `node_modules`.
 - **SwiftLint** ([`.swiftlint.yml`](../../.swiftlint.yml)) checks correctness
   and idioms, and its custom rules flag the replaced APIs in the table above
-  and in the SwiftUI conventions. Run `mise exec -- pnpm lint:swift`.
+  and in the SwiftUI conventions. Run `mise exec -- bun run lint:swift`.
   `mise exec -- swiftlint --fix` corrects the rules it can; review what it
   changed.
 - **Fix the code:** disable a rule only on one line, with

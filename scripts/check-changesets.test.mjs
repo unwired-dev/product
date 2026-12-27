@@ -39,12 +39,13 @@ test('the target gate uses Changesets YAML semantics and the configured workspac
     );
     writeFileSync(
       path.join(fixture, 'package.json'),
-      JSON.stringify({ name: '@root/fixture', private: true }),
+      JSON.stringify({
+        name: '@root/fixture',
+        private: true,
+        workspaces: { packages: ['apps/mobile', 'packages/nested/*'] },
+      }),
     );
-    writeFileSync(
-      path.join(fixture, 'pnpm-workspace.yaml'),
-      'packages:\n  - apps/mobile\n  - packages/nested/*\n',
-    );
+    writeFileSync(path.join(fixture, 'bun.lock'), '');
     for (const [directory, name] of [
       ['apps/mobile', '@fixture/mobile'],
       ['apps/excluded', '@fixture/excluded'],

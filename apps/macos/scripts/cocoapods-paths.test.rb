@@ -20,7 +20,7 @@ scratchpad = File.expand_path('../../../scratchpad', __dir__)
 FileUtils.mkdir_p(scratchpad)
 Dir.mktmpdir('cocoapods-paths-', scratchpad) do |directory|
   root = Pathname(directory).realpath
-  package = root + 'node_modules/.pnpm/local-pod@1.0/node_modules/local-pod'
+  package = root + 'node_modules/.bun/local-pod@1.0/node_modules/local-pod'
   FileUtils.mkdir_p(package + 'Sources/Nested')
   File.write(package + 'Sources/Nested/Example.h', '// source')
   %w[en cs].each do |locale|

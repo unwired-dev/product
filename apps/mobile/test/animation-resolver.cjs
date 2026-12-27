@@ -1,5 +1,5 @@
 // Native Worklets is unavailable in Jest. Mirrors react-native-reanimated/jest/resolver, whose
-// path test also matches any pnpm directory naming Worklets as a peer, Reanimated's own included:
+// path test also matches any package store directory naming Worklets as a peer, Reanimated's own included:
 // Worklets and these Reanimated modules use their web files; everything else keeps Expo's iOS
 // resolution.
 const reanimatedWebModules =

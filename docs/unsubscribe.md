@@ -327,7 +327,7 @@ attachment's toast takes; a saved attachment's toast shows over it.
 ## Verification
 
 ```sh
-mise exec -- pnpm --dir packages/mail-core exec vitest run test/unsubscribe.test.ts test/unsubscribe-mailto.test.ts
+mise exec -- bun run --cwd packages/mail-core vitest run test/unsubscribe.test.ts test/unsubscribe-mailto.test.ts
 ```
 
 The tests open a message from synthetic Gmail, Graph and IMAP mailboxes and
@@ -354,7 +354,7 @@ Edit, the needs-sign-in banner after the server refuses the request, and the
 receive-only banner:
 
 ```sh
-mise exec -- pnpm --dir apps/macos exec jest test/unsubscribe.test.tsx test/unsubscribe-mailto.test.tsx
+mise exec -- bun run --cwd apps/macos jest test/unsubscribe.test.tsx test/unsubscribe-mailto.test.tsx
 ```
 
 A Mac native journey of the `mailto:` confirmation and waiting state is
@@ -371,7 +371,7 @@ failure, Try Again and the dated Sent state, which replaces a failure, and the
 count line:
 
 ```sh
-mise exec -- pnpm --dir apps/mobile exec jest test/inbox.test.tsx -t 'Unsubscribe|asked to leave'
+mise exec -- bun run --cwd apps/mobile jest test/inbox.test.tsx -t 'Unsubscribe|asked to leave'
 ```
 
 `apps/mobile/test/unsubscribe-mailto.test.tsx` opens a synthetic iCloud Mail
@@ -381,7 +381,7 @@ SMTP and the dated banner and its record, the toast's Undo, the needs-sign-in
 banner after the server refuses the request and the receive-only banner:
 
 ```sh
-mise exec -- pnpm --dir apps/mobile exec jest test/unsubscribe-mailto.test.tsx
+mise exec -- bun run --cwd apps/mobile jest test/unsubscribe-mailto.test.tsx
 ```
 
 An iPhone and iPad native journey of the `mailto:` confirmation and waiting
