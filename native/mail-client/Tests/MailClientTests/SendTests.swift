@@ -1125,9 +1125,9 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
 #if os(macOS)
   // The rollback client must be able to read a Swift admission, including
   // its nested MIME and exact asset offsets, without rendering it again.
-  @Test(arguments: [true, false]) @MainActor func maintainedClientReadsSwiftAdmission(graph: Bool)
-    async throws
-  {
+  @Test(.hangLimit, arguments: [true, false]) @MainActor func maintainedClientReadsSwiftAdmission(
+    graph: Bool
+  ) async throws {
     let vault = DeliveryFixture()
     let repository = DraftRepository(vault)
     let outbox = OutboxProcessor(repository, delivery: vault, now: { 0 })
@@ -1181,13 +1181,8 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
       deepStrictEqual(entry.message, {...expected, threadId: 'thread7'})
       """,
     ]
-    let input = Pipe()
-    process.standardInput = input
-    try process.run()
-    try input.fileHandleForWriting.write(contentsOf: Data(try #require(vault.document).utf8))
-    try input.fileHandleForWriting.close()
-    process.waitUntilExit()
-    #expect(process.terminationStatus == 0)
+    let document = try #require(vault.document)
+    #expect(try await process.finish(input: Data(document.utf8)).status == 0)
   }
 #endif
 

@@ -692,7 +692,7 @@
         "\(client)/Sources/MailEngine/MailboxWorker.swift", "public actor MailboxWorker"),
       scenarios: [
         Scenario(
-          test: Reference(archive, "@Test func archiveAcrossRestart("),
+          test: Reference(archive, "@Test(.hangLimit) func archiveAcrossRestart("),
           covers: [.restart, .singleEffect]),
         Scenario(test: gmailBeta, covers: [.encryptedQueue]),
         Scenario(
