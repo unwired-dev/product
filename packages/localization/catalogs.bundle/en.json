@@ -1123,6 +1123,7 @@
     "refusedDetail": "{{provider}} refused your {{choice}} response, so {{name}} didn’t get it. Choose a response to try again.",
     "refusedDetail_imap": "{{server}} refused your response. Choose a response to try again.",
     "notSentDetail": "Nothing was sent. Choose a response to try again.",
+    "spokenNotice": "{{title}}. {{detail}}",
     "unchecked": "Couldn’t check your response",
     "uncheckedDetail": "Choose Try Again.",
     "removedDetail": "{{address}} was removed from Unwired before your response was sent. Unwired won’t send it from another address.",

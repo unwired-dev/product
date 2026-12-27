@@ -183,7 +183,9 @@ struct InvitationNotice: Equatable {
     self.detail = detail
   }
 
-  var spoken: String { "\(title). \(detail)" }
+  func spoken(_ catalog: InterfaceCatalog) -> String {
+    catalog.text("invitation.spokenNotice", values: ["title": title, "detail": detail])
+  }
 }
 
 @Observable final class InvitationResponse {
@@ -197,7 +199,7 @@ struct InvitationNotice: Equatable {
   // The unknown response an open alert asks to send again.
   var asking: InvitationRecord?
   // What the card said when it was last read, so that VoiceOver hears each change once.
-  @ObservationIgnored private var said: String?
+  @ObservationIgnored private var said: InvitationNotice?
   // Counts the person's actions. Each one makes a new read due and replaces one under way.
   private var actions = 0
   @ObservationIgnored private let announce: (String) -> Void
@@ -298,12 +300,12 @@ struct InvitationNotice: Equatable {
   private func speak(reader: MessageReader, in scene: MobileScene, acted: Bool) {
     guard scene.inbox.presentation === reader, let mailbox = scene.readerMailbox,
       let event = reader.invitation,
-      let text = notice(
+      let notice = notice(
         event, summary: InvitationSummary(event, catalog: scene.catalog), mailbox: mailbox.address,
-        provider: mailbox.providerLabel ?? mailbox.address, catalog: scene.catalog)?.spoken
+        provider: mailbox.providerLabel ?? mailbox.address, catalog: scene.catalog)
     else { return }
-    if acted || said != nil && said != text { announce(text) }
-    said = text
+    if acted || said != nil && said != notice { announce(notice.spoken(scene.catalog)) }
+    said = notice
   }
 
   /// Cancelling the alert sends nothing, and shows what changed while it was open.
