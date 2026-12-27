@@ -1182,6 +1182,8 @@ iPhone and iPad. It returns from Sign In to Welcome, then signs in and checks th
 Add This Device replaces Sign In. It launches with `-MobileFixture signin`, which
 opens the `signin` fixture below without another project. With `-MobileFixture password`
 it also enters a new password for a refused IMAP mailbox, which the sample server refuses.
+The [launch test](../../apps/apple/Tests/PilotLaunchTests.swift) keeps the CPU busy with
+150 threads and checks that the Inbox opens on iPhone within six seconds of the launch.
 The [composer accessibility test](../../apps/apple/Tests/PilotComposerAccessibilityTests.swift)
 audits the composer for controls without a name, before and after it has a recipient.
 Run one test with `-only-testing:PilotReadingTests/<class>`, the

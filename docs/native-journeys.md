@@ -2050,7 +2050,7 @@ and "Outbox after Command-Return" are named with the appearance.
 `registration-draft-editor` Release build with `UNWIRED_JOURNEY=testDraftEditorCommandReturn`.
 After signing in it opens New Message and types `seats` into the focused page body with hardware
 key presses. Command-Return without a recipient keeps the editor open with **Add a recipient
-before sending.** and the body unchanged. With `maya@example.invalid` typed into To and the body
+to send.** and the body unchanged. With `maya@example.invalid` typed into To and the body
 focused again, Command-Return closes the editor, and the Outbox lists the message as sending soon.
 The captures "Draft editor page Command-Return without a recipient" and "Outbox after Draft editor
 page Command-Return" are named with the appearance.
@@ -2400,8 +2400,11 @@ rotate through both and All Inboxes seven times, then open the five bodies twice
 per connection. Use the runner's nearest-rank p95 from mouse release to the
 first successful accessibility query, or from the launch request for launches.
 `PERFORMANCE` reports the last app process's peak physical footprint in bytes.
-The test fails when a stall that starts before a launch's first click blocks
-the main thread for 100 ms or longer after `bootstrap`. Compare any other stalls in `lifecycle.jsonl`
+XCUITest evaluates its queries on the app's main thread, so a launch sample's own
+query can log a stall of over 100 ms. For stalls, the test uses separate launches that
+nothing queries: the first launch for 10 seconds and ten warm launches for 3 seconds
+each. It fails when one of them blocks the main thread for 100 ms or longer after
+`bootstrap`. Compare any other stalls in `lifecycle.jsonl`
 with the preceding launch timestamp. Keep the samples and host load with the issue. The app uses the
 Release configuration. `DEBUG` adds the synthetic mailbox and the pilot's local
 Draft storage, and also applies to Swift package dependencies. It is not the

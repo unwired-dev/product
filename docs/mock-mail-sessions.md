@@ -315,8 +315,10 @@ does not create portal resources or request provisioning updates. The disposable
 use an application identifier and Keychain access group for that exact random
 run ID. They never inherit the original app's Keychain access groups. Both run in
 the App Sandbox, as signed hosts do. The session's only extra entitlement is
-write access to its own evidence directory, where the runner creates
-`lifecycle.jsonl` for it. An ad-hoc
+write access to the temporary directory that holds it, where the runner creates
+`lifecycle.jsonl`. That directory is
+[on the internal disk](agents/native-validation.md#keep-mac-test-apps-off-external-drives);
+cleanup moves the evidence to `artifacts/`. An ad-hoc
 Mac app cannot access the Data Protection Keychain and is insufficient evidence.
 If this profile is unavailable, native Mac E2E remains deferred before release;
 compilation, bundles, deterministic application tests and runner contracts still

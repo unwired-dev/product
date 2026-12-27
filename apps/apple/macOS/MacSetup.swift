@@ -525,6 +525,7 @@
       SecureField(
         text(key), text: $entry, prompt: Text(text(key)).foregroundStyle(colors.secondary)
       )
+      .accessibilityLabel(text(key))
       .textFieldStyle(.plain)
       .padding(.horizontal, inset).frame(minHeight: 28)
     }

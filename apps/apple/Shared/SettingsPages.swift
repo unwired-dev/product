@@ -643,6 +643,7 @@
             HStack(spacing: regular ? MailSpacing.m : 11) {
               Text(catalog.text("templates.subject")).foregroundStyle(colors.secondary)
               TextField(catalog.text("templates.subject"), text: $subject)
+                .accessibilityLabel(catalog.text("templates.subject"))
                 .textFieldStyle(.plain)
             }.padding(.horizontal, regular ? MailSpacing.m : 0).frame(
               minHeight: regular ? subjectHeight : 52

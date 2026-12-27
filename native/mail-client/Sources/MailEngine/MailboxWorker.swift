@@ -1726,6 +1726,7 @@ actor ReadScheduler {
     case gmail(id: String, thread: ProviderThread.ID?, receivedAt: String)
   }
   private var bodies = [BodyKey: BodyLoad]()
+  private(set) var endedDownloads = 0
 
   func body(
     _ id: BodyKey, scope: MailboxScope,
@@ -1756,6 +1757,7 @@ actor ReadScheduler {
       return
     }
     bodies.removeValue(forKey: id)?.task.cancel()
+    if case .gmail = id { endedDownloads += 1 }
   }
 
   /// Joins the refresh under way unless `joining` is false: then a new one runs after it, as a

@@ -10,7 +10,12 @@ import type { DomainSender } from './settings-window-client.ts';
 
 import { BlockedSendersContext } from './blocked-senders.tsx';
 import { useContactAddresses } from './contacts.ts';
-import { askInSheet, Button, SFSymbol } from './design.tsx';
+import {
+  askInSheet,
+  Button,
+  SFSymbol,
+  useOutcomeAnnouncement,
+} from './design.tsx';
 import { Label } from './label.tsx';
 import { useLocalization } from './localization.ts';
 import { windowHost } from './settings-window-client.ts';
@@ -35,6 +40,32 @@ const styles = StyleSheet.create({
     paddingTop: 6,
   },
 });
+
+// Why Block stored nothing, which VoiceOver hears as it appears.
+function BlockFailed({ domain }: { readonly domain: string }) {
+  const colors = usePalette();
+  const { t } = useLocalization();
+  const title = t('blockedSenders.blockDomainFailed', { domain });
+  const advice = t('blockedSenders.blockDomainTryAgain');
+  useOutcomeAnnouncement(`${title}. ${advice}`, false);
+  return (
+    <View
+      accessible
+      accessibilityRole="alert">
+      <Label
+        style={[
+          styles.failed,
+          styles.failedTitle,
+          { color: colors.statusWarning },
+        ]}>
+        {title}
+      </Label>
+      <Label style={[styles.failed, { color: colors.textSecondary }]}>
+        {advice}
+      </Label>
+    </View>
+  );
+}
 
 // The Block Domain sheet's content, in its own React root: the domain with its subdomains or
 // alone, the rule that choice makes, Contacts at this domain as an exemption when the person has
@@ -223,23 +254,7 @@ export function BlockDomainSheet({
         </SettingsGroup>
       )}
       <SettingsGroup footer={t('blockedSenders.blockDomainFooter')} />
-      {failed ? (
-        <View
-          accessible
-          accessibilityRole="alert">
-          <Label
-            style={[
-              styles.failed,
-              styles.failedTitle,
-              { color: colors.statusWarning },
-            ]}>
-            {t('blockedSenders.blockDomainFailed', { domain })}
-          </Label>
-          <Label style={[styles.failed, { color: colors.textSecondary }]}>
-            {t('blockedSenders.blockDomainTryAgain')}
-          </Label>
-        </View>
-      ) : null}
+      {failed ? <BlockFailed domain={domain} /> : null}
       <View style={styles.actions}>
         <Button
           label={t('common.cancel')}
