@@ -10,6 +10,8 @@ const expoPreset = require('jest-expo/jest-preset');
 module.exports = {
   preset: 'jest-expo/ios',
   testTimeout: 30_000,
+  // Jest compares this with heap in use between test files and restarts a larger worker.
+  workerIdleMemoryLimit: '512MB',
   resolver: '<rootDir>/test/animation-resolver.cjs',
   testMatch: ['<rootDir>/test/**/*.test.tsx'],
   clearMocks: true,
