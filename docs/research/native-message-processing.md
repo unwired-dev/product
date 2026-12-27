@@ -126,10 +126,14 @@ construction rules ([HTMLParser][adapter]), tokenizes CSS by CSS Syntax
 corrupt memory. The cost is that this repository owns the parser. A change of
 the rules in [html-sanitizer.ts][reader] must be ported while both readers ship.
 
-[A recorded corpus][parity] holds the reader cases, the CSS probes and more,
-809 inputs with the maintained reader's output. A test requires identical
-markup and media rules, so WebKit computes the same layout at each width and in
-each appearance. Swift is stricter in these cases:
+[A recorded corpus][parity] holds the reader cases, the CSS probes and more:
+809 inputs with the Swift reader's output, which a test requires to stay the
+same. On 2026-12-28 each output was compared with [html-sanitizer.ts][reader],
+ignoring only how each app marks links and blocked images. Markup, media rules,
+links and images matched for 807 inputs. The other two are an image with an
+invalid host, described below, and a font size written `1e-09px` instead of
+`1e-9px`. Compare again before recording new output. Swift is stricter in these
+cases:
 
 - HTML over 256 KiB, 40,000 nodes or 2,000 open elements is refused whole. The
   maintained reader accepts deeper nesting and cuts it at WebKit's depth of 512.

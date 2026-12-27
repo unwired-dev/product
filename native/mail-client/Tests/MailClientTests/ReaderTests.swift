@@ -122,8 +122,9 @@ func linksKeepWorkingWithUnencodedCharacters(href: String, opened: String?) thro
   }
 }
 
-/// The maintained reader's test corpus and WebKit CSS probes, whose results matched its sanitizer.
-@Test func sanitizedMarkupMatchesTheMaintainedReader() throws {
+/// Recorded Swift output, compared with the maintained sanitizer as described in
+/// docs/research/native-message-processing.md. Compare again before recording new output.
+@Test func sanitizedMarkupStaysAsComparedWithTheMaintainedReader() throws {
   struct Case: Decodable { let html, markup, media: String }
   let file = URL(filePath: #filePath).deletingLastPathComponent()
     .appending(path: "../Fixtures/reader-parity.json")
