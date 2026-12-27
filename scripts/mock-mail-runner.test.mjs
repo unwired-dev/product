@@ -775,6 +775,13 @@ for (const [name, script, status, log = 'exec sleep 60'] of [
   ],
   ['when the privacy log cannot be read', 'sleep 60', 125, 'exit 2'],
   [
+    'when the privacy log ended just before it',
+    // The log's child keeps the reader waiting, as a line that it has not read yet does.
+    'sleep 1',
+    125,
+    'sleep 5 & exit 2',
+  ],
+  [
     'with a prompt logged as it ends',
     'sleep 1',
     125,

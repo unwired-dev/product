@@ -51,13 +51,12 @@ test = subprocess.Popen(command, start_new_session=True)
 reader = threading.Thread(target=watch, daemon=True)
 reader.start()
 deadline = time.monotonic() + limit
-# The reader ends on a prompt, or when the log does.
-while ((status := test.poll()) is None and reader.is_alive() and not received
+while ((status := test.poll()) is None and log.poll() is None and not (services or received)
        and time.monotonic() < deadline):
     time.sleep(0.2)
 # A signal during the cleanup below must not replace the reason for the stop.
 interrupted = received[:1]
-unwatched = not reader.is_alive()
+unwatched = log.poll() is not None
 log.terminate()
 # Also after a normal exit, for the children it left.
 stop()
