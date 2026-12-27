@@ -232,6 +232,7 @@ import {
   SFSymbol,
   SignInNotice,
   ToolbarButton,
+  useStoreOrAsk,
 } from './design.tsx';
 import { DraftAssistance, DroppedAssistance } from './draft-assistance.tsx';
 import { DraftSignature, useSignatureShown } from './draft-signature.tsx';
@@ -248,6 +249,7 @@ import { useAllMailboxes, useMailboxList } from './mailbox-state.ts';
 import {
   useComposerNavigation,
   useDrafts,
+  useDraftsNotice,
   useDraftStore,
   useLeaveComposer,
   useLeaveGuard,
@@ -889,6 +891,7 @@ export function useOpenDraft(
 // The Inbox list's Drafts storage status. The Draft rows themselves are list items, so a long
 // list stays virtualized.
 export function DraftList() {
+  useDraftsNotice();
   const store = useDraftStore();
   const state = useDrafts();
   const colors = usePalette();
@@ -1406,11 +1409,13 @@ export const ComposePreferencesContext = createContext(composePreferences);
 // The lowercase addresses the Recent Recipient Suggestions of the Draft's Mail Profile leave out,
 // read again each time `reading` starts, and what hides one there.
 function useHiddenSuggestions(draft: Draft, reading: boolean) {
+  const { t } = useLocalization();
   const store = use(ComposePreferencesContext);
   const profile = profileOf(
     draft.connection,
     use(AccountContext)?.mailboxes ?? [],
   );
+  const storeOrAsk = useStoreOrAsk(t, store, profile);
   const hidden = useSyncExternalStore(store.subscribe, () =>
     store.hiddenSuggestions(profile),
   );
@@ -1422,7 +1427,7 @@ function useHiddenSuggestions(draft: Draft, reading: boolean) {
   return {
     hidden,
     hide: ({ address }: Recipient) => {
-      void store.hideSuggestion(profile, address);
+      void storeOrAsk(() => store.hideSuggestion(profile, address));
     },
   };
 }

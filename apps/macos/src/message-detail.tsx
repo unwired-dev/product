@@ -60,7 +60,13 @@ import {
   useMenuCommand,
   useMessageCommands,
 } from './command-palette.tsx';
-import { ContextMenu, GlassGroup, ToolbarButton, useNow } from './design.tsx';
+import {
+  ContextMenu,
+  GlassGroup,
+  ToolbarButton,
+  useNow,
+  useOutcomeAnnouncement,
+} from './design.tsx';
 import { ErrorReportingContext } from './error-reporting.tsx';
 import {
   useLocalization,
@@ -74,6 +80,7 @@ import {
   useComposerNavigation,
   useDraftStore,
   useDrafts,
+  useDraftsNotice,
   useInbox,
   useInboxActions,
   useMailbox,
@@ -257,6 +264,11 @@ function AttachToNewMessage({
   const mounted = useRef(true);
   const attaching = useRef(false);
   const [failed, setFailed] = useState(false);
+  useOutcomeAnnouncement(
+    failed ? t('attachment.attachFailed') : undefined,
+    false,
+  );
+  useDraftsNotice();
   // Only open Draft storage and an eligible sender in the reader's Mail Profile can start a new
   // message.
   const mailboxes = account?.mailboxes ?? [];
@@ -448,7 +460,13 @@ function ResponseStatusNotice({
 }) {
   const colors = usePalette();
   const { t } = useLocalization();
-  if (status === undefined || status.id !== id) {
+  const shown = status !== undefined && status.id === id;
+  useOutcomeAnnouncement(
+    shown ? t('message.respondFailed') : undefined,
+    false,
+    status,
+  );
+  if (!shown) {
     return null;
   }
   return (
