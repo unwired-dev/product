@@ -26,7 +26,9 @@ final class PilotEditorAccessibilityTests: XCTestCase {
         add(capture)
         XCTAssertGreaterThanOrEqual(button.frame.height, page == "Templates" ? 44 : 32)
         try app.performAccessibilityAudit(for: [.contrast, .hitRegion]) { issue in
-          issue.element?.label != action
+          // Ignore only what surely belongs to another element.
+          guard let label = issue.element?.label, !label.isEmpty else { return false }
+          return label != action
         }
       }
     }
