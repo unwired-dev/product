@@ -186,6 +186,13 @@ public actor MailboxWorker {
 
   private func endGmailPause(_ previous: UUID?) { waits.end(scope, previous) }
 
+  private func removeUnsentAttempt(of head: Pending) async throws {
+    try await update { state in
+      try requireHead(head, state)
+      state.pending?[0].attempts.removeLast()
+    }
+  }
+
   private func queueRequest<Value: Sendable>(
     prepared: Pending? = nil, _ operation: @Sendable (GmailReader) async throws -> Value
   ) async throws -> Value {
@@ -197,12 +204,7 @@ public actor MailboxWorker {
     } catch {
       // Another request can pause Gmail while we persist an attempt. Only
       // undo that exact attempt before submission, never an uncertain write.
-      if let prepared {
-        try await update { state in
-          try requireHead(prepared, state)
-          state.pending?[0].attempts.removeLast()
-        }
-      }
+      if let prepared { try await removeUnsentAttempt(of: prepared) }
       throw error
     }
     let retryingAuthorization = syncFailure == .authorizationRequired
@@ -1260,9 +1262,15 @@ public actor MailboxWorker {
           // Another save since this pass began can hold another client's move. If the message is now
           // to be left alone, the next pass settles the change without sending it.
           if restores || undoesNotSpam, saved.revision.number != base.revision.number + 1 {
-            guard let found = try await membership(head), !leaves(found.labels),
-              !(protectsDraft && found.draft)
-            else { continue }
+            let found: (labels: [String], draft: Bool)?
+            do { found = try await membership(head) } catch {
+              try await removeUnsentAttempt(of: head)
+              throw error
+            }
+            guard let found, !leaves(found.labels), !(protectsDraft && found.draft) else {
+              try await removeUnsentAttempt(of: head)
+              continue
+            }
           }
           observed = prepared
           labels = try await membership(head, write: true)?.labels

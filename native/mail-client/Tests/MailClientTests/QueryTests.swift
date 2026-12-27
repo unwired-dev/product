@@ -2027,8 +2027,9 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
   await window.close()
 }
 
-// #4792: the refresh saves the move after Not Spam found the message still in Spam.
-@Test(arguments: [2, 3], ["Label_1", "TRASH"]) func notSpamLeavesMailMovedWhileItIsSent(
+// #4792: the refresh saves the move after Not Spam found the message still in Spam. Undo does not
+// reverse a move that another client made.
+@Test(arguments: [2, 3], ["Label_1", "TRASH", "INBOX"]) func notSpamLeavesMailMovedWhileItIsSent(
   earlierReads: Int, destination: String
 ) async throws {
   let gmail = Gmail(count: 1)
@@ -2046,6 +2047,9 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
     await gmail.change(["1"], to: [destination], event: "labelsRemoved")
     do { try await worker.refresh() } catch { Issue.record(error) }
   }
+  try await worker.reconnect()
+  #expect(await gmail.state("1") == [destination])
+  _ = try? await window.undo()
   try await worker.reconnect()
   await window.close()
   #expect(await gmail.state("1") == [destination])
