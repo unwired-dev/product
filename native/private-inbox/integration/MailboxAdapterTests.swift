@@ -965,10 +965,12 @@ extension PrivateInboxTests {
   #expect(try saved().access == .verified)
   #expect(second.access(try saved()) == .authorizationRequired)
 
-  // The new password answers that refusal, although the message waits for the person's retry.
+  // SMTP's own new password answers that refusal, although the message waits for the person's retry.
   smtp.failure = nil
   _ = try await session.repairIMAP(
-    AppleSession.imapLogin(repair, password: "third"), for: account)
+    AppleSession.imapLogin(repair, password: "second", smtpPassword: "third"), for: account)
+  #expect(imap.requests().last?.1 == "second" && smtp.logins().last?.1 == "third")
+  #expect(try adapter.imapRepair(id)?.separateSMTPPassword == true)
   let third = try imapRuntime(
     adapter, session, adapter.mailbox(account: account, connection: id, profile: "default"),
     replacing: second)

@@ -2859,7 +2859,8 @@
               .accessibilityLabel(text("imap.password"))
           }
         }
-        if repair.separateSMTPPassword {
+        // An app-specific password signs in to both servers of the providers named here.
+        if repair.separateSMTPPassword || provider == nil {
           IMAPGroup(title: "imap.outgoing", regular: regular) {
             FormRow(title: text("imap.password"), regular: regular) {
               SecureField("", text: $smtpPassword, prompt: Text(text("imap.sameAsIncoming")))

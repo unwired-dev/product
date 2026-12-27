@@ -278,7 +278,7 @@ extension AppleSession {
       separateSMTPPassword: servers.separateSMTPPassword)
   }
 
-  /// A separate SMTP password left empty is the same as the incoming one.
+  /// An empty SMTP password is the same as the incoming one.
   public static func imapLogin(_ repair: IMAPRepair, password: String, smtpPassword: String = "")
     -> IMAPLogin
   {
@@ -287,11 +287,11 @@ extension AppleSession {
       // The command that runs this holds the installation gate, so the servers cannot change after
       // this check. The password may only go to those the person saw.
       guard try session.imapRepair(repair.id) == repair else { throw SessionFailure.unavailable }
-      let outgoing = smtpPassword.isEmpty ? password : smtpPassword
+      let shared = repair.separateSMTPPassword ? password : nil
       try await session.run {
         try await session.vault.repairIMAP(
           account: account.id, connection: repair.id.rawValue, profile: repair.profile,
-          password: password, smtpPassword: repair.separateSMTPPassword ? outgoing : nil)
+          password: password, smtpPassword: smtpPassword.isEmpty ? shared : smtpPassword)
       }
     }
   }
