@@ -1,8 +1,7 @@
 # Development worktrees
 
 Review `.mise.toml` and run `mise trust .mise.toml` in the new checkout.
-Run `mise run bootstrap` to install dependencies with a frozen lockfile and
-strict peer checks. It seeds the ignored `native/mail-client/Package.resolved` from
+Run `mise run bootstrap` to install dependencies with a frozen lockfile. It seeds the ignored `native/mail-client/Package.resolved` from
 `native/private-inbox/Package.resolved`. If the files differ, review the local
 copy and move it aside before retrying. To also build the optional
 [Graft cache](../README.md#local-development), use `mise run bootstrap -- --graft`.

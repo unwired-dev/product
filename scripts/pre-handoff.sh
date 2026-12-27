@@ -101,6 +101,7 @@ fi
 for task in lint lint:boundaries format; do
   step bun run vp run --cache "$task"
 done
+# One app suite at a time: together their Jest workers can use most of a 16 GB Mac.
 for task in check-types test; do
   step bun run vp run --cache --filter './packages/*' "$task"
   step bun run vp run --cache @private-email/mobile#"$task"
