@@ -59,6 +59,7 @@ if [[ $selection != *'skip-client=true'* ]]; then
   run_check swift test --package-path native/mail-client --force-resolved-versions
   run_check zsh scripts/build-ios-package-tests.zsh
   run_check ruby apps/apple/check-archives.rb
+  print 'Left to CI (Swift archives job): the registration and testing app builds in apps/apple/check-variants.rb'
   run_check zsh scripts/test-reporting.zsh
 else
   print 'Skipped Swift client (unaffected)'
