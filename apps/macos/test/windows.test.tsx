@@ -2131,6 +2131,56 @@ describe('mac window selection with the shared mock mailbox', () => {
     }).toStrictEqual({ trash: null, inboxSelected: true });
   });
 
+  it('keeps a hidden mailbox open when showing it as a Favorite is refused and cancelled', async () => {
+    expect.hasAssertions();
+    const kept = documentStorage();
+    const store = createInboxPreferences(
+      { openInboxPreferences: kept.open, commitInboxPreferences: kept.commit },
+      {
+        getSnapshot: () => ({
+          snapshot: {
+            kind: 'connected',
+            productAccountId: 'synthetic-product-account',
+            signInProvider: 'google',
+            mailboxes: '[]',
+          },
+          busy: false,
+          failed: false,
+        }),
+      },
+    );
+    const app = await render(
+      <InboxPreferencesContext value={store}>
+        <Windows
+          first
+          second={false}
+        />
+      </InboxPreferencesContext>,
+    );
+    await fireEvent.press(
+      await app.findByRole('button', { name: 'Trash. In All Mailboxes' }),
+    );
+    await act(() =>
+      store.changeFavorites(defaultProfile, (stored) =>
+        showFavorite(stored, 'TRASH', false),
+      ),
+    );
+    kept.state.refusing = true;
+    await chooseFromMenu(
+      contextMenuOf(app.getByRole('button', { name: 'Favorites' })),
+      'Edit Favorites…',
+    );
+    await fireEvent.press(app.getByRole('button', { name: 'Trash' }));
+    await waitFor(() => {
+      expect(sheetShown()?.buttons).toStrictEqual(['Try Again', 'Cancel']);
+    });
+    await act(async () => {
+      chooseSheetButton('Cancel');
+      await delay(0);
+    });
+    expect(app.getByRole('header', { name: 'Trash' })).toBeVisible();
+  });
+
   /* oxlint-disable vitest/max-expects -- One Saved Search is saved, reopened, renamed and deleted across two windows. */
   it('saves a search, reopens it from either window and renames and deletes it from the sidebar', async () => {
     expect.hasAssertions();

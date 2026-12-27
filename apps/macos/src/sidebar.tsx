@@ -503,10 +503,10 @@ function useFavorites({
     // Decided at the press, so Try Again asks for the same again; a second press before the first is
     // stored takes it back, and the first then changes nothing.
     const key = `${profile} ${row}`;
+    const pending = pressed.current.get(key)?.showing;
     const press = {
       showing: !(
-        pressed.current.get(key)?.showing ??
-        rows.some((entry) => entry.row === row && entry.shown)
+        pending ?? rows.some((entry) => entry.row === row && entry.shown)
       ),
     };
     pressed.current.set(key, press);
@@ -514,11 +514,11 @@ function useFavorites({
     const stored = await change((kept) =>
       isNewest() ? showFavorite(kept, row, press.showing) : undefined,
     );
-    // A refused press leaves an earlier one's hide stored, so the rows kept now still decide, unless
+    // Refusing to take back a hide leaves that hide stored, so the rows kept now still decide, unless
     // the person chose a mailbox since, even this one again.
     const after =
       stored ??
-      (latest.current.view === view
+      (pending === false && latest.current.view === view
         ? favoriteRows(store.favorites(profile))
         : undefined);
     // A second press during the write decides what the window shows.
