@@ -816,6 +816,31 @@ func mailboxChangesDoNotDisturbAnInvitationResponse(query: String) async throws 
   #expect(response.status == chosen && vault.submissions.count == 1 && spoken.count == 1)
 }
 
+// Another reader of the mailbox can publish the saved response before a search follows it.
+@Test(.hangLimit) @MainActor func searchedInvitationIsAnsweredWhenItsOwnSaveIsPublished()
+  async throws
+{
+  let vault = DeliveryFixture()
+  let letters = Letters(calendar: invitation)
+  let worker = MailboxWorker(mailbox: letters, profile: "personal")
+  let (scene, observing) = try await openFirst(
+    worker, vault: vault, catalog: InterfaceCatalog(), query: "pat")
+  defer { observing.cancel() }
+  let reader = try #require(scene.inbox.presentation)
+  let response = InvitationResponse { _ in }
+  let opened = await letters.revision
+  var published = false
+  await Letters.$duringRead.withValue({
+    guard !published, await letters.revision > opened else { return }
+    published = true
+    _ = try? await worker.open(profile: "personal")
+  }) {
+    await response.update(reader: reader, in: scene, choice: .accepted)
+  }
+  #expect(published)
+  #expect(response.failure == nil && vault.submissions.count == 1)
+}
+
 // Another window confirms the response while this one repeats or checks it.
 @Test(.hangLimit, arguments: ["", "pat"], [true, false]) @MainActor
 func unknownDeliveryFollowsAnotherWindow(query: String, checking: Bool) async throws {
