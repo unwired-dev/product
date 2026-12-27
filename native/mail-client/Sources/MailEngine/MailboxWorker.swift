@@ -1166,18 +1166,6 @@ public actor MailboxWorker {
         return
       }
       var observed = state
-      let id = head.message.id
-      func target(in state: InboxState) -> GmailHistory.Change? {
-        if let row = state.messages.first(where: { $0.id == id }) {
-          return .init(id: id, message: row)
-        }
-        if graph != nil,
-          let row = state.views?.lazy.compactMap({ $0.messages.first { $0.id == id } }).first
-        {
-          return .init(id: id, message: row)
-        }
-        return state.history?.changes.last { $0.id == id }
-      }
       let undoSpam = head.action.kind == .restore && head.action.remove == ["SPAM"]
       let fromTrash = head.action.kind == .restore && head.action.remove == ["TRASH"]
       let protectsDraft = head.action.kind == .spam || undoSpam || fromTrash
@@ -1229,14 +1217,18 @@ public actor MailboxWorker {
       if !discarding && protectsDraft && draft && head.refused != true { labels = nil }
       // Reconcile but don't move mail again after another client has already taken it out of Spam,
       // or out of Trash before Move to Inbox. Undo of a move to Trash still returns it.
-      let alreadyRestored =
-        (undoSpam || head.direct == true)
-        && labels?.contains(head.action.remove[0]) == false
-      // Undo of Not Spam leaves mail that has since been filed elsewhere.
-      let filedElsewhere =
-        head.action.kind == .spam && head.undoes != nil
-        && labels.map { !$0.contains("INBOX") && !$0.contains("SPAM") } == true
-      let leaveInPlace = alreadyRestored || filedElsewhere
+      let restores = undoSpam || head.direct == true
+      let undoesNotSpam = head.action.kind == .spam && head.undoes != nil
+      func isRestored(_ labels: [String]) -> Bool {
+        restores && !labels.contains(head.action.remove[0])
+      }
+      func leaves(_ labels: [String]) -> Bool {
+        // Undo of Not Spam leaves mail that has since been filed elsewhere.
+        isRestored(labels)
+          || undoesNotSpam && !labels.contains("INBOX") && !labels.contains("SPAM")
+      }
+      let alreadyRestored = labels.map(isRestored) == true
+      let leaveInPlace = labels.map(leaves) == true
       // Unless an attempt whose reply was lost had put it where this change wants it.
       let movedElsewhere =
         alreadyRestored
@@ -1265,8 +1257,13 @@ public actor MailboxWorker {
           let (saved, prepared) = try await readAgain()
           guard !saved.cacheOnly else { throw MailboxFailure.invalidated }
           try requireHead(head, prepared)
-          // A refresh may have saved another client's move since the membership check. Check again.
-          if target(in: prepared) != target(in: observed) { continue }
+          // Another save since this pass began can hold another client's move. If the message is now
+          // to be left alone, the next pass settles the change without sending it.
+          if restores || undoesNotSpam, saved.revision.number != base.revision.number + 1 {
+            guard let found = try await membership(head), !leaves(found.labels),
+              !(protectsDraft && found.draft)
+            else { continue }
+          }
           observed = prepared
           labels = try await membership(head, write: true)?.labels
           if let labels, applied(head.action, to: labels) != labels {
@@ -1299,6 +1296,18 @@ public actor MailboxWorker {
       let repeated = UUID()
       let settled = try await update(rejection: refusal ? head.id : nil) { current in
         try requireHead(head, current)
+        func target(in state: InboxState) -> GmailHistory.Change? {
+          let id = head.message.id
+          if let row = state.messages.first(where: { $0.id == id }) {
+            return .init(id: id, message: row)
+          }
+          if graph != nil,
+            let row = state.views?.lazy.compactMap({ $0.messages.first { $0.id == id } }).first
+          {
+            return .init(id: id, message: row)
+          }
+          return state.history?.changes.last { $0.id == id }
+        }
         let latest = target(in: current)
         let changed = latest != target(in: observed)
         // Eviction and a deletion already folded into history both leave no

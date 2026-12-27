@@ -2028,7 +2028,9 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
 }
 
 // #4792: the refresh saves the move after Not Spam found the message still in Spam.
-@Test(arguments: [2, 3]) func notSpamLeavesMailMovedWhileItIsSent(earlierReads: Int) async throws {
+@Test(arguments: [2, 3], ["Label_1", "TRASH"]) func notSpamLeavesMailMovedWhileItIsSent(
+  earlierReads: Int, destination: String
+) async throws {
   let gmail = Gmail(count: 1)
   let worker = await gmail.worker()
   try await worker.refresh()
@@ -2041,12 +2043,12 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
   try await window.select([row.id])
   #expect(try await window.apply(.restore).changed == 1)
   await gmail.overtakeRead(after: earlierReads) {
-    await gmail.change(["1"], to: ["Label_1"], event: "labelsRemoved")
+    await gmail.change(["1"], to: [destination], event: "labelsRemoved")
     do { try await worker.refresh() } catch { Issue.record(error) }
   }
   try await worker.reconnect()
   await window.close()
-  #expect(await gmail.state("1") == ["Label_1"])
+  #expect(await gmail.state("1") == [destination])
 }
 
 @Test(arguments: [3, 30] as [UInt32]) func imapNotSpamUndoLeavesMailAnotherClientMoved(
