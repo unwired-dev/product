@@ -24,7 +24,8 @@ final class PilotEditorAccessibilityTests: XCTestCase {
         if !button.waitForExistence(timeout: 5) { row.tap() }
         XCTAssertTrue(button.waitForExistence(timeout: 10))
         let capture = XCTAttachment(screenshot: app.screenshot())
-        capture.name = "\(page) \(appearance == .dark ? "Dark" : "Light"), \(action) \(button.frame)"
+        let mode = appearance == .dark ? "Dark" : "Light"
+        capture.name = "\(page) \(mode), \(action) \(button.frame)"
         capture.lifetime = .keepAlways
         add(capture)
         XCTAssertGreaterThanOrEqual(button.frame.height, page == "Templates" ? 44 : 32)
