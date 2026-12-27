@@ -3110,7 +3110,9 @@
         if !typeSize.isAccessibilitySize {
           HStack(spacing: 12) {
             Text(title).fixedSize()
-              .frame(minWidth: regular ? formLabels : 124, alignment: regular ? .trailing : .leading)
+              .frame(
+                minWidth: regular ? formLabels : 124, alignment: regular ? .trailing : .leading
+              )
               .accessibilityHidden(true)
             content.frame(minWidth: 150, idealWidth: 150, maxWidth: .infinity, alignment: .leading)
           }
