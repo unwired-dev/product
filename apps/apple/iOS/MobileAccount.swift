@@ -2849,7 +2849,12 @@
               .accessibilityLabel(text("imap.emailAddress")).accessibilityValue(setup.address)
           }
           if !regular { colors.separator.frame(height: 1).padding(.leading, 16) }
-          FormRow(title: text("imap.password"), regular: regular, focuses: true) {
+          // The row appears again when a large text size stacks it, which must not take the focus
+          // from the other password.
+          FormRow(
+            title: text("imap.password"), regular: regular,
+            focuses: password.isEmpty && smtpPassword.isEmpty
+          ) {
             SecureField("", text: $password).textContentType(.password)
               .accessibilityLabel(text("imap.password"))
           }
