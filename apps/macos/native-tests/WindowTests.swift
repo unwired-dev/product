@@ -5302,6 +5302,8 @@ final class WindowTests: XCTestCase {
       let events = events.filter { launch.contains($0.uptime) }
       let bootstrap = try XCTUnwrap(
         events.first { $0.event == "bootstrap" }?.uptime, "A launch recorded no bootstrap")
+      XCTAssertTrue(
+        events.contains { $0.event == "built" }, "The whole window came after the stall check")
       let stalls = events.filter {
         $0.event == "stall" && $0.uptime + $0.milliseconds - max($0.uptime, bootstrap) >= 100
       }

@@ -118,6 +118,9 @@ struct DesktopContent: View {
       CATransaction.flush()
       await Task.yield()
       built = host.inbox != nil
+      #if PILOT_TESTING
+        if built { PerformanceProbe.record("built") }
+      #endif
     }
     .onChange(of: current?.writing.exitFailure, initial: true) {
       guard let writing = current?.writing, let key = writing.exitFailure,
