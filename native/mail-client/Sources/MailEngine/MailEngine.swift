@@ -123,6 +123,7 @@ extension MailboxWorker {
     try validate(row, in: inbox)
     let id = row.message.id
     guard graph == nil || GraphReader.valid(id) else { throw MailboxFailure.invalidated }
+    let downloads = await reads.endedDownloads
     let cached = try await cachedBody(id)
     try Task.checkCancellation()
     try validate(row, in: inbox)
@@ -153,7 +154,15 @@ extension MailboxWorker {
         let key = ReadScheduler.BodyKey.gmail(
           id: id, thread: message.thread, receivedAt: message.receivedAt)
         do {
-          let body = try await reads.body(key, scope: scope) { try await self.gmailBody(message) }
+          let body = try await reads.body(key, scope: scope) {
+            // A read that ended since the check above can have saved the body.
+            if cached == nil, await self.reads.endedDownloads != downloads,
+              let saved = try await CachedBody.read(self.mailbox, id: id, readOnly: true)
+            {
+              return saved
+            }
+            return try await self.gmailBody(message)
+          }
           try Task.checkCancellation()
           guard let body, try await !bodyAccess(row, in: inbox).cacheOnly else {
             throw MailboxFailure.invalidated
