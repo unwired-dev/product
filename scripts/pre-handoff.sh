@@ -101,7 +101,8 @@ fi
 step pnpm exec turbo run lint lint:boundaries format check-types test --continue=dependencies-successful \
   --filter=// \
   --filter='./packages/*'
-step pnpm exec turbo run check-types test --continue=dependencies-successful \
+# One app suite at a time: together their Jest workers can use most of a 16 GB Mac.
+step pnpm exec turbo run check-types test --concurrency=1 --continue=dependencies-successful \
   --filter=@private-email/mobile \
   --filter=@private-email/macos
 step pnpm exec fallow audit --gate new-only --changed-since "$base" --format json --quiet
