@@ -511,9 +511,16 @@ function useFavorites({
     };
     pressed.current.set(key, press);
     const isNewest = () => pressed.current.get(key) === press;
-    const after = await change((stored) =>
-      isNewest() ? showFavorite(stored, row, press.showing) : undefined,
+    const stored = await change((kept) =>
+      isNewest() ? showFavorite(kept, row, press.showing) : undefined,
     );
+    // A refused press leaves an earlier one's hide stored, so the rows kept now still decide, unless
+    // the person chose a mailbox since, even this one again.
+    const after =
+      stored ??
+      (latest.current.view === view
+        ? favoriteRows(store.favorites(profile))
+        : undefined);
     // A second press during the write decides what the window shows.
     const newest = isNewest();
     if (newest) {

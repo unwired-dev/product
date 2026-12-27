@@ -2065,6 +2065,72 @@ describe('mac window selection with the shared mock mailbox', () => {
     ).toBe(true);
   });
 
+  it('selects the first Favorite when a second press on the hidden one is refused and cancelled', async () => {
+    expect.hasAssertions();
+    const held = deferred();
+    const kept = documentStorage();
+    const store = createInboxPreferences(
+      {
+        openInboxPreferences: kept.open,
+        commitInboxPreferences: async (...write) => {
+          await held.promise;
+          const written = await kept.commit(...write);
+          kept.state.refusing = true;
+          return written;
+        },
+      },
+      {
+        getSnapshot: () => ({
+          snapshot: {
+            kind: 'connected',
+            productAccountId: 'synthetic-product-account',
+            signInProvider: 'google',
+            mailboxes: '[]',
+          },
+          busy: false,
+          failed: false,
+        }),
+      },
+    );
+    const app = await render(
+      <InboxPreferencesContext value={store}>
+        <Windows
+          first
+          second={false}
+        />
+      </InboxPreferencesContext>,
+    );
+    const trash = 'Trash. In All Mailboxes';
+    await fireEvent.press(await app.findByRole('button', { name: trash }));
+    await chooseFromMenu(
+      contextMenuOf(app.getByRole('button', { name: 'Favorites' })),
+      'Edit Favorites…',
+    );
+    await fireEvent.press(app.getByRole('button', { name: 'Trash' }));
+    // The hide is being written when the second press shows the row again.
+    await act(() => delay(0));
+    await fireEvent.press(app.getByRole('button', { name: 'Trash' }));
+    // Storage keeps the hide and refuses the second press.
+    await act(async () => {
+      held.resolve();
+      await delay(0);
+    });
+    await waitFor(() => {
+      expect(sheetShown()?.buttons).toStrictEqual(['Try Again', 'Cancel']);
+    });
+    await act(async () => {
+      chooseSheetButton('Cancel');
+      await delay(0);
+    });
+    await fireEvent.press(app.getByRole('button', { name: 'Done' }));
+    expect({
+      trash: app.queryByRole('button', { name: trash }),
+      inboxSelected: app.getByRole('button', {
+        name: 'All Inboxes',
+      }).props.accessibilityState?.selected,
+    }).toStrictEqual({ trash: null, inboxSelected: true });
+  });
+
   /* oxlint-disable vitest/max-expects -- One Saved Search is saved, reopened, renamed and deleted across two windows. */
   it('saves a search, reopens it from either window and renames and deletes it from the sidebar', async () => {
     expect.hasAssertions();
