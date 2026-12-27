@@ -1166,6 +1166,18 @@ public actor MailboxWorker {
         return
       }
       var observed = state
+      let id = head.message.id
+      func target(in state: InboxState) -> GmailHistory.Change? {
+        if let row = state.messages.first(where: { $0.id == id }) {
+          return .init(id: id, message: row)
+        }
+        if graph != nil,
+          let row = state.views?.lazy.compactMap({ $0.messages.first { $0.id == id } }).first
+        {
+          return .init(id: id, message: row)
+        }
+        return state.history?.changes.last { $0.id == id }
+      }
       let undoSpam = head.action.kind == .restore && head.action.remove == ["SPAM"]
       let fromTrash = head.action.kind == .restore && head.action.remove == ["TRASH"]
       let protectsDraft = head.action.kind == .spam || undoSpam || fromTrash
@@ -1253,6 +1265,8 @@ public actor MailboxWorker {
           let (saved, prepared) = try await readAgain()
           guard !saved.cacheOnly else { throw MailboxFailure.invalidated }
           try requireHead(head, prepared)
+          // A refresh may have saved another client's move since the membership check. Check again.
+          if target(in: prepared) != target(in: observed) { continue }
           observed = prepared
           labels = try await membership(head, write: true)?.labels
           if let labels, applied(head.action, to: labels) != labels {
@@ -1285,18 +1299,6 @@ public actor MailboxWorker {
       let repeated = UUID()
       let settled = try await update(rejection: refusal ? head.id : nil) { current in
         try requireHead(head, current)
-        func target(in state: InboxState) -> GmailHistory.Change? {
-          let id = head.message.id
-          if let row = state.messages.first(where: { $0.id == id }) {
-            return .init(id: id, message: row)
-          }
-          if graph != nil,
-            let row = state.views?.lazy.compactMap({ $0.messages.first { $0.id == id } }).first
-          {
-            return .init(id: id, message: row)
-          }
-          return state.history?.changes.last { $0.id == id }
-        }
         let latest = target(in: current)
         let changed = latest != target(in: observed)
         // Eviction and a deletion already folded into history both leave no
