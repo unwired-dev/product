@@ -1,9 +1,9 @@
-import AppleAdapters
 import Foundation
 import MailDomain
 import Synchronization
 import Testing
 
+@testable import AppleAdapters
 @testable import MailEngine
 @testable import PrivateInbox
 
@@ -1039,7 +1039,7 @@ extension PrivateInboxTests {
   smtp.duringSend = {
     cold.retire()
     early = Task { try await repairAgain("wrong") }
-    for _ in 0..<100 { await Task.yield() }
+    try? await waitUntil { !adapter.vault.gate.waiting.isEmpty }
   }
   let retried = try #require(try await cold.outbox.list(profile: "default").first)
   let edited = try await cold.outbox.undo(retried, profile: "default")
