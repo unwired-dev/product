@@ -268,7 +268,15 @@ extension IMAPLogin {
   public func repairIMAP(_ login: IMAPLogin, for account: MailboxScope.Account) async throws
     -> SessionState
   {
-    try await perform { state in
+    // The first delivery after a launch can still be waiting for a server. The new password must
+    // answer the earlier refusals, but not one that comes after it. The command holds the
+    // installation gate, which this read needs.
+    if !refusals.loaded, let saved = try? await outbox?.repository.read().document.entries,
+      !refusals.loaded
+    {
+      refusals.update(saved)
+    }
+    return try await perform { state in
       guard let connection = login.repairs, case .account(let current) = state,
         current.account == account, !current.pendingDevice
       else {

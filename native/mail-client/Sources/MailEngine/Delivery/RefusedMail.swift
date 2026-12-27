@@ -12,9 +12,8 @@ import Observation
   }
   private var refused = [Message]()
   private var answered = Set<Draft.ID>()
-  /// Mailboxes that got a new password before the first `update`, which has the messages refused
-  /// before the app started. Nil after it.
-  private var early: Set<MailboxScope.Connection.ID>? = []
+  /// False until the first `update`, which has the messages refused before the app started.
+  private(set) var loaded = false
 
   public init() {}
 
@@ -24,13 +23,10 @@ import Observation
     }
     // A retried message can be refused again.
     answered.formIntersection(refused.map(\.id))
-    let repaired = early ?? []
-    early = nil
-    repaired.forEach(answer)
+    loaded = true
   }
 
   func answer(_ connection: MailboxScope.Connection.ID) {
-    early?.insert(connection)
     answered.formUnion(refused.filter { $0.connection == connection }.map(\.id))
   }
 
@@ -44,6 +40,6 @@ import Observation
   func clear() {
     refused = []
     answered = []
-    early = []
+    loaded = false
   }
 }

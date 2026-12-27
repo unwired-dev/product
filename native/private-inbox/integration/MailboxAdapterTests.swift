@@ -1014,14 +1014,18 @@ extension PrivateInboxTests {
   await restored.resumeDelivery(foreground: true)
   #expect(restored.access(try saved()) == .authorizationRequired)
 
-  // After a cold launch, the new password is accepted before the Outbox reports that refusal.
+  // After a cold launch, the new password is accepted before the runtime reports that refusal.
   let relaunched = SessionCoordinator(adapter)
+  let launched = try imapRuntime(
+    adapter, relaunched, adapter.mailbox(account: account, connection: id, profile: "default"))
+  defer { launched.retire() }
   _ = try await relaunched.repairIMAP(
     AppleSession.imapLogin(
       try #require(try adapter.imapRepair(id)), password: "second", smtpPassword: "fourth"),
     for: account)
   let cold = try imapRuntime(
-    adapter, relaunched, adapter.mailbox(account: account, connection: id, profile: "default"))
+    adapter, relaunched, adapter.mailbox(account: account, connection: id, profile: "default"),
+    replacing: launched)
   defer { cold.retire() }
   await cold.resumeDelivery(foreground: true)
   #expect(try await cold.outbox.list(profile: "default").map(\.problem) == [.authorization])
