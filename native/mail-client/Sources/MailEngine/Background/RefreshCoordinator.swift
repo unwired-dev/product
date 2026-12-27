@@ -409,12 +409,25 @@ import Synchronization
       }
     }
     guard wanted?.contains(.backfill(id)) != false else { return }
-    observe(.backfill(id), priority: .utility) { [weak self] in
+    observe(.backfill(id), priority: .utility) { [weak self, retryDelay] in
+      var conflicts = 0
       while !Task.isCancelled {
-        let more = try? await worker.backfillStep()
+        var more = false
+        do {
+          more = try await worker.backfillStep()
+          conflicts = 0
+        } catch MailboxFailure.conflict {
+          more = true
+          conflicts += 1
+        } catch {}
         stepped()
-        guard more == true else { break }
-        await Task.yield()
+        guard more else { break }
+        if conflicts > 0 {
+          // Other saves keep coming first. Each turn can ask the provider again, so wait longer.
+          try? await Task.sleep(for: retryDelay * (1 << min(conflicts - 1, 5)))
+        } else {
+          await Task.yield()
+        }
       }
       stepped()
       // Not awaited: Try Again resumes only a pass that has ended.

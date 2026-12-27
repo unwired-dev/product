@@ -246,11 +246,16 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
     document: String, expectedRevision: MailboxRevision, segments: [String: String],
     keep: Set<String>
   ) async throws(MailboxFailure) -> MailboxRevision {
+    if overtaking > 0 { overtaking -= 1; revision += 1 }
     let next = try await commit(document: document, expectedRevision: expectedRevision)
     files.merge(segments) { _, new in new }
     files = files.filter { keep.contains($0.key) }
     return next
   }
+
+  // Something else saves just before each of the next history commits.
+  private var overtaking = 0
+  func overtakeHistory(_ count: Int) { overtaking = count }
 
   func interrupt(at offset: Int) { stopped = offset }
   func failCommit() { rejectCommit = true }

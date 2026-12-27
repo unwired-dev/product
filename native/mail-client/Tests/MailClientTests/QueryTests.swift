@@ -1218,6 +1218,33 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
   try await waitFor { list.snapshot?.syncStatus == .idle }
 }
 
+@Test(.hangLimit) @MainActor func conflictingSavesDelayHistoryWithoutAFailure() async throws {
+  let store = Gmail(count: 250)
+  let worker = await store.worker()
+  try await worker.refresh(allowBackfill: { false })
+  // A step tries three times, so three steps fail and the fourth succeeds.
+  await store.overtakeHistory(10)
+  await #expect(throws: MailboxFailure.conflict) { try await worker.backfillStep() }
+  let waiting = await worker.savedInbox().coverage
+  #expect(waiting.syncFailure == nil && !waiting.paused)
+  let id = store.scope.connection.id
+  let runtime = RefreshCoordinator(
+    outbox: DeliveryFixture().reopen(), workers: [worker],
+    hold: { _ in false }, release: {}, route: { _ in nil }, reconcile: { _ in },
+    retryDelay: .milliseconds(100))
+  defer { runtime.retire() }
+  await runtime.resumeDelivery(foreground: true)
+  let started = ContinuousClock.now
+  await runtime.retry(id)
+  #expect(runtime.progress[id]?.syncFailure == nil && runtime.progress[id]?.paused == false)
+  try await waitUntil { await worker.savedInbox().coverage.complete }
+  // The runtime waited after two steps, the second time for longer.
+  #expect(ContinuousClock.now - started >= .milliseconds(300))
+  #expect(await store.pages == Array(repeating: 0, count: 11) + [100, 200])
+  #expect(await worker.savedInbox().coverage.downloaded == 250)
+  #expect(await worker.reportedFailure == nil)
+}
+
 @Test(.hangLimit, arguments: [MailboxFailure.locked, .unavailable])
 @MainActor func gmailPauseCannotHideStorageFailure(_ failure: MailboxFailure) async throws {
   let store = Gmail(count: 1)
