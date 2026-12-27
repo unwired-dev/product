@@ -1703,8 +1703,6 @@
         prompt: Text(people.isEmpty ? label("addRecipients") : "")
           .foregroundStyle(MailColors(scheme: scheme).secondary), field: $field
       )
-      // The prompt names the field only while it has no recipients.
-      .accessibilityLabel(name)
       .autocorrectionDisabled().textInputAutocapitalization(.never).keyboardType(.emailAddress)
       .frame(minHeight: height).id(role)
       // Delete in an empty field chooses the last recipient, then removes it.

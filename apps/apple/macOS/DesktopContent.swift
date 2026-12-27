@@ -305,6 +305,7 @@ private struct InboxBar: View {
         placeholder, text: $query,
         prompt: Text(placeholder).foregroundStyle(MailColors(scheme: scheme).secondary)
       )
+      .accessibilityLabel(placeholder)
       .textFieldStyle(.plain)
       .focused($focused)
       // Find can run before the bar joins the window.
@@ -799,6 +800,7 @@ private struct DesktopSettings: View {
                 catalog.text("search.placeholder"), text: $search,
                 prompt: Text(catalog.text("search.placeholder")).foregroundStyle(colors.secondary)
               )
+              .accessibilityLabel(catalog.text("search.placeholder"))
               .textFieldStyle(.plain).onExitCommand { search = "" }
             }
             .padding(.horizontal, 8).frame(height: 28)
@@ -879,7 +881,7 @@ private struct ProfileName: View {
   }
 
   var body: some View {
-    TextField(title, text: $entry).labelsHidden().textFieldStyle(.plain)
+    TextField(title, text: $entry).labelsHidden().accessibilityLabel(title).textFieldStyle(.plain)
       .multilineTextAlignment(.trailing).autocorrectionDisabled()
       .focused($focused).disabled(submitted != nil)
       // Return on a name that another device also changed keeps the one shown.
