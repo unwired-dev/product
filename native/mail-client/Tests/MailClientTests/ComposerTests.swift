@@ -1216,6 +1216,37 @@ private let sender = Draft.Sender(
     #expect(body.font == font)
   }
 
+  @Test @MainActor func fieldsHaveNamesInTheAccessibilityTree() async throws {
+    var draft = sender.message()
+    draft.enter("ana@example.org", in: .to, finish: true)
+    let model = try await openComposer(DraftFixture(), draft: draft)
+    defer { model.tearDown() }
+    model.showCopies()
+    // SwiftUI builds the accessibility tree once something reads a launched app through this API.
+    NSApp.finishLaunching()
+    var role: CFTypeRef?
+    AXUIElementCopyAttributeValue(
+      AXUIElementCreateApplication(getpid()), kAXRoleAttribute as CFString, &role)
+    try #require(role as? String == kAXApplicationRole)
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 650, height: 600),
+      styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    window.contentView = NSHostingView(
+      rootView: Color.clear.composer(
+        .constant(model), readerWidth: 600, catalog: shippedCatalog()
+      ) { _ in })
+    window.orderFront(nil)
+    window.contentView?.layoutSubtreeIfNeeded()
+    func names(in element: Any) -> [String?] {
+      guard let element = element as? any NSAccessibilityProtocol else { return [] }
+      if element.accessibilityRole() == .textField { return [element.accessibilityLabel()] }
+      return (element.accessibilityChildren() ?? []).flatMap(names)
+    }
+    #expect(names(in: window) == ["Signature for me@example.org", "Subject", "To", "Cc", "Bcc"])
+  }
+
   @Test @MainActor func recipientFieldsAddAndRemoveRecipients() async throws {
     var draft = sender.message()
     for name in ["ana", "ben"] {

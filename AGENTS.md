@@ -94,6 +94,8 @@ as deferred.
 
 ## Deliver
 
+- Every PR carries proof: the checks you ran and what they showed, published as
+  [PR delivery](docs/agents/pull-request-babysitting.md#implementer-pr-delivery) describes.
 - Update the owning guide when behavior, limits or procedures change. Put
   routine test results in the PR, not a running log in the guide.
 - Add a changeset for runtime behavior or exported API/type changes.

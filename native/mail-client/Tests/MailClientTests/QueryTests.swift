@@ -1369,7 +1369,8 @@ func closingDuringPeerOpenStillRevokesOtherWindows() async throws {
 }
 
 @Test(.hangLimit) func gmailOpensServerMatchesAndCachesOnlyListedBodies() async throws {
-  let store = Gmail(count: 1)
+  // Body reads share four places per account, and this test holds one while it needs another.
+  let store = Gmail(count: 1, account: UUID().uuidString)
   let worker = MailboxWorker(mailbox: store, profile: "personal", now: { 1_797_242_410_000 })
   try await worker.refresh()
   await store.change(["2"], to: ["INBOX"], event: "messagesAdded")
@@ -1396,10 +1397,18 @@ func closingDuringPeerOpenStillRevokesOtherWindows() async throws {
   try await worker.refresh(allowBackfill: { false })
   let refreshed = try await other.project(.inboxes)
   try #require(refreshed.rows.contains { $0.id == listed })
-  async let second = other.reader(listed)
+  // The second read finds no saved body, then stops until the first one has saved it and ended.
+  let missed = Gate()
+  defer { missed.open() }
+  await store.duringRead { try? await missed.hold() }
+  let second = Task { try await other.reader(listed) }
+  await missed.entered()
+  // A cancelled wait ends early, and the first read would then stop at the gate instead.
+  try Task.checkCancellation()
   release.finish()
   await #expect(throws: MailboxFailure.invalidated) { try await first.value }
-  let opened = try await second
+  missed.open()
+  let opened = try await second.value
   #expect(opened.plainText == "Invoice 1")
   let reads = await store.mailboxReads
   #expect(try await other.reader(listed).plainText == "Invoice 1")

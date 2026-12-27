@@ -178,7 +178,8 @@ const email = async ({
 };
 
 // Sends the one-click `offer` for `profile` in place of the message `key` names' last request, and
-// records how it ended, dated when it was sent.
+// records how it ended, dated when it was sent. A Sent request the lookup found meanwhile stays over
+// a failure.
 const click = async (
   store: Unsubscribe,
   { key, profile }: Readonly<{ key: string; profile: string }>,
@@ -191,10 +192,15 @@ const click = async (
       return at;
     })
     .catch((): UnsubscribeOutcome => 'uncertain');
+  const ended: Outcome =
+    answered === 'sent' ? { kind: 'sent', at } : { kind: answered };
   update(key, (each) => ({
     ...each,
     sending: false,
-    outcome: answered === 'sent' ? { kind: 'sent', at } : { kind: answered },
+    outcome:
+      ended.kind === 'sent' || each.outcome?.kind !== 'sent'
+        ? ended
+        : each.outcome,
   }));
 };
 
@@ -511,8 +517,20 @@ export function useUnsubscribeMenu(
   };
 }
 
+// The Undo Send toast's look while its request waits, and once storage refused Undo.
+const waitingToast = {
+  symbol: 'paperplane',
+  message: 'unsubscribe.waitingToast',
+  action: 'outbox.undo',
+} as const;
+const undoRefusedToast = {
+  symbol: 'exclamationmark.triangle.fill',
+  message: 'outbox.invitation.undoRefused',
+  action: 'outbox.tryAgain',
+} as const;
+
 // The Undo Send toast of the `mailto:` request waiting in the Outbox as `id`, among the reader's
-// toasts; it closes once the request is handed off or undone.
+// toasts; it closes once the request is handed off or undone, and says so while storage refuses Undo.
 function WaitingToast({ id }: { readonly id: string | undefined }) {
   const { t } = useLocalization();
   const outbox = useOutbox();
@@ -521,19 +539,19 @@ function WaitingToast({ id }: { readonly id: string | undefined }) {
   if (id !== undefined && id !== shown) {
     setShown(id);
   }
-  const waiting = useOutboxEntries().some(
-    (entry) => entry.id === shown && entry.state === 'waiting',
-  );
-  const open = waiting && shown === id;
+  const entry = useOutboxEntries().find((each) => each.id === shown);
+  const { symbol, message, action } =
+    entry?.undo === 'refused' ? undoRefusedToast : waitingToast;
+  const open = entry?.state === 'waiting' && shown === id;
   const toast =
     shown === undefined ? null : (
       <Toast
         open={open}
-        symbol="paperplane"
-        message={t('unsubscribe.waitingToast')}
+        symbol={symbol}
+        message={t(message)}
         // The approved U3 frame's 348pt toast: a 210pt message and 26pt before Undo.
         messageWidth={220}
-        action={t('outbox.undo')}
+        action={t(action)}
         onAction={() => {
           void outbox.undo(shown, 'waiting');
         }}
@@ -801,10 +819,12 @@ export function UnsubscribeBanner({
           ? {
               ...each,
               checked: true,
-              // A stored request supersedes a failure cached before it was sent from elsewhere, and
-              // a receipt that does not know its recipient.
+              // A stored request supersedes a failure cached before it was sent from elsewhere, an
+              // older Sent one and a receipt that does not know its recipient.
               ...(request !== undefined &&
-              replaces(each.outcome, emailed(request.sentAt, request.to))
+              (replaces(each.outcome, emailed(request.sentAt, request.to)) ||
+                (each.outcome?.kind === 'sent' &&
+                  each.outcome.at < request.sentAt))
                 ? { outcome: emailed(request.sentAt, request.to) }
                 : {}),
             }
@@ -847,7 +867,8 @@ export function UnsubscribeBanner({
     address,
     receiving,
     seconds,
-    date: (at) => day.format(at),
+    // A locale whose date ends in a period, such as "26. 11.", ends the sentence with it.
+    date: (at) => day.format(at).replace(/\.$/u, ''),
   });
   let actions = null;
   if (outcome === undefined && blocked !== undefined) {

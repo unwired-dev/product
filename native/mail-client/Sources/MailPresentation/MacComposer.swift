@@ -388,6 +388,7 @@
         TextField(
           label(name), text: value, prompt: Text(prompt).foregroundStyle(colors.secondary)
         )
+        .accessibilityLabel(label(name))
         .textFieldStyle(.plain).padding(.horizontal, MailSpacing.s).frame(height: 26)
         .background(colors.quiet, in: .rect(cornerRadius: MailRadius.control))
       }
@@ -493,6 +494,7 @@
                 get: { draft.subject }, set: { text in model.edit { $0.subject = text } }),
               prompt: Text(verbatim: "")
             )
+            .accessibilityLabel(label("subject"))
             .textFieldStyle(.plain).frame(height: 35)
           }
           ForEach(Draft.Field.allCases, id: \.self) { role in

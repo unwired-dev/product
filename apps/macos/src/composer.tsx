@@ -205,6 +205,7 @@ import {
   ToolbarButton,
   useConfirmation,
   useOutcomeAnnouncement,
+  useStoreOrAsk,
 } from './design.tsx';
 import { DraftAssistance, DroppedAssistance } from './draft-assistance.tsx';
 import { DraftSignature, useSignatureShown } from './draft-signature.tsx';
@@ -220,6 +221,7 @@ import { MailboxesContext, useAllMailboxes } from './mailbox-list.ts';
 import {
   useComposerNavigation,
   useDrafts,
+  useDraftsNotice,
   useDraftStore,
   useLeaveComposer,
   useLeaveGuard,
@@ -581,6 +583,7 @@ export function useOpenDraft(
 // The Inbox list's Drafts storage status. The Draft rows themselves are list items, so a long
 // list stays virtualized.
 export function DraftList() {
+  useDraftsNotice();
   const store = useDraftStore();
   const state = useDrafts();
   const colors = usePalette();
@@ -974,11 +977,13 @@ export const ComposePreferencesContext = createContext(composePreferences);
 // The lowercase addresses the Recent Recipient Suggestions of the Draft's Mail Profile leave out,
 // read again each time `reading` starts, and what hides one there.
 function useHiddenSuggestions(draft: Draft, reading: boolean) {
+  const { t } = useLocalization();
   const store = use(ComposePreferencesContext);
   const profile = profileOf(
     draft.connection,
     use(AccountContext)?.mailboxes ?? [],
   );
+  const storeOrAsk = useStoreOrAsk(t, store, profile);
   const hidden = useSyncExternalStore(store.subscribe, () =>
     store.hiddenSuggestions(profile),
   );
@@ -989,8 +994,12 @@ function useHiddenSuggestions(draft: Draft, reading: boolean) {
   }, [reading, store]);
   return {
     hidden,
-    hide: ({ address }: Recipient) => {
-      void store.hideSuggestion(profile, address);
+    // Asks in the sheet of `confirm` again when storage refuses it.
+    hide: (
+      { address }: Recipient,
+      confirm: ReturnType<typeof useConfirmation>['confirm'],
+    ) => {
+      void storeOrAsk(confirm, () => store.hideSuggestion(profile, address));
     },
   };
 }
@@ -1249,7 +1258,9 @@ export function Recipients({
           sections={sections}
           active={suggestions[active]}
           onAccept={accept}
-          onHide={hide}
+          onHide={(recipient) => {
+            hide(recipient, confirm);
+          }}
           style={styles.suggestions}
         />
       )}
