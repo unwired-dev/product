@@ -832,8 +832,7 @@ func mailboxChangesDoNotDisturbAnInvitationResponse(query: String) async throws 
   var published = false
   await Letters.$duringRead.withValue({
     guard !published, await letters.revision > opened else { return }
-    published = true
-    _ = try? await worker.open(profile: "personal")
+    published = (try? await worker.open(profile: "personal")) != nil
   }) {
     await response.update(reader: reader, in: scene, choice: .accepted)
   }
