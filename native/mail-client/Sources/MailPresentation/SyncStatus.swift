@@ -65,10 +65,6 @@ struct SyncSummary: Equatable {
 extension InterfaceCatalog {
   func number(_ value: Int) -> String { value.formatted(.number.locale(locale)) }
 
-  func clock(_ date: Date) -> String {
-    date.formatted(Date.FormatStyle(locale: locale).hour().minute())
-  }
-
   /// How long ago a mailbox was last up to date.
   func updated(_ date: Date, now: Date) -> String {
     let minutes = Int(now.timeIntervalSince(date) / 60)

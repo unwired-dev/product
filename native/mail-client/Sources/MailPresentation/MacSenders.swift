@@ -105,8 +105,8 @@
       else { return "" }
       return catalog.senderDetail(
         provider: catalog.text(
-          connection.isICloud
-            ? "imap.providers.icloud" : "mailProviders." + (connection.workers[0].provider)),
+          InboxConnection.providerKey(
+            connection.workers[0].provider, address: connection.address)),
         alias: sender.address != identity.address,
         standard: sender == defaultSender(in: identity.profile))
     }
