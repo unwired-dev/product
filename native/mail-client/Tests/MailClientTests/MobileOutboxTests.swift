@@ -279,14 +279,15 @@ func theMobileOutboxAsksBeforeItRepeatsAnUncertainMessage(_ action: Outgoing.Act
   #expect(scene.draftList)
   try await waitUntil { subjects().contains("opening") }
 
-  try elsewhere("background")
-  runtime.suspend()
-  try await waitUntil { subjects().contains("background") }
-
   // Mac stays active in the background.
   try elsewhere("inactive Mac")
   runtime.resignActive()
+  #expect(runtime.active)
   try await waitUntil { subjects().contains("inactive Mac") }
+
+  try elsewhere("background")
+  runtime.suspend()
+  try await waitUntil { subjects().contains("background") }
 
   // The Mac sidebar opens Drafts here.
   try elsewhere("Mac opening")
