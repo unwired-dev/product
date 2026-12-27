@@ -278,14 +278,14 @@ public actor MailboxWorker {
             refusals.insert(window)
           }
         }
-        // A list that has since closed hands the refusal to the ones open now, and to its window,
-        // which may be between two searches.
+        // Without `report`, a list that has since closed hands the refusal to the ones open now.
         if let origin = transferOrigins.removeValue(forKey: rejected) {
-          if let window = origin.subscription, windows[window] != nil {
+          if let report = origin.report {
+            report()
+          } else if let window = origin.subscription, windows[window] != nil {
             refusals.insert(window)
           } else {
             refusals.formUnion(windows.keys)
-            origin.report?()
           }
         }
         invalidateUndo(for: rejected)
@@ -1285,8 +1285,8 @@ public actor MailboxWorker {
           try await checkWithdrawn(after: error) { try requireHead(head, $0) }
           throw error
         }
-        if labels == nil { forgetGone(head.id) }
       }
+      if labels == nil { forgetGone(head.id) }
       var refusal =
         !discarding && head.refused == true
         && (!head.silent || recovering[head.id] != nil)

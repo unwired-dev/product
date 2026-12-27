@@ -730,7 +730,8 @@ public actor SearchCoordinator {
     }
   }
 
-  /// `report` hears of a permanent refusal that arrives after this list has closed.
+  /// `report` hears of a permanent refusal, which can arrive after this list has closed. Without it,
+  /// the list does.
   public func move(
     to target: MoveTarget, report: (@Sendable () -> Void)? = nil
   ) async throws -> Outcome {
