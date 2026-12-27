@@ -2821,6 +2821,7 @@
     let failure: String?
     let connect: (_ password: String, _ smtpPassword: String) -> Void
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var password = ""
     @State private var smtpPassword = ""
     private let colors = AccountColors()
@@ -2841,7 +2842,8 @@
           .padding(.horizontal, regular ? 0 : 8).offset(y: regular ? 0 : -2)
         IMAPGroup(title: nil, regular: regular) {
           FormRow(title: text("imap.emailAddress"), regular: regular) {
-            Text(setup.address).lineLimit(1).truncationMode(.middle)
+            Text(setup.address).lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+              .truncationMode(.middle)
               .accessibilityLabel(text("imap.emailAddress")).accessibilityValue(setup.address)
           }
           if !regular { colors.separator.frame(height: 1).padding(.leading, 16) }
