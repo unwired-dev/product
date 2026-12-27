@@ -1068,14 +1068,21 @@ import Observation
 
   func move(_ id: MailboxProjection.ID, to target: SearchCoordinator.MoveTarget) {
     guard canChange, snapshot?.row(id) != nil else { return }
+    let report = reject
     apply(.move(target.folder), to: id, preview: { $0.removing(id) }) { window in
-      try await window.move(id, to: target)
+      try await window.move(id, to: target, report: { report(id.thread.scope) })
     }
   }
 
   func restore() {
     guard canUndo else { return }
-    apply { try await $0.undo() }
+    let report = reject
+    apply { try await $0.undo(report: report) }
+  }
+
+  /// Tells this window that a mailbox refused a change, whichever list it shows by then.
+  private var reject: @Sendable (MailboxScope) -> Void {
+    { [weak notices] scope in Task { @MainActor in notices?.reject(scope) } }
   }
 
   private func apply(

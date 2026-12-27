@@ -88,7 +88,8 @@ public actor MailboxWorker {
     }
     let id = UUID()
     fileprivate var items: [Item]
-    fileprivate let spamOrigin: SpamOrigin?
+    // Move to Spam or Not Spam, which leave Drafts where they are.
+    fileprivate let spam: Bool
     var count: Int { items.count }
   }
 
@@ -157,7 +158,7 @@ public actor MailboxWorker {
   var moved = [UUID: Transfer.Moved]()
   private var undoInFlight = Set<UUID>()
   // Who hears of a second refusal, by the ID of the automatic read.
-  private var claimedReads = [String: SpamOrigin]()
+  private var claimedReads = [String: RefusalOrigin]()
   private(set) var published: InboxState?
   private var latest = (revision: -1, cacheOnly: false, publication: 0)
   /// The last revision this worker published to its windows.
@@ -234,16 +235,22 @@ public actor MailboxWorker {
 
   // Only the initiating window consumes a permanent refusal. The queue
   // may settle during a background reconnect, after the action returned.
-  fileprivate struct SpamOrigin: Sendable {
-    let subscription: UUID
+  struct RefusalOrigin: Sendable {
+    let subscription: UUID?
     let report: (@Sendable () -> Void)?
+    // Trashing a copy that is already gone leaves nothing to report.
+    var ignoresGone = false
   }
-  private var spamOrigins = [UUID: SpamOrigin]()
+  var changeOrigins = [UUID: RefusalOrigin]()
   private var refusals = Set<UUID>()
-  // The subscription that queued each cross-provider move, by the move's ID.
-  var refusalOrigins = [UUID: UUID]()
+  // Who queued each cross-provider move, by the move's ID.
+  var transferOrigins = [UUID: RefusalOrigin]()
 
   func takeRefusal(in inbox: Inbox) -> Bool { refusals.remove(inbox.id) != nil }
+
+  private func forgetGone(_ id: UUID) {
+    if changeOrigins[id]?.ignoresGone == true { changeOrigins[id] = nil }
+  }
 
   private func invalidateUndo(for id: UUID) {
     undoable = undoable.filter { !$0.value.items.contains { $0.id == id } }
@@ -264,16 +271,22 @@ public actor MailboxWorker {
         if let token = recovering.first(where: { $0.value.intent == rejected })?.key {
           recovering[token]?.refused = true
         }
-        if let origin = spamOrigins.removeValue(forKey: rejected) {
+        if let origin = changeOrigins.removeValue(forKey: rejected) {
           if let report = origin.report {
             report()
-          } else if windows[origin.subscription] != nil {
-            refusals.insert(origin.subscription)
+          } else if let window = origin.subscription, windows[window] != nil {
+            refusals.insert(window)
           }
         }
-        // A window that has since closed hands the refusal to the ones open now.
-        if let origin = refusalOrigins.removeValue(forKey: rejected) {
-          refusals.formUnion(windows[origin] != nil ? [origin] : Set(windows.keys))
+        // A list that has since closed hands the refusal to the ones open now, and to its window,
+        // which may be between two searches.
+        if let origin = transferOrigins.removeValue(forKey: rejected) {
+          if let window = origin.subscription, windows[window] != nil {
+            refusals.insert(window)
+          } else {
+            refusals.formUnion(windows.keys)
+            origin.report?()
+          }
         }
         invalidateUndo(for: rejected)
       }
@@ -546,11 +559,11 @@ public actor MailboxWorker {
     let folderState = state.imap
     if progress.failure == nil {
       published = state
-      if !spamOrigins.isEmpty {
+      if !changeOrigins.isEmpty {
         let active = Set(
           folderState?.pending?.compactMap { UUID(uuidString: $0.id) } ?? state.pending?.map(\.id)
             ?? [])
-        spamOrigins = spamOrigins.filter { active.contains($0.key) }
+        changeOrigins = changeOrigins.filter { active.contains($0.key) }
       }
       failedRetries.formIntersection(progress.changes.map(\.token))
     } else {
@@ -915,13 +928,13 @@ public actor MailboxWorker {
     // No list shows the star, so a refusal would otherwise go unseen.
     let origin =
       reported || change.kind == .star || change.kind == .unstar
-      ? SpamOrigin(subscription: inbox.id, report: reportSpamFailure) : nil
+      ? RefusalOrigin(subscription: inbox.id, report: reportSpamFailure) : nil
     if let origin {
-      for id in queued { spamOrigins[id] = origin }
+      for id in queued { changeOrigins[id] = origin }
     }
     guard items.count == rows.count, windows[inbox.id] != nil || inbox.undo != inbox.id
     else { return nil }
-    let receipt = Undo(items: items, spamOrigin: origin)
+    let receipt = Undo(items: items, spam: reported)
     undoable[inbox.undo] = receipt
     return receipt
   }
@@ -966,9 +979,12 @@ public actor MailboxWorker {
     return current.items.allSatisfy { state.imap?.permits($0.id, original: $0.message) != false }
   }
 
-  /// Returns how many messages it reverses.
+  /// Returns how many messages it reverses. `report` hears of a permanent refusal, which can arrive
+  /// after this list has closed. Without it, the list does.
   @discardableResult
-  public func undo(_ undo: Undo, in inbox: Inbox) async throws -> Int {
+  public func undo(
+    _ undo: Undo, in inbox: Inbox, report: (@Sendable () -> Void)? = nil
+  ) async throws -> Int {
     guard undoable[inbox.undo]?.id == undo.id, undoInFlight.insert(undo.id).inserted else {
       throw MailboxFailure.invalidated
     }
@@ -982,7 +998,7 @@ public actor MailboxWorker {
       if var current = state.imap {
         for item in undo.items {
           if let id = try current.undo(
-            item.id, original: item.message, owner: owner, spam: undo.spamOrigin != nil,
+            item.id, original: item.message, owner: owner, spam: undo.spam,
             notSpam: item.change.kind == .spam)
           {
             ids.append(id)
@@ -1009,9 +1025,7 @@ public actor MailboxWorker {
       }
       return (ids, undo.items.count)
     }
-    if let origin = undo.spamOrigin {
-      for id in inverses { spamOrigins[id] = origin }
-    }
+    for id in inverses { changeOrigins[id] = .init(subscription: inbox.id, report: report) }
     if undoable[inbox.undo]?.id == undo.id { undoable[inbox.undo] = nil }
     return count
   }
@@ -1271,6 +1285,7 @@ public actor MailboxWorker {
           try await checkWithdrawn(after: error) { try requireHead(head, $0) }
           throw error
         }
+        if labels == nil { forgetGone(head.id) }
       }
       var refusal =
         !discarding && head.refused == true
@@ -1317,7 +1332,7 @@ public actor MailboxWorker {
             } else {
               // It has used all its attempts, and Discard may be waiting for it. Report it instead.
               refusal = true
-              spamOrigins[head.id] = claimedReads[head.id.uuidString]
+              changeOrigins[head.id] = claimedReads[head.id.uuidString]
             }
           }
         }
@@ -1343,7 +1358,7 @@ public actor MailboxWorker {
       if discarding { invalidateUndo(for: head.id) }
       if movedElsewhere { excludeFromUndo(head.id) }
       recovery = nil
-      spamOrigins[repeated] = claimedReads.removeValue(forKey: head.id.uuidString)
+      changeOrigins[repeated] = claimedReads.removeValue(forKey: head.id.uuidString)
     }
   }
 
@@ -2383,6 +2398,7 @@ extension MailboxWorker {
         head.silent ? nil : UUID(uuidString: head.id) ?? UUID()
       default: nil
       }
+    if case .absent = outcome, let rejection { forgetGone(rejection) }
     let repeated = UUID()
     try await changeIMAP(settling: settling, rejection: rejection) { current in
       var expected = head
@@ -2425,7 +2441,7 @@ extension MailboxWorker {
     {
       movedInto.insert(destination)
     }
-    spamOrigins[repeated] = claimedReads.removeValue(forKey: head.id)
+    changeOrigins[repeated] = claimedReads.removeValue(forKey: head.id)
   }
 
   /// One active connection watch. Its owner cancels this call on background or removal.

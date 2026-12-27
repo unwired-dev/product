@@ -721,14 +721,19 @@ public actor SearchCoordinator {
     return targets
   }
 
-  package func move(_ id: MailboxProjection.ID, to target: MoveTarget) async throws -> Outcome {
+  package func move(
+    _ id: MailboxProjection.ID, to target: MoveTarget, report: (@Sendable () -> Void)? = nil
+  ) async throws -> Outcome {
     try await onCurrentList(id) {
       try select([id])
-      return try await move(to: target)
+      return try await move(to: target, report: report)
     }
   }
 
-  public func move(to target: MoveTarget) async throws -> Outcome {
+  /// `report` hears of a permanent refusal that arrives after this list has closed.
+  public func move(
+    to target: MoveTarget, report: (@Sendable () -> Void)? = nil
+  ) async throws -> Outcome {
     guard let (row, source) = moving(),
       let worker = (workers + peers).first(where: { $0.scope == target.scope })
     else { throw MailboxFailure.invalidated }
@@ -740,7 +745,7 @@ public actor SearchCoordinator {
     do {
       try await source.worker.sendChange(to: row.source)
       let id = try await source.worker.transfer(
-        row.source, in: source.inbox, to: worker, folder: target.folder)
+        row.source, in: source.inbox, to: worker, folder: target.folder, report: report)
       await latest.finish(change, .init(id: id, source: source.worker, target: worker))
       release(row.id)
     } catch MailboxFailure.deviceRevoked {
@@ -894,13 +899,15 @@ public actor SearchCoordinator {
   }
 
   /// Also works once a search has replaced this window's list, since the Undo is the window's.
-  /// Like every change, `send` sends it.
-  public func undo() async throws -> Outcome {
+  /// Like every change, `send` sends it. `report` hears which mailbox permanently refused it.
+  public func undo(
+    report: (@Sendable (MailboxScope) -> Void)? = nil
+  ) async throws -> Outcome {
     guard !changing else { throw MailboxFailure.invalidated }
     changing = true
     if observer == nil { request = UUID() }
     defer { changing = false }
-    do { return try await latest.undo() } catch MailboxFailure.deviceRevoked {
+    do { return try await latest.undo(report: report) } catch MailboxFailure.deviceRevoked {
       throw await revoke()
     }
   }

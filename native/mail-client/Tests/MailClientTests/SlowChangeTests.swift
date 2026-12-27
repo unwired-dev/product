@@ -367,6 +367,43 @@ import Testing
     #expect(await gmail.requests == 1)
   }
 
+  enum Showing: CaseIterable { case sameList, search, otherMailbox }
+
+  // Undo is used up by then, so nothing else says that the message stays where it is.
+  @Test(arguments: [SearchCoordinator.Action.archive, .trash], Showing.allCases)
+  func aRefusedUndoIsReported(
+    of action: SearchCoordinator.Action, in showing: Showing
+  ) async throws {
+    let worker = await gmail.worker()
+    var (model, observing) = try await open(worker)
+    model.change(action, try row("1", in: model).id)
+    try await waitUntil { model.canUndo && model.snapshot?.pending == 0 }
+    let changed = await gmail.state("1")
+    let write = await holdWrite()
+    defer { write.open() }
+    await gmail.failWrite(GmailReply(status: 400, body: ""))
+    model.restore()
+    await write.entered()
+    try await waitUntil { !model.saving }
+    #expect(!model.actionFailed)
+    if showing != .sameList {
+      observing.cancel()
+      let other = Gmail(count: 1, account: gmail.scope.account.id)
+      let previous = model
+      model = InboxModel(workers: [showing == .search ? worker : await other.worker()])
+      model.keepUndo(of: previous)
+      model.notices = previous.notices
+      let shown = model, query = showing == .search ? "is:unread" : ""
+      observing = Task { await shown.observe(profile: "personal", query: query) }
+      try await waitUntil { shown.snapshot != nil && shown.loadedQuery == query }
+    }
+    defer { observing.cancel() }
+    write.open()
+    try await waitUntil { model.actionFailed }
+    #expect(await gmail.state("1") == changed && !changed.contains("INBOX"))
+    #expect(!model.canUndo)
+  }
+
   @Test func undoDoesNotWaitForTheReply() async throws {
     let (model, observing) = try await open()
     defer { observing.cancel() }
