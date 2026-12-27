@@ -20,6 +20,7 @@ import {
   screen,
   waitFor,
 } from '@testing-library/react-native';
+import { AccessibilityInfo } from 'react-native';
 
 import type { SettingsDestination } from '../src/settings.tsx';
 
@@ -29,7 +30,7 @@ import {
   useOutboxEntries,
 } from '../src/mailbox.tsx';
 import { MessageBody } from '../src/message-body.tsx';
-import { OutboxRow, useOutboxActions } from '../src/outbox.tsx';
+import { OutboxRow, useOutboxActions, useOutboxView } from '../src/outbox.tsx';
 import { AccountContext } from '../src/registration-gate.tsx';
 import { UnsubscribeContext } from '../src/unsubscribe.tsx';
 
@@ -45,6 +46,13 @@ const clock = { now: 0 };
 function OutboxEntries() {
   const entries = useOutboxEntries();
   const { actions } = useOutboxActions(() => Promise.resolve());
+  // The list announces the Outbox.
+  useOutboxView({
+    chosen: false,
+    onEmptied: () => undefined,
+    canCompose: true,
+    searching: false,
+  });
   return (
     <>
       {entries.map((entry) => (
@@ -232,7 +240,17 @@ async function device({ smtp = true, listed = true, sentFirst = false } = {}) {
       },
       clock.now,
     );
-  return { imap, outbox, opened, signIns, deliver, recorded, open, close };
+  return {
+    imap,
+    storage,
+    outbox,
+    opened,
+    signIns,
+    deliver,
+    recorded,
+    open,
+    close,
+  };
 }
 
 // The one entry the Outbox or SMTP mock holds.
@@ -326,7 +344,13 @@ describe('the reader’s mailto: Unsubscribe on the Mac', () => {
     await expect(
       screen.findByRole('button', { name: 'Try Again' }),
     ).resolves.toBeOnTheScreen();
-    await screen.findByRole('button', { name: 'Check Again' });
+    await press('Check Again');
+    // The row's label reads the answer it shows, not the status before the check.
+    await expect(
+      screen.findByLabelText(
+        /Your Sent folder did not confirm this message\. Check it on the mail server\.$/u,
+      ),
+    ).resolves.toBeOnTheScreen();
     const accepted = waiting(mail.imap.smtp.accepted);
     mail.imap.deliver('Sent', {
       subject: 'unsubscribe',
@@ -345,6 +369,68 @@ describe('the reader’s mailto: Unsubscribe on the Mac', () => {
       ),
     ).toBeOnTheScreen();
     expect(mail.imap.smtp.accepted).toHaveLength(1);
+  });
+
+  it('has VoiceOver hear each refused Undo at once, from the toast and from the Outbox row', async () => {
+    expect.hasAssertions();
+    const mail = await device();
+    const announce = jest.mocked(AccessibilityInfo.announceForAccessibility);
+    const queued = jest.mocked(
+      AccessibilityInfo.announceForAccessibilityWithOptions,
+    );
+    const refusal = 'Couldn’t undo. Still waiting to send.';
+    const presses = async (name: string, which: number) => {
+      announce.mockClear();
+      mail.storage.failNextCommit('locked');
+      await act(async () => {
+        await fireEvent.press(screen.getAllByRole('button', { name })[which]!);
+      });
+      return announce.mock.calls
+        .flat()
+        .filter((words) => words.endsWith(refusal));
+    };
+    const heard = [expect.stringContaining(refusal)];
+    await confirm();
+    queued.mockClear();
+    const undo = await presses('Undo', 0);
+    const again = await presses('Try Again', 0);
+    const other = await presses('Try Again', 1);
+
+    expect({ undo, again, other, queued: queued.mock.calls }).toStrictEqual({
+      undo: heard,
+      again: heard,
+      other: heard,
+      queued: [],
+    });
+  });
+
+  it('says when storage refused Undo, and Try Again takes the request back', async () => {
+    expect.hasAssertions();
+    const mail = await device();
+    await confirm();
+    mail.storage.failNextCommit('locked');
+    // The row's Undo; the reader's toast has another.
+    await fireEvent.press(screen.getAllByRole('button', { name: 'Undo' })[0]!);
+    expect(
+      screen.getAllByText('Couldn’t undo. Still waiting to send.'),
+    ).toHaveLength(2);
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+    // The request still waits to be sent.
+    expect(
+      screen.getByText('Unsubscribe request waiting to send'),
+    ).toBeOnTheScreen();
+    await fireEvent.press(
+      screen.getAllByRole('button', { name: 'Try Again' })[0]!,
+    );
+    await expect(
+      screen.findByRole('button', { name: 'Unsubscribe…' }),
+    ).resolves.toBeOnTheScreen();
+    const left = mail.outbox.getSnapshot();
+    await mail.deliver();
+    expect({ left, accepted: mail.imap.smtp.accepted }).toStrictEqual({
+      left: [],
+      accepted: [],
+    });
   });
 
   it('says why a receive-only mailbox cannot send, and never uses another address', async () => {

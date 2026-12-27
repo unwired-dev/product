@@ -1242,6 +1242,13 @@ describe('connected Gmail Inbox', () => {
         'The mail server search didn’t finish. Mail saved on this device is still shown. Choose Try Again to search again.',
       ),
     ).resolves.toBeVisible();
+    expect(
+      jest
+        .mocked(AccessibilityInfo.announceForAccessibilityWithOptions)
+        .mock.calls.filter(([words]) =>
+          words.startsWith('The mail server search didn’t finish.'),
+        ),
+    ).toHaveLength(1);
     // The saved result stays above the failure.
     expect(
       screen.getByRole('button', { name: /Saved Inbox message/u }),

@@ -607,9 +607,9 @@ or None, and edits the chosen one with bold, italic, underline and links
 or a format or link change, stores the signature; empty text or Delete clears it.
 An edit that does not commit shows the stored signature again and says so. In the
 Swift clients, **Retry** then saves that edit over the signature shown. If another
-Trusted Device changed it since, the newer signature is shown first. On iPhone
-and iPad, account verification that starts while a signature is typed leaves the
-editor focused; the signature is stored when the editor is left
+Trusted Device changed it since, the newer signature is shown first. Account
+verification that starts while a signature is typed leaves the editor focused and
+taking keys; the signature is stored when the editor is left
 ([#3562](https://github.com/unwired-dev/product/issues/3562)).
 
 mail-core keeps the rules for the From identity's signature in a Draft

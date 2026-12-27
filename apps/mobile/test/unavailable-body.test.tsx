@@ -50,6 +50,26 @@ describe('unavailable message body', () => {
     }
   });
 
+  it('leaves no empty row above an IMAP body without a summary or translation to offer', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap({ address: 'alex@example.invalid' });
+    const uid = imap.deliver('INBOX', {
+      subject: 'Report',
+      body: 'Quarterly numbers.',
+    });
+    const inbox = createImapInbox(imap.native);
+    await inbox.load();
+    const app = await render(
+      <ImapMessageBody
+        inbox={inbox}
+        id={`7.${uid}.INBOX`}
+      />,
+    );
+    await screen.findByText('Quarterly numbers.');
+    // The reader's column gives each child a gap, an empty one too.
+    expect(app.root?.children[0]).not.toHaveProperty('children', []);
+  });
+
   it('says what the device frame says for a Gmail body that could not be downloaded, once', async () => {
     expect.hasAssertions();
     const sentence =

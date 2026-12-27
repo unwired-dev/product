@@ -17,18 +17,22 @@ package struct MIMEHeaders {
     unfolded(value) ?? joined(value)
   }
 
-  private static func joined(_ value: String) -> String {
-    value.replacing(#/\r?\n[ \t]+/#, with: " ")
+  /// Joins folded lines. Matches scalars: "\r\n" is one character.
+  static func joined(_ value: String) -> String {
+    value.replacing(#/\r?\n[ \t]+/#.matchingSemantics(.unicodeScalar), with: " ")
   }
 
   // A malformed filename parameter cannot turn a forwarded message into a file.
   static func declaresMessage(_ value: String) -> Bool {
-    guard let token = try? Field.withoutComments(value, tokenOnly: true) else { return true }
+    var rest = value[...]
+    guard let token = try? Field.withoutComments(&rest, until: ";") else { return true }
     return token.lowercased().prefixMatch(of: #/\s*message/rfc822(?:\s|$)/#) != nil
   }
 
   let type, encoding: String
   let charset, boundary, filename, contentID: String?
+  /// Whether the media type's parameters are all readable and none repeats.
+  let exactType: Bool
   let attached, inline: Bool
   let sender: String?
   let actions: ActionHeaders
@@ -55,10 +59,14 @@ package struct MIMEHeaders {
     else { throw MIMEFailure.malformed }
     type = first.token
     boundary = first.parameters["boundary"]
+    exactType = types.allSatisfy(\.exact)
     charset = first.parameters["charset"]
     filename =
       suppliedName ?? dispositions.lazy.compactMap { $0.name("filename") }.first
       ?? types.lazy.compactMap { $0.name("name") }.first
+      // On a malformed header, a name still marks a file when it belongs on the other header.
+      ?? (dispositions + types).lazy.filter(\.malformed)
+      .compactMap { $0.name("filename") ?? $0.name("name") }.first
     attached = dispositions.contains { $0.token != "inline" }
     inline = !dispositions.isEmpty && !attached
     let transfers = (fields["content-transfer-encoding"] ?? ["7bit"]).map { $0.lowercased() }
@@ -84,46 +92,84 @@ package struct MIMEHeaders {
   private struct Field {
     let token: String
     var parameters: [String: String] = [:]
+    /// Whether every parameter could be read and none repeats.
+    var exact = true
+    /// Whether a parameter could not be read.
+    var malformed = false
+    /// The names, `name` or `filename`, that a malformed parameter mentions.
+    var declared: Set<String> = []
 
-    // A name, even in an extended or continued parameter, excludes a body candidate.
+    // A name, even in an extended, continued or malformed parameter, excludes a body candidate.
     func name(_ key: String) -> String? {
       if let value = parameters[key + "*"], let tail = value.range(of: "''") {
         return String(value[tail.upperBound...]).removingPercentEncoding ?? "attachment"
       }
       return parameters[key]
-        ?? (parameters.keys.contains { $0.hasPrefix(key + "*") } ? "attachment" : nil)
+        ?? (declared.contains(key) || parameters.keys.contains { $0.hasPrefix(key + "*") }
+          ? "attachment" : nil)
     }
 
+    // A malformed parameter costs only itself, and the first of a repeated name wins. The token
+    // stays strict: a type or disposition that cannot be read must not select a body.
     init(_ raw: String) throws {
-      let value = try Self.withoutComments(raw)
-      var rest = value[...]
-      let head = rest.prefix { $0 != ";" }
-      token = head.trimmingCharacters(in: .whitespaces).lowercased()
-      rest = rest[head.endIndex...]
+      var rest = raw[...]
+      token = try Self.withoutComments(&rest, until: ";")
+        .trimmingCharacters(in: .whitespaces).lowercased()
+      // Built once per field: a hostile header can hold 100,000 parameters.
+      let parameter =
+        #/[ \t]*([a-zA-Z0-9!#$%&'*+.^_`{|}~-]+)[ \t]*=[ \t]*(?:"((?:[^"\\]|\\.)*)"|([^; \t"]+))[ \t]*/#
+      let escape = #/\\(.)/#
+      let mention = #/(?:^|[^a-z0-9_-])((?:file)?name)(?![a-z0-9_-])/#
+        .ignoresCase().matchingSemantics(.unicodeScalar)
+      let named =
+        #/(?:^|[^a-z0-9_-])((?:file)?name(?:\*[0-9]*\*?)?)(?:[ \t]|\([^()]*\))*=([^;]*)/#
+        .ignoresCase().matchingSemantics(.unicodeScalar)
       while !rest.isEmpty {
-        guard
-          let match = rest.prefixMatch(
-            of:
-              #/;[ \t]*([a-zA-Z0-9!#$%&'*+.^_`|~-]+)[ \t]*=[ \t]*(?:"((?:[^"\\]|\\.)*)"|([^; \t"]+))[ \t]*(?=;|$)/#
-          )
-        else { throw MIMEFailure.malformed }
-        let key = match.1.lowercased()
-        let parameter =
-          match.2.map { String($0).replacing(#/\\(.)/#) { String($0.1) } } ?? String(match.3 ?? "")
-        guard parameters.updateValue(parameter, forKey: key) == nil else {
-          throw MIMEFailure.malformed
+        let unread = rest
+        let text = try? Self.withoutComments(&rest, until: ";")
+        if let text, text.allSatisfy(\.isWhitespace) { continue }
+        if let match = text?.wholeMatch(of: parameter) {
+          let key = match.1.lowercased()
+          if parameters[key] != nil { exact = false }
+          // As in mail-core, only a charset before any malformed parameter selects the encoding.
+          guard parameters[key] == nil, key != "charset" || !malformed else { continue }
+          parameters[key] =
+            match.2.map { String($0).replacing(escape) { String($0.1) } } ?? String(match.3 ?? "")
+          continue
         }
-        rest = rest[match.range.upperBound...]
+        malformed = true
+        exact = false
+        // Unclosed text hides whatever follows it, so look for a name in all of it.
+        let segment = unread[..<rest.startIndex]
+        let names = (text ?? String(segment)).matches(of: mention).map { $0.1.lowercased() }
+        guard !names.isEmpty else { continue }
+        declared.formUnion(names)
+        // An unquoted file name keeps its spaces and parentheses.
+        if let match = segment.firstMatch(of: named) {
+          let key = match.1.lowercased()
+          let name = match.2.trimmingCharacters(in: CharacterSet(charactersIn: " \t\""))
+          if parameters[key] == nil, !name.isEmpty { parameters[key] = name }
+        }
       }
     }
 
-    static func withoutComments(_ value: String, tokenOnly: Bool = false) throws -> String {
+    static func withoutComments(_ value: String) throws -> String {
+      var rest = value[...]
+      return try withoutComments(&rest, until: nil)
+    }
+
+    /// Reads up to a top-level `stop` and leaves `rest` after it, or empty when text is unclosed.
+    static func withoutComments(_ rest: inout Substring, until stop: Unicode.Scalar?) throws
+      -> String
+    {
+      var unread = rest.unicodeScalars
+      defer { rest = Substring(unread) }
       var result = ""
       var depth = 0
       var quoted = false
       var escaped = false
-      for scalar in value.unicodeScalars {
-        if tokenOnly, scalar == ";", depth == 0, !quoted { break }
+      while let scalar = unread.popFirst() {
+        if scalar == stop, depth == 0, !quoted { break }
         if escaped {
           escaped = false
         } else if scalar == "\\", quoted || depth > 0 {

@@ -31,6 +31,7 @@ import {
 } from '../src/testing/drafts.ts';
 import { alex, device } from './draft-sync-fixture.ts';
 import { present } from './expectations.ts';
+import { splitOffsets } from './hermes-fixture.ts';
 import { pauseGate } from './pause-gate-fixture.ts';
 import { storedDocument } from './stored-document-fixture.ts';
 
@@ -40,25 +41,6 @@ const keys = {
   draft: 'keys-for-the-flat',
   dueAt: tomorrowMorning,
   timeZone: 'Europe/Prague',
-};
-
-// A formatted part as Hermes gives it: GMT+01:00 as "GMT", then "+", "01" and ":00" apart.
-const splitOffset = (
-  part: Intl.DateTimeFormatPart,
-): Intl.DateTimeFormatPart[] => {
-  const offset = /^GMT(?<sign>[+-])(?<hours>\d\d):(?<minutes>\d\d)$/u.exec(
-    part.value,
-  );
-  if (part.type !== 'timeZoneName' || offset === null) {
-    return [part];
-  }
-  const { sign = '', hours = '', minutes = '' } = offset.groups ?? {};
-  return [
-    { type: 'timeZoneName', value: 'GMT' },
-    { type: 'literal', value: sign },
-    { type: 'minute', value: hours },
-    { type: 'literal', value: `:${minutes}` },
-  ];
 };
 
 // Native Send Reminder storage as the store sees it: one document for the signed-in account,
@@ -915,12 +897,7 @@ describe('reminder menu times', () => {
 
   it('reads the same times where the engine splits the time zone offset into parts, as Hermes does', () => {
     expect.hasAssertions();
-    const { formatToParts } = Intl.DateTimeFormat.prototype;
-    vi.spyOn(Intl.DateTimeFormat.prototype, 'formatToParts').mockImplementation(
-      function (this: Intl.DateTimeFormat, at) {
-        return formatToParts.call(this, at).flatMap(splitOffset);
-      },
-    );
+    splitOffsets();
     // Friday 13 November 2026, 14:28 in Prague.
     const afternoon = Date.UTC(2026, 10, 13, 13, 28);
     expect(reminderTimes(afternoon, 'Europe/Prague')).toStrictEqual([

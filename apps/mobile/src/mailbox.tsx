@@ -30,7 +30,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
-import { AppState } from 'react-native';
+import { AccessibilityInfo, AppState } from 'react-native';
 
 import type { MailTemplates } from './mail-templates-context.ts';
 import type {
@@ -213,6 +213,34 @@ export function useDraftStore() {
 export function useDrafts() {
   const drafts = use(DraftsContext);
   return useSyncExternalStore(drafts.subscribe, drafts.getSnapshot);
+}
+
+// VoiceOver hears once why the Drafts did not open or were not saved, though the list and the
+// reader of each window may both ask for it.
+let heardDrafts: string | undefined = undefined;
+export function useDraftsNotice() {
+  const state = useDrafts();
+  const { t } = useLocalization();
+  let notice: string | undefined = undefined;
+  if (state.kind === 'locked' || state.kind === 'failed') {
+    notice =
+      state.kind === 'locked' ? t('drafts.listLocked') : t('drafts.listFailed');
+  } else if (
+    state.kind === 'ready' &&
+    (state.save === 'failed' || state.save === 'locked')
+  ) {
+    notice = t(`drafts.unsaved.${state.save}`);
+  }
+  // A save under way has not ended the last failure, so typing does not repeat it.
+  const saving = state.kind === 'ready' && state.save === 'saving';
+  useEffect(() => {
+    if (!saving && notice !== heardDrafts) {
+      heardDrafts = notice;
+      if (notice !== undefined) {
+        AccessibilityInfo.announceForAccessibility(notice);
+      }
+    }
+  }, [notice, saving]);
 }
 
 // Scopes the Inbox hooks below to one Mail Profile, such as a window's or a deep link's, and the

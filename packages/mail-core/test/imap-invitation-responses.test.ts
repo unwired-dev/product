@@ -19,40 +19,43 @@ import {
   work,
 } from './outbox-fixture.ts';
 
-const calendar = [
-  'BEGIN:VCALENDAR',
-  'VERSION:2.0',
-  'METHOD:REQUEST',
-  'BEGIN:VEVENT',
-  'UID:roadmap-42@northwind.example',
-  'SEQUENCE:2',
-  'SUMMARY:Q4 roadmap review',
-  'DTSTART:20261106T130000Z',
-  'DTEND:20261106T140000Z',
-  'ORGANIZER;CN=Lena Fischer:mailto:lena@northwind.example',
-  `ATTENDEE;CN=Alex;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:${work.address}`,
-  'END:VEVENT',
-  'END:VCALENDAR',
-].join('\r\n');
+const calendar = (sequence: number, event: readonly string[]) =>
+  [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'METHOD:REQUEST',
+    'BEGIN:VEVENT',
+    'UID:roadmap-42@northwind.example',
+    `SEQUENCE:${sequence.toString()}`,
+    'SUMMARY:Q4 roadmap review',
+    'DTSTART:20261106T130000Z',
+    'DTEND:20261106T140000Z',
+    ...event,
+    'ORGANIZER;CN=Lena Fischer:mailto:lena@northwind.example',
+    `ATTENDEE;CN=Alex;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:${work.address}`,
+    'END:VEVENT',
+    'END:VCALENDAR',
+  ].join('\r\n');
 
-const invitationMessage = [
-  'From: Lena Fischer <lena@northwind.example>',
-  `To: ${work.address}`,
-  'Subject: Invitation: Q4 roadmap review',
-  'Message-ID: <invite-2@northwind.example>',
-  'MIME-Version: 1.0',
-  'Content-Type: multipart/alternative; boundary="alt"',
-  '',
-  '--alt',
-  'Content-Type: text/plain; charset=utf-8',
-  '',
-  'Please join.',
-  '--alt',
-  'Content-Type: text/calendar; charset=utf-8; method=REQUEST',
-  '',
-  calendar,
-  '--alt--',
-].join('\r\n');
+const invitationMessage = (sequence: number, event: readonly string[]) =>
+  [
+    'From: Lena Fischer <lena@northwind.example>',
+    `To: ${work.address}`,
+    'Subject: Invitation: Q4 roadmap review',
+    `Message-ID: <invite-${sequence.toString()}@northwind.example>`,
+    'MIME-Version: 1.0',
+    'Content-Type: multipart/alternative; boundary="alt"',
+    '',
+    '--alt',
+    'Content-Type: text/plain; charset=utf-8',
+    '',
+    'Please join.',
+    '--alt',
+    'Content-Type: text/calendar; charset=utf-8; method=REQUEST',
+    '',
+    calendar(sequence, event),
+    '--alt--',
+  ].join('\r\n');
 
 const { clock, later } = controlledClock(Date.UTC(2026, 10, 2, 9, 52));
 
@@ -60,14 +63,21 @@ const { clock, later } = controlledClock(Date.UTC(2026, 10, 2, 9, 52));
 async function invited({
   smtp = true,
   sent = true,
-}: Readonly<{ smtp?: boolean; sent?: boolean }> = {}) {
+  sequence = 2,
+  event = [],
+}: Readonly<{
+  smtp?: boolean;
+  sent?: boolean;
+  sequence?: number;
+  event?: readonly string[];
+}> = {}) {
   const server = createSyntheticImap({ address: work.address });
   if (sent) {
     server.addFolder('Sent', ['sent']);
   }
   const uid = server.deliver('INBOX', {
     subject: 'Invitation: Q4 roadmap review',
-    raw: invitationMessage,
+    raw: invitationMessage(sequence, event),
   });
   const phone = await device(createSyntheticProductSync(), account, 'phone');
   phone.change(imapSnapshot(smtp, [work]));
@@ -208,6 +218,68 @@ describe('imap invitation responses', () => {
     await mail.respond('accepted');
     await mail.deliver();
     expect(mail.server.smtp.accepted).toHaveLength(1);
+  });
+
+  it('sends a queued response to one meeting only once when its time was saved misread as UTC', async () => {
+    expect.hasAssertions();
+    const mail = await invited({
+      event: ['RECURRENCE-ID;TZID=Europe/Prague:20261106T140000'],
+    });
+    const { respond } = mail.outbox;
+    const { uid, sequence, message } = mail.invitation;
+    vi.spyOn(mail.outbox, 'respond').mockImplementationOnce((response) =>
+      respond({
+        ...response,
+        invitation: {
+          uid,
+          sequence,
+          recurrence: Date.UTC(2026, 10, 6, 14),
+          choice: 'accepted',
+          message,
+        },
+      }),
+    );
+    await mail.respond('accepted');
+
+    expect(mail.state()).toStrictEqual({
+      kind: 'waiting',
+      choice: 'accepted',
+    });
+
+    await mail.respond('declined');
+    await mail.deliver();
+
+    expect(mail.server.smtp.accepted).toHaveLength(1);
+    expect(mail.state()).toMatchObject({ kind: 'sent', choice: 'accepted' });
+  });
+
+  it('replaces a response saved with a misread time, also after its message moved to another folder', async () => {
+    expect.hasAssertions();
+    const mail = await invited({
+      event: ['RECURRENCE-ID;TZID=Europe/Prague:20261106T140000'],
+    });
+    const { uid, sequence } = mail.invitation;
+    const old = {
+      kind: 'sent' as const,
+      uid,
+      sequence,
+      recurrence: Date.UTC(2026, 10, 6, 14),
+      choice: 'accepted' as const,
+      message: '7.9.Archive',
+      at: 0,
+    };
+    await mail.inbox.recordResponse(old, old);
+
+    expect(mail.state()).toMatchObject({ kind: 'sent', choice: 'accepted' });
+
+    await mail.respond('declined');
+    await mail.deliver();
+
+    expect(mail.inbox.getSnapshot()).toMatchObject({
+      responses: [
+        { choice: 'declined', recurrence: Date.UTC(2026, 10, 6, 13) },
+      ],
+    });
   });
 
   it('takes a response back with Undo during the window without creating a Draft', async () => {

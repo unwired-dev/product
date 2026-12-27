@@ -9,7 +9,10 @@ import * as Semaphore from 'effect/Semaphore';
 import type { Draft, Recipient } from './draft-model.ts';
 import type { ImapInbox } from './imap-inbox.ts';
 import type { GmailInbox, SendOutcome } from './inbox-store.ts';
-import type { InvitationAnswer } from './invitation-record.ts';
+import type {
+  AnsweredRevision,
+  InvitationAnswer,
+} from './invitation-record.ts';
 import type { InvitationResponse } from './mailbox-document.ts';
 import type { BodyDocument } from './message-body.ts';
 import type { Outbox, OutboxSnapshotEntry } from './outbox.ts';
@@ -18,12 +21,14 @@ import type { MailProvider } from './registration-snapshot.ts';
 import { firstNameOf } from './drafts.ts';
 import { imapPresetOf } from './imap-setup.ts';
 import { listedMessage } from './inbox-store.ts';
+import { sameMeeting } from './invitation-record.ts';
 import {
   boundaryOf,
   outgoingMessage,
   randomBoundary,
   sendableAddress,
 } from './outgoing-message.ts';
+import { instantAt, wallClock } from './wall-clock.ts';
 import { windowsZones } from './windows-zones.ts';
 import { zoneLinks } from './zone-links.ts';
 
@@ -47,6 +52,8 @@ export type InvitationDetails = Readonly<{
   // The original start of the one meeting of a series the invitation is for (its RECURRENCE-ID),
   // which identifies that meeting.
   recurrence?: number;
+  // That start's wall-clock time as if in UTC, when it names a time zone.
+  recurrenceWallClock?: number;
 }>;
 
 // One iCalendar content line: its name, its raw parameters and its value.
@@ -166,11 +173,8 @@ const zonedTime = (
   if (zone === undefined) {
     return undefined;
   }
-  return DateTime.zoneMakeNamed(zone).pipe(
-    Option.flatMap((timeZone) =>
-      DateTime.makeZoned(naive, { timeZone, adjustForTimeZone: true }),
-    ),
-    Option.map((time) => ({ at: DateTime.toEpochMillis(time), allDay: false })),
+  return wallClock(zone).pipe(
+    Option.map((clock) => ({ at: instantAt(clock, naive), allDay: false })),
     Option.getOrUndefined,
   );
 };
@@ -430,8 +434,8 @@ const weeklyStarts = (dtstart: Line | undefined, start: InvitationTime) => {
     .slice(1, 7)
     .map(Number);
   const zoneName = (dtstart && zoneOf(dtstart)) ?? 'UTC';
-  const timeZone = DateTime.zoneMakeNamed(zoneName).pipe(Option.getOrUndefined);
-  if (dtstart === undefined || start.allDay || timeZone === undefined) {
+  const clock = wallClock(zoneName).pipe(Option.getOrUndefined);
+  if (dtstart === undefined || start.allDay || clock === undefined) {
     return undefined;
   }
   const cache = new Map<number, number | undefined>();
@@ -444,14 +448,8 @@ const weeklyStarts = (dtstart: Line | undefined, start: InvitationTime) => {
       cache.set(week, naive);
       return naive;
     }
-    const meeting = DateTime.makeZoned(naive, {
-      timeZone,
-      adjustForTimeZone: true,
-    }).pipe(Option.getOrUndefined);
-    const resolved =
-      meeting !== undefined && DateTime.toDate(meeting).getTime() === naive
-        ? DateTime.toEpochMillis(meeting)
-        : undefined;
+    const meeting = instantAt(clock, naive);
+    const resolved = clock(meeting) === naive ? meeting : undefined;
     cache.set(week, resolved);
     return resolved;
   };
@@ -531,19 +529,38 @@ const seriesOf = (
   return meetings === undefined ? undefined : { starts: meetings };
 };
 
-// One meeting of a series: its RECURRENCE-ID's instant, of the same value type as DTSTART. null
+// One meeting of a series: its RECURRENCE-ID's instant, of the same value type as DTSTART. {}
 // without one, undefined for a range of meetings, which it can't read.
-const recurrenceOf = (event: readonly Line[], start: InvitationTime) => {
+const recurrenceOf = (
+  event: readonly Line[],
+  start: InvitationTime,
+):
+  | Pick<InvitationDetails, 'recurrence' | 'recurrenceWallClock'>
+  | undefined => {
   const line = find(event, 'RECURRENCE-ID');
   if (line === undefined) {
-    return null;
+    return {};
   }
   const time = timeOf(line);
-  return time === undefined ||
+  if (
+    time === undefined ||
     time.allDay !== start.allDay ||
     parameterOf(line, 'RANGE') !== undefined
-    ? undefined
-    : time.at;
+  ) {
+    return undefined;
+  }
+  // None for a date or a time already in UTC.
+  const wallClockTime = timeOf({
+    ...line,
+    parameters: [],
+    value: `${line.value.trim()}Z`,
+  });
+  return {
+    recurrence: time.at,
+    ...(wallClockTime === undefined
+      ? {}
+      : { recurrenceWallClock: wallClockTime.at }),
+  };
 };
 
 // The IANA zone a timed start names with its TZID; a UTC or all-day start names none.
@@ -574,9 +591,7 @@ const detailsOf = (
     organizer,
     ...zoneOfStart(event, start),
     ...series,
-    ...(recurrence === null || series.starts !== undefined
-      ? {}
-      : { recurrence }),
+    ...(series.starts === undefined ? recurrence : {}),
   };
 };
 
@@ -887,6 +902,19 @@ const answerable = (
   (current.kind === 'unknown') === again &&
   !(current.kind === 'sent' && current.choice === choice);
 
+// The revision a response to `invitation` answers.
+const answeredRevision = ({
+  uid,
+  sequence,
+  details: { recurrence, recurrenceWallClock },
+}: Invitation): AnsweredRevision => ({
+  uid,
+  sequence,
+  ...(recurrence === undefined ? {} : { recurrence }),
+  ...(recurrenceWallClock === undefined ? {} : { recurrenceWallClock }),
+  zoned: true,
+});
+
 // The earlier delivery of `state` that is still unknown, which a refused sign-in keeps.
 const unresolvedOf = (state: ResponseState) => {
   if (state.kind === 'authentication') {
@@ -913,16 +941,15 @@ const stillUnresolved = (
 // time it answered, so a later revision can say what changed, and the message it answered, which
 // an older revision opens.
 const responseOf = (
-  { uid, sequence, message, details: { start, end, recurrence } }: Invitation,
+  invitation: Invitation,
   state: ResponseState,
 ): InvitationResponse | undefined => {
+  const { start, end } = invitation.details;
   const revision = {
-    uid,
-    sequence,
-    ...(recurrence === undefined ? {} : { recurrence }),
+    ...answeredRevision(invitation),
     start,
     ...(end === undefined ? {} : { end }),
-    message,
+    message: invitation.message,
   };
   if (state.kind === 'sent') {
     return { kind: 'sent', ...revision, choice: state.choice, at: state.at };
@@ -947,7 +974,10 @@ export type EarlierResponse = Readonly<{
 const timed = (
   record: InvitationResponse,
 ): record is Extract<InvitationResponse, { kind: 'sent' }> & EarlierResponse =>
-  record.kind === 'sent' && record.start !== undefined;
+  record.kind === 'sent' &&
+  record.start !== undefined &&
+  // An all-day time names no zone, so older builds read it correctly.
+  (record.zoned === true || record.start.allDay);
 
 const sameTime = (
   a: InvitationTime | undefined,
@@ -1064,10 +1094,8 @@ const recordReader = (
     const state = getSnapshot();
     return state.kind === 'ready' &&
       state.address?.toLowerCase() === invitation.address.toLowerCase()
-      ? (state.responses ?? []).filter(
-          ({ uid, recurrence }) =>
-            uid === invitation.uid &&
-            recurrence === invitation.details.recurrence,
+      ? (state.responses ?? []).filter((saved) =>
+          sameMeeting(saved, answeredRevision(invitation)),
         )
       : [];
   };
@@ -1160,20 +1188,8 @@ function createInvitationResponses(
     invitation: Invitation,
     response: InvitationResponse | undefined,
   ) => {
-    const {
-      uid,
-      sequence,
-      details: { recurrence },
-    } = invitation;
     const saved = await inbox
-      .recordResponse(
-        {
-          uid,
-          sequence,
-          ...(recurrence === undefined ? {} : { recurrence }),
-        },
-        response,
-      )
+      .recordResponse(answeredRevision(invitation), response)
       .catch(() => false);
     return saved;
   };
@@ -1392,23 +1408,19 @@ const entryState = ({
 
 // What the Outbox message answering the invitation with `choice` carries for its row and record.
 const answerOf = (
-  {
-    uid,
-    sequence,
-    message,
-    details: { recurrence, start, end, summary },
-  }: Invitation,
+  invitation: Invitation,
   choice: InvitationChoice,
-): InvitationAnswer => ({
-  uid,
-  sequence,
-  ...(recurrence === undefined ? {} : { recurrence }),
-  choice,
-  start,
-  ...(end === undefined ? {} : { end }),
-  message,
-  ...(summary === undefined ? {} : { summary }),
-});
+): InvitationAnswer => {
+  const { start, end, summary } = invitation.details;
+  return {
+    ...answeredRevision(invitation),
+    choice,
+    start,
+    ...(end === undefined ? {} : { end }),
+    message: invitation.message,
+    ...(summary === undefined ? {} : { summary }),
+  };
+};
 
 // Responses to meeting invitations sent from one IMAP Inbox through the Outbox of its connection,
 // shared by every window showing it. A choice waits out the Undo Send Window in the Outbox and is
@@ -1444,8 +1456,8 @@ function createImapInvitationResponses(
         ({ draft, invitation: answer }) =>
           draft.connection === connection &&
           draft.from.toLowerCase() === invitation.address.toLowerCase() &&
-          answer?.uid === invitation.uid &&
-          answer.recurrence === invitation.details.recurrence,
+          answer !== undefined &&
+          sameMeeting(answer, answeredRevision(invitation)),
       );
   const entryOf = (invitation: Invitation) =>
     Option.getOrUndefined(

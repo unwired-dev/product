@@ -244,6 +244,12 @@ const limitOf = (state: InboxMailbox['state']) =>
 export const limited = (state: InboxMailbox['state']) =>
   limitOf(state) !== undefined;
 
+// Gmail named a time that has not come yet.
+const waitsForGmail = (state: InboxMailbox['state'], now: number) => {
+  const until = limitOf(state)?.until;
+  return until !== undefined && now < Date.parse(until);
+};
+
 // A mailbox whose server could not be reached shows the mail saved on this device. One waiting
 // out Gmail's usage limit is paused, not offline.
 export const offline = (state: InboxMailbox['state']) =>
@@ -311,8 +317,12 @@ const syncStatusOf = (
   if (attention.length > 0) {
     const limits = attention.map(({ state }) => limitOf(state));
     const [only] = limits;
-    if (!limits.every((limit) => limit !== undefined)) {
-      return { kind: 'attention', count: attention.length };
+    // Locked or failed storage needs attention that Gmail's pause would not say.
+    const storage = shown.filter(
+      ({ state }) => state.kind === 'locked' || state.kind === 'failed',
+    ).length;
+    if (storage > 0 || !limits.every((limit) => limit !== undefined)) {
+      return { kind: 'attention', count: attention.length + storage };
     }
     return limits.length === 1 && only?.until !== undefined
       ? { kind: 'paused', count: 1, until: only.until }
@@ -414,14 +424,10 @@ const useWaited = (progressing: boolean) => {
 const inToolbar = (toolbar: Details | undefined, said: Shown) =>
   toolbar !== undefined && said.kind === 'paused';
 
-// Gmail's time as a clock time in the device's current zone: the list's formats name days in UTC.
+// Gmail's time as the list writes times of day.
 const useClockTime = () => {
-  const { settings } = useLocalization();
-  return (iso: string) =>
-    new Intl.DateTimeFormat(settings.locale, {
-      hour: 'numeric',
-      minute: '2-digit',
-    }).format(Date.parse(iso));
+  const { time } = useMessageDateFormats();
+  return (iso: string) => time.format(Date.parse(iso));
 };
 
 type Details = readonly [shown: boolean, show: (shown: boolean) => void];
@@ -502,6 +508,10 @@ export function SyncStatusCapsule({
     setRetrying(false);
   };
   const current = status === undefined ? undefined : describe(t, status, clock);
+  // Try Again has nothing to do for a mailbox still waiting for Gmail's time.
+  const retryable = shown.filter(
+    ({ state }) => failed(state) && !waitsForGmail(state, now),
+  );
   const open =
     current !== undefined &&
     (current.kind !== 'progress' || refreshing || retrying || waited);
@@ -553,13 +563,14 @@ export function SyncStatusCapsule({
           the paused one, which hugs its text, in other text: fresh hosts measure it again. A
           percentage that ticks keeps its button. */}
       <CapsuleStatus
-        key={`${fontScale} ${width} ${said.kind === 'paused' ? said.spoken : said.kind} ${said.percent === undefined}`}
+        key={`${fontScale} ${width} ${said.kind === 'paused' ? said.spoken : said.kind} ${said.percent === undefined} ${retryable.length > 0}`}
         said={said}
         onShowDetails={() => {
           setDetails(true);
         }}
+        retryable={retryable.length > 0}
         onTryAgain={() => {
-          void tryAgain(shown.filter(({ state }) => failed(state)));
+          void tryAgain(retryable);
         }}
       />
     </Animated.View>
@@ -703,10 +714,13 @@ function CapsuleButton({
 function CapsuleStatus({
   said,
   onShowDetails,
+  retryable,
   onTryAgain,
 }: {
   readonly said: Shown;
   readonly onShowDetails: () => void;
+  // False while no mailbox needing attention can be tried again yet.
+  readonly retryable: boolean;
   readonly onTryAgain: () => void;
 }) {
   const { t, settings } = useLocalization();
@@ -760,15 +774,17 @@ function CapsuleStatus({
           </Text>
         </View>
       </CapsuleButton>
-      <CapsuleButton
-        hugs
-        modifiers={[spokenLabel(t('syncStatus.tryAgain'))]}
-        onPress={onTryAgain}
-        style={[styles.action, styles.tryAgain]}>
-        <Text style={[styles.actionLabel, { color: colors.accentInk }]}>
-          {t('syncStatus.tryAgain')}
-        </Text>
-      </CapsuleButton>
+      {retryable && (
+        <CapsuleButton
+          hugs
+          modifiers={[spokenLabel(t('syncStatus.tryAgain'))]}
+          onPress={onTryAgain}
+          style={[styles.action, styles.tryAgain]}>
+          <Text style={[styles.actionLabel, { color: colors.accentInk }]}>
+            {t('syncStatus.tryAgain')}
+          </Text>
+        </CapsuleButton>
+      )}
     </View>
   ) : (
     <CapsuleButton

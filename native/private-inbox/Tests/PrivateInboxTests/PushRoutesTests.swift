@@ -318,6 +318,13 @@ extension PrivateInboxTests {
     #expect(google.gmailRequests.isEmpty)
     #expect(try store.saved().connection(id) == nil)
     #expect(try store.saved().pushRouteRemovals == [relayConnection])
+    // Adding the other provider's mailbox leaves Gmail's removal queued.
+    _ = try await store.signInMailbox(nil, suggest: true, provider: .microsoftGraph)
+    _ = try await store.verifyMailbox()
+    try store.storeMailbox()
+    #expect(try store.saved().connection(microsoftId) != nil)
+    #expect(try store.saved().pushRouteRemovals == [relayConnection])
+    _ = try await store.flowRemoveMailbox(microsoftId)
     relay.unreachable = []
     relay.requests = []
     try await store.routeMailboxes(device: nil, topic: topic, now: 0)
@@ -445,6 +452,41 @@ extension PrivateInboxTests {
       ])
     #expect(try store.saved().pushRouteRemovals == [])
     #expect(try store.saved().pushDevice == nil)
+  }
+
+  @Test @MainActor func aMailboxAddedAgainKeepsItsRouteWhenItsQueuedRemovalSettles() async throws {
+    let backend = SyntheticProductSyncBackend()
+    let (store, google, relay, keys) = pushDevice(sync: backend)
+    let account = "account-" + subject
+    defer {
+      try? keys.remove("registration")
+      try? keys.remove("product-sync." + account)
+      try? keys.remove("product-sync-enrollment." + account)
+    }
+    _ = try await store.signIn()
+    _ = try await store.authorizeGmail()
+    google.gmailResponse = watch(historyId: "1", expiration: 1_000_000_000)
+    try await store.routeMailboxes(device: device, topic: topic, now: 0)
+    let id = MailboxConnection.id(subject: subject)
+    let ring = try #require(try store.loadVault(account)).ring
+    let identifier = try ring.identifier("mailbox", "gmail:" + subject)
+    backend.offline = true
+    google.gmailResponse = (204, Data())
+    _ = try await store.flowRemoveMailbox(id)
+    #expect(try store.saved().pushRouteRemovals == [relayConnection])
+    // Added again while Product Sync still fails, it registers a new route under the same name.
+    _ = try await store.authorizeGmail()
+    google.gmailResponse = watch(historyId: "2", expiration: 1_000_000_000)
+    relay.requests = []
+    try await store.routeMailboxes(device: device, topic: topic, now: 0)
+    #expect(relay.requests.contains { $0.path == "pushRelay:registerGmailConnection" })
+    // Its old tombstone settles: the live route stays, with this device registered.
+    try store.recordMailboxChanges(connections: [], settledRemovals: [identifier])
+    relay.requests = []
+    try await store.removeQueuedPushRoutes()
+    #expect(relay.requests.isEmpty)
+    #expect(try store.saved().connection(id)?.pushVerified == true)
+    #expect(try store.saved().pushDevice == device)
   }
 
   @Test @MainActor func synchronizedRemovalStopsTheWatchBeforeDiscardingItsCredential() async throws
