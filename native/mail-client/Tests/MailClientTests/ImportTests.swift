@@ -4,8 +4,8 @@
 
   // Swift can see transitive modules even when they aren't declared as direct dependencies.
   // Ask the compiler about each platform so attributes and scoped imports are handled too.
-  @Test(arguments: ["macosx", "iphoneos", "iphonesimulator"], ["Debug", "Release"])
-  func directImports(sdk: String, configuration: String) throws {
+  @Test(.hangLimit, arguments: ["macosx", "iphoneos", "iphonesimulator"], ["Debug", "Release"])
+  func directImports(sdk: String, configuration: String) async throws {
     let root = URL(filePath: #filePath).deletingLastPathComponent()
       .appending(path: "../../../..").standardizedFileURL
     let graph = try JSONDecoder().decode(
@@ -45,13 +45,9 @@
           "--sdk", sdk, "swiftc", "-frontend", "-emit-imported-modules", "-swift-version", "6",
           "-target", triple,
         ] + conditions + modules.flatMap { ["-module-can-import", $0] } + sources
-      let output = Pipe()
-      compiler.standardOutput = output
-      try compiler.run()
-      let data = output.fileHandleForReading.readDataToEndOfFile()
-      compiler.waitUntilExit()
-      try #require(compiler.terminationStatus == 0)
-      let imports = String(decoding: data, as: UTF8.self).split(separator: "\n").map(String.init)
+      let (status, output) = try await compiler.finish()
+      try #require(status == 0)
+      let imports = String(decoding: output, as: UTF8.self).split(separator: "\n").map(String.init)
       let forbidden = modules.intersection(imports).subtracting(allowed)
       #expect(forbidden.isEmpty, "\(target) imports \(forbidden)")
     }
