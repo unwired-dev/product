@@ -302,6 +302,7 @@ struct CommandPanel: View {
         TextField(
           placeholder, text: $search, prompt: Text(verbatim: "")
         )
+        .accessibilityLabel(placeholder)
         .textFieldStyle(.plain).tint(colors.primary)
         .background(alignment: .leading) {
           if search.isEmpty {
