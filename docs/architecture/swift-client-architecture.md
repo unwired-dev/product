@@ -910,6 +910,12 @@ refreshing and reads other saved Inboxes for the badge. Each connection's
 progress uses the same [coverage and status](#saved-history-and-sync-status)
 as the window observing its worker.
 
+The coordinator also decides when [Drafts synchronize](../drafts.md#continuing-on-another-device),
+so both apps do it at the same times: on activation, each poll, a person's retry, a
+replaced runtime, and the move to the background. The apps only report those events.
+Opening Drafts asks the shared `DraftRepository` directly. A request made during a pass
+starts another after it, because suspension can make the running pass fail.
+
 A quarantined connection, whose Mail Profile is missing or being removed, keeps a
 worker that syncs, sends and takes push wakes, as the
 [ADR](../adr/profiles.md#replacement-connection-bound-routing-amendment--2026-10-17)
