@@ -44,6 +44,25 @@ func activationSendsOfflineEditsWhenProfilesCannotPublish() async throws {
   #expect(try await mac.selection(.quietEnabled, profile: "default").choice == .quietEnabled(true))
 }
 
+// Another activation can be hours away, and the new Profile's mail would follow the defaults.
+@Test(.hangLimit) @MainActor
+func aProfileLearnedByPublishingGetsItsSettings() async throws {
+  let sync = ScenarioPreferences.Sync()
+  let account = MacInboxFixture.personal.scope.account
+  let work: ProfileDetails = ("work", "Work", nil, nil, false, nil)
+  let mac = ScenarioPreferences(sync: sync)
+  mac.profiles = [work]
+  let sent = PreferenceStore(mac, account: account)
+  try await sent.selection(.quietEnabled, profile: "work", setting: .quietEnabled(true))
+  try await sent.synchronize(.inbox, profile: "work")
+  let phone = ScenarioPreferences(sync: sync)
+  phone.learned = [work]
+  let store = PreferenceStore(phone, account: account, device: .iphone)
+  // This vault keeps only Inbox settings, so the pass ends with a refusal.
+  await #expect(throws: SyncFailure.rejected) { try await store.retryPending() }
+  #expect(try await store.selection(.quietEnabled, profile: "work").choice == .quietEnabled(true))
+}
+
 @Test(.hangLimit) @MainActor
 func quietOffSurvivesAnEarlierOnPublishFinishingLast() async throws {
   let sync = ScenarioPreferences.Sync()

@@ -419,20 +419,31 @@ import MailDomain
   }
 
   /// Publishes the Profiles last. That holds the session gate during its network waits, and opening
-  /// saved mail needs the gate. Reports the first failure that ended the files, if any.
+  /// saved mail needs the gate. A Profile that publishing learns of then gets its files too.
+  /// Reports the first failure, if any.
   public func retryPending() async throws {
     var failure: (any Error)?
-    do {
-      for profile in ["default"] + (try profiles().map(\.id)) {
-        for file in PreferenceFile.allCases {
-          do { try await synchronize(file, profile: profile) } catch SyncFailure.changed {
-            failure = SyncFailure.changed
+    var seen = Set<String>()
+    func synchronizeFiles() async {
+      do {
+        for profile in ["default"] + (try profiles().map(\.id))
+        where seen.insert(profile).inserted {
+          for file in PreferenceFile.allCases {
+            do { try await synchronize(file, profile: profile) } catch SyncFailure.changed {
+              failure = failure ?? SyncFailure.changed
+            }
           }
         }
-      }
-    } catch { failure = error }
+      } catch { failure = failure ?? error }
+    }
+    await synchronizeFiles()
     // One unreadable file must not keep the Profiles from publishing.
-    do { try await publishProfiles() } catch { failure = failure ?? error }
+    do {
+      do { try await publishProfiles() } catch SyncFailure.changed {
+        failure = failure ?? SyncFailure.changed
+      }
+      await synchronizeFiles()
+    } catch { failure = failure ?? error }
     if let failure { throw failure }
   }
 
