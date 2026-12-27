@@ -567,7 +567,7 @@ keeps its sandbox and isolated Keychain group. The generated signing contract ru
 in CI and locally with `mise exec -- ruby apps/macos/native-tests/create-project.test.rb`.
 
 Only `Testing` compiles the synthetic application-scoped work timer and JSONL
-probe. The runner creates `lifecycle.jsonl` in its evidence directory, and the test supplies `UNWIRED_LIFECYCLE_PATH`;
+probe. The runner creates `lifecycle.jsonl` beside the disposable app, and the test supplies `UNWIRED_LIFECYCLE_PATH`;
 the application never creates a test-control server or accepts reset commands.
 Lifecycle records contain event names, process/session identity, window
 counts and tick counts. With that path, the probe also records each primary mouse
@@ -589,7 +589,7 @@ registration Mock Mail Sessions, the synthetic relay also appends the uptime of
 each provider body request, with no URL or message content. Release compiles out the probe and timer. Ordinary local
 OS logs contain lifecycle names and window counts, never message content.
 
-The lifecycle JSONL is an XCTest attachment and remains in the runner's evidence directory.
+The lifecycle JSONL is an XCTest attachment, and the runner moves it to its evidence directory.
 Results live in `artifacts/macos-inbox/journey.*`. Capture visual evidence
 separately through native UI automation; XCTest window screenshots fail on the
 qualification host’s multi-display setup. Preserve native,
