@@ -10,6 +10,7 @@ final class PilotEditorAccessibilityTests: XCTestCase {
       let app = XCUIApplication()
       app.launchArguments = [
         "-AppleLanguages", "(en)", "-interfaceLanguage", "en", "-MobileFixture", "settings",
+        "-UnwiredAppearance", "system",
       ]
       app.launch()
       defer { app.terminate() }
@@ -19,6 +20,8 @@ final class PilotEditorAccessibilityTests: XCTestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 20))
         row.tap()
         let button = app.buttons[action].firstMatch
+        // A tap while Settings still opens can be lost.
+        if !button.waitForExistence(timeout: 5) { row.tap() }
         XCTAssertTrue(button.waitForExistence(timeout: 10))
         let capture = XCTAttachment(screenshot: app.screenshot())
         capture.name = "\(page) \(appearance == .dark ? "Dark" : "Light"), \(action) \(button.frame)"
