@@ -471,7 +471,7 @@ extension MailboxWorker {
       throw MailboxFailure.unavailable
     }
     try await run(item, into: target, manual: true)
-    if try await read().1.transfers?.contains(where: { $0.id == item.id }) == true {
+    if try await readAgain().1.transfers?.contains(where: { $0.id == item.id }) == true {
       throw MailboxFailure.unavailable
     }
   }

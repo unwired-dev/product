@@ -188,15 +188,10 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   private var onceRead: (@Sendable () async -> Void)?
   func duringRead(_ action: @Sendable @escaping () async -> Void) { onceRead = action }
 
-  /// Runs `save` during each of the next `count` reads, after `earlier` others, so that its commit
-  /// overtakes that read. `save` gets how many are still to come.
-  func overtakeReads(
-    _ count: Int = 1, after earlier: Int = 0, by save: @escaping @Sendable (Int) async -> Void
-  ) {
-    guard count > 0 else { return }
+  /// Runs `save` during the next read after `earlier` others, so that its commit overtakes it.
+  func overtakeRead(after earlier: Int, by save: @escaping @Sendable () async -> Void) {
     duringRead { [self] in
-      if earlier == 0 { await save(count - 1) }
-      await overtakeReads(earlier == 0 ? count - 1 : count, after: max(0, earlier - 1), by: save)
+      if earlier == 0 { await save() } else { await overtakeRead(after: earlier - 1, by: save) }
     }
   }
 
