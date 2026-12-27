@@ -2844,6 +2844,8 @@
           FormRow(title: text("imap.emailAddress"), regular: regular) {
             Text(setup.address).lineLimit(typeSize.isAccessibilitySize ? nil : 1)
               .truncationMode(.middle)
+              // No language, so that a wrapped address gets no hyphen.
+              .typesettingLanguage(.init(languageCode: .unavailable))
               .accessibilityLabel(text("imap.emailAddress")).accessibilityValue(setup.address)
           }
           if !regular { colors.separator.frame(height: 1).padding(.leading, 16) }
@@ -3089,6 +3091,7 @@
     var invalid = false
     var focuses = false
     @ViewBuilder let content: Content
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
       let content = Group {
@@ -3099,11 +3102,13 @@
         }
       }
       ViewThatFits(in: .horizontal) {
-        HStack(spacing: 12) {
-          Text(title).fixedSize()
-            .frame(minWidth: regular ? formLabels : 124, alignment: regular ? .trailing : .leading)
-            .accessibilityHidden(true)
-          content.frame(minWidth: 150, idealWidth: 150, maxWidth: .infinity, alignment: .leading)
+        if !typeSize.isAccessibilitySize {
+          HStack(spacing: 12) {
+            Text(title).fixedSize()
+              .frame(minWidth: regular ? formLabels : 124, alignment: regular ? .trailing : .leading)
+              .accessibilityHidden(true)
+            content.frame(minWidth: 150, idealWidth: 150, maxWidth: .infinity, alignment: .leading)
+          }
         }
         VStack(alignment: .leading, spacing: 4) {
           Text(title).accessibilityHidden(true)
