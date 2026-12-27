@@ -455,8 +455,8 @@ if (command === 'log' && ${scenario === 'prompt'}) {
   for (const service of ['kTCCServiceAddressBook', 'kTCCServiceSystemPolicyRemovableVolumes']) {
     console.log('tccd[410:7d8bf] [com.apple.TCC:access] AUTHREQ_PROMPTING: msgID=173.225, service=' + service + ', subject=Sub:{' + bundleIdentifier + '}');
   }
-  setInterval(() => {}, 1000);
 }
+if (command === 'log') setInterval(() => {}, 1000);
 if (command === 'security') console.log('<?xml version="1.0"?><plist version="1.0"><dict><key>TeamIdentifier</key><array><string>SYNTHETIC</string></array><key>Entitlements</key><dict><key>com.apple.application-identifier</key><string>LEGACY1234.dev.unwired.mock.*</string></dict></dict></plist>');
 if (command === 'xcodebuild') {
   if (args[0] === '-version') {
@@ -758,7 +758,7 @@ test('build selection resolves only explicit test scenarios and production keeps
 });
 
 // A child ignores the first signal and holds this test's output pipe open.
-for (const [name, script, status, log = ''] of [
+for (const [name, script, status, log = 'exec sleep 60'] of [
   ['at its time limit', `(trap '' TERM; sleep 60) & wait`, 124],
   [
     'at its time limit despite a signal while it stops',
@@ -773,6 +773,7 @@ for (const [name, script, status, log = ''] of [
     `(trap '' TERM; kill -TERM $PPID; sleep 1; kill -TERM $PPID; sleep 60) & trap '' TERM; wait`,
     143,
   ],
+  ['when the privacy log cannot be read', 'sleep 60', 125, 'exit 2'],
   [
     'with a prompt logged as it ends',
     'sleep 1',

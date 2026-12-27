@@ -2,7 +2,8 @@
 
 An unanswered prompt blocks the volume for every process on the Mac, even after the app
 exits (#4763). Usage: run-xctest.py <app bundle ID> <time limit in seconds> <command...>
-Exits 124 at the time limit and 125 on a prompt, otherwise as the command did.
+Exits 124 at the time limit and 125 on a prompt or when it cannot watch for one, otherwise
+as the command did.
 """
 import contextlib
 import os
@@ -45,15 +46,18 @@ def watch():
 log = subprocess.Popen(
     ['log', 'stream', '--style', 'compact', '--predicate',
      'process == "tccd" AND eventMessage CONTAINS "AUTHREQ_PROMPTING"'],
-    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True)
+    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True, errors='replace')
 test = subprocess.Popen(command, start_new_session=True)
 reader = threading.Thread(target=watch, daemon=True)
 reader.start()
 deadline = time.monotonic() + limit
-while (status := test.poll()) is None and not (services or received) and time.monotonic() < deadline:
+# The reader ends on a prompt, or when the log does.
+while ((status := test.poll()) is None and reader.is_alive() and not received
+       and time.monotonic() < deadline):
     time.sleep(0.2)
 # A signal during the cleanup below must not replace the reason for the stop.
 interrupted = received[:1]
+unwatched = not reader.is_alive()
 log.terminate()
 # Also after a normal exit, for the children it left.
 stop()
@@ -66,6 +70,10 @@ if services:
           'describes under "Keep Mac test apps off external drives".', file=sys.stderr)
 elif interrupted:
     status = 128 + interrupted[0]
+elif unwatched:
+    status = 125
+    print('Stopped the test run: `log stream` ended, so a privacy prompt would go unnoticed.',
+          file=sys.stderr)
 elif status is None:
     status = 124
     print(f'Stopped the test run: it did not finish within {limit} s. '

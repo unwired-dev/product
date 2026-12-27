@@ -87,8 +87,8 @@ for every process, including T3 Code
   `require_internal_disk`.
 - Simulator apps need no such step: installing them copies them to the internal disk.
 - Run journeys through [`scripts/run-xctest.py`](../../scripts/run-xctest.py), as both
-  native runners do. It stops the run when the app raises a file-access prompt or
-  passes its time limit, and says which.
+  native runners do. It stops the run when the app raises a file-access prompt, when
+  it can no longer watch for one, or at its time limit, and says which.
 - To clear a prompt, click **Don't Allow**, never **Allow**. Over SSH nothing can click
   it. Once the app that asked has exited, find the process that shows the prompt with
   `ps -axo pid,lstart,command | grep '[U]serNotificationCenter.app'`. If it started when

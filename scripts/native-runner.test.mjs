@@ -120,6 +120,7 @@ if (command === 'log' && scenario === 'prompt-with-connection-log') {
   const { bundleIdentifier } = JSON.parse(fs.readFileSync(path.join(runs, fs.readdirSync(runs)[0], 'ownership.json'), 'utf8'));
   console.log('AUTHREQ_PROMPTING: msgID=173.225, service=kTCCServiceSystemPolicyRemovableVolumes, subject=Sub:{' + bundleIdentifier + '}');
 }
+if (command === 'log') setInterval(() => {}, 1000);
 if (command === 'xcodebuild' && args[0] === 'build-for-testing') {
   const dd = args[args.indexOf('-derivedDataPath') + 1];
   const products = path.join(dd, 'Build/Products');
@@ -347,6 +348,7 @@ if (command === 'xcrun' && args[1] === 'status_bar') {
 if (command === 'xcrun' && args[1] === 'privacy') { log('privacy:' + args[5]); }
 if (command === 'xcrun' && args[1] === 'ui' && args[3] === 'appearance') { log('appearance:' + args[4]); }
 if (command === 'xcodebuild' && args[0] === '-version') { console.log('Xcode 27.0'); }
+if (command === 'log') setInterval(() => {}, 1000);
 if (command === 'xcodebuild' && args[0] === 'build-for-testing') {
   log('build-for-testing');
   const dd = args[args.indexOf('-derivedDataPath') + 1];
