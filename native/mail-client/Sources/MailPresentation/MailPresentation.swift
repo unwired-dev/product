@@ -375,6 +375,7 @@ import Observation
     guard !Task.isCancelled else { return }
     let previous = window
     reset()
+    listed = nil
     unavailable = false
     let searches =
       view != .pins && !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -384,6 +385,7 @@ import Observation
     do {
       guard let account = workers.first?.scope.account else { throw MailboxFailure.unavailable }
       let eligible = try await preferences?.visibleInboxes(workers, profile: profile) ?? workers
+      if !Task.isCancelled { listed = (profile, Set(eligible.map(\.scope))) }
       // The mailbox can have locked or lost its access since the last list showed.
       if !saving { await last.check() }
       try Task.checkCancellation()
@@ -457,6 +459,19 @@ import Observation
     }
     if window === coordinator { reset() }
     await coordinator.close()
+  }
+
+  /// What the last read listed.
+  @ObservationIgnored private var listed: (profile: String, scopes: Set<MailboxScope>)?
+
+  /// Whether the saved settings now show other mailboxes, as when a sync brings another device's
+  /// choice after the list opened.
+  func listsOtherMailboxes() async -> Bool {
+    guard let listed,
+      let eligible = try? await preferences?.visibleInboxes(workers, profile: listed.profile),
+      let current = self.listed, current == listed
+    else { return false }
+    return Set(eligible.map(\.scope)) != current.scopes
   }
 
   private func reset() {

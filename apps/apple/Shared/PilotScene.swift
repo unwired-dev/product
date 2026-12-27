@@ -475,15 +475,7 @@ import SwiftUI
         do {
           let account = session.account
           if restoring {
-            try? await PreferenceStore(adapter, account: account).retryPending()
-            let model = writingSettings(for: account, adapter: adapter)
-            for profile in ["default"]
-              + ((try? adapter.profiles(account: account.id)) ?? []).map(\.id)
-            {
-              _ = model.shelf(profile)
-            }
-            Task { await model.refresh() }
-            if let reading, reading.account == account { await reading.model.refresh() }
+            synchronizeSettings()
           }
           let stores = try stores(session, adapter)
           if refresh?.matches(account: account, scopes: stores.map(\.scope)) == true { return }
@@ -533,6 +525,52 @@ import SwiftUI
       refresh?.continueForeground { self.active }
       refreshRecoveryKey()
       return refresh
+    }
+
+    private var settings: Task<Void, Never>?
+    private var settingsDue = false
+
+    /// Mail opens with the saved settings meanwhile. An activation during a pass starts another one
+    /// after it, which sends the edits made since.
+    private func synchronizeSettings() {
+      settingsDue = true
+      guard settings == nil else { return }
+      settings = Task {
+        defer { settings = nil }
+        while settingsDue {
+          settingsDue = false
+          guard let adapter, let account = currentAccount else { return }
+          try? await PreferenceStore(adapter, account: account).retryPending()
+          // The account can end meanwhile, and its settings with it.
+          if currentAccount == account {
+            let model = writingSettings(for: account, adapter: adapter)
+            for profile in ["default"]
+              + ((try? adapter.profiles(account: account.id)) ?? []).map(\.id)
+            {
+              _ = model.shelf(profile)
+            }
+            Task { await model.refresh() }
+            if let reading, reading.account == account { await reading.model.refresh() }
+          }
+          guard active, !settingsDue else { continue }
+          // Publishing can show that another device moved a mailbox, which needs a new runtime.
+          if outdated { reactivate(); continue }
+          #if os(iOS)
+            publish()
+          #else
+            refreshAssistance()
+          #endif
+          // Alerts that are already scheduled follow the new Quiet Schedule.
+          await refresh?.updateNotifications()
+        }
+      }
+    }
+
+    private var currentAccount: MailboxScope.Account? {
+      guard case .account(let session) = try? adapter?.state(), !session.pendingDevice else {
+        return nil
+      }
+      return session.account
     }
 
     #if os(iOS)
@@ -659,7 +697,8 @@ import SwiftUI
       _ operation: (SessionCoordinator) async throws -> SessionState
     ) async throws -> SessionState {
       await openInstallation()
-      while let restoration { await restoration.value }
+      // Both hold the session gate at times, which would refuse the command.
+      while let running = restoration ?? settings { await running.value }
       try Task.checkCancellation()
       guard window == nil else { throw SessionFailure.busy }
       guard let coordinator else { throw SessionFailure.unavailable }

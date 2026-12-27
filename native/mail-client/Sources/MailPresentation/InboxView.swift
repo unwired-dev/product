@@ -474,6 +474,10 @@ struct MailWindow<Document: View, Settings: View>: View {
     }
     .tint(colors.primary)
     .task(id: listSettings.map(ObjectIdentifier.init)) { await listSettings?.load() }
+    .onReceive(NotificationCenter.default.publisher(for: PreferenceStore.inboxChanged)) { _ in
+      let current = model
+      Task { if await current.listsOtherMailboxes(), model === current { attempt += 1 } }
+    }
     #if os(iOS)
       .onReceive(
         NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)

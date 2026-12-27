@@ -418,17 +418,22 @@ import MailDomain
       .inbox, account: account, revision: local.revision, document: document.encoded())
   }
 
+  /// Publishes the Profiles last. That holds the session gate during its network waits, and opening
+  /// saved mail needs the gate. Reports the first failure that ended the files, if any.
   public func retryPending() async throws {
-    var changed = false
-    do { try await publishProfiles() } catch SyncFailure.changed { changed = true }
-    for profile in ["default"] + (try profiles().map(\.id)) {
-      for file in PreferenceFile.allCases {
-        do { try await synchronize(file, profile: profile) } catch SyncFailure.changed {
-          changed = true
+    var failure: (any Error)?
+    do {
+      for profile in ["default"] + (try profiles().map(\.id)) {
+        for file in PreferenceFile.allCases {
+          do { try await synchronize(file, profile: profile) } catch SyncFailure.changed {
+            failure = SyncFailure.changed
+          }
         }
       }
-    }
-    if changed { throw SyncFailure.changed }
+    } catch { failure = error }
+    // One unreadable file must not keep the Profiles from publishing.
+    do { try await publishProfiles() } catch { failure = failure ?? error }
+    if let failure { throw failure }
   }
 
   // Settings, restoration and background refresh create separate stores. A pull must
