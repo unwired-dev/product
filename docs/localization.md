@@ -114,10 +114,10 @@ SwiftUI prototype and server diagnostic text are outside this client migration.
 ## Verify
 
 ```sh
-mise exec -- pnpm lint
-mise exec -- pnpm format
-mise exec -- pnpm exec turbo run check-types test \
-  --filter=@private-email/mobile... --filter=@private-email/macos...
+mise exec -- bun run lint
+mise exec -- bun run format
+mise exec -- bun run check-types
+mise exec -- bun run test
 mise exec -- node --test native/localization/test/native.test.mjs
 ```
 
@@ -141,8 +141,8 @@ resolve to English: run it on a Mac whose system language is English. Build with
 
 ```sh
 UNWIRED_MOCK_SCENARIO=registration-performance \
-  mise exec -- pnpm --filter @private-email/macos native:build Testing
-mise exec -- pnpm --filter @private-email/macos test:native \
+  mise exec -- bun run --cwd apps/macos native:build Testing
+mise exec -- bun run --cwd apps/macos test:native \
   "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
   testLanguagePreferenceAcrossWindowsAndRelaunch
 ```
@@ -172,8 +172,8 @@ in Light and Dark:
 
 ```sh
 UNWIRED_MOCK_SCENARIO=registration-performance \
-  mise exec -- pnpm --filter @private-email/macos native:build Testing
-mise exec -- pnpm --filter @private-email/macos test:native \
+  mise exec -- bun run --cwd apps/macos native:build Testing
+mise exec -- bun run --cwd apps/macos test:native \
   "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
   testGermanStrings # or testGermanStringsDark
 ```
@@ -190,7 +190,7 @@ Light:
 
 ```sh
 UNWIRED_JOURNEY=testGermanStrings UNWIRED_APPEARANCE=light \
-  mise exec -- pnpm --filter @private-email/mobile test:native \
+  mise exec -- bun run --cwd apps/mobile test:native \
   "$PWD/artifacts/mock-mail/DerivedData/Build/Products/Release-iphonesimulator/UnwiredMail.app" \
   com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro
 ```
@@ -206,7 +206,7 @@ device type instead:
 
 ```sh
 UNWIRED_JOURNEY=testGermanStrings UNWIRED_APPEARANCE=light \
-  mise exec -- pnpm --filter @private-email/mobile test:native \
+  mise exec -- bun run --cwd apps/mobile test:native \
   "$PWD/artifacts/mock-mail/DerivedData/Build/Products/Release-iphonesimulator/UnwiredMail.app" \
   com.apple.CoreSimulator.SimDeviceType.iPad-Pro-11-inch-M5-12GB
 ```

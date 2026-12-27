@@ -483,7 +483,7 @@ The helper uses Ruby's standard OpenSSL and HTTP libraries. It never prints
 signed API tokens or response bodies.
 
 Run the credential-free runner and API-contract checks with
-`mise exec -- pnpm test:distribution`. Runner archive checks
+`mise exec -- bun run test:distribution`. Runner archive checks
 require macOS and substitute build/upload commands; these are not native build
 or live App Store Connect evidence.
 

@@ -22,7 +22,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 rsync -a --exclude=/ios --exclude=/node_modules apps/mobile/ "$mobile/"
 ln -s "$PWD/apps/mobile/node_modules" "$mobile/node_modules"
-pnpm --dir "$mobile" native:generate --no-install
+bun run --cwd "$mobile" native:generate --no-install
 (builtin cd -q "$mobile/ios" && pod install)
 
 # Restore the generated projects even when a build fails. No normal build links the probe.
@@ -38,7 +38,7 @@ build_device_target apps/apple/PilotTesting.xcodeproj \
   -project apps/apple/PilotTesting.xcodeproj -scheme UnwiredMobile -configuration Release \
   -derivedDataPath "$d/pilot" -onlyUsePackageVersionsFromResolvedFile \
   'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) DEBUG' build
-# Outside the pnpm workspace Metro reports sources relative to the app.
+# Outside the workspace Metro reports sources relative to the app.
 build_device_target "$mobile/ios/UnwiredMail.xcodeproj" \
   -workspace "$mobile/ios/UnwiredMail.xcworkspace" -scheme UnwiredMail \
   -configuration Release -derivedDataPath "$d/mobile" SOURCEMAP_FILE="$mobile/Unwired-main.jsbundle.map" build

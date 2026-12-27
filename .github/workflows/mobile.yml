@@ -38,12 +38,12 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-node-workspace
       - name: Install workspace dependencies
-        run: pnpm install --frozen-lockfile --strict-peer-dependencies
-      - run: pnpm --filter @private-email/mobile exec expo install --check
+        run: bun install --frozen-lockfile
+      - run: bun run --cwd apps/mobile expo install --check
       - name: Export production Hermes bundle
-        run: pnpm --filter @private-email/mobile build
+        run: bun run --cwd apps/mobile build
       - name: Verify mobile renderer and shared source
-        run: pnpm --filter @private-email/mobile verify:bundle
+        run: bun run --cwd apps/mobile verify:bundle
 
   native-build:
     name: Expo native build
@@ -70,7 +70,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/Library/Caches/CocoaPods
-          key: cocoapods-v1-${{ runner.os }}-xcode27-${{ hashFiles('pnpm-lock.yaml') }}
+          key: cocoapods-v1-${{ runner.os }}-xcode27-${{ hashFiles('bun.lock') }}
           restore-keys: |
             cocoapods-v1-${{ runner.os }}-xcode27-
       - name: Cache SwiftPM checkouts
@@ -110,7 +110,7 @@ jobs:
           echo "GEM_PATH=$RUNNER_TEMP/native-gems:$(ruby -e 'puts Gem.path.join(":")')" >> "$GITHUB_ENV"
           echo "RUBY=$(command -v ruby)" >> "$GITHUB_ENV"
       - name: Install workspace dependencies
-        run: pnpm install --frozen-lockfile --strict-peer-dependencies
+        run: bun install --frozen-lockfile
       # Fold macOS-only contract checks here so they do not wait on a separate macOS runner.
       # Ubuntu skips Darwin-only legacy-host contracts (mock-mail-runner cleanup and real Hermes/dSYM checks).
       - name: Check macOS legacy-host contracts, localization, text storage and cleared-scenario generation
@@ -118,7 +118,7 @@ jobs:
           node --test scripts/mock-mail-runner.test.mjs scripts/reporting-artifacts.test.mjs apps/macos/scripts/qualify-error-reporting.test.mjs
           node --test native/localization/test/native.test.mjs
           node --test native/design/test/native.test.mjs
-          UNWIRED_MOCK_SCENARIO='' pnpm --filter @private-email/mobile native:generate --no-install
+          UNWIRED_MOCK_SCENARIO='' bun run --cwd apps/mobile native:generate --no-install
           plutil -lint apps/mobile/ios/UnwiredMail.xcodeproj/project.pbxproj
           UNWIRED_MOCK_SCENARIO='' UNWIRED_BUILD_CONFIGURATION=Release ruby apps/macos/scripts/create-project.rb
           plutil -lint apps/macos/macos/UnwiredMail.xcodeproj/project.pbxproj
@@ -157,7 +157,7 @@ jobs:
             : > "$probe_dir/.built"
           fi
       - name: Generate the iOS project
-        run: pnpm --filter @private-email/mobile native:generate --no-install
+        run: bun run --cwd apps/mobile native:generate --no-install
       - name: Install CocoaPods dependencies
         working-directory: apps/mobile/ios
         run: pod install
@@ -336,7 +336,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-node-workspace
       - name: Install visual comparison dependencies
-        run: pnpm install --frozen-lockfile --strict-peer-dependencies --filter .
+        run: bun install --frozen-lockfile --filter '@private-email/product'
       - name: Download visual captures
         id: download-captures
         continue-on-error: true

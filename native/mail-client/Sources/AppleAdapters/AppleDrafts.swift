@@ -72,7 +72,7 @@ extension AppleSession {
     }
   }
 
-  public func drafts(account: MailboxScope.Account) throws -> some DraftOperations {
+  public func drafts(account: MailboxScope.Account) throws -> any DraftOperations {
     try read {
       AppleDrafts(
         accountID: account.id, session: self, access: try vault.drafts(account: account.id))

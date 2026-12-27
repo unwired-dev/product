@@ -15,7 +15,6 @@ const convexRecommended = convexPlugin.configs.recommended as ReadonlyArray<{
 export default buildOxlintConfig({
   jsdoc: true,
   node: true,
-  turbo: true,
   overrides: {
     jsPlugins: ['@convex-dev/eslint-plugin'],
     extends: [effectConfig],

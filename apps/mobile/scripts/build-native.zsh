@@ -4,7 +4,7 @@ builtin cd -q "${0:A:h}/.."
 repo_root="${PWD:h:h}"
 configuration=${1:-Release}
 if [[ "$configuration" != Release && "$configuration" != Debug ]]; then
-  print -u2 "Usage: pnpm native:build [Release|Debug]"
+  print -u2 "Usage: bun run native:build [Release|Debug]"
   exit 2
 fi
 artifact_root="${UNWIRED_IOS_ARTIFACT_ROOT:-$repo_root/artifacts/expo-bootstrap}"
@@ -37,8 +37,8 @@ if (( reuse_project )); then
   print "Native iOS project and Pods unchanged; reusing existing workspace (set UNWIRED_FORCE_REGENERATE=1 to regenerate)"
 else
   rm -f "$stamp_file"
-  pnpm native:generate --no-install
-  # CocoaPods intermittently fails Pods project generation in pnpm workspaces
+  bun run native:generate --no-install
+  # CocoaPods intermittently fails Pods project generation in symlinked workspaces
   # (CocoaPods/CocoaPods#12866); a repeat succeeds.
   pods_installed=0
   for attempt in 1 2 3; do

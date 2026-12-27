@@ -542,6 +542,7 @@
     }
     @State private var selected = Provider.gmail
     @State private var addingIMAP: Provider?
+    @State private var repairingIMAP: IMAPRepair?
     @State private var imapFailure: String?
     @State private var recovery = ""
     @State private var emptyRecovery = false
@@ -612,6 +613,11 @@
           }
           .modifier(status)
           .sheet(item: $addingIMAP) { imapSheet($0) }
+          .sheet(item: $repairingIMAP) { repair in
+            IMAPPasswordSheet(repair: repair, regular: regular, busy: busy, failure: imapFailure) {
+              repairIMAP(repair, password: $0, smtpPassword: $1)
+            }
+          }
         }
       }
       .sheet(item: $verification) { model in
@@ -654,9 +660,12 @@
       }
       #if REGISTRATION
         .onChange(of: session.mobile.firstRecoveryKey) { dropReplacedKey() }
+        .onChange(of: session.mobile.replacements) { closeReplacedRepair() }
+        .onChange(of: state) { closeReplacedRepair() }
       #endif
       .onChange(of: state) { before, now in
         guard !sameAccount(before, now) else { return }
+        if case .account = now {} else { repairingIMAP = nil }
         failed = false
         recovery = ""
         emptyRecovery = false
@@ -941,12 +950,22 @@
             firstMailbox: { _ in }, retry: {})
         }
         let mailboxes: [SessionMailbox] =
-          mode == "settings"
-          ? [
-            .init(id: "gmail", consent: .gmail, access: .verified),
-            .init(id: "icloud", consent: nil, access: .verified),
-            .init(id: "work", consent: .microsoft, access: .authorizationRequired),
-          ] : []
+          switch mode {
+          case "settings":
+            [
+              .init(id: "gmail", consent: .gmail, access: .verified),
+              .init(id: "icloud", consent: nil, access: .verified),
+              .init(id: "work", consent: .microsoft, access: .authorizationRequired),
+            ]
+          case "password":
+            [
+              .init(id: "gmail", consent: .gmail, access: .verified),
+              .init(id: "icloud", consent: nil, access: .authorizationRequired),
+              .init(id: "imap", consent: nil, access: .authorizationRequired),
+              .init(id: "offline", consent: nil, access: .cached),
+            ]
+          default: []
+          }
         let pending = mode == "pending"
         let provider: ProductProvider = pending ? .google : .apple
         let account = AccountSession(
@@ -1248,7 +1267,7 @@
             #else
               Image(systemName: "person.fill").foregroundStyle(MailColors.brandOnDeep)
             #endif
-          }.accessibilityHidden(true)
+          }.dynamicTypeSize(.large).accessibilityHidden(true)
         VStack(alignment: .leading, spacing: 3) {
           Text(name).font(
             regular
@@ -1397,6 +1416,8 @@
           .font(regular && row == .language ? .footnote : .subheadline)
           .accessibilityHidden(true)
           .frame(width: regular ? 18 : 24).foregroundStyle(colors.ink)
+          // The icon keeps its size while the name grows, as in Mailboxes.
+          .dynamicTypeSize(.large)
         Text(row.title).fontWeight(selected ? .semibold : .regular)
           .foregroundStyle(colors.primary)
         Spacer()
@@ -2065,33 +2086,90 @@
           scope.flatMap { try? adapter?.identity(in: $0).address }
           ?? (try? adapter?.mailboxAddress(mailbox.id))
         let provider = session.providerName(mailbox, address: address ?? "")
-        let imap = mailbox.consent == nil ? "imap-" : ""
         let profile = scope?.profile ?? (try? adapter?.assignedProfile(mailbox.id))
         let name = profiles(account).first { $0.id == profile }?.name ?? ""
-        let status: String =
-          switch mailbox.access {
-          case .verified: text("mailboxes.states.connected")
-          case .cached: text("mailboxes.states." + imap + "cached", ["provider": provider])
-          case .authorizationRequired:
-            text("mailboxes.states." + imap + "authorization", ["provider": provider])
-          case .unverified: text("registration.connecting")
-          }
-        return (address ?? provider, provider, name, status)
+        return (address ?? provider, provider, name, accessStatus(mailbox, provider))
       #else
         switch mailbox.id {
         case "gmail": return ("mara.novak@gmail.com", "Gmail", "Personal", "Synced just now")
         case "icloud":
-          return ("mara.novak@icloud.com", "iCloud Mail", "Personal", "Synced 2 min ago")
+          return (
+            "mara.novak@icloud.com", "iCloud Mail", "Personal",
+            mailbox.access == .verified ? "Synced 2 min ago" : accessStatus(mailbox, "iCloud Mail")
+          )
+        case "imap": return ("mara@novak.cz", "IMAP", "Personal", accessStatus(mailbox, "IMAP"))
+        case "offline":
+          return ("mara@example.test", "IMAP", "Personal", accessStatus(mailbox, "IMAP"))
         default: return ("mara.novak@northwind.cz", "Microsoft 365", "Work", "Needs sign-in")
         }
       #endif
     }
 
+    private func accessStatus(_ mailbox: SessionMailbox, _ provider: String) -> String {
+      let imap = mailbox.consent == nil ? "imap-" : ""
+      return switch mailbox.access {
+      case .verified: text("mailboxes.states.connected")
+      case .cached: text("mailboxes.states.\(imap)cached", ["provider": provider])
+      case .authorizationRequired:
+        text("mailboxes.states.\(imap)authorization", ["provider": provider])
+      case .unverified: text("registration.connecting")
+      }
+    }
+
+    /// Adds what the running mailboxes learned since the saved access was last verified.
+    private func current(_ mailbox: SessionMailbox) -> SessionMailbox {
+      #if REGISTRATION
+        SessionMailbox(
+          id: mailbox.id, consent: mailbox.consent,
+          access: session.mobile.runtime?.access(mailbox) ?? mailbox.access)
+      #else
+        mailbox
+      #endif
+    }
+
+    /// Nil where a new password alone cannot repair the mailbox.
+    private func imapRepair(_ mailbox: SessionMailbox) -> IMAPRepair? {
+      guard mailbox.access == .authorizationRequired, mailbox.consent == nil else { return nil }
+      #if REGISTRATION
+        return try? session.adapter?.imapRepair(mailbox.id)
+      #else
+        let icloud = mailbox.id == "icloud"
+        return IMAPRepair(
+          id: mailbox.id, profile: "personal",
+          setup: icloud
+            ? .iCloud(address: "mara.novak@icloud.com")
+            : IMAPSetup(
+              address: "mara@novak.cz", host: "imap.example.test", port: 993, username: "",
+              smtpHost: "smtp.example.test", smtpPort: 465, startTLS: false, smtpUsername: "mara"),
+          separateSMTPPassword: !icloud)
+      #endif
+    }
+
+    @ViewBuilder private func enterPassword(_ repair: IMAPRepair) -> some View {
+      let title = text("settings.enterPassword")
+      let open = {
+        imapFailure = nil
+        repairingIMAP = repair
+      }
+      Group {
+        if regular {
+          quiet(title, action: open)
+        } else {
+          Button(action: open) {
+            Text(title).foregroundStyle(colors.ink)
+              .frame(maxWidth: .infinity, alignment: .leading)
+              .settingsRow(regular: false).contentShape(.rect)
+          }.buttonStyle(.plain)
+        }
+      }.accessibilityLabel(text("mailboxes.enterPassword", ["address": repair.setup.address]))
+    }
+
     @ViewBuilder private func emailAccounts(_ account: AccountSession) -> some View {
       group(text("settings.mailboxConnections")) {
-        ForEach(account.mailboxes, id: \.id) { mailbox in
+        ForEach(account.mailboxes.map(current), id: \.id) { mailbox in
           let data = mailboxDetails(mailbox, account)
           let repair = mailbox.access == .authorizationRequired
+          let password = imapRepair(mailbox)
           HStack(spacing: 12) {
             Image(systemName: "at").font(regular ? .caption : bodyFont).accessibilityHidden(true)
               .frame(minWidth: regular ? 20 : 24)
@@ -2106,11 +2184,18 @@
               quiet(text("mailboxes.signIn")) {
                 perform { try await $0.authorize(provider, connection: mailbox.id) }
               }.accessibilityHint(data.address)
+            } else if regular, let password {
+              enterPassword(password)
             } else if regular && !repair {
               Text(data.status).fontWeight(.medium).foregroundStyle(colors.secondary)
             }
           }
           Divider()
+          // On iPhone the action has a row of its own, so the address keeps the row's width.
+          if !regular, let password {
+            enterPassword(password)
+            colors.separator.frame(height: 1)
+          }
         }
         NavigationLink {
           pushed(connect(account))
@@ -2344,14 +2429,46 @@
     }
 
     private func connectIMAP(_ form: IMAPForm) {
-      guard case .account(let before) = state, let setup = form.setup else { return }
-      imapFailure = nil
+      guard case .account(let account) = state, let setup = form.setup else { return }
       let login = AppleSession.imapLogin(
         setup, password: form.password,
         smtpPassword: form.smtpPassword.isEmpty ? nil : form.smtpPassword)
-      perform {
-        try await $0.connectIMAP(login, for: before.account)
-      } settled: { result in
+      signInIMAP(account) { try await $0.connectIMAP(login, for: account.account) }
+    }
+
+    private func repairIMAP(_ repair: IMAPRepair, password: String, smtpPassword: String) {
+      #if REGISTRATION
+        guard case .account(let account) = state else { return }
+        let login = AppleSession.imapLogin(repair, password: password, smtpPassword: smtpPassword)
+        signInIMAP(account) { try await $0.repairIMAP(login, for: account.account) }
+      #else
+        // The pilot's server takes a moment, then refuses every password.
+        imapFailure = nil
+        busy = true
+        Task {
+          try? await Task.sleep(for: .seconds(3))
+          busy = false
+          imapFailure = text("imap.failure.imap-refused")
+        }
+      #endif
+    }
+
+    #if REGISTRATION
+      /// A form whose mailbox was removed, or added again, names servers that are no longer its own.
+      private func closeReplacedRepair() {
+        guard let repair = repairingIMAP, let adapter = session.adapter else { return }
+        do {
+          if try adapter.imapRepair(repair.id) != repair { repairingIMAP = nil }
+        } catch {}  // A locked device cannot tell.
+      }
+    #endif
+
+    private func signInIMAP(
+      _ before: AccountSession,
+      _ operation: @escaping (SessionCoordinator) async throws -> SessionState
+    ) {
+      imapFailure = nil
+      perform(operation) { result in
         // The first connection reports a refusal as its setup reason instead of throwing.
         var reason = "failed"
         var options = [String: String]()
@@ -2366,6 +2483,7 @@
           }
         case .success:
           addingIMAP = nil
+          repairingIMAP = nil
           return true
         case .failure(SessionFailure.invalidIdentity), .failure(SessionFailure.busy),
           .failure(SessionFailure.locked):
@@ -2471,8 +2589,10 @@
               {
                 _ = settled(.failure(error))
                 session.mobile.update(session)
+                closeReplacedRepair()
               } else {
                 addingIMAP = nil
+                repairingIMAP = nil
                 retry()
               }
             } else if session.adapter == nil, session.mobile.startupFailure != nil {
@@ -2623,16 +2743,18 @@
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(regular ? colors.quiet : .clear, in: .rect(cornerRadius: 10))
         }
-        if let failure {
-          Text(failure).font(.footnote).foregroundStyle(colors.destructive)
-            .padding(.horizontal, regular ? 0 : 16)
-            .onAppear { AccessibilityNotification.Announcement(failure).post() }
-        }
+        if let failure { IMAPFailure(message: failure, regular: regular) }
       } extra: {
         Button(text("onboarding.back")) { dismiss() }
           .buttonStyle(QuietButton(colors: colors, regular: true))
       } confirm: {
-        signIn
+        IMAPSignIn(regular: regular, busy: busy, enabled: form.setup != nil) {
+          // A sender whose fields are hidden signs in as the incoming account.
+          if !ownSender { form.smtpPassword = "" }
+          connect(form)
+          form.password = ""
+          form.smtpPassword = ""
+        }
       }
       .task(id: form.lookup == nil ? nil : form.address) {
         guard form.lookup != nil else { return }
@@ -2652,25 +2774,6 @@
       if !regular { Divider().padding(.leading, 16) }
     }
 
-    @ViewBuilder private var signIn: some View {
-      if busy {
-        ProgressView().accessibilityLabel(text("imap.connecting"))
-      } else {
-        Button {
-          // A sender whose fields are hidden signs in as the incoming account.
-          if !ownSender { form.smtpPassword = "" }
-          connect(form)
-          form.password = ""
-          form.smtpPassword = ""
-        } label: {
-          // The system otherwise picks a dark label on the accent.
-          Text(text("imap.signIn")).fontWeight(.semibold)
-            .foregroundStyle(
-              form.setup == nil ? AnyShapeStyle(.primary) : AnyShapeStyle(colors.accentOnFill))
-        }.tint(colors.accent).disabled(form.setup == nil)
-      }
-    }
-
     private func field(_ path: WritableKeyPath<IMAPForm.Servers, String>) -> Binding<String> {
       Binding(get: { form.servers[keyPath: path] }, set: { form.edit(path, $0) })
     }
@@ -2678,16 +2781,7 @@
     private func group<Content: View>(
       _ title: String?, @ViewBuilder content: () -> Content
     ) -> some View {
-      VStack(alignment: .leading, spacing: 6) {
-        if let title {
-          Text(text(title)).font(.footnote.weight(regular ? .semibold : .regular))
-            .foregroundStyle(colors.secondary)
-            .padding(.leading, regular ? formLabels + 12 : 16)
-            .accessibilityAddTraits(.isHeader)
-        }
-        VStack(spacing: 0, content: content)
-          .background(regular ? .clear : colors.quiet, in: .rect(cornerRadius: 22))
-      }
+      IMAPGroup(title: title, regular: regular, content: content)
     }
 
     private func row<Content: View>(
@@ -2729,6 +2823,159 @@
     }
   }
 
+  // A new password for a saved IMAP mailbox. Its servers stay as they are, so the notes name them.
+  private struct IMAPPasswordSheet: View {
+    let repair: IMAPRepair
+    let regular: Bool
+    let busy: Bool
+    let failure: String?
+    let connect: (_ password: String, _ smtpPassword: String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var password = ""
+    @State private var smtpPassword = ""
+    private let colors = AccountColors()
+
+    // The app-specific password of these providers signs in to both of their servers.
+    private var onePassword: Bool {
+      switch (repair.setup.host, repair.setup.smtpHost) {
+      case ("imap.mail.me.com", "smtp.mail.me.com"), ("imap.fastmail.com", "smtp.fastmail.com"):
+        true
+      default: false
+      }
+    }
+
+    // Only these providers have a name here, and both require an app-specific password.
+    private var provider: String? {
+      switch repair.setup.host {
+      case "imap.mail.me.com": text("imap.providers.icloud")
+      case "imap.fastmail.com": text("imap.providers.fastmail")
+      default: nil
+      }
+    }
+
+    var body: some View {
+      let setup = repair.setup
+      FormSheet(title: provider ?? text("imap.providers.other"), regular: regular, busy: busy) {
+        Text(text("imap.description")).font(.subheadline).foregroundStyle(colors.secondary)
+          .padding(.horizontal, regular ? 0 : 8).offset(y: regular ? 0 : -2)
+        IMAPGroup(title: nil, regular: regular) {
+          FormRow(title: text("imap.emailAddress"), regular: regular) {
+            Text(setup.address).lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+              .truncationMode(.middle)
+              // No language, so that a wrapped address gets no hyphen.
+              .typesettingLanguage(.init(languageCode: .unavailable))
+              .accessibilityLabel(text("imap.emailAddress")).accessibilityValue(setup.address)
+          }
+          if !regular { colors.separator.frame(height: 1).padding(.leading, 16) }
+          // The row appears again when a large text size stacks it, which must not take the focus
+          // from the other password.
+          FormRow(
+            title: text("imap.password"), regular: regular,
+            focuses: password.isEmpty && smtpPassword.isEmpty
+          ) {
+            SecureField("", text: $password).textContentType(.password)
+              .accessibilityLabel(text("imap.password"))
+          }
+        }
+        if repair.separateSMTPPassword || !onePassword {
+          IMAPGroup(title: "imap.outgoing", regular: regular) {
+            FormRow(title: text("imap.password"), regular: regular) {
+              SecureField("", text: $smtpPassword, prompt: Text(text("imap.sameAsIncoming")))
+                .textContentType(.password).accessibilityLabel(text("imap.smtpPassword"))
+            }
+          }
+        }
+        if let failure { IMAPFailure(message: failure, regular: regular) }
+        VStack(alignment: .leading, spacing: regular ? 14 : 8) {
+          if let provider { Text(text("imap.appPassword", ["provider": provider])) }
+          Text(text("imap.review", ["host": setup.host, "port": String(setup.port)]))
+          Text(
+            text(
+              "imap.sendingReview." + (setup.startTLS ? "starttls" : "tls"),
+              ["host": setup.smtpHost, "port": String(setup.smtpPort)]))
+        }
+        .font(.footnote).lineHeight(.multiple(factor: (regular ? 16 : 18) / 13))
+        .foregroundStyle(colors.secondary).padding(.horizontal, regular ? 0 : 16)
+      } extra: {
+        Button(text("onboarding.back")) { dismiss() }
+          .buttonStyle(QuietButton(colors: colors, regular: true))
+      } confirm: {
+        IMAPSignIn(regular: regular, busy: busy, enabled: !password.isEmpty) {
+          connect(password, smtpPassword)
+          password = ""
+          smtpPassword = ""
+        }
+      }
+    }
+  }
+
+  private struct IMAPGroup<Content: View>: View {
+    let title: String?
+    let regular: Bool
+    @ViewBuilder let content: Content
+    private let colors = AccountColors()
+
+    var body: some View {
+      VStack(alignment: .leading, spacing: 6) {
+        if let title {
+          Text(text(title)).font(.footnote.weight(regular ? .semibold : .regular))
+            .foregroundStyle(colors.secondary)
+            .padding(.leading, regular ? formLabels + 12 : 16)
+            .accessibilityAddTraits(.isHeader)
+        }
+        VStack(spacing: 0) { content }
+          .background(regular ? .clear : colors.quiet, in: .rect(cornerRadius: 22))
+      }
+    }
+  }
+
+  private struct IMAPFailure: View {
+    let message: String
+    let regular: Bool
+
+    var body: some View {
+      Text(message).font(.footnote).foregroundStyle(AccountColors().destructive)
+        .padding(.horizontal, regular ? 0 : 16)
+        .onAppear { AccessibilityNotification.Announcement(message).post() }
+    }
+  }
+
+  private struct IMAPSignIn: View {
+    let regular: Bool
+    let busy: Bool
+    let enabled: Bool
+    let action: () -> Void
+    private let colors = AccountColors()
+
+    var body: some View {
+      if busy, !regular {
+        spinner
+      } else {
+        let button = Button(action: action) {
+          // The system otherwise picks a dark label on the accent.
+          Text(text("imap.signIn")).fontWeight(.semibold)
+            .foregroundStyle(enabled ? colors.accentOnFill : colors.disabledText)
+            .padding(.horizontal, regular && enabled ? 2 : 0)
+        }.tint(colors.accent).disabled(!enabled)
+        Group {
+          if regular, !enabled {
+            // The system would fade the disabled label below the token's contrast.
+            button.buttonStyle(QuietButton(colors: colors, regular: true))
+          } else {
+            button
+          }
+        }
+        // The hidden button keeps Cancel in its place beside the spinner.
+        .opacity(busy ? 0 : 1).overlay { if busy { spinner } }
+      }
+    }
+
+    private var spinner: some View {
+      ProgressView().accessibilityLabel(text("imap.connecting"))
+    }
+  }
+
   // A page pushed on iPhone is built in its destination's closure, which does not redraw when a
   // model it read changes. A view of its own does. It also keeps an `if` from being the page's
   // root, where SwiftUI on iOS 27.0 can update the stack without end and freeze the app.
@@ -2739,7 +2986,7 @@
 
   private struct FormPresentation: ViewModifier {
     let regular: Bool
-    // The iPad sheet that adds the first mailbox. Other forms keep the system's width and corners.
+    // The iPad sheet that adds the first mailbox.
     var setup = false
     let height: CGFloat
     @Environment(\.colorScheme) private var scheme
@@ -2748,9 +2995,9 @@
     func body(content: Content) -> some View {
       content
         // A scroll view has no ideal height, so the fitted sheet takes the form's.
-        .frame(idealWidth: setup ? 575 : nil, idealHeight: height)
-        .presentationSizing(.form.fitted(horizontal: setup, vertical: true))
-        .presentationCornerRadius(setup ? 25.3 : nil)
+        .frame(idealWidth: regular ? (setup ? 575 : 598) : nil, idealHeight: height)
+        .presentationSizing(.form.fitted(horizontal: regular, vertical: true))
+        .presentationCornerRadius(regular ? 25.3 : nil)
         .presentationBackground {
           if regular {
             // The frame's glass shows the dimmed page through it. The sheet's own glass does not.
@@ -2868,6 +3115,7 @@
     var invalid = false
     var focuses = false
     @ViewBuilder let content: Content
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
       let content = Group {
@@ -2878,11 +3126,15 @@
         }
       }
       ViewThatFits(in: .horizontal) {
-        HStack(spacing: 12) {
-          Text(title).fixedSize()
-            .frame(minWidth: regular ? formLabels : 124, alignment: regular ? .trailing : .leading)
-            .accessibilityHidden(true)
-          content.frame(minWidth: 150, idealWidth: 150, maxWidth: .infinity, alignment: .leading)
+        if !typeSize.isAccessibilitySize {
+          HStack(spacing: 12) {
+            Text(title).fixedSize()
+              .frame(
+                minWidth: regular ? formLabels : 124, alignment: regular ? .trailing : .leading
+              )
+              .accessibilityHidden(true)
+            content.frame(minWidth: 150, idealWidth: 150, maxWidth: .infinity, alignment: .leading)
+          }
         }
         VStack(alignment: .leading, spacing: 4) {
           Text(title).accessibilityHidden(true)
@@ -2915,7 +3167,7 @@
         .background(regular ? colors.content : .clear, in: .rect(cornerRadius: 8))
         .overlay {
           RoundedRectangle(cornerRadius: 8)
-            .strokeBorder(regular ? colors.rule : .clear, lineWidth: 0.5)
+            .strokeBorder(regular ? colors.rule : .clear, lineWidth: MailScale.ipadList)
         }
         .frame(minHeight: 44).contentShape(Rectangle())
       }
@@ -2944,7 +3196,7 @@
             RoundedRectangle(cornerRadius: 8)
               .strokeBorder(
                 invalid ? colors.destructive : focused ? colors.accent : colors.rule,
-                lineWidth: invalid || focused ? 2 : 0.5)
+                lineWidth: invalid || focused ? 2 : MailScale.ipadList)
           }
           .frame(minHeight: 44).contentShape(Rectangle()).onTapGesture { focused = true }
           .onAppear { if focuses { focused = true } }

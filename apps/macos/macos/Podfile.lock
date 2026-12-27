@@ -2864,7 +2864,7 @@ SPEC CHECKSUMS:
   GoogleUtilities: 4e0c2ad9fa0d0d18b5c4df8bf57b461cba35b0bb
   GTMAppAuth: 66e839a30bb63acb109b8986a0c3f642d56d48fd
   GTMSessionFetcher: a6d2b2aa203485893d4511ff64642dc811f7c09f
-  hermes-engine: b32fe2d1eb8915bd2c6eaa025aa6037e53229f95
+  hermes-engine: 8b10346711430e1619f638881b2a2c30ddf78fb4
   PromisesObjC: 752c3227f599e3467650e47ea36f433eeb10c273
   PromisesSwift: 217dea0fd5d2ad65222a109c48698add13cc1c5b
   RCT-Folly: 8706d0dc08165cfb68273f6f1d5d805bb3b62737
@@ -2937,7 +2937,7 @@ SPEC CHECKSUMS:
   React-utils: 621107b107bcf1187a09f2b029c55a6b318df1e3
   React-webperformancenativemodule: e9f9c8386e4ff8572b665f353c26a758864da9aa
   ReactAppDependencyProvider: feb2255bc710ebc6e30b137ac7829b9c78926cbf
-  ReactCodegen: d3f88e2766472d1134816b9b459a5b60a0c45663
+  ReactCodegen: 54eadb26303223d2230b4982479fcb75bedcbefb
   ReactCommon: 85e539ca2811d806cd70e4f18996b59cfb78d764
   RNCClipboard: 962296f7af77f6c039b683e21c2e2255af9c05df
   SocketRocket: d4aabe649be1e368d1318fdf28a022d714d65748

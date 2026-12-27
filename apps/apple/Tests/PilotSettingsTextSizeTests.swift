@@ -1,0 +1,83 @@
+import XCTest
+
+/// Settings icons keep their default size at the largest text size, so they stay clear of the names
+/// and inside their cards. They are hidden from accessibility, so this measures their pixels.
+final class PilotSettingsTextSizeTests: XCTestCase {
+  @MainActor func testIconsKeepTheirSizeAsNamesGrow() throws {
+    let standard = try measure(at: "UICTContentSizeCategoryL")
+    let largest = try measure(at: "UICTContentSizeCategoryAccessibilityXXXL")
+    for (name, before) in standard {
+      let after = try XCTUnwrap(largest[name])
+      XCTAssertGreaterThan(before.icon.width, 5, "\(name) has no icon where the test looks")
+      XCTAssertEqual(after.icon.width, before.icon.width, accuracy: 1, "\(name) icon width")
+      XCTAssertEqual(after.icon.height, before.icon.height, accuracy: 1, "\(name) icon height")
+      XCTAssertGreaterThan(after.row, before.row, "\(name) row height")
+    }
+  }
+
+  /// The size of each icon and the height of the element that names it, in points.
+  @MainActor private func measure(at textSize: String) throws
+    -> [String: (icon: CGSize, row: CGFloat)]
+  {
+    let app = XCUIApplication()
+    app.launchArguments = [
+      "-AppleLanguages", "(en)", "-interfaceLanguage", "en", "-MobileFixture", "settings",
+      "-UIPreferredContentSizeCategoryName", textSize,
+    ]
+    app.launch()
+    defer { app.terminate() }
+    XCTAssertTrue(app.buttons["Email Accounts"].waitForExistence(timeout: 20))
+    let regular = app.frame.width > 500
+    var sizes: [String: (icon: CGSize, row: CGFloat)] = [:]
+
+    // The part of the account's circle that its monogram fills.
+    let account = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Mara Novak'"))
+      .firstMatch.frame
+    sizes["Account"] = (
+      try inkSize(from: account.minX + (regular ? 14 : 23), width: regular ? 27 : 38, in: account),
+      account.height
+    )
+    for name in ["Email Accounts", "Profiles", "Signatures"] {
+      let row = app.buttons[name].frame
+      sizes[name] = (
+        try inkSize(from: row.minX + 1, width: regular ? 35 : 50, in: row), row.height
+      )
+    }
+
+    app.buttons["Privacy & Data"].tap()
+    let content = app.staticTexts["Remote Message Content"]
+    XCTAssertTrue(content.waitForExistence(timeout: 10))
+    sizes["Photo"] = (
+      try inkSize(from: content.frame.minX - 37, width: 36, in: content.frame),
+      content.frame.height
+    )
+    return sizes
+  }
+
+  /// The size of what is drawn on the plain background around the middle of `row`.
+  @MainActor private func inkSize(from x: CGFloat, width: CGFloat, in row: CGRect) throws
+    -> CGSize
+  {
+    let image = try XCTUnwrap(XCUIScreen.main.screenshot().image.cgImage)
+    let scale = CGFloat(image.width) / XCUIApplication().frame.width
+    let area = CGRect(x: x, y: row.midY - 12, width: width, height: 24)
+      .applying(CGAffineTransform(scaleX: scale, y: scale)).integral
+    let strip = try XCTUnwrap(image.cropping(to: area))
+    let (columns, rows) = (strip.width, strip.height)
+    var pixels = [UInt8](repeating: 0, count: columns * rows)
+    let context = try XCTUnwrap(
+      CGContext(
+        data: &pixels, width: columns, height: rows, bitsPerComponent: 8, bytesPerRow: columns,
+        space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+    context.draw(strip, in: CGRect(x: 0, y: 0, width: columns, height: rows))
+    func extent(_ lines: [[UInt8]]) -> CGFloat {
+      let ink = lines.indices.filter { (lines[$0].max() ?? 0) - (lines[$0].min() ?? 0) >= 16 }
+      return CGFloat((ink.last ?? -1) - (ink.first ?? 0) + 1) / scale
+    }
+    return CGSize(
+      width: extent(
+        (0..<columns).map { x in stride(from: x, to: pixels.count, by: columns).map { pixels[$0] } }
+      ),
+      height: extent((0..<rows).map { y in Array(pixels[y * columns..<(y + 1) * columns]) }))
+  }
+}

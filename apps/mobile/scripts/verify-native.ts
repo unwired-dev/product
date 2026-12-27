@@ -7,9 +7,9 @@ import * as Schema from 'effect/Schema';
 const root = process.argv[2] ?? fileURLToPath(new URL('../', import.meta.url));
 const autolinking = (command: string) =>
   execFileSync(
-    'pnpm',
+    'bun',
     [
-      'exec',
+      'run',
       'expo-modules-autolinking',
       command,
       '--project-root',

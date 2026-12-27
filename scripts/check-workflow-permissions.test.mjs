@@ -43,7 +43,7 @@ const check = (t, files) => {
 test('accepts SHA-pinned external actions and local workflows', (t) => {
   assert.equal(
     check(t, {
-      'ci.yml': workflow({ step: `- uses: pnpm/action-setup@${sha} # v6.1.1` }),
+      'ci.yml': workflow({ step: `- uses: oven-sh/setup-bun@${sha} # v2.2.0` }),
       'call.yaml': workflow({ step: '- uses: ./.github/actions/probe' }),
     }),
     'ok',
@@ -54,13 +54,13 @@ test('fails on unpinned external actions in .yml and .yaml workflows', (t) => {
   assert.equal(
     check(t, {
       'ci.yml': workflow({ step: '- uses: actions/setup-node@v7' }),
-      'other.yaml': workflow({ step: "- uses: 'pnpm/action-setup@v6' # v6" }),
+      'other.yaml': workflow({ step: "- uses: 'oven-sh/setup-bun@v2' # v2" }),
       'short.yml': workflow({ step: '- uses: actions/cache@55cc834' }),
     }),
     [
       'ci.yml: line 12 must pin actions/setup-node@v7 to a 40-character commit SHA',
       'short.yml: line 12 must pin actions/cache@55cc834 to a 40-character commit SHA',
-      'other.yaml: line 12 must pin pnpm/action-setup@v6 to a 40-character commit SHA',
+      'other.yaml: line 12 must pin oven-sh/setup-bun@v2 to a 40-character commit SHA',
       '',
     ].join('\n'),
   );
@@ -93,7 +93,7 @@ test('checks the pins and checkouts of local actions', (t) => {
   assert.equal(
     check(t, {
       'ci.yml': workflow({ step: '- uses: ./.github/actions/pinned' }),
-      '../actions/pinned/action.yml': action(`pnpm/action-setup@${sha}`),
+      '../actions/pinned/action.yml': action(`oven-sh/setup-bun@${sha}`),
       '../actions/tagged/action.yaml': action('actions/setup-node@v7'),
       '../actions/token/action.yml': action(`actions/checkout@${sha}`),
     }),

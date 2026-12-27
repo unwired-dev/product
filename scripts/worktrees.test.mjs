@@ -39,14 +39,14 @@ test('bootstrap installs strictly, builds Graft only on request and preserves ed
   const { root, run, write } = fixture(t);
   write('native/mail-client/Package.swift', '');
   write(pins, 'pins');
-  for (const command of ['pnpm', 'graft']) {
+  for (const command of ['bun', 'graft']) {
     write(command, `#!/bin/sh\necho ${command} "$@"\n`, 0o755);
   }
-  const install = 'pnpm install --frozen-lockfile --strict-peer-dependencies\n';
+  const install = 'bun install --frozen-lockfile\n';
   assert.equal(run('bootstrap').stdout, install);
   assert.equal(readFileSync(path.join(root, lock), 'utf8'), 'pins');
   assert.equal(run('bootstrap', ['--graft']).stdout, `${install}graft build\n`);
-  write('pnpm', '#!/bin/sh\nexit 7\n', 0o755);
+  write('bun', '#!/bin/sh\nexit 7\n', 0o755);
   assert.equal(run('bootstrap', ['--graft']).status, 7);
   write(lock, 'local edits');
   assert.equal(run('bootstrap').status, 1);
@@ -69,9 +69,9 @@ test('doctor explains missing setup and reports optional settings without exposi
 
   write('mise', '#!/bin/sh\nexit 0\n', 0o755);
   write('gem', '#!/bin/sh\nexit 0\n', 0o755);
-  write('node_modules/.bin/turbo', '', 0o755);
-  write('pnpm-lock.yaml', 'deps');
-  write('node_modules/.pnpm/lock.yaml', 'deps');
+  write('node_modules/.bin/vp', '', 0o755);
+  write('bun.lock', 'deps');
+  write('node_modules/.bun/bun.lock', 'deps');
   write(pins, 'pins');
   write(lock, 'pins');
   assert.equal(run('doctor').status, 0);
@@ -123,7 +123,7 @@ test('verification honors CI exclusions and stops on a failed native stage', (t)
   const { run, write } = fixture(t);
   write('scripts/doctor.zsh', '');
   write('scripts/pre-handoff.sh', '#!/bin/sh\nexit 0\n', 0o755);
-  write('pnpm', '#!/bin/sh\nexit 0\n', 0o755);
+  write('bun', '#!/bin/sh\nexit 0\n', 0o755);
   write(
     'scripts/ci-skip-builds.sh',
     'echo skip=true skip-expo=true skip-client=true skip-storage=true',
@@ -143,7 +143,7 @@ test('verification honors CI exclusions and stops on a failed native stage', (t)
   const swift = run('verify', ['verify']);
   assert.match(
     swift.stdout,
-    /Passed pnpm --filter @private-email\/mobile verify:bundle/u,
+    /Passed bun run --cwd apps\/mobile verify:bundle/u,
   );
   const native = run('verify', ['native']);
   assert.equal(native.status, 1);

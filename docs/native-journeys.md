@@ -16,8 +16,8 @@ is Release-optimized with packaged JavaScript plus the test-only probes, with
 
 ```sh
 UNWIRED_MOCK_SCENARIO=registration-performance \
-mise exec -- pnpm --filter @private-email/macos native:build Testing
-mise exec -- pnpm --filter @private-email/macos test:native \
+mise exec -- bun run --cwd apps/macos native:build Testing
+mise exec -- bun run --cwd apps/macos test:native \
   "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
   testWarmCachePerformance
 ```
@@ -96,8 +96,8 @@ in a `registration-draft-editor` `Testing` build:
 ```sh
 for scenario in registration-performance registration-draft-editor; do
   UNWIRED_MOCK_SCENARIO=$scenario \
-  mise exec -- pnpm --filter @private-email/macos native:build Testing
-  mise exec -- pnpm --filter @private-email/macos test:native \
+  mise exec -- bun run --cwd apps/macos native:build Testing
+  mise exec -- bun run --cwd apps/macos test:native \
     "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
     testTypingResponse
 done
@@ -137,8 +137,8 @@ path, so the loop stops at the first failure:
 ```sh
 (for scenario in registration-performance registration-draft-editor; do
   UNWIRED_MOCK_SCENARIO=$scenario \
-  mise exec -- pnpm --filter @private-email/macos native:build Testing || exit
-  mise exec -- pnpm --filter @private-email/macos test:native \
+  mise exec -- bun run --cwd apps/macos native:build Testing || exit
+  mise exec -- bun run --cwd apps/macos test:native \
     "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
     testComposerOpening || exit
 done)
@@ -169,8 +169,8 @@ in a `registration-draft-editor` `Testing` build:
 ```sh
 for scenario in registration-performance registration-draft-editor; do
   UNWIRED_MOCK_SCENARIO=$scenario \
-  mise exec -- pnpm --filter @private-email/macos native:build Testing
-  mise exec -- pnpm --filter @private-email/macos test:native \
+  mise exec -- bun run --cwd apps/macos native:build Testing
+  mise exec -- bun run --cwd apps/macos test:native \
     "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
     testSelectionChangeLatency
 done
@@ -205,7 +205,7 @@ in the `registration-performance` `Testing` build, after the same sign-in as the
 `Testing` build. Build each and run the same command on it:
 
 ```sh
-mise exec -- pnpm --filter @private-email/macos test:native \
+mise exec -- bun run --cwd apps/macos test:native \
   "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
   testComposerMemory
 ```
@@ -258,8 +258,8 @@ the journey requires that scenario:
 
 ```sh
 UNWIRED_MOCK_SCENARIO=registration-performance \
-mise exec -- pnpm --filter @private-email/macos native:build Testing
-mise exec -- pnpm --filter @private-email/macos test:native \
+mise exec -- bun run --cwd apps/macos native:build Testing
+mise exec -- bun run --cwd apps/macos test:native \
   "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
   testKeyboardAndAccessibility
 ```
@@ -385,7 +385,7 @@ The `testMailProfileIsolation` journey uses the same `registration-performance`
 ([#1901](https://github.com/unwired-dev/product/issues/1901)):
 
 ```sh
-mise exec -- pnpm --filter @private-email/macos test:native \
+mise exec -- bun run --cwd apps/macos test:native \
   "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
   testMailProfileIsolation
 ```
@@ -642,7 +642,7 @@ The `testImapSpamAndTrashFolders` journey and its `Dark` variant use the same
 ([#1923](https://github.com/unwired-dev/product/issues/1923)):
 
 ```sh
-mise exec -- pnpm --filter @private-email/macos test:native \
+mise exec -- bun run --cwd apps/macos test:native \
   "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
   testImapSpamAndTrashFolders
 ```
@@ -678,7 +678,7 @@ The `testSidebarConnectionProblem` journey and its `Dark` variant use the same
 ([#2235](https://github.com/unwired-dev/product/issues/2235)):
 
 ```sh
-mise exec -- pnpm --filter @private-email/macos test:native \
+mise exec -- bun run --cwd apps/macos test:native \
   "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
   testSidebarConnectionProblem
 ```
@@ -702,8 +702,8 @@ whose time zone is off UTC at that instant, as Europe/Prague is:
 
 ```sh
 UNWIRED_MOCK_SCENARIO=registration-sync-status-paused \
-mise exec -- pnpm --filter @private-email/macos native:build Testing
-mise exec -- pnpm --filter @private-email/macos test:native \
+mise exec -- bun run --cwd apps/macos native:build Testing
+mise exec -- bun run --cwd apps/macos test:native \
   "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
   testGmailPaused
 ```
@@ -725,8 +725,8 @@ The `testUnsubscribe` journey and its `Dark` variant run on a `Testing` build of
 
 ```sh
 UNWIRED_MOCK_SCENARIO=registration-unsubscribe \
-mise exec -- pnpm --filter @private-email/macos native:build Testing
-mise exec -- pnpm --filter @private-email/macos test:native \
+mise exec -- bun run --cwd apps/macos native:build Testing
+mise exec -- bun run --cwd apps/macos test:native \
   "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
   testUnsubscribe
 ```
@@ -748,7 +748,7 @@ The `testEditFavorites` journey and its `Dark` variant use the same
 ([#2593](https://github.com/unwired-dev/product/issues/2593)):
 
 ```sh
-mise exec -- pnpm --filter @private-email/macos test:native \
+mise exec -- bun run --cwd apps/macos test:native \
   "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
   testEditFavorites
 ```
@@ -770,8 +770,8 @@ The `testTrustedDevices` journey and its `Dark` variant run on a
 
 ```sh
 UNWIRED_MOCK_SCENARIO=registration-revocation \
-mise exec -- pnpm --filter @private-email/macos native:build Testing
-mise exec -- pnpm --filter @private-email/macos test:native \
+mise exec -- bun run --cwd apps/macos native:build Testing
+mise exec -- bun run --cwd apps/macos test:native \
   "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
   testTrustedDevices
 ```
@@ -818,7 +818,7 @@ The `testComposerRecoveryAfterForceQuit` journey uses the same
 ([#2406](https://github.com/unwired-dev/product/issues/2406)):
 
 ```sh
-mise exec -- pnpm --filter @private-email/macos test:native \
+mise exec -- bun run --cwd apps/macos test:native \
   "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
   testComposerRecoveryAfterForceQuit
 ```
@@ -842,7 +842,7 @@ editor page ([#2933](https://github.com/unwired-dev/product/issues/2933)) in the
 [Draft editor evaluation](draft-editor-evaluation.md) describes:
 
 ```sh
-mise exec -- pnpm --filter @private-email/macos test:native \
+mise exec -- bun run --cwd apps/macos test:native \
   "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
   testDraftEditorRecoveryAfterForceQuit
 ```
@@ -860,7 +860,7 @@ Image steps in the same `registration-draft-editor` `Testing` build
 ([#2948](https://github.com/unwired-dev/product/issues/2948)):
 
 ```sh
-mise exec -- pnpm --filter @private-email/macos test:native \
+mise exec -- bun run --cwd apps/macos test:native \
   "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
   testDraftEditorInlineImage
 ```
@@ -884,7 +884,7 @@ The `testDraftEditorFileDrop` journey uses the same build
 ([#2950](https://github.com/unwired-dev/product/issues/2950)):
 
 ```sh
-mise exec -- pnpm --filter @private-email/macos test:native \
+mise exec -- bun run --cwd apps/macos test:native \
   "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
   testDraftEditorFileDrop
 ```
@@ -906,7 +906,7 @@ The `testDraftEditorSendReminder` journey uses the same build
 ([#3424](https://github.com/unwired-dev/product/issues/3424)):
 
 ```sh
-mise exec -- pnpm --filter @private-email/macos test:native \
+mise exec -- bun run --cwd apps/macos test:native \
   "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
   testDraftEditorSendReminder
 ```
@@ -924,7 +924,7 @@ The `testDraftEditorNewMessageReturn` journey uses the same build
 ([#3899](https://github.com/unwired-dev/product/issues/3899)):
 
 ```sh
-mise exec -- pnpm --filter @private-email/macos test:native \
+mise exec -- bun run --cwd apps/macos test:native \
   "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
   testDraftEditorNewMessageReturn
 ```
@@ -945,7 +945,7 @@ The `testDraftEditorOpeningFocus` journey uses the same build
 ([#3878](https://github.com/unwired-dev/product/issues/3878)):
 
 ```sh
-mise exec -- pnpm --filter @private-email/macos test:native \
+mise exec -- bun run --cwd apps/macos test:native \
   "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
   testDraftEditorOpeningFocus
 ```
@@ -966,7 +966,7 @@ The `testSlashCommandMenu` journey and its `Dark` variant use the same
 ([#2789](https://github.com/unwired-dev/product/issues/2789)):
 
 ```sh
-mise exec -- pnpm --filter @private-email/macos test:native \
+mise exec -- bun run --cwd apps/macos test:native \
   "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
   testSlashCommandMenu
 ```
@@ -1024,7 +1024,7 @@ The `testListIndent` journey and its `Dark` variant use the same
 ([#2597](https://github.com/unwired-dev/product/issues/2597)):
 
 ```sh
-mise exec -- pnpm --filter @private-email/macos test:native \
+mise exec -- bun run --cwd apps/macos test:native \
   "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
   testListIndent
 ```
@@ -1054,7 +1054,7 @@ The `testArchiveDeleteAndPinKeys` journey uses the same `registration-performanc
 ([#3444](https://github.com/unwired-dev/product/issues/3444)):
 
 ```sh
-mise exec -- pnpm --filter @private-email/macos test:native \
+mise exec -- bun run --cwd apps/macos test:native \
   "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
   testArchiveDeleteAndPinKeys
 ```
@@ -1073,7 +1073,7 @@ The `testBulkSelection` and `testBulkSelectionDark` journeys use the same `regis
 ([#3527](https://github.com/unwired-dev/product/issues/3527)):
 
 ```sh
-mise exec -- pnpm --filter @private-email/macos test:native \
+mise exec -- bun run --cwd apps/macos test:native \
   "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
   testBulkSelection
 ```
@@ -1105,7 +1105,7 @@ The `testKeyboardShortcuts` and `testKeyboardShortcutsDark` journeys use the sam
 ```sh
 status=0
 for journey in testKeyboardShortcuts testKeyboardShortcutsDark; do
-  mise exec -- pnpm --filter @private-email/macos test:native \
+  mise exec -- bun run --cwd apps/macos test:native \
     "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
     "$journey" || status=1
 done
@@ -1124,7 +1124,7 @@ The `testAllInboxesAndSearchShortcuts` journey uses the same
 ([#3437](https://github.com/unwired-dev/product/issues/3437)):
 
 ```sh
-mise exec -- pnpm --filter @private-email/macos test:native \
+mise exec -- bun run --cwd apps/macos test:native \
   "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
   testAllInboxesAndSearchShortcuts
 ```
@@ -1141,7 +1141,7 @@ The `testSendShortcut` journey uses the same `registration-performance`
 ([#3440](https://github.com/unwired-dev/product/issues/3440)):
 
 ```sh
-mise exec -- pnpm --filter @private-email/macos test:native \
+mise exec -- bun run --cwd apps/macos test:native \
   "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
   testSendShortcut
 ```
@@ -1156,7 +1156,7 @@ page's body, in a `registration-draft-editor` `Testing` build
 ([#3880](https://github.com/unwired-dev/product/issues/3880)):
 
 ```sh
-mise exec -- pnpm --filter @private-email/macos test:native \
+mise exec -- bun run --cwd apps/macos test:native \
   "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
   testDraftEditorSendKey
 ```
@@ -1174,7 +1174,7 @@ The `testDontSuggestAddress` journey uses the same `registration-performance`
 ([#3732](https://github.com/unwired-dev/product/issues/3732)):
 
 ```sh
-mise exec -- pnpm --filter @private-email/macos test:native \
+mise exec -- bun run --cwd apps/macos test:native \
   "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
   testDontSuggestAddress
 ```
@@ -1193,7 +1193,7 @@ The `testRemoveDomainRecipients` journey uses the same
 ([#3779](https://github.com/unwired-dev/product/issues/3779)):
 
 ```sh
-mise exec -- pnpm --filter @private-email/macos test:native \
+mise exec -- bun run --cwd apps/macos test:native \
   "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
   testRemoveDomainRecipients
 ```
@@ -1213,7 +1213,7 @@ The `testResponseShortcuts` journey uses the same
 ([#3442](https://github.com/unwired-dev/product/issues/3442)):
 
 ```sh
-mise exec -- pnpm --filter @private-email/macos test:native \
+mise exec -- bun run --cwd apps/macos test:native \
   "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
   testResponseShortcuts
 ```
@@ -1230,7 +1230,7 @@ The `testOpenRowMenu` journey uses the same
 ([#3984](https://github.com/unwired-dev/product/issues/3984)):
 
 ```sh
-mise exec -- pnpm --filter @private-email/macos test:native \
+mise exec -- bun run --cwd apps/macos test:native \
   "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
   testOpenRowMenu
 ```
@@ -1248,7 +1248,7 @@ The `testComposerOpeningFocus` journey uses the same
 ([#3734](https://github.com/unwired-dev/product/issues/3734)):
 
 ```sh
-mise exec -- pnpm --filter @private-email/macos test:native \
+mise exec -- bun run --cwd apps/macos test:native \
   "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
   testComposerOpeningFocus
 ```
@@ -1266,7 +1266,7 @@ The `testNextAndPreviousMessage` journey uses the same `registration-performance
 ([#3436](https://github.com/unwired-dev/product/issues/3436)):
 
 ```sh
-mise exec -- pnpm --filter @private-email/macos test:native \
+mise exec -- bun run --cwd apps/macos test:native \
   "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
   testNextAndPreviousMessage
 ```
@@ -1288,7 +1288,7 @@ The `testExtendAndClearSelection` journey uses the same `registration-performanc
 ([#3576](https://github.com/unwired-dev/product/issues/3576)):
 
 ```sh
-mise exec -- pnpm --filter @private-email/macos test:native \
+mise exec -- bun run --cwd apps/macos test:native \
   "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
   testExtendAndClearSelection
 ```
@@ -1311,7 +1311,7 @@ The `testMoveShortcut` journey uses the same `registration-performance`
 ([#3446](https://github.com/unwired-dev/product/issues/3446)):
 
 ```sh
-mise exec -- pnpm --filter @private-email/macos test:native \
+mise exec -- bun run --cwd apps/macos test:native \
   "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
   testMoveShortcut
 ```
@@ -1329,7 +1329,7 @@ The `testComposerSignature` journey and its `Dark` variant use the same
 ([#3366](https://github.com/unwired-dev/product/issues/3366)):
 
 ```sh
-mise exec -- pnpm --filter @private-email/macos test:native \
+mise exec -- bun run --cwd apps/macos test:native \
   "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
   testComposerSignature
 ```
@@ -1359,7 +1359,7 @@ The `testTemplateSettings` journey and its `Dark` variant use the same
 ([#3739](https://github.com/unwired-dev/product/issues/3739)):
 
 ```sh
-mise exec -- pnpm --filter @private-email/macos test:native \
+mise exec -- bun run --cwd apps/macos test:native \
   "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
   testTemplateSettings
 ```
@@ -1382,7 +1382,7 @@ The `testManageTemplates` journey and its `Dark` variant use the same
 ([#3987](https://github.com/unwired-dev/product/issues/3987)):
 
 ```sh
-mise exec -- pnpm --filter @private-email/macos test:native \
+mise exec -- bun run --cwd apps/macos test:native \
   "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
   testManageTemplates
 ```
@@ -1402,7 +1402,7 @@ The `testConnectionColors` journey and its `Dark` variant use the same
 ([#3802](https://github.com/unwired-dev/product/issues/3802)):
 
 ```sh
-mise exec -- pnpm --filter @private-email/macos test:native \
+mise exec -- bun run --cwd apps/macos test:native \
   "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
   testConnectionColors
 ```
@@ -1460,7 +1460,7 @@ with Apple, connects the Gmail mailbox and confirms the Recovery Key
 `UNWIRED_MOCK_SCENARIO=registration-imap-folders` and run it once per appearance:
 
 ```sh
-UNWIRED_APPEARANCE=light mise exec -- pnpm --filter @private-email/mobile test:native \
+UNWIRED_APPEARANCE=light mise exec -- bun run --cwd apps/mobile test:native \
   "$PWD/artifacts/mock-mail/DerivedData/Build/Products/Release-iphonesimulator/UnwiredMail.app"
 ```
 
@@ -2077,7 +2077,7 @@ under [Expo setup](expo-client.md#validate). Build it with
 per appearance and device:
 
 ```sh
-UNWIRED_APPEARANCE=light mise exec -- pnpm --filter @private-email/mobile test:native \
+UNWIRED_APPEARANCE=light mise exec -- bun run --cwd apps/mobile test:native \
   "$PWD/artifacts/expo-bootstrap/DerivedData/Build/Products/Release-iphonesimulator/UnwiredMail.app" \
   com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro
 ```
@@ -2129,7 +2129,7 @@ Build it with `UNWIRED_MOCK_SCENARIO=registration-thread` as in the
 per device:
 
 ```sh
-mise exec -- pnpm --filter @private-email/mobile test:native \
+mise exec -- bun run --cwd apps/mobile test:native \
   "$PWD/artifacts/mock-mail/DerivedData/Build/Products/Release-iphonesimulator/UnwiredMail.app" \
   com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro
 ```
@@ -2155,7 +2155,7 @@ The `testDraftEditorRecovery` journey checks the same for the Draft editor page
 [Draft editor evaluation](draft-editor-evaluation.md#run-the-evaluation) builds:
 
 ```sh
-UNWIRED_JOURNEY=testDraftEditorRecovery mise exec -- pnpm --filter @private-email/mobile test:native \
+UNWIRED_JOURNEY=testDraftEditorRecovery mise exec -- bun run --cwd apps/mobile test:native \
   "$PWD/artifacts/mock-mail/DerivedData/Build/Products/Release-iphonesimulator/UnwiredMail.app"
 ```
 
@@ -2174,7 +2174,7 @@ the same loop with hardware key presses on iPhone and iPad. Build it with
 on the built app:
 
 ```sh
-mise exec -- pnpm --filter @private-email/mobile test:native \
+mise exec -- bun run --cwd apps/mobile test:native \
   "$PWD/artifacts/mock-mail/DerivedData/Build/Products/Release-iphonesimulator/UnwiredMail.app"
 ```
 
@@ -2312,7 +2312,7 @@ take an hour; the iPhone run takes about two minutes.
 
 ## Inbox visual journey
 
-`testInboxVisual` runs on an `open-read-relaunch` Release build through `pnpm test:visual`
+`testInboxVisual` runs on an `open-read-relaunch` Release build through `bun run test:visual`
 ([#1061](https://github.com/unwired-dev/product/issues/1061)), on iPhone in portrait and on
 iPad in landscape ([#1062](https://github.com/unwired-dev/product/issues/1062)). It launches the preview Inbox in
 Light and then Dark with a fixed clock, locale, text size and time zone, and keeps a
@@ -2386,7 +2386,7 @@ mise exec -- zsh scripts/with-native-build-lock.zsh xcodebuild \
 app="$PWD/apps/apple/DerivedData/timing/Build/Products/Release/UnwiredMac.app"
 codesign --force --sign "$UNWIRED_SIGNING_IDENTITY" "$app/Contents/Frameworks/Sentry.framework"
 plutil -replace UnwiredMockScenario -string registration-performance "$app/Contents/Info.plist"
-mise exec -- pnpm --dir apps/macos test:native "$app" testSwiftPilotPerformance
+mise exec -- bun run --cwd apps/macos test:native "$app" testSwiftPilotPerformance
 ```
 
 The [fixture](../native/mail-client/Sources/MailScenarios/Performance.swift)

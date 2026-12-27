@@ -64,26 +64,25 @@ writes tool instructions into `AGENTS.md`, which stays tool-neutral.
 project server when Claude Code prompts, then run `/mcp`, select `figma`, and
 authenticate with your Figma account.
 
-Turborepo runs the app and backend tasks from the repository root:
+[Vite+](https://viteplus.dev/guide/run) runs the app and backend tasks from the repository root:
 
-| Command                                     | Runs                                                      |
-| ------------------------------------------- | --------------------------------------------------------- |
-| `mise exec -- pnpm ios`                     | Builds and launches the iOS development client with Metro |
-| `mise exec -- pnpm dev:ios`                 | Metro for an installed iOS development client             |
-| `mise exec -- pnpm macos`                   | Metro while it builds and opens the Debug Mac app         |
-| `mise exec -- pnpm dev:macos`               | Metro for an existing Debug Mac app                       |
-| `mise exec -- pnpm native:build:macos`      | The Release Mac app; pass `Debug` or `Testing` instead    |
-| `mise exec -- pnpm dev:convex`              | Convex development against the root `.env.local`          |
-| `mise exec -- pnpm build`                   | Both production JavaScript bundles                        |
-| `mise exec -- pnpm verify:bundle`           | Both bundles, then their bundle and autolinking checks    |
-| `mise exec -- pnpm native:generate`         | Both generated native projects                            |
-| `mise exec -- pnpm test:native:ios <app>`   | The iOS native runner for a built `.app`                  |
-| `mise exec -- pnpm test:native:macos <app>` | The Mac native runner for a built `.app`                  |
+| Command                                        | Runs                                                      |
+| ---------------------------------------------- | --------------------------------------------------------- |
+| `mise exec -- bun run ios`                     | Builds and launches the iOS development client with Metro |
+| `mise exec -- bun run dev:ios`                 | Metro for an installed iOS development client             |
+| `mise exec -- bun run macos`                   | Metro while it builds and opens the Debug Mac app         |
+| `mise exec -- bun run dev:macos`               | Metro for an existing Debug Mac app                       |
+| `mise exec -- bun run native:build:macos`      | The Release Mac app; pass `Debug` or `Testing` instead    |
+| `mise exec -- bun run dev:convex`              | Convex development against the root `.env.local`          |
+| `mise exec -- bun run build`                   | Both production JavaScript bundles                        |
+| `mise exec -- bun run verify:bundle`           | Both bundles, then their bundle and autolinking checks    |
+| `mise exec -- bun run native:generate`         | Both generated native projects                            |
+| `mise exec -- bun run test:native:ios <app>`   | The iOS native runner for a built `.app`                  |
+| `mise exec -- bun run test:native:macos <app>` | The Mac native runner for a built `.app`                  |
 
 Arguments after the script name reach the package command, for example
-`mise exec -- pnpm ios --device`. The iOS and Mac Metro servers both use port 8081, so run one
-at a time. Development servers use Turborepo's terminal UI and need an interactive
-terminal; non-interactive shells run the package scripts directly.
+`mise exec -- bun run ios --device`. The iOS and Mac Metro servers both use port 8081, so run one
+at a time.
 
 If `.env.local` does not exist, copy `.env.example` to it before starting Convex.
 
@@ -110,16 +109,16 @@ Complete the [device, signing and provider qualification](docs/agents/native-val
 separately before release.
 
 ```sh
-mise exec -- pnpm lint
-mise exec -- pnpm lint:boundaries
-mise exec -- pnpm format
-mise exec -- pnpm turbo run check-types
-mise exec -- pnpm test
-mise exec -- pnpm test:tooling
-mise exec -- pnpm test:distribution
-mise exec -- pnpm test:legacy-hosts
-mise exec -- pnpm format:swift
-mise exec -- pnpm lint:swift
+mise exec -- bun run lint
+mise exec -- bun run lint:boundaries
+mise exec -- bun run format
+mise exec -- bun run check-types
+mise exec -- bun run test
+mise exec -- bun run test:tooling
+mise exec -- bun run test:distribution
+mise exec -- bun run test:legacy-hosts
+mise exec -- bun run format:swift
+mise exec -- bun run lint:swift
 mise exec -- node scripts/check-changesets.mjs
 mise exec -- node --test scripts/check-changesets.test.mjs scripts/release.test.mjs scripts/auto-merge.test.mjs
 ```
@@ -130,11 +129,11 @@ For a local comparison with the latest fetched `main`:
 ```sh
 git fetch origin main
 comparison_base="$(git rev-parse origin/main)"
-mise exec -- pnpm exec fallow audit --gate new-only --changed-since "$comparison_base" --format json --quiet
+mise exec -- bun run fallow audit --gate new-only --changed-since "$comparison_base" --format json --quiet
 ```
 
 To reproduce a CI run, set `comparison_base` to that run's PR base SHA or push
-predecessor SHA instead. A later `origin/main` may differ. The root `pnpm fallow`
+predecessor SHA instead. A later `origin/main` may differ. The root `bun run fallow`
 alias is a diagnostic inventory scan; it does not run this blocking audit gate.
 The [CI workflow](.github/workflows/ci.yml) owns the automated comparison.
 
@@ -142,21 +141,21 @@ The [CI workflow](.github/workflows/ci.yml) owns the automated comparison.
 Fallow job commands from that workflow, comparing against the merge-base with
 `origin/main` by default, and ends with one `pre-handoff: PASS` or `FAIL` line.
 
-`pnpm lint` and `pnpm format` run Oxlint and Oxfmt once from the root over the
+`bun run lint` and `bun run format` run Oxlint and Oxfmt once from the root over the
 whole repository; the app configurations apply to their own files. Oxlint does not
 merge them with the root one, so both build theirs with `scripts/oxlint-app-config.ts`,
-which adds React to the root's JSDoc, Turbo and Effect rules. Type-aware rules and
+which adds React to the root's JSDoc and Effect rules. Type-aware rules and
 `--type-check` run on [tsrs](https://github.com/oxc-project/tsrs)'s `tsrs-lint`, with
-the Effect rules patched in at install. `pnpm lint:fix`
-and `pnpm format:fix` apply fixes. Turborepo caches them as the root `lint` and
-`format` tasks; add `--filter=//` when filtering `turbo run` to packages.
-Beyond a task's own files and its dependencies' hashes, its cache key covers
-only the environment variables and root files declared for it: `turbo.json`
-gives the app's client IDs to `@private-email/mobile#build`, and root files such as
-`tsconfig.effect.json` to the tasks that read them as `$TURBO_ROOT$` inputs.
-Declare a new one on the task that reads it, not globally; Turborepo's strict
-environment mode hides an undeclared variable from the task.
-Run `pnpm format:fix` after `pnpm changeset` to format generated frontmatter before CI.
+the Effect rules patched in at install. `bun run lint:fix`
+and `bun run format:fix` apply fixes. CI and
+`scripts/pre-handoff.sh` run the lint, format, type and test checks through
+`vp run --cache`, which replays a task when nothing it used has changed. Vite+ records the files each
+task reads, so inputs need no declaration. A cached task sees only a few common
+environment variables such as `PATH` and `CI`; run a script that needs others
+without `--cache`, as the root `dev:*` and `native:*` scripts do. The root `build`
+passes only the variables its script names, so a stray export cannot change a
+production bundle.
+Run `bun run format:fix` after `bun run changeset` to format generated frontmatter before CI.
 
 Use [the testing policy](docs/agents/testing.md) to select meaningful checks and
 [the native validation guide](docs/agents/native-validation.md) for resource
@@ -171,8 +170,8 @@ deterministic mocked journeys distinct from real integration evidence.
 - [GitHub issue workflow](docs/agents/issue-tracker.md)
 - [Automated reviews and PR babysitting](docs/agents/pull-request-babysitting.md)
 
-Record runtime or exported API changes with `mise exec -- pnpm changeset`.
-Prepare package versions with `mise exec -- pnpm version-packages`. Package
+Record runtime or exported API changes with `mise exec -- bun run changeset`.
+Prepare package versions with `mise exec -- bun run version-packages`. Package
 publishing is not wired because the current workspace packages are private.
 
 ## Licence

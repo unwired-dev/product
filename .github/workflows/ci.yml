@@ -46,14 +46,14 @@ jobs:
           ruby-version: '3.3.12'
 
       # Homebrew's bottles come from ghcr.io, so an Ubuntu archive outage cannot fail this (#2009).
-      # Install zsh concurrently with pnpm install so the shell adds no wall-clock latency.
+      # Install zsh concurrently with bun install so the shell adds no wall-clock latency.
       - name: Install dependencies and native runner contract shell
         env:
           HOMEBREW_NO_AUTO_UPDATE: '1'
         run: |
           /home/linuxbrew/.linuxbrew/bin/brew install zsh > "$RUNNER_TEMP/brew-zsh.log" 2>&1 &
           brew_pid=$!
-          pnpm install --frozen-lockfile --strict-peer-dependencies
+          bun install --frozen-lockfile
           if ! wait "$brew_pid"; then
             cat "$RUNNER_TEMP/brew-zsh.log" >&2
             exit 1
@@ -76,22 +76,25 @@ jobs:
       - name: Setup Node workspace
         uses: ./.github/actions/setup-node-workspace
 
-      - name: Restore Turbo cache
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      # After the install, which can rewrite node_modules.
+      - name: Restore Vite Task cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: .turbo/cache
-          key: turbo-${{ runner.os }}-${{ github.job }}-${{ github.sha }}
+          path: node_modules/.vite/task-cache
+          key: vite-task-${{ runner.os }}-${{ github.job }}-${{ github.sha }}
           restore-keys: |
-            turbo-${{ runner.os }}-${{ github.job }}-
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile --strict-peer-dependencies
+            vite-task-${{ runner.os }}-${{ github.job }}-
 
       - name: Check retained packages and backend
-        run: >-
-          pnpm exec turbo run lint lint:boundaries format check-types test
-          --filter=//
-          --filter='./packages/*'
+        run: |
+          bun run vp run --cache lint
+          bun run vp run --cache lint:boundaries
+          bun run vp run --cache format
+          bun run vp run --cache --filter './packages/*' check-types
+          bun run vp run --cache --filter './packages/*' test
 
   # The fallback hosts keep these checks until #4295 removes this job with them.
   ts-hosts:
@@ -111,19 +114,22 @@ jobs:
       - name: Setup Node workspace
         uses: ./.github/actions/setup-node-workspace
 
-      - name: Restore Turbo cache
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      # After the install, which can rewrite node_modules.
+      - name: Restore Vite Task cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: .turbo/cache
-          key: turbo-${{ runner.os }}-${{ github.job }}-${{ matrix.host }}-${{ github.sha }}
+          path: node_modules/.vite/task-cache
+          key: vite-task-${{ runner.os }}-${{ github.job }}-${{ matrix.host }}-${{ github.sha }}
           restore-keys: |
-            turbo-${{ runner.os }}-${{ github.job }}-${{ matrix.host }}-
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile --strict-peer-dependencies
+            vite-task-${{ runner.os }}-${{ github.job }}-${{ matrix.host }}-
 
       - name: Check ${{ matrix.host }} host
-        run: pnpm exec turbo run check-types test --filter=@private-email/${{ matrix.host }}
+        run: |
+          bun run vp run --cache @private-email/${{ matrix.host }}#check-types
+          bun run vp run --cache @private-email/${{ matrix.host }}#test
 
   typescript:
     name: TypeScript

@@ -54,13 +54,13 @@ The replacement targets iOS, iPadOS, and macOS 27 or newer.
   once on a fresh owned device. An assertion failure is a test failure; normal
   service connection logs do not justify a retry.
 - For the Expo Inbox journeys, build with
-  `UNWIRED_MOCK_SCENARIO=<scenario> mise exec -- pnpm --filter @private-email/mobile native:build`
-  and run `pnpm test:native` from `apps/mobile`. The runner owns its Simulator
+  `UNWIRED_MOCK_SCENARIO=<scenario> mise exec -- bun run --cwd apps/mobile native:build`
+  and run `bun run test:native` from `apps/mobile`. The runner owns its Simulator
   lifecycle, caches `InboxProbe` locally outside CI (`UNWIRED_PROBE_CACHE=0`
   disables), and accepts `UNWIRED_APPEARANCE=light,dark` (or `both`) to run both
   appearances on one settled Simulator with a fresh disposable bundle ID per
   appearance so iOS Keychain state never carries across appearances.
-  Use `pnpm xcresult:attachments --xcresult <bundle> --out <dir>` to export
+  Use `bun run xcresult:attachments --xcresult <bundle> --out <dir>` to export
   human-named sRGB PNGs and dimensions from a result bundle. The
   [Mac runner](../macos-client.md#verification) owns its probe project and
   results; run it against a task-built app on a logged-in macOS desktop.

@@ -1,6 +1,8 @@
 module.exports = {
   preset: 'react-native-macos',
   testTimeout: 30_000,
+  // Jest compares this with heap in use between test files and restarts a larger worker.
+  workerIdleMemoryLimit: '512MB',
   testMatch: ['<rootDir>/test/**/*.test.tsx'],
   setupFiles: ['<rootDir>/test/native-registration.cjs'],
   setupFilesAfterEnv: ['<rootDir>/test/timeouts.cjs'],
@@ -15,6 +17,6 @@ module.exports = {
   // @csstools publishes only ES modules, as .mjs files.
   transform: { '\\.mjs$': 'babel-jest' },
   transformIgnorePatterns: [
-    'node_modules/(?!(?:.pnpm/)?(?:react-native|@react-native|@private-email|@exodus|@csstools|effect|parse5|entities))',
+    'node_modules/(?!(?:.bun/)?(?:react-native|@react-native|@private-email|@exodus|@csstools|effect|parse5|entities))',
   ],
 };

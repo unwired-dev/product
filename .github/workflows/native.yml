@@ -52,7 +52,7 @@ jobs:
       # The fallback hosts stay out, so these checks cannot start to need them.
       - name: Install dependencies without the legacy hosts
         run: >-
-          pnpm install --frozen-lockfile --strict-peer-dependencies
+          bun install --frozen-lockfile
           --filter '!@private-email/mobile' --filter '!@private-email/macos'
       - name: Test the Swift client packages and Archive replay
         run: |

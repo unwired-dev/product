@@ -15,7 +15,7 @@ if [ "${1:-}" = --baseline ]; then
   tmp=$(mktemp -d) || exit 2
   trap 'git worktree remove --force "$tmp/base"; rm -rf "$tmp"' EXIT
   git worktree add --detach --quiet "$tmp/base" HEAD || exit 2
-  cd "$tmp/base" && pnpm install --frozen-lockfile --silent && scripts/pre-handoff.sh "$@"
+  cd "$tmp/base" && bun install --frozen-lockfile --silent && scripts/pre-handoff.sh "$@"
   exit
 fi
 if [ "${1:-}" != --scripts-only ] && ! base=$(git rev-parse --verify --quiet "${1:-$(git merge-base HEAD origin/main)}^{commit}"); then
@@ -89,22 +89,25 @@ wait_parallel() {
 [ "${1:-}" = --scripts-only ] || run_parallel bash scripts/check-workflow-permissions.sh
 run_parallel node scripts/check-changesets.mjs
 run_parallel node --test scripts/check-changesets.test.mjs scripts/release.test.mjs scripts/auto-merge.test.mjs
-run_parallel pnpm test:distribution
-run_parallel pnpm test:tooling
-run_parallel pnpm test:legacy-hosts
+run_parallel bun run test:distribution
+run_parallel bun run test:tooling
+run_parallel bun run test:legacy-hosts
 wait_parallel
 if [ "${1:-}" = --scripts-only ]; then
   [ ${#failed[@]} -eq 0 ]
   exit
 fi
 
-step pnpm exec turbo run lint lint:boundaries format check-types test --continue=dependencies-successful \
-  --filter=// \
-  --filter='./packages/*'
-step pnpm exec turbo run check-types test --continue=dependencies-successful \
-  --filter=@private-email/mobile \
-  --filter=@private-email/macos
-step pnpm exec fallow audit --gate new-only --changed-since "$base" --format json --quiet
+for task in lint lint:boundaries format; do
+  step bun run vp run --cache "$task"
+done
+# One app suite at a time: together their Jest workers can use most of a 16 GB Mac.
+for task in check-types test; do
+  step bun run vp run --cache --filter './packages/*' "$task"
+  step bun run vp run --cache @private-email/mobile#"$task"
+  step bun run vp run --cache @private-email/macos#"$task"
+done
+step bun x --no-install fallow audit --gate new-only --changed-since "$base" --format json --quiet
 
 head=$(git rev-parse --short HEAD)
 [ -z "$(git status --porcelain)" ] || head="$head+uncommitted"

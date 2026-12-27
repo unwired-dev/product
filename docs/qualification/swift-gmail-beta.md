@@ -25,8 +25,8 @@ separate. A passing storage probe cannot certify a signed app or Gmail.
 
    ```sh
    git rev-parse HEAD
-   shasum -a 256 pnpm-lock.yaml
-   mise exec -- pnpm install --frozen-lockfile
+   shasum -a 256 bun.lock
+   mise exec -- bun install --frozen-lockfile
    mise exec -- ruby apps/apple/create-project.rb --registration
    open apps/apple/UnwiredMail.xcodeproj
    ```

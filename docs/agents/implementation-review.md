@@ -180,7 +180,7 @@ needs a stated reason and the narrowest scope.
 - **Untrusted input**: decoded with Schema at the boundary and fails closed.
 - **Boundaries**: shared packages stay free of React, React Native, Expo and
   native modules; packages import each other by name per
-  [packages/README.md](../../packages/README.md); one pnpm workspace and lockfile.
+  [packages/README.md](../../packages/README.md); one Bun workspace and lockfile.
 - **Failure paths**: every async action settles on rejection, leaving the UI
   retryable. A new component, flow or guard covers the same states and
   failure paths as the existing one it parallels. For Swift, use the

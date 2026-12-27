@@ -22,15 +22,11 @@ node_modules/
 
 # Tool caches
 .cache
+# Left by Turborepo in checkouts from before Vite+.
+.turbo/
 
 # Build output
 dist
-
-# pnpm
-.pnpm-store
-
-# Turbo
-.turbo/
 
 # Xcode
 DerivedData/

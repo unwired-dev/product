@@ -113,7 +113,7 @@ below and in [PR delivery](../../../docs/agents/pull-request-babysitting.md#impl
 taking precedence.
 
 - **Before work**: in a fresh worktree run
-  `mise exec -- pnpm install --frozen-lockfile`. For code changes, run
+  `mise exec -- bun install --frozen-lockfile`. For code changes, run
   `mise exec -- scripts/pre-handoff.sh --baseline` on the starting revision and
   record existing failures; it runs in a detached worktree, so you can edit
   meanwhile, but start no native build or journey until it finishes. A

@@ -573,7 +573,7 @@ scenario other than `registration-draft-editor`.
 
 ## Evaluated packages
 
-Pinned exactly in the root `pnpm-workspace.yaml` catalog, referenced by
+Pinned exactly in the root `package.json` catalog, referenced by
 `packages/draft-editor/package.json`, and resolved in the lockfile. No paid
 service or license key is required. MIT requires keeping the copyright and
 license notices with distributed copies; evaluation builds are test builds and are
@@ -607,21 +607,21 @@ Build the selected scenario and run the native runner as for any
 [Mock Mail Session](mock-mail-sessions.md):
 
 ```sh
-UNWIRED_MOCK_SCENARIO=registration-draft-editor mise exec -- pnpm --filter @private-email/mobile native:generate --no-install
+UNWIRED_MOCK_SCENARIO=registration-draft-editor mise exec -- bun run --cwd apps/mobile native:generate --no-install
 cd apps/mobile/ios && mise exec -- pod install && cd ../../..
 xcodebuild build -workspace apps/mobile/ios/UnwiredMail.xcworkspace \
   -scheme UnwiredMail -configuration Release -sdk iphonesimulator \
   -destination 'generic/platform=iOS Simulator' \
   -derivedDataPath artifacts/mock-mail/DerivedData \
   CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- ARCHS=arm64
-mise exec -- pnpm --filter @private-email/mobile test:native \
+mise exec -- bun run --cwd apps/mobile test:native \
   "$PWD/artifacts/mock-mail/DerivedData/Build/Products/Release-iphonesimulator/UnwiredMail.app"
 
 UNWIRED_MOCK_SCENARIO=registration-draft-editor \
-mise exec -- pnpm --filter @private-email/macos native:build Testing
+mise exec -- bun run --cwd apps/macos native:build Testing
 UNWIRED_SIGNING_IDENTITY='Apple Development' \
 UNWIRED_MOCK_PROFILE='/absolute/path/to/mock-only.provisionprofile' \
-mise exec -- pnpm --filter @private-email/macos test:native \
+mise exec -- bun run --cwd apps/macos test:native \
   "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app"
 ```
 
@@ -659,10 +659,10 @@ captures.
 Shared and component checks:
 
 ```sh
-mise exec -- pnpm --filter @private-email/draft-editor test
-mise exec -- pnpm --filter @private-email/mobile test -- evaluation-composer evaluation-ordering evaluation-lifecycle
-mise exec -- pnpm --filter @private-email/macos test -- evaluation-composer evaluation-ordering evaluation-lifecycle
-UNWIRED_MOCK_SCENARIO=registration-draft-editor mise exec -- pnpm verify:bundle
+mise exec -- bun run --cwd packages/draft-editor test
+mise exec -- bun run --cwd apps/mobile test -- evaluation-composer evaluation-ordering evaluation-lifecycle
+mise exec -- bun run --cwd apps/macos test -- evaluation-composer evaluation-ordering evaluation-lifecycle
+UNWIRED_MOCK_SCENARIO=registration-draft-editor mise exec -- bun run verify:bundle
 ```
 
 ## Evidence

@@ -899,7 +899,7 @@ describe('editing a Semantic Message Document', () => {
           history = record(history, applyText(history.present, text).document);
         }
         globalThis.gc();
-        console.log(process.memoryUsage().heapUsed - before);
+        process.stdout.write(String(process.memoryUsage().heapUsed - before));
         if (history.past.length !== 100 || history.present[0].spans[0].text.length !== 100_500) {
           process.exitCode = 1;
         }

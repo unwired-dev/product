@@ -132,13 +132,12 @@ must be explicit; there is no audience-free JWT provider.
 ```sh
 UNWIRED_GOOGLE_CLIENT_ID='<native client ID>' \
 UNWIRED_CONVEX_URL='https://<deployment>.convex.cloud' \
-mise exec -- pnpm --filter @private-email/mobile native:generate --no-install
-cd apps/mobile/ios
-pod install
+mise exec -- bun run --cwd apps/mobile native:generate --no-install
+(cd apps/mobile/ios && pod install)
 ```
 
 Use the corresponding environment values with
-`pnpm --filter @private-email/macos native:build Testing` under the
+`bun run --cwd apps/macos native:build Testing` under the
 [Mac signing prerequisites](macos-client.md#build-and-run).
 
 [Push wakes](gmail-inbox.md#push-wake-routes) need three more settings. Set
@@ -429,10 +428,11 @@ cleanup rules apply; Mac cleanup removes the run's registration Keychain record
 as well as its Inbox key.
 
 ```sh
-mise exec -- pnpm exec turbo run lint format check-types test --filter=// \
-  --filter=@private-email/mobile... --filter=@private-email/macos... \
-  --filter=@private-email/convex...
-mise exec -- pnpm test:legacy-hosts
+mise exec -- bun run lint
+mise exec -- bun run format
+mise exec -- bun run check-types
+mise exec -- bun run test
+mise exec -- bun run test:legacy-hosts
 mise exec -- zsh native/private-inbox/integration/test.zsh ios
 ```
 

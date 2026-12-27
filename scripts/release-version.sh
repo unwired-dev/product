@@ -30,11 +30,11 @@ for (const { id, releases, summary } of await readChangesets(process.cwd())) {
 NODE
 
 previous=$(node -p "require('./apps/apple/package.json').version")
-pnpm version-packages
+bun run version-packages
 # Backend-only changesets still need a new TestFlight version.
 if [[ "$(node -p "require('./apps/apple/package.json').version")" == "$previous" ]]; then
   printf '%s\n' '---' '"@private-email/apple": patch' '---' '' 'Release the workspace changes in both TestFlight hosts.' > .changeset/release-hosts.md
-  pnpm version-packages
+  bun run version-packages
 fi
 apple=$(node -p "require('./apps/apple/package.json').version")
 if [[ ! "$apple" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
