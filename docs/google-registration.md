@@ -133,8 +133,7 @@ must be explicit; there is no audience-free JWT provider.
 UNWIRED_GOOGLE_CLIENT_ID='<native client ID>' \
 UNWIRED_CONVEX_URL='https://<deployment>.convex.cloud' \
 mise exec -- bun run --cwd apps/mobile native:generate --no-install
-cd apps/mobile/ios
-pod install
+(cd apps/mobile/ios && pod install)
 ```
 
 Use the corresponding environment values with
