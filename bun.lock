@@ -245,7 +245,7 @@
     "@exodus/bytes": "1.16.0",
     "@noble/ciphers": "2.5.0",
     "@noble/curves": "2.5.0",
-    "@noble/hashes": "2.5.0",
+    "@noble/hashes": "2.5.1",
     "@rajzik/oxfmt-config": "^4.0.4",
     "@rajzik/oxlint-config": "^4.0.4",
     "@rajzik/tsconfig": "^4.0.4",
@@ -850,7 +850,7 @@
 
     "@noble/curves": ["@noble/curves@2.5.0", "", { "dependencies": { "@noble/hashes": "2.5.0" } }, "sha512-5PmvPl+TYtKIANX9oGbLxmwjRI2LDwO4jtu5KdHZxm+jVKpRcs8BGlBj3kZjIPkYnVMyEzEzdSXHtsuhcMuidQ=="],
 
-    "@noble/hashes": ["@noble/hashes@2.5.0", "", {}, "sha512-SJV8dKyHXdSX3YveupF9LGoP5fzCZVsB0uC9m30zc0b3/K6yElQq4VKAaCnw06yr2/sznoE7FrBBFRVtiUi7nA=="],
+    "@noble/hashes": ["@noble/hashes@2.5.1", "", {}, "sha512-mhnBGOEFngMqupzVZ3fN0kiDrb5SMM9mXnG3FE4FlUSR+wRlaUr1P5GGvTc7aaiZfW5ZtDwPMILuy7IyNpIE4g=="],
 
     "@nodable/entities": ["@nodable/entities@3.1.0", "", {}, "sha512-LsS/DjHr+uDM647Gru/cA8+J3a3HfhttwCKLyuoyN7yXTFCxKBtSgMQBvrW9yNPa2/zDRUNuGPaH5QUFoa4arQ=="],
 
@@ -2935,6 +2935,8 @@
     "@jest/reporters/jest-worker": ["jest-worker@30.5.1", "", { "dependencies": { "@types/node": "24.19.5", "@ungap/structured-clone": "1.4.0", "jest-util": "30.5.1", "merge-stream": "2.0.0", "supports-color": "8.1.1" } }, "sha512-Cbxh5v7AoLuFRmFJSM4/aHdQ68rjXvUWr716EE0Dh3I7T+T/3FgFKhOERGXHcU2Meftq9+9zxPM3TSNyI9D+HA=="],
 
     "@jest/reporters/string-length": ["string-length@4.0.2", "", { "dependencies": { "char-regex": "1.0.2", "strip-ansi": "6.0.1" } }, "sha512-+l6rNN5fYHNhZZy41RXsYptCjA2Igmq4EG7kZAYFQI1E1VTXarr6ZPXBg6eq7Y6eK4FEhY6AJlyuFIb/v/S0VQ=="],
+
+    "@noble/curves/@noble/hashes": ["@noble/hashes@2.5.0", "", {}, "sha512-SJV8dKyHXdSX3YveupF9LGoP5fzCZVsB0uC9m30zc0b3/K6yElQq4VKAaCnw06yr2/sznoE7FrBBFRVtiUi7nA=="],
 
     "@private-email/mobile/@react-native/jest-preset": ["@react-native/jest-preset@0.88.2", "", { "dependencies": { "@jest/create-cache-key-function": "29.7.0", "@react-native/js-polyfills": "0.88.2", "babel-jest": "29.7.0", "jest-environment-node": "29.7.0", "regenerator-runtime": "0.13.11" }, "peerDependencies": { "react": "^19.2.3" } }, "sha512-fzZuL4WK0HR2QMha3QRymHSSloCi9cjpulq0tVIb+Cq6S6MyHdIFX0DPk0ri9ULo3iAVgtWqC+C6Z35l5e5GDw=="],
 
