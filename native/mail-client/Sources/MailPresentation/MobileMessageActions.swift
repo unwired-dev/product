@@ -307,8 +307,8 @@ extension InterfaceCatalog {
               do {
                 try await scene.outbox?.undoRequest(entry, profile: scene.connection.profile)
               } catch {
-                // A stale request cannot be undone. After any other failure, Undo can be tried again.
-                if error as? DraftFailure != .stale { request = entry }
+                // Until the request is sent, a failed Undo can be tried again.
+                if Date.now.timeIntervalSince1970 < entry.sendAt / 1000 { request = entry }
                 throw error
               }
             }
