@@ -491,8 +491,10 @@ function useFavorites({
     (await storeOrAsk(confirm, () => store.changeFavorites(profile, edit)))
       ? favoriteRows(store.favorites(profile))
       : undefined;
-  // Each row's last press that is not stored yet.
-  const pressed = useRef(new Map<string, Readonly<{ showing: boolean }>>());
+  // Each row's last press that is not stored yet, and whether the row showed before the first.
+  const pressed = useRef(
+    new Map<string, Readonly<{ showing: boolean; before: boolean }>>(),
+  );
   // What the window shows once a change is stored, which Try Again can delay past more navigation.
   const latest = useRef({ profile, view, viewShown });
   useLayoutEffect(() => {
@@ -503,22 +505,25 @@ function useFavorites({
     // Decided at the press, so Try Again asks for the same again; a second press before the first is
     // stored takes it back, and the first then changes nothing.
     const key = `${profile} ${row}`;
-    const pending = pressed.current.get(key)?.showing;
+    const pending = pressed.current.get(key);
+    const isShown = rows.some((entry) => entry.row === row && entry.shown);
     const press = {
-      showing: !(
-        pending ?? rows.some((entry) => entry.row === row && entry.shown)
-      ),
+      showing: !(pending?.showing ?? isShown),
+      before: pending?.before ?? isShown,
     };
+    const account = store.account();
     pressed.current.set(key, press);
     const isNewest = () => pressed.current.get(key) === press;
     const stored = await change((kept) =>
       isNewest() ? showFavorite(kept, row, press.showing) : undefined,
     );
-    // Refusing to take back a hide leaves that hide stored, so the rows kept now still decide, unless
-    // the person chose a mailbox since, even this one again.
+    // A refused press can leave an earlier one's hide stored, so the rows kept now still decide,
+    // unless the person chose a mailbox since, even this one again.
     const after =
       stored ??
-      (pending === false && latest.current.view === view
+      (press.before &&
+      store.account() === account &&
+      latest.current.view === view
         ? favoriteRows(store.favorites(profile))
         : undefined);
     // A second press during the write decides what the window shows.

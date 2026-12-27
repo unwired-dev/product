@@ -2011,136 +2011,34 @@ describe('mac window selection with the shared mock mailbox', () => {
     });
   });
 
-  it('keeps the selected Favorite when a second press takes its hide back during the write', async () => {
-    expect.hasAssertions();
-    const held = deferred();
+  // Trash open in Edit Favorites, its row hidden first when `hidden`. The read or write named in
+  // `native.holding` waits for `held`; with `native.locking`, storage locks after the next write.
+  const editingTrash = async ({ hidden = false } = {}) => {
     const kept = documentStorage();
+    const held = deferred();
+    const native = {
+      account: 'synthetic-product-account',
+      holding: undefined as 'read' | 'write' | undefined,
+      locking: false,
+    };
     const store = createInboxPreferences(
       {
-        openInboxPreferences: kept.open,
+        openInboxPreferences: async () => {
+          await (native.holding === 'read' ? held.promise : undefined);
+          return { ...(await kept.open()), owner: native.account };
+        },
         commitInboxPreferences: async (...write) => {
-          await held.promise;
-          return kept.commit(...write);
+          await (native.holding === 'write' ? held.promise : undefined);
+          const committed = await kept.commit(...write);
+          kept.state.unreadable = native.locking;
+          return committed;
         },
       },
       {
         getSnapshot: () => ({
           snapshot: {
             kind: 'connected',
-            productAccountId: 'synthetic-product-account',
-            signInProvider: 'google',
-            mailboxes: '[]',
-          },
-          busy: false,
-          failed: false,
-        }),
-      },
-    );
-    const app = await render(
-      <InboxPreferencesContext value={store}>
-        <Windows
-          first
-          second={false}
-        />
-      </InboxPreferencesContext>,
-    );
-    const trash = 'Trash. In All Mailboxes';
-    await fireEvent.press(await app.findByRole('button', { name: trash }));
-    await chooseFromMenu(
-      contextMenuOf(app.getByRole('button', { name: 'Favorites' })),
-      'Edit Favorites…',
-    );
-    await fireEvent.press(app.getByRole('button', { name: 'Trash' }));
-    // The hide is being written when the second press shows the row again.
-    await act(() => delay(0));
-    await fireEvent.press(app.getByRole('button', { name: 'Trash' }));
-    await act(async () => {
-      held.resolve();
-      await delay(0);
-    });
-    await fireEvent.press(app.getByRole('button', { name: 'Done' }));
-    expect(
-      app.getByRole('button', { name: trash }).props.accessibilityState
-        ?.selected,
-    ).toBe(true);
-  });
-
-  it('selects the first Favorite when a second press on the hidden one is refused and cancelled', async () => {
-    expect.hasAssertions();
-    const held = deferred();
-    const kept = documentStorage();
-    const store = createInboxPreferences(
-      {
-        openInboxPreferences: kept.open,
-        commitInboxPreferences: async (...write) => {
-          await held.promise;
-          const written = await kept.commit(...write);
-          kept.state.refusing = true;
-          return written;
-        },
-      },
-      {
-        getSnapshot: () => ({
-          snapshot: {
-            kind: 'connected',
-            productAccountId: 'synthetic-product-account',
-            signInProvider: 'google',
-            mailboxes: '[]',
-          },
-          busy: false,
-          failed: false,
-        }),
-      },
-    );
-    const app = await render(
-      <InboxPreferencesContext value={store}>
-        <Windows
-          first
-          second={false}
-        />
-      </InboxPreferencesContext>,
-    );
-    const trash = 'Trash. In All Mailboxes';
-    await fireEvent.press(await app.findByRole('button', { name: trash }));
-    await chooseFromMenu(
-      contextMenuOf(app.getByRole('button', { name: 'Favorites' })),
-      'Edit Favorites…',
-    );
-    await fireEvent.press(app.getByRole('button', { name: 'Trash' }));
-    // The hide is being written when the second press shows the row again.
-    await act(() => delay(0));
-    await fireEvent.press(app.getByRole('button', { name: 'Trash' }));
-    // Storage keeps the hide and refuses the second press.
-    await act(async () => {
-      held.resolve();
-      await delay(0);
-    });
-    await waitFor(() => {
-      expect(sheetShown()?.buttons).toStrictEqual(['Try Again', 'Cancel']);
-    });
-    await act(async () => {
-      chooseSheetButton('Cancel');
-      await delay(0);
-    });
-    await fireEvent.press(app.getByRole('button', { name: 'Done' }));
-    expect({
-      trash: app.queryByRole('button', { name: trash }),
-      inboxSelected: app.getByRole('button', {
-        name: 'All Inboxes',
-      }).props.accessibilityState?.selected,
-    }).toStrictEqual({ trash: null, inboxSelected: true });
-  });
-
-  it('keeps a hidden mailbox open when showing it as a Favorite is refused and cancelled', async () => {
-    expect.hasAssertions();
-    const kept = documentStorage();
-    const store = createInboxPreferences(
-      { openInboxPreferences: kept.open, commitInboxPreferences: kept.commit },
-      {
-        getSnapshot: () => ({
-          snapshot: {
-            kind: 'connected',
-            productAccountId: 'synthetic-product-account',
+            productAccountId: native.account,
             signInProvider: 'google',
             mailboxes: '[]',
           },
@@ -2160,25 +2058,100 @@ describe('mac window selection with the shared mock mailbox', () => {
     await fireEvent.press(
       await app.findByRole('button', { name: 'Trash. In All Mailboxes' }),
     );
-    await act(() =>
-      store.changeFavorites(defaultProfile, (stored) =>
-        showFavorite(stored, 'TRASH', false),
-      ),
-    );
-    kept.state.refusing = true;
+    if (hidden) {
+      await act(() =>
+        store.changeFavorites(defaultProfile, (stored) =>
+          showFavorite(stored, 'TRASH', false),
+        ),
+      );
+    }
     await chooseFromMenu(
       contextMenuOf(app.getByRole('button', { name: 'Favorites' })),
       'Edit Favorites…',
     );
-    await fireEvent.press(app.getByRole('button', { name: 'Trash' }));
-    await waitFor(() => {
+    const row = () => app.getByRole('button', { name: 'Trash' });
+    return {
+      store,
+      kept,
+      native,
+      press: async (times: number) => {
+        for (let time = 0; time < times; time += 1) {
+          // oxlint-disable-next-line no-await-in-loop -- Each press follows the last.
+          await fireEvent.press(row());
+          // oxlint-disable-next-line no-await-in-loop -- The press reaches storage before the next.
+          await act(() => delay(0));
+        }
+      },
+      release: () =>
+        act(async () => {
+          held.resolve();
+          await delay(0);
+        }),
+      // Answers every alert, one for each press refused.
+      answer: async (button: 'Try Again' | 'Cancel') => {
+        while (sheetShown() !== undefined) {
+          chooseSheetButton(button);
+          // oxlint-disable-next-line no-await-in-loop -- The next alert follows the answer.
+          await act(() => delay(0));
+        }
+      },
+      // Whether Favorites keeps Trash, and the mailbox the window shows.
+      now: () => ({
+        row: row().props.accessibilityValue.text,
+        open: app
+          .getAllByRole('header', { name: /^(?:Trash|All Inboxes)$/u })
+          .map(({ props }) => props.children),
+      }),
+    };
+  };
+
+  it('keeps the selected Favorite when a second press takes its hide back during the write', async () => {
+    expect.hasAssertions();
+    const { native, press, release, now } = await editingTrash();
+    native.holding = 'write';
+    await press(2);
+    await release();
+    expect(now()).toStrictEqual({ row: 'Shown', open: ['Trash'] });
+  });
+
+  // Storage keeps the first hide of a shown row and locks. It refuses to show a hidden one.
+  it.each([
+    { row: 'Shown', presses: 2, holding: 'write', open: 'All Inboxes' },
+    { row: 'Shown', presses: 3, holding: 'write', open: 'All Inboxes' },
+    { row: 'Hidden', presses: 1, holding: 'read', open: 'Trash' },
+    { row: 'Hidden', presses: 3, holding: 'read', open: 'Trash' },
+  ] as const)(
+    'shows $open after press $presses on the open Favorite, $row before, is refused and cancelled',
+    async ({ row, presses, holding, open }) => {
+      expect.hasAssertions();
+      const { kept, native, press, release, answer, now } = await editingTrash({
+        hidden: row === 'Hidden',
+      });
+      expect(now()).toStrictEqual({ row, open: ['Trash'] });
+      Object.assign(native, { holding, locking: true });
+      kept.state.refusing = row === 'Hidden';
+      await press(presses);
+      await release();
       expect(sheetShown()?.buttons).toStrictEqual(['Try Again', 'Cancel']);
-    });
-    await act(async () => {
-      chooseSheetButton('Cancel');
-      await delay(0);
-    });
-    expect(app.getByRole('header', { name: 'Trash' })).toBeVisible();
+      await answer('Cancel');
+      expect(now()).toStrictEqual({ row: 'Hidden', open: [open] });
+    },
+  );
+
+  it("keeps the mailbox open when another account's Favorites replace a refused press", async () => {
+    expect.hasAssertions();
+    const { store, kept, native, press, release, answer, now } =
+      await editingTrash();
+    Object.assign(native, { holding: 'write', locking: true });
+    await press(2);
+    await release();
+    expect(sheetShown()?.buttons).toStrictEqual(['Try Again', 'Cancel']);
+    // The other account's stored Favorites hide Trash too.
+    kept.state.unreadable = false;
+    native.account = 'another-product-account';
+    await act(() => store.load());
+    await answer('Try Again');
+    expect(now()).toStrictEqual({ row: 'Hidden', open: ['Trash'] });
   });
 
   /* oxlint-disable vitest/max-expects -- One Saved Search is saved, reopened, renamed and deleted across two windows. */
