@@ -47,7 +47,8 @@ log = subprocess.Popen(
      'process == "tccd" AND eventMessage CONTAINS "AUTHREQ_PROMPTING"'],
     stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True)
 test = subprocess.Popen(command, start_new_session=True)
-threading.Thread(target=watch, daemon=True).start()
+reader = threading.Thread(target=watch, daemon=True)
+reader.start()
 deadline = time.monotonic() + limit
 while (status := test.poll()) is None and not (services or received) and time.monotonic() < deadline:
     time.sleep(0.2)
@@ -56,6 +57,8 @@ interrupted = received[:1]
 log.terminate()
 # Also after a normal exit, for the children it left.
 stop()
+# The log can hold a prompt from just before the command ended.
+reader.join(15)
 if services:
     status = 125
     print(f'Stopped the test run: {bundle} raised a privacy prompt ({services[0]}) that can block '

@@ -758,7 +758,7 @@ test('build selection resolves only explicit test scenarios and production keeps
 });
 
 // A child ignores the first signal and holds this test's output pipe open.
-for (const [name, script, status] of [
+for (const [name, script, status, log = ''] of [
   ['at its time limit', `(trap '' TERM; sleep 60) & wait`, 124],
   [
     'at its time limit despite a signal while it stops',
@@ -773,11 +773,19 @@ for (const [name, script, status] of [
     `(trap '' TERM; kill -TERM $PPID; sleep 1; kill -TERM $PPID; sleep 60) & trap '' TERM; wait`,
     143,
   ],
+  [
+    'with a prompt logged as it ends',
+    'sleep 1',
+    125,
+    `trap 'echo "AUTHREQ_PROMPTING: service=kTCCServiceSystemPolicyRemovableVolumes, subject=dev.unwired.mock.synthetic"; exit' TERM
+while :; do sleep 0.1; done
+`,
+  ],
 ]) {
   test(`a test command and its children stop ${name}`, () => {
     const directory = workspace();
     try {
-      writeFileSync(path.join(directory, 'bin/log'), '#!/bin/sh\n', {
+      writeFileSync(path.join(directory, 'bin/log'), `#!/bin/sh\n${log}`, {
         mode: 0o755,
       });
       const started = Date.now();
