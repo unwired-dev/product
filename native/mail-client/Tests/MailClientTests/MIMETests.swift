@@ -192,7 +192,7 @@ func gmailRequiredReadsPauseBackfillOnQuota(download: Bool) async throws {
   await #expect(throws: limit) { try await worker.backfillStep() }
 }
 
-@Test func gmailFallbackLeavesImagesUnresolvedForRollback() async throws {
+@Test func gmailStyledMessageResolvesItsImages() async throws {
   let store = Gmail(count: 1)
   let worker = await store.worker()
   try await worker.refresh()
@@ -207,9 +207,11 @@ func gmailRequiredReadsPauseBackfillOnQuota(download: Bool) async throws {
       {"mimeType":"text/html","body":{"size":\(html.count),"data":"\(html.base64EncodedString())"}}
     ]}}
     """)
-  #expect(try await worker.reader(row, in: inbox).plainText == "Readable")
+  let body = try await worker.reader(row, in: inbox)
+  #expect(body.plainText == "Readable")
+  #expect(body.rich != nil)
   let cached = try #require(await store.savedBodies["1"])
-  #expect(!cached.contains(#""images":"#))
+  #expect(cached.contains(#""refused":["local"]"#))
 }
 
 @Test func gmailConflictingTypesKeepOuterMailAndNeutralFiles() async throws {

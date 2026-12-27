@@ -230,8 +230,10 @@ public final class RemoteImageHost: NSObject, WKScriptMessageHandler {
       const withdrawals = remoteWithdrawals;
       const image = document.createElement('img');
       image.alt = slot.textContent;
-      image.style.maxWidth = '100%';
-      if (slot.dataset.width) image.style.width = slot.dataset.width + 'px';
+      image.className = slot.dataset.class ?? '';
+      image.style.cssText = slot.dataset.style ?? '';
+      image.style.maxWidth ||= '100%';
+      if (slot.dataset.width) image.style.width ||= slot.dataset.width + 'px';
       image.src = source;
       await image.decode();
       const replace = () => {

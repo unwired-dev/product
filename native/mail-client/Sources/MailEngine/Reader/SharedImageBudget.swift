@@ -27,17 +27,19 @@ package final class SharedImageBudget: Sendable {
     guard admitted.count < images.count else { return body }
     var document = ""
     var rest = rich.document[...]
-    // The sanitizer wrote each image this way, in this order.
+    // The sanitizer wrote each image this way, in this order, and escaped every quote and `>`.
     for (index, image) in images {
       guard
         let start = rest.range(of: "<img src=\"\(image.source)\" alt=\"", options: .literal),
-        let end = rest.range(of: "\">", options: .literal, range: start.upperBound..<rest.endIndex)
+        let quote = rest[start.upperBound...].unicodeScalars.firstIndex(of: "\""),
+        let end = rest[quote...].unicodeScalars.firstIndex(of: ">")
       else { continue }
+      let next = rest.unicodeScalars.index(after: end)
       document += rest[..<start.lowerBound]
       document +=
         admitted[index] == nil
-        ? rest[start.upperBound..<end.lowerBound] : rest[start.lowerBound..<end.upperBound]
-      rest = rest[end.upperBound...]
+        ? rest[start.upperBound..<quote] : rest[start.lowerBound..<next]
+      rest = rest[next...]
     }
     return ReaderBody(
       plainText: body.plainText,

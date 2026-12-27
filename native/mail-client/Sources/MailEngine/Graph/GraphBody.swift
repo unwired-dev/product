@@ -90,12 +90,11 @@ extension GraphReader {
       throw MailboxFailure.unavailable
     }
     let html = message.body.contentType == "html" ? message.body.content : nil
-    var text = html == nil ? message.body.content : nil
+    let text = html == nil ? message.body.content : nil
     var references = [String]()
     let fallback = readerBody(html: html, text: text) { cid in
       references.append(cid); return nil
     }
-    if let html, references.isEmpty, fallback.rich == nil { text = plainHTMLText(html) }
     var metadata = [File]()
     var failure: MailboxFailure?
     if message.hasAttachments == true || !references.isEmpty {
@@ -167,7 +166,7 @@ extension GraphReader {
     // A header refresh must not replace a complete offline copy with a partial read.
     if preserveCompleteBody, let failure { throw failure }
     let rendered =
-      images.isEmpty && (html == nil || text == nil)
+      images.isEmpty
       ? fallback : readerBody(html: html, text: text) { images[$0] }
     let attachments = metadata.filter { $0.isInline != true }.enumerated().map { $1.descriptor($0) }
     guard !rendered.plainText.isEmpty || rendered.rich != nil || !attachments.isEmpty else {

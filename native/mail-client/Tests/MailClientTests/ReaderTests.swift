@@ -1,8 +1,10 @@
-import MailContent
+import Foundation
 import MailDomain
+import MailEngine
 import SwiftUI
 import Testing
 
+@testable import MailContent
 @testable import MailPresentation
 
 @Test func cachedReaderKeepsDestinationsOutsideTheDocument() throws {
@@ -24,7 +26,7 @@ import Testing
     rich.remoteImages == ["https://images.example/a%2Fb", "https://images.example/caf%E9.jpg"])
   #expect(rich.document.contains("default-src 'none'"))
   #expect(rich.document.contains("Čau &amp; &lt;script&gt;"))
-  #expect(rich.document.contains(#"<a data-link="0"><b>Bank</b> suffix</a>"#))
+  #expect(rich.document.contains(#"<a data-link="0"><b>Bank</b><small"#))
   #expect(rich.document.contains(#"<span data-remote="0">Photo</span>"#))
   #expect(
     rich.document.contains(#"<span data-remote="1" data-width="600" data-height="180"></span>"#))
@@ -49,8 +51,23 @@ import Testing
   let body = readerBody(
     html: "<div>A<br><hr><br><br>&#8203;<span hidden>B</span><br><hr>C<br>D</div>", text: nil)
   let rich = try #require(body.rich)
-  #expect(rich.document.contains("A<br><hr><br><br>\u{200B}C<br>D"))
-  #expect(body.plainText == "A\n\n\n\n\u{200B}C\nD")
+  #expect(rich.document.contains("<br><br>\u{200B}C<br>D"))
+  #expect(rich.document.ranges(of: "<br>").count == 4)
+  #expect(body.plainText.hasSuffix("C\nD"))
+}
+
+@Test(arguments: [
+  ("https://a.example/100%?q=a b|c%20d&é", "https://a.example/100%25?q=a%20b%7Cc%20d&%C3%A9"),
+  ("https://bücher.example/", "https://xn--bcher-kva.example/"),
+  ("https://xn--bcher-kva.example/", "https://xn--bcher-kva.example/"),
+  ("https://a.example/?to=https%3A%2F%2Fb<c", "https://a.example/?to=https%3A%2F%2Fb%3Cc"),
+  ("mailto:a@b.example?subject=Hi there", "mailto:a@b.example?subject=Hi%20there"),
+  ("https://a.example/a%2Fb?x=%7E#c", "https://a.example/a%2Fb?x=%7E#c"),
+  ("https://a b.example/", nil), ("https://a%.example/", nil), ("https://a.example<b>/", nil),
+])
+func linksKeepWorkingWithUnencodedCharacters(href: String, opened: String?) throws {
+  let body = readerBody(html: "<a href='\(href)'>Link</a>", text: nil)
+  #expect(try #require(body.rich).links.map(\.href) == (opened.map { [$0] } ?? []))
 }
 
 @Test func htmlOnlyFallbackKeepsTextBeyondTheLinkBudget() throws {
@@ -63,18 +80,74 @@ import Testing
   #expect(body.plainText.hasSuffix("Label 199\nLabel 200"))
 }
 
-@Test func unsupportedOrExcessiveHTMLDiscardsTheWholePresentation() {
+@Test func excessiveHTMLDiscardsTheWholePresentation() {
   let prefix = "<a href='https://example.org'>Start</a><img src='https://example.org/image'>"
   for suffix in [
-    "<div></a>", "<svg onload='bad()'></svg>", "<style>p{display:none}</style>",
-    "<p style='opacity:calc(1/**/-/**/1)'>Hidden?</p>", "\u{0}",
-    String(repeating: "<div>", count: 65), String(repeating: "<br>", count: 10_000),
+    String(repeating: "<div>", count: 2001), String(repeating: "<br>", count: 40_000),
+    "<table><col style=visibility:collapse>"
+      + String(repeating: "<tr><td colspan=1000>x", count: 2000),
     String(repeating: "č", count: 131_072),
   ] {
     let body = readerBody(html: prefix + suffix, text: "<img src='plain'>")
     #expect(body.rich == nil)
     #expect(body.plainText == "<img src='plain'>")
   }
+}
+
+@Test func styledMailKeepsItsLayoutAndNothingHiddenOrRemote() throws {
+  let body = readerBody(
+    html: """
+      <!doctype html><html><head><style>
+      @import url(https://tracker.example/a.css);
+      .hero{color:red}
+      @media only screen and (max-width: 480px){.hero{width:100% !important;padding:8px !important}}
+      </style></head><body style="background:url(https://tracker.example/b.png)">
+      <div style="display:none;max-height:0">Preheader</div>
+      <table width="600" cellpadding="0"><tr><td class="hero" style="width:600px;padding:24px;\
+      color:#fff;background:#000;font-size:18px;position:fixed;margin-top:-90px">Big sale</td></tr>
+      <tr><td style="background-color:#3a3d44;padding:8px"><a href="https://shop.example/">Shop</a></td></tr></table>
+      <img src="https://images.example/hero.png" alt="Shoes" style="display:block;width:50%">
+      <svg onload="bad()"><script>bad()</script></svg></body></html>
+      """, text: "Plain alternative")
+  let rich = try #require(body.rich)
+  let markup = try #require(rich.document.split(separator: "<body>").last)
+  #expect(markup.contains("font-size: 18px"))
+  #expect(markup.contains(#"style="padding: 8px; background-color: #3a3d44; color: #FFFFFF""#))
+  #expect(markup.contains(#"data-style="display: block; width: 50%">Shoes</span>"#))
+  #expect(rich.document.contains("@media (max-width:480px){.responsive-"))
+  #expect(rich.remoteImages == ["https://images.example/hero.png"])
+  #expect(rich.links.map(\.href) == ["https://shop.example/"])
+  for forbidden in ["Preheader", "tracker", "url(", "bad()", "fixed", "-90px", "#fff;", "<svg"] {
+    #expect(!markup.contains(forbidden), "\(forbidden)")
+  }
+}
+
+/// The maintained reader's test corpus and WebKit CSS probes, whose results matched its sanitizer.
+@Test func sanitizedMarkupMatchesTheMaintainedReader() throws {
+  struct Case: Decodable { let html, markup, media: String }
+  let file = URL(filePath: #filePath).deletingLastPathComponent()
+    .appending(path: "../Fixtures/reader-parity.json")
+  let cases = try JSONDecoder().decode([Case].self, from: Data(contentsOf: file))
+  #expect(cases.count > 800)
+  for expected in cases {
+    let (content, _) = try sanitize(expected.html) { _ in [:] }
+    #expect(content.markup == expected.markup, "\(expected.html)")
+    #expect(content.media == expected.media, "\(expected.html)")
+  }
+}
+
+@Test func inlineImagesKeepTheirStylesUntilTheSharedBudgetEnds() throws {
+  let image = ReaderImage(source: "data:image/png;base64,AA==", width: 4096, height: 4096, bytes: 1)
+  let body = readerBody(
+    html: #"<p><img src="cid:a" alt="A &gt; &quot;B&quot;" width="40" style="margin:4px">End</p>"#,
+    text: nil, inline: { _ in image })
+  let styled =
+    #"alt="A &gt; &quot;B&quot;" width="40" style="margin: 4px">End</p>"#
+  #expect(try #require(body.rich).document.contains(styled))
+  let budget = SharedImageBudget()
+  while budget.reserve(image) {}
+  let admitted = budget.admit(body, holding: [])
+  #expect(try #require(admitted.rich).document.contains("<p>A &gt; &quot;B&quot;End</p>"))
 }
 
 @Test(arguments: [

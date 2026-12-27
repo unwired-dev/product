@@ -240,10 +240,7 @@ struct GmailReader: Sendable {
     let fallback = readerBody(html: html, text: text) { cid in
       references.append(cid); return nil
     }
-    if fallback.rich == nil, fallback.plainText.isEmpty {
-      text = html.flatMap(plainHTMLText)
-      if let value = text, value.utf8.count > 256 * 1024 { text = nil }
-    }
+    if fallback.rich == nil, fallback.plainText.isEmpty { text = nil }
     var imagesPending = false
     var images = CachedBody.Images()
     var budget = ImageBudget(), remaining = 20 * 1024 * 1024
