@@ -12,8 +12,9 @@ import Observation
   }
   private var refused = [Message]()
   private var answered = Set<Draft.ID>()
-  /// False until the first `update`, which has the messages refused before the app started.
-  private(set) var loaded = false
+  /// Whether a runtime has read the Outbox and reports every change. Without one, the Outbox can
+  /// save a refusal that is missing here.
+  var followed = false
 
   public init() {}
 
@@ -23,7 +24,6 @@ import Observation
     }
     // A retried message can be refused again.
     answered.formIntersection(refused.map(\.id))
-    loaded = true
   }
 
   func answer(_ connection: MailboxScope.Connection.ID) {
@@ -40,6 +40,6 @@ import Observation
   func clear() {
     refused = []
     answered = []
-    loaded = false
+    followed = false
   }
 }

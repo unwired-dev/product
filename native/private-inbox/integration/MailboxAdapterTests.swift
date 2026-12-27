@@ -1027,6 +1027,39 @@ extension PrivateInboxTests {
   #expect(try await cold.outbox.list(profile: "default").map(\.problem) == [.authorization])
   #expect(cold.access(try saved()) == .verified)
 
+  // A failed restoration drops the runtime while a retried message is being sent. A new password
+  // waits for that send, and reads the Outbox before the refusal is saved. The next one answers it.
+  let form = try #require(try adapter.imapRepair(id))
+  func repairAgain(_ password: String) async throws {
+    _ = try await relaunched.repairIMAP(
+      AppleSession.imapLogin(form, password: "second", smtpPassword: password), for: account)
+  }
+  smtp.failure = SmtpFailure.authentication
+  var early: Task<Void, any Error>?
+  smtp.duringSend = {
+    cold.retire()
+    early = Task { try await repairAgain("wrong") }
+    for _ in 0..<100 { await Task.yield() }
+  }
+  let retried = try #require(try await cold.outbox.list(profile: "default").first)
+  let edited = try await cold.outbox.undo(retried, profile: "default")
+  let resent = try #require(
+    try await cold.drafts.list(profile: "default").first { $0.draft == edited })
+  _ = try await cold.outbox.admit(resent, profile: "default")
+  try await expireUndoDelay(adapter.drafts(account: account))
+  await cold.resumeDelivery(foreground: true)
+  #expect(try await cold.outbox.list(profile: "default").map(\.problem) == [.authorization])
+  await #expect(throws: SessionFailure.self) { try await early?.value }
+  smtp.failure = nil
+  smtp.duringSend = nil
+  try await repairAgain("fifth")
+  let next = try imapRuntime(
+    adapter, relaunched, adapter.mailbox(account: account, connection: id, profile: "default"))
+  defer { next.retire() }
+  await next.resumeDelivery(foreground: true)
+  #expect(try await next.outbox.list(profile: "default").map(\.problem) == [.authorization])
+  #expect(next.access(try saved()) == .verified)
+
   // Another mailbox replaces every worker, but this one's password is still refused.
   _ = try await session.connectIMAP(
     AppleSession.imapLogin(

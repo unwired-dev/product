@@ -268,13 +268,13 @@ extension IMAPLogin {
   public func repairIMAP(_ login: IMAPLogin, for account: MailboxScope.Account) async throws
     -> SessionState
   {
-    // The new password must answer the refusals from before this launch, but not one that comes
-    // after it. The first delivery can still be waiting for a server, or a failed restoration left
-    // no runtime. The command holds the installation gate, which this read needs. If it fails, the
-    // mailbox asks once more, as after a relaunch.
-    if !refusals.loaded,
+    // The new password must answer every refusal from before it, but not one that comes after it.
+    // The first delivery can still be waiting for a server, or a failed restoration left no
+    // runtime, also while a message was being sent. The command holds the installation gate, which
+    // this read needs. If it fails, the mailbox asks once more, as after a relaunch.
+    if !refusals.followed,
       let saved = try? await DraftDocument(vault.drafts(account: account).read().document).entries,
-      !refusals.loaded
+      !refusals.followed
     {
       refusals.update(saved)
     }

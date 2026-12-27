@@ -126,6 +126,7 @@ import Synchronization
   // The requests of kept workers finish.
   private func retire(keeping kept: [MailboxWorker]) {
     retired = true
+    refusals.followed = false
     continuing.formUnion(observers.keys)
     suspend()
     finishHold()
@@ -151,6 +152,7 @@ import Synchronization
     revision = number
     queued = entries.contains { $0.state != .failed && $0.state != .unknown }
     refusals.update(entries)
+    refusals.followed = true
     settleHold()
   }
 
