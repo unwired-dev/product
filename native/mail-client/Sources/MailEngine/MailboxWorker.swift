@@ -227,7 +227,7 @@ public actor MailboxWorker {
     }
   }
 
-  private var reportedFailure: MailboxFailure? {
+  var reportedFailure: MailboxFailure? {
     if let gmailPause { return .gmailLimit(until: gmailPause.until) }
     return syncFailure ?? backfillFailure
   }
