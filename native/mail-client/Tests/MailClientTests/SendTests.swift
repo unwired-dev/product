@@ -97,8 +97,9 @@ import Testing
   var claimedElsewhere = false
   var afterClaim: (() throws -> Void)?
   var onRequest: (() -> Void)?
+  // Holds the provider's reply to one submission.
+  var duringSubmit: (() async -> Void)?
   var submissions = [FrozenMessage]()
-  var beforeAnswer: (() async -> Void)?
   var answer = Submission.response(GmailReply(status: 200, body: #"{"id":"sent"}"#))
   var evidence = [String]()
   // Replaces Gmail's Sent list, or one message's metadata.
@@ -190,7 +191,9 @@ import Testing
     if let prepared { sentDrafts.append(prepared) }
     submissions.append(message)
     onRequest?()
-    await beforeAnswer?()
+    let hook = duringSubmit
+    duringSubmit = nil
+    await hook?()
     return answer
   }
 
@@ -1381,7 +1384,7 @@ func aReplacedRuntimeKeepsAnUnansweredSubmission(dropped: Bool) async throws {
   }
   let (submitted, submit) = AsyncStream.makeStream(of: Void.self)
   let (answered, answer) = AsyncStream.makeStream(of: Void.self)
-  vault.beforeAnswer = {
+  vault.duringSubmit = {
     submit.finish()
     for await _ in answered {}
   }
@@ -1537,7 +1540,7 @@ func aReplacedRuntimeKeepsAnUnansweredSubmission(dropped: Bool) async throws {
   ) {
     let (submitted, submit) = AsyncStream.makeStream(of: Void.self)
     let (answered, answer) = AsyncStream.makeStream(of: Void.self)
-    vault.beforeAnswer = {
+    vault.duringSubmit = {
       submit.finish()
       for await _ in answered {}
     }

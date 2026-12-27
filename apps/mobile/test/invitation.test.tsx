@@ -509,7 +509,7 @@ describe('meeting invitations in the iPhone and iPad reader', () => {
       );
 
       expect(screen.getByTestId('respond-again')).toHaveTextContent(
-        /^Respond again\?/u,
+        /^Respond Again\?/u,
       );
 
       await fireEvent.press(screen.getByRole('button', { name: 'Cancel' }));

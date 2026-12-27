@@ -324,7 +324,7 @@
     }
   }
 
-  private struct OutboxCapsule: ButtonStyle {
+  struct OutboxCapsule: ButtonStyle {
     let height, inset: CGFloat
     let ink, fill: Color
     @Environment(\.isEnabled) private var enabled
