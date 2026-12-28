@@ -52,8 +52,8 @@ struct Recovery: Codable {
   private var editors = [WeakEditor]()
   private var editCount = 0
   private var journaling: Task<Void, Never>?
-  /// The tokens of the stored recovery records that open windows wrote or restored.
-  private var journaled = [Draft.ID: String]()
+  /// The stored recovery records that windows wrote or restored, with the place of their edits.
+  private var journaled = [Draft.ID: (token: String, order: Int)]()
   private var readers = [Draft.ID: PendingReads]()
   var scheduled: Task<Void, Never>?
   var synchronizing: Task<Void, Error>?
@@ -117,7 +117,7 @@ struct Recovery: Codable {
         let revision = try await vault.commit(
           encoded.text, expected: opened.revision, keep: encoded.keep + held,
           consuming: consuming, closingEmpty: closingEmpty)
-        if let consuming { journaled = journaled.filter { $0.value != consuming } }
+        if let consuming { journaled = journaled.filter { $0.value.token != consuming } }
         if closingEmpty != nil, revision == opened.revision { return (revision, result) }
         guard revision == opened.revision + 1 else { throw DraftFailure.invalid }
         committed?(revision, document, document.drafts != opened.document.drafts)
@@ -337,7 +337,7 @@ struct Recovery: Codable {
       base = stored
       value = stored
     }
-    if let token { journaled[id] = token }
+    if let token { journaled[id] = (token, 0) }
     let editor = DraftSession(self, profile: profile, base: base, value: value, token: token)
     editors.removeAll { $0.value == nil }
     editors.append(WeakEditor(value: editor))
@@ -406,13 +406,15 @@ struct Recovery: Codable {
     scheduleSync()
   }
 
-  func journal(_ edit: Draft, base: Draft, profile: String) async throws -> String {
+  func journal(_ edit: Draft, base: Draft, profile: String, order: Int) async throws
+    -> String
+  {
     guard try vault.profile(edit.connection) == profile,
       try vault.profile(base.connection) == profile,
       recovery(of: edit.id) == nil
     else { throw DraftFailure.stale }
     let token = try await record(edit, base: base)
-    journaled[edit.id] = token
+    journaled[edit.id] = (token, order)
     return token
   }
 
@@ -424,7 +426,7 @@ struct Recovery: Codable {
     }
   }
 
-  func isStored(_ id: Draft.ID, token: String) -> Bool { journaled[id] == token }
+  func isStored(_ id: Draft.ID, token: String) -> Bool { journaled[id]?.token == token }
 
   /// Runs one recovery write at a time, so each can see what the earlier ones stored.
   func serially<Value: Sendable>(_ write: @escaping () async throws -> Value) async throws -> Value
@@ -440,9 +442,14 @@ struct Recovery: Codable {
 
   /// Whether the record has an unsaved edit of another window that is newer than `order`.
   func hasNewerEdit(in id: Draft.ID, than order: Int, besides editor: DraftSession) -> Bool {
-    guard let token = journaled[id] else { return false }
-    return editors.lazy.compactMap(\.value).contains {
-      $0 !== editor && !$0.closed && $0.changed && $0.hasCheckpoint(token, after: order)
+    guard let record = journaled[id], record.order > order else { return false }
+    let holders = editors.compactMap(\.value).filter {
+      !$0.closed && $0.checkpointOrder(of: record.token) != nil
+    }
+    // The record of a window that is gone is the only copy of its edit.
+    guard !holders.isEmpty else { return true }
+    return holders.contains {
+      $0 !== editor && $0.changed && $0.checkpointOrder(of: record.token) ?? 0 > order
     }
   }
 

@@ -1243,6 +1243,33 @@ private let sender = Draft.Sender(
     #expect(recovered.first { $0.id == draft.id }?.subject == "Left")
   }
 
+  @Test(.hangLimit) @MainActor func activationKeepsTheNewestEditOfAWindowThatIsGone() async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    let older = try await repository.open(id: draft.id, profile: "personal")
+    var newer: DraftSession? = try await repository.open(id: draft.id, profile: "personal")
+    weak let gone = newer
+    try edit(older, "Older")
+    try await older.checkpoint()
+    try edit(#require(newer), "Newest")
+    try await newer?.checkpoint()
+    newer = nil
+    try await waitUntil { gone == nil }
+
+    repository.retryAutosaves()
+    await older.settle()
+    #expect(
+      try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Newest"])
+    // Typing makes this window's edit the newest.
+    try edit(older, "Typed later")
+    try await older.checkpoint()
+    #expect(
+      try await DraftRepository(vault).recovered(profile: "personal").map(\.subject)
+        == ["Typed later"])
+  }
+
   @Test(.hangLimit) @MainActor func aRecordThatCouldNotBeRemovedKeepsTheNewestEdit() async throws {
     let vault = DeliveryFixture()
     let repository = DraftRepository(vault, automaticSync: false)

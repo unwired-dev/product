@@ -139,7 +139,8 @@ public struct UnsavedDraft {
         guard !repository.hasNewerEdit(in: edit.id, than: order, besides: self) else {
           return false
         }
-        let token = try await repository.journal(edit, base: base, profile: profile)
+        let token = try await repository.journal(
+          edit, base: base, profile: profile, order: order)
         checkpoints.removeAll { $0.version.id == edit.id }
         checkpoints.append((edit, token, order))
         return true
@@ -156,8 +157,8 @@ public struct UnsavedDraft {
     }
   }
 
-  func hasCheckpoint(_ token: String, after order: Int) -> Bool {
-    checkpoints.contains { $0.token == token && $0.order > order }
+  func checkpointOrder(of token: String) -> Int? {
+    checkpoints.first { $0.token == token }?.order
   }
 
   func needsCheckpoint(_ version: Draft) -> Bool {
