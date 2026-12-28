@@ -171,6 +171,15 @@ func rawTextAndEmptyTagsReadInLinearTime() throws {
   #expect(readerBody(html: empty, text: nil).plainText == "Text")
 }
 
+// Without a doctype a table stays inside its paragraph. WebKit reads the output with one.
+@Test func aTableStaysInsideItsHiddenParagraph() throws {
+  let html = "Hi<p style='visibility:hidden'><table><tr><td>Secret</td></tr></table>Secret</p>"
+  #expect(
+    try sanitize(html) { _ in [:] }.0.markup
+      == #"Hi<div class="paragraph" style="visibility: hidden"><table><tbody><tr><td>Secret</td>"#
+      + "</tr></tbody></table>Secret</div>")
+}
+
 @Test(arguments: [("shop", "Book shop .example"), ("&#8205;", "Book.example")])
 func aMissingImagesDescriptionReadsAsItsLinkLabel(alt: String, text: String) throws {
   let html = #"<a href="https://shop.example/">Book<img src="cid:a" alt="\#(alt)">.example</a>"#
@@ -191,6 +200,9 @@ func aMissingImagesDescriptionReadsAsItsLinkLabel(alt: String, text: String) thr
   "<body hidden><p>Secret</p>", "<body style='display:none'><p>Secret</p>",
   "<html hidden><body><p>Secret</p>", "<body style='visibility:hidden'><p>Secret</p>",
   "<body style='font-size:0'>Secret<p>Secret</p>", "<html style='font-size:0'><p>Secret</p>",
+  "<div></div><body style='font-size:0'>Secret", "<p></p><html hidden>Secret",
+  "<body style='font:0/0 a'>Secret", "<noframes>Secret</noframes><noembed>Secret</noembed>",
+  "<span style='display:table-column'>Secret</span>",
 ])
 func aHiddenMessageStaysHidden(html: String) {
   let body = readerBody(html: html, text: nil)
@@ -201,6 +213,8 @@ func aHiddenMessageStaysHidden(html: String) {
 @Test(arguments: [
   ("visibility:hidden", "visibility:visible", "visibility: hidden"),
   ("font-size:0", "font-size:16px", "font-size: 0px"),
+  ("font:0px Arial", "font-size:0;font:16px Arial", "font-size: 0px"),
+  ("font:0px Arial", "font:bold 16px/1.5 Arial", "font-size: 0px"),
 ])
 func aHiddenBodyShowsWhatTheSenderShowsAgain(hiding: String, shown: String, box: String) throws {
   let html = "<body style='\(hiding)'>Secret<p style='\(shown)'>Shown</p>"
@@ -261,7 +275,8 @@ func aHiddenBodyShowsWhatTheSenderShowsAgain(hiding: String, shown: String, box:
   #expect(joined.links.map(\.text) == ["Book.example"])
 
   // Without its images nothing of this message shows, so its plain alternative does.
-  let picture = readerBody(html: #"<img src="cid:a">"#, text: "Plain", inline: { _ in image })
+  let picture = readerBody(
+    html: #"<ul><li><img src="cid:a"></li></ul>"#, text: "Plain", inline: { _ in image })
   #expect(picture.rich != nil)
   #expect(budget.admit(picture, holding: []).rich == nil)
 }

@@ -228,6 +228,8 @@ struct ReaderStyle {
   var declared = CSSProperties()
   var retained = CSSProperties()
   var hidden = false
+  /// The size a `font` shorthand sets. The reader drops the shorthand itself.
+  private var shorthandFont: String?
 
   init() {}
   init(_ source: CSSDeclarations, tag: String) {
@@ -242,6 +244,26 @@ struct ReaderStyle {
     let opacity = declared["opacity"].flatMap(cssOpacity)
     hidden =
       declared["display"]?.lowercased() == "none" || opacity.map { $0.isNaN || $0 <= 0 } ?? false
+      // A column box shows none of its content.
+      || !["col", "colgroup", "img"].contains(tag)
+        && ["table-column", "table-column-group"].contains(declared["display"]?.lowercased())
+    let fonts = declared.entries.filter { $0.name == "font" || $0.name == "font-size" }
+    let font = fonts.last { source.important.contains($0.name) } ?? fonts.last
+    if let font, font.name == "font", !source.unsafe.contains("font") {
+      shorthandFont = cssWords(font.value).lazy
+        .compactMap { $0.split(separator: "/").first.map(String.init) }
+        .first { !isWideKeyword($0) && keeps("font-size", $0) }
+    }
+  }
+
+  /// Applies a shorthand's size where it hides text, or shows text again.
+  mutating func applyShorthandFont(parent: Double) {
+    guard let shorthandFont else { return }
+    var style = ReaderStyle()
+    style.retained["font-size"] = shorthandFont
+    let sizes = [parent, fontSize(style, "", parent: parent), fontSize(self, "", parent: parent)]
+    guard sizes.contains(where: { $0 < ReaderMetrics.minimumText }) else { return }
+    retained.append("font-size", shorthandFont)
   }
 
   /// Overrides follow the sender's shorthands.

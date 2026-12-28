@@ -153,6 +153,11 @@ recording new output. Swift differs in these cases:
 - A message whose `<html>` or `<body>` has the `hidden` attribute, a hiding
   style or a zero font size stays hidden. The maintained reader starts at the
   children of `<body>` and shows it.
+- A paragraph that holds a table, which happens without a doctype, becomes a
+  `<div>`, so its styles still apply to the table. In the maintained reader the
+  table leaves the paragraph, also when the paragraph is hidden.
+- Text in a column box, `<noframes>` or `<noembed>`, or hidden by the size in a
+  `font` shorthand, stays hidden. The maintained reader shows it.
 
 An inline image without a description that the shared image budget withholds can
 leave its sender's padded box behind. The link label is the same either way.

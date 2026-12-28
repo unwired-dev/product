@@ -68,8 +68,8 @@ private func set(_ names: String) -> Set<String> {
 private let removed = set(
   """
   applet area audio base button canvas datalist dialog embed fieldset frame frameset head iframe \
-  input link map math meta meter noscript object optgroup option output picture portal progress \
-  script select slot source style svg template textarea title track video
+  input link map math meta meter noembed noframes noscript object optgroup option output picture \
+  portal progress script select slot source style svg template textarea title track video
   """)
 private let admitted = set(
   """
@@ -249,6 +249,7 @@ private final class SourceDocument {
   private var declarations: [String: CSSDeclarations] = [:]
   private var images: [Int: Bool] = [:]
   private var texts: [Int: Bool] = [:]
+  private var blocks: [Int: Bool] = [:]
   private var heights: [Int: Int] = [:]
   /// The fewest glyphs per line any pass gave each text, so words break at every width.
   var lineGlyphs: [Int: Int] = [:]
@@ -350,6 +351,16 @@ private final class SourceDocument {
 
   func holdsOwnText(_ id: Int) -> Bool {
     tree[id].children.contains { tree[$0].kind == .text && hasVisibleText(tree[$0].text) }
+  }
+  /// Whether a paragraph holds an element that would end it when WebKit reads the output. Without a
+  /// doctype a table stays inside, and the output has one.
+  func holdsBlock(_ id: Int) -> Bool {
+    if let known = blocks[id] { return known }
+    let holds = tree[id].children.contains {
+      tree[$0].kind == .element && (paragraphTags.contains(tree[$0].name) || holdsBlock($0))
+    }
+    blocks[id] = holds
+    return holds
   }
   func holdsText(_ id: Int) -> Bool {
     if let known = texts[id] { return known }
@@ -482,8 +493,11 @@ private struct Walker {
   }
   private func classNames(_ id: Int, _ style: ReaderStyle) -> String {
     // Only a button keeps a background.
-    [style.retained["background-color"] == nil ? nil : "link-cell", classes[id]]
-      .compactMap { $0 }.joined(separator: " ")
+    [
+      style.retained["background-color"] == nil ? nil : "link-cell",
+      tree[id].name == "p" && document.holdsBlock(id) ? "paragraph" : nil, classes[id],
+    ]
+    .compactMap { $0 }.joined(separator: " ")
   }
   private func styling(_ style: ReaderStyle) -> [Piece] {
     let css = style.retained.css
@@ -749,8 +763,9 @@ private struct Walker {
   mutating func message(_ body: Int) throws {
     var font = state.font
     for id in [tree[body].parent, body] {
-      let style = breakpoint.map { document.style(of: id, at: $0) } ?? document.style(of: id)
+      var style = breakpoint.map { document.style(of: id, at: $0) } ?? document.style(of: id)
       guard !isDropped(id, style, state.visibility) else { return }
+      style.applyShorthandFont(parent: font)
       state.visibility = visibility(style, state.visibility)
       font = fontSize(style, tree[id].name, parent: font)
     }
@@ -826,7 +841,8 @@ private struct Walker {
 
   private mutating func container(_ id: Int, _ style: ReaderStyle) throws {
     let name = tree[id].name
-    let tag = admitted.contains(name) ? name : structural.contains(name) ? "div" : "span"
+    let isBlock = structural.contains(name) || name == "p" && document.holdsBlock(id)
+    let tag = isBlock ? "div" : admitted.contains(name) ? name : "span"
     let content = visibleContent
     let start = pieces.count
     var style = style
@@ -1059,6 +1075,7 @@ private struct Walker {
     let node = tree[id]
     let name = node.name
     let outer = state
+    style.applyShorthandFont(parent: outer.font)
     let sent = style
     let isImage = name == "img"
 

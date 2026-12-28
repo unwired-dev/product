@@ -20,9 +20,9 @@ package func readerBody(
       return images
     }
   }
-  let hasText = sanitized?.0.paragraphs.contains(where: hasVisibleText) ?? false
   guard let (content, images) = sanitized,
-    hasText || !content.remoteImages.isEmpty || !images.isEmpty
+    content.paragraphs.contains(where: hasVisibleText) || !content.remoteImages.isEmpty
+      || !images.isEmpty
   else {
     // A refused layout, such as a very wide table, still leaves its text.
     return ReaderBody(plainText: plain ?? html.flatMap(readableText) ?? "", rich: nil)
@@ -30,9 +30,9 @@ package func readerBody(
   let style = """
     :root{color-scheme:light dark}body{margin:0;font:15px/22px -apple-system;color:#262626;overflow-wrap:break-word;-webkit-text-size-adjust:100%}
     @media(prefers-color-scheme:dark){body{background:#1e1e1e;color:#ddd}}
-    p{margin:0 0 14px}
-    @supports(-webkit-touch-callout:none){body{font:-apple-system-body;line-height:1.47}p{margin-bottom:16px}}
-    @media(max-device-width:600px){body{line-height:1.294}p{margin-bottom:10px}}
+    p,.paragraph{margin:0 0 14px}
+    @supports(-webkit-touch-callout:none){body{font:-apple-system-body;line-height:1.47}p,.paragraph{margin-bottom:16px}}
+    @media(max-device-width:600px){body{line-height:1.294}p,.paragraph{margin-bottom:10px}}
     @media screen{@supports(-webkit-touch-callout:none){
     [data-remote]:not(:has(img)){display:inline-flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;box-sizing:border-box;max-width:100%;overflow:clip;vertical-align:top;padding:2px 6px;border-radius:10px;background:rgba(0,0,0,.05);color:#4f4f54;font:-apple-system-footnote;text-align:center}
     [data-remote]:empty:not([data-small])::after{content:var(--image-label)}
@@ -63,7 +63,9 @@ package func readerBody(
     plainText: plain ?? content.paragraphs.joined(separator: "\n"),
     rich: .init(
       document: document, links: content.links, remoteImages: content.remoteImages,
-      inlineImages: images, hasText: hasText)
+      inlineImages: images,
+      // A list's bullets are the reader's own.
+      hasText: content.paragraphs.contains { hasVisibleText($0.replacing(scalar: "•", with: "")) })
   )
 }
 

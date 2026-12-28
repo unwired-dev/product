@@ -1517,7 +1517,14 @@ extension TreeBuilder {
 
   private mutating func startInBody(_ tag: Tag, _ token: Token) {
     switch tag.name {
-    case "html", "body": if tag.name == "body", open.count > 1 { framesetOK = false }
+    case "html", "body":
+      let index = tag.name == "html" ? 0 : 1
+      guard templates.isEmpty, open.count > index, isHTML(open[index], tag.name) else { return }
+      // A later tag adds what the first left out. Only what can hide the message matters here.
+      for name in ["class", "hidden", "style"] where nodes[open[index]].attribute(name) == nil {
+        nodes[open[index]].attributes += tag.attributes.filter { $0.name == name }
+      }
+      if index == 1 { framesetOK = false }
     case "base", "basefont", "bgsound", "link", "meta", "noframes", "script", "style", "template",
       "title":
       inHead(token)
