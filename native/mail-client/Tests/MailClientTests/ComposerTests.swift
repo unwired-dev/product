@@ -2259,6 +2259,25 @@ private let sender = Draft.Sender(
     #expect(unchanged.closed)
   }
 
+  // The document cannot be read, but it cannot have this text.
+  @Test(.hangLimit) @MainActor func textTypedAfterAFailedSaveDoesNotWait() async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    let window = try await repository.open(id: draft.id, profile: "personal")
+    try edit(window, "Saved")
+    vault.loseCommitReply = true
+    vault.refuseReads = true
+    await #expect(throws: SessionFailure.locked) { try await window.save() }
+    try edit(window, "Typed on")
+    try await window.checkpoint()
+    vault.refuseReads = false
+    #expect(
+      try await DraftRepository(vault).recovered(profile: "personal").map(\.subject)
+        == ["Typed on"])
+  }
+
   @Test(.hangLimit) @MainActor func aWindowClosesWhileItsSaveIsUnconfirmed() async throws {
     let vault = DeliveryFixture()
     let repository = DraftRepository(vault, automaticSync: false)
