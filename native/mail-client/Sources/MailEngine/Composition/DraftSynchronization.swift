@@ -199,14 +199,21 @@ extension DraftRepository {
     pending = current.unconfirmed
     let known = Set(current.drafts.map(\.id) + current.synced.map(\.id))
     let pull = try await vault.pull(known: Array(known))
-    let (_, (merged, remaining, changed)) = try await update { document in
-      let drafts = document.drafts
-      let merged = try document.merge(pull)
-      return (merged, document.unconfirmed, document.drafts != drafts)
+    let merged: Merge
+    let remaining: Set<Draft.ID>
+    do {
+      (_, (merged, remaining)) = try await update { document in
+        (try document.merge(pull), document.unconfirmed)
+      }
+    } catch {
+      // Storage can have kept the change.
+      storeSharedEdits()
+      throw error
     }
     pending = remaining
     for (original, copy) in merged.moved { follow(original, to: copy) }
-    if changed { storeSharedEdits() }
+    // Even without a change, because an earlier sync can have made it without a reply.
+    storeSharedEdits()
     var published = merged.published
     // Publish preserved copies before retiring their originals.
     for write in merged.writes.sorted(by: { $0.draft != nil && $1.draft == nil }) {

@@ -104,11 +104,13 @@ public struct UnsavedDraft {
 
   /// Writes the latest edit after the checkpoints that have not finished. Without an edit, removes
   /// the record of an undone one.
-  @discardableResult func queueCheckpoint(
-    in activation: DraftRepository.Activation = DraftRepository.Activation()
-  ) throws -> Task<Void, Error> {
+  @discardableResult func queueCheckpoint(in activation: DraftRepository.Activation? = nil) throws
+    -> Task<Void, Error>
+  {
     guard !closed, !busy else { throw DraftFailure.stale }
     followPending()
+    // Without new text, this tries an earlier autosave again.
+    let activation = activation ?? DraftRepository.Activation(isRetry: timer == nil)
     timer?.cancel()
     timer = nil
     let prior = writing
@@ -191,7 +193,8 @@ public struct UnsavedDraft {
   }
 
   // An import whose file was removed ends on its own, without changing the Draft.
-  private func freeze(discarding: Bool = false) async throws {
+  /// Returns how to store the edit when the change fails, because this ends the autosave.
+  private func freeze(discarding: Bool = false) async throws -> DraftRepository.Activation {
     guard !closed, !busy, imports.isDisjoint(with: value.assets.map(\.id)) else {
       throw DraftFailure.busy
     }
@@ -199,9 +202,11 @@ public struct UnsavedDraft {
     followPending()
     assistance?.cancel()
     busy = true
+    let autosave = DraftRepository.Activation(isRetry: timer == nil)
     timer?.cancel()
     timer = nil
     _ = await writing?.result
+    return autosave
   }
 
   private func unfreeze() {
@@ -219,7 +224,7 @@ public struct UnsavedDraft {
   public func save() async throws -> DraftRevision { try await save(.allowAdoption) }
 
   package func save(_ policy: SavePolicy) async throws -> DraftRevision {
-    try await freeze()
+    let autosave = try await freeze()
     defer { unfreeze() }
     // Undo back to the stored version has no commit that could consume the old checkpoint.
     if !changed { try await repository.store(self) }
@@ -231,7 +236,7 @@ public struct UnsavedDraft {
         value, base: base, profile: profile, saving: self, policy: policy)
     } catch {
       // freeze cancelled the pending checkpoint, including one that would retire an undone edit.
-      try? await repository.store(self)
+      try? await repository.store(self, in: autosave)
       throw error
     }
     base = saved.draft
@@ -255,7 +260,7 @@ public struct UnsavedDraft {
 
   package func close(_ action: Close) async throws {
     let discarding = action == .discard || action == .empty
-    try await freeze(discarding: discarding)
+    let autosave = try await freeze(discarding: discarding)
     defer { unfreeze() }
     do {
       if discarding {
@@ -268,7 +273,7 @@ public struct UnsavedDraft {
       try await repository.abandon(self)
     } catch  where action != .saved {
       // freeze cancelled the pending checkpoint.
-      try? await repository.store(self)
+      try? await repository.store(self, in: autosave)
       throw error
     } catch {}
     closed = true
