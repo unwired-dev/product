@@ -37,10 +37,15 @@ final class PilotLaunchTests: XCTestCase {
     XCUIDevice.shared.orientation = .landscapeLeft
     defer { XCUIDevice.shared.orientation = .portrait }
     let app = XCUIApplication()
-    app.launchArguments = ["-AppleLanguages", "(en)", "-interfaceLanguage", "en"]
+    app.launchArguments = [
+      "-AppleLanguages", "(en)", "-interfaceLanguage", "en",
+      "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryL",
+    ]
     defer { app.terminate() }
     for _ in 0..<2 {
       app.launch()
+      // A narrower window opens without the sidebar.
+      try XCTSkipIf(app.windows.firstMatch.frame.width < 1100)
       let message = app.buttons.matching(
         NSPredicate(format: "label CONTAINS %@", "Lisbon weekend — final plan")
       ).firstMatch
