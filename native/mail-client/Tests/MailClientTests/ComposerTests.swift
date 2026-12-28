@@ -1896,6 +1896,26 @@ private let sender = Draft.Sender(
       try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Shared"])
   }
 
+  // Each window still needs the record when its own Save starts, so the last commit uses it up.
+  @Test(.hangLimit) @MainActor func overlappingSavesUseUpTheSharedRecord() async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    let first = try await repository.open(id: draft.id, profile: "personal")
+    let second = try await repository.open(id: draft.id, profile: "personal")
+    for window in [first, second] {
+      try edit(window, "Shared")
+      try await window.checkpoint()
+    }
+    try edit(first, "First")
+    try edit(second, "Second")
+    vault.refuseForget = true
+    vault.beforeRead = { _ = try await second.save() }
+    _ = try await first.save()
+    #expect(try await vault.recoveries().isEmpty)
+  }
+
   // Another window is still writing the undone edit of the window that closes.
   @Test(.hangLimit) @MainActor func anEmptyCloseWaitsForARunningWrite() async throws {
     let vault = DeliveryFixture()

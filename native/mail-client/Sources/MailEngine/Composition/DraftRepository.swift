@@ -68,7 +68,7 @@ struct Recovery: Codable {
     var holders: [(editor: WeakEditor, order: Int, released: Bool)]
     /// A Save has used the record up. Only its file is left.
     var consumed = false
-    /// A Save or Discard is about to use the record up, so it no longer covers other windows.
+    /// A commit is about to use the record up, so it no longer covers other windows.
     var claimed = false
 
     @MainActor init(_ editor: DraftSession, token: String) {
@@ -116,6 +116,7 @@ struct Recovery: Codable {
   // The closure may be replayed once, so it only changes the supplied document.
   func update<T>(
     consuming: String? = nil, closingEmpty: EmptyDraftClose? = nil,
+    saving editor: DraftSession? = nil,
     validating: (@MainActor () async throws -> Void)? = nil,
     _ change: (inout DraftDocument) throws -> T
   ) async throws -> (Int, T) {
@@ -124,6 +125,11 @@ struct Recovery: Codable {
       try await validating?()
       var document = opened.document
       let result = try change(&document)
+      // Other windows can take or leave the record until the commit starts.
+      let own = editor.flatMap(ownRecord)
+      var closingEmpty = closingEmpty
+      if let own { closingEmpty?.tokens.insert(own.token) }
+      let consuming = consuming ?? (closingEmpty == nil ? own?.token : nil)
       // An identical peer Save can still leave this editor's older checkpoint to consume.
       if consuming == nil && document.drafts == opened.document.drafts
         && document.synced == opened.document.synced
@@ -143,6 +149,10 @@ struct Recovery: Codable {
         readers[draft.id]?.assets.formUnion(assets)
       }
       for pending in readers.values { held.formUnion(pending.assets) }
+      if let own { stored[own.id]?.claimed = true }
+      defer {
+        if let own, stored[own.id]?.token == own.token { stored[own.id]?.claimed = false }
+      }
       do {
         let revision = try await vault.commit(
           encoded.text, expected: opened.revision, keep: encoded.keep + held,
@@ -399,13 +409,13 @@ struct Recovery: Codable {
   }
 
   func save(
-    _ edit: Draft, base: Draft, profile: String, consuming: String?,
+    _ edit: Draft, base: Draft, profile: String, saving editor: DraftSession,
     policy: DraftSession.SavePolicy
   ) async throws -> DraftRevision {
     try edit.validate()
     readers[edit.id, default: PendingReads()].count += 1
     defer { finishRead(edit.id) }
-    let (revision, saved) = try await update(consuming: consuming) { document -> Draft in
+    let (revision, saved) = try await update(saving: editor) { document -> Draft in
       guard edit.id == base.id, try vault.profile(edit.connection) == profile,
         try vault.profile(base.connection) == profile
       else { throw DraftFailure.stale }
@@ -434,11 +444,9 @@ struct Recovery: Codable {
       source: source, matchesEdit: saved.sameContent(as: edit), number: revision, draft: saved)
   }
 
-  func discard(
-    _ base: Draft, profile: String, ifLastEditor editor: DraftSession? = nil,
-    closingEmpty: EmptyDraftClose? = nil
-  ) async throws {
-    _ = try await update(closingEmpty: closingEmpty) { document in
+  func discard(_ base: Draft, profile: String, ifLastEditor editor: DraftSession?) async throws {
+    let empty = editor.map { EmptyDraftClose(id: $0.value.id, tokens: []) }
+    _ = try await update(closingEmpty: empty, saving: editor) { document in
       guard try vault.profile(base.connection) == profile else { throw DraftFailure.stale }
       // An empty Close must leave the stored base available to recover another window's edits.
       if let editor, readers[base.id] != nil || otherEditor(of: base.id, besides: editor) != nil {
@@ -570,24 +578,14 @@ struct Recovery: Codable {
     return record
   }
 
-  /// Runs a Save or Discard with the record that it can use up: the one of this window's edit,
-  /// unless another window needs it too. After a move, that can still be the old one.
-  func claimingRecord<Value>(
-    of editor: DraftSession, _ commit: (String?) async throws -> Value
-  ) async throws -> Value {
-    // Another window can still be writing this edit. Later ones leave it to this window.
-    await journaling?.value
+  /// The record that a commit of this window can use up: the one of its edit, unless another window
+  /// needs it too. After a move, that can still be the old one.
+  private func ownRecord(of editor: DraftSession) -> (id: Draft.ID, token: String)? {
     let held = records(heldBy: editor)
     let id = editor.value.id
-    guard let id = held.contains(id) ? id : held.first, var record = stored[id] else {
-      return try await commit(nil)
-    }
-    let token = record.token
+    guard let id = held.contains(id) ? id : held.first, var record = stored[id] else { return nil }
     record.holders.removeAll { $0.editor.value === editor }
-    guard neededOrders(of: record, id: id).isEmpty else { return try await commit(nil) }
-    stored[id]?.claimed = true
-    defer { if stored[id]?.token == token { stored[id]?.claimed = false } }
-    return try await commit(token)
+    return neededOrders(of: record, id: id).isEmpty ? (id, record.token) : nil
   }
 
   /// Runs one change of the recovery records at a time, so each can see what the earlier ones left.

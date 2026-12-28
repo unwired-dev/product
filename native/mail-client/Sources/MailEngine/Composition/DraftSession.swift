@@ -213,12 +213,12 @@ public struct UnsavedDraft {
     defer { unfreeze() }
     // Undo back to the stored version has no commit that could consume the old checkpoint.
     if !changed { try await repository.store(self) }
+    // Another window can still be writing this edit. Later ones leave it to this Save.
+    await repository.journaling?.value
     let saved: DraftRevision
     do {
-      saved = try await repository.claimingRecord(of: self) {
-        try await repository.save(
-          value, base: base, profile: profile, consuming: $0, policy: policy)
-      }
+      saved = try await repository.save(
+        value, base: base, profile: profile, saving: self, policy: policy)
     } catch {
       // freeze cancelled the pending checkpoint, including one that would retire an undone edit.
       try? await repository.store(self)
@@ -249,15 +249,9 @@ public struct UnsavedDraft {
       if discarding {
         // Discarding the original would leave the copy that replaced it.
         guard !pendingMoves.contains(where: { $0.0 == base }) else { throw DraftFailure.busy }
-        if action == .empty {
-          try await repository.claimingRecord(of: self) {
-            try await repository.discard(
-              base, profile: profile, ifLastEditor: self,
-              closingEmpty: (value.id, Set([$0].compactMap(\.self))))
-          }
-        } else {
-          try await repository.discard(base, profile: profile)
-        }
+        await repository.journaling?.value
+        try await repository.discard(
+          base, profile: profile, ifLastEditor: action == .empty ? self : nil)
       }
       try await repository.abandon(self)
     } catch  where action != .saved {
