@@ -153,7 +153,7 @@ public struct UnsavedDraft {
     if changed {
       try? await clearCheckpoints(keeping: edit.id, retrying: retrying)
     } else {
-      try await clearCheckpoints()
+      try await clearCheckpoints(retrying: retrying)
     }
   }
 

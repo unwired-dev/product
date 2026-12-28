@@ -1435,6 +1435,26 @@ private let sender = Draft.Sender(
     #expect(vault.beforeForget == nil && first.closed)
   }
 
+  // The retry of an undone edit only cleans up. The other window has no record of the copy yet.
+  @Test(.hangLimit) @MainActor func aRetryAfterAnUndoKeepsSharedTextFromBeforeAMove() async throws {
+    let vault = DeliveryFixture()
+    let (repository, first, second) = try await twoWindows(vault)
+    for window in [second, first] {
+      try edit(window, "Shared")
+      try await window.checkpoint()
+    }
+    repository.follow(first.base, to: first.base.copyForConflict())
+    vault.refusedTexts = ["Shared"]
+    try? await second.checkpoint()
+    vault.beforeForget = { throw SessionFailure.locked }
+    try edit(first, first.base.subject)
+    try? await first.checkpoint()
+    #expect(vault.recovery.count == 1)
+    vault.beforeForget = nil
+    try await first.retryAutosave()
+    #expect(second.changed && vault.recovery.count == 1)
+  }
+
   // Both windows typed a recorded text that is gone, so nothing is left to protect.
   @Test(.hangLimit) @MainActor func aRetryWritesWhenTheSharedRecordIsGone() async throws {
     let vault = DeliveryFixture()
