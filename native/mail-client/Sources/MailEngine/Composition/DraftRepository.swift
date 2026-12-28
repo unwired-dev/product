@@ -53,8 +53,8 @@ struct Recovery: Codable {
   private var editCount = 0
   private(set) var journaling: Task<Void, Never>?
   private var stored = [Draft.ID: StoredRecovery]()
-  /// The records of failed writes and removals. The device can lock after storage made the change,
-  /// so the file can hold any of these versions.
+  /// The records of failed writes, removals and Saves. The device can lock after storage made the
+  /// change, so the file can hold any of these versions.
   private var unconfirmed = [Draft.ID: [StoredRecovery]]()
   private var readers = [Draft.ID: PendingReads]()
   var scheduled: Task<Void, Never>?
@@ -167,7 +167,13 @@ struct Recovery: Codable {
         guard revision == opened.revision + 1 else { throw DraftFailure.invalid }
         committed?(revision, document, document.drafts != opened.document.drafts)
         return (revision, result)
-      } catch DraftFailure.stale where attempt == 0 { continue }
+      } catch DraftFailure.stale where attempt == 0 {
+        continue
+      } catch {
+        // Storage may have used the record up before the failure.
+        if let own, let record = stored[own.id] { unconfirmed[own.id, default: []].append(record) }
+        throw error
+      }
     }
     throw DraftFailure.stale
   }
@@ -475,7 +481,7 @@ struct Recovery: Codable {
         editor.closing = false
         throw error
       }
-      for id in records(heldBy: editor) { release(id) { $0 === editor } }
+      for id in Set(stored.keys).union(unconfirmed.keys) { release(id) { $0 === editor } }
     }
   }
 
@@ -486,7 +492,7 @@ struct Recovery: Codable {
   private func storeRecords(_ editor: DraftSession, in activation: Activation) async throws {
     try await storeRecord(of: editor.value.id, for: editor, in: activation)
     // After a move, the old record stays until the new one is stored.
-    for id in records(heldBy: editor) where id != editor.value.id {
+    for id in records(heldBy: editor).union(unconfirmed.keys) where id != editor.value.id {
       do { try await storeRecord(of: id, for: editor, in: activation) } catch {
         if !editor.hasEdit { throw error }
       }
@@ -504,8 +510,10 @@ struct Recovery: Codable {
     while let editor = newestEditor(of: id, besides: tried) {
       if let record = stored[id] {
         if unconfirmed[id] == nil, record.matches(editor) { break }
-        if neededOrders(of: record, id: id).contains(where: { $0 > editor.editOrder }) { break }
       }
+      let possible = [stored[id]].compactMap(\.self) + unconfirmed[id, default: []]
+      let needed = possible.flatMap { neededOrders(of: $0, id: id) }
+      if needed.contains(where: { $0 > editor.editOrder }) { break }
       let order = editor.editOrder
       tried.append((editor, order))
       // A window with an autosave due writes its edit then. One that saves or closes decides itself.
@@ -530,6 +538,13 @@ struct Recovery: Codable {
     if stored[id]?.token == record.token { stored[id] = nil }
   }
 
+  /// Waits for the running changes, and finds out what a commit of this window can use up.
+  func confirmRecords() async throws {
+    try await serially { [self] in
+      for id in unconfirmed.keys { await confirmRecord(of: id) }
+    }
+  }
+
   /// Finds out which version the file holds after a failed change. It stays unconfirmed while the
   /// file cannot be read, and the next checkpoint then writes its edit again.
   private func confirmRecord(of id: Draft.ID) async {
@@ -543,6 +558,7 @@ struct Recovery: Codable {
     guard token != stored[id]?.token else { return }
     stored[id] = changes.last { $0.version.sameContent(as: file.version) }
     stored[id]?.token = token
+    stored[id]?.claimed = false
   }
 
   private func newestEditor(
@@ -570,13 +586,17 @@ struct Recovery: Codable {
   }
 
   private func release(_ id: Draft.ID, where finished: (DraftSession) -> Bool) {
-    guard var record = stored[id] else { return }
-    for index in record.holders.indices {
-      if let holder = record.holders[index].editor.value, finished(holder) {
-        record.holders[index].released = true
+    func released(_ record: StoredRecovery) -> StoredRecovery {
+      var record = record
+      for index in record.holders.indices {
+        if let holder = record.holders[index].editor.value, finished(holder) {
+          record.holders[index].released = true
+        }
       }
+      return record
     }
-    stored[id] = record
+    stored[id] = stored[id].map(released)
+    unconfirmed[id] = unconfirmed[id]?.map(released)
   }
 
   /// The places of the edits that still need this record.

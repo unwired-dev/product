@@ -1960,6 +1960,91 @@ private let sender = Draft.Sender(
       try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Kept"])
   }
 
+  // Nobody can read yet whether storage took the newest edit.
+  @Test(.hangLimit) @MainActor func anOlderEditDoesNotReplaceOneWithoutAReply() async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    let older = try await repository.open(id: draft.id, profile: "personal")
+    let newer = try await repository.open(id: draft.id, profile: "personal")
+    try edit(older, "Older")
+    try await older.checkpoint()
+    vault.refuseRecoveries = true
+    vault.loseRecordReply = true
+    try edit(newer, "Newest")
+    try? await newer.checkpoint()
+    vault.refusedTexts = ["Newest"]
+    try? await older.checkpoint()
+    vault.refuseRecoveries = false
+    #expect(
+      try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Newest"])
+  }
+
+  // The Save used up the record, but the device locked before the reply.
+  @Test(.hangLimit) @MainActor func anEditIsStoredAfterASaveWithoutAReply() async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    let window = try await repository.open(id: draft.id, profile: "personal")
+    let other = try await repository.open(id: draft.id, profile: "personal")
+    try edit(window, "Shared")
+    try await window.checkpoint()
+    try edit(window, "Saved")
+    try edit(other, "Shared")
+    vault.loseCommitReply = true
+    await #expect(throws: SessionFailure.locked) { try await window.save() }
+    try await other.checkpoint()
+    #expect(
+      try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Shared"])
+  }
+
+  // The Save makes a conflict copy, so nothing else visits the original's record again. The record
+  // exists without a reply when the Save starts, and its later removal fails.
+  @Test(.hangLimit) @MainActor func aSaveUsesUpARecordWithoutAReply() async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    let window = try await repository.open(id: draft.id, profile: "personal")
+    let other = try await repository.open(id: draft.id, profile: "personal")
+    try edit(other, "Other")
+    _ = try await other.save()
+    try await other.close()
+    vault.refuseRecoveries = true
+    vault.loseRecordReply = true
+    try edit(window, "First")
+    try? await window.checkpoint()
+    vault.refuseRecoveries = false
+    try edit(window, "Saved")
+    vault.refuseForget = true
+    #expect(try await window.save().draft.id != draft.id)
+    #expect(try await vault.recoveries().isEmpty)
+  }
+
+  // The record can be read only after the Save.
+  @Test(.hangLimit) @MainActor func aCloseRemovesARecordWithoutAReply() async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    let window = try await repository.open(id: draft.id, profile: "personal")
+    let other = try await repository.open(id: draft.id, profile: "personal")
+    try edit(other, "Other")
+    _ = try await other.save()
+    try await other.close()
+    vault.refuseRecoveries = true
+    vault.loseRecordReply = true
+    try edit(window, "First")
+    try? await window.checkpoint()
+    try edit(window, "Saved")
+    _ = try await window.save()
+    vault.refuseRecoveries = false
+    try await window.close()
+    #expect(vault.recovery.isEmpty)
+  }
+
   // The first record of a Draft is written without a reply, and the window undoes its edit.
   @Test(.hangLimit) @MainActor func aFirstRecordWithoutAReplyIsRemovedWithItsEdit() async throws {
     let vault = DeliveryFixture()
@@ -2307,7 +2392,7 @@ private let sender = Draft.Sender(
     _ action: ComposerModel.Action, replaced: Bool
   ) async throws {
     let vault = DraftFixture()
-    let model = try await openComposer(vault)
+    let model = try await openComposer(vault, automaticSync: false)
     model.edit { $0.subject = "Edited" }
     try await model.session.checkpoint()
     model.edit { $0.subject = "Edited again" }
@@ -2327,10 +2412,11 @@ private let sender = Draft.Sender(
         == (action == .save ? ["Edited again"] : []))
   }
 
+  // A sync's commit would take the failure that is meant for the Discard.
   @Test(arguments: [false, true]) @MainActor
   func failedDiscardOffersTheLastCheckpoint(replaced: Bool) async throws {
     let vault = DraftFixture()
-    let model = try await openComposer(vault)
+    let model = try await openComposer(vault, automaticSync: false)
     model.edit { $0.subject = "Checkpointed" }
     try await model.session.checkpoint()
     let repository = replaced ? DraftRepository(vault) : model.session.repository

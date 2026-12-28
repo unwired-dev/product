@@ -214,7 +214,7 @@ public struct UnsavedDraft {
     // Undo back to the stored version has no commit that could consume the old checkpoint.
     if !changed { try await repository.store(self) }
     // Another window can still be writing this edit. Later ones leave it to this Save.
-    await repository.journaling?.value
+    try await repository.confirmRecords()
     let saved: DraftRevision
     do {
       saved = try await repository.save(
@@ -249,7 +249,7 @@ public struct UnsavedDraft {
       if discarding {
         // Discarding the original would leave the copy that replaced it.
         guard !pendingMoves.contains(where: { $0.0 == base }) else { throw DraftFailure.busy }
-        await repository.journaling?.value
+        try await repository.confirmRecords()
         try await repository.discard(
           base, profile: profile, ifLastEditor: action == .empty ? self : nil)
       }

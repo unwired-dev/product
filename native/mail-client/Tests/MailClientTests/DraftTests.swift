@@ -23,6 +23,8 @@ import Testing
   /// The next change of a recovery record is stored, but the device locks before the reply.
   var loseRecordReply = false
   var refuseRecoveries = false
+  /// The next commit is stored, but the device locks before the reply.
+  var loseCommitReply = false
   var stale = false
   var retained: [String] = []
   var beforeRead: (() async throws -> Void)?
@@ -75,6 +77,10 @@ import Testing
     self.document = document
     retained = keep
     revision += 1
+    if loseCommitReply {
+      loseCommitReply = false
+      throw SessionFailure.locked
+    }
     return revision
   }
 
