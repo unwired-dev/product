@@ -28,11 +28,8 @@ final class PilotSettingsTextSizeTests: XCTestCase {
   @MainActor private func measureAlias(at textSize: String) -> (address: CGFloat, line: CGFloat) {
     let app = launch("alias", at: textSize)
     defer { app.terminate() }
-    let row = app.buttons["Email Accounts"]
-    row.tap()
+    app.buttons["Email Accounts"].tap()
     let open = app.buttons["Verify…"]
-    // A tap while Settings still opens can be lost.
-    if !open.waitForExistence(timeout: 5), row.exists, row.isHittable { row.tap() }
     XCTAssertTrue(open.waitForExistence(timeout: 10))
     open.tap()
     let field = app.textFields["Address"]
@@ -89,6 +86,15 @@ final class PilotSettingsTextSizeTests: XCTestCase {
     ]
     app.launch()
     XCTAssertTrue(app.buttons["Email Accounts"].waitForExistence(timeout: 20))
+    // Settings slides in. A tap or a measurement misses its target until the screen is still.
+    var last = Data()
+    for _ in 0..<20 {
+      let screen = XCUIScreen.main.screenshot().pngRepresentation
+      if screen == last { return app }
+      last = screen
+      Thread.sleep(forTimeInterval: 0.5)
+    }
+    XCTFail("Settings did not stop moving")
     return app
   }
 
