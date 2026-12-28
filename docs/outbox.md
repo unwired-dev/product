@@ -377,6 +377,10 @@ sidebar row follows Sent while a message waits, and hides its count while it is 
 (owner decisions of 19 December 2026,
 [#4382](https://github.com/unwired-dev/product/issues/4382)).
 
+When storage refuses an action, its notice offers Try Again only while the message is in a
+list that could be read. If the Outbox cannot be read, the list's own Try Again reads it
+again and never repeats the action.
+
 On iPhone and iPad the same model gives each message the same actions and questions
 ([#4688](https://github.com/unwired-dev/product/issues/4688)). An iPhone row has them under
 its words. An iPad message opens in the reader, as on the Mac, and only Undo is in its
