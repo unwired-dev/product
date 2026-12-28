@@ -2046,9 +2046,9 @@ private let sender = Draft.Sender(
   }
 
   // Nobody can read yet that storage took the edit of both windows. One of them types on, and the
-  // other one can write the shared edit again before it saves.
-  @Test(.hangLimit, arguments: [false, true]) @MainActor
-  func aSaveKeepsASharedRecordWithoutAReply(writtenAgain: Bool) async throws {
+  // other one can write the shared edit again before it saves, with or without a reply.
+  @Test(.hangLimit, arguments: [(false, false), (true, false), (true, true)]) @MainActor
+  func aSaveKeepsASharedRecordWithoutAReply(writtenAgain: Bool, reply: Bool) async throws {
     let vault = DeliveryFixture()
     let repository = DraftRepository(vault, automaticSync: false)
     let draft = sender.message()
@@ -2064,11 +2064,11 @@ private let sender = Draft.Sender(
     try? await first.checkpoint()
     vault.refusedTexts = ["Typed on"]
     try edit(first, "Typed on")
-    try? await first.checkpoint()
     if writtenAgain {
-      vault.loseRecordReply = true
+      vault.loseRecordReply = !reply
       try? await second.checkpoint()
     }
+    try? await first.checkpoint()
     vault.refuseRecoveries = false
     try edit(second, "Saved")
     _ = try await second.save()

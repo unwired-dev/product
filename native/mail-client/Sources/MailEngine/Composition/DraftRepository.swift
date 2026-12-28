@@ -171,10 +171,7 @@ struct Recovery: Codable {
         continue
       } catch {
         // Storage may have used the record up before the failure.
-        if let own, var record = stored[own.id] {
-          record.claimed = false
-          unconfirmed[own.id, default: []].append(record)
-        }
+        if let own, let record = stored[own.id] { unconfirmed[own.id, default: []].append(record) }
         throw error
       }
     }
@@ -666,7 +663,7 @@ struct Recovery: Codable {
   /// The record that a commit of this window can use up: the one of its edit, unless another window
   /// needs it too. After a move, that can still be the old one.
   private func ownRecord(of editor: DraftSession) -> (id: Draft.ID, token: String)? {
-    let held = records(heldBy: editor).filter { stored[$0] != nil }
+    let held = records(heldBy: editor)
     let id = editor.value.id
     guard let id = held.contains(id) ? id : held.first, var record = stored[id] else { return nil }
     record.holders.removeAll { $0.editor.value === editor }
