@@ -105,11 +105,17 @@ public struct UnsavedDraft {
     let due = timer != nil
     collectText?()
     // A due autosave writes the collected text too.
-    return !due && changed
+    guard !due, changed else { return false }
+    // Collected text is not new typing. The retry writes it.
+    timer?.cancel()
+    timer = nil
+    return true
   }
 
   func checkpoint(retrying: Bool) async throws {
     guard !closed, !busy else { throw DraftFailure.stale }
+    // Typing since the retry began has its own autosave.
+    if retrying, timer != nil { return }
     followPending()
     timer?.cancel()
     timer = nil

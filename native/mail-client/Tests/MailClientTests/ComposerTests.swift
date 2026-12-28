@@ -1094,8 +1094,8 @@ private let sender = Draft.Sender(
 
   /// What an activation does for this window alone.
   @MainActor private func retryAutosave(_ window: DraftSession) async throws {
-    for window in await window.repository.editorsToRetry([window]) {
-      try await window.checkpoint(retrying: true)
+    for editor in await window.repository.editorsToRetry() where editor === window {
+      try await editor.checkpoint(retrying: true)
     }
   }
 
@@ -1529,6 +1529,47 @@ private let sender = Draft.Sender(
     // Time for the retries to write.
     try await Task.sleep(for: .seconds(0.5))
     #expect(try await recovered(vault) == ["Shared"])
+  }
+
+  @Test(.hangLimit) @MainActor func retriesKnowTheTextOfAnEditorOpenedMeanwhile() async throws {
+    let vault = DeliveryFixture()
+    let (repository, first, second) = try await twoWindows(vault)
+    try edit(first, "Shared")
+    try await first.checkpoint()
+    vault.refusedTexts = ["Latest"]
+    try edit(first, "Latest")
+    try? await first.checkpoint()
+    vault.refusedTexts = []
+    try edit(second, "Undone")
+    try edit(second, second.base.subject)
+    repository.retryAutosaves()
+    // The retries wait for the cleanup of the undo now.
+    try await Task.sleep(for: .seconds(0.1))
+    let third = try await repository.open(id: first.value.id, profile: "personal")
+    third.collectText = { try? edit(third, "Shared") }
+    while let cleanup = second.cleanup { await cleanup.value }
+    // Time for the retries to write.
+    try await Task.sleep(for: .seconds(0.5))
+    #expect(try await recovered(vault) == ["Shared"])
+    #expect(third.value.subject == "Shared")
+  }
+
+  // New typing has its own autosave, which may replace the record of another window.
+  @Test(.hangLimit) @MainActor func aRetryKeepsTheAutosaveOfNewTyping() async throws {
+    let vault = DeliveryFixture()
+    let (repository, first, second) = try await twoWindows(vault)
+    try edit(first, "Other")
+    try await first.checkpoint()
+    let token = vault.recovery[first.value.id]?.token
+    vault.refusedTexts = ["Refused"]
+    try edit(second, "Refused")
+    try? await second.checkpoint()
+    let editors = await repository.editorsToRetry()
+    #expect(editors.contains { $0 === second })
+    try edit(second, "New typing")
+    try await second.checkpoint(retrying: true)
+    try await waitUntil { vault.recovery[first.value.id]?.token != token }
+    #expect(try await recovered(vault) == ["New typing"])
   }
 
   // Both windows typed a recorded text that is gone, so nothing is left to protect.
