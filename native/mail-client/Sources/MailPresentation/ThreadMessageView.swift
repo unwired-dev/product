@@ -91,9 +91,9 @@ struct ThreadMessageView<Document: View>: View {
     }
     .onChange(of: message.fallback) { model.followFallback(of: message) }
     .onChange(of: model.remoteImages(for: message)) { model.follow($1) }
-    // The notice is gone once the files load, so the message says so.
+    // The notice is gone once the files load, so a message on the screen says so.
     .onChange(of: message.loadingAttachments) {
-      guard message.body != nil else { return }
+      guard message.visible, message.body != nil else { return }
       let key =
         $1 ? "listLoading" : message.attachmentFailure == nil ? "listLoaded" : "listFailed"
       AccessibilityNotification.Announcement(catalog.text("attachment." + key)).post()

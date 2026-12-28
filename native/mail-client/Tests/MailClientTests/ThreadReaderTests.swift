@@ -977,9 +977,9 @@
       #expect(await gmail.bodyRequests == requests + 1)
     }
 
-    // The mailbox comes back while Try Again still waits for a request that then fails.
-    @Test(.hangLimit) @MainActor func aReconnectDuringAFailingRetryLoadsMissingFiles() async throws
-    {
+    // The mailbox comes back while the first read, or Try Again, waits for a request that then fails.
+    @Test(.hangLimit, arguments: [true, false]) @MainActor
+    func aReconnectDuringAFailingReadLoadsMissingFiles(first: Bool) async throws {
       let gmail = Gmail(count: 1)
       let (model, worker, observing) = try await reader(
         of: gmail, opening: "1", transfer: ImageServer(image: Data())
@@ -993,34 +993,40 @@
         await gmail.failRequests(.unavailable)
       }
       defer { observing.cancel() }
-      let open = try #require(model.open)
+      var open = try #require(model.open)
       try await waitUntil { open.body != nil }
       await #expect(throws: MailboxFailure.unavailable) { try await worker.refresh() }
       try await waitUntil { model.snapshot?.coverage.first?.syncFailure == .unavailable }
-      await gmail.supplyMessage(
-        """
+      let listed = """
         {"id":"1","threadId":"conversation","payload":{"mimeType":"multipart/mixed","parts":[
           {"mimeType":"text/plain","body":{"size":2,"data":"SGk"}},
           {"mimeType":"application/pdf","filename":"plan.pdf","body":{"size":3,"attachmentId":"file"}}
         ]}}
-        """)
+        """
       let request = Gate()
       defer { request.open() }
-      await gmail.beforeBody {
-        try await request.hold()
-        throw MailboxFailure.unavailable
+      await gmail.beforeReply {
+        try? await request.hold()
+        await gmail.supplyMessage("{}")
+        await gmail.beforeReply { await gmail.supplyMessage(listed) }
       }
-      model.loadAttachments(of: open)
-      await request.entered()
       await gmail.failRequests(nil)
+      if first {
+        model.select(nil)
+        model.select(open.id)
+        open = try #require(model.open)
+      } else {
+        model.loadAttachments(of: open)
+      }
+      await request.entered()
       // Older mail would wait for the held read.
       try await worker.refresh(allowBackfill: { false })
       try await waitUntil {
         model.snapshot?.coverage.first.map { $0.syncFailure == nil && !$0.refreshing } == true
       }
-      #expect(open.loadingAttachments)
+      #expect(open.loadingAttachments != first)
       request.open()
-      try await waitUntil { !open.loadingAttachments }
+      try await waitUntil { open.body != nil && !open.loadingAttachments }
       #expect(model.attachmentFailure(of: open) == nil)
       #expect(open.presentation?.attachments.map(\.name) == ["plan.pdf"])
     }

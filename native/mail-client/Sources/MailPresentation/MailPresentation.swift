@@ -658,8 +658,8 @@ import Observation
         unreachable.insert(status.scope)
       } else if !status.refreshing, unreachable.remove(status.scope) != nil {
         for message in thread where message.id.thread.scope == status.scope {
-          // A request from before may still fail, so this one follows it.
-          if message.loadingAttachments {
+          // A request from before may still fail, so another one follows it.
+          if message.turn == .reading {
             message.reloadsAttachments = true
           } else {
             loadAttachments(of: message)
@@ -673,7 +673,6 @@ import Observation
   func loadAttachments(of message: ThreadMessage) {
     guard message.attachmentFailure != nil, !message.loadingAttachments else { return }
     message.loadingAttachments = true
-    message.reloadsAttachments = false
     load(message)
   }
 
@@ -688,11 +687,15 @@ import Observation
     let rereads = message.loadingAttachments
     message.failed = false
     message.outdated = false
+    message.reloadsAttachments = false
     message.reading?.cancel()
     message.turn = .reading
     message.reading = Task { [weak self] in
       defer {
-        if !Task.isCancelled { message.turn = nil }
+        if !Task.isCancelled {
+          message.turn = nil
+          if message.reloadsAttachments { self?.loadAttachments(of: message) }
+        }
         self?.readNext()
       }
       do {
@@ -774,7 +777,7 @@ import Observation
     message.loadingAttachments = false
     message.attachmentFailure =
       failure == .authorizationRequired ? .authorizationRequired : .unavailable
-    if message.reloadsAttachments { return loadAttachments(of: message) }
+    if message.reloadsAttachments { return }
     let row = message === open ? selected : message.row
     if let reader = message.presentation, reader.revision != row?.readerRevision { load(message) }
   }
@@ -1302,7 +1305,7 @@ import Observation
   /// Why the list of its files is missing, while its text is shown.
   fileprivate(set) var attachmentFailure: MailboxFailure?
   fileprivate(set) var loadingAttachments = false
-  /// The mailbox came back during that load, so one more follows if it fails.
+  /// The mailbox came back while the message was read, so files still missing load once more.
   @ObservationIgnored fileprivate var reloadsAttachments = false
   /// Counts reads of the message, so its views retry what an outdated reader refused.
   fileprivate(set) var readings = 0
