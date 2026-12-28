@@ -97,17 +97,18 @@ public struct UnsavedDraft {
   // forgetting an edit undone while its checkpoint was still writing.
   public func checkpoint() async throws { try await checkpoint(retrying: false) }
 
-  /// Tries a refused autosave again when the Mac app becomes active.
-  func retryAutosave() async throws {
-    // After an undo, the due autosave only cleans up. Wait for it, so it cannot write new text.
-    while !closed, !busy, !changed, let timer { await timer.value }
+  /// The due autosave of an undone edit. It only cleans up.
+  var cleanup: Task<Void, Never>? { closed || busy || changed ? nil : timer }
+
+  /// Takes the text of the editor. Returns whether this window has to retry its autosave.
+  func collectForRetry() -> Bool {
     let due = timer != nil
     collectText?()
-    // That autosave writes the collected text too.
-    if !due, changed { try await checkpoint(retrying: true) }
+    // A due autosave writes the collected text too.
+    return !due && changed
   }
 
-  private func checkpoint(retrying: Bool) async throws {
+  func checkpoint(retrying: Bool) async throws {
     guard !closed, !busy else { throw DraftFailure.stale }
     followPending()
     timer?.cancel()

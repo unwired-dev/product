@@ -1092,6 +1092,13 @@ private let sender = Draft.Sender(
     try window.edit(draft)
   }
 
+  /// What an activation does for this window alone.
+  @MainActor private func retryAutosave(_ window: DraftSession) async throws {
+    for window in await window.repository.editorsToRetry([window]) {
+      try await window.checkpoint(retrying: true)
+    }
+  }
+
   @MainActor private func recovered(_ vault: DraftFixture) async throws -> [String] {
     try await DraftRepository(vault).recovered(profile: "personal").map(\.subject)
   }
@@ -1112,7 +1119,7 @@ private let sender = Draft.Sender(
     try edit(second, "Temporary")
     await #expect(throws: SessionFailure.locked) { try await second.checkpoint() }
     vault.refusedTexts = []
-    try await second.retryAutosave()
+    try await retryAutosave(second)
     #expect(try await recovered(vault) == ["Unique"])
     try edit(second, second.base.subject)
     try await second.checkpoint()
@@ -1141,13 +1148,13 @@ private let sender = Draft.Sender(
           try await waitUntil { !vault.recovery.isEmpty }
         }
       }
-      try await second.retryAutosave()
+      try await retryAutosave(second)
       try await writing.value
     } else {
       vault.afterRecoveries = {
         vault.afterRecoveries = { try await first.checkpoint() }
       }
-      try await second.retryAutosave()
+      try await retryAutosave(second)
     }
     #expect(vault.beforeJournal == nil && vault.afterRecoveries == nil)
     #expect(try await recovered(vault) == ["Typed"])
@@ -1161,7 +1168,7 @@ private let sender = Draft.Sender(
     try await first.checkpoint()
     let token = vault.recovery[first.value.id]?.token
     try edit(second, "Typed")
-    try await second.retryAutosave()
+    try await retryAutosave(second)
     try await waitUntil { vault.recovery[first.value.id]?.token != token }
     #expect(try await recovered(vault) == ["Typed"])
   }
@@ -1180,7 +1187,7 @@ private let sender = Draft.Sender(
     model.edit { $0.subject = "Undone" }
     model.edit { $0.subject = subject }
     model.editor.view.string = "Last input"
-    try await second.retryAutosave()
+    try await retryAutosave(second)
     #expect(model.draft.body.text == "Last input")
     // Longer than an autosave takes.
     try await Task.sleep(for: .seconds(2.5))
@@ -1213,7 +1220,7 @@ private let sender = Draft.Sender(
       try? await second.checkpoint()
     }
     vault.refusedTexts = []
-    try await first.retryAutosave()
+    try await retryAutosave(first)
     #expect(vault.afterRecoveries == nil && first.value.id == copy.id)
     #expect(try await recovered(vault) == ["Shared"])
   }
@@ -1227,7 +1234,7 @@ private let sender = Draft.Sender(
     try edit(first, "Superseded")
     try? await first.checkpoint()
     vault.loseJournalReply = true
-    await #expect(throws: SessionFailure.locked) { try await first.retryAutosave() }
+    await #expect(throws: SessionFailure.locked) { try await retryAutosave(first) }
     #expect(vault.recovery.count == 1)
     if saved {
       try edit(second, "Other")
@@ -1259,7 +1266,7 @@ private let sender = Draft.Sender(
     try edit(first, "Latest")
     try? await first.checkpoint()
     vault.refusedTexts = []
-    try await first.retryAutosave()
+    try await retryAutosave(first)
     #expect(try await recovered(vault) == [replaced ? "Other" : "Latest"])
   }
 
@@ -1279,7 +1286,7 @@ private let sender = Draft.Sender(
     try edit(first, "Latest")
     try? await first.checkpoint()
     vault.refusedTexts = []
-    try await first.retryAutosave()
+    try await retryAutosave(first)
     #expect(try await recovered(vault) == ["Same"])
   }
 
@@ -1296,7 +1303,7 @@ private let sender = Draft.Sender(
     try? await first.checkpoint()
     #expect(vault.afterRecoveries == nil)
     vault.refusedTexts = []
-    try await first.retryAutosave()
+    try await retryAutosave(first)
     #expect(try await recovered(vault) == ["Latest"])
   }
 
@@ -1329,7 +1336,7 @@ private let sender = Draft.Sender(
     try edit(first, "Meeting tomorrow")
     try? await first.checkpoint()
     vault.refusedTexts = []
-    try await first.retryAutosave()
+    try await retryAutosave(first)
     #expect(try await recovered(vault).sorted() == ["Meeting", "Meeting tomorrow"])
   }
 
@@ -1340,7 +1347,7 @@ private let sender = Draft.Sender(
     vault.loseJournalReply = true
     try edit(first, "Shared")
     try? await first.checkpoint()
-    try await first.retryAutosave()
+    try await retryAutosave(first)
     vault.refusedTexts = ["Shared"]
     try edit(second, "Shared")
     try? await second.checkpoint()
@@ -1371,7 +1378,7 @@ private let sender = Draft.Sender(
     try? await second.checkpoint()
     #expect(first.value.id != copy.id && second.value.id == copy.id)
     vault.refusedTexts = ["Shared"]
-    try await first.retryAutosave()
+    try await retryAutosave(first)
     #expect(vault.recovery.values.map(\.document).filter { $0.contains("Shared") }.count == 1)
   }
 
@@ -1398,7 +1405,7 @@ private let sender = Draft.Sender(
     try edit(second, "Only second")
     try? await second.checkpoint()
     vault.refusedTexts = []
-    try await second.retryAutosave()
+    try await retryAutosave(second)
     #expect(vault.recovery.values.map(\.document).filter { $0.contains("Shared") }.count == 1)
   }
 
@@ -1419,7 +1426,7 @@ private let sender = Draft.Sender(
     try edit(first, "Only first")
     try? await first.checkpoint()
     vault.refusedTexts = []
-    try await first.retryAutosave()
+    try await retryAutosave(first)
     #expect(try await recovered(vault) == ["Shared"])
   }
 
@@ -1451,7 +1458,7 @@ private let sender = Draft.Sender(
     try? await first.checkpoint()
     #expect(vault.recovery.count == 1)
     vault.beforeForget = nil
-    try await first.retryAutosave()
+    try await retryAutosave(first)
     #expect(second.changed && vault.recovery.count == 1)
   }
 
@@ -1466,7 +1473,7 @@ private let sender = Draft.Sender(
     }
     try edit(first, first.base.subject)
     if typed { first.collectText = { try? edit(first, "Typed") } }
-    try await first.retryAutosave()
+    try await retryAutosave(first)
     #expect(first.changed == typed)
     // Longer than an autosave takes.
     try await Task.sleep(for: .seconds(2.5))
@@ -1491,7 +1498,7 @@ private let sender = Draft.Sender(
     // The editor has the text already. It reports only a change that the retry did not collect.
     let report = { if first.value.subject != "Shared" { try? edit(first, "Shared") } }
     first.collectText = report
-    let retry = Task { try await first.retryAutosave() }
+    let retry = Task { try await retryAutosave(first) }
     // Shorter than an autosave takes.
     try await Task.sleep(for: .seconds(0.5))
     report()
@@ -1501,6 +1508,26 @@ private let sender = Draft.Sender(
     try edit(second, "Different")
     _ = try await second.save()
     #expect(first.changed)
+    #expect(try await recovered(vault) == ["Shared"])
+  }
+
+  // The other window waits for the cleanup of an undo, and only its editor has the shared text.
+  @Test(.hangLimit) @MainActor func retriesKnowTheTextOfEveryEditor() async throws {
+    let vault = DeliveryFixture()
+    let (repository, first, second) = try await twoWindows(vault)
+    try edit(first, "Shared")
+    try await first.checkpoint()
+    vault.refusedTexts = ["Latest"]
+    try edit(first, "Latest")
+    try? await first.checkpoint()
+    vault.refusedTexts = []
+    try edit(second, "Undone")
+    try edit(second, second.base.subject)
+    second.collectText = { try? edit(second, "Shared") }
+    repository.retryAutosaves()
+    try await waitUntil { second.value.subject == "Shared" }
+    // Time for the retries to write.
+    try await Task.sleep(for: .seconds(0.5))
     #expect(try await recovered(vault) == ["Shared"])
   }
 
@@ -1524,8 +1551,8 @@ private let sender = Draft.Sender(
     try edit(second, "Two")
     try? await second.checkpoint()
     vault.refusedTexts = []
-    try await first.retryAutosave()
-    try await second.retryAutosave()
+    try await retryAutosave(first)
+    try await retryAutosave(second)
     #expect(vault.recovery.values.map(\.document).filter { $0.contains("One") }.count == 1)
   }
 
@@ -1540,7 +1567,7 @@ private let sender = Draft.Sender(
     vault.journalFailures = [SessionFailure.locked]
     try edit(first, "Latest")
     try? await first.checkpoint()
-    try await first.retryAutosave()
+    try await retryAutosave(first)
     #expect(try await recovered(vault) == [shared ? "Earlier" : "Latest"])
   }
 

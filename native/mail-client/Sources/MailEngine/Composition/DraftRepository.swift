@@ -445,9 +445,18 @@ struct Recovery: Codable {
 
   /// Tries again the autosaves that storage refused, in every open composer.
   func retryAutosaves() {
-    for editor in editors.compactMap(\.value) where !editor.closed {
-      Task { try? await editor.retryAutosave() }
+    Task {
+      for editor in await editorsToRetry(editors.compactMap(\.value)) {
+        Task { try? await editor.checkpoint(retrying: true) }
+      }
     }
+  }
+
+  /// Collects the text of every editor before the first retry, because a retry must know what the
+  /// other windows have. A cleanup that is still due must not write that text, so wait for it.
+  func editorsToRetry(_ open: [DraftSession]) async -> [DraftSession] {
+    while let cleanup = open.lazy.compactMap(\.cleanup).first { await cleanup.value }
+    return open.filter { !$0.closed && $0.collectForRetry() }
   }
 
   func otherEditor(of id: Draft.ID, besides editor: DraftSession, holding correction: Draft? = nil)
