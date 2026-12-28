@@ -168,7 +168,9 @@ and [Mac host](../../apps/apple/macOS/MacSetup.swift) present registration.
 On Mac, [the launch decision](../../native/mail-client/Sources/MailPresentation/MacRegistration.swift)
 uses the saved registration independently of Inbox workers. Only an empty
 registration starts at Welcome, also after sign-out. From there, Settings offers only
-Privacy & Data with the [error reporting](telemetry.md#swift-client) choice. A failed read offers Retry, and a pending
+Privacy & Data with the [error reporting](telemetry.md#swift-client) choice. A failed read shows its cause
+and code with **Try Again**, and [separate storage](../private-inbox-storage.md#failure-behavior)
+when the installation did not open. A pending
 removal resumes only that operation, without Settings. One Inbox window owns setup and presents
 Apple or Google sign-in. A Pending Device can check for approval or use its
 Recovery Key. If its saved sign-in stops renewing, the same provider can

@@ -47,13 +47,14 @@ backend and Google client as the previous build. **Try Again** retries the
 original store. Do not delete the app. Deleting its files can destroy unsent
 mail without clearing the Keychain registration.
 
-On iPhone and iPad, **Use Separate Storage** is available after a failed open
-and before a writer is admitted. Confirming starts sign-in in a separate
-directory with separate Keychain services. The app clears prior notifications and the badge
+**Use Separate Storage** is available after a failed open and before a writer is
+admitted. Confirming starts sign-in in a separate directory with separate
+Keychain services; the Mac goes straight to sign-in, without Welcome. The app clears prior notifications and the badge
 when switching and when reopening separate storage signed out after an Expo
 rollback. Each store keeps its own per-Profile **Badge and sound** choices.
 Startup clears temporary exports and previews from both stores, including after
-a rollback. The original account, Drafts and Outbox stay in place. The new store cannot display or send those messages.
+a rollback. On Mac, a running process that owns the other store keeps its own
+files, and clears them at its next launch. The original account, Drafts and Outbox stay in place. The new store cannot display or send those messages.
 Check Sent before sending again. The decision persists across launches. A
 compatible legacy build still opens the original store, including its pending
 sends. Never restore an old queue over the new one.

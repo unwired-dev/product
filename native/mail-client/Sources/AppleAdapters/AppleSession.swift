@@ -30,10 +30,8 @@ import PrivateInbox
             }
           }))
     } catch {
-      #if os(iOS)
-        if error is SessionVault.OpeningError { throw StartupFailure.keychain }
-      #endif
       switch error {
+      case is SessionVault.OpeningError: throw StartupFailure.keychain
       case is RegistrationError: throw StartupFailure.registration
       case is PrivateInboxError, is CocoaError, is DecodingError: throw StartupFailure.storage
       default: throw StartupFailure.unexpected
@@ -41,13 +39,11 @@ import PrivateInbox
     }
   }
 
-  #if os(iOS)
-    public static var canSeparate: Bool { SessionVault.canSeparate }
+  public static var canSeparate: Bool { SessionVault.canSeparate }
 
-    public static func useSeparateStorage() async throws {
-      do { try await SessionVault.useSeparateStorage() } catch { throw StartupFailure.keychain }
-    }
-  #endif
+  public static func useSeparateStorage() async throws {
+    do { try await SessionVault.useSeparateStorage() } catch { throw StartupFailure.keychain }
+  }
 
   public static func handleRedirect(_ url: URL) -> Bool {
     SessionVault.handleGoogleRedirect(url)

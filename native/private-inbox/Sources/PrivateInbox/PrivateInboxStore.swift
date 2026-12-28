@@ -186,6 +186,15 @@ public final class PrivateInboxStore: Sendable {
       urls.append(URL.cachesDirectory.appending(path: "Print", directoryHint: .isDirectory))
     #endif
     try startupTransaction { try removeURLs(urls) }
+    #if os(macOS)
+      // Another process can still own the other installation, and clears it at its own launch.
+      if let other = staging.other, FileManager.default.fileExists(atPath: other.directory.path),
+        let lock = try? other.takeOwnership()
+      {
+        defer { try? lock.close() }
+        try removeURLs([other.mailExportStaging, other.attachments])
+      }
+    #endif
   }
 
   // On iOS the store queue is the only writer during startup. There is nothing to lock before

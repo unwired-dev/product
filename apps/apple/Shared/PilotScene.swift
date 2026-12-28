@@ -298,6 +298,8 @@ import SwiftUI
         adapter = opened
         #if os(iOS)
           mobile.startupFailure = nil
+        #else
+          startupFailure = nil
         #endif
         coordinator = SessionCoordinator(opened, waits: gmailWaits)
         // An inactive app tries again at its next activation or push instead.
@@ -313,6 +315,8 @@ import SwiftUI
         #if os(iOS)
           guard UIApplication.shared.isProtectedDataAvailable else { mobile.lock(); return }
           mobile.openFailed(failure, signedOut: signedOut)
+        #else
+          startupFailure = failure
         #endif
         Self.logger.error("Could not open installation: \(failure.rawValue, privacy: .public)")
         reporting.record(SessionFailure.unavailable)
@@ -331,6 +335,24 @@ import SwiftUI
           guard adapter == nil else { return }
           guard UIApplication.shared.isProtectedDataAvailable else { mobile.lock(); return }
           mobile.openFailed(.keychain, signedOut: mobile.state == .signedOut(nil))
+          reporting.record(SessionFailure.unavailable)
+        }
+      }
+    #else
+      /// Why the installation did not open. The next attempt replaces it when it ends.
+      private(set) var startupFailure: AppleSession.StartupFailure?
+
+      func useSeparateStorage() async {
+        guard adapter == nil, startupFailure != nil else { return }
+        do {
+          try await AppleSession.useSeparateStorage()
+          AppleSession.withdrawNotifications(nil)
+          reactivate()
+          await activation?.value
+        } catch {
+          guard adapter == nil else { return }
+          startupFailure = .keychain
+          refreshChanged?()
           reporting.record(SessionFailure.unavailable)
         }
       }
