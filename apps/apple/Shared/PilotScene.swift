@@ -306,6 +306,8 @@ import SwiftUI
         adapter = opened
         #if os(iOS)
           mobile.startupFailure = nil
+        #else
+          startupFailure = nil
         #endif
         coordinator = SessionCoordinator(opened, waits: gmailWaits)
         // An inactive app tries again at its next activation or push instead.
@@ -321,6 +323,9 @@ import SwiftUI
         #if os(iOS)
           guard UIApplication.shared.isProtectedDataAvailable else { mobile.lock(); return }
           mobile.openFailed(failure, signedOut: signedOut)
+        #else
+          startupFailure = failure
+          refreshChanged?()
         #endif
         Self.logger.error("Could not open installation: \(failure.rawValue, privacy: .public)")
         reporting.record(SessionFailure.unavailable)
@@ -341,6 +346,27 @@ import SwiftUI
           mobile.openFailed(.keychain, signedOut: mobile.state == .signedOut(nil))
           reporting.record(SessionFailure.unavailable)
         }
+      }
+    #else
+      /// Why the installation did not open. The next attempt replaces it when it ends.
+      private(set) var startupFailure: AppleSession.StartupFailure?
+
+      func useSeparateStorage() async {
+        guard adapter == nil, startupFailure != nil else { return }
+        do {
+          try await AppleSession.useSeparateStorage()
+          // The person already chose to sign in, so Welcome has nothing to add.
+          for host in UnwiredMac.shared.inboxes { host.welcomed = true }
+        } catch  where AppleSession.canSeparate {
+          startupFailure = error as? AppleSession.StartupFailure ?? .unexpected
+          refreshChanged?()
+          reporting.record(SessionFailure.unavailable)
+          return
+        } catch {
+          // An open that ended meanwhile settled the storage. Opening again shows its result.
+        }
+        reactivate()
+        await activation?.value
       }
     #endif
 
@@ -689,9 +715,14 @@ import SwiftUI
     }
 
     func wake(route: String?) async -> RefreshCoordinator.Result {
+      let unopened = adapter == nil
       await openInstallation()
       let id = route.flatMap { adapter?.pushRoute($0) }
-      if route != nil && id == nil { return .ignored }
+      if route != nil && id == nil {
+        // The Mac can still show that the installation did not open.
+        if unopened, adapter != nil { refreshChanged?() }
+        return .ignored
+      }
       guard let refresh = await prepare(routed: id) else { return .failed }
       return await refresh.handleWake(route.map(RefreshCoordinator.Wake.push) ?? .background)
     }
