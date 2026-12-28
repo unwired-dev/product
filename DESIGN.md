@@ -244,6 +244,9 @@ styles) so the file stays editable.
 - **iPad at accessibility text sizes:** in either orientation Mailboxes hides
   beside the list and reader; **Show Sidebar** shows it in the list's column,
   beside the reader, with Drafts and Settings pinned below its scrolling list.
+  In the top row only the Command Input's title grows, and it shrinks before it would end in "…".
+  The Command Input is 44pt high, and its symbol, its key cap and the buttons beside it keep their
+  standard size.
 - **Sidebar order:** the Mail Profile switcher (full column width) at the top,
   then the primary Unified Mailboxes (Inbox, Snoozed, Pins and Sent),
   secondary Archive, All Mail, Spam and Trash, one collapsible section per
