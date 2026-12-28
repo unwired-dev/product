@@ -1032,15 +1032,16 @@
     }
 
     // The mailbox comes back while a read follows the open reader. That read does not ask for the
-    // files. Another one replaces it, or it fails.
-    @Test(.hangLimit, arguments: [true, false]) @MainActor
-    func aReconnectWhileAReaderFollowsLoadsMissingFiles(replaced: Bool) async throws {
+    // files. Another one replaces it, or it fails. A list that is known never counts as missing.
+    @Test(.hangLimit, arguments: [true, false], [true, false]) @MainActor
+    func aReconnectWhileAReaderFollowsLoadsMissingFiles(replaced: Bool, known: Bool) async throws {
       let gmail = Gmail(count: 1)
       let (model, worker, observing) = try await reader(
         of: gmail, opening: "1", transfer: ImageServer(image: Data())
       ) {
         let body = CachedBody(
-          version: 2, id: "1", text: "Hi", html: nil, excluded: nil, images: nil, attachments: nil,
+          version: 2, id: "1", text: "Hi", html: nil, excluded: nil, images: nil,
+          attachments: known ? [] : nil,
           headers: ActionHeaders([:]))
         try await gmail.cache(
           String(decoding: JSONEncoder().encode(body), as: UTF8.self), id: "1", protectedIDs: [],
@@ -1081,9 +1082,14 @@
       try await waitUntil {
         model.snapshot?.coverage.first.map { $0.syncFailure == nil && !$0.refreshing } == true
       }
-      #expect(!open.loadingAttachments && model.attachmentFailure(of: open) != nil)
+      #expect(!open.loadingAttachments && (model.attachmentFailure(of: open) == nil) == known)
       if replaced { model.load(open) }
       read.open()
+      if known {
+        await open.reading?.value
+        #expect(model.attachmentFailure(of: open) == nil && open.failed == !replaced)
+        return
+      }
       try await waitUntil { model.attachmentFailure(of: open) == nil }
       #expect(open.presentation?.attachments.map(\.name) == ["plan.pdf"])
       #expect(open.body?.plainText == "Hi" && !open.failed)

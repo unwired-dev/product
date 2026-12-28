@@ -756,8 +756,8 @@ import Observation
           return
         }
         guard !Task.isCancelled else { return }
-        // The text also stays when the files are about to load again.
-        if rereads || message.reloadsAttachments && message.body != nil {
+        // The text also stays when missing files are about to load again.
+        if rereads || message.reloadsAttachments && message.attachmentFailure != nil {
           self?.keepReader(of: message, after: error as? MailboxFailure)
           return
         }

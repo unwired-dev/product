@@ -201,6 +201,34 @@ func gmailStopsOptionalReadsAndKeepsText(failure: String) async throws {
   #expect(reader.invitation?.uid == "project")
 }
 
+// #4732: a retry that cannot list the files says nothing about the invitation.
+@Test func gmailKeepsAnInvitationPendingWhenTheFilesCannotBeListed() async throws {
+  let store = Gmail(count: 1)
+  let worker = await store.worker()
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await snapshots.next()?.rows.first)
+  let earlier = CachedBody(
+    version: 2, id: "1", text: "Hi", html: nil, excluded: nil, images: nil,
+    attachments: [.init(locator: "2", name: "invite.ics", mimeType: "text/calendar", size: 12)],
+    headers: ActionHeaders([:]), calendarPending: true)
+  try await store.cache(
+    String(decoding: JSONEncoder().encode(earlier), as: UTF8.self), id: "1", protectedIDs: [],
+    revision: store.read().revision)
+  await store.supplyMessage(
+    """
+    {"id":"1","threadId":"1","payload":{"mimeType":"multipart/mixed","parts":[
+      {"mimeType":"text/plain","body":{"size":2,"data":"SGk"}},
+      {"mimeType":"text/calendar","filename":"invite.ics"}
+    ]}}
+    """)
+  let reader = try await worker.presentation(row, in: inbox) { Transfer() }
+  #expect(reader.attachments.map(\.name) == ["invite.ics"])
+  #expect(reader.attachmentListFailure == nil && !reader.attachmentInventoryComplete)
+  #expect(await store.bodyRequests == 1)
+}
+
 @Test func gmailKeepsTextBesideTooManyFiles() async throws {
   let store = Gmail(count: 1)
   let worker = await store.worker()
