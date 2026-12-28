@@ -22,6 +22,47 @@ import Testing
       .inbox, account: account, profile: "default", document: other, over: before))
 }
 
+// Publishing Profiles holds the session, so it comes last, and its refusal must not keep an edit made
+// offline from the other devices.
+@Test(.hangLimit) @MainActor
+func activationSendsOfflineEditsWhenProfilesCannotPublish() async throws {
+  let sync = ScenarioPreferences.Sync()
+  let phone = ScenarioPreferences(sync: sync)
+  phone.profiles = [("work", "Work", nil, nil, false, nil)]
+  let account = MacInboxFixture.personal.scope.account
+  let store = PreferenceStore(phone, account: account, device: .iphone)
+  phone.offline = true
+  try await store.selection(.quietEnabled, profile: "default", setting: .quietEnabled(true))
+  await #expect(throws: SyncFailure.rejected) { try await store.retryPending() }
+  // The saved choice holds until a sync succeeds.
+  #expect(
+    try await store.selection(.quietEnabled, profile: "default").choice == .quietEnabled(true))
+  phone.offline = false
+  await #expect(throws: SyncFailure.rejected) { try await store.retryPending() }
+  let mac = PreferenceStore(ScenarioPreferences(sync: sync), account: account)
+  try await mac.synchronize(.inbox, profile: "default")
+  #expect(try await mac.selection(.quietEnabled, profile: "default").choice == .quietEnabled(true))
+}
+
+// Another activation can be hours away, and the new Profile's mail would follow the defaults.
+@Test(.hangLimit) @MainActor
+func aProfileLearnedByPublishingGetsItsSettings() async throws {
+  let sync = ScenarioPreferences.Sync()
+  let account = MacInboxFixture.personal.scope.account
+  let work: ProfileDetails = ("work", "Work", nil, nil, false, nil)
+  let mac = ScenarioPreferences(sync: sync)
+  mac.profiles = [work]
+  let sent = PreferenceStore(mac, account: account)
+  try await sent.selection(.quietEnabled, profile: "work", setting: .quietEnabled(true))
+  try await sent.synchronize(.inbox, profile: "work")
+  let phone = ScenarioPreferences(sync: sync)
+  phone.learned = [work]
+  let store = PreferenceStore(phone, account: account, device: .iphone)
+  // This vault keeps only Inbox settings, so the pass ends with a refusal.
+  await #expect(throws: SyncFailure.rejected) { try await store.retryPending() }
+  #expect(try await store.selection(.quietEnabled, profile: "work").choice == .quietEnabled(true))
+}
+
 @Test(.hangLimit) @MainActor
 func quietOffSurvivesAnEarlierOnPublishFinishingLast() async throws {
   let sync = ScenarioPreferences.Sync()

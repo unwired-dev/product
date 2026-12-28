@@ -1,6 +1,7 @@
 @testable import func AppleAdapters.failure
 import Foundation
 import MailDomain
+import MailScenarios
 import Observation
 @testable import class PrivateInbox.GmailMailboxAccess
 import Synchronization
@@ -1495,6 +1496,40 @@ func closingDuringPeerOpenStillRevokesOtherWindows() async throws {
     try PreferenceStore.visibleInboxes(
       workers, account: "test", profile: "personal", document: "{}")
   }
+}
+
+// The list opens with the saved settings. A sync that finishes later can hide one of its mailboxes.
+@Test(.hangLimit) @MainActor func aSyncedHideReachesAnOpenList() async throws {
+  let stores = [Gmail(count: 1), Gmail(count: 2)]
+  var workers = [MailboxWorker]()
+  for store in stores {
+    workers.append(await store.worker())
+    try await workers.last?.refresh(allowBackfill: { false })
+  }
+  let account = stores[0].scope.account
+  let vault = ScenarioPreferences()
+  let store = PreferenceStore(vault, account: account)
+  let model = InboxModel(workers: workers, preferences: store)
+  var observing = Task { await model.observe(profile: "personal") }
+  defer { observing.cancel() }
+  try await waitFor { model.snapshot?.rows.count == 3 }
+  #expect(await !model.listsOtherMailboxes())
+  let hidden = stores[1].scope.connection.id.rawValue
+  let remote =
+    #"{"profile":"personal","fields":{"sectionShown:\#(hidden)":{"value":false,"at":1}}}"#
+  #expect(
+    try await vault.push(
+      .inbox, account: account.id, profile: "personal", document: remote, over: nil))
+  try await store.synchronize(.inbox, profile: "personal")
+  // Reading the list again would close an open message.
+  model.select(model.snapshot?.rows.first?.id)
+  #expect(await !model.listsOtherMailboxes())
+  model.select(nil)
+  #expect(await model.listsOtherMailboxes())
+  observing.cancel()
+  observing = Task { await model.observe(profile: "personal") }
+  try await waitFor { model.snapshot?.rows.count == 1 }
+  #expect(await !model.listsOtherMailboxes())
 }
 
 @Test(.hangLimit) @MainActor func widenedSearchChecksReadAccessPerMailbox()
