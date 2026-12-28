@@ -1,17 +1,10 @@
 import XCTest
 
-/// The mail server forms stay usable above the on-screen keyboard of an iPad in landscape.
+/// The mail server forms stay usable on iPad, also above the on-screen keyboard in landscape.
 final class PilotFormKeyboardTests: XCTestCase {
   @MainActor func testOtherIMAPAccount() throws {
-    let app = try open("settings")
+    let app = try openOtherIMAPAccount()
     defer { app.terminate() }
-    app.buttons["Add Account…"].firstMatch.tap()
-    let provider = app.buttons.matching(
-      NSPredicate(format: "label BEGINSWITH %@", "Other IMAP Account")
-    ).firstMatch
-    XCTAssertTrue(provider.waitForExistence(timeout: 10))
-    provider.tap()
-    app.buttons["Continue"].firstMatch.tap()
 
     // The first field is low in the form and takes focus while the keyboard is closed.
     check(
@@ -45,6 +38,34 @@ final class PilotFormKeyboardTests: XCTestCase {
     checkButtons(in: app)
   }
 
+  /// The form keeps the space below its buttons when the iPad rotates (#4811).
+  @MainActor func testSpaceBelowButtons() throws {
+    let app = try openOtherIMAPAccount()
+    defer { app.terminate() }
+    let cancel = app.buttons["Cancel"].firstMatch
+    XCTAssertTrue(cancel.waitForExistence(timeout: 10))
+    let form = app.scrollViews.containing(.button, identifier: "Cancel").firstMatch
+    for orientation in [UIDeviceOrientation.landscapeLeft, .portrait, .landscapeLeft] {
+      XCUIDevice.shared.orientation = orientation
+      // The form can resize after the rotation, so the result has to last a second.
+      let deadline = Date.now + 20
+      var start: Date?
+      while true {
+        // The button's frame is its 44-point target, 6 points larger than the button on each side.
+        let space = form.frame.maxY - cancel.frame.maxY
+        guard Date.now < deadline else {
+          attach("wrong space")
+          return XCTFail("\(space)pt are below the buttons' targets")
+        }
+        let turned = (app.frame.width > app.frame.height) == orientation.isLandscape
+        start = turned && abs(space - 22) < 1 ? start ?? .now : nil
+        if let start, start.timeIntervalSinceNow < -1 { break }
+        RunLoop.current.run(until: .now + 0.1)
+      }
+      attach("space \(orientation.rawValue)")
+    }
+  }
+
   @MainActor private func open(_ fixture: String) throws -> XCUIApplication {
     try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPhone forms fill the screen")
     continueAfterFailure = false
@@ -59,6 +80,18 @@ final class PilotFormKeyboardTests: XCTestCase {
     row.tap()
     // A tap while Settings still opens can be lost.
     if !app.buttons["Add Account…"].waitForExistence(timeout: 5) { row.tap() }
+    return app
+  }
+
+  @MainActor private func openOtherIMAPAccount() throws -> XCUIApplication {
+    let app = try open("settings")
+    app.buttons["Add Account…"].firstMatch.tap()
+    let provider = app.buttons.matching(
+      NSPredicate(format: "label BEGINSWITH %@", "Other IMAP Account")
+    ).firstMatch
+    XCTAssertTrue(provider.waitForExistence(timeout: 10))
+    provider.tap()
+    app.buttons["Continue"].firstMatch.tap()
     return app
   }
 

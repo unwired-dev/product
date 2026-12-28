@@ -2649,6 +2649,7 @@
           icloud
             ? text("imap.appPassword", ["provider": title]) : text("imap.enterSettings")
         ).font(.subheadline).foregroundStyle(colors.secondary)
+          .lineHeight(regular ? .multiple(factor: 18.0 / 15) : nil)
           .padding(.horizontal, regular ? 0 : 8)
         group(nil) {
           row("imap.emailAddress") {
@@ -2818,7 +2819,7 @@
               .multilineTextAlignment(regular ? .leading : .trailing)
               .foregroundStyle(regular ? colors.primary : colors.secondary)
               .accessibilityLabel(text(portLabel))
-              .frame(minWidth: regular ? 48 : 44, alignment: regular ? .leading : .trailing)
+              .frame(minWidth: regular ? 54 : 44, alignment: regular ? .leading : .trailing)
           ).fixedSize(horizontal: true, vertical: false)
         }
       }
@@ -2860,6 +2861,7 @@
       let setup = repair.setup
       FormSheet(title: provider ?? text("imap.providers.other"), regular: regular, busy: busy) {
         Text(text("imap.description")).font(.subheadline).foregroundStyle(colors.secondary)
+          .lineHeight(regular ? .multiple(factor: 18.0 / 15) : nil)
           .padding(.horizontal, regular ? 0 : 8).offset(y: regular ? 0 : -2)
         IMAPGroup(title: nil, regular: regular) {
           FormRow(title: text("imap.emailAddress"), regular: regular) {
@@ -2899,6 +2901,7 @@
         }
         .font(.footnote).lineHeight(.multiple(factor: (regular ? 16 : 18) / 13))
         .foregroundStyle(colors.secondary).padding(.horizontal, regular ? 0 : 16)
+        .padding(.bottom, regular ? 3 : 0)
       } extra: {
         Button(text("onboarding.back")) { dismiss() }
           .buttonStyle(QuietButton(colors: colors, regular: true))
@@ -2991,21 +2994,33 @@
     // The iPad sheet that adds the first mailbox.
     var setup = false
     let height: CGFloat
+    // The space below the form that the system left out.
+    @State private var missing: CGFloat = 0
     @Environment(\.colorScheme) private var scheme
     private let colors = AccountColors()
 
     func body(content: Content) -> some View {
+      let ideal = regular ? height + missing : height
       content
         // A scroll view has no ideal height, so the fitted sheet takes the form's.
-        .frame(idealWidth: regular ? (setup ? 575 : 598) : nil, idealHeight: height)
+        .frame(idealWidth: regular ? (setup ? 575 : 598) : nil, idealHeight: ideal)
         .presentationSizing(.form.fitted(horizontal: regular, vertical: true))
+        // The system adds the 20pt of its home indicator to the height of an iPad sheet, but not
+        // while the iPad rotates. Then the sheet has exactly the height it asked for. A lower
+        // sheet does not fit the window, which says nothing about those 20pt.
+        .onGeometryChange(for: CGFloat.self) {
+          $0.size.height
+        } action: {
+          guard regular, $0 > ideal - 0.5 else { return }
+          missing = $0 < ideal + 0.5 ? 20 : 0
+        }
         .presentationCornerRadius(regular ? 25.3 : nil)
         .presentationBackground {
           if regular {
             // The frame's glass shows the dimmed page through it. The sheet's own glass does not.
-            // In Dark the setup frame's last fill is opaque.
+            // In Dark the frame's last fill is opaque.
             Color.clear.glassEffect(.regular.tint(colors.glassTint), in: .rect)
-              .overlay(setup && scheme == .dark ? colors.panel : colors.sheetGlassShade)
+              .overlay(scheme == .dark ? colors.panel : colors.sheetGlassShade)
           } else {
             colors.content
           }
@@ -3053,7 +3068,7 @@
         ScrollView {
           VStack(alignment: .leading, spacing: 14) {
             if regular {
-              Text(title).font(.headline)
+              Text(title).font(.headline).lineHeight(.multiple(factor: 23.0 / 17))
                 .accessibilityAddTraits(.isHeader)
             }
             content
@@ -3176,7 +3191,7 @@
         HStack {
           Text(value).multilineTextAlignment(.leading)
           Spacer(minLength: 8)
-          Image(systemName: "chevron.down").font(regular ? .footnote : .caption2)
+          Image(systemName: "chevron.down").font(.caption2)
             .foregroundStyle(colors.secondary)
             .accessibilityHidden(true)
         }
