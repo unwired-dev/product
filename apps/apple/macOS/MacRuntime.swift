@@ -162,6 +162,7 @@ import Observation
   #if REGISTRATION
     private(set) var registration = MacRegistration.opening
     private(set) var startupFailure: AppleSession.StartupFailure?
+    private(set) var canSeparate = false
     /// Settings then offers only what needs no Product Account. A pending removal offers nothing
     /// but its retry.
     var settingUp: Bool {
@@ -183,6 +184,7 @@ import Observation
     private func update() {
       let session = ApplicationSession.shared
       startupFailure = session.startupFailure
+      canSeparate = startupFailure != nil && AppleSession.canSeparate
       registration = MacRegistration { try session.adapter?.state() }
       switch registration {
       case .inbox, .setup(.account), .setup(.removing):

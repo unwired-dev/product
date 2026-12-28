@@ -349,7 +349,7 @@ import SwiftUI
           // The person already chose to sign in, so Welcome has nothing to add.
           for host in UnwiredMac.shared.inboxes { host.welcomed = true }
         } catch  where AppleSession.canSeparate {
-          startupFailure = .keychain
+          startupFailure = error as? AppleSession.StartupFailure ?? .unexpected
           refreshChanged?()
           reporting.record(SessionFailure.unavailable)
           return

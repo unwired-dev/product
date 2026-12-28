@@ -53,8 +53,8 @@ Keychain services; the Mac goes straight to sign-in, without Welcome. The app cl
 when switching and when reopening separate storage signed out after an Expo
 rollback. Each store keeps its own per-Profile **Badge and sound** choices.
 Startup clears temporary exports and previews from both stores, including after
-a rollback. On Mac, while another process still owns the other store, its files,
-the shared temporary files and the notifications stay. A later launch clears them. The original account, Drafts and Outbox stay in place. The new store cannot display or send those messages.
+a rollback. On Mac, only one running copy can own either store. While another copy
+runs, opening or choosing separate storage fails with S1. The original account, Drafts and Outbox stay in place. The new store cannot display or send those messages.
 Check Sent before sending again. The decision persists across launches. A
 compatible legacy build still opens the original store, including its pending
 sends. Never restore an old queue over the new one.

@@ -28,6 +28,8 @@ extension PrivateInboxStore {
     let selected = runtime == .bridge || SessionVault.choice != nil
     return try await acquire(
       runtime, staging: staging,
+      // Both installations share temporary files and notifications, so one Mac process owns both.
+      owner: applicationCache(bundle),
       acknowledgedRemoval: {
         // An unreadable choice permits only the staging cleanup preceding this check.
         guard selected else { throw SessionVault.OpeningError.keychain }
@@ -101,13 +103,21 @@ extension SessionVault {
     else { throw PrivateInboxError.unavailable }
     selecting = true
     defer { selecting = false }
+    #if os(macOS)
+      // Another copy that is running is no reason to leave its storage for good.
+      guard let bundle = Bundle.main.bundleIdentifier else { throw PrivateInboxError.unavailable }
+      let lock = try PrivateInboxStore.applicationCache(bundle).takeOwnership()
+      defer { try? lock?.close() }
+    #endif
     try await saveChoice(choice)
     separate = true
   }
 
   @concurrent nonisolated private static func saveChoice(_ keys: DeviceKeychain) async throws {
-    // Another Mac process can have saved the same choice.
-    try keys.save(Data([1]), account: "separate")
+    do { try keys.insert(Data([1]), account: "separate") } catch {
+      // Another Mac process can have saved the same choice.
+      guard await savedChoice(keys) == true else { throw OpeningError.keychain }
+    }
   }
 
   /// Nil when the choice cannot be read.
@@ -190,11 +200,8 @@ extension SessionVault {
     store.reportFailure = { ErrorReportingRuntime.shared.record(.operation) }
     store.withdrawNotifications = withdrawNotifications
     #if os(macOS)
-      // An earlier build can have left notifications for the original account. A process that
-      // still owns that account keeps them.
-      if separate, try store.load() == nil {
-        try PrivateInboxStore.applicationCache(bundle).whileUnowned { withdrawNotifications(nil) }
-      }
+      // An earlier build can have left notifications for the original account.
+      if separate, try store.load() == nil { withdrawNotifications(nil) }
     #endif
     let vault = SessionVault(store)
     shared = vault

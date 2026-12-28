@@ -145,7 +145,7 @@
           .lineHeight(.multiple(factor: 16 / 13)).frame(width: 254).padding(.top, 6)
         Button(text("common.retry")) { MacRuntime.shared.start() }
           .padding(.top, 26)
-        if choosing || (MacRuntime.shared.startupFailure != nil && AppleSession.canSeparate) {
+        if choosing || MacRuntime.shared.canSeparate {
           Button(text("native.separateStorage")) { confirming = true }
             .padding(.top, MailSpacing.s)
         }

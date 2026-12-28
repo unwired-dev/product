@@ -253,7 +253,7 @@ for attempt in 1 2; do
     fi
     if [[ "$platform" == macos ]]; then
       # A process keeps the installation it opened until it ends, so these need one each.
-      for name in originalInstallationReachesSignIn separateStorageLeavesARunningOwnerAlone; do
+      for name in originalInstallationReachesSignIn separateStorageWaitsForARunningOwner; do
         log="$UNWIRED_STORAGE_PROBE/test-$name.log"
         run_stage "test-$name" env TEST_RUNNER_UNWIRED_OWN_PROCESS=1 $xcodebuild test-without-building \
           -destination "$destination" -only-testing:"StorageProbe/PrivateInboxTests/$name()" \

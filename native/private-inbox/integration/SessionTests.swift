@@ -139,7 +139,7 @@ extension PrivateInboxTests {
     }
 
     @Test(.enabled(if: ownProcess)) @MainActor
-    func separateStorageLeavesARunningOwnerAlone() async throws {
+    func separateStorageWaitsForARunningOwner() async throws {
       let identifier = try #require(Bundle.main.bundleIdentifier)
       try #require(identifier == "dev.unwired.storage-probe.StorageHost")
       let support = URL.applicationSupportDirectory
@@ -165,20 +165,31 @@ extension PrivateInboxTests {
       try #require(descriptor >= 0)
       defer { close(descriptor) }
       try #require(flock(descriptor, LOCK_EX | LOCK_NB) == 0)
-      let open = {
-        try await AppleSession(
-          window: { nil },
-          withdrawNotifications: { _ in Issue.record("Withdrew the owner's notifications") })
+      var withdrawn = 0
+      func open() async throws -> AppleSession {
+        try await AppleSession(window: { nil }, withdrawNotifications: { _ in withdrawn += 1 })
       }
       await #expect(throws: AppleSession.StartupFailure.storage) { _ = try await open() }
       try #require(AppleSession.canSeparate)
-      // The next attempt must follow a choice that another process saved.
+      await #expect(throws: AppleSession.StartupFailure.storage) {
+        try await AppleSession.useSeparateStorage()
+      }
+      #expect(try selection.read("separate") == nil)
+      // The next attempt must follow a choice that another process saved, once that process ends.
       try DeviceKeychain(service: selection.service, items: .init(DeviceKeychain.SystemKeychain()))
         .insert(Data([1]), account: "separate")
-      #expect(try await open().state() == .signedOut(nil))
+      await #expect(throws: AppleSession.StartupFailure.storage) { _ = try await open() }
       #expect(!AppleSession.canSeparate)
+      #expect(withdrawn == 0)
       #expect(FileManager.default.fileExists(atPath: pick.path))
       #expect(FileManager.default.fileExists(atPath: preview.path))
+      try #require(flock(descriptor, LOCK_UN) == 0)
+      #expect(try await open().state() == .signedOut(nil))
+      #expect(withdrawn == 1)
+      #expect(!FileManager.default.fileExists(atPath: pick.path))
+      #expect(!FileManager.default.fileExists(atPath: preview.path))
+      // This process now keeps every other one out of both installations.
+      #expect(flock(descriptor, LOCK_EX | LOCK_NB) != 0)
     }
   #endif
 
@@ -305,7 +316,7 @@ extension PrivateInboxTests {
     #if os(iOS)
       #expect(!FileManager.default.fileExists(atPath: cache.path))
     #else
-      // The Mac keeps its writer lock there until the process ends.
+      // The Mac creates its transaction lock there.
       #expect(!FileManager.default.fileExists(atPath: cache.appending(path: "drafts.enc").path))
       defer { try? FileManager.default.removeItem(at: cache) }
     #endif

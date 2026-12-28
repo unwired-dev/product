@@ -2193,12 +2193,12 @@ Only after an unsuccessful open, the person can confirm
 client records this choice in a device-only Keychain item. It uses a separate
 directory, registration service and database key on subsequent opens. The
 bundle ID, OAuth audience and bridge namespace do not change. The choice cannot
-race an outstanding open or replace a running writer. On Mac, each installation has
-its own `writer.lock`, so a process can run on either one. Until it opens one,
+race an outstanding open or replace a running writer. On Mac, separate
+storage takes the original installation's `writer.lock`, because both share
+temporary files and notifications. So one process owns both, and the choice
+cannot be made while another copy runs. Until a process opens an installation,
 each attempt reads the choice again, because another process can have saved it.
-While another process owns the other installation, the opener leaves that
-installation's plaintext, the shared temporary files and the notifications
-alone. It never adopts the old
+It never adopts the old
 Outbox or changes an existing credential to match another deployment.
 
 | Durable state                                                        | Maintained readers and writers                                                       | Swift readers and writers                                                                                                                                     |

@@ -42,7 +42,9 @@ import PrivateInbox
   public static var canSeparate: Bool { SessionVault.canSeparate }
 
   public static func useSeparateStorage() async throws {
-    do { try await SessionVault.useSeparateStorage() } catch { throw StartupFailure.keychain }
+    do { try await SessionVault.useSeparateStorage() } catch is SessionVault.OpeningError {
+      throw StartupFailure.keychain
+    } catch { throw StartupFailure.storage }
   }
 
   public static func handleRedirect(_ url: URL) -> Bool {
