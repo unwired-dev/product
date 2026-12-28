@@ -170,14 +170,28 @@ extension PrivateInboxTests {
         try await AppleSession(window: { nil }, withdrawNotifications: { _ in withdrawn += 1 })
       }
       await #expect(throws: AppleSession.StartupFailure.storage) { _ = try await open() }
-      try #require(AppleSession.canSeparate)
+      #expect(!AppleSession.canSeparate)
       await #expect(throws: AppleSession.StartupFailure.storage) {
         try await AppleSession.useSeparateStorage()
       }
+      try #require(flock(descriptor, LOCK_UN) == 0)
+      #expect(AppleSession.canSeparate)
+      try #require(flock(descriptor, LOCK_EX | LOCK_NB) == 0)
       #expect(try selection.read("separate") == nil)
       // The next attempt must follow a choice that another process saved, once that process ends.
       try DeviceKeychain(service: selection.service, items: .init(DeviceKeychain.SystemKeychain()))
         .insert(Data([1]), account: "separate")
+      // An opener that read the earlier choice must notice once it has the lock.
+      try #require(flock(descriptor, LOCK_UN) == 0)
+      await #expect(throws: SessionVault.OpeningError.choiceChanged) {
+        try await PrivateInboxStore.applicationStore(runtime: .swift)
+      }
+      try #require(flock(descriptor, LOCK_EX | LOCK_NB) == 0)
+      for file in [pick, preview] {
+        try FileManager.default.createDirectory(
+          at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data([1]).write(to: file)
+      }
       await #expect(throws: AppleSession.StartupFailure.storage) { _ = try await open() }
       #expect(!AppleSession.canSeparate)
       #expect(withdrawn == 0)

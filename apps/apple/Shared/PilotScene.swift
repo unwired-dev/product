@@ -708,7 +708,11 @@ import SwiftUI
     func wake(route: String?) async -> RefreshCoordinator.Result {
       await openInstallation()
       let id = route.flatMap { adapter?.pushRoute($0) }
-      if route != nil && id == nil { return .ignored }
+      if route != nil && id == nil {
+        // The open can have changed what the Mac shows.
+        refreshChanged?()
+        return .ignored
+      }
       guard let refresh = await prepare(routed: id) else { return .failed }
       return await refresh.handleWake(route.map(RefreshCoordinator.Wake.push) ?? .background)
     }

@@ -38,6 +38,14 @@ extension PrivateInboxStore {
           // Only the owner of the installation reads its registration, so a Keychain failure is
           // first known here.
           if runtime == .swift {
+            // Another process can have saved the choice before this one took the lock.
+            let choice = DeviceKeychain(service: bundle + ".swift-storage")
+            guard let separate = SessionVault.readChoice(choice) else {
+              throw SessionVault.OpeningError.keychain
+            }
+            guard separate == (identifier != bundle) else {
+              throw SessionVault.OpeningError.choiceChanged
+            }
             do { _ = try keys.read("registration") } catch {
               throw SessionVault.OpeningError.keychain
             }
@@ -89,7 +97,18 @@ extension SessionVault {
   }
 
   public static var canSeparate: Bool {
-    choice != nil && !separate && shared == nil && PrivateInboxStore.unopened
+    guard choice != nil, !separate, shared == nil, PrivateInboxStore.unopened else { return false }
+    do {
+      try takeOriginal()?.close()
+      return true
+    } catch { return false }
+  }
+
+  /// On Mac, fails while another copy runs, which is no reason to leave its storage for good.
+  /// iOS has no lock to return.
+  private static func takeOriginal() throws -> FileHandle? {
+    guard let bundle = Bundle.main.bundleIdentifier else { throw PrivateInboxError.unavailable }
+    return try PrivateInboxStore.applicationCache(bundle).takeOwnership()
   }
 
   /// The person confirmed that existing drafts and pending sends must remain in place.
@@ -103,12 +122,8 @@ extension SessionVault {
     else { throw PrivateInboxError.unavailable }
     selecting = true
     defer { selecting = false }
-    #if os(macOS)
-      // Another copy that is running is no reason to leave its storage for good.
-      guard let bundle = Bundle.main.bundleIdentifier else { throw PrivateInboxError.unavailable }
-      let lock = try PrivateInboxStore.applicationCache(bundle).takeOwnership()
-      defer { try? lock?.close() }
-    #endif
+    let lock = try takeOriginal()
+    defer { try? lock?.close() }
     try await saveChoice(choice)
     separate = true
   }
@@ -120,11 +135,17 @@ extension SessionVault {
     }
   }
 
-  /// Nil when the choice cannot be read.
   @concurrent nonisolated private static func savedChoice(_ keys: DeviceKeychain) async -> Bool? {
+    #if os(iOS)
+      await keys.warm()
+    #endif
+    return readChoice(keys)
+  }
+
+  /// Nil when the choice cannot be read.
+  nonisolated fileprivate static func readChoice(_ keys: DeviceKeychain) -> Bool? {
     do {
       #if os(iOS)
-        await keys.warm()
         let saved = try keys.read("separate")
       #else
         // Skip this process's copy, which misses what another process saved.
@@ -135,7 +156,7 @@ extension SessionVault {
     } catch { return nil }
   }
 
-  public enum OpeningError: Error { case keychain }
+  public enum OpeningError: Error { case keychain, choiceChanged }
 
   #if os(iOS)
     @concurrent nonisolated private static func registered(_ name: String) async throws -> Bool {
@@ -183,6 +204,10 @@ extension SessionVault {
     #endif
     let cache: PrivateInboxStore
     do { cache = try await PrivateInboxStore.applicationStore(runtime: .swift) } catch {
+      if error as? OpeningError == .choiceChanged {
+        return try await application(
+          window: window, signedOut: signedOut, withdrawNotifications: withdrawNotifications)
+      }
       #if os(iOS)
         guard present != nil else { throw OpeningError.keychain }
       #endif

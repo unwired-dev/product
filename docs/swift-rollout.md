@@ -12,7 +12,7 @@ This plan opens no App Store release, removes nothing from
 
 - Both clients ship as `dev.unwired.mail`, signed by the same team. A device has one of them
   installed, and that build is the only runtime that writes mail, Drafts and the Outbox there.
-- Both open the same encrypted store. The exception is an iPhone or iPad where someone chose
+- Both open the same encrypted store. The exception is a device where someone chose
   [**Use Separate Storage**](private-inbox-storage.md#failure-behavior): Swift then writes a second
   store, and a legacy build reopens the first one with its old pending sends.
 - The choice is made per host by upload. There is no switch inside the app and no side-by-side
