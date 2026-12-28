@@ -107,26 +107,34 @@ public final class MessageLayout: NSObject, WKScriptMessageHandlerWithReply {
         if (left > -1) left = 0;
         return { left, width: root.scrollWidth - left };
       };
+      const fill = () => {
+        body.style.transform = '';
+        body.style.width = '';
+        body.style.minWidth = '';
+        if (!fit || reach().width <= root.clientWidth) return;
+        body.style.width = 'fit-content';
+        body.style.minWidth = '100%';
+        const { left, width } = reach();
+        body.style.transformOrigin = 'top left';
+        body.style.transform =
+          'scale(' + root.clientWidth / width + ') translateX(' + -left / scale + 'px)';
+      };
       const layout = (top) => {
         const { mark, image, element } = top > 0 ? find(top + 1, 1) : {};
         // A wrapping container can grow below its image when the text reflows.
         const anchor = mark ?? image ?? element;
         const before = anchor?.getBoundingClientRect();
+        const zoomed = body.style.zoom !== String(scale);
         body.style.zoom = String(scale);
-        body.style.transform = '';
-        body.style.width = '';
-        body.style.minWidth = '';
         root.style.overflowX = fit ? 'hidden' : '';
         root.style.overflowY = 'hidden';
         root.style.height = '0';
         body.style.display = 'flow-root';
-        if (fit && reach().width > root.clientWidth) {
-          body.style.width = 'fit-content';
-          body.style.minWidth = '100%';
-          const { left, width } = reach();
-          body.style.transformOrigin = 'top left';
-          body.style.transform =
-            'scale(' + root.clientWidth / width + ') translateX(' + -left / scale + 'px)';
+        fill();
+        // Larger text leaves a placeholder's share of the line less room for its label.
+        if (zoomed && globalThis.sizeSlots) {
+          sizeSlots();
+          fill();
         }
         if (!before) return 0;
         const after = anchor.getBoundingClientRect();

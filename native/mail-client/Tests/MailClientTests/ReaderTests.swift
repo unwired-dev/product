@@ -270,6 +270,8 @@ func aRemoteImageKeepsItsOwnWidth(attributes: String, css: String) throws {
   ("width='600' style='width:80px'", #" data-width="80""#),
   ("width='600' style='width:125%'", #" data-width="100%""#),
   ("width='50%' height='90'", #" data-width="50%" data-height="90""#),
+  ("width='1' height='80'", #" data-width="1" data-height="80""#),
+  ("width='600' style='height:.4px'", #" data-width="600" data-height="1""#),
 ])
 func aPlaceholderTakesItsImagesOwnSize(attributes: String, size: String) throws {
   let html = "<img \(attributes) src='https://example.org/a'>"
@@ -341,6 +343,10 @@ func aPlaceholderTakesItsImagesOwnSize(attributes: String, size: String) throws 
     html: #"<ul><li><img src="cid:a"></li></ul>"#, text: "Plain", inline: { _ in image })
   #expect(picture.rich != nil)
   #expect(budget.admit(picture, holding: []).rich == nil)
+
+  // The Mac shows nothing where an image without a description is blocked.
+  let banner = readerBody(html: #"<img src="https://images.example/a">"#, text: "Sale ends today")
+  #expect(banner.rich != nil && budget.admit(banner, holding: []).rich == nil)
 }
 
 @Test(arguments: [

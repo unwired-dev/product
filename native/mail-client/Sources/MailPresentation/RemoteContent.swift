@@ -135,6 +135,9 @@ public final class RemoteImageHost: NSObject, WKScriptMessageHandler {
         const { width, height } = slot.dataset;
         if (width) slot.style.minWidth = 'min(100%, ' + width + (width.endsWith('%') ? ')' : 'px)');
         if (height) slot.style.minHeight = Math.min(height, 2000) + 'px';
+        // A divider stays as thin as its image.
+        slot.style.paddingInline = width < 12 ? '0' : '';
+        slot.style.paddingBlock = height < 4 ? '0' : '';
         // Without its label, a slot shows how much its share of the line is.
         slot.toggleAttribute('data-small', true);
         slot.toggleAttribute('data-large', false);

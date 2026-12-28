@@ -1042,8 +1042,8 @@ private struct Walker {
     if name == "width", number.unit == "%", number.amount >= 0 {
       return css(min(number.amount, 100)) + "%"
     }
-    guard number.unit == "px", (2...99_999).contains(number.amount) else { return nil }
-    return css(number.amount.rounded())
+    guard number.unit == "px", number.amount > 0, number.amount <= 99_999 else { return nil }
+    return css(max(1, number.amount.rounded()))
   }
 
   /// Images declared one pixel large or empty track the reader, so they leave nothing behind.

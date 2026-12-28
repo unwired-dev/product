@@ -126,11 +126,17 @@ import WebKit
       html: """
         <div><img src="https://images.example/a" style="width:25%" height="80">
         <img src="https://images.example/b" style="width:50%" height="80"></div>
+        <img src="https://images.example/c" width="1" height="80">
         """, text: nil)
     let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 340, height: 320))
     let host = RemoteImageHost()
-    defer { host.stop() }
+    let layout = MessageLayout()
+    defer {
+      host.stop()
+      layout.stop()
+    }
     host.attach(to: view)
+    layout.attach(to: view, in: nil)
     let loaded = Loaded()
     view.navigationDelegate = loaded
     view.loadHTMLString(try #require(body.rich).document, baseURL: nil)
@@ -138,7 +144,7 @@ import WebKit
     _ = await finished.next()
     // Only iPhone and iPad draw placeholders as boxes.
     _ = try await view.callAsyncJavaScript(
-      "document.querySelectorAll('[data-remote]').forEach((slot) => slot.style.display = 'inline-block')",
+      "document.querySelectorAll('[data-remote]').forEach((slot) => slot.style.cssText = 'display:inline-block;box-sizing:border-box;padding:2px 6px')",
       contentWorld: .defaultClient)
     await host.observe(label: "Image not loaded")
     func small() async throws -> [Bool]? {
@@ -150,9 +156,17 @@ import WebKit
           .map((slot) => slot.hasAttribute('data-small') && !slot.hasAttribute('data-large'));
         """, contentWorld: .defaultClient) as? [Bool]
     }
-    #expect(try await small() == [true, false])
+    #expect(try await small() == [true, false, true])
+    let divider = try await view.callAsyncJavaScript(
+      "return document.querySelector('[data-remote=\"2\"]').offsetWidth",
+      contentWorld: .defaultClient)
+    #expect(divider as? Int == 1)
+    try await layout.apply(scale: 1.5, fitWide: true)
+    #expect(try await small() == [true, true, true])
+    try await layout.apply(scale: 1, fitWide: true)
+    #expect(try await small() == [true, false, true])
     view.frame.size.width = 200
-    try await waitUntil { try await small() == [true, true] }
+    try await waitUntil { try await small() == [true, true, true] }
   }
 
   @Test(.hangLimit) @MainActor
