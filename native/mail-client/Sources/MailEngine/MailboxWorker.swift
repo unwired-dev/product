@@ -1380,7 +1380,8 @@ public actor MailboxWorker {
     try await reads.refresh(manual: { true }) { try await self.synchronize(manual: $0) }
     while mailbox is any GmailHistoryStore, allowBackfill() {
       try Task.checkCancellation()
-      guard try await backfillStep() else { break }
+      // Older mail waits for the next turn when other saves keep coming first.
+      do { guard try await backfillStep() else { break } } catch MailboxFailure.conflict { break }
       await Task.yield()
     }
     await categorizationEnds()
@@ -1480,6 +1481,7 @@ public actor MailboxWorker {
   }
 
   /// One opportunity advances one page or fold. Let foreground work run between steps.
+  /// Throws `.conflict` when other saves kept coming first. That is no failure: wait, then step again.
   @discardableResult
   public func backfillStep() async throws -> Bool {
     try checkGmailLimit(automatic: true)
@@ -1504,6 +1506,8 @@ public actor MailboxWorker {
       if case .gmailLimit(let until) = error as? MailboxFailure {
         waits.limited(scope, .history)
         pauseGmail(until: until)
+      } else if error as? MailboxFailure == .conflict {
+        endGmailPause(previous)
       } else {
         backfillFailure = error as? MailboxFailure ?? .unavailable
         paused = true
