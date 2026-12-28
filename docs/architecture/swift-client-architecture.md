@@ -506,10 +506,15 @@ Complete encrypted bodies reopen locally with admitted inline images and file
 descriptors. An incomplete read retries on the next online open. A search
 result outside the saved views cannot authorize a body write.
 An offline copy without an attachment list, or with one saved before Graph
-attachment IDs, does not say which files the message has. Its text stays
-readable, but Forward refuses it; on iPhone and iPad an alert says that the
-attachments could not be checked. A known list, even an empty one, still
-forwards offline.
+attachment IDs, does not say which files the message has. The same holds when
+the provider refuses or throttles the list. The text stays readable, and a
+notice in the reader says that the attachments could not be loaded. Try Again
+reads the list while the text and its reader stay. When the mailbox needs a
+sign-in or a password, the notice on iPhone and iPad opens it; the Mac app has
+no such route yet and keeps Try Again. The list also loads by itself once the
+mailbox can be read again. Forward refuses the message meanwhile; on iPhone and
+iPad an alert says that the attachments could not be checked. A known list,
+even an empty one, shows no notice and still forwards offline.
 
 The [Outbox](#gmail-outbox) also owns Microsoft delivery. It freezes a Message-ID
 and follows the [two request paths](microsoft-mail.md#sending-and-uncertain-outcomes).

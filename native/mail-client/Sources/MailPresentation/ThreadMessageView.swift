@@ -6,6 +6,7 @@ import SwiftUI
 struct ThreadMessageView<Document: View>: View {
   let render: (ReaderBody.Rich, Binding<Bool>) -> Document
   let model: InboxModel
+  let connection: InboxConnection?
   @Bindable var message: ThreadMessage
   let compact: Bool
   /// Whether the message comes first, below the subject. On iPad and Mac a line then follows its
@@ -30,6 +31,7 @@ struct ThreadMessageView<Document: View>: View {
     @Environment(MobileScene.self) private var mobile: MobileScene?
     private var metadataSpacing: CGFloat { compact ? 2 : 4 }
     private let bodyInset: CGFloat = 18
+    private let noticeGap: CGFloat = 16
     private var caption: Font { .footnote }
     private var sender: Font { compact ? .body : .subheadline }
     // Above and below the header. A Thread's first header sits closer to the subject.
@@ -39,6 +41,7 @@ struct ThreadMessageView<Document: View>: View {
   #else
     private let metadataSpacing: CGFloat = 2
     private let bodyInset: CGFloat = 16
+    private let noticeGap: CGFloat = 12
     private var caption: Font { .subheadline }
     private var sender: Font { .body }
     private var headerInsets: (top: CGFloat, bottom: CGFloat) {
@@ -49,8 +52,12 @@ struct ThreadMessageView<Document: View>: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
       #if os(iOS)
-        if promptLeads {
-          imagePrompt.padding(.horizontal, -16).padding(.top, 12).padding(.bottom, 22)
+        if compact && message.attachmentFailure != nil || promptLeads {
+          VStack(spacing: MailSpacing.s) {
+            attachmentNotice
+            if promptLeads { imagePrompt }
+          }
+          .padding(.horizontal, -16).padding(.top, 12).padding(.bottom, 22)
         }
       #endif
       header
@@ -81,11 +88,31 @@ struct ThreadMessageView<Document: View>: View {
     }
     .onChange(of: message.fallback) { model.followFallback(of: message) }
     .onChange(of: model.remoteImages(for: message)) { model.follow($1) }
+    // The files come by themselves once the mailbox can be read again.
+    .onChange(of: model.mailboxRefused(message)) {
+      if !$1 { model.loadAttachments(of: message) }
+    }
+    #if os(iOS)
+      .onChange(of: mobile?.account) {
+        if $1 == false, model.attachmentFailure(of: message) == .authorizationRequired {
+          model.loadAttachments(of: message)
+        }
+      }
+    #endif
+  }
+
+  @ViewBuilder private var attachmentNotice: some View {
+    if let failure = model.attachmentFailure(of: message) {
+      AttachmentNotice(
+        model: model, connection: connection, message: message, failure: failure,
+        compact: compact, catalog: catalog)
+    }
   }
 
   private func content(of message: ThreadMessage) -> some View {
     VStack(alignment: .leading, spacing: 0) {
       if let body = message.body {
+        if !compact { attachmentNotice.padding(.bottom, noticeGap) }
         #if os(iOS)
           VStack(alignment: .leading, spacing: compact ? 10 : 20) {
             if opened, let reader = message.presentation, reader.invitation != nil, let mobile,
@@ -280,20 +307,101 @@ struct ThreadMessageView<Document: View>: View {
   #endif
 }
 
-#if os(iOS)
-  /// The approved banner capsule is 28pt tall, or 32pt on iPad. Its touch target stays 44pt.
-  private struct BannerButton: ButtonStyle {
-    let compact: Bool
-    let colors: MailColors
+/// Says that a message's files could not be listed, and offers what can load them.
+private struct AttachmentNotice: View {
+  let model: InboxModel
+  let connection: InboxConnection?
+  let message: ThreadMessage
+  let failure: MailboxFailure
+  let compact: Bool
+  let catalog: InterfaceCatalog
+  @Environment(\.colorScheme) private var scheme
+  #if os(iOS)
+    @Environment(MobileScene.self) private var mobile: MobileScene?
+    private var small: Bool { compact }
+    private var font: Font { compact ? .footnote : .subheadline }
+  #else
+    private let small = true
+    private let font = Font.body
+  #endif
+  private var colors: MailColors { MailColors(scheme: scheme) }
+  private var imap: Bool { connection?.worker.provider == "imap" }
 
-    func makeBody(configuration: Configuration) -> some View {
-      configuration.label
-        .foregroundStyle(colors.primary)
-        .padding(.horizontal, compact ? 12 : 13.8).padding(.vertical, 4)
-        .frame(minHeight: compact ? 28 : 32)
-        .background(colors.track, in: .capsule)
-        .opacity(configuration.isPressed ? 0.6 : 1)
-        .touchTarget(height: compact ? 28 : 32)
-    }
+  private var title: String {
+    catalog.text(message.loadingAttachments ? "attachment.listLoading" : "attachment.listFailed")
   }
-#endif
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 4) {
+      HStack(alignment: .firstTextBaseline, spacing: 4) {
+        if message.loadingAttachments {
+          ProgressView().controlSize(.mini).accessibilityHidden(true)
+        } else {
+          Image(systemName: "exclamationmark.triangle.fill").imageScale(.small)
+            .foregroundStyle(colors.warning).accessibilityHidden(true)
+        }
+        Text(title).fontWeight(.medium).lineHeight(.multiple(factor: 1))
+          .accessibilityAddTraits(.isHeader)
+      }
+      .foregroundStyle(colors.primary)
+      Text(detail).lineHeight(.multiple(factor: 16 / 13)).foregroundStyle(colors.secondary)
+      action.buttonStyle(BannerButton(compact: small, colors: colors))
+        .disabled(message.loadingAttachments)
+    }
+    .font(font)
+    .fixedSize(horizontal: false, vertical: true)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .padding(small ? 12 : 13.8)
+    .background(colors.quiet, in: .rect(cornerRadius: small ? 10 : 11.5))
+    .onChange(of: title) { AccessibilityNotification.Announcement($1).post() }
+  }
+
+  private var detail: String {
+    let key =
+      failure == .authorizationRequired
+      ? "attachment.listAuthentication" : "attachment.listUnavailable"
+    return catalog.text(
+      imap ? key + "_imap" : key, values: ["provider": connection?.providerName(catalog) ?? ""])
+  }
+
+  @ViewBuilder private var action: some View {
+    #if os(iOS)
+      if failure == .authorizationRequired, let mobile, mobile.hasSettings, let connection {
+        button(imap ? "mailboxes.enterPasswordAction" : "mailboxes.signIn") {
+          mobile.signIn(to: connection)
+        }
+      } else {
+        tryAgain
+      }
+    #else
+      tryAgain
+    #endif
+  }
+
+  private var tryAgain: some View {
+    button("common.retry") { model.loadAttachments(of: message) }
+  }
+
+  private func button(_ key: String, action: @escaping () -> Void) -> some View {
+    Button(action: action) { Text(catalog.text(key)).fontWeight(.semibold) }
+  }
+}
+
+/// The approved banner capsule is 28pt tall, or 32pt on iPad. Its touch target stays 44pt.
+private struct BannerButton: ButtonStyle {
+  let compact: Bool
+  let colors: MailColors
+  @Environment(\.isEnabled) private var enabled
+
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label
+      .foregroundStyle(colors.primary)
+      .padding(.horizontal, compact ? 12 : 13.8).padding(.vertical, 4)
+      .frame(minHeight: compact ? 28 : 32)
+      .background(colors.track, in: .capsule)
+      .opacity(!enabled ? 0.3 : configuration.isPressed ? 0.6 : 1)
+      #if os(iOS)
+        .touchTarget(height: compact ? 28 : 32)
+      #endif
+  }
+}

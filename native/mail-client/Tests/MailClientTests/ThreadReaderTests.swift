@@ -933,7 +933,8 @@
         .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
       func line(compact: Bool) -> String? {
         ThreadMessageView(
-          render: { _, _ in EmptyView() }, model: model, message: open, compact: compact,
+          render: { _, _ in EmptyView() }, model: model, connection: nil, message: open,
+          compact: compact,
           leads: true, catalog: InterfaceCatalog(directory: directory, preferred: { ["en"] }),
           moved: { _ in }
         ).addressLine
@@ -1287,7 +1288,8 @@
         defer { window.close() }
         window.contentView = NSHostingView(
           rootView: ThreadMessageView(
-            render: { _, _ in Color.clear }, model: model, message: message, compact: false,
+            render: { _, _ in Color.clear }, model: model, connection: nil, message: message,
+            compact: false,
             leads: true, catalog: .init()
           ) { top = $0.minY }
           .frame(width: width).coordinateSpace(.named(ReadingPlace.content))
@@ -1444,7 +1446,8 @@
       window.contentView = NSHostingView(
         rootView: Reader(
           render: { rich, _ in ProbeDocument(name: rich.document, probes: probes) }, model: model,
-          message: try #require(model.selected?.message), open: try #require(model.open),
+          connections: [], message: try #require(model.selected?.message),
+          open: try #require(model.open),
           compact: false, narrow: false, catalog: .init()))
       window.orderFrontRegardless()
       return window

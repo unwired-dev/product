@@ -422,6 +422,13 @@ struct InboxFilter: Equatable {
     guard let id = inbox.selection else { return nil }
     return profileMailboxes.first { $0.worker.scope == id.thread.scope }
   }
+  /// Opens where a refused mailbox gets its permission again.
+  func signIn(to mailbox: InboxConnection) {
+    guard let authorize, mailbox.worker.provider != "imap" else {
+      return navigate(.sendingIdentities)
+    }
+    authorize(mailbox.worker.scope.connection.id)
+  }
   /// Moves a message out of Trash or Spam. A reader opened from a notification or Search can
   /// still show the message in the Inbox, and on iPhone it would cover the toast with Undo.
   func moveToInbox(_ id: MailboxProjection.ID, from role: MailboxSelection.Role) {

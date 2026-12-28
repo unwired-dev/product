@@ -28,6 +28,7 @@ nonisolated func paragraphed(_ plain: String) -> AttributedString {
 struct Reader<Document: View>: View {
   let render: (ReaderBody.Rich, Binding<Bool>) -> Document
   let model: InboxModel
+  let connections: [InboxConnection]
   let message: InboxMessage
   @Bindable var open: ThreadMessage
   let compact, narrow: Bool
@@ -84,8 +85,9 @@ struct Reader<Document: View>: View {
                 .padding(.bottom, separatorGap)
             }
             ThreadMessageView(
-              render: render, model: model, message: thread, compact: compact, leads: leads,
-              catalog: catalog
+              render: render, model: model,
+              connection: connections.first { $0.id == thread.id.thread.scope }, message: thread,
+              compact: compact, leads: leads, catalog: catalog
             ) {
               place.moved(thread.id, to: $0)
             }
@@ -274,9 +276,9 @@ struct Reader<Document: View>: View {
       #endif
   }
 
-  // A message alone gives this row to its image prompt or its invitation.
+  // A message alone gives this row to its notices or its invitation.
   @ViewBuilder private var count: some View {
-    let asks = model.asksForImages(open)
+    let asks = model.asksForImages(open) || open.attachmentFailure != nil
     if model.thread.count > 1 || !asks && open.presentation?.invitation == nil {
       Text(catalog.text("message.count", count: model.thread.count)).font(.subheadline)
         .foregroundStyle(colors.secondary)

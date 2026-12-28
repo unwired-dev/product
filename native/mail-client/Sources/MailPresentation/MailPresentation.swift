@@ -638,6 +638,23 @@ import Observation
     if !asked.isEmpty { await synchronize(asked) }
   }
 
+  /// Why the list of a message's files is missing. A mailbox that needs a sign-in says so first,
+  /// because trying again cannot help before that.
+  func attachmentFailure(of message: ThreadMessage) -> MailboxFailure? {
+    message.attachmentFailure.map { mailboxRefused(message) ? .authorizationRequired : $0 }
+  }
+
+  func mailboxRefused(_ message: ThreadMessage) -> Bool {
+    snapshot?.coverage.first { $0.scope == message.id.thread.scope }?.sync == .refused
+  }
+
+  /// Asks for the list of a message's files again, while its text stays.
+  func loadAttachments(of message: ThreadMessage) {
+    guard message.attachmentFailure != nil, !message.loadingAttachments else { return }
+    message.loadingAttachments = true
+    load(message)
+  }
+
   /// Reads a message's body, also when Try Again asks for it. A read can overtake the first body
   /// request. Restart it from the current row. When the message is already visible, only its
   /// revision-bound actions need a new context.
@@ -645,6 +662,8 @@ import Observation
     guard let window else { return }
     let opened = message === open
     let previous = message.presentation
+    // Its files come only with a new read. A reader that follows the mailbox keeps what it has.
+    let rereads = message.loadingAttachments
     message.failed = false
     message.outdated = false
     message.reading?.cancel()
@@ -656,12 +675,19 @@ import Observation
       }
       do {
         if let transfer = self?.transfer {
+          let followed = rereads ? nil : previous
           let result =
             opened
-            ? try await window.presentation(message.id, refreshing: previous, transfer: transfer)
-            : try await window.presentation(message.row, refreshing: previous, transfer: transfer)
+            ? try await window.presentation(message.id, refreshing: followed, transfer: transfer)
+            : try await window.presentation(message.row, refreshing: followed, transfer: transfer)
           guard !Task.isCancelled else {
             if result !== previous { await result.close() }
+            return
+          }
+          if rereads, let failure = result.attachmentListFailure {
+            await result.close()
+            guard !Task.isCancelled else { return }
+            self?.keepReader(of: message, after: failure)
             return
           }
           if result !== previous, let images = self?.images {
@@ -675,6 +701,11 @@ import Observation
           }
           message.presentation = result
           message.readings += 1
+          if result !== previous {
+            message.attachmentFailure = result.attachmentListFailure
+            message.loadingAttachments = false
+            if let previous { Task { await previous.close() } }
+          }
         } else {
           let result =
             opened
@@ -685,15 +716,20 @@ import Observation
         if !opened, !message.near { self?.rest(message) }
       } catch {
         // Another message's text stays when only its actions could not follow the mailbox.
-        guard !Task.isCancelled, opened || message.body == nil else { return }
+        guard !Task.isCancelled, opened || rereads || message.body == nil else { return }
         if let failure = error as? MailboxFailure, failure == .invalidated || failure == .conflict,
           let row = opened ? self?.selected : message.row, await window.refreshIfSuperseded(row)
         {
           return
         }
         guard !Task.isCancelled else { return }
+        if rereads {
+          self?.keepReader(of: message, after: error as? MailboxFailure)
+          return
+        }
         // Keep the selection, but retire actions we could not validate and offer Try Again.
         message.presentation = nil
+        message.attachmentFailure = nil
         message.hide()
         message.failed = true
         await previous?.close()
@@ -702,6 +738,15 @@ import Observation
       readOpened()
       followThread()
     }
+  }
+
+  /// The files are still missing. The reader that shows the text catches up with what the mailbox
+  /// changed meanwhile.
+  private func keepReader(of message: ThreadMessage, after failure: MailboxFailure?) {
+    message.loadingAttachments = false
+    message.attachmentFailure =
+      failure == .authorizationRequired ? .authorizationRequired : .unavailable
+    load(message)
   }
 
   /// Try Again also takes its turn, ahead of the bodies away from the screen.
@@ -1223,6 +1268,9 @@ import Observation
   fileprivate(set) var recipients: (to: [String], cc: [String])?
   fileprivate(set) var body: ReaderBody?
   fileprivate(set) var failed = false
+  /// Why the list of its files is missing, while its text is shown.
+  fileprivate(set) var attachmentFailure: MailboxFailure?
+  fileprivate(set) var loadingAttachments = false
   /// Counts reads of the message, so its views retry what an outdated reader refused.
   fileprivate(set) var readings = 0
   // Permission belongs to this opening of the message and ends when the device chooses Never.
@@ -1305,5 +1353,7 @@ import Observation
     hide()
     if let presentation { Task { await presentation.close() } }
     presentation = nil
+    attachmentFailure = nil
+    loadingAttachments = false
   }
 }

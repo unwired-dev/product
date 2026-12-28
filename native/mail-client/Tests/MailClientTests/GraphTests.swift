@@ -507,6 +507,7 @@
     await store.raceRead("/$value") { throw MailboxFailure.unavailable }
     let partial = try await worker.presentation(row, in: inbox) { NoImages() }
     #expect(partial.body.rich?.inlineImages[0] != nil && partial.attachmentFailure == nil)
+    #expect(partial.attachmentListFailure == nil)
     #expect(await store.body(id: row.message.id, readOnly: true) == nil)
     let refreshed = try await worker.presentation(row, in: inbox) { NoImages() }
     #expect(refreshed.body.rich?.inlineImages[0] != nil && refreshed.invitation?.uid == "project")
@@ -552,7 +553,7 @@
     let partial = try await worker.presentation(row, in: inbox) { NoImages() }
     #expect(
       partial.attachmentFailure == .authorizationRequired
-        && partial.attachments == reader.attachments)
+        && partial.attachments == reader.attachments && partial.attachmentListFailure == nil)
     await store.offline()
     let offline = try await worker.presentation(row, in: inbox) { NoImages() }
     #expect(offline.attachments == reader.attachments)
@@ -599,14 +600,55 @@
     try await waitUntil { inbox.presentation != nil || inbox.readerFailed }
     try #require(scene.canRespond)
 
-    scene.respond(.forward)
     let known = files == .none || files == .listed
+    #expect(inbox.open?.attachmentFailure == (known ? nil : .unavailable))
+    scene.respond(.forward)
     #expect(scene.forwardRefused != known && scene.opening == known)
     try await waitUntil { !scene.opening }
     #expect(!scene.failure && (scene.composer != nil) == known)
     let forwarded = scene.composer?.draft.attachments?.map(\.name) ?? []
     #expect(forwarded == (files == .listed ? ["plan.pdf", "ordinary.png"] : []))
     scene.retire()
+  }
+
+  // #4732: the reader says that the files are missing until a read lists them.
+  @Test(.hangLimit) @MainActor func missingAttachmentsLoadAgainBesideTheirText() async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let model = InboxModel(workers: [worker])
+    model.transfer = { NoImages() }
+    let observing = Task { await model.observe(profile: "personal") }
+    defer { observing.cancel() }
+    try await waitUntil { model.snapshot?.rows.isEmpty == false }
+
+    await store.raceRead("/attachments?") { throw MailboxFailure.unavailable }
+    model.select(try #require(model.snapshot?.rows.first).id)
+    let open = try #require(model.open)
+    try await waitUntil { open.presentation != nil }
+    let text = try #require(open.body?.plainText)
+    #expect(model.attachmentFailure(of: open) == .unavailable)
+
+    // The provider now asks for a sign-in. The text and its reader stay meanwhile.
+    let first = open.presentation
+    try await store.command("denyFiles")
+    model.loadAttachments(of: open)
+    #expect(open.loadingAttachments && open.body?.plainText == text)
+    try await waitUntil { !open.loadingAttachments }
+    #expect(model.attachmentFailure(of: open) == .authorizationRequired)
+    #expect(open.presentation === first && open.body?.plainText == text && !open.failed)
+
+    model.loadAttachments(of: open)
+    // A commit during the read restarts it, and must not end it without the files.
+    model.load(open)
+    try await waitUntil { !open.loadingAttachments }
+    #expect(model.attachmentFailure(of: open) == nil && open.body?.plainText == text)
+    #expect(open.presentation?.attachments.map(\.name) == ["plan.pdf", "ordinary.png"])
+    let reads = await store.bodyReads
+    model.loadAttachments(of: open)
+    #expect(!open.loadingAttachments)
+    #expect(await store.bodyReads == reads)
   }
 
   @Test(.hangLimit) func graphOpenSurvivesUnrelatedHistoryCommit() async throws {

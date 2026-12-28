@@ -35,6 +35,9 @@ public actor MessageReader {
   private var downloads: Downloads? { binding.withLock(\.downloads) }
   package nonisolated let correspondence: [String: String]?
   package nonisolated let attachmentInventoryComplete: Bool
+  /// Why the message may have files that `attachments` leaves out. Nil once its list is known, even
+  /// if an inline image did not load.
+  package nonisolated let attachmentListFailure: MailboxFailure?
   nonisolated let messageID: String?
   public nonisolated let invitation: Invitation?
   // Presentation reads the parsed event without depending on MailContent.
@@ -87,6 +90,7 @@ public actor MessageReader {
     self.attachments = attachments ?? []
     attachmentInventoryComplete = attachments != nil && attachmentFailure == nil
     self.attachmentFailure = attachmentFailure
+    attachmentListFailure = attachments == nil ? attachmentFailure ?? .unavailable : nil
     self.makeTransfer = transfer
     budget = SharedImageBudget(inline: body.rich?.inlineImages ?? [:])
   }

@@ -182,6 +182,6 @@ extension GraphReader {
         images: resolved, attachments: attachments, calendar: calendar, headers: headers)
       try await admission.save(cached, in: store)
     }
-    return (rendered, attachments, failure, calendar, headers)
+    return (rendered, listed ? attachments : nil, failure, calendar, headers)
   }
 }

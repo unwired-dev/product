@@ -151,9 +151,13 @@ extension MailboxWorker {
       // Keep the text readable but prevent Forward from silently dropping them.
       func content(_ body: ReaderBody, _ cache: CachedBody) -> ReaderContent {
         (
-          body, cache.attachments ?? [], cache.attachments == nil ? .unavailable : nil,
+          body, cache.attachments, cache.attachments == nil ? .unavailable : nil,
           cache.calendar, cache.headers
         )
+      }
+      func refused(_ content: ReaderContent, _ failure: MailboxFailure?) -> ReaderContent {
+        guard content.1 == nil, failure == .authorizationRequired else { return content }
+        return (content.0, nil, failure, content.3, content.4)
       }
       let fallback = cached.flatMap { cache in saved.map { content($0.body, cache) } }
       // Text-only entries can be read offline. Retry missing parts on newer
@@ -193,7 +197,7 @@ extension MailboxWorker {
           guard let fallback else { throw failure }
           try Task.checkCancellation()
           _ = try await bodyAccess(row, in: inbox)
-          return fallback
+          return refused(fallback, failure)
         }
       }
       if let fallback, !actions { return fallback }
@@ -236,7 +240,7 @@ extension MailboxWorker {
         try Task.checkCancellation()
         _ = try await bodyAccess(row, in: inbox)
         guard let fallback else { throw error }
-        return fallback
+        return refused(fallback, failure)
       }
     }
     let access = try await bodyAccess(row, in: inbox)
