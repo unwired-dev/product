@@ -2360,6 +2360,107 @@ private let sender = Draft.Sender(
       try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Saved"])
   }
 
+  /// Two windows of a Draft whose stored subject is "Report". Only the first one opened that version.
+  @MainActor private func windowsOnTwoVersions(_ repository: DraftRepository) async throws
+    -> (current: DraftSession, stale: DraftSession)
+  {
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    let stale = try await repository.open(id: draft.id, profile: "personal")
+    let saving = try await repository.open(id: draft.id, profile: "personal")
+    try edit(saving, "Report")
+    _ = try await saving.save()
+    try await saving.close()
+    return (try await repository.open(id: draft.id, profile: "personal"), stale)
+  }
+
+  // The older window made the same correction that is already saved, and its autosave failed.
+  @Test(.hangLimit, arguments: [false, true]) @MainActor
+  func activationKeepsUniqueTextOverTextThatIsSaved(unreadable: Bool) async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let (current, stale) = try await windowsOnTwoVersions(repository)
+    try edit(current, "Unique")
+    try await current.checkpoint()
+    try edit(stale, "Report")
+    vault.refuseReads = true
+    vault.journalFailures = [SessionFailure.locked]
+    try? await stale.checkpoint()
+    vault.journalFailures = []
+    vault.refuseReads = unreadable
+    repository.retryAutosaves()
+    try await waitUntil { !current.autosavePending && !stale.autosavePending }
+    vault.refuseReads = false
+    #expect(
+      try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Unique"])
+  }
+
+  @Test(.hangLimit) @MainActor func activationKeepsUniqueTextOfAWindowThatIsGone() async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    var current: DraftSession?
+    let stale: DraftSession
+    (current, stale) = try await windowsOnTwoVersions(repository)
+    try edit(try #require(current), "Unique")
+    try await current?.checkpoint()
+    weak let gone = current
+    current = nil
+    try await waitUntil { gone == nil }
+    vault.journalFailures = [SessionFailure.locked]
+    try edit(stale, "Report")
+    try? await stale.checkpoint()
+    vault.journalFailures = []
+    repository.retryAutosaves()
+    try await waitUntil { !stale.autosavePending }
+    #expect(
+      try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Unique"])
+  }
+
+  // Its record is only a second copy, so older text of another window can still replace it.
+  @Test(.hangLimit) @MainActor func savedTextGivesTheRecordToAnOlderEdit() async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let (current, stale) = try await windowsOnTwoVersions(repository)
+    vault.refusedTexts = ["Unique"]
+    try edit(current, "Unique")
+    try? await current.checkpoint()
+    try edit(stale, "Report")
+    try await stale.checkpoint()
+    vault.refusedTexts = []
+    repository.retryAutosaves()
+    try await waitUntil { !current.autosavePending && !stale.autosavePending }
+    #expect(
+      try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Unique"])
+  }
+
+  // The window replaced its stored text with the saved text. Its peer's edit is still refused.
+  @Test(.hangLimit) @MainActor func savedTextReplacesTheWindowsOwnEarlierText() async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let (current, stale) = try await windowsOnTwoVersions(repository)
+    vault.refusedTexts = ["Unique"]
+    try edit(current, "Unique")
+    try? await current.checkpoint()
+    try edit(stale, "Undone")
+    try await stale.checkpoint()
+    try edit(stale, "Report")
+    try await stale.checkpoint()
+    #expect(try await DraftRepository(vault).recovered(profile: "personal").isEmpty)
+  }
+
+  // Another Save can replace the stored text later, and then only the record has this edit.
+  @Test(.hangLimit) @MainActor func savedTextIsKeptWhenALaterSaveReplacesIt() async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let (current, stale) = try await windowsOnTwoVersions(repository)
+    try edit(stale, "Report")
+    try await stale.checkpoint()
+    try edit(current, "Replaced")
+    _ = try await current.save()
+    #expect(
+      try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Report"])
+  }
+
   // The other Draft can be discarded, so it does not show that the Save landed.
   @Test(.hangLimit) @MainActor func anotherDraftWithTheSameTextDoesNotReplaceARecord() async throws
   {

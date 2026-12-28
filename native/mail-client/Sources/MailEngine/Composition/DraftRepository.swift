@@ -93,6 +93,9 @@ struct Recovery: Codable {
 
   /// The windows that one activation tries again share the refusals, so each edit is tried once.
   final class Activation {
+    fileprivate let isRetry: Bool
+    init(isRetry: Bool = false) { self.isRetry = isRetry }
+
     fileprivate var refused = [(editor: DraftSession, order: Int)]()
   }
 
@@ -514,7 +517,7 @@ struct Recovery: Codable {
   }
 
   private func storeRecords(_ editor: DraftSession, in activation: Activation) async throws {
-    let unknown = try await confirmSaves(for: editor)
+    let unknown = try await compareWithDrafts(editor, in: activation)
     try await storeRecord(of: editor.value.id, for: editor, in: activation, besides: unknown)
     // After a move, the old record stays until the new one is stored.
     for id in records(heldBy: editor) where id != editor.value.id {
@@ -540,7 +543,7 @@ struct Recovery: Codable {
         if unconfirmed[id] == nil, record.matches(editor) { break }
       }
       let needed = versions(of: id).flatMap { neededOrders(of: $0, id: id) }
-      if needed.contains(where: { $0 > editor.editOrder }) { break }
+      if needed.contains(where: { $0 > editor.recordOrder }) { break }
       let order = editor.editOrder
       tried.append((editor, order))
       // A window with an autosave due writes its edit then. One that saves or closes decides itself.
@@ -567,29 +570,46 @@ struct Recovery: Codable {
     if stored[id]?.token == record.token { stored[id] = nil }
   }
 
-  /// Finds out which edits of failed Saves reached storage. A Draft with the same text is not enough,
-  /// because the person can discard it. Returns the edits that nobody can tell yet. They must not
-  /// take the record from another window.
-  private func confirmSaves(for requester: DraftSession) async throws -> [(
-    editor: DraftSession, order: Int
-  )] {
-    let failed = editors.compactMap(\.value).filter { editor in
+  /// Finds out which edits the stored Drafts already have. For a failed Save, only the Draft that it
+  /// wrote counts, because the person can discard another one with the same text. Returns the edits
+  /// that nobody can tell yet. They must not take the record from another window.
+  private func compareWithDrafts(_ requester: DraftSession, in activation: Activation) async throws
+    -> [(editor: DraftSession, order: Int)]
+  {
+    let edits = editors.compactMap(\.value).filter { editor in
       editor.changed && !editor.closed && !editor.closing
-        && editor.failedSaves.contains { $0.sameText(as: editor.value) }
-    }.map { (editor: $0, order: $0.editOrder, edit: $0.value) }
-    guard !failed.isEmpty else { return [] }
+        && (hasFailedSave(editor) || sharesRecord(editor))
+    }.map { (editor: $0, order: $0.editOrder, value: $0.value) }
+    guard !edits.isEmpty else { return [] }
     let drafts: [Draft]
     do { drafts = try await read().document.drafts } catch {
-      if failed.contains(where: { $0.editor === requester }) { throw error }
-      return failed.map { ($0.editor, $0.order) }
+      for (editor, _, _) in edits { editor.duplicate = nil }
+      // An autosave after typing still writes, because its text is new.
+      let unknown = edits.filter { activation.isRetry || hasFailedSave($0.editor) }
+      if unknown.contains(where: { $0.editor === requester }) { throw error }
+      return unknown.map { ($0.editor, $0.order) }
     }
-    for (editor, _, edit) in failed {
+    for (editor, _, value) in edits {
       let landed = editor.failedSaves.contains { save in
-        save.sameText(as: edit) && drafts.contains { $0.id == save.id && $0.sameContent(as: save) }
+        save.sameText(as: value) && drafts.contains { $0.id == save.id && $0.sameContent(as: save) }
       }
-      editor.landed = landed ? edit : nil
+      editor.landed = landed ? value : nil
+      editor.duplicate = drafts.contains { $0.sameContent(as: value) } ? value : nil
     }
     return []
+  }
+
+  private func hasFailedSave(_ editor: DraftSession) -> Bool {
+    editor.failedSaves.contains { $0.sameText(as: editor.value) }
+  }
+
+  /// Another window has or had an edit for the same record.
+  private func sharesRecord(_ editor: DraftSession) -> Bool {
+    let id = editor.value.id
+    return editors.contains {
+      $0.value.map { $0 !== editor && $0.hasEdit && $0.value.id == id } == true
+    }
+      || versions(of: id).contains { $0.holders.contains { $0.editor.value !== editor } }
   }
 
   /// Waits for the running changes, and finds out what a commit of this window can use up.
@@ -644,7 +664,7 @@ struct Recovery: Codable {
         editor.hasEdit && editor.value.id == id
           && !tried.contains { $0.editor === editor && $0.order == editor.editOrder }
       }
-      .max { $0.editOrder < $1.editOrder }
+      .max { $0.recordOrder < $1.recordOrder }
   }
 
   /// Every window with the edit of this record holds it. The others release it once they do not
@@ -687,7 +707,11 @@ struct Recovery: Codable {
     record.holders.filter {
       // Nobody has undone the edit of a window that is gone.
       !$0.released && ($0.editor.value.map { needs(id, $0) } ?? true)
-    }.map(\.order)
+    }.map { holder in
+      // A window with such text has given up its earlier edit.
+      guard let editor = holder.editor.value, !editor.closed else { return holder.order }
+      return min(holder.order, editor.recordOrder)
+    }
   }
 
   private func needs(_ id: Draft.ID, _ holder: DraftSession) -> Bool {
@@ -757,7 +781,7 @@ struct Recovery: Codable {
         editor.takeEditorText()
       }
     }
-    let activation = Activation()
+    let activation = Activation(isRetry: true)
     for editor in idle { _ = try? editor.queueCheckpoint(in: activation) }
   }
 

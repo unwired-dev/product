@@ -49,6 +49,8 @@ public struct UnsavedDraft {
   @ObservationIgnored private(set) var failedSaves = [Draft]()
   /// The edit that storage turned out to have kept.
   @ObservationIgnored var landed: Draft?
+  /// The edit that its own Draft already had when the Drafts were last read.
+  @ObservationIgnored var duplicate: Draft?
   private var timer: Task<Void, Never>?
   private var writing: Task<Void, Error>?
   private var unfinished = 0
@@ -154,6 +156,10 @@ public struct UnsavedDraft {
 
   /// A failed Save stored this edit, so a Draft already has it.
   var hasLanded: Bool { landed?.sameText(as: value) == true }
+
+  /// The edit order, but last for text that the Draft already has. Recovery does not offer such text,
+  /// so its record must not replace the edit of another window.
+  var recordOrder: Int { duplicate?.sameContent(as: value) == true ? -1 : editOrder }
 
   func saveFailed(_ draft: Draft) { failedSaves.append(draft) }
 
