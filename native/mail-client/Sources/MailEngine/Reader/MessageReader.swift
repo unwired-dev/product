@@ -82,7 +82,7 @@ public actor MessageReader {
     if fields?.from == nil { fields?.from = sender }
     correspondence = fields?.correspondence
     unsubscribe = fields?.offer
-    self.body = body
+    self.body = body.naming(headers)
     self.sender = sender
     self.attachments = attachments ?? []
     attachmentInventoryComplete = attachments != nil && attachmentFailure == nil

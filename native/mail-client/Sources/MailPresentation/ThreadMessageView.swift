@@ -145,11 +145,23 @@ struct ThreadMessageView<Document: View>: View {
     .padding(.top, headerInsets.top).padding(.bottom, headerInsets.bottom)
   }
 
-  private var addressLine: String? {
-    let line = content.recipients.map {
+  var addressLine: String? {
+    // Only Sent mail keeps its recipients in the list. Other messages name theirs once read.
+    let (to, cc) = content.recipients.map { ($0, []) } ?? message.recipients ?? ([], [])
+    let key: String? =
+      switch (to.isEmpty, cc.isEmpty) {
+      case (true, true): nil
+      case (false, true): compact ? "message.summaryTo" : "message.to"
+      case (true, false): compact ? "message.summaryCc" : "message.cc"
+      case (false, false): compact ? "message.summaryToCc" : "message.toCc"
+      }
+    let line = key.map {
       catalog.text(
-        compact ? "message.summaryTo" : "message.to",
-        values: ["recipients": $0.joined(separator: ", ")])
+        $0,
+        values: [
+          "recipients": (to.isEmpty ? cc : to).joined(separator: ", "),
+          "copied": cc.joined(separator: ", "),
+        ])
     }
     // iPhone counts the Thread above its first message.
     guard !compact, leads, model.thread.count > 1 else { return line }
