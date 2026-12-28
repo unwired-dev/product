@@ -337,6 +337,12 @@ public struct InboxConnection: Identifiable {
   }
 #endif
 
+extension EnvironmentValues {
+  /// False while a Mac or iPad window builds its list and reader, so the sidebar waits for the
+  /// next pass.
+  @Entry public var showsSidebar = true
+}
+
 struct MailWindow<Document: View, Settings: View>: View {
   let model: InboxModel
   let connections: [InboxConnection]
@@ -353,6 +359,7 @@ struct MailWindow<Document: View, Settings: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.controlActiveState) private var active
   #endif
+  @Environment(\.showsSidebar) private var showsSidebar
   @State private var attempt = 0
   @State private var visibility = NavigationSplitViewVisibility.automatic
   @Environment(\.colorScheme) private var scheme
@@ -362,7 +369,6 @@ struct MailWindow<Document: View, Settings: View>: View {
     private var compact: Bool { size == .compact }
     private var scale: CGFloat { compact ? 1 : MailScale.ipadList }
   #else
-    @Environment(\.showsSidebar) private var showsSidebar
     private var compact: Bool { false }
     private var scale: CGFloat { 1 }
   #endif
@@ -569,7 +575,7 @@ struct MailWindow<Document: View, Settings: View>: View {
             desktop?.sidebarActions(colors: colors)
           }
         #else
-          if let mobile {
+          if let mobile, showsSidebar {
             MobileSidebar(scene: mobile) { withAnimation { visibility = .doubleColumn } }
           }
         #endif
