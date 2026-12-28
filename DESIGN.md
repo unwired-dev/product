@@ -298,6 +298,12 @@ styles) so the file stays editable.
   its recipients, such as "to Mara, Jonas", and the body is Body 17/22, as the
   approved [iOS Thread](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2758-445)
   frame draws them.
+  In the Swift iPad and Mac readers a sender's address stays on one line. When
+  it does not fit beside the name and the date it shortens in the middle, never
+  with a hyphen. Where the header shows both the name and the address, the
+  address takes the line under the name at accessibility text sizes, and the
+  date takes its short form when the full one does not fit on the first line.
+  The frames show neither layout; both were approved by the owner, 2026-12-28.
   On iPhone the navigation bar's system Back returns to the list and shows the
   mailbox's unread count on a disk beside its chevron, as Mail does; Previous
   (`chevron.up`) and Next (`chevron.down`) share one glass capsule at the bar's
@@ -1636,6 +1642,8 @@ app follows under the issue named:
   each sender. Because mail-core keeps recipients only for Sent mail, the Mac
   reader draws the mailbox line there on the opened message, with the Thread's
   message count ("In … · 6 messages"), and no second line on the others (#3322).
+  The Swift Mac draws the frames' `To:` line, from the headers of each message's
+  body (#4465).
 - **Mac sidebar selected hover (Light):** the approved
   [2026-12-01 Mac hover frame](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2806-213514)
   draws a 16% Light wash on a hovered selected sidebar item, while the exported

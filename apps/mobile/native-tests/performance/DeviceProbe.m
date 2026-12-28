@@ -2,6 +2,8 @@
 #import <UIKit/UIKit.h>
 #import <mach/mach.h>
 #import <objc/runtime.h>
+#import <sys/sysctl.h>
+#import <sys/time.h>
 
 static FILE *logFile;
 
@@ -27,6 +29,47 @@ static void ping(void) {
   });
 }
 
+// The kernel starts the process some time before this file's constructor runs.
+static double sinceProcessStart(void) {
+  struct kinfo_proc info = {};
+  size_t size = sizeof(info);
+  int name[] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()};
+  struct timeval wall;
+  if (sysctl(name, 4, &info, &size, NULL, 0) || gettimeofday(&wall, NULL)) return -1;
+  struct timeval start = info.kp_proc.p_starttime;
+  return (wall.tv_sec - start.tv_sec) * 1e3 + (wall.tv_usec - start.tv_usec) / 1e3;
+}
+
+// Only a filled message list of the Swift app is this tall. It needs no accessibility query to find.
+static double listHeight(UIView *view) {
+  if (view.hidden) return 0;
+  if ([view isKindOfClass:UIScrollView.class] && ((UIScrollView *)view).contentSize.height > 4000)
+    return ((UIScrollView *)view).contentSize.height;
+  for (UIView *child in view.subviews) {
+    double height = listHeight(child);
+    if (height) return height;
+  }
+  return 0;
+}
+
+@interface ListWatch : NSObject
+@end
+@implementation ListWatch
+- (void)frame:(CADisplayLink *)link {
+  for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+    if (![scene isKindOfClass:UIWindowScene.class]) continue;
+    for (UIWindow *window in ((UIWindowScene *)scene).windows) {
+      double height = listHeight(window);
+      if (!height) continue;
+      [link invalidate];
+      fprintf(logFile, "{\"event\":\"list\",\"uptime\":%.3f,\"height\":%.0f}\n", now(), height);
+      fflush(logFile);
+      return;
+    }
+  }
+}
+@end
+
 __attribute__((constructor)) static void startDeviceProbe(void) {
   @autoreleasepool {
     const char *mode = getenv("UNWIRED_LIFECYCLE_PATH");
@@ -37,9 +80,16 @@ __attribute__((constructor)) static void startDeviceProbe(void) {
     if (!logFile) return;
     // The synthetic provider records body requests in the same file.
     setenv("UNWIRED_LIFECYCLE_PATH", path.fileSystemRepresentation, 1);
-    record("launch", now(), 0);
+    record("launch", now(), sinceProcessStart());
     ping();
-    dispatch_async(dispatch_get_main_queue(), ^{ UIApplication.sharedApplication.idleTimerDisabled = YES; });
+    // Queued behind any stall, so a launch without this event may have hung.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2500 * NSEC_PER_MSEC), dispatch_get_main_queue(),
+                   ^{ record("settled", now(), 0); });
+    dispatch_async(dispatch_get_main_queue(), ^{
+      UIApplication.sharedApplication.idleTimerDisabled = YES;
+      [[CADisplayLink displayLinkWithTarget:[ListWatch new] selector:@selector(frame:)]
+        addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+    });
 
     Method send = class_getInstanceMethod(UIApplication.class, @selector(sendEvent:));
     void (*original)(UIApplication *, SEL, UIEvent *) = (void *)method_getImplementation(send);

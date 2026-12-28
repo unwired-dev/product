@@ -78,7 +78,10 @@ waiting changes and synchronization. Adding a mailbox never adds a Product Sign-
   row, and the reader, names its mailbox (`In alex@example.com`), and VoiceOver
   reads it with the row. The Swift iPhone and iPad reader names only the message's
   recipients, as its approved frames do
-  ([#4695](https://github.com/unwired-dev/product/issues/4695)).
+  ([#4695](https://github.com/unwired-dev/product/issues/4695)). Lists keep recipients
+  only for Sent mail, so every Swift reader takes those of other messages from the To
+  and Cc of the opened body
+  ([#4465](https://github.com/unwired-dev/product/issues/4465)).
   Choosing a mailbox's Inbox in the Mailboxes sidebar shows only that mailbox; **All Inboxes** returns. Each window chooses on its own. A
   removed mailbox's view falls back to **All Inboxes**. A chosen mailbox whose
   provider authorization lapsed stays chosen: its Inbox shows the authorization notice,
@@ -1970,10 +1973,11 @@ size and availability. Listing makes no separate attachment request; prefetch ne
 requests attachments. Gmail can include small attachment bytes in the full MIME
 response required to open a body. Every Gmail Inbox response, including an attachment
 download, is refused once it exceeds 40 MiB while it is received, separately from the
-25 MiB attachment download limit below. The same cap limits the original source that
-the Swift clients read when a person views a message's source or moves it to another
-mailbox: Gmail sends it as base64url, a third larger, so both are refused for a message
-above about 30 MiB. The encrypted body cache retains only attachment descriptors.
+25 MiB attachment download limit below. The original source that the Swift clients read
+when a person views a message's source or moves it to another mailbox is exempt: Gmail
+sends it as base64url, a third larger, and the app decodes it as it arrives. The source
+itself may be up to 40 MiB, as for IMAP and Microsoft mailboxes, and a larger one is
+refused while it is received. The encrypted body cache retains only attachment descriptors.
 
 A Message Row draws `paperclip` in secondary text colour before its time when the
 message has an attachment that isn't inline, and VoiceOver reads **Attachment** in the
