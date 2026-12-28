@@ -1854,6 +1854,48 @@ private let sender = Draft.Sender(
     #expect(try await vault.recoveries().isEmpty)
   }
 
+  // The window returns to its stored edit while storage refuses its newer one.
+  @Test(.hangLimit) @MainActor func aRefusedWriteKeepsTheEditItsWindowReturnsTo() async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    let window = try await repository.open(id: draft.id, profile: "personal")
+    let other = try await repository.open(id: draft.id, profile: "personal")
+    try edit(window, "Kept")
+    try await window.checkpoint()
+    vault.refusedTexts = ["Older"]
+    try edit(other, "Older")
+    try? await other.checkpoint()
+    vault.refusedTexts = ["Temporary"]
+    try edit(window, "Temporary")
+    vault.beforeJournal = { try edit(window, "Kept") }
+    try? await window.checkpoint()
+    #expect(
+      try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Kept"])
+  }
+
+  // The other window's autosave finishes while the Save reads. The Save uses up the older record.
+  @Test(.hangLimit) @MainActor func aSaveLeavesAnEditStoredDuringIt() async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    let window = try await repository.open(id: draft.id, profile: "personal")
+    let other = try await repository.open(id: draft.id, profile: "personal")
+    try edit(window, "Shared")
+    try await window.checkpoint()
+    try edit(window, "Saved")
+    try edit(other, "Shared")
+    vault.beforeRead = {
+      try await other.checkpoint()
+      vault.refusedTexts = ["Shared"]
+    }
+    _ = try await window.save()
+    #expect(
+      try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Shared"])
+  }
+
   // Another window is still writing the undone edit of the window that closes.
   @Test(.hangLimit) @MainActor func anEmptyCloseWaitsForARunningWrite() async throws {
     let vault = DeliveryFixture()
