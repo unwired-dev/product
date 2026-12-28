@@ -2488,7 +2488,8 @@ nothing queries. After the Swift app's test, `run.zsh` starts it ten more times
 with `devicectl` and opens Settings after each, so iOS saves the selected
 mailbox. `launchAlone` gives the time from the kernel starting the process until
 All Inboxes is on screen, and the stalls of the first 2.5 seconds. The report
-rejects a launch that shows another list, reads a provider body or has not
-answered on the main queue by then. For both apps the test also opens five messages and queries nothing
-for a second after each; `bodyAloneStallsMs` lists their stalls. XCTest is
-still attached and recording the screen during those opens.
+rejects a launch that shows another list, reads a provider body or never answers
+on the main queue after them. For both apps the test also opens five messages
+and queries nothing for a second after each; `bodyAloneStallsMs` lists the
+stalls of that second. XCTest is still attached and recording the screen during
+those opens.

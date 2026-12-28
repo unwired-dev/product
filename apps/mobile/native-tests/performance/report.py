@@ -58,7 +58,7 @@ report["providerReads"] = len(times("provider-body"))
 report["peakBytes"] = max(e.get("peak", 0) for e in events if e["uptime"] >= launches[-1]) or None
 
 
-def overlapping(start, end):
+def overlapping(start, end, stalls=stalls):
     return [s["milliseconds"] for s in stalls
             if s["uptime"] <= end and s["uptime"] + s["milliseconds"] >= start]
 
@@ -67,8 +67,9 @@ opens = [(float(a), float(b)) for a, b in re.findall(r"ALONE ([\d.]+) ([\d.]+)",
 touches = [[t for t in times("touch") if start <= t <= end] for start, end in opens]
 if len(opens) != 5 or any(len(found) != 1 for found in touches):
     sys.exit("Expected five message opens with one touch each")
-report["bodyAloneStallsMs"] = [
-    overlapping(found[0], end) for found, (_, end) in zip(touches, opens)]
+if any(found[0] + 1000 > end for found, (_, end) in zip(touches, opens)):
+    sys.exit("Expected a second without queries after each touch")
+report["bodyAloneStallsMs"] = [overlapping(t, t + 1000) for [t] in touches]
 
 
 def split(events):
@@ -96,13 +97,18 @@ if len(sys.argv) > 3:
     unified = {only(launch, "list")["height"] for launch in split(events)[1:]}
     samples = []
     for launch in alone:
-        shown, settled = only(launch, "list"), only(launch, "settled")
+        shown = only(launch, "list")
+        # The main queue runs this after every ping sent in the first 2.5 seconds, so none is missing.
+        only(launch, "settled")
+        if launch[0]["milliseconds"] <= 0:
+            sys.exit("Launch has no process start time")
+        start = launch[0]["uptime"] - launch[0]["milliseconds"]
         if shown["height"] not in unified:
             sys.exit(f"Launch showed a list of {shown['height']}, not All Inboxes {unified}")
         samples.append({
-            "ms": round(shown["uptime"] - launch[0]["uptime"] + launch[0]["milliseconds"], 1),
-            "stallsMs": [e["milliseconds"] for e in launch
-                         if e["event"] == "stall" and e["uptime"] <= settled["uptime"]],
+            "ms": round(shown["uptime"] - start, 1),
+            "stallsMs": overlapping(
+                start, start + 2500, [e for e in launch if e["event"] == "stall"]),
         })
     report["launchAlone"] = {
         # Nearest-rank p95 of ten samples is the slowest.
