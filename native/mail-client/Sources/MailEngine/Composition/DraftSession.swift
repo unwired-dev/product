@@ -43,36 +43,33 @@ public struct UnsavedDraft {
   @ObservationIgnored private(set) var editOrder = 0
 
   let repository: DraftRepository
-  private let profile: String
+  let profile: String
   private(set) var base: Draft
   private var timer: Task<Void, Never>?
   private var writing: Task<Void, Error>?
-  /// The recovery records of the checkpoints that have not finished, in order.
-  private var unfinished = [Draft.ID]()
+  private var unfinished = 0
   private var busy = false
-  private(set) var closing = false
+  /// The repository sets this when the window gives up its edit.
+  @ObservationIgnored var closing = false
   private var discarding = false
   private var waiting = [CheckedContinuation<Void, Never>]()
   private var pendingMoves = [(Draft, Draft)]()
-  private var checkpoints = [(version: Draft, token: String, order: Int)]()
   private var staged = [String: DraftAsset]()
   private var imports = Set<String>()
   private(set) var retainedAssets: Set<String>
 
-  init(_ repository: DraftRepository, profile: String, base: Draft, value: Draft, token: String?) {
+  init(_ repository: DraftRepository, profile: String, base: Draft, value: Draft) {
     self.repository = repository
     self.profile = profile
     self.base = base
     self.value = value
     retainedAssets = Set((base.assets + value.assets).map(\.id))
-    if let token { checkpoints.append((value, token, editOrder)) }
   }
 
   public func edit(_ draft: Draft) throws {
     guard draft.id == value.id else { throw DraftFailure.stale }
     try apply(draft)
     editOrder = repository.nextEditOrder()
-    claimRecord()
   }
 
   private func apply(_ draft: Draft) throws {
@@ -93,28 +90,30 @@ public struct UnsavedDraft {
     }
   }
 
-  /// An autosave is due or still writing, so storage has not refused the latest edit.
-  var autosavePending: Bool { timer != nil || !unfinished.isEmpty }
+  var autosaveDue: Bool { timer != nil }
 
-  // Also called on foreground return. Queue writes in edit order, including
-  // forgetting an edit undone while its checkpoint was still writing.
+  /// An autosave is due or still writing, so storage has not refused the latest edit.
+  var autosavePending: Bool { autosaveDue || unfinished > 0 }
+
+  // Also called on foreground return.
   public func checkpoint() async throws { try await queueCheckpoint().value }
 
-  /// Takes the edit before it returns, so no other edit can come between a decision and its write.
+  /// Writes the latest edit after the checkpoints that have not finished. Without an edit, removes
+  /// the record of an undone one.
   @discardableResult func queueCheckpoint() throws -> Task<Void, Error> {
     guard !closed, !busy else { throw DraftFailure.stale }
     followPending()
     timer?.cancel()
     timer = nil
     let prior = writing
-    unfinished.append(value.id)
-    let task = Task { [base, value, editOrder] in
+    unfinished += 1
+    let task = Task {
       defer {
-        unfinished.removeFirst()
-        if unfinished.isEmpty { writing = nil }
+        unfinished -= 1
+        if unfinished == 0 { writing = nil }
       }
       _ = await prior?.result
-      try await writeCheckpoint(value, base: base, order: editOrder)
+      try await repository.store(self)
     }
     writing = task
     return task
@@ -134,87 +133,6 @@ public struct UnsavedDraft {
     _ = await writing?.result
   }
 
-  private func writeCheckpoint(_ edit: Draft, base: Draft, order: Int) async throws {
-    let changed = !edit.sameContent(as: base)
-    if changed {
-      let written = try await repository.serially { [self] in
-        guard !repository.hasNewerRecord(of: edit.id, than: order) else { return false }
-        let token = try await repository.journal(
-          edit, base: base, profile: profile, order: order)
-        checkpoints.removeAll { $0.version.id == edit.id }
-        checkpoints.append((edit, token, order))
-        repository.shareRecords()
-        return true
-      }
-      // Without a new record, this window still needs its old one.
-      guard written else { return }
-    }
-    // A move during this write still needs the old record until its replacement is durable.
-    guard value.id == edit.id else { return }
-    if changed {
-      try? await clearCheckpoints(keeping: edit.id, through: order)
-    } else {
-      try await clearCheckpoints(through: order)
-    }
-  }
-
-  /// Stores an unsaved edit that has no record and no autosave due.
-  func storeUnsaved() {
-    guard changed, timer == nil,
-      !checkpoints.contains(where: {
-        $0.version.sameContent(as: value) && repository.isStored(value.id, token: $0.token)
-      })
-    else { return }
-    _ = try? queueCheckpoint()
-  }
-
-  /// Holds the stored record of the same edit, also when another window wrote it. The record then
-  /// keeps this edit's place, even when storage refuses the next write.
-  func claimRecord() {
-    guard !closed, !closing, changed,
-      let token = repository.claimRecord(of: value, order: editOrder)
-    else { return }
-    checkpoints.removeAll { $0.token == token }
-    checkpoints.append((value, token, editOrder))
-  }
-
-  func needsCheckpoint(_ version: Draft) -> Bool {
-    // Typing can advance past a shared correction before the next write is durable. A closing
-    // window gives its records away, so two of them must not pass one back and forth.
-    changed && !closing
-      && (value.sameContent(as: version) || version.sameContent(as: checkpoints.last?.version))
-  }
-
-  /// The place of a correction that this window still has, or had at its last checkpoint.
-  func order(of version: Draft) -> Int {
-    value.sameContent(as: version) ? editOrder : checkpoints.last?.order ?? editOrder
-  }
-
-  // Another window can hand over its record for a later edit while this waits.
-  private func clearCheckpoints(keeping current: Draft.ID? = nil, through order: Int = .max)
-    async throws
-  {
-    while let checkpoint = checkpoints.first(where: {
-      $0.order <= order
-        && (current == nil || ($0.version.id != current && $0.version.id != value.id))
-    }) {
-      let id = checkpoint.version.id
-      try await repository.serially { [self] in
-        if let peer = repository.heir(of: checkpoint.version, besides: self) {
-          // Only a peer with this unsaved correction needs the record. Keep its own write last.
-          let order = peer.order(of: checkpoint.version)
-          peer.checkpoints.insert((checkpoint.version, checkpoint.token, order), at: 0)
-          repository.handOver(id, token: checkpoint.token, order: order)
-        } else {
-          // An unsaved edit needs its record until another one has it.
-          try await repository.forget(
-            id: id, token: checkpoint.token, needed: changed && current == nil)
-        }
-      }
-      checkpoints.removeAll { $0.token == checkpoint.token }
-    }
-  }
-
   func follow(_ original: Draft, to copy: Draft) {
     guard !closed else { return }
     pendingMoves.append((original, copy))
@@ -224,13 +142,8 @@ public struct UnsavedDraft {
   /// The recovery records that the next checkpoint can write. It first follows the waiting moves.
   var nextRecords: Set<Draft.ID> { Set([value.id] + pendingMoves.map(\.1.id)) }
 
-  /// The recovery records that an unsaved edit of this window has or can get. After a move, the
-  /// old record stays until the new one is written.
-  var neededRecords: Set<Draft.ID> {
-    guard changed else { return [] }
-    let stored = checkpoints.filter { repository.isStored($0.version.id, token: $0.token) }
-    return nextRecords.union(stored.map(\.version.id)).union(unfinished)
-  }
+  /// An unsaved edit that needs a recovery record.
+  var hasEdit: Bool { changed && !closed && !closing }
 
   /// Follows the waiting moves. An activation decides afterwards which windows write.
   func followMoves() { withoutAutosave { followPending() } }
@@ -297,23 +210,24 @@ public struct UnsavedDraft {
     try await freeze()
     defer { unfreeze() }
     // Undo back to the stored version has no commit that could consume the old checkpoint.
-    if !changed { try await clearCheckpoints() }
+    if !changed { try await repository.store(self) }
     let saved: DraftRevision
     do {
       saved = try await repository.save(
         value, base: base, profile: profile,
-        consuming: checkpoints.last?.token, policy: policy)
+        consuming: repository.ownToken(of: self), policy: policy)
     } catch {
       // freeze cancelled the pending checkpoint, including one that would retire an undone edit.
-      try? await writeCheckpoint(value, base: base, order: editOrder)
+      try? await repository.store(self)
       throw error
     }
+    let former = value.id
     base = saved.draft
     value = saved.draft
     retainedAssets.formUnion(saved.draft.assets.map(\.id))
     staged.removeAll()
     // A failed cleanup stays queued for the next checkpoint or Close. The revision is durable.
-    try? await clearCheckpoints()
+    try? await repository.store(self, also: former)
     return saved
   }
 
@@ -326,26 +240,24 @@ public struct UnsavedDraft {
   package enum Close { case keep, discard, empty, saved }
 
   var emptyClose: EmptyDraftClose {
-    (value.id, Set(checkpoints.filter { $0.version.id == value.id }.map(\.token)))
+    (value.id, Set([repository.ownToken(of: self)].compactMap { $0 }))
   }
 
   package func close(_ action: Close) async throws {
     let discarding = action == .discard || action == .empty
     try await freeze(discarding: discarding)
-    closing = true
-    defer {
-      closing = false
-      unfreeze()
-      // The window stays open when this fails.
-      storeUnsaved()
-    }
+    defer { unfreeze() }
     if discarding {
       // Discarding the original would leave the copy that replaced it.
       guard !pendingMoves.contains(where: { $0.0 == base }) else { throw DraftFailure.busy }
       try await repository.discard(
         base, profile: profile, ifLastEditor: action == .empty ? self : nil)
     }
-    if action == .saved { try? await clearCheckpoints() } else { try await clearCheckpoints() }
+    if action == .saved {
+      try? await repository.abandon(self)
+    } else {
+      try await repository.abandon(self)
+    }
     closed = true
   }
 

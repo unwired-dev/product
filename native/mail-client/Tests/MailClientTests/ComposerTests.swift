@@ -1121,9 +1121,8 @@ private let sender = Draft.Sender(
     #expect(newer.value.id == draft.id && older.value.id == draft.id)
 
     for _ in 0..<2 {
-      let token = vault.recovery[copy.id]?.token
       repository.retryAutosaves()
-      try await waitUntil { vault.recovery[copy.id]?.token != token && !newer.autosavePending }
+      await newer.settle()
       await older.settle()
     }
     #expect(newer.value.id == copy.id)
@@ -1167,8 +1166,11 @@ private let sender = Draft.Sender(
     await newer.settle()
     await older.settle()
     #expect(vault.journalFailures.isEmpty)
+    // A write that had not started goes to the new record, which leaves the old one to the other
+    // window.
     #expect(
-      try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Newest"])
+      try await Set(DraftRepository(vault).recovered(profile: "personal").map(\.subject))
+        == (unfinished ? ["Newest", "Older"] : ["Newest"]))
   }
 
   // Only the older window has to follow the move, so each window then has its own record.
@@ -1309,9 +1311,10 @@ private let sender = Draft.Sender(
     try edit(newer, "Newest")
     try await newer.checkpoint()
     vault.refuseForget = true
-    vault.refusedTexts = ["Newest"]
+    vault.refusedTexts = ["Newest", "Older"]
     await #expect(throws: DraftFailure.unavailable) { try await newer.close() }
     vault.refuseForget = false
+    vault.refusedTexts = ["Newest"]
     try await older.checkpoint()
     #expect(
       try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Newest"])
@@ -1633,6 +1636,122 @@ private let sender = Draft.Sender(
       try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Shared"])
   }
 
+  // The second window passes through the first one's edit before it saves another one.
+  @Test(.hangLimit) @MainActor func aSaveKeepsTheRecordOfAnotherWindow() async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    let first = try await repository.open(id: draft.id, profile: "personal")
+    let second = try await repository.open(id: draft.id, profile: "personal")
+    try edit(first, "Kept")
+    try await first.checkpoint()
+    try edit(second, "Kept")
+    try await second.checkpoint()
+    try edit(second, "Saved")
+    vault.refusedTexts = ["Kept"]
+    _ = try await second.save()
+    await first.settle()
+    #expect(
+      try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Kept"])
+  }
+
+  // The other window had the same edit and went away without closing.
+  @Test(.hangLimit) @MainActor func anEmptyCloseKeepsTheRecordOfAWindowThatIsGone() async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    let first = try await repository.open(id: draft.id, profile: "personal")
+    var second: DraftSession? = try await repository.open(id: draft.id, profile: "personal")
+    weak let gone = second
+    try edit(first, "Kept")
+    try await first.checkpoint()
+    try edit(#require(second), "Kept")
+    try await second?.checkpoint()
+    second = nil
+    try await waitUntil { gone == nil }
+    try edit(first, draft.subject)
+    try await first.close(.empty)
+    #expect(
+      try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Kept"])
+  }
+
+  // The window undoes its edit and repeats it while the removal of its record waits.
+  @Test(.hangLimit) @MainActor func aWaitingRemovalKeepsARepeatedEdit() async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    let first = try await repository.open(id: draft.id, profile: "personal")
+    try edit(first, "Kept")
+    try await first.checkpoint()
+    var finish = false
+    let slow = Task { try await repository.serially { try await waitUntil { finish } } }
+    try await waitUntil { repository.journaling != nil }
+    let queue = repository.journaling
+    try edit(first, draft.subject)
+    let removal = try first.queueCheckpoint()
+    try await waitUntil { repository.journaling != queue }
+    try edit(first, "Kept")
+    vault.refusedTexts = ["Kept"]
+    finish = true
+    try await slow.value
+    try await removal.value
+    #expect(
+      try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Kept"])
+  }
+
+  // The window with the newest edit also holds text that its editor has not reported.
+  @Test(.hangLimit) @MainActor func activationTakesTheTextOfTheNewestWindow() async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    let first = try await repository.open(id: draft.id, profile: "personal")
+    let second = try await repository.open(id: draft.id, profile: "personal")
+    try edit(first, "Older")
+    try await first.checkpoint()
+    vault.refusedTexts = ["Newest"]
+    try edit(second, "Newest")
+    try? await second.checkpoint()
+    let composer = ComposerModel(session: second, senders: [sender]) { _ in }
+    composer.editor.mount()
+    composer.editor.view.string = "Last input"
+    vault.refusedTexts = []
+    repository.retryAutosaves()
+    await second.settle()
+    let recovered = try await DraftRepository(vault).recovered(profile: "personal")
+    #expect(recovered.map(\.subject) == ["Newest"])
+    #expect(recovered.map(\.body.text) == ["Last input"])
+    withExtendedLifetime(composer) {}
+  }
+
+  // Two windows with the same edit need one write, also when activation repeats.
+  @Test(.hangLimit) @MainActor func aStoredEditIsNotWrittenAgain() async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    let first = try await repository.open(id: draft.id, profile: "personal")
+    let second = try await repository.open(id: draft.id, profile: "personal")
+    try edit(first, "Shared")
+    try await first.checkpoint()
+    let token = vault.recovery[draft.id]?.token
+    try edit(second, "Shared")
+    try await second.checkpoint()
+    for _ in 0..<3 {
+      repository.retryAutosaves()
+      await first.settle()
+      await second.settle()
+    }
+    #expect(token != nil && vault.recovery[draft.id]?.token == token)
+    try await first.close()
+    #expect(vault.recovery[draft.id]?.token == token)
+    try await second.close()
+    #expect(vault.recovery.isEmpty)
+  }
+
   @Test(.hangLimit) @MainActor func windowsWithTheSameEditCloseTogether() async throws {
     let vault = DeliveryFixture()
     let repository = DraftRepository(vault, automaticSync: false)
@@ -1659,9 +1778,12 @@ private let sender = Draft.Sender(
       }
     }
     try await waitUntil { started }
+    var queue = repository.journaling
     async let first: Void = left.close()
+    try await waitUntil { repository.journaling != queue }
+    queue = repository.journaling
     async let second: Void = right.close()
-    try await waitUntil { left.closing && right.closing }
+    try await waitUntil { repository.journaling != queue }
     finish = true
     try await slow.value
     _ = try await (first, second)
@@ -1711,6 +1833,8 @@ private let sender = Draft.Sender(
     repository.retryAutosaves()
     await window.settle()
     await other.settle()
+    // The repeated edit is stored again when its own autosave is due.
+    try await window.checkpoint()
     #expect(vault.beforeForget == nil)
     #expect(
       try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Shared"])
