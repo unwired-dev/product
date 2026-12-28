@@ -274,11 +274,11 @@ private let sender = Draft.Sender(
   @MainActor private func openComposer(
     _ vault: DraftFixture, draft: Draft = sender.message(),
     senders: [Draft.Sender] = [sender], templates: [Draft.Template] = [],
-    assistance: AssistanceSettings? = nil,
+    assistance: AssistanceSettings? = nil, automaticSync: Bool = true,
     admit: @escaping (DraftRevision) async throws -> Void = { _ in Issue.record("Unexpected Send") }
   ) async throws -> ComposerModel {
     _ = NSApplication.shared
-    let repository = DraftRepository(vault)
+    let repository = DraftRepository(vault, automaticSync: automaticSync)
     _ = try await repository.create(draft, profile: "personal")
     let session = try await repository.open(id: draft.id, profile: "personal")
     let model = ComposerModel(
@@ -1209,6 +1209,58 @@ private let sender = Draft.Sender(
     withExtendedLifetime(composer) {}
   }
 
+  // Two windows follow the move and the newer one replaces the other's record. Neither needs the
+  // original's record afterwards.
+  @Test(.hangLimit) @MainActor func activationStoresAnEditAfterOtherWindowsMove() async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    let left = try await repository.open(id: draft.id, profile: "personal")
+    let first = try await repository.open(id: draft.id, profile: "personal")
+    try edit(first, "Saved")
+    let saved = try await first.save().draft
+    let copy = saved.copyForConflict()
+    _ = try await repository.create(copy, profile: "personal")
+    let second = try await repository.open(id: draft.id, profile: "personal")
+    vault.journalFailures = [SessionFailure.locked]
+    try edit(left, "Left")
+    try? await left.checkpoint()
+    for (window, subject) in [(first, "First"), (second, "Second")] {
+      try edit(window, subject)
+      try await window.checkpoint()
+    }
+    vault.profileFailure = .locked
+    repository.follow(saved, to: copy)
+    vault.profileFailure = nil
+
+    for _ in 0..<2 {
+      repository.retryAutosaves()
+      for window in [left, first, second] { await window.settle() }
+    }
+    let recovered = try await DraftRepository(vault).recovered(profile: "personal")
+    #expect(recovered.first { $0.id == copy.id }?.subject == "Second")
+    #expect(recovered.first { $0.id == draft.id }?.subject == "Left")
+  }
+
+  @Test(.hangLimit) @MainActor func aRecordThatCouldNotBeRemovedKeepsTheNewestEdit() async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    let older = try await repository.open(id: draft.id, profile: "personal")
+    let newer = try await repository.open(id: draft.id, profile: "personal")
+    try edit(older, "Older")
+    try edit(newer, "Newest")
+    try await newer.checkpoint()
+    vault.refuseForget = true
+    await #expect(throws: DraftFailure.unavailable) { try await newer.close() }
+    vault.refuseForget = false
+    try await older.checkpoint()
+    #expect(
+      try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Newest"])
+  }
+
   // Another window could edit and save the Draft before a second autosave is due.
   @Test(.hangLimit) @MainActor func activationStartsNoAutosaveBehindAnUnfinishedOne() async throws {
     let vault = DeliveryFixture()
@@ -1694,7 +1746,8 @@ private let sender = Draft.Sender(
     let vault = DraftFixture()
     var draft = sender.message()
     draft.enter("one@example.org", in: .to, finish: true)
-    let model = try await openComposer(vault, draft: draft)
+    // A sync could take the failed read that is meant for Save.
+    let model = try await openComposer(vault, draft: draft, automaticSync: false)
     let window = NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: 650, height: 600),
       styleMask: [.titled], backing: .buffered, defer: false)

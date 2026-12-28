@@ -52,7 +52,7 @@ struct Recovery: Codable {
   private var editors = [WeakEditor]()
   private var editCount = 0
   private var journaling: Task<Void, Never>?
-  /// The tokens of the recovery records that open windows wrote and that are still stored.
+  /// The tokens of the stored recovery records that open windows wrote or restored.
   private var journaled = [Draft.ID: String]()
   private var readers = [Draft.ID: PendingReads]()
   var scheduled: Task<Void, Never>?
@@ -337,6 +337,7 @@ struct Recovery: Codable {
       base = stored
       value = stored
     }
+    if let token { journaled[id] = token }
     let editor = DraftSession(self, profile: profile, base: base, value: value, token: token)
     editors.removeAll { $0.value == nil }
     editors.append(WeakEditor(value: editor))
@@ -416,10 +417,14 @@ struct Recovery: Codable {
   }
 
   func forget(id: Draft.ID, token: String) async throws {
-    // Another window can write the record while this one is being removed.
-    if journaled[id] == token { journaled[id] = nil }
-    try await vault.forget(id: id, token: token)
+    // Another window's write waits, because it can only take the place of a removed record.
+    try await serially { [self] in
+      try await vault.forget(id: id, token: token)
+      if isStored(id, token: token) { journaled[id] = nil }
+    }
   }
+
+  func isStored(_ id: Draft.ID, token: String) -> Bool { journaled[id] == token }
 
   /// Runs one recovery write at a time, so each can see what the earlier ones stored.
   func serially<Value: Sendable>(_ write: @escaping () async throws -> Value) async throws -> Value

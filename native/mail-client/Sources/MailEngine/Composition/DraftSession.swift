@@ -193,7 +193,9 @@ public struct UnsavedDraft {
   /// The recovery records that an unsaved edit of this window has or can get. After a move, the
   /// old record stays until the new one is written.
   var neededRecords: Set<Draft.ID> {
-    changed ? nextRecords.union(checkpoints.map(\.version.id)).union(unfinished) : []
+    guard changed else { return [] }
+    let stored = checkpoints.filter { repository.isStored($0.version.id, token: $0.token) }
+    return nextRecords.union(stored.map(\.version.id)).union(unfinished)
   }
 
   /// Follows the waiting moves. An activation decides afterwards which windows write.
