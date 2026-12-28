@@ -1094,7 +1094,7 @@
       let budget = SharedImageBudget()
       #expect(budget.reserve(image) && budget.reserve(image))
       let reader = MessageReader(
-        body: await readerBody(
+        body: try await readerBody(
           html: "<p>Lisbon</p><img src='https://images.example/0'>", text: nil),
         sender: nil, transfer: { server }, validate: {})
       await reader.share(budget, RemoteImageAllowance(), returned: {}, lost: { _ in })
@@ -1117,7 +1117,7 @@
       try await withThrowingTaskGroup { group in
         for _ in 0..<3 {
           let reader = MessageReader(
-            body: await readerBody(html: "<p>Lisbon</p>" + html, text: nil), sender: nil,
+            body: try await readerBody(html: "<p>Lisbon</p>" + html, text: nil), sender: nil,
             transfer: { server },
             validate: { if locking, gone() { throw MailboxFailure.locked } })
           await reader.configure(device: .always)

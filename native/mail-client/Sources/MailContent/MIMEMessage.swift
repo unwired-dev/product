@@ -45,8 +45,8 @@ package struct MIMEMessage {
       }
     }
     var budget = ImageBudget()
-    let body = await readerBody(
-      html: try alternative(html), text: try alternative(root.readable("text/plain")?.last)
+    let body = try await readerBody(
+      html: alternative(html), text: alternative(root.readable("text/plain")?.last)
     ) { id in
       guard !Task.isCancelled, let part = images[id],
         let data = try? part.decoded(limit: 5 * 1024 * 1024),

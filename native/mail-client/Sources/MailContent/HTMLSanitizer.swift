@@ -36,23 +36,27 @@ nonisolated(nonsending) func sanitize(
 }
 
 /// The message's visible text, without the passes that lay it out.
-package nonisolated(nonsending) func readableText(html: String) async -> String? {
+package nonisolated(nonsending) func readableText(html: String) async throws -> String? {
   let text = try? await withDeepStack {
     try SanitizedHTML(html, images: [:], textOnly: true).paragraphs.joined(separator: "\n")
   }
+  try Task.checkCancellation()
   return text.flatMap { hasVisibleText($0) ? $0 : nil }
 }
 
-/// The caller suspends meanwhile, so it holds no cooperative thread.
+/// The caller suspends meanwhile, so it holds no cooperative thread. Nothing follows a pass whose
+/// reader is gone.
 private nonisolated(nonsending) func withDeepStack<Value: Sendable>(
   _ work: @escaping @Sendable () throws -> Value
 ) async throws -> Value {
-  try await withCheckedThrowingContinuation { continuation in
+  let value = try await withCheckedThrowingContinuation { continuation in
     let thread = Thread { continuation.resume(with: Result { try work() }) }
     thread.stackSize = 16 * 1024 * 1024
     thread.qualityOfService = Thread.current.qualityOfService
     thread.start()
   }
+  try Task.checkCancellation()
+  return value
 }
 
 private func set(_ names: String) -> Set<String> {

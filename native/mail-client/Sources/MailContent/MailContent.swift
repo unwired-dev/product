@@ -2,10 +2,10 @@ import CryptoKit
 import Foundation
 import MailDomain
 
-/// Only references surviving the entire sanitizer may resolve an image.
+/// Only references surviving the entire sanitizer may resolve an image. Throws only when cancelled.
 package nonisolated(nonsending) func readerBody(
   html: String?, text: String?, inline: (String) -> ReaderImage? = { _ in nil }
-) async -> ReaderBody {
+) async throws -> ReaderBody {
   let plain = text.flatMap { $0.utf8.count <= 256 * 1024 && hasVisibleText($0) ? $0 : nil }
   var sanitized: (SanitizedHTML, [Int: ReaderImage])?
   if let html {
@@ -21,12 +21,13 @@ package nonisolated(nonsending) func readerBody(
       return images
     }
   }
+  try Task.checkCancellation()
   guard let (content, images) = sanitized,
     content.hasText || !content.remoteImages.isEmpty || !images.isEmpty
   else {
     // A refused layout, such as a very wide table, still leaves its text.
     var readable = plain
-    if readable == nil, let html { readable = await readableText(html: html) }
+    if readable == nil, let html { readable = try await readableText(html: html) }
     return ReaderBody(plainText: readable ?? "", rich: nil)
   }
   let style = """

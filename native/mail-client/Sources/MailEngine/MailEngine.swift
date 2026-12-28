@@ -49,11 +49,11 @@ struct CachedBody: Codable {
     return body
   }
 
-  nonisolated(nonsending) func presentation() async -> (body: ReaderBody, complete: Bool) {
+  nonisolated(nonsending) func presentation() async throws -> (body: ReaderBody, complete: Bool) {
     let admitted = images?.admitted ?? []
     var budget = ImageBudget()
     var complete = attachments != nil
-    let body = await readerBody(html: html, text: text) { id in
+    let body = try await readerBody(html: html, text: text) { id in
       if images?.refused.contains(id) == true { return nil }
       guard admitted.count <= 20, let candidate = admitted.first(where: { $0.contentId == id }),
         candidate.data.utf8.count <= 4 * ((5 * 1024 * 1024 + 2) / 3),
@@ -144,7 +144,7 @@ extension MailboxWorker {
     let cached = try await cachedBody(id)
     try Task.checkCancellation()
     try validate(row, in: inbox)
-    let saved = await cached?.presentation()
+    let saved = try await cached?.presentation()
     try Task.checkCancellation()
     try validate(row, in: inbox)
     guard let graph else {
@@ -182,7 +182,7 @@ extension MailboxWorker {
             return try await self.gmailBody(message)
           }
           try Task.checkCancellation()
-          let shown = await body?.presentation().body
+          let shown = try await body?.presentation().body
           guard let body, let shown, try await !bodyAccess(row, in: inbox).cacheOnly else {
             throw MailboxFailure.invalidated
           }

@@ -188,7 +188,7 @@ public enum CachedMailExport {
       return Draft.Recipient.split(text).compactMap(Draft.Recipient.parse)
     }
     var text: String?
-    if let body { text = await readerBody(html: body.html, text: body.text).plainText }
+    if let body { text = try await readerBody(html: body.html, text: body.text).plainText }
     let plain = text?.isEmpty == false ? text : nil
     let bytes = try savedMessage(
       message, plainText: plain, to: recipients("to"), cc: recipients("cc"))

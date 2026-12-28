@@ -141,8 +141,8 @@ public final class RemoteImageHost: NSObject, WKScriptMessageHandler {
         slot.toggleAttribute('data-large', false);
         const room = width?.endsWith('%') ? slot.offsetWidth : width;
         const small = room < 120 || height < 48;
-        // A divider stays as thin as its image.
-        slot.style.paddingInline = room < 12 ? '0' : '';
+        // A divider stays as thin as its image. A share is measured in whole pixels.
+        slot.style.paddingInline = room <= 12 ? '0' : '';
         slot.style.paddingBlock = height < 4 ? '0' : '';
         slot.toggleAttribute('data-small', small);
         slot.toggleAttribute('data-large', Boolean(height) && !small);
