@@ -235,7 +235,7 @@ public struct PilotTrace: Decodable, Sendable {
           "to": "Mara Novak <\(address)>, Jonas Weber <jonas@example.test>",
         ],
       ]
-      if let fixture {
+      if fixture != nil {
         // The populated frames show attachments on Tomáš's and Lukas's messages.
         if [0, 6].contains(index) { rows[rows.count - 1]["attachment"] = true }
         body["attachments"] = [String]()
