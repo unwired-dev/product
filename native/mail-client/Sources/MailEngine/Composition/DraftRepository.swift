@@ -570,17 +570,12 @@ struct Recovery: Codable {
   /// Finds out whether failed Saves reached the document. The edit of a window waits until then,
   /// because it can be the saved version, which needs no record.
   private func confirmSaves(for requester: DraftSession) async throws {
-    let unconfirmed = editors.compactMap(\.value).compactMap { editor in
-      editor.unconfirmedSave.map { (editor, $0) }
-    }
+    // A Save that fails during the read is not in this document yet.
+    let unconfirmed = editors.compactMap(\.value).filter { $0.unconfirmedSave != nil }
     guard !unconfirmed.isEmpty else { return }
     do {
       let document = try await read().document
-      // A window that saves again finds out itself.
-      for (editor, saved) in unconfirmed
-      where editor.unconfirmedSave == saved && (editor === requester || !editor.autosaveDue) {
-        editor.confirmSave(in: document)
-      }
+      for editor in unconfirmed { editor.confirmSave(in: document) }
     } catch  where requester.unconfirmedSave == nil || !requester.hasEdit {}
   }
 

@@ -2129,6 +2129,48 @@ private let sender = Draft.Sender(
         == ["Unsaved peer"])
   }
 
+  // The document cannot be read yet, but a record can be written.
+  @Test(.hangLimit) @MainActor func anEditWaitsWhileItsSaveIsUnconfirmed() async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    let peer = try await repository.open(id: draft.id, profile: "personal")
+    let saving = try await repository.open(id: draft.id, profile: "personal")
+    try edit(peer, "Unsaved peer")
+    try await peer.checkpoint()
+    try edit(saving, "Saved")
+    vault.loseCommitReply = true
+    vault.refuseReads = true
+    await #expect(throws: SessionFailure.locked) { try await saving.save() }
+    try await peer.checkpoint()
+    await #expect(throws: SessionFailure.locked) { try await saving.checkpoint() }
+    vault.refuseReads = false
+    #expect(
+      try await DraftRepository(vault).recovered(profile: "personal").map(\.subject)
+        == ["Unsaved peer"])
+  }
+
+  @Test(.hangLimit) @MainActor func aRepeatedSaveMakesNoSecondConflictCopy() async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    let window = try await repository.open(id: draft.id, profile: "personal")
+    let other = try await repository.open(id: draft.id, profile: "personal")
+    try edit(other, "Other")
+    _ = try await other.save()
+    try edit(window, "Conflict")
+    vault.loseCommitReply = true
+    vault.refuseReads = true
+    await #expect(throws: SessionFailure.locked) { try await window.save() }
+    vault.refuseReads = false
+    _ = try await window.save()
+    #expect(
+      try await repository.list(profile: "personal").map(\.draft.subject).sorted()
+        == ["Conflict", "Other"])
+  }
+
   // Typing on after such a Save continues in the conflict copy that it made.
   @Test(.hangLimit, arguments: [false, true]) @MainActor
   func activationContinuesInAConflictCopyThatLanded(typedOn: Bool) async throws {
