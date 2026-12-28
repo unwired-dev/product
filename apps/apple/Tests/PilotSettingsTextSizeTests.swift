@@ -15,18 +15,42 @@ final class PilotSettingsTextSizeTests: XCTestCase {
     }
   }
 
+  /// Verify Alias asks for the code beside the address it went to, which must stay readable.
+  @MainActor func testVerifyAliasShowsTheWholeAddress() {
+    continueAfterFailure = false
+    let standard = measureAlias(at: "UICTContentSizeCategoryL")
+    XCTAssertLessThan(standard.address, 1.5 * standard.line, "The address has one line")
+    let largest = measureAlias(at: "UICTContentSizeCategoryAccessibilityXXXL")
+    XCTAssertGreaterThan(largest.address, 1.5 * largest.line, "The address is cut short")
+  }
+
+  /// The heights of a long address and of the empty code field, which has one line, in points.
+  @MainActor private func measureAlias(at textSize: String) -> (address: CGFloat, line: CGFloat) {
+    let app = launch("alias", at: textSize)
+    defer { app.terminate() }
+    app.buttons["Email Accounts"].tap()
+    let open = app.buttons["Verify…"]
+    XCTAssertTrue(open.waitForExistence(timeout: 10))
+    open.tap()
+    let field = app.textFields["Address"]
+    XCTAssertTrue(field.waitForExistence(timeout: 10))
+    field.tap()
+    field.typeText("mara.novak.newsletters@studio.example\n")
+    let code = app.textFields["Code"]
+    XCTAssertTrue(code.waitForExistence(timeout: 15))
+    let capture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    capture.name = "alias-" + textSize
+    capture.lifetime = .keepAlways
+    add(capture)
+    return (app.staticTexts["Address"].frame.height, code.frame.height)
+  }
+
   /// The size of each icon and the height of the element that names it, in points.
   @MainActor private func measure(at textSize: String) throws
     -> [String: (icon: CGSize, row: CGFloat)]
   {
-    let app = XCUIApplication()
-    app.launchArguments = [
-      "-AppleLanguages", "(en)", "-interfaceLanguage", "en", "-MobileFixture", "settings",
-      "-UIPreferredContentSizeCategoryName", textSize,
-    ]
-    app.launch()
+    let app = launch("settings", at: textSize)
     defer { app.terminate() }
-    XCTAssertTrue(app.buttons["Email Accounts"].waitForExistence(timeout: 20))
     let regular = app.frame.width > 500
     var sizes: [String: (icon: CGSize, row: CGFloat)] = [:]
 
@@ -52,6 +76,17 @@ final class PilotSettingsTextSizeTests: XCTestCase {
       content.frame.height
     )
     return sizes
+  }
+
+  @MainActor private func launch(_ fixture: String, at textSize: String) -> XCUIApplication {
+    let app = XCUIApplication()
+    app.launchArguments = [
+      "-AppleLanguages", "(en)", "-interfaceLanguage", "en", "-MobileFixture", fixture,
+      "-UIPreferredContentSizeCategoryName", textSize,
+    ]
+    app.launch()
+    XCTAssertTrue(app.buttons["Email Accounts"].waitForExistence(timeout: 20))
+    return app
   }
 
   /// The size of what is drawn on the plain background around the middle of `row`.

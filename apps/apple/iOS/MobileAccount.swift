@@ -964,6 +964,7 @@
               .init(id: "imap", consent: nil, access: .authorizationRequired),
               .init(id: "offline", consent: nil, access: .cached),
             ]
+          case "alias": [.init(id: "offline", consent: nil, access: .verified)]
           default: []
           }
         let pending = mode == "pending"
@@ -3240,6 +3241,7 @@
     @Bindable var model: AliasVerificationModel
     let regular: Bool
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
     private let colors = AccountColors()
 
     private var status: String? { model.status.map { text($0, ["address": model.alias]) } }
@@ -3300,7 +3302,10 @@
             .textContentType(.emailAddress).submitLabel(.send).onSubmit(model.send)
             .accessibilityLabel(text("aliasVerification.address"))
         } else {
-          Text(model.alias).lineLimit(1).truncationMode(.middle)
+          Text(model.alias).lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+            .truncationMode(.middle)
+            // No language, so that a wrapped address gets no hyphen.
+            .typesettingLanguage(.init(languageCode: .unavailable))
             .accessibilityLabel(text("aliasVerification.address"))
             .accessibilityValue(model.alias)
         }
