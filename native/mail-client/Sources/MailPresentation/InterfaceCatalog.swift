@@ -76,6 +76,9 @@ public final class InterfaceCatalog {
 
   public var locale: Locale { override.map { Locale(identifier: $0) } ?? .autoupdatingCurrent }
 
+  // A literal in `text` would be parsed again for every string that a list row shows.
+  private static let placeholder = /\{\{([a-zA-Z0-9_]+)(?:, number)?\}\}(\.(?=\s|$))?/
+
   public func text(
     _ key: String, count: Int? = nil, ordinal: Bool = false,
     values: [String: String] = [:]
@@ -106,7 +109,7 @@ public final class InterfaceCatalog {
       return nil
     }
     let template = lookup(language) ?? lookup("en") ?? key
-    return template.replacing(/\{\{([a-zA-Z0-9_]+)(?:, number)?\}\}(\.(?=\s|$))?/) { match in
+    return template.replacing(Self.placeholder) { match in
       let value = arguments[String(match.1)] ?? "{{\(match.1)}}"
       // Some regions end a short date with the period that also ends the sentence.
       return match.2 == nil || value.hasSuffix(".") ? value : value + "."

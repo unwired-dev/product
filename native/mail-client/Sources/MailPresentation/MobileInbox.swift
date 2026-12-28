@@ -92,6 +92,10 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
     }
     @State private var recovery: Recovery?
     @State private var started = false
+    /// Building the whole iPad window at once blocks the main thread for over 100 ms (#4817). The
+    /// sidebar and search bar follow the list and reader in the next pass.
+    @State private var built = false
+    private var showsWholeWindow: Bool { built || size == .compact }
     @State private var bottomInset: CGFloat = 0
     @State private var windowWidth: CGFloat = 0
     @State private var filterWidth: CGFloat = 0
@@ -224,6 +228,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         connection: .constant(scene.selection), catalog: scene.catalog,
         render: render, settings: account
       )
+      .environment(\.showsSidebar, showsWholeWindow)
       .allowsHitTesting(!scene.palette)
       .safeAreaInset(edge: .bottom) {
         if let entry = scene.undo {
@@ -239,7 +244,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         }
       }
       .safeAreaInset(edge: .bottom, spacing: 0) {
-        if !scene.account,
+        if !scene.account, showsWholeWindow,
           scene.composer?.placement(compact: scene.compact) == .card
             || (scene.composer == nil && (size != .compact || scene.inbox.selection == nil))
         {
@@ -263,6 +268,8 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         $0.size.width
       } action: {
         windowWidth = $0
+        // Once this pass is laid out. Flushing it instead makes iPadOS close the sidebar for good.
+        if !built { Task { built = true } }
       }
       .onGeometryChange(for: CGFloat.self) {
         $0.safeAreaInsets.bottom
