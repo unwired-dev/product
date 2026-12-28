@@ -1062,6 +1062,36 @@ private let sender = Draft.Sender(
         == "Own window")
   }
 
+  // Both windows write the Draft's one recovery record.
+  @Test(.hangLimit) @MainActor func activationKeepsTheNewestEditOfASharedDraft() async throws {
+    let vault = DeliveryFixture()
+    let newer = try await openComposer(vault)
+    let repository = newer.session.repository
+    let id = newer.draft.id
+    let older = try await repository.open(id: id, profile: "personal")
+    var edit = older.value
+    edit.subject = "Older"
+    edit.updatedAt = Date.now.timeIntervalSince1970 * 1000 - 60_000
+    try older.edit(edit)
+    try await older.checkpoint()
+    let runtime = RefreshCoordinator(
+      outbox: try repository.outbox(), workers: [], hold: { _ in false }, release: {},
+      route: { _ in nil }, reconcile: { _ in })
+    defer { runtime.retire() }
+    vault.journalFailures = [SessionFailure.locked]
+    newer.edit { $0.subject = "Newest" }
+    try await waitUntil { vault.journalFailures.isEmpty }
+
+    let token = vault.recovery[id]?.token
+    runtime.becomeActive()
+    try await waitUntil { vault.recovery[id]?.token != token }
+    // Give a second write the time to replace the first.
+    for _ in 0..<100 { await Task.yield() }
+    #expect(
+      try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Newest"])
+    withExtendedLifetime(older) {}
+  }
+
   // A locked Keychain drops the runtime and then reuses the same repository. A mailbox change
   // replaces it.
   @Test(arguments: [ComposerModel.Action.discard, .save], [false, true]) @MainActor

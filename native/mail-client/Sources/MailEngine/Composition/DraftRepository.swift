@@ -410,7 +410,15 @@ struct Recovery: Codable {
 
   /// Tries again the autosaves that storage refused, in every open composer.
   func retryAutosaves() {
-    for editor in editors { editor.value?.retryAutosave?() }
+    let open = editors.compactMap(\.value).filter { !$0.closed }
+    for editor in open { editor.collectText?() }
+    // Windows on the same Draft share one recovery record, so an older edit must not replace it.
+    let newest = Dictionary(open.filter(\.changed).map { ($0.value.id, $0) }) {
+      $1.value.updatedAt < $0.value.updatedAt ? $0 : $1
+    }
+    for editor in open where !editor.changed || newest[editor.value.id] === editor {
+      Task { try? await editor.checkpoint() }
+    }
   }
 
   func otherEditor(of id: Draft.ID, besides editor: DraftSession, holding correction: Draft? = nil)

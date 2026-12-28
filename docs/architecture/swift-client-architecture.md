@@ -1569,7 +1569,8 @@ Each [DraftSession](../../native/mail-client/Sources/MailEngine/Composition/Draf
 keeps its starting version. Continuous typing checkpoints the latest unsaved
 edit every two seconds in the encrypted local recovery journal. Call
 `checkpoint()` on foreground return to retry a refused write. On the Mac,
-`RefreshCoordinator.becomeActive()` does this for every open composer. Restore keeps the
+`RefreshCoordinator.becomeActive()` does this for every open composer,
+but writes only the newest edit when several windows hold the same Draft. Restore keeps the
 original editing base. Save returns the acknowledged file revision and the
 actual stored Draft, including its new identity on conflict. On Undo or Close,
 only a window holding the same unsaved correction keeps its checkpoint.

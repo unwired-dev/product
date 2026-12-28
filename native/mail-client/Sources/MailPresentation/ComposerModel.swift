@@ -217,7 +217,7 @@ import UniformTypeIdentifiers
     #else
       opening = compact ? .sheet : (session.value.response == nil ? .card : .dock)
     #endif
-    session.retryAutosave = { [weak self] in self?.checkpoint() }
+    session.collectText = { [weak self] in self?.collectText() }
     if let assistance {
       session.connect(assistance) { [weak self] in self?.currentEditor == true }
     }
@@ -327,14 +327,13 @@ import UniformTypeIdentifiers
     try session.edit(next)
   }
 
-  /// Keeps the latest text recoverable, including input that the Draft does not have yet.
-  func checkpoint() {
-    guard !closed, !busy else { return }
+  /// Takes the input that the Draft does not have yet.
+  func collectText() {
     // Text that the Draft already has must not clear the composer's notice.
-    if let text = editor.finalText, !text.utf8.elementsEqual(draft.body.text.utf8) {
-      edit { $0.body = try $0.body.editing(text) }
+    guard let text = editor.finalText, !text.utf8.elementsEqual(draft.body.text.utf8) else {
+      return
     }
-    Task { try? await session.checkpoint() }
+    edit { $0.body = try $0.body.editing(text) }
   }
 
   @discardableResult
