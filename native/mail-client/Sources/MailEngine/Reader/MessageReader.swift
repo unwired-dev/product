@@ -34,8 +34,6 @@ public actor MessageReader {
   nonisolated var context: Context? { binding.withLock(\.context) }
   private var downloads: Downloads? { binding.withLock(\.downloads) }
   package nonisolated let correspondence: [String: String]?
-  /// The names in To and Cc, or the address of a recipient without a readable name.
-  package nonisolated let recipients: (to: [String], cc: [String])
   package nonisolated let attachmentInventoryComplete: Bool
   nonisolated let messageID: String?
   public nonisolated let invitation: Invitation?
@@ -82,17 +80,9 @@ public actor MessageReader {
     unreadableInvitation = calendar != nil && invitation == nil
     var fields = headers
     if fields?.from == nil { fields?.from = sender }
-    let correspondence = fields?.correspondence
-    func names(_ key: String) -> [String] {
-      Draft.Sender.recipients(correspondence?[key] ?? "").map {
-        // Headers can keep a name in RFC 2047's encoding, which nobody can read.
-        $0.name.flatMap { $0.contains("=?") ? nil : $0 } ?? $0.address
-      }
-    }
-    self.correspondence = correspondence
-    recipients = (names("to"), names("cc"))
+    correspondence = fields?.correspondence
     unsubscribe = fields?.offer
-    self.body = body
+    self.body = body.naming(headers)
     self.sender = sender
     self.attachments = attachments ?? []
     attachmentInventoryComplete = attachments != nil && attachmentFailure == nil

@@ -227,19 +227,17 @@ public struct PilotTrace: Decodable, Sendable {
           + (fixture == .personal && designTravelIDs.contains(id) ? [MacInboxFixture.travel] : []),
       ])
       let html = index == 1 ? letter : "<p>\(text)</p>"
-      var body: [String: Any] = [
+      let body: [String: Any] = [
         "version": 2, "id": id, "html": html,
         "text": index == 1 ? paragraphs.joined(separator: "\n\n") : text,
         "headers": [
           "from": index == 1 ? "Ana Kovač <ana.kovac@gmail.com>" : "sender\(index)@example.test",
           "to": "Mara Novak <\(address)>, Jonas Weber <jonas@example.test>",
         ],
+        "attachments": [String](),
       ]
-      if fixture != nil {
-        // The populated frames show attachments on Tomáš's and Lukas's messages.
-        if [0, 6].contains(index) { rows[rows.count - 1]["attachment"] = true }
-        body["attachments"] = [String]()
-      }
+      // The populated frames show attachments on Tomáš's and Lukas's messages.
+      if fixture != nil, [0, 6].contains(index) { rows[rows.count - 1]["attachment"] = true }
       bodies[id] = try json(body)
     }
     if let fixture { return (try fixture.document(rows), bodies) }

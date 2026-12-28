@@ -674,7 +674,6 @@ import Observation
             message.show(result.body, within: images)
           }
           message.presentation = result
-          message.recipients = result.recipients
           message.readings += 1
         } else {
           let result =
@@ -1262,6 +1261,7 @@ import Observation
 
   fileprivate func show(_ body: ReaderBody, within budget: SharedImageBudget) {
     release()
+    recipients = body.recipients
     full = body
     if fallback { self.body = body } else { admit(within: budget) }
   }

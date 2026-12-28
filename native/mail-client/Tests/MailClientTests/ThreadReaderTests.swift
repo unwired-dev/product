@@ -909,10 +909,12 @@
     }
 
     // #4465: received mail keeps no recipients in the list, so its line must not depend on a commit.
-    @Test(.hangLimit) @MainActor func recipientsStayWhenTheReadStateChanges() async throws {
+    // Mac reads the body alone, without a transfer.
+    @Test(.hangLimit, arguments: [true, false])
+    @MainActor func recipientsStayWhenTheReadStateChanges(transfers: Bool) async throws {
       let gmail = Gmail(count: 1)
       let (model, _, observing) = try await reader(
-        of: gmail, opening: "1", transfer: ImageServer(image: Data())
+        of: gmail, opening: "1", transfer: transfers ? ImageServer(image: Data()) : nil
       ) {
         let body = CachedBody(
           version: 2, id: "1", text: "Hi", html: nil, excluded: nil, images: nil, attachments: [],
@@ -926,7 +928,7 @@
       }
       defer { observing.cancel() }
       let open = try #require(model.open)
-      try await waitUntil { open.presentation != nil }
+      try await waitUntil { open.body != nil }
       let directory = URL(filePath: #filePath).deletingLastPathComponent()
         .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
       func line(compact: Bool) -> String? {
