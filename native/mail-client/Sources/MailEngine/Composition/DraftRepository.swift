@@ -82,8 +82,12 @@ struct Recovery: Codable {
     }
 
     @MainActor func matches(_ editor: DraftSession) -> Bool {
-      !consumed && !claimed && version.sameContent(as: editor.value)
-        && base.sameContent(as: editor.base)
+      !consumed && !claimed && isEdit(editor.value, of: editor.base)
+    }
+
+    /// Two windows can type the same text on different saved versions. Those are different edits.
+    func isEdit(_ version: Draft, of base: Draft?) -> Bool {
+      self.version.sameContent(as: version) && base.map(self.base.sameContent) == true
     }
   }
 
@@ -565,7 +569,7 @@ struct Recovery: Codable {
       return
     }
     guard token != stored[id]?.token else { return }
-    var record = changes.last { $0.version.sameContent(as: file.version) }
+    var record = changes.last { $0.isEdit(file.version, of: file.base) }
     record?.token = token
     stored[id] = record.map { withAllHolders($0, of: id) }
   }
@@ -574,9 +578,7 @@ struct Recovery: Codable {
   private func withAllHolders(_ record: StoredRecovery, of id: Draft.ID) -> StoredRecovery {
     var record = record
     for version in versions(of: id)
-    where !version.consumed && version.version.sameContent(as: record.version)
-      && version.base.sameContent(as: record.base)
-    {
+    where !version.consumed && version.isEdit(record.version, of: record.base) {
       for holder in version.holders
       where !record.holders.contains(where: {
         $0.editor.value === holder.editor.value && $0.order == holder.order

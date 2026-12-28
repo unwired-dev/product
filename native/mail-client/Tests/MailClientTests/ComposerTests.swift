@@ -2077,6 +2077,36 @@ private let sender = Draft.Sender(
       try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Shared"])
   }
 
+  // Both windows typed the same text, but on different saved versions.
+  @Test(.hangLimit) @MainActor func aSaveKeepsTheSameTextOnAnotherVersion() async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    let first = try await repository.open(id: draft.id, profile: "personal")
+    let saving = try await repository.open(id: draft.id, profile: "personal")
+    try edit(saving, "Other version")
+    _ = try await saving.save()
+    try await saving.close()
+    let second = try await repository.open(id: draft.id, profile: "personal")
+    vault.refuseRecoveries = true
+    vault.loseRecordReply = true
+    try edit(first, "Shared")
+    try? await first.checkpoint()
+    vault.refusedTexts = ["Shared"]
+    try edit(second, "Shared")
+    try? await second.checkpoint()
+    vault.refusedTexts = ["Typed on"]
+    try edit(first, "Typed on")
+    try? await first.checkpoint()
+    vault.refuseRecoveries = false
+    try edit(second, "Saved")
+    _ = try await second.save()
+    try await second.close()
+    #expect(
+      try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Shared"])
+  }
+
   @Test(.hangLimit) @MainActor func aCloseIgnoresAFailedRemovalOfAnotherDraft() async throws {
     let vault = DeliveryFixture()
     let repository = DraftRepository(vault, automaticSync: false)
