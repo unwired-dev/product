@@ -1100,6 +1100,39 @@ private let sender = Draft.Sender(
     withExtendedLifetime(stale) {}
   }
 
+  // The older window still waits to follow the Draft to its conflict copy.
+  @Test(.hangLimit) @MainActor func activationKeepsTheNewestEditOfAMovedDraft() async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let draft = sender.message()
+    let copy = draft.copyForConflict()
+    _ = try await repository.create(draft, profile: "personal")
+    _ = try await repository.create(copy, profile: "personal")
+    let newer = try await repository.open(id: draft.id, profile: "personal")
+    let older = try await repository.open(id: draft.id, profile: "personal")
+    for (window, subject) in [(older, "Older"), (newer, "Newest")] {
+      var edit = window.value
+      edit.subject = subject
+      try window.edit(edit)
+      try await window.checkpoint()
+    }
+    vault.profileFailure = .locked
+    repository.follow(draft, to: copy)
+    vault.profileFailure = nil
+    #expect(newer.value.id == draft.id && older.value.id == draft.id)
+
+    for _ in 0..<2 {
+      let token = vault.recovery[copy.id]?.token
+      repository.retryAutosaves()
+      try await waitUntil { vault.recovery[copy.id]?.token != token && !newer.autosavePending }
+      await older.settle()
+    }
+    #expect(newer.value.id == copy.id)
+    #expect(
+      try await DraftRepository(vault).recovered(profile: "personal")
+        .first { $0.id == copy.id }?.subject == "Newest")
+  }
+
   // A locked Keychain drops the runtime and then reuses the same repository. A mailbox change
   // replaces it.
   @Test(arguments: [ComposerModel.Action.discard, .save], [false, true]) @MainActor

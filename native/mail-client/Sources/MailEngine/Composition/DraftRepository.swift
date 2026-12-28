@@ -423,15 +423,15 @@ struct Recovery: Codable {
       // Text that only the editor holds has no place in the edit order, so it must not pass
       // another window's edit.
       let edited = open.contains {
-        $0 !== editor && $0.changed && $0.value.id == editor.value.id
+        $0 !== editor && $0.changed && $0.checkpointID == editor.checkpointID
       }
       if !edited { editor.collectText?() }
     }
     // Windows on the same Draft share one recovery record, so an older edit must not replace it.
-    let newest = Dictionary(open.filter(\.changed).map { ($0.value.id, $0) }) {
+    let newest = Dictionary(open.filter(\.changed).map { ($0.checkpointID, $0) }) {
       $1.editOrder < $0.editOrder ? $0 : $1
     }
-    for editor in idle where !editor.changed || newest[editor.value.id] === editor {
+    for editor in idle where !editor.changed || newest[editor.checkpointID] === editor {
       Task { try? await editor.checkpoint() }
     }
   }

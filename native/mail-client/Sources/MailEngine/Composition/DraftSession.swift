@@ -164,6 +164,11 @@ public struct UnsavedDraft {
     if !busy { followPending() }
   }
 
+  /// The Draft that the next checkpoint writes, which first follows the moves that are waiting.
+  var checkpointID: Draft.ID {
+    pendingMoves.reduce(base) { $0 == $1.0 ? $1.1 : $0 }.id
+  }
+
   // One move can start where the previous one ended, so a failed move keeps the later ones queued.
   private func followPending() {
     while let (original, copy) = pendingMoves.first {
