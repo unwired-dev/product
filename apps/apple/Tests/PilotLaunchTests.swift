@@ -29,6 +29,32 @@ final class PilotLaunchTests: XCTestCase {
     print("LAUNCH busy \(elapsed)")
     XCTAssertLessThan(elapsed, .seconds(6))
   }
+
+  /// #4817: iPad adds the sidebar and search bar after the first pass. Flushing that pass closed the
+  /// sidebar and kept it closed on later launches.
+  @MainActor func testTheIPadSidebarAndSearchFollowTheList() throws {
+    try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
+    XCUIDevice.shared.orientation = .landscapeLeft
+    defer { XCUIDevice.shared.orientation = .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-AppleLanguages", "(en)", "-interfaceLanguage", "en"]
+    defer { app.terminate() }
+    for _ in 0..<2 {
+      app.launch()
+      let message = app.buttons.matching(
+        NSPredicate(format: "label CONTAINS %@", "Lisbon weekend — final plan")
+      ).firstMatch
+      XCTAssertTrue(message.waitForExistence(timeout: 60))
+      // The only text field; a zero-size shortcut button is also labelled Search Mail.
+      let search = app.textFields.firstMatch
+      XCTAssertTrue(search.waitForExistence(timeout: 10))
+      XCTAssertTrue(search.isHittable)
+      let settings = app.buttons["Settings"].firstMatch
+      XCTAssertTrue(settings.waitForExistence(timeout: 10))
+      XCTAssertTrue(settings.isHittable)
+      app.terminate()
+    }
+  }
 }
 
 /// Takes the CPU with 150 threads, as the measurements in #4724 did.
