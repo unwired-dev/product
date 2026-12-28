@@ -6,7 +6,7 @@ public enum MobileMailbox: String, Sendable {
   case gmail, icloud
 
   public enum Sample: String, Sendable {
-    case inbox, search, reading, invitation, thread
+    case inbox, search, reading, invitation, thread, unsubscribe
     // The approved S16, S17 and S18 states of the same meeting.
     case series, meeting, ambiguous
 
@@ -120,6 +120,13 @@ public enum MobileMailbox: String, Sendable {
           ? "<p><img src='https://images.example.test/desk' width='600' height='\(tablet ? 207 : 180)'></p>"
           : "") + paragraphs.map { "<p>\($0)</p>" }.joined(),
       ]
+      if sample == .unsubscribe, example == .notes {
+        body["headers"] = [
+          "from": from, "to": to, "messageId": "<\(id)@example.test>",
+          "listId": "Five things <\(id).example.test>",
+          "listUnsubscribe": "<mailto:leave@example.test>",
+        ]
+      }
       if example == .lena {
         let day = sample == .meeting ? "20261113" : "20261106"
         let repeats = [Sample.series, .ambiguous].contains(sample)

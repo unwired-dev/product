@@ -1203,6 +1203,10 @@ that Settings icons keep their default size at the largest text size, on iPhone 
 The [editor accessibility test](../../apps/apple/Tests/PilotEditorAccessibilityTests.swift)
 runs on iPad only. It audits Delete in Signatures and New Template in Templates for touch
 size and contrast, in Light and Dark.
+The [unsubscribe test](../../apps/apple/Tests/PilotUnsubscribeTests.swift) runs on iPhone
+and iPad. It chooses Undo eleven seconds after an unsubscribe request and checks that an alert
+reports the failure, in portrait and on iPad also in landscape. It launches with `-MobileFixture unsubscribe`,
+which opens a mailing list message over the app's own Outbox. Nothing leaves the process.
 Run one test with `-only-testing:PilotReadingTests/<class>`, the
 [native validation guide](../agents/native-validation.md) and the simulator's
 UDID in `DEVICE_ID`.
