@@ -124,7 +124,7 @@ public final class PrivateInboxStore: Sendable {
   }
 
   @MainActor static func acquire(
-    _ runtime: Runtime, staging: Staging = .application,
+    _ runtime: Runtime, staging: Staging = .application, owner: PrivateInboxStore? = nil,
     acknowledgedRemoval: @escaping @Sendable () throws -> Bool,
     create: () throws -> PrivateInboxStore
   ) async throws -> PrivateInboxStore {
@@ -138,7 +138,11 @@ public final class PrivateInboxStore: Sendable {
     let task = Task {
       defer { opening = nil }
       let lock = try await store.perform { cache in
-        let lock = try cache.takeOwnership()
+        let lock = try (owner ?? cache).takeOwnership()
+        #if os(macOS)
+          // Another process can have owned the store since this one last read its key.
+          cache.keychain.forget()
+        #endif
         try cache.clearStaging(staging)
         // A confirmed purge can remove unreadable ciphertext without the database key.
         // Leave the receipt in place for normal restoration to finish the remaining steps.
@@ -154,7 +158,7 @@ public final class PrivateInboxStore: Sendable {
     return try await task.value
   }
 
-  private func takeOwnership() throws -> FileHandle? {
+  func takeOwnership() throws -> FileHandle? {
     #if os(iOS)
       // iOS launches one app process for this private container. Scenes and background
       // tasks share the process gate above. No extension or App Group owns this store.
@@ -179,9 +183,9 @@ public final class PrivateInboxStore: Sendable {
       staging.recoveryKeyExports, staging.messagePDFExports, staging.pickedDraftFiles,
       mailExportStaging, attachments,
     ]
+    // Either client can leave previews behind when the next launch uses the other directory.
+    if let other = staging.other { urls += [other.mailExportStaging, other.attachments] }
     #if os(iOS)
-      // Either client can leave previews behind when the next launch uses the other directory.
-      if let other = staging.other { urls += [other.mailExportStaging, other.attachments] }
       // expo-print's rendered PDFs are staged here before Export as PDF.
       urls.append(URL.cachesDirectory.appending(path: "Print", directoryHint: .isDirectory))
     #endif
