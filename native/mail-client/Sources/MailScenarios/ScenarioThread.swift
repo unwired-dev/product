@@ -46,12 +46,14 @@ public enum ScenarioThread {
       else { throw MailboxFailure.unavailable }
       let id = "lisbon\(index)", label = message.from == mara ? "SENT" : "ARCHIVED"
       let recipients = [ana, mara, jonas].filter { $0 != message.from }
-      saved[label]?.append([
+      var row: [String: Any] = [
         "id": id, "threadId": "original", "sender": message.from.0, "address": message.from.1,
-        "subject": "Re: " + subject, "recipients": recipients.map(\.0), "preview": message.text[0],
+        "subject": "Re: " + subject, "preview": message.text[0],
         "receivedAt": date.ISO8601Format(), "unread": false,
         "labels": label == "SENT" ? ["SENT"] : [String](),
-      ])
+      ]
+      if label == "SENT" { row["recipients"] = recipients.map(\.0) }
+      saved[label]?.append(row)
       bodies[id] = try json([
         "version": 2, "id": id, "text": message.text.joined(separator: "\n\n"),
         "html": message.text.map { "<p>\($0)</p>" }.joined(), "attachments": [String](),

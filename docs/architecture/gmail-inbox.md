@@ -527,8 +527,11 @@ or saving clears only the live download attempt and offers explicit reacquisitio
 owner/controller fences preserve replacement work.
 
 The native credentialed transport caps responses at 40 MiB while receiving them,
-including unknown-length responses. A message's original source arrives as base64url
-under the same cap, so the Swift clients can read one of about 30 MiB. For attachments,
+including unknown-length responses. A message's original source arrives as base64url, a
+third larger, so [GmailSource](../../native/private-inbox/Sources/PrivateInbox/GmailSource.swift)
+decodes it chunk by chunk and never holds the encoded response. It refuses a source above
+40 MiB, the limit for every provider, more than 1 MiB of other JSON, malformed base64url
+and an answer that ends early. For attachments,
 TypeScript validates base64url and the exact
 25 MiB-bounded decoded size; native storage independently validates that size.
 Host adapters forward Effect interruption through an opaque request identifier to

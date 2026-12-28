@@ -908,6 +908,46 @@
       #expect(model.thread.isEmpty && model.open == nil)
     }
 
+    // #4465: received mail keeps no recipients in the list, so its line must not depend on a commit.
+    // Mac reads the body alone, without a transfer.
+    @Test(.hangLimit, arguments: [true, false])
+    @MainActor func recipientsStayWhenTheReadStateChanges(transfers: Bool) async throws {
+      let gmail = Gmail(count: 1)
+      let (model, _, observing) = try await reader(
+        of: gmail, opening: "1", transfer: transfers ? ImageServer(image: Data()) : nil
+      ) {
+        let body = CachedBody(
+          version: 2, id: "1", text: "Hi", html: nil, excluded: nil, images: nil, attachments: [],
+          headers: ActionHeaders([
+            "to": ["Mara Novak <mara@example.org>, \"Weber, Jonas\" <jonas@example.org>"],
+            "cc": ["=?UTF-8?Q?Ana_Kova=C4=8D?= <ana@example.org>"],
+          ]))
+        try await gmail.cache(
+          String(decoding: JSONEncoder().encode(body), as: UTF8.self), id: "1", protectedIDs: [],
+          revision: gmail.read().revision)
+      }
+      defer { observing.cancel() }
+      let open = try #require(model.open)
+      try await waitUntil { open.body != nil }
+      let directory = URL(filePath: #filePath).deletingLastPathComponent()
+        .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
+      func line(compact: Bool) -> String? {
+        ThreadMessageView(
+          render: { _, _ in EmptyView() }, model: model, message: open, compact: compact,
+          leads: true, catalog: InterfaceCatalog(directory: directory, preferred: { ["en"] }),
+          moved: { _ in }
+        ).addressLine
+      }
+      let compact = "to Mara Novak, Weber, Jonas · cc ana@example.org"
+      #expect(line(compact: true) == compact)
+      #expect(line(compact: false) == "To: Mara Novak, Weber, Jonas · Cc: ana@example.org")
+      let row = try #require(model.selected), unread = row.message.unread
+      model.change(.toggleRead, row.id, unread: unread)
+      #expect(model.selected?.message.unread == !unread && line(compact: true) == compact)
+      try await waitUntil { !model.saving }
+      #expect(model.selected?.message.unread == !unread && line(compact: true) == compact)
+    }
+
     // The read of another message can be the first to find that the mailbox is locked.
     // So can the check whether a commit overtook that read, a read that ends as its message
     // scrolls away, or a remote image, also one of the open message.
@@ -1214,6 +1254,52 @@
       #expect(place.anchor == thread[1].id)
       place.scrolled(to: CGRect(x: 0, y: 1400, width: 0, height: 500))
       #expect(place.anchor == thread[2].id)
+    }
+
+    // A long address took a hyphen and a second line in a narrow reader (#4708).
+    @Test(
+      .hangLimit,
+      arguments: [
+        (
+          "Jonas Weber <jonas.weber.lisbon.travel.plans@correspondence.example>",
+          DynamicTypeSize.large
+        ),
+        ("jonas.weber.lisbon.travel.plans@correspondence.example", .large),
+        ("jonas.weber.lisbon.travel.plans@correspondence.example", .accessibility3),
+      ])
+    @MainActor func aLongAddressKeepsTheHeaderOnOneLine(from: String, size: DynamicTypeSize)
+      async throws
+    {
+      let gmail = Gmail(count: 3)
+      await gmail.deliver(
+        "4", from: from,
+        subject: "Lisbon", thread: "conversation")
+      let (model, _, observing) = try await reader(of: gmail, opening: "4")
+      defer { observing.cancel() }
+      let message = try #require(model.open)
+      #expect(message.row.message.address.hasPrefix("jonas.weber.lisbon"))
+      func bodyTop(width: CGFloat) async throws -> CGFloat {
+        var top: CGFloat?
+        let window = NSWindow(
+          contentRect: CGRect(x: 0, y: 0, width: width, height: 300), styleMask: .borderless,
+          backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = NSHostingView(
+          rootView: ThreadMessageView(
+            render: { _, _ in Color.clear }, model: model, message: message, compact: false,
+            leads: true, catalog: .init()
+          ) { top = $0.minY }
+          .frame(width: width).coordinateSpace(.named(ReadingPlace.content))
+          .dynamicTypeSize(size))
+        window.orderFrontRegardless()
+        try await waitUntil { top != nil }
+        return try #require(top)
+      }
+      let wide = try await bodyTop(width: 900)
+      for width: CGFloat in [600, 450, 350, 280] {
+        #expect(try await bodyTop(width: width) == wide, "at \(width)pt")
+      }
     }
 
     // A message above the screen has no place to keep, also when the next one shows only its header.
