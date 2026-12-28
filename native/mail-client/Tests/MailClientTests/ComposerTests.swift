@@ -1476,6 +1476,31 @@ private let sender = Draft.Sender(
     #expect(second.changed)
   }
 
+  // The window types its text again before the cleanup of the undo is due, so it still needs the
+  // record.
+  @Test(.hangLimit) @MainActor func aRetryDoesNotCleanUpAnUndoEarly() async throws {
+    let vault = DeliveryFixture()
+    let (_, first, second) = try await twoWindows(vault)
+    try edit(first, "Shared")
+    try await first.checkpoint()
+    vault.refusedTexts = ["Shared"]
+    try edit(second, "Shared")
+    try? await second.checkpoint()
+    vault.refusedTexts = []
+    try edit(first, first.base.subject)
+    let retry = Task { try await first.retryAutosave() }
+    // Shorter than an autosave takes.
+    try await Task.sleep(for: .seconds(0.5))
+    try edit(first, "Shared")
+    try await retry.value
+    // Longer than an autosave takes.
+    try await Task.sleep(for: .seconds(2.5))
+    try edit(second, "Different")
+    _ = try await second.save()
+    #expect(first.changed)
+    #expect(try await recovered(vault) == ["Shared"])
+  }
+
   // Both windows typed a recorded text that is gone, so nothing is left to protect.
   @Test(.hangLimit) @MainActor func aRetryWritesWhenTheSharedRecordIsGone() async throws {
     let vault = DeliveryFixture()

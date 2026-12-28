@@ -99,8 +99,8 @@ public struct UnsavedDraft {
 
   /// Tries a refused autosave again when the Mac app becomes active.
   func retryAutosave() async throws {
-    // After an undo, the due autosave only cleans up. Let it finish, so it cannot write new text.
-    while !closed, !busy, timer != nil, !changed { try? await checkpoint() }
+    // After an undo, the due autosave only cleans up. Wait for it, so it cannot write new text.
+    while !closed, !busy, !changed, let timer { await timer.value }
     let due = timer != nil
     collectText?()
     // That autosave writes the collected text too.
