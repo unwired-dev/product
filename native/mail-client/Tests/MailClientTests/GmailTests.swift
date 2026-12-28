@@ -189,6 +189,13 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   private var onceRead: (@Sendable () async -> Void)?
   func duringRead(_ action: @Sendable @escaping () async -> Void) { onceRead = action }
 
+  /// Runs `save` during the next read after `earlier` others, so that its commit overtakes it.
+  func overtakeRead(after earlier: Int, by save: @escaping @Sendable () async -> Void) {
+    duringRead { [self] in
+      if earlier == 0 { await save() } else { await overtakeRead(after: earlier - 1, by: save) }
+    }
+  }
+
   private func stored() throws(MailboxFailure) -> MailboxDocument {
     // Locked storage says so even to a read that was cancelled meanwhile.
     guard !locked else { throw .locked }

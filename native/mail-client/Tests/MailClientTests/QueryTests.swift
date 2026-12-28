@@ -2090,6 +2090,83 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
   await window.close()
 }
 
+// #4792: the refresh saves the move after Not Spam found the message still in Spam. Undo does not
+// reverse a move that another client made.
+@Test(arguments: [2, 3], ["Label_1", "TRASH", "INBOX"]) func notSpamLeavesMailMovedWhileItIsSent(
+  earlierReads: Int, destination: String
+) async throws {
+  let gmail = Gmail(count: 1)
+  let worker = await gmail.worker()
+  try await worker.refresh()
+  await gmail.change(["1"], to: ["SPAM"], event: "labelsAdded")
+  try await open(.spam, on: worker)
+  try await worker.refresh()
+  let window = try SearchCoordinator(
+    account: gmail.scope.account, profile: "personal", workers: [worker])
+  let row = try #require(try await window.project(.unified(.spam)).rows.first)
+  try await window.select([row.id])
+  #expect(try await window.apply(.restore).changed == 1)
+  await gmail.overtakeRead(after: earlierReads) {
+    await gmail.change(["1"], to: [destination], event: "labelsRemoved")
+    do { try await worker.refresh() } catch { Issue.record(error) }
+  }
+  try await worker.reconnect()
+  #expect(await gmail.state("1") == [destination])
+  _ = try? await window.undo()
+  try await worker.reconnect()
+  await window.close()
+  #expect(await gmail.state("1") == [destination])
+}
+
+@Test(arguments: [2, 3]) func undoOfNotSpamLeavesMailMovedWhileItIsSent(earlierReads: Int)
+  async throws
+{
+  let gmail = Gmail(count: 1)
+  let worker = await gmail.worker()
+  try await worker.refresh()
+  await gmail.change(["1"], to: ["SPAM"], event: "labelsAdded")
+  try await open(.spam, on: worker)
+  try await worker.refresh()
+  let window = try SearchCoordinator(
+    account: gmail.scope.account, profile: "personal", workers: [worker])
+  let row = try #require(try await window.project(.unified(.spam)).rows.first)
+  try await window.select([row.id])
+  #expect(try await window.apply(.restore).changed == 1)
+  try await worker.reconnect()
+  #expect(await gmail.state("1") == ["INBOX"])
+  #expect(try await window.undo().changed == 1)
+  await gmail.overtakeRead(after: earlierReads) {
+    await gmail.change(["1"], to: ["Label_1"], event: "labelsRemoved")
+    do { try await worker.refresh() } catch { Issue.record(error) }
+  }
+  try await worker.reconnect()
+  await window.close()
+  #expect(await gmail.state("1") == ["Label_1"])
+  #expect(try await worker.read().1.pending?.isEmpty != false)
+}
+
+@Test(arguments: [2, 3]) func spamLeavesMailThatBecomesADraftWhileItIsSent(earlierReads: Int)
+  async throws
+{
+  let gmail = Gmail(count: 1)
+  let worker = await gmail.worker()
+  try await worker.refresh()
+  let window = try SearchCoordinator(
+    account: gmail.scope.account, profile: "personal", workers: [worker])
+  let row = try #require(try await window.project(.inboxes).rows.first)
+  try await window.select([row.id])
+  #expect(try await window.apply(.spam).changed == 1)
+  await gmail.overtakeRead(after: earlierReads) {
+    await gmail.change(["1"], to: ["DRAFT"], event: "labelsAdded")
+    do { try await worker.refresh() } catch { Issue.record(error) }
+  }
+  try await worker.reconnect()
+  await window.close()
+  #expect(await gmail.effects == 0)
+  #expect(await gmail.state("1") == ["DRAFT"])
+  #expect(try await worker.read().1.pending?.isEmpty != false)
+}
+
 @Test(arguments: [3, 30] as [UInt32]) func imapNotSpamUndoLeavesMailAnotherClientMoved(
   gone: UInt32
 ) async throws {

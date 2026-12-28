@@ -186,6 +186,13 @@ public actor MailboxWorker {
 
   private func endGmailPause(_ previous: UUID?) { waits.end(scope, previous) }
 
+  private func removeUnsentAttempt(of head: Pending) async throws {
+    try await update { state in
+      try requireHead(head, state)
+      state.pending?[0].attempts.removeLast()
+    }
+  }
+
   private func queueRequest<Value: Sendable>(
     prepared: Pending? = nil, _ operation: @Sendable (GmailReader) async throws -> Value
   ) async throws -> Value {
@@ -197,12 +204,7 @@ public actor MailboxWorker {
     } catch {
       // Another request can pause Gmail while we persist an attempt. Only
       // undo that exact attempt before submission, never an uncertain write.
-      if let prepared {
-        try await update { state in
-          try requireHead(prepared, state)
-          state.pending?[0].attempts.removeLast()
-        }
-      }
+      if let prepared { try await removeUnsentAttempt(of: prepared) }
       throw error
     }
     let retryingAuthorization = syncFailure == .authorizationRequired
@@ -582,6 +584,15 @@ public actor MailboxWorker {
 
   /// Nil when the mailbox cannot be read now. Throws only when this device was removed.
   func readable() async throws -> (MailboxDocument, InboxState)? {
+    do { return try await readAgain() } catch {
+      if error as? MailboxFailure == .deviceRevoked { throw error }
+      return nil
+    }
+  }
+
+  /// Reads the mailbox again whenever a commit overtakes the read, so that another change saved
+  /// meanwhile does not fail the caller.
+  func readAgain() async throws -> (MailboxDocument, InboxState) {
     var conflicts = 0
     while true {
       let started = latest.revision
@@ -590,9 +601,6 @@ public actor MailboxWorker {
       {
         // Commits such as a provider's replies can overtake the read many times.
         conflicts += 1
-      } catch {
-        if error as? MailboxFailure == .deviceRevoked { throw error }
-        return nil
       }
     }
   }
@@ -1131,7 +1139,7 @@ public actor MailboxWorker {
   func dispatch(_ recovery: (UUID, Recovery)?, transfers: Bool = true) async throws {
     var recovery = recovery
     if let (id, action) = recovery {
-      let (base, state) = try await read()
+      let (base, state) = try await readAgain()
       guard !base.cacheOnly else { throw MailboxFailure.unavailable }
       if let transfer = state.transfers?.first(where: { $0.id == id && $0.isBlocked }) {
         try await recoverTransfer(transfer, action)
@@ -1148,7 +1156,7 @@ public actor MailboxWorker {
     // A manual retry authorizes one additional write, never a new automatic budget.
     while true {
       try Task.checkCancellation()
-      let (base, state) = try await read()
+      let (base, state) = try await readAgain()
       publish(state, revision: base.revision, cacheOnly: base.cacheOnly)
       if let (id, _) = recovery {
         guard !base.cacheOnly, let head = state.pending?.first, head.id == id, head.count >= 5
@@ -1211,14 +1219,18 @@ public actor MailboxWorker {
       if !discarding && protectsDraft && draft && head.refused != true { labels = nil }
       // Reconcile but don't move mail again after another client has already taken it out of Spam,
       // or out of Trash before Move to Inbox. Undo of a move to Trash still returns it.
-      let alreadyRestored =
-        (undoSpam || head.direct == true)
-        && labels?.contains(head.action.remove[0]) == false
-      // Undo of Not Spam leaves mail that has since been filed elsewhere.
-      let filedElsewhere =
-        head.action.kind == .spam && head.undoes != nil
-        && labels.map { !$0.contains("INBOX") && !$0.contains("SPAM") } == true
-      let leaveInPlace = alreadyRestored || filedElsewhere
+      let restores = undoSpam || head.direct == true
+      let undoesNotSpam = head.action.kind == .spam && head.undoes != nil
+      func isRestored(_ labels: [String]) -> Bool {
+        restores && !labels.contains(head.action.remove[0])
+      }
+      func leaves(_ labels: [String]) -> Bool {
+        // Undo of Not Spam leaves mail that has since been filed elsewhere.
+        isRestored(labels)
+          || undoesNotSpam && !labels.contains("INBOX") && !labels.contains("SPAM")
+      }
+      let alreadyRestored = labels.map(isRestored) == true
+      let leaveInPlace = labels.map(leaves) == true
       // Unless an attempt whose reply was lost had put it where this change wants it.
       let movedElsewhere =
         alreadyRestored
@@ -1244,9 +1256,23 @@ public actor MailboxWorker {
             current.pending?[0].attempts.append(attempt)
           }
           head.attempts.append(attempt)
-          let (saved, prepared) = try await read()
+          let (saved, prepared) = try await readAgain()
           guard !saved.cacheOnly else { throw MailboxFailure.invalidated }
           try requireHead(head, prepared)
+          // Another save since this pass began can hold another client's move, or show that the
+          // message became a Draft. If it is now to be left alone, the next pass settles the change
+          // without sending it.
+          if protectsDraft, saved.revision.number != base.revision.number + 1 {
+            let found: (labels: [String], draft: Bool)?
+            do { found = try await membership(head) } catch {
+              try await removeUnsentAttempt(of: head)
+              throw error
+            }
+            guard let found, !leaves(found.labels), !found.draft else {
+              try await removeUnsentAttempt(of: head)
+              continue
+            }
+          }
           observed = prepared
           labels = try await membership(head, write: true)?.labels
           if let labels, applied(head.action, to: labels) != labels {
@@ -2305,7 +2331,8 @@ extension MailboxWorker {
   private func dispatchIMAP(_ imap: IMAPReader, _ recovery: (UUID, Recovery)?) async throws {
     if let (token, recovery) = recovery {
       guard let blockedMove, token == blockedMove.token,
-        let head = try await read().1.imap?.pending?.first, head.id == blockedMove.id, head.blocked
+        let head = try await readAgain().1.imap?.pending?.first, head.id == blockedMove.id,
+        head.blocked
       else { throw MailboxFailure.invalidated }
       if recovery == .retry {
         let answer = try await imap.recheck(head)
@@ -2322,7 +2349,7 @@ extension MailboxWorker {
     }
     while true {
       try Task.checkCancellation()
-      let (base, state) = try await read()
+      let (base, state) = try await readAgain()
       publish(state, revision: base.revision, cacheOnly: base.cacheOnly)
       guard !base.cacheOnly else { return }
       guard let head = state.imap?.pending?.first else {
