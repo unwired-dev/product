@@ -430,7 +430,15 @@ struct Recovery: Codable {
     for editor in idle where peers(editor).isEmpty { editor.takeEditorText() }
     for editor in idle
     where !editor.changed || peers(editor).allSatisfy({ $0.editOrder < editor.editOrder }) {
-      _ = try? editor.queueCheckpoint()
+      guard let write = try? editor.queueCheckpoint() else { continue }
+      // An older autosave that is still pending can replace this write, so then decide again.
+      let pending = peers(editor).filter(\.autosavePending)
+      guard !pending.isEmpty else { continue }
+      Task {
+        _ = await write.result
+        for peer in pending { await peer.finishAutosave() }
+        retryAutosaves()
+      }
     }
   }
 

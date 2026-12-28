@@ -1229,6 +1229,30 @@ private let sender = Draft.Sender(
     #expect(recovered.map(\.body.text) == ["Refused"])
   }
 
+  // The older window's autosave is due or already queued, so it lands after the retried one.
+  @Test(.hangLimit, arguments: [false, true]) @MainActor
+  func activationKeepsTheNewestEditFromAPendingAutosave(_ queued: Bool) async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    let older = try await repository.open(id: draft.id, profile: "personal")
+    let newer = try await repository.open(id: draft.id, profile: "personal")
+    try edit(older, "Older")
+    try edit(newer, "Newest")
+    vault.journalFailures = [SessionFailure.locked]
+    try? await newer.checkpoint()
+    #expect(vault.journalFailures.isEmpty && !newer.autosavePending)
+    if queued { for _ in 0..<2 { try older.queueCheckpoint() } }
+    #expect(older.autosavePending)
+
+    repository.retryAutosaves()
+    try await waitUntil { !older.autosavePending }
+    try await waitUntil {
+      try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Newest"]
+    }
+  }
+
   // Typing goes on right after activation decided which windows write.
   @Test(.hangLimit) @MainActor func activationKeepsAnEditThatFollowsIt() async throws {
     let vault = DeliveryFixture()
