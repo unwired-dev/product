@@ -1133,6 +1133,39 @@ private let sender = Draft.Sender(
         .first { $0.id == copy.id }?.subject == "Newest")
   }
 
+  // Only the newer window follows the move, because the older one started from another version.
+  @Test(.hangLimit) @MainActor func activationKeepsTheOldRecordOfAMovedEdit() async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    let newer = try await repository.open(id: draft.id, profile: "personal")
+    let older = try await repository.open(id: draft.id, profile: "personal")
+    func edit(_ window: DraftSession, _ subject: String) throws {
+      var edit = window.value
+      edit.subject = subject
+      try window.edit(edit)
+    }
+    try edit(newer, "Saved")
+    let saved = try await newer.save().draft
+    vault.journalFailures = [DraftFailure.unavailable]
+    try edit(older, "Older")
+    try? await older.checkpoint()
+    try edit(newer, "Newest")
+    try await newer.checkpoint()
+    repository.follow(saved, to: saved.copyForConflict())
+    #expect(newer.value.id != draft.id && older.value.id == draft.id)
+    vault.journalFailures = [DraftFailure.unavailable]
+    try? await newer.checkpoint()
+
+    vault.journalFailures = [DraftFailure.unavailable]
+    repository.retryAutosaves()
+    try await waitUntil { vault.journalFailures.isEmpty && !newer.autosavePending }
+    await older.settle()
+    #expect(
+      try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Newest"])
+  }
+
   // A locked Keychain drops the runtime and then reuses the same repository. A mailbox change
   // replaces it.
   @Test(arguments: [ComposerModel.Action.discard, .save], [false, true]) @MainActor

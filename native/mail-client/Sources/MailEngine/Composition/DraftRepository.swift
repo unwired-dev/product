@@ -419,19 +419,15 @@ struct Recovery: Codable {
     let open = editors.compactMap(\.value).filter { !$0.closed }
     // A pending autosave keeps its place, so that it cannot follow a newer edit of another window.
     let idle = open.filter { !$0.autosavePending }
-    for editor in open {
-      // Text that only the editor holds has no place in the edit order, so it must not pass
-      // another window's edit.
-      let edited = open.contains {
-        $0 !== editor && $0.changed && $0.checkpointID == editor.checkpointID
-      }
-      if !edited { editor.collectText?() }
+    // Windows can share a recovery record, so an older edit must not replace a newer one there.
+    func peers(_ editor: DraftSession) -> [DraftSession] {
+      open.filter { $0 !== editor && $0.needsRecord(of: editor.checkpointID) }
     }
-    // Windows on the same Draft share one recovery record, so an older edit must not replace it.
-    let newest = Dictionary(open.filter(\.changed).map { ($0.checkpointID, $0) }) {
-      $1.editOrder < $0.editOrder ? $0 : $1
-    }
-    for editor in idle where !editor.changed || newest[editor.checkpointID] === editor {
+    // Text that only the editor holds has no place in the edit order, so it must not pass another
+    // window's edit.
+    for editor in open where peers(editor).isEmpty { editor.collectText?() }
+    for editor in idle
+    where !editor.changed || peers(editor).allSatisfy({ $0.editOrder < editor.editOrder }) {
       Task { try? await editor.checkpoint() }
     }
   }

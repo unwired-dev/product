@@ -169,6 +169,12 @@ public struct UnsavedDraft {
     pendingMoves.reduce(base) { $0 == $1.0 ? $1.1 : $0 }.id
   }
 
+  /// Whether the recovery record of this Draft holds an unsaved edit of this window, or is where
+  /// its next checkpoint goes. After a move, the old record stays until the new one is written.
+  func needsRecord(of id: Draft.ID) -> Bool {
+    changed && (checkpointID == id || checkpoints.contains { $0.version.id == id })
+  }
+
   // One move can start where the previous one ended, so a failed move keeps the later ones queued.
   private func followPending() {
     while let (original, copy) = pendingMoves.first {
