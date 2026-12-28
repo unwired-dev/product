@@ -687,14 +687,18 @@ import Observation
     let rereads = message.loadingAttachments
     message.failed = false
     message.outdated = false
-    message.reloadsAttachments = false
+    // A read that follows the open reader does not ask for the files, so they still load after it.
+    if rereads || previous == nil { message.reloadsAttachments = false }
     message.reading?.cancel()
     message.turn = .reading
     message.reading = Task { [weak self] in
       defer {
         if !Task.isCancelled {
           message.turn = nil
-          if message.reloadsAttachments { self?.loadAttachments(of: message) }
+          if message.reloadsAttachments {
+            message.reloadsAttachments = false
+            self?.loadAttachments(of: message)
+          }
         }
         self?.readNext()
       }
