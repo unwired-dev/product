@@ -9,6 +9,8 @@ public struct Invitation: Sendable {
   public let start: MeetingTime
   public let end: MeetingTime?
   public let recurrence: Double?
+  /// The wall-clock time of a RECURRENCE-ID in a named time zone, as if it were UTC.
+  package let recurrenceWallClock: Double?
   public let timeZone: String?
   public let weeklyStarts: [Double]?
   public let attendees: [String]
@@ -193,11 +195,15 @@ public struct Invitation: Sendable {
     let start = try startLine.time()
     self.start = start
     timeZone = startLine.zone
-    let occurrence = try one("RECURRENCE-ID")?.time()
+    let recurrenceLine = try one("RECURRENCE-ID")
+    let occurrence = try recurrenceLine?.time()
     guard occurrence == nil || occurrence?.allDay == start.allDay else {
       throw MIMEFailure.malformed
     }
     recurrence = occurrence?.at
+    recurrenceWallClock =
+      recurrenceLine?.zone == nil
+      ? nil : try recurrenceLine.map { try Line("RECURRENCE-ID:" + $0.value + "Z").time().at }
     let finish = try one("DTEND")?.time()
     if let duration = try one("DURATION") {
       guard finish == nil else { throw MIMEFailure.malformed }

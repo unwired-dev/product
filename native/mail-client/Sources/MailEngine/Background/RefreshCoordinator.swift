@@ -261,7 +261,14 @@ import Synchronization
     return saved != nil && !retired && (active || !spent)
   }
 
+  /// Mac keeps its mail running after the app stops being active, so it only publishes Drafts.
+  public func resignActive() {
+    guard !retired else { return }
+    drafts.requestSync()
+  }
+
   public func suspend() {
+    if active, !retired { drafts.requestSync() }
     active = false
     if !held { outbox.pause() }
     for observer in observers.values { observer.cancel() }
@@ -270,6 +277,7 @@ import Synchronization
 
   public func handleWake(_ wake: Wake) async -> Result {
     guard !retired, !Task.isCancelled else { return .ignored }
+    if case .foreground = wake { drafts.requestSync() }
     let tasks: [Task<Result, Never>]
     if case .push(let hint) = wake {
       guard !hint.isEmpty, let id = route(hint),
@@ -293,6 +301,7 @@ import Synchronization
     guard !retired, let worker = all.first(where: { $0.scope.connection.id == id }) else {
       return
     }
+    if !automatic { drafts.requestSync() }
     continuing.formUnion([.idle(id), .backfill(id)])
     let result = await refresh(worker, manual: !automatic).value
     if active, !retired {
@@ -312,6 +321,7 @@ import Synchronization
   /// Continues delivery and the other mailboxes after the runtime was replaced. Kept workers
   /// resume the work that was running. A new one has not asked its mailbox yet.
   public func takeOver(except id: MailboxScope.Connection.ID? = nil) async {
+    drafts.requestSync()
     startDelivery()
     for worker in all where worker.scope.connection.id != id {
       if await !worker.asked {
@@ -440,12 +450,25 @@ import Synchronization
       }
     }
     guard wanted?.contains(.backfill(id)) != false else { return }
-    observe(.backfill(id), priority: .utility) { [weak self] in
+    observe(.backfill(id), priority: .utility) { [weak self, retryDelay] in
+      var conflicts = 0
       while !Task.isCancelled {
-        let more = try? await worker.backfillStep()
+        var more = false
+        do {
+          more = try await worker.backfillStep()
+          conflicts = 0
+        } catch MailboxFailure.conflict {
+          more = true
+          conflicts += 1
+        } catch {}
         stepped()
-        guard more == true else { break }
-        await Task.yield()
+        guard more else { break }
+        if conflicts > 0 {
+          // Other saves keep coming first. Each turn can ask the provider again, so wait longer.
+          try? await Task.sleep(for: retryDelay * (1 << min(conflicts - 1, 5)))
+        } else {
+          await Task.yield()
+        }
       }
       stepped()
       // Not awaited: Try Again resumes only a pass that has ended.

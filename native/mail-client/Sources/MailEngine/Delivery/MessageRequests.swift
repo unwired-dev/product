@@ -66,8 +66,7 @@ extension OutboxEntry {
   func sameRequest(as other: Self) -> Bool {
     guard draft.connection == other.draft.connection, epoch == other.epoch else { return false }
     if let invitation, let prior = other.invitation {
-      return invitation.uid == prior.uid && invitation.recurrence == prior.recurrence
-        && invitation.sequence == prior.sequence
+      return invitation.sameMeeting(as: prior) && invitation.sequence == prior.sequence
     }
     guard let request = unsubscribe, let prior = other.unsubscribe,
       request.account == prior.account, request.profile == prior.profile
@@ -266,8 +265,7 @@ extension OutboxProcessor {
         if let event = entry.invitation {
           for other in entries
           where other.draft.connection == mailbox.connection && other.epoch == mailbox.epoch {
-            guard let prior = other.invitation, prior.uid == event.uid,
-              prior.recurrence == event.recurrence
+            guard let prior = other.invitation, prior.sameMeeting(as: event)
             else { continue }
             if prior.sequence > event.sequence, other.state != .failed { throw DraftFailure.stale }
             if prior.sequence < event.sequence {
@@ -394,7 +392,7 @@ extension OutboxProcessor {
       let store = try smtp.imap(sender)
       let (_, history) = try await store.invitationHistory()
       let previous = history.first {
-        $0.uid == answer.uid && $0.sequence == answer.sequence && $0.recurrence == answer.recurrence
+        $0.sequence == answer.sequence && $0.sameMeeting(as: answer)
       }
       if previous?.choice != answer.choice || previous?.at == nil {
         try await store.saveResponse(answer.confirmed(at), replacing: previous, revision: answer)
