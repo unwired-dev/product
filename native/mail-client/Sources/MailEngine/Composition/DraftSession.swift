@@ -182,6 +182,13 @@ public struct UnsavedDraft {
     changed ? nextRecords.union(checkpoints.map(\.version.id)).union(unfinished) : []
   }
 
+  /// Takes the editor's text without a new place in the edit order, because its age is unknown.
+  func takeEditorText() {
+    let order = editOrder
+    collectText?()
+    editOrder = order
+  }
+
   /// Follows the waiting moves without starting an autosave, because another window can hold a
   /// newer edit of the copy.
   func followMoves() {

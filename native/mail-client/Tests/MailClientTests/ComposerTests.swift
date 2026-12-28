@@ -1085,7 +1085,7 @@ private let sender = Draft.Sender(
     try await waitUntil { !newer.session.autosavePending }
     #expect(vault.journalFailures.isEmpty)
 
-    // Refused input that the older window's Draft never took does not become the newest edit.
+    // Refused input that the older window's Draft never took must not start an autosave there.
     let stale = ComposerModel(session: older, senders: [sender]) { _ in }
     stale.editor.mount()
     stale.editor.view.string = "Refused earlier"
@@ -1095,6 +1095,7 @@ private let sender = Draft.Sender(
     try await waitUntil { vault.recovery[id]?.token != token }
     // A write by the older window would have started with the first one.
     await older.settle()
+    #expect(!older.autosavePending)
     #expect(
       try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Newest"])
     withExtendedLifetime(stale) {}
@@ -1189,6 +1190,10 @@ private let sender = Draft.Sender(
       try edit(window, subject)
       try? await window.checkpoint()
     }
+    // This text is older than the other window's edit, so it must not hold that edit back.
+    let composer = ComposerModel(session: older, senders: [sender]) { _ in }
+    composer.editor.mount()
+    composer.editor.view.string = "Refused earlier"
     vault.profileFailure = .locked
     repository.follow(saved, to: copy)
     vault.profileFailure = nil
@@ -1198,8 +1203,10 @@ private let sender = Draft.Sender(
     await older.settle()
     await newer.settle()
     let recovered = try await DraftRepository(vault).recovered(profile: "personal")
-    #expect(recovered.first { $0.id == copy.id }?.subject == "Older")
+    let moved = recovered.first { $0.id == copy.id }
+    #expect(moved?.subject == "Older" && moved?.body.text == "Refused earlier")
     #expect(recovered.first { $0.id == draft.id }?.subject == "Newest")
+    withExtendedLifetime(composer) {}
   }
 
   // Typing goes on right after activation decided which windows write.
