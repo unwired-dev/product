@@ -143,10 +143,19 @@ public final class MessageLayout: NSObject, WKScriptMessageHandlerWithReply {
           last.style.setProperty('margin-bottom', '0', 'important');
           if (last.tagName === 'TABLE') break;
         }
-        const end = body.getBoundingClientRect().bottom;
+        let end = body.getBoundingClientRect().bottom;
         for (const [element, style] of margins) {
           if (style === null) element.removeAttribute('style');
           else element.setAttribute('style', style);
+        }
+        // Content that inherited one of these margins lies lower with it back.
+        const range = document.createRange(), deepest = margins.at(-1)?.[0];
+        for (const [element] of margins) {
+          for (const node of element.parentNode.childNodes) {
+            if (node === element && node !== deepest) continue;
+            range.selectNode(node);
+            end = Math.max(end, range.getBoundingClientRect().bottom);
+          }
         }
         return Math.max(1, end) + window.innerHeight - root.clientHeight;
       };

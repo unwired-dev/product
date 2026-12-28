@@ -213,6 +213,7 @@ func aMissingImagesDescriptionReadsAsItsLinkLabel(alt: String, text: String) thr
   "<div style='font-size:0;font:16px inherit'>Secret</div>",
   "<div style='font-size:0;font:16pxArial'>Secret</div>",
   "<div style='font-size:0;font:italic italic 16px Arial'>Secret</div>",
+  "<div style='font-size:0;font:0x1p8 16px Arial'>Secret</div>",
   "<div style='font-size:0;font:16px&#11;Arial'>Secret</div>",
   "<div style='font-size:0;font:16px&nbsp;Arial'>Secret</div>",
   "<div style='font-size:0;font:bold&nbsp;16px Arial'>Secret</div>",
@@ -261,6 +262,14 @@ func aRemoteImageKeepsItsOwnWidth(attributes: String, css: String) throws {
   let html = "<img \(attributes) src='https://example.org/a'>"
   let rich = try #require(readerBody(html: html, text: nil).rich)
   #expect(rich.document.contains(#"data-style="\#(css)""#))
+}
+
+@Test func aRemoteImagesSpacingFollowsItsOwnFont() throws {
+  let html = """
+    <img src='https://example.org/a' alt='A' style='display:block;font-size:32px;margin-top:12em'>
+    """
+  let rich = try #require(readerBody(html: html, text: nil).rich)
+  #expect(rich.document.contains("font-size: 32px; margin-top: 0\""))
 }
 
 @Test func aBlockedImageShowsWhatItsLinkLabelSays() throws {

@@ -34,6 +34,7 @@ package func readerBody(
     @media(max-device-width:600px){body{line-height:1.294}p,.paragraph{margin-bottom:10px}}
     @media screen{@supports(-webkit-touch-callout:none){
     [data-remote]:not(:has(img)){display:inline-flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;box-sizing:border-box;max-width:100%;overflow:clip;vertical-align:top;padding:2px 6px;border-radius:10px;background:rgba(0,0,0,.05);color:#4f4f54;font:-apple-system-footnote;text-align:center}
+    a [data-remote]:not(:has(img)){text-decoration:underline}
     [data-remote]:empty:not([data-small])::after{content:var(--image-label)}
     [data-remote][data-large]:not(:has(img))::before{content:"";flex:0 1 18px;width:23px;background:currentColor;-webkit-mask:var(--image-icon) center/auto 117% no-repeat}
     @media(max-device-width:600px){[data-remote]:not(:has(img)){line-height:1.08}}

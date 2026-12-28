@@ -1096,10 +1096,12 @@ private struct Walker {
     {
       state.systemFont = family == "-apple-system" || family == "system-ui"
     }
-    // An image's description takes the size of the text around it.
+    // An image's description takes the size of the text around it. A remote image's style is for
+    // the image itself, which the app loads later.
     let source = (node.attribute("src") ?? "").trimmingCharacters(in: cssSpace)
     let isBlocked =
-      isImage && (contentID(source) == nil || images[inlineImages.count] == nil)
+      isImage && remoteImage(source) == nil
+      && (contentID(source) == nil || images[inlineImages.count] == nil)
     func fontFrom(_ parent: Double) -> Double {
       isBlocked ? parent * 0.85 : fontSize(sent, name, parent: parent)
     }

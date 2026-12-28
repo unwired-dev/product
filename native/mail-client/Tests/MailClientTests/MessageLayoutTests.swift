@@ -106,6 +106,10 @@
       "<a href='https://example.org/' style='margin-bottom:100px'>View invoice</a>",
       "<div style='min-height:60px'><p style='margin-bottom:100px'>View invoice</p></div>",
       "<div style='display:table-cell;margin-bottom:100px'>View invoice</div>",
+      """
+      <div style='margin-bottom:100px'><div style='margin-bottom:inherit'>View</div>
+      <div>invoice</div></div>
+      """,
     ]) @MainActor
   func messageShowsTheWholeOfItsLastLine(html: String) async throws {
     let page = try await Page(html)

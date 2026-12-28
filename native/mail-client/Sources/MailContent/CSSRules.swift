@@ -250,7 +250,8 @@ private func shorthandSize(_ font: String) -> String? {
     of: #/([a-z0-9.+-]+)[ \t\n\r\f]+/#.matchingSemantics(.unicodeScalar))
   {
     let word = String(match.1)
-    let isWeight = Double(word).map { (1...1000).contains($0) } ?? false
+    let isWeight =
+      CSSNumber(word).map { $0.unit.isEmpty && (1...1000).contains($0.amount) } ?? false
     if word != "normal" {
       guard let group = isWeight ? 2 : fontPrefixes.firstIndex(where: { $0.contains(word) }) else {
         break
