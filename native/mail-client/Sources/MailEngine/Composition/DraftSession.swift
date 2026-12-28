@@ -85,7 +85,8 @@ public struct UnsavedDraft {
     }
   }
 
-  var autosavePending: Bool { timer != nil }
+  /// An autosave is due or still writing, so storage has not refused the latest edit.
+  var autosavePending: Bool { timer != nil || writing != nil }
 
   // Also called on foreground return. Queue writes in edit order, including
   // forgetting an edit undone while its checkpoint was still writing.
