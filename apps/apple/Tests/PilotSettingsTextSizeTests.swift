@@ -62,9 +62,13 @@ final class PilotSettingsTextSizeTests: XCTestCase {
     // A Mac has the widest symbol. This looks inside its circle, which the symbol must not fill.
     app.terminate()
     app.launch()
-    app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Mara Novak'")).firstMatch.tap()
+    let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Mara Novak'")).firstMatch
+    XCTAssertTrue(row.waitForExistence(timeout: 20))
+    row.tap()
     let mac = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Mara’s MacBook Pro'"))
       .firstMatch
+    // A tap while Settings still opens can be lost.
+    if !mac.waitForExistence(timeout: 5) { row.tap() }
     XCTAssertTrue(mac.waitForExistence(timeout: 10))
     mac.tap()
     XCTAssertTrue(app.staticTexts["Added"].waitForExistence(timeout: 10))
