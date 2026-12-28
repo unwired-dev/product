@@ -1201,6 +1201,46 @@ func repeatDuringANewerResponseFollowsItsOutcome(query: String) async throws {
     try JSONDecoder().decode(InvitationRecord.self, from: JSONEncoder().encode(record)) == record)
 }
 
+// The React Native apps saved 14:00 in Prague as 14:00 UTC before they marked their records.
+// 14:00 UTC is the time of the series' 15:00 meeting.
+@Test(
+  .hangLimit,
+  arguments: [
+    ("140000", 14, "", "old", true),
+    ("150000", 14, "", "old", false),
+    ("140000", 14, #""zoned":true,"#, "old", false),
+    ("140000", 13, #""zoned":true,"#, "old", true),
+    // An earlier Swift build saved the right time without the mark.
+    ("140000", 13, "", "m1", true),
+  ]) @MainActor
+func misreadAnswerCountsOnlyForItsOwnMeeting(
+  opened: String, savedHour: Double, mark: String, message: String, same: Bool
+) async throws {
+  let vault = DeliveryFixture()
+  let letters = Letters(
+    calendar: invitation.replacing(
+      "SEQUENCE:1", with: "SEQUENCE:1\nRECURRENCE-ID;TZID=Europe/Prague:20261113T" + opened))
+  // Midnight UTC on 13 November 2026.
+  let saved = 1_794_528_000_000 + savedHour * 3_600_000
+  await letters.answered(
+    """
+    {"kind":"sent","uid":"event-1","sequence":1,"recurrence":\(saved),\(mark)
+    "choice":"accepted","at":1793613120000,"message":"\(message)"}
+    """)
+  let record = try #require(try await letters.invitationHistory().1.first)
+  let outbox = vault.reopen()
+  let reader = try await letters.open()
+  #expect(try await outbox.invitationStatus(reader) == (same ? .sent(record) : .unanswered))
+
+  // The same choice is not sent twice. Another one replaces only this meeting's record.
+  _ = try await outbox.respond(.accepted, to: reader)
+  #expect(vault.submissions.count == (same ? 0 : 1))
+  _ = try await outbox.respond(.declined, to: reader)
+  let history = try await letters.invitationHistory().1
+  #expect(history.count == (same ? 1 : 2) && history[0].choice == .declined)
+  #expect(history.contains(record) == !same)
+}
+
 // The React Native apps misread some times before they marked them, so only a time that is
 // marked or all day can say that the meeting moved.
 @Test(arguments: [("", false, false), (#""zoned":true,"#, false, true), ("", true, true)])
