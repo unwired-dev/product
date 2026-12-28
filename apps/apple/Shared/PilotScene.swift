@@ -91,6 +91,14 @@ import SwiftUI
     }
     #if os(iOS)
       let mode = Bundle.main.object(forInfoDictionaryKey: "UnwiredMobileFixtures") as? String
+      if MobileWindow.mode == "unsubscribe" {
+        // Its mailboxes stay apart from the interactive pilot's, which has the same identifier.
+        let name = identifier + ".unsubscribe"
+        let folder = URL.applicationSupportDirectory.appending(path: name)
+        try await createDirectory(folder)
+        return try await MobileWindow.fixtures(
+          mode: "unsubscribe", directory: folder, identifier: name)
+      }
       if let mode, mode != "move" {
         return try await MobileWindow.fixtures(
           mode: mode, directory: directory, identifier: identifier)
