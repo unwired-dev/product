@@ -107,6 +107,27 @@ func gmailStopsOptionalReadsAndKeepsText(failure: String) async throws {
   #expect(await store.bodyRequests == 2)
 }
 
+@Test func gmailKeepsTheTextOfARefusedLayout() async throws {
+  let store = Gmail(count: 1)
+  let worker = await store.worker()
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await snapshots.next()?.rows.first)
+  let cells = String(repeating: "<tr><td colspan=1000>Total</tr>", count: 600)
+  let html = Data("<div style=width:600px><table>\(cells)</table></div>".utf8)
+  await store.supplyMessage(
+    """
+    {"id":"1","threadId":"1","payload":
+      {"mimeType":"text/html","body":{"size":\(html.count),"data":"\(html.base64EncodedString())"}}}
+    """)
+  for offline in [false, true] {
+    await store.useCache(offline)
+    let body = try await worker.reader(row, in: inbox)
+    #expect(body.rich == nil && body.plainText.hasPrefix("Total\nTotal"))
+  }
+}
+
 @Test func gmailMissingAttachmentBodyKeepsTextAndBlocksForwardUntilRetry() async throws {
   let store = Gmail(count: 1)
   let worker = await store.worker()

@@ -590,7 +590,6 @@ private struct OpacityParser {
 struct CSSNumber {
   let amount: Double
   let unit: String
-  let signed: Bool
 
   init?(_ value: String) {
     var text = value
@@ -607,7 +606,6 @@ struct CSSNumber {
     }
     self.amount = amount
     self.unit = unit
-    signed = text[0] == 43 || text[0] == 45
   }
 
   /// The number a value starts with and its length.

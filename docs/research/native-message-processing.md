@@ -126,19 +126,22 @@ construction rules ([HTMLParser][adapter]), tokenizes CSS by CSS Syntax
 corrupt memory. The cost is that this repository owns the parser. A change of
 the rules in [html-sanitizer.ts][reader] must be ported while both readers ship.
 
-[A recorded corpus][parity] holds the reader cases, the CSS probes and more:
-809 inputs with the Swift reader's output, which a test requires to stay the
-same. On 2026-12-28 each output was compared with [html-sanitizer.ts][reader],
-ignoring only how each app marks links and blocked images. Markup, media rules,
-links and images matched for 807 inputs. The other two are an image with an
-invalid host, described below, and a font size written `1e-09px` instead of
-`1e-9px`. Compare again before recording new output. Swift is stricter in these
-cases:
+[A recorded corpus][parity] holds the reader cases, the 584 CSS probes and
+underline cases: 838 inputs with the Swift reader's output, which a test
+requires to stay the same. It records whether the message shows formatted, its
+text, markup, media rules, ordered links and remote images. On 2026-12-28 each
+output was compared with [html-sanitizer.ts][reader], ignoring only how each app
+marks blocked images and names its link attributes. The probes give the same
+400 formatted and 184 fallback decisions. One probe writes a font
+size as `1e-09px` instead of `1e-9px`. Compare again before
+recording new output. Swift differs in these cases:
 
 - HTML over 256 KiB, 40,000 nodes or 2,000 open elements is refused whole. The
   maintained reader accepts deeper nesting and cuts it at WebKit's depth of 512.
 - A message whose only content is inline images that did not arrive stays plain
-  text instead of a page of empty boxes.
+  text instead of a page of empty boxes. This applies to 20 inputs.
+- A layout over the work limits, such as a table with a million columns in a
+  fixed-width box, shows as the message's visible text, without links.
 - A `mailto:` link without a recipient, such as `mailto:?subject=News`, shows as
   plain text, as it did before #4749.
 - A link or image whose host is invalid, such as `:443:443`, is dropped, and so

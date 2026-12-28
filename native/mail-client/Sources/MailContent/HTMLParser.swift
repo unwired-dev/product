@@ -135,6 +135,8 @@ private struct TreeBuilder {
   private var position = 0
   private var content = Content.data
   private var contentTag = ""
+  /// Where the current raw text ends, found once however many tokens it makes.
+  private var contentLimit: Int?
 
   private(set) var nodes = [HTMLTree.Node(kind: .document)]
   private var mode = Mode.initial
@@ -205,9 +207,17 @@ extension TreeBuilder {
   }
 
   private mutating func next() -> Token {
+    while true {
+      if let token = scan() { return token }
+    }
+  }
+
+  /// The next token, or nothing after input that makes none.
+  private mutating func scan() -> Token? {
     if position >= bytes.count { return .eof }
     if content != .data, content != .plaintext {
-      let end = contentEnd()
+      let end = contentLimit ?? contentEnd()
+      contentLimit = end
       if end > position {
         if content == .rcdata {
           // References decode, so a run can end early at one.
@@ -217,6 +227,7 @@ extension TreeBuilder {
         return .text(decoded(position..<end).replacing(scalar: "\0", with: "\u{FFFD}"))
       }
       content = .data
+      contentLimit = nil
       if position >= bytes.count { return .eof }
     }
     if content == .plaintext {
@@ -246,7 +257,7 @@ extension TreeBuilder {
     if isLetter(third) { return tag().map { .end($0.name) } ?? .eof }
     if third == UInt8(ascii: ">") {
       position += 1
-      return next()
+      return nil
     }
     return bogusComment()
   }
@@ -428,7 +439,7 @@ extension TreeBuilder {
   }
 
   /// After `<!`: a comment, a doctype, or character data in foreign content.
-  private mutating func declaration() -> Token {
+  private mutating func declaration() -> Token? {
     if starts("--", at: position) {
       position += 2
       if byte() == UInt8(ascii: ">") {
@@ -465,7 +476,7 @@ extension TreeBuilder {
       while position < bytes.count, !starts("]]>", at: position) { position += 1 }
       let text = decoded(start..<position)
       position = min(position + 3, bytes.count)
-      return text.isEmpty ? next() : .text(text)
+      return text.isEmpty ? nil : .text(text)
     }
     return bogusComment()
   }

@@ -125,7 +125,12 @@ func linksKeepWorkingWithUnencodedCharacters(href: String, opened: String?) thro
 /// Recorded Swift output, compared with the maintained sanitizer as described in
 /// docs/research/native-message-processing.md. Compare again before recording new output.
 @Test func sanitizedMarkupStaysAsComparedWithTheMaintainedReader() throws {
-  struct Case: Decodable { let html, markup, media: String }
+  struct Case: Decodable {
+    let html, text, markup, media: String
+    let isRich: Bool
+    let links: [[String]]
+    let images: [String]
+  }
   let file = URL(filePath: #filePath).deletingLastPathComponent()
     .appending(path: "../Fixtures/reader-parity.json")
   let cases = try JSONDecoder().decode([Case].self, from: Data(contentsOf: file))
@@ -134,7 +139,47 @@ func linksKeepWorkingWithUnencodedCharacters(href: String, opened: String?) thro
     let (content, _) = try sanitize(expected.html) { _ in [:] }
     #expect(content.markup == expected.markup, "\(expected.html)")
     #expect(content.media == expected.media, "\(expected.html)")
+    let body = readerBody(html: expected.html, text: nil)
+    #expect((body.rich != nil) == expected.isRich, "\(expected.html)")
+    #expect(body.plainText == expected.text, "\(expected.html)")
+    #expect(content.remoteImages == expected.images, "\(expected.html)")
+    let links = body.rich?.links.map { [$0.text, $0.href] } ?? []
+    #expect(links == expected.links, "\(expected.html)")
   }
+}
+
+@Test func aRefusedLayoutKeepsItsVisibleText() {
+  let row = "<tr><td colspan=1000>Total<td colspan=1000>42 EUR<td hidden>secret</tr>"
+  let body = readerBody(
+    html: "<div style=width:600px><table>" + String(repeating: row, count: 200) + "</table></div>",
+    text: nil)
+  #expect(body.rich == nil)
+  #expect(body.plainText.hasPrefix("Total 42 EUR\nTotal"))
+  #expect(!body.plainText.contains("secret"))
+}
+
+@Test func aTinyFontInANarrowBoxStaysReadable() throws {
+  let html = "<div style='width:300px'><p style='font-size:1e-300px'>Tiny</p>Text</div>"
+  #expect(readerBody(html: html, text: nil).plainText == "Text")
+}
+
+@Test(.timeLimit(.minutes(1)))
+func rawTextAndEmptyTagsReadInLinearTime() throws {
+  let title = "<title>" + String(repeating: "a ", count: 60_000) + "</title><p>Text</p>"
+  #expect(readerBody(html: title, text: nil).plainText == "Text")
+  let empty = String(repeating: "</>", count: 80_000) + "<p>Text</p>"
+  #expect(readerBody(html: empty, text: nil).plainText == "Text")
+}
+
+@Test func aBlockedImageShowsWhatItsLinkLabelSays() throws {
+  let body = readerBody(
+    html: """
+      <a href="https://bank.example/"><span style="visibility:hidden">\
+      <img src="cid:a" style="visibility:visible" alt="Logo"></span> store.example</a>
+      """, text: nil)
+  let rich = try #require(body.rich)
+  #expect(rich.links.map(\.text) == ["Logo store.example"])
+  #expect(rich.document.contains(#"<span style="visibility: visible">Logo</span>"#))
 }
 
 @Test func aLaterInlineImageLeavesABlockedImagesLabelReadable() throws {
@@ -157,6 +202,17 @@ func linksKeepWorkingWithUnencodedCharacters(href: String, opened: String?) thro
   while budget.reserve(image) {}
   let admitted = budget.admit(body, holding: [])
   #expect(try #require(admitted.rich).document.contains("<p>A &gt; &quot;B&quot;End</p>"))
+
+  // The sender's font hides nothing: a withheld image shows its description, and so does the label.
+  let hidden = readerBody(
+    html: """
+      <div style="visibility:hidden"><a href="https://bank.example/">\
+      <img src="cid:a" style="font-size:0;visibility:visible" alt="store.example"></a></div>
+      """, text: nil, inline: { _ in image })
+  let withheld = try #require(budget.admit(hidden, holding: []).rich)
+  let shown = #"<span style="visibility: visible">store.example</span></a>"#
+  #expect(withheld.document.contains(shown))
+  #expect(withheld.links.map(\.text) == ["store.example"])
 }
 
 @Test(arguments: [

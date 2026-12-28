@@ -23,7 +23,10 @@ package func readerBody(
   guard let (content, images) = sanitized,
     content.paragraphs.contains(where: hasVisibleText) || !content.remoteImages.isEmpty
       || !images.isEmpty
-  else { return ReaderBody(plainText: plain ?? "", rich: nil) }
+  else {
+    // A refused layout, such as a very wide table, still leaves its text.
+    return ReaderBody(plainText: plain ?? html.flatMap(readableText) ?? "", rich: nil)
+  }
   let style = """
     :root{color-scheme:light dark}body{margin:0;font:15px/22px -apple-system;color:#262626;overflow-wrap:break-word;-webkit-text-size-adjust:100%}
     @media(prefers-color-scheme:dark){body{background:#1e1e1e;color:#ddd}}
@@ -39,6 +42,7 @@ package func readerBody(
     @media(prefers-color-scheme:dark){[data-remote]:not(:has(img)){background:rgba(255,255,255,.06);color:#b0b0b5}}
     }}
     *{text-decoration-color:currentColor!important;text-decoration-thickness:auto!important}
+    a{text-decoration-line:underline}.link-underline{text-decoration:underline}
     img{max-width:100%;height:auto}table{max-width:100%}pre{white-space:pre-wrap}
     \(content.media)
     .link-cell{text-indent:0!important;letter-spacing:normal!important;line-height:normal!important;max-width:none!important;max-height:none!important}

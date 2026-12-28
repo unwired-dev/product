@@ -202,7 +202,7 @@ private struct Piece {
 extension SanitizedHTML {
   fileprivate init(_ html: String, images: [Int: ReaderImage], textOnly: Bool = false) throws {
     let tree = try HTMLTree(html)
-    let document = SourceDocument(tree, readingRules: !textOnly)
+    let document = SourceDocument(tree, hasLayout: !textOnly)
     guard let body = tree.body else { return }
 
     func walk(_ breakpoint: Double?, classes: [Int: String] = [:]) throws -> Walker {
@@ -243,16 +243,20 @@ extension SanitizedHTML {
 private final class SourceDocument {
   let tree: HTMLTree
   let rules: [ResponsiveRule]
+  /// Whether the output is laid out, rather than only read as text.
+  let hasLayout: Bool
   private var styles: [String: ReaderStyle] = [:]
   private var declarations: [String: CSSDeclarations] = [:]
   private var images: [Int: Bool] = [:]
   private var texts: [Int: Bool] = [:]
+  private var heights: [Int: Int] = [:]
   /// The fewest glyphs per line any pass gave each text, so words break at every width.
   var lineGlyphs: [Int: Int] = [:]
 
-  init(_ tree: HTMLTree, readingRules: Bool) {
+  init(_ tree: HTMLTree, hasLayout: Bool) {
     self.tree = tree
-    guard readingRules else {
+    self.hasLayout = hasLayout
+    guard hasLayout else {
       rules = []
       return
     }
@@ -332,6 +336,16 @@ private final class SourceDocument {
     }
     images[id] = holds
     return holds
+  }
+
+  /// The levels of elements below this one.
+  func height(of id: Int) -> Int {
+    if let known = heights[id] { return known }
+    let height = tree[id].children.reduce(0) {
+      tree[$1].kind == .element ? max($0, height(of: $1) + 1) : $0
+    }
+    heights[id] = height
+    return height
   }
 
   func holdsOwnText(_ id: Int) -> Bool {
@@ -599,7 +613,7 @@ private struct Walker {
   private var glyphsPerLine: Int {
     guard let room = state.room else { return .max }
     let count = (room - max(0, state.indent)) / (state.font + max(0, state.spacing))
-    return count.isFinite ? max(1, Int(count.rounded(.down))) : 1
+    return count.isFinite ? max(1, Int(min(count, 1e9).rounded(.down))) : 1
   }
 
   /// Words longer than a line of their box may break anywhere, and long addresses after their
@@ -769,10 +783,21 @@ private struct Walker {
     if isParagraph { endParagraph() }
   }
 
-  private mutating func nested(_ id: Int) throws {
-    depth += 1
+  private mutating func nested(_ id: Int, underlined: Bool = false) throws {
+    let levels = underlined ? 2 : 1
+    if underlined { write("<span class=\"link-underline\">") }
+    depth += levels
     try children(of: id)
-    depth -= 1
+    depth -= levels
+    if underlined { write("</span>") }
+  }
+
+  /// Whether an underline's own element fits around the content. Otherwise the element with the
+  /// sender's decoration is underlined instead.
+  private func fitsUnderline(_ id: Int, _ style: inout ReaderStyle) -> Bool {
+    if depth + 2 + document.height(of: id) <= HTMLTree.depthLimit { return true }
+    style.override([("text-decoration-line", "underline")])
+    return false
   }
 
   private mutating func container(_ id: Int, _ style: ReaderStyle) throws {
@@ -780,16 +805,20 @@ private struct Walker {
     let tag = admitted.contains(name) ? name : structural.contains(name) ? "div" : "span"
     let content = visibleContent
     let start = pieces.count
+    var style = style
+    // A link's underline does not reach into inline blocks, such as newsletter buttons.
+    let underlined =
+      link != nil && style.retained["display"]?.lowercased() == "inline-block"
+      && fitsUnderline(id, &style)
     open(tag, id, style)
     let end = pieces.count
     if isReadable {
       if name == "li" { read("• ") }
       if name == "td" || name == "th" { read(" ") }
     }
-    try nested(id)
+    try nested(id, underlined: underlined)
     if link != nil, visibleContent == content {
       // Empty boxes inside a link could push its label apart, so they take no room.
-      var style = style
       style.override([("display", "contents")])
       let inside = pieces[end...]
       pieces.removeSubrange(start...)
@@ -809,7 +838,11 @@ private struct Walker {
       return
     }
     link = ([], false)
-    try nested(id)
+    // Links stay underlined even where the sender removes it, beside the sender's own decoration.
+    var linkStyle = shown
+    let underlined =
+      shown.retained["text-decoration"] != nil && fitsUnderline(id, &linkStyle)
+    try nested(id, underlined: underlined)
     let label = link
     link = nil
     let inside = pieces[target...]
@@ -820,8 +853,9 @@ private struct Walker {
       return
     }
     write("<a data-link=\"\(links.count)\"")
-    pieces.append(Piece(text: String(opened[0].text.dropFirst())))
-    pieces += opened.dropFirst()
+    let attributes = opening("", id, linkStyle)
+    pieces.append(Piece(text: String(attributes[0].text.dropFirst())))
+    pieces += attributes.dropFirst()
     write(">")
     pieces += inside
     write("</a>")
@@ -876,6 +910,7 @@ private struct Walker {
     noteContent()
     let alt = (node.attribute("alt") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     let source = (node.attribute("src") ?? "").trimmingCharacters(in: cssSpace)
+    let placeholder = placeholderStyle(style)
     if let reference = contentID(source) {
       let index = inlineImages.count
       inlineImages.append(reference)
@@ -884,13 +919,14 @@ private struct Walker {
         link?.visible = true
         let shown = finalStyle(id, style)
         write("<img src=\"\(image.source)\" alt=\"\(attributeQuoted(alt))\"")
+        // SharedImageBudget.admit shows the description this way when it withholds the image.
+        if !placeholder.isEmpty { write(" data-placeholder=\"\(placeholder)\"", styling: true) }
         let attributes = opening("", id, shown)
         pieces.append(Piece(text: String(attributes[0].text.dropFirst())))
         pieces += attributes.dropFirst()
         write(">")
       } else {
-        if hasVisibleText(alt) { link?.visible = true }
-        write(escaped(alt))
+        writeDescription(alt, placeholder)
       }
     } else if let url = remoteImage(source) {
       link?.visible = true
@@ -908,20 +944,28 @@ private struct Walker {
         write(" data-style=\"\(attributeQuoted(shown.retained.css))\"", styling: true)
       }
       if let name = classes[id] { write(" data-class=\"\(name)\"", styling: true) }
-      var placeholder: [String] = []
-      if state.font < ReaderMetrics.minimumText {
-        placeholder.append("font-size: \(css(state.font))px")
-      }
-      if style.retained["visibility"] != nil { placeholder.append("visibility: visible") }
-      if !placeholder.isEmpty {
-        write(" style=\"\(placeholder.joined(separator: "; "))\"", styling: true)
-      }
+      if !placeholder.isEmpty { write(" style=\"\(placeholder)\"", styling: true) }
       write(">\(escaped(alt))</span>")
     } else {
       describe(alt)
-      if hasVisibleText(alt) { link?.visible = true }
-      write(escaped(alt))
+      writeDescription(alt, placeholder)
     }
+  }
+
+  /// The styles that make a description as visible as its image, and as small as `describe` reads it.
+  private func placeholderStyle(_ style: ReaderStyle) -> String {
+    var styles: [String] = []
+    if state.font < ReaderMetrics.minimumText { styles.append("font-size: \(css(state.font))px") }
+    if style.retained["visibility"] != nil { styles.append("visibility: visible") }
+    return styles.joined(separator: "; ")
+  }
+
+  private mutating func writeDescription(_ alt: String, _ placeholder: String) {
+    guard hasVisibleText(alt) else { return }
+    link?.visible = true
+    if !placeholder.isEmpty { write("<span style=\"\(placeholder)\">", styling: true) }
+    write(escaped(alt))
+    if !placeholder.isEmpty { write("</span>", styling: true) }
   }
 
   private mutating func describe(_ alt: String, inline: Int? = nil, remote: Int? = nil) {
@@ -1002,12 +1046,13 @@ private struct Walker {
     func fontFrom(_ parent: Double) -> Double {
       isBlocked ? parent * 0.85 : fontSize(sent, name, parent: parent)
     }
-    state.naturalFont = fontFrom(outer.naturalFont)
-    state.font = fontFrom(outer.font)
     // Text that was readable before its box was fitted stays readable.
-    if state.naturalFont >= ReaderMetrics.minimumText {
-      state.font = max(state.font, ReaderMetrics.minimumText)
+    func fitted(_ font: Double, natural: Double) -> Double {
+      natural >= ReaderMetrics.minimumText ? max(font, ReaderMetrics.minimumText) : font
     }
+    state.naturalFont = fontFrom(outer.naturalFont)
+    state.font = fitted(fontFrom(outer.font), natural: state.naturalFont)
+    let placeholderFont = fitted(outer.font * 0.85, natural: outer.naturalFont * 0.85)
     if !isBlocked { normalizeFont(&style, name, font: state.font) }
     if let value = node.attribute("dir")?.trimmingCharacters(in: .whitespacesAndNewlines)
       .lowercased(), value == "ltr" || value == "rtl"
@@ -1066,7 +1111,7 @@ private struct Walker {
     if name == "table", room != nil { boundTable(node, &style) }
     state.room = roomIn(style, display: display, parent: room, used: used, font: state.font)
 
-    if name == "table", let room = state.room {
+    if name == "table", document.hasLayout, let room = state.room {
       state.columns = try columns(of: id, room: room, &style)
     } else if !isTableBox(display) || isCell {
       state.columns = nil
@@ -1111,6 +1156,8 @@ private struct Walker {
     state.lineHeight = LineHeight(
       style.retained["line-height"], parent: outer.lineHeight, font: state.font)
     state.ancestorLine = lineHeight
+    // An image that shows reads as its placeholder does, which a shared budget can bring back.
+    if isImage, !isBlocked { state.font = placeholderFont }
   }
 
   /// An indent or letter spacing, own or inherited, that leaves room for a glyph.
