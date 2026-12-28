@@ -117,7 +117,7 @@ struct Recovery: Codable {
         let revision = try await vault.commit(
           encoded.text, expected: opened.revision, keep: encoded.keep + held,
           consuming: consuming, closingEmpty: closingEmpty)
-        if let consuming { journaled = journaled.filter { $0.value.token != consuming } }
+        if let consuming { release(consuming) }
         if closingEmpty != nil, revision == opened.revision { return (revision, result) }
         guard revision == opened.revision + 1 else { throw DraftFailure.invalid }
         committed?(revision, document, document.drafts != opened.document.drafts)
@@ -421,21 +421,31 @@ struct Recovery: Codable {
   /// Another window with the same edit takes over the record, which gets the place of its edit.
   func handOver(_ id: Draft.ID, token: String, order: Int) {
     if isStored(id, token: token) { journaled[id] = (token, order) }
+    storeHeldBack()
   }
 
   /// A record that is no longer needed can be replaced even when its removal fails.
   func forget(id: Draft.ID, token: String, needed: Bool) async throws {
-    if !needed, isStored(id, token: token) { journaled[id] = nil }
-    // Another window's write waits, because it can only take the place of a removed record.
-    try await serially { [self] in
-      try await vault.forget(id: id, token: token)
-      if isStored(id, token: token) { journaled[id] = nil }
+    if !needed { release(token) }
+    try await vault.forget(id: id, token: token)
+    release(token)
+  }
+
+  private func release(_ token: String) {
+    journaled = journaled.filter { $0.value.token != token }
+    storeHeldBack()
+  }
+
+  /// Writes the edits that a newer record held back, as it can be gone now.
+  private func storeHeldBack() {
+    for editor in editors.compactMap(\.value) where editor.heldBack {
+      _ = try? editor.queueCheckpoint()
     }
   }
 
   func isStored(_ id: Draft.ID, token: String) -> Bool { journaled[id]?.token == token }
 
-  /// Runs one recovery write at a time, so each can see what the earlier ones stored.
+  /// Runs one change of the recovery records at a time, so each can see what the earlier ones left.
   func serially<Value: Sendable>(_ write: @escaping () async throws -> Value) async throws -> Value
   {
     let prior = journaling
@@ -447,14 +457,8 @@ struct Recovery: Codable {
     return try await task.value
   }
 
-  /// Whether the record has an unsaved edit that is newer than `order`.
-  func hasNewerEdit(in id: Draft.ID, than order: Int) -> Bool {
-    guard let record = journaled[id], record.order > order else { return false }
-    let holders = editors.compactMap(\.value).filter {
-      !$0.closed && $0.hasCheckpoint(record.token)
-    }
-    // The record of a window that is gone is the only copy of its edit.
-    return holders.isEmpty || holders.contains(where: \.changed)
+  func hasNewerRecord(of id: Draft.ID, than order: Int) -> Bool {
+    journaled[id].map { $0.order > order } ?? false
   }
 
   func nextEditOrder() -> Int {

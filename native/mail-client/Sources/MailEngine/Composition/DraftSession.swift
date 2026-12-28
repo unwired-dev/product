@@ -49,6 +49,8 @@ public struct UnsavedDraft {
   private var writing: Task<Void, Error>?
   /// The recovery records of the checkpoints that have not finished, in order.
   private var unfinished = [Draft.ID]()
+  /// The last write gave way to a newer record. The repository tries again once that is gone.
+  @ObservationIgnored private(set) var heldBack = false
   private var busy = false
   private var discarding = false
   private var waiting = [CheckedContinuation<Void, Never>]()
@@ -104,6 +106,7 @@ public struct UnsavedDraft {
     followPending()
     timer?.cancel()
     timer = nil
+    heldBack = false
     let prior = writing
     unfinished.append(value.id)
     let task = Task { [base, value, editOrder] in
@@ -136,7 +139,8 @@ public struct UnsavedDraft {
     let changed = !edit.sameContent(as: base)
     if changed {
       let written = try await repository.serially { [self] in
-        guard !repository.hasNewerEdit(in: edit.id, than: order) else { return false }
+        heldBack = repository.hasNewerRecord(of: edit.id, than: order)
+        guard !heldBack else { return false }
         let token = try await repository.journal(
           edit, base: base, profile: profile, order: order)
         checkpoints.removeAll { $0.version.id == edit.id }
@@ -155,10 +159,6 @@ public struct UnsavedDraft {
     }
   }
 
-  func hasCheckpoint(_ token: String) -> Bool {
-    checkpoints.contains { $0.token == token }
-  }
-
   func needsCheckpoint(_ version: Draft) -> Bool {
     // Typing can advance past a shared correction before the next write is durable.
     changed
@@ -174,18 +174,24 @@ public struct UnsavedDraft {
   private func clearCheckpoints(keeping current: Draft.ID? = nil, through order: Int = .max)
     async throws
   {
-    for checkpoint in checkpoints
-    where checkpoint.version.id != current && checkpoint.order <= order {
+    while let checkpoint = checkpoints.first(where: {
+      $0.order <= order
+        && (current == nil || ($0.version.id != current && $0.version.id != value.id))
+    }) {
       let id = checkpoint.version.id
-      if let peer = repository.otherEditor(of: id, besides: self, holding: checkpoint.version) {
-        // Only a peer with this unsaved correction needs the record. Keep its own write last.
-        let order = peer.order(of: checkpoint.version)
-        peer.checkpoints.insert((checkpoint.version, checkpoint.token, order), at: 0)
-        repository.handOver(id, token: checkpoint.token, order: order)
-      } else {
-        // An unsaved edit needs its record until another one has it.
-        try await repository.forget(
-          id: id, token: checkpoint.token, needed: changed && current == nil)
+      try await repository.serially { [self] in
+        if let peer = repository.otherEditor(of: id, besides: self, holding: checkpoint.version) {
+          // Only a peer with this unsaved correction needs the record. Keep its own write last.
+          let order = peer.order(of: checkpoint.version)
+          // Its own older write can have replaced the record since.
+          if !repository.isStored(id, token: checkpoint.token) { peer.heldBack = true }
+          peer.checkpoints.insert((checkpoint.version, checkpoint.token, order), at: 0)
+          repository.handOver(id, token: checkpoint.token, order: order)
+        } else {
+          // An unsaved edit needs its record until another one has it.
+          try await repository.forget(
+            id: id, token: checkpoint.token, needed: changed && current == nil)
+        }
       }
       checkpoints.removeAll { $0.token == checkpoint.token }
     }
