@@ -1,7 +1,7 @@
 [tools]
 node = "24"
 bun = "1.5.0"
-ruby = "3.3.12"
+ruby = "3.4.13"
 swiftlint = "0.65.1"
 
 [tasks.bootstrap]
