@@ -47,6 +47,8 @@ public struct UnsavedDraft {
   private var discarding = false
   private var waiting = [CheckedContinuation<Void, Never>]()
   private var pendingMoves = [(Draft, Draft)]()
+  /// The Draft and the ones it moved from. Their records can still have this window's text.
+  private var ids: Set<Draft.ID>
   private var checkpoints = [(version: Draft, token: String)]()
   /// Writes without a reply. Storage may have kept the record of one of them.
   private var unconfirmed = [Draft]()
@@ -59,6 +61,7 @@ public struct UnsavedDraft {
     self.profile = profile
     self.base = base
     self.value = value
+    ids = [value.id]
     retainedAssets = Set((base.assets + value.assets).map(\.id))
     if let token { checkpoints.append((value, token)) }
   }
@@ -156,7 +159,9 @@ public struct UnsavedDraft {
       let records = try? await repository.recorded(Set(unconfirmed.map(\.id)))
     else { return }
     let kept = records.filter { unconfirmed.contains($0.version) }
-    unconfirmed = kept.map(\.version).filter { repository.isShared($0, besides: self) }
+    unconfirmed = kept.map(\.version).filter {
+      repository.sharingEditor(of: $0, besides: self) != nil
+    }
     for record in kept where !unconfirmed.contains(record.version) {
       checkpoints.removeAll { $0.version.id == record.version.id }
       checkpoints.append(record)
@@ -168,33 +173,27 @@ public struct UnsavedDraft {
   /// A retry has no new typing, so it leaves the text of another window alone, also of one that is
   /// gone. Nothing may suspend between this and the write.
   private func canRetry(_ edit: Draft) async throws -> Bool {
-    // After a move, the write also removes the old record.
-    guard let token = try await repository.idleRecord(of: edit.id),
-      !checkpoints.contains(where: { repository.isShared($0.version, besides: self) })
-    else { return false }
+    guard let token = try await repository.idleRecord(of: edit.id) else { return false }
     guard !token.isEmpty else { return true }
     guard let own = checkpoints.first(where: { $0.token == token }) else { return false }
     return !own.version.sameContent(as: edit)
+      && repository.sharingEditor(of: own.version, besides: self) == nil
   }
 
+  /// This window has the unsaved text of the version, also after a move to a conflict copy.
   func shares(_ version: Draft) -> Bool {
-    changed && (value.sameText(as: version) || version.sameText(as: checkpoints.last?.version))
-  }
-
-  func needsCheckpoint(_ version: Draft) -> Bool {
     // Typing can advance past a shared correction before the next write is durable.
-    changed
-      && (value.sameContent(as: version) || version.sameContent(as: checkpoints.last?.version))
+    changed && ids.contains(version.id)
+      && (value.sameText(as: version) || version.sameText(as: checkpoints.last?.version))
   }
 
   private func clearCheckpoints(keeping current: Draft.ID? = nil) async throws {
     while let checkpoint = checkpoints.first(where: { $0.version.id != current }) {
-      let id = checkpoint.version.id
-      if let peer = repository.otherEditor(of: id, besides: self, holding: checkpoint.version) {
+      if let peer = repository.sharingEditor(of: checkpoint.version, besides: self) {
         // Only a peer with this unsaved correction needs the record. Keep its own write last.
         peer.checkpoints.insert(checkpoint, at: 0)
       } else {
-        try await repository.vault.forget(id: id, token: checkpoint.token)
+        try await repository.vault.forget(id: checkpoint.version.id, token: checkpoint.token)
       }
       checkpoints.removeAll { $0.token == checkpoint.token }
     }
@@ -216,6 +215,7 @@ public struct UnsavedDraft {
         // Still on the original. The next checkpoint, Save or close follows the move first.
         do { try apply(moved) } catch { return }
         base = copy
+        ids.insert(copy.id)
       }
       pendingMoves.removeFirst()
     }
@@ -255,11 +255,15 @@ public struct UnsavedDraft {
     defer { unfreeze() }
     // Undo back to the stored version has no commit that could consume the old checkpoint.
     if !changed { try await clearCheckpoints() }
+    // The cleanup below hands a record that another window needs to that window.
+    let own = checkpoints.last.flatMap {
+      repository.sharingEditor(of: $0.version, besides: self) == nil ? $0.token : nil
+    }
     let saved: DraftRevision
     do {
       saved = try await repository.save(
         value, base: base, profile: profile,
-        consuming: checkpoints.last?.token, policy: policy)
+        consuming: own, policy: policy)
     } catch {
       // freeze cancelled the pending checkpoint, including one that would retire an undone edit.
       try? await writeCheckpoint(value, base: base)
@@ -267,6 +271,7 @@ public struct UnsavedDraft {
     }
     base = saved.draft
     value = saved.draft
+    ids.insert(saved.draft.id)
     retainedAssets.formUnion(saved.draft.assets.map(\.id))
     staged.removeAll()
     // A failed cleanup stays queued for the next checkpoint or Close. The revision is durable.

@@ -1333,6 +1333,74 @@ private let sender = Draft.Sender(
     #expect(try await recovered(vault).sorted() == ["Meeting", "Meeting tomorrow"])
   }
 
+  // The retry finds the record while only its own window has that text. The other one types it later.
+  @Test(.hangLimit) @MainActor func aSaveKeepsARecordThatIsSharedLater() async throws {
+    let vault = DeliveryFixture()
+    let (_, first, second) = try await twoWindows(vault)
+    vault.loseJournalReply = true
+    try edit(first, "Shared")
+    try? await first.checkpoint()
+    try await first.retryAutosave()
+    vault.refusedTexts = ["Shared"]
+    try edit(second, "Shared")
+    try? await second.checkpoint()
+    vault.refusedTexts = []
+    try edit(first, "Different")
+    _ = try await first.save()
+    #expect(try await recovered(vault) == ["Shared"])
+    #expect(second.changed)
+  }
+
+  // The windows started from different versions, so a sync moves only one to the conflict copy.
+  @Test(.hangLimit, arguments: [false, true]) @MainActor
+  func aRetryKeepsSharedTextAfterOneWindowMoved(close: Bool) async throws {
+    let vault = DeliveryFixture()
+    let (repository, first, saved) = try await twoWindows(vault)
+    try edit(saved, "Newer")
+    _ = try await saved.save()
+    try await saved.close()
+    let second = try await repository.open(id: first.value.id, profile: "personal")
+    for window in [second, first] {
+      try edit(window, "Shared")
+      try await window.checkpoint()
+    }
+    vault.refusedTexts = ["Only first", "Shared"]
+    try edit(first, "Only first")
+    try? await first.checkpoint()
+    let copy = second.base.copyForConflict()
+    repository.follow(second.base, to: copy)
+    try? await second.checkpoint()
+    #expect(first.value.id != copy.id && second.value.id == copy.id)
+    vault.refusedTexts = ["Shared"]
+    if close { try await first.close() } else { try await first.retryAutosave() }
+    #expect(vault.recovery.values.map(\.document).filter { $0.contains("Shared") }.count == 1)
+  }
+
+  // Both windows typed a recorded text that is gone, so nothing is left to protect.
+  @Test(.hangLimit) @MainActor func aRetryWritesWhenTheSharedRecordIsGone() async throws {
+    let vault = DeliveryFixture()
+    let (repository, first, second) = try await twoWindows(vault)
+    let third = try await repository.open(id: first.value.id, profile: "personal")
+    for window in [first, second] {
+      try edit(window, "Shared")
+      try await window.checkpoint()
+    }
+    try edit(third, "Third")
+    try await third.checkpoint()
+    _ = try await third.save()
+    try await third.close()
+    #expect(vault.recovery.isEmpty)
+    vault.refusedTexts = ["One", "Two"]
+    try edit(first, "One")
+    try? await first.checkpoint()
+    try edit(second, "Two")
+    try? await second.checkpoint()
+    vault.refusedTexts = []
+    try await first.retryAutosave()
+    try await second.retryAutosave()
+    #expect(vault.recovery.values.map(\.document).filter { $0.contains("One") }.count == 1)
+  }
+
   // Another window can have typed the recorded text too, and then needs that record.
   @Test(.hangLimit, arguments: [false, true]) @MainActor
   func aRetryReplacesOnlyItsOwnEarlierText(shared: Bool) async throws {

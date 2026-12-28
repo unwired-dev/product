@@ -436,12 +436,10 @@ struct Recovery: Codable {
     for other in editors.compactMap(\.value) where other !== editor { other.disclaim(edit) }
   }
 
-  /// Another open window of the Draft has this text, or last recorded it. The window can still be on
-  /// the version from before a move.
-  func isShared(_ version: Draft, besides editor: DraftSession) -> Bool {
-    editors.lazy.compactMap(\.value).contains {
-      $0 !== editor && !$0.closed && [version.id, editor.value.id].contains($0.value.id)
-        && $0.shares(version)
+  /// Another open window that needs the record of this version.
+  func sharingEditor(of version: Draft, besides editor: DraftSession) -> DraftSession? {
+    editors.lazy.compactMap(\.value).first {
+      $0 !== editor && !$0.closed && $0.shares(version)
     }
   }
 
@@ -452,12 +450,9 @@ struct Recovery: Codable {
     }
   }
 
-  func otherEditor(of id: Draft.ID, besides editor: DraftSession, holding correction: Draft? = nil)
-    -> DraftSession?
-  {
+  func otherEditor(of id: Draft.ID, besides editor: DraftSession) -> DraftSession? {
     editors.lazy.compactMap(\.value).first {
       $0 !== editor && !$0.closed && $0.value.id == id
-        && (correction.map($0.needsCheckpoint) ?? true)
     }
   }
 
