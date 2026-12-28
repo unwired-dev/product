@@ -154,9 +154,14 @@ struct ThreadMessageView<Document: View>: View {
         }
       }
       Spacer(minLength: compact ? nil : 0)
-      Text(content.readerTime(catalog, short: compact))
-        .font(caption).foregroundStyle(colors.secondary)
-        .lineLimit(oneLine ? 1 : nil).layoutPriority(oneLine ? 1 : 0)
+      ViewThatFits(in: .horizontal) {
+        Text(content.readerTime(catalog, short: compact))
+        // The largest text leaves room beside the name only for the list's short date.
+        if !compact, !oneLine { Text(content.readerTime(catalog, short: true)) }
+      }
+      .font(caption).foregroundStyle(colors.secondary)
+      .lineLimit(compact ? nil : 1).layoutPriority(oneLine ? 1 : 0)
+      .accessibilityLabel(content.readerTime(catalog, short: compact))
     }
     .font(sender)
     .padding(.top, headerInsets.top).padding(.bottom, headerInsets.bottom)
