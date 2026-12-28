@@ -20,6 +20,9 @@ import Testing
   /// Text whose recovery records are refused.
   var refusedTexts = Set<String>()
   var loseReply = false
+  /// The next change of a recovery record is stored, but the device locks before the reply.
+  var loseRecordReply = false
+  var refuseRecoveries = false
   var stale = false
   var retained: [String] = []
   var beforeRead: (() async throws -> Void)?
@@ -76,7 +79,8 @@ import Testing
   }
 
   func recoveries() async throws -> [DraftJournal] {
-    recovery.values.filter { !consumed.contains($0.token) }
+    if refuseRecoveries { throw SessionFailure.locked }
+    return recovery.values.filter { !consumed.contains($0.token) }
   }
   func journal(id: Draft.ID, document: String, assets: [String]) async throws -> String {
     let hook = beforeJournal
@@ -91,6 +95,7 @@ import Testing
     }
     let token = UUID().uuidString
     recovery[id] = (id, document, token)
+    try loseRecordReplyIfNeeded()
     return token
   }
   func forget(id: Draft.ID, token: String) async throws {
@@ -99,6 +104,12 @@ import Testing
     try await hook?()
     if refuseForget { throw DraftFailure.unavailable }
     if recovery[id]?.token == token { recovery[id] = nil }
+    try loseRecordReplyIfNeeded()
+  }
+  private func loseRecordReplyIfNeeded() throws {
+    guard loseRecordReply else { return }
+    loseRecordReply = false
+    throw SessionFailure.locked
   }
   func pull(known: [Draft.ID]) async throws -> (
     records: [DraftRecordValue], unreadable: [Draft.ID]

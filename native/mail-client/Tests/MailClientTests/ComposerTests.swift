@@ -1916,6 +1916,84 @@ private let sender = Draft.Sender(
     #expect(try await vault.recoveries().isEmpty)
   }
 
+  // Storage replaced the record, but the device locked before the reply.
+  @Test(.hangLimit, arguments: [false, true]) @MainActor
+  func aLostReplyDoesNotKeepAnUndoneEdit(_ unreadable: Bool) async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    let window = try await repository.open(id: draft.id, profile: "personal")
+    try edit(window, "Kept")
+    try await window.checkpoint()
+    vault.loseRecordReply = true
+    vault.beforeJournal = { try edit(window, "Kept") }
+    try edit(window, "Undone")
+    try? await window.checkpoint()
+    vault.refuseRecoveries = unreadable
+    try await window.checkpoint()
+    vault.refuseRecoveries = false
+    #expect(
+      try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Kept"])
+  }
+
+  // A second write fails before anyone can read which version the first one left.
+  @Test(.hangLimit) @MainActor func aLostReplyIsRememberedThroughARefusedWrite() async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    let window = try await repository.open(id: draft.id, profile: "personal")
+    try edit(window, "Kept")
+    try await window.checkpoint()
+    vault.refuseRecoveries = true
+    vault.loseRecordReply = true
+    try edit(window, "Undone")
+    try? await window.checkpoint()
+    vault.refusedTexts = ["Refused"]
+    try edit(window, "Refused")
+    try? await window.checkpoint()
+    vault.refuseRecoveries = false
+    try edit(window, "Kept")
+    try await window.checkpoint()
+    #expect(
+      try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Kept"])
+  }
+
+  // The first record of a Draft is written without a reply, and the window undoes its edit.
+  @Test(.hangLimit) @MainActor func aFirstRecordWithoutAReplyIsRemovedWithItsEdit() async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    let window = try await repository.open(id: draft.id, profile: "personal")
+    vault.loseRecordReply = true
+    try edit(window, "Undone")
+    try? await window.checkpoint()
+    try edit(window, draft.subject)
+    try await window.checkpoint()
+    #expect(vault.recovery.isEmpty)
+  }
+
+  // Storage removed the record without a reply, and the window makes the same edit again.
+  @Test(.hangLimit, arguments: [false, true]) @MainActor
+  func anEditIsStoredAgainAfterALostRemovalReply(_ unreadable: Bool) async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    let window = try await repository.open(id: draft.id, profile: "personal")
+    try edit(window, "Kept")
+    try await window.checkpoint()
+    try edit(window, draft.subject)
+    vault.loseRecordReply = true
+    try? await window.checkpoint()
+    try edit(window, "Kept")
+    vault.refuseRecoveries = unreadable
+    try await window.checkpoint()
+    #expect(vault.recovery.count == 1)
+  }
+
   // Another window is still writing the undone edit of the window that closes.
   @Test(.hangLimit) @MainActor func anEmptyCloseWaitsForARunningWrite() async throws {
     let vault = DeliveryFixture()

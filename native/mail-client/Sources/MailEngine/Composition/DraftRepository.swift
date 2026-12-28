@@ -53,6 +53,9 @@ struct Recovery: Codable {
   private var editCount = 0
   private(set) var journaling: Task<Void, Never>?
   private var stored = [Draft.ID: StoredRecovery]()
+  /// The records of failed writes and removals. The device can lock after storage made the change,
+  /// so the file can hold any of these versions.
+  private var unconfirmed = [Draft.ID: [StoredRecovery]]()
   private var readers = [Draft.ID: PendingReads]()
   var scheduled: Task<Void, Never>?
   var synchronizing: Task<Void, Error>?
@@ -257,6 +260,7 @@ struct Recovery: Codable {
   private func offer(_ record: Recovery?, of id: Draft.ID) {
     previous?[id] = record
     stored[id] = nil
+    unconfirmed[id] = nil
   }
 
   private func record(_ edit: Draft, base: Draft) async throws -> String {
@@ -495,10 +499,11 @@ struct Recovery: Codable {
   ) async throws {
     var refusal: (any Error)?
     var tried = activation.refused
+    await confirmRecord(of: id)
     // Windows can change their edits during a write, so look again after each one.
     while let editor = newestEditor(of: id, besides: tried) {
       if let record = stored[id] {
-        if record.matches(editor) { break }
+        if unconfirmed[id] == nil, record.matches(editor) { break }
         if neededOrders(of: record, id: id).contains(where: { $0 > editor.editOrder }) { break }
       }
       let order = editor.editOrder
@@ -507,17 +512,37 @@ struct Recovery: Codable {
       guard editor === requester || !editor.autosaveDue else { continue }
       do {
         stored[id] = try await journal(editor)
+        unconfirmed[id] = nil
         break
       } catch {
         activation.refused.append((editor, order))
         if editor === requester { refusal = error }
+        await confirmRecord(of: id)
       }
     }
     share(id)
     if let refusal { throw refusal }
     guard let record = stored[id], neededOrders(of: record, id: id).isEmpty else { return }
-    try await vault.forget(id: id, token: record.token)
+    do { try await vault.forget(id: id, token: record.token) } catch {
+      unconfirmed[id, default: []].append(record)
+      throw error
+    }
     if stored[id]?.token == record.token { stored[id] = nil }
+  }
+
+  /// Finds out which version the file holds after a failed change. It stays unconfirmed while the
+  /// file cannot be read, and the next checkpoint then writes its edit again.
+  private func confirmRecord(of id: Draft.ID) async {
+    guard let changes = unconfirmed[id], let records = try? await records() else { return }
+    unconfirmed[id] = nil
+    guard let file = records[id], let token = file.token else {
+      // Storage does not list a record that a Save has used up.
+      if stored[id]?.consumed != true { stored[id] = nil }
+      return
+    }
+    guard token != stored[id]?.token else { return }
+    stored[id] = changes.last { $0.version.sameContent(as: file.version) }
+    stored[id]?.token = token
   }
 
   private func newestEditor(
@@ -574,7 +599,10 @@ struct Recovery: Codable {
       try vault.profile(record.base.connection) == editor.profile,
       recovery(of: record.version.id) == nil
     else { throw DraftFailure.stale }
-    record.token = try await self.record(record.version, base: record.base)
+    do { record.token = try await self.record(record.version, base: record.base) } catch {
+      unconfirmed[record.version.id, default: []].append(record)
+      throw error
+    }
     return record
   }
 
