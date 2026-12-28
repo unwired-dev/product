@@ -1591,8 +1591,8 @@ writes that text itself, as after typing. A retry has no new typing, so it write
 only when the Draft has no recovery record or that record is the window's own. It
 leaves its own record alone while another open window of the Draft has typed the
 same text, also after a move to a conflict copy. When storage keeps a record but its reply is
-lost, the window finds that record before its next write, Save or Close, unless
-another open window of the Draft needs it. Restore keeps the
+lost, the window finds that record before its next write, Save or Close. Restore
+keeps the
 original editing base. Save returns the acknowledged file revision and the
 actual stored Draft, including its new identity on conflict. On Undo, Save
 or Close, only a window holding the same unsaved correction keeps its checkpoint.

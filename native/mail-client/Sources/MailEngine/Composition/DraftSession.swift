@@ -47,7 +47,7 @@ public struct UnsavedDraft {
   private var discarding = false
   private var waiting = [CheckedContinuation<Void, Never>]()
   private var pendingMoves = [(Draft, Draft)]()
-  /// The Draft and the ones it moved from. Their records can still have this window's text.
+  /// The Draft and the ones it moved from since the last Save. Their records can still have this window's text.
   private var ids: Set<Draft.ID>
   private var checkpoints = [(version: Draft, token: String)]()
   /// Writes without a reply. Storage may have kept the record of one of them.
@@ -153,19 +153,16 @@ public struct UnsavedDraft {
   }
 
   /// Finds out whether storage kept the record of a failed write, so this window can remove it.
-  /// While storage cannot be read or another window needs that record, the next change asks again.
+  /// While storage cannot be read, the next change asks again.
   private func confirmWrites() async {
     guard !unconfirmed.isEmpty,
       let records = try? await repository.recorded(Set(unconfirmed.map(\.id)))
     else { return }
-    let kept = records.filter { unconfirmed.contains($0.version) }
-    unconfirmed = kept.map(\.version).filter {
-      repository.sharingEditor(of: $0, besides: self) != nil
-    }
-    for record in kept where !unconfirmed.contains(record.version) {
+    for record in records where unconfirmed.contains(record.version) {
       checkpoints.removeAll { $0.version.id == record.version.id }
       checkpoints.append(record)
     }
+    unconfirmed.removeAll()
   }
 
   func disclaim(_ edit: Draft) { unconfirmed.removeAll { $0 == edit } }
@@ -271,7 +268,7 @@ public struct UnsavedDraft {
     }
     base = saved.draft
     value = saved.draft
-    ids.insert(saved.draft.id)
+    ids = [saved.draft.id]
     retainedAssets.formUnion(saved.draft.assets.map(\.id))
     staged.removeAll()
     // A failed cleanup stays queued for the next checkpoint or Close. The revision is durable.
