@@ -707,11 +707,12 @@ import SwiftUI
     }
 
     func wake(route: String?) async -> RefreshCoordinator.Result {
+      let unopened = adapter == nil
       await openInstallation()
       let id = route.flatMap { adapter?.pushRoute($0) }
       if route != nil && id == nil {
-        // The open can have changed what the Mac shows.
-        refreshChanged?()
+        // The Mac can still show that the installation did not open.
+        if unopened, adapter != nil { refreshChanged?() }
         return .ignored
       }
       guard let refresh = await prepare(routed: id) else { return .failed }
