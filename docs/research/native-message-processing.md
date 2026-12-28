@@ -150,10 +150,12 @@ recording new output. Swift differs in these cases:
   maintained reader draws a placeholder in its place.
 - The plain text joins repeated spaces and leaves out a paragraph that holds only
   a zero-width space. This applies to two inputs.
+- A message whose `<html>` or `<body>` has the `hidden` attribute or a hiding
+  style stays hidden. The maintained reader starts at the children of `<body>`
+  and shows it.
 
-Both readers start at the children of `<body>`, so they show a message whose
-`<body>` itself has the `hidden` attribute or a hiding style. The first Swift
-reader left such a message empty.
+An inline image without a description that the shared image budget withholds can
+leave its sender's padded box behind. The link label is the same either way.
 
 A link with unencoded characters after the host, such as a space or `|`, keeps
 working: it opens with those characters encoded.

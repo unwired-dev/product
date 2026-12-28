@@ -41,6 +41,7 @@ package func readerBody(
     @media(min-device-width:601px){[data-remote]:not(:has(img)){border-radius:11.5px}[data-remote][data-large]:not(:has(img))::before{flex-basis:21px;width:27px}}
     @media(prefers-color-scheme:dark){[data-remote]:not(:has(img)){background:rgba(255,255,255,.06);color:#b0b0b5}}
     }}
+    @supports not (-webkit-touch-callout:none){[data-remote]:not(:empty,:has(img))::before,[data-remote]:not(:empty,:has(img))::after{content:" "}}
     *{text-decoration-color:currentColor!important;text-decoration-thickness:auto!important}
     a{color:#3a3d44;text-decoration-line:underline}.link-underline{text-decoration:underline}.link-cell a{color:inherit}
     @media(prefers-color-scheme:dark){a{color:#c8cbd2}}

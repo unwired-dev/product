@@ -208,7 +208,7 @@ extension SanitizedHTML {
     func walk(_ breakpoint: Double?, classes: [Int: String] = [:]) throws -> Walker {
       var walker = Walker(
         document: document, images: images, breakpoint: breakpoint, classes: classes)
-      try walker.children(of: body)
+      try walker.message(body)
       walker.endParagraph()
       return walker
     }
@@ -743,6 +743,23 @@ private struct Walker {
     return removed.contains(node.name) || node.namespace != .html
       || node.attribute("hidden") != nil || style.hidden
       || trackTags.contains(node.name) && visibility(style, parent) == "collapse"
+  }
+
+  /// The message, unless the sender hid its root elements.
+  mutating func message(_ body: Int) throws {
+    for id in [tree[body].parent, body] {
+      let style = breakpoint.map { document.style(of: id, at: $0) } ?? document.style(of: id)
+      guard !isDropped(id, style, state.visibility) else { return }
+      state.visibility = visibility(style, state.visibility)
+    }
+    // These elements are not written, so hidden text needs a box that hides it.
+    let isHidden = !isVisible
+    if isHidden {
+      depth += 1
+      write("<div style=\"visibility: hidden\">")
+    }
+    try children(of: body)
+    if isHidden { write("</div>") }
   }
 
   private mutating func element(_ id: Int) throws {

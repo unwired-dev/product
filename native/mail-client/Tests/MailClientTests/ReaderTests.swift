@@ -180,9 +180,27 @@ func rawTextAndEmptyTagsReadInLinearTime() throws {
 
 @Test func aMissingImageWithoutADescriptionLeavesNoBox() throws {
   func markup(_ image: String) throws -> String {
-    try sanitize("<p>A</p><div style='padding:70px'>\(image)</div><p>B</p>") { _ in [:] }.0.markup
+    let box = "<span style='display:block;padding:70px'>\(image)</span>"
+    return try sanitize("<a href='https://shop.example/'>Line\(box)two</a>") { _ in [:] }.0.markup
   }
   #expect(try markup("<img src='cid:a'>") == markup(""))
+}
+
+@Test(arguments: [
+  "<body hidden><p>Secret</p>", "<body style='display:none'><p>Secret</p>",
+  "<html hidden><body><p>Secret</p>", "<body style='visibility:hidden'><p>Secret</p>",
+])
+func aHiddenMessageStaysHidden(html: String) {
+  let body = readerBody(html: html, text: nil)
+  #expect(body.rich == nil)
+  #expect(body.plainText.isEmpty)
+}
+
+@Test func aHiddenBodyShowsWhatTheSenderShowsAgain() throws {
+  let html = "<body style='visibility:hidden'>Secret<p style='visibility:visible'>Shown</p>"
+  let body = readerBody(html: html, text: nil)
+  #expect(body.plainText == "Shown")
+  #expect(try #require(body.rich).document.contains(#"<div style="visibility: hidden">Secret<p"#))
 }
 
 @Test func aBlockedImageShowsWhatItsLinkLabelSays() throws {
@@ -227,6 +245,14 @@ func rawTextAndEmptyTagsReadInLinearTime() throws {
   let shown = #"<span style="visibility: visible"> store.example </span></a>"#
   #expect(withheld.document.contains(shown))
   #expect(withheld.links.map(\.text) == ["store.example"])
+
+  // A withheld image without a description leaves the text around it as the label reads it.
+  let bare = readerBody(
+    html: #"<a href="https://shop.example/">Book<img src="cid:a" alt="">.example</a>"#,
+    text: nil, inline: { _ in image })
+  let joined = try #require(budget.admit(bare, holding: []).rich)
+  #expect(joined.document.contains(">Book.example</a>"))
+  #expect(joined.links.map(\.text) == ["Book.example"])
 }
 
 @Test(arguments: [

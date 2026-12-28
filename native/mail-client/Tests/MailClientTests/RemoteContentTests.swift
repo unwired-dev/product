@@ -102,6 +102,25 @@ import WebKit
   }
 
   @Test(.hangLimit) @MainActor
+  func aBlockedImagesDescriptionStaysApartFromTheTextAroundIt() async throws {
+    let html = """
+      <a href="https://shop.example/">Book<img src="https://images.example/a" alt="shop">.example</a>
+      <a href="https://shop.example/">Book shop .example</a>
+      """
+    let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 640, height: 320))
+    let loaded = Loaded()
+    view.navigationDelegate = loaded
+    view.loadHTMLString(try #require(readerBody(html: html, text: nil).rich).document, baseURL: nil)
+    var finished = loaded.done.stream.makeAsyncIterator()
+    _ = await finished.next()
+    let widths = try await view.callAsyncJavaScript(
+      "return [...document.querySelectorAll('a')].map((link) => Math.round(link.getBoundingClientRect().width))",
+      contentWorld: .defaultClient)
+    let both = try #require(widths as? [Int])
+    #expect(both.count == 2 && both.first == both.last)
+  }
+
+  @Test(.hangLimit) @MainActor
   func authorizedImagesLoadOnlyNearTheVisibleText() async throws {
     let stops = (1...200).map { "<p>Lisbon stop \($0)</p>" }.joined()
     // Newsletters often leave images without a description.
