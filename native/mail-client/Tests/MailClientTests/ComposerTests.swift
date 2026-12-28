@@ -2663,6 +2663,81 @@ private let sender = Draft.Sender(
       try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Report"])
   }
 
+  // The stale window typed text that the Draft already has. No window has a record yet.
+  @Test(.hangLimit) @MainActor func theFirstRecordSkipsTextThatIsSaved() async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    let stale = try await repository.open(id: draft.id, profile: "personal")
+    let current = try await repository.open(id: draft.id, profile: "personal")
+    try edit(current, "Report")
+    _ = try await current.save()
+    try edit(current, "Unique")
+    try edit(stale, "Report")
+    vault.refusedTexts = ["Report"]
+    try? await stale.checkpoint()
+    vault.refusedTexts = []
+    try await current.checkpoint()
+    #expect(
+      try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Unique"])
+  }
+
+  // The closing window has no edit, and cannot tell whether the Draft has the stale window's text.
+  @Test(.hangLimit) @MainActor func closingAnUnchangedWindowKeepsTheOnlyCopy() async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    let stale = try await repository.open(id: draft.id, profile: "personal")
+    let current = try await repository.open(id: draft.id, profile: "personal")
+    try edit(current, "Report")
+    _ = try await current.save()
+    let unchanged = try await repository.open(id: draft.id, profile: "personal")
+    try edit(current, "Unique")
+    try await current.checkpoint()
+    try edit(stale, "Report")
+    vault.beforeRead = { throw SessionFailure.locked }
+    vault.refusedTexts = ["Report"]
+    try? await stale.checkpoint()
+    vault.refusedTexts = []
+    vault.beforeRead = { throw SessionFailure.locked }
+    try await unchanged.close()
+    #expect(vault.beforeRead == nil && unchanged.closed)
+    #expect(
+      try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Unique"])
+  }
+
+  // Until then, the Draft had the text of the Save, so the window needed no record.
+  @Test(.hangLimit, arguments: [false, true]) @MainActor
+  func textOfALandedSaveIsStoredOnceTheDraftIsReplaced(bySync: Bool) async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    try await repository.synchronize()
+    let window = try await repository.open(id: draft.id, profile: "personal")
+    try edit(window, "Unique")
+    vault.loseCommitReply = true
+    await #expect(throws: SessionFailure.locked) { try await window.save() }
+    try await repository.synchronize()
+    try await repository.confirmRecords()
+    try await waitUntil { !window.autosavePending }
+    #expect(try await DraftRepository(vault).recovered(profile: "personal").isEmpty)
+    if bySync {
+      try publishReport(draft, to: vault)
+      try await repository.synchronize()
+    } else {
+      let other = try await repository.open(id: draft.id, profile: "personal")
+      try edit(other, "Report")
+      _ = try await other.save()
+    }
+    try await repository.confirmRecords()
+    try await waitUntil { !window.autosavePending }
+    #expect(
+      try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Unique"])
+  }
+
   // The first sync stores the change, but the device locks before the reply.
   @Test(.hangLimit, arguments: [false, true]) @MainActor
   func aSyncWithoutAReplyGivesTheRecordBack(again: Bool) async throws {

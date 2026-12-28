@@ -542,9 +542,7 @@ struct Recovery: Codable {
     await confirmRecord(of: id)
     // Windows can change their edits during a write, so look again after each one.
     while let editor = newestEditor(of: id, besides: tried) {
-      if let record = stored[id] {
-        if unconfirmed[id] == nil, record.matches(editor) { break }
-      }
+      if isStored(editor) { break }
       let needed = versions(of: id).flatMap { neededOrders(of: $0, id: id) }
       if needed.contains(where: { $0 > recordOrder(of: editor) }) { break }
       let order = editor.editOrder
@@ -593,8 +591,10 @@ struct Recovery: Codable {
     let drafts: [Draft]
     do { drafts = try await read().document.drafts } catch {
       // An autosave after typing still writes, because its text is new.
-      let unknown = edits.filter { activation.isRetry || hasFailedSave($0.editor) }
-      if unknown.contains(where: { $0.editor === requester }) { throw error }
+      let unknown = edits.filter {
+        activation.isRetry || $0.editor !== requester || hasFailedSave($0.editor)
+      }
+      if unknown.contains(where: { $0.editor === requester }), !isStored(requester) { throw error }
       return unknown.map { ($0.editor, $0.order) }
     }
     for (editor, _, value) in edits {
@@ -607,13 +607,22 @@ struct Recovery: Codable {
     return []
   }
 
+  /// The record certainly has the latest edit of this window.
+  private func isStored(_ editor: DraftSession) -> Bool {
+    let id = editor.value.id
+    return unconfirmed[id] == nil && stored[id]?.matches(editor) == true
+  }
+
   private func hasFailedSave(_ editor: DraftSession) -> Bool {
     editor.failedSaves.contains { $0.sameText(as: editor.value) }
   }
 
   /// Another window has or had an edit for the same record.
   private func sharesRecord(_ editor: DraftSession) -> Bool {
-    versions(of: editor.value.id).contains { $0.holders.contains { $0.editor.value !== editor } }
+    let id = editor.value.id
+    return editors.compactMap(\.value).contains {
+      $0 !== editor && $0.hasEdit && $0.value.id == id
+    } || versions(of: id).contains { $0.holders.contains { $0.editor.value !== editor } }
   }
 
   /// Waits for the running changes, and finds out what a commit of this window can use up.
@@ -811,7 +820,8 @@ struct Recovery: Codable {
     for editor in idle { _ = try? editor.queueCheckpoint(in: activation) }
   }
 
-  /// A sync can store the text of a shared record, which then gives way to another window's edit.
+  /// A sync can store the text of a shared record, which then gives way to another
+  /// window's edit. It can also replace what a failed Save stored, which then needs a record.
   func storeSharedEdits() {
     let prior = journaling
     journaling = Task {
@@ -819,7 +829,9 @@ struct Recovery: Codable {
       await prior?.value
       let activation = Activation(isRetry: true)
       for editor in editors.compactMap(\.value)
-      where editor.hasEdit && !editor.autosaveDue && sharesRecord(editor) {
+      where !editor.autosaveDue
+        && (hasFailedSave(editor) || editor.hasEdit && sharesRecord(editor))
+      {
         _ = try? editor.queueCheckpoint(in: activation)
       }
     }
