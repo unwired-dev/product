@@ -24,6 +24,8 @@ struct CachedBody: Codable {
   let attachments: [ReceivedAttachment]?
   var calendar: String?
   var headers: ActionHeaders?
+  /// The invitation did not load, which a later read tries again. The files are known.
+  var calendarPending: Bool?
 
   static func read(_ mailbox: any MailboxStore, id: String, readOnly: Bool) async throws
     -> CachedBody?
@@ -52,7 +54,7 @@ struct CachedBody: Codable {
   func presentation() -> (body: ReaderBody, complete: Bool) {
     let admitted = images?.admitted ?? []
     var budget = ImageBudget()
-    var complete = attachments != nil
+    var complete = attachments != nil && calendarPending != true
     let body = readerBody(html: html, text: text) { id in
       if images?.refused.contains(id) == true { return nil }
       guard admitted.count <= 20, let candidate = admitted.first(where: { $0.contentId == id }),
@@ -110,6 +112,13 @@ extension ReaderBody {
 
 extension MailboxWorker {
   public func reader(_ row: Row, in inbox: Inbox) async throws -> ReaderBody {
+    try await text(row, in: inbox).body
+  }
+
+  /// A message's text alone, and why the list of its files is missing.
+  func text(_ row: Row, in inbox: Inbox) async throws
+    -> (body: ReaderBody, listFailure: MailboxFailure?)
+  {
     if imap != nil, let store = mailbox as? any IMAPBodyStore,
       try await !bodyAccess(row, in: inbox).cacheOnly
     {
@@ -122,10 +131,10 @@ extension MailboxWorker {
       guard try await !bodyAccess(row, in: inbox).cacheOnly else {
         throw MailboxFailure.invalidated
       }
-      return body
+      return (body, nil)
     }
-    let (body, _, _, _, headers) = try await content(row, in: inbox)
-    return body.naming(headers)
+    let (body, files, failure, _, headers) = try await content(row, in: inbox)
+    return (body.naming(headers), files == nil ? failure ?? .unavailable : nil)
   }
 
   func cachedBody(_ id: String, readOnly: Bool = false) async throws -> CachedBody? {
@@ -151,7 +160,8 @@ extension MailboxWorker {
       // Keep the text readable but prevent Forward from silently dropping them.
       func content(_ body: ReaderBody, _ cache: CachedBody) -> ReaderContent {
         (
-          body, cache.attachments, cache.attachments == nil ? .unavailable : nil,
+          body, cache.attachments,
+          cache.attachments == nil || cache.calendarPending == true ? .unavailable : nil,
           cache.calendar, cache.headers
         )
       }
@@ -164,7 +174,7 @@ extension MailboxWorker {
       // entries, and refresh legacy addressing before enabling responses.
       if let fallback {
         if cached?.headers == nil {
-          if !actions { return fallback }
+          if !actions, fallback.1 != nil { return fallback }
         } else if saved?.complete == true, !actions || cached?.headers?.correspondence != nil {
           return fallback
         }
@@ -192,6 +202,8 @@ extension MailboxWorker {
         } catch let failure as MailboxFailure {
           switch failure {
           case .unavailable, .authorizationRequired, .gmailLimit: break
+          // The text alone stays readable while the check below still admits its row.
+          case .invalidated where !actions: break
           default: throw failure
           }
           guard let fallback else { throw failure }
@@ -200,7 +212,7 @@ extension MailboxWorker {
           return refused(fallback, failure)
         }
       }
-      if let fallback, !actions { return fallback }
+      if let fallback, !actions, fallback.1 != nil { return fallback }
       guard imap == nil, let source = mailbox as? any GmailSource, !access.cacheOnly else {
         if let fallback { return fallback }
         throw MailboxFailure.unavailable

@@ -31,6 +31,7 @@ struct ThreadMessageView<Document: View>: View {
     @Environment(MobileScene.self) private var mobile: MobileScene?
     private var metadataSpacing: CGFloat { compact ? 2 : 4 }
     private let bodyInset: CGFloat = 18
+    private let noticeInset: CGFloat = 18
     private let noticeGap: CGFloat = 16
     private var caption: Font { .footnote }
     private var sender: Font { compact ? .body : .subheadline }
@@ -41,6 +42,7 @@ struct ThreadMessageView<Document: View>: View {
   #else
     private let metadataSpacing: CGFloat = 2
     private let bodyInset: CGFloat = 16
+    private let noticeInset: CGFloat = 12
     private let noticeGap: CGFloat = 12
     private var caption: Font { .subheadline }
     private var sender: Font { .body }
@@ -62,7 +64,8 @@ struct ThreadMessageView<Document: View>: View {
       #endif
       header
       if !compact && leads {
-        colors.rule.frame(height: 1).padding(.bottom, bodyInset)
+        colors.rule.frame(height: 1)
+          .padding(.bottom, message.attachmentFailure == nil ? bodyInset : noticeInset)
       }
       content(of: message)
         .onGeometryChange(for: CGRect.self) {
@@ -88,9 +91,12 @@ struct ThreadMessageView<Document: View>: View {
     }
     .onChange(of: message.fallback) { model.followFallback(of: message) }
     .onChange(of: model.remoteImages(for: message)) { model.follow($1) }
-    // The files come by themselves once the mailbox can be read again.
-    .onChange(of: model.mailboxRefused(message)) {
-      if !$1 { model.loadAttachments(of: message) }
+    // The notice is gone once the files load, so the message says so.
+    .onChange(of: message.loadingAttachments) {
+      guard message.body != nil else { return }
+      let key =
+        $1 ? "listLoading" : message.attachmentFailure == nil ? "listLoaded" : "listFailed"
+      AccessibilityNotification.Announcement(catalog.text("attachment." + key)).post()
     }
     #if os(iOS)
       .onChange(of: mobile?.account) {
@@ -334,12 +340,11 @@ private struct AttachmentNotice: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 4) {
       HStack(alignment: .firstTextBaseline, spacing: 4) {
-        if message.loadingAttachments {
-          ProgressView().controlSize(.mini).accessibilityHidden(true)
-        } else {
-          Image(systemName: "exclamationmark.triangle.fill").imageScale(.small)
-            .foregroundStyle(colors.warning).accessibilityHidden(true)
-        }
+        // The spinner takes the symbol's place, so the notice keeps its size.
+        Image(systemName: "exclamationmark.triangle.fill").imageScale(.small)
+          .foregroundStyle(colors.warning).opacity(message.loadingAttachments ? 0 : 1)
+          .overlay { if message.loadingAttachments { ProgressView().controlSize(.mini) } }
+          .accessibilityHidden(true)
         Text(title).fontWeight(.medium).lineHeight(.multiple(factor: 1))
           .accessibilityAddTraits(.isHeader)
       }
@@ -353,7 +358,6 @@ private struct AttachmentNotice: View {
     .frame(maxWidth: .infinity, alignment: .leading)
     .padding(small ? 12 : 13.8)
     .background(colors.quiet, in: .rect(cornerRadius: small ? 10 : 11.5))
-    .onChange(of: title) { AccessibilityNotification.Announcement($1).post() }
   }
 
   private var detail: String {

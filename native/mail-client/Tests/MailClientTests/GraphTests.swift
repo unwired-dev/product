@@ -639,16 +639,50 @@
     #expect(model.attachmentFailure(of: open) == .authorizationRequired)
     #expect(open.presentation === first && open.body?.plainText == text && !open.failed)
 
-    model.loadAttachments(of: open)
     // A commit during the read restarts it, and must not end it without the files.
-    model.load(open)
+    await store.raceRead("/attachments?") {
+      try await store.command("categorize")
+      try await worker.refresh(allowBackfill: { false })
+    }
+    model.loadAttachments(of: open)
     try await waitUntil { !open.loadingAttachments }
+    #expect(open.presentation !== first)
     #expect(model.attachmentFailure(of: open) == nil && open.body?.plainText == text)
     #expect(open.presentation?.attachments.map(\.name) == ["plan.pdf", "ordinary.png"])
     let reads = await store.bodyReads
     model.loadAttachments(of: open)
     #expect(!open.loadingAttachments)
     #expect(await store.bodyReads == reads)
+  }
+
+  // The Mac window reads the text alone and gives its reader no transfer.
+  @Test(.hangLimit) @MainActor func macSaysThatAttachmentsAreMissing() async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let home = InboxConnection(address: "home@example.org", worker: worker) {}
+    let inbox = try #require(MacInbox(profile: "personal", connections: [home]))
+    let observing = Task { await inbox.observe() }
+    defer { observing.cancel() }
+    let model = inbox.model
+    try await waitUntil { model.snapshot?.rows.isEmpty == false }
+
+    await store.raceRead("/attachments?") { throw MailboxFailure.unavailable }
+    model.select(try #require(model.snapshot?.rows.first).id)
+    let open = try #require(model.open)
+    try await waitUntil { open.body != nil }
+    let text = open.body?.plainText
+    #expect(model.attachmentFailure(of: open) == .unavailable && open.presentation == nil)
+
+    await store.raceRead("/attachments?") { throw MailboxFailure.unavailable }
+    model.loadAttachments(of: open)
+    try await waitUntil { !open.loadingAttachments }
+    #expect(model.attachmentFailure(of: open) == .unavailable && open.body?.plainText == text)
+
+    model.loadAttachments(of: open)
+    try await waitUntil { !open.loadingAttachments }
+    #expect(model.attachmentFailure(of: open) == nil && open.body?.plainText == text)
   }
 
   @Test(.hangLimit) func graphOpenSurvivesUnrelatedHistoryCommit() async throws {

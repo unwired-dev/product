@@ -471,7 +471,14 @@ public actor SearchCoordinator {
   }
 
   public func reader(_ id: MailboxProjection.ID) async throws -> ReaderBody {
-    try await read(id) { try await $0.reader($1, in: $2) }
+    try await text(id).body
+  }
+
+  /// A message's text alone, and why the list of its files is missing.
+  package func text(_ id: MailboxProjection.ID) async throws
+    -> (body: ReaderBody, listFailure: MailboxFailure?)
+  {
+    try await read(id) { try await $0.text($1, in: $2) }
   }
 
   // A local commit can invalidate a reader request before its snapshot reaches the window.
@@ -530,9 +537,11 @@ public actor SearchCoordinator {
     try await read(row) { worker, _, inbox in try await worker.companions(of: row, in: inbox) }
   }
 
-  /// The body of a message that `companions` read.
-  package func reader(_ row: MailboxProjection.Row) async throws -> ReaderBody {
-    try await read(row) { try await $0.reader($1, in: $2) }
+  /// The text of a message that `companions` read.
+  package func text(_ row: MailboxProjection.Row) async throws
+    -> (body: ReaderBody, listFailure: MailboxFailure?)
+  {
+    try await read(row) { try await $0.text($1, in: $2) }
   }
 
   /// Opens a message that `companions` read, or follows it to its row there.

@@ -1017,6 +1017,7 @@
     "failed": "This attachment didn’t download. Choose Try Again to download it.",
     "listFailed": "Couldn’t load attachments",
     "listLoading": "Loading attachments…",
+    "listLoaded": "Attachments loaded",
     "listUnavailable": "{{provider}} didn’t respond, so this message may have files that aren’t shown.",
     "listUnavailable_imap": "The mail server didn’t respond, so this message may have files that aren’t shown.",
     "listAuthentication": "{{provider}} needs your permission again to show this message’s files.",

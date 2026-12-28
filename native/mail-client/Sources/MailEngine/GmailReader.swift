@@ -227,15 +227,20 @@ struct GmailReader: Sendable {
     do { files = try payload.attachments() } catch MailboxFailure.unavailable {
       interruption = .unavailable
     }
+    let filesPending = interruption != nil
     let html = try await payload.text("text/html", fetch: fetch)
     var text = try await payload.text("text/plain", fetch: fetch)
     var calendar: String?
+    var calendarPending = false
     do { calendar = try await payload.text("text/calendar", fetch: fetch) } catch MailboxFailure
       .unavailable
-    { interruption = .unavailable } catch let failure as MailboxFailure
-      where failure.stopsOptionalReads
-    { interruption = failure }
-    let filesPending = interruption != nil
+    {
+      calendarPending = true
+      interruption = .unavailable
+    } catch let failure as MailboxFailure where failure.stopsOptionalReads {
+      calendarPending = true
+      interruption = failure
+    }
     var references = [String]()
     let fallback = readerBody(html: html, text: text) { cid in
       references.append(cid); return nil
@@ -268,14 +273,16 @@ struct GmailReader: Sendable {
     }
     guard
       fallback.rich != nil || text != nil || calendar != nil
-        || (!imagesPending && !images.admitted.isEmpty) || (!filesPending && !files.isEmpty)
+        || (!imagesPending && !images.admitted.isEmpty)
+        || (!filesPending && !calendarPending && !files.isEmpty)
     else { throw interruption ?? MailboxFailure.unavailable }
     // As in inbox-store.ts, missing images or attachment metadata allow a later
     // open to retry optional parts without losing the text on an offline restart.
     let body = CachedBody(
       version: 2, id: message.id, text: text, html: html, excluded: nil,
       images: imagesPending || references.isEmpty ? nil : images,
-      attachments: filesPending ? nil : files, calendar: calendar, headers: payload.headers)
+      attachments: filesPending ? nil : files, calendar: calendar, headers: payload.headers,
+      calendarPending: calendarPending ? true : nil)
     return (body, interruption)
   }
 

@@ -98,12 +98,15 @@ func gmailStopsOptionalReadsAndKeepsText(failure: String) async throws {
     """)
   let live = try await worker.presentation(row, in: inbox) { Transfer() }
   #expect(live.body.plainText == "Hi" && live.attachmentFailure == .unavailable)
+  // Only the invitation is missing, so the files are known.
+  #expect(live.attachmentListFailure == nil && live.attachments.map(\.name) == ["attached.txt"])
   if failure == "limited" {
     await #expect(throws: MailboxFailure.gmailLimit(until: nil)) { try await worker.backfillStep() }
   }
   await store.useCache(true)
   let saved = try await worker.presentation(row, in: inbox) { Transfer() }
   #expect(saved.body.plainText == "Hi" && saved.attachmentFailure == .unavailable)
+  #expect(saved.attachmentListFailure == nil && !saved.attachmentInventoryComplete)
   #expect(await store.bodyRequests == 2)
 }
 

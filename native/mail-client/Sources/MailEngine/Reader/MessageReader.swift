@@ -32,6 +32,8 @@ public actor MessageReader {
   }
   private nonisolated let binding: Mutex<Binding>
   nonisolated var context: Context? { binding.withLock(\.context) }
+  /// The revision of the row this reader acts on.
+  package nonisolated var revision: Int? { context?.row.searchRevision }
   private var downloads: Downloads? { binding.withLock(\.downloads) }
   package nonisolated let correspondence: [String: String]?
   package nonisolated let attachmentInventoryComplete: Bool

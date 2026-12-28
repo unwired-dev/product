@@ -177,7 +177,7 @@
       let trashed = try await rows(of: "7", from: .unified(.trash), in: window)
       #expect(trashed.map(\.message.id) == ["6", "5"])
       // Its folder no longer lists the message on its way to Trash, but its body can be read.
-      let body = try await window.reader(#require(trashed.first))
+      let body = try await window.text(#require(trashed.first)).body
       #expect(body.plainText.contains("Body 6."))
       await window.close()
     }
@@ -906,6 +906,63 @@
 
       model.select(nil)
       #expect(model.thread.isEmpty && model.open == nil)
+    }
+
+    // An offline mail server's reader has nothing to follow the mailbox with.
+    @Test(.hangLimit, arguments: [true, false])
+    @MainActor func aFailedRetryKeepsOfflineMail(transfers: Bool) async throws {
+      let imap = IMAPFixture()
+      let worker = MailboxWorker(mailbox: imap, profile: "personal")
+      try await worker.refresh(allowBackfill: { false })
+      await imap.useCache(true)
+      let model = InboxModel(workers: [worker])
+      if transfers { model.transfer = { ImageServer(image: Data()) } }
+      let observing = Task { await model.observe(profile: "personal") }
+      defer { observing.cancel() }
+      try await waitUntil { model.snapshot?.rows.isEmpty == false }
+      model.select(try #require(model.snapshot?.rows.first).id)
+      let open = try #require(model.open)
+      try await waitUntil { open.body != nil && open.attachmentFailure != nil }
+      let reader = open.presentation
+      model.loadAttachments(of: open)
+      try await waitUntil { !open.loadingAttachments }
+      await open.reading?.value
+      #expect(open.body?.plainText == "meeting" && !open.failed && open.presentation === reader)
+      #expect(model.attachmentFailure(of: open) == .unavailable)
+    }
+
+    @Test(.hangLimit, arguments: [true, false])
+    @MainActor func missingFilesLoadOnceTheMailboxReconnects(transfers: Bool) async throws {
+      let gmail = Gmail(count: 1)
+      let (model, worker, observing) = try await reader(
+        of: gmail, opening: "1", transfer: transfers ? ImageServer(image: Data()) : nil
+      ) {
+        let body = CachedBody(
+          version: 2, id: "1", text: "Hi", html: nil, excluded: nil, images: nil, attachments: nil,
+          headers: ActionHeaders([:]))
+        try await gmail.cache(
+          String(decoding: JSONEncoder().encode(body), as: UTF8.self), id: "1", protectedIDs: [],
+          revision: gmail.read().revision)
+        await gmail.useCache(true)
+      }
+      defer { observing.cancel() }
+      let open = try #require(model.open)
+      try await waitUntil { open.body != nil }
+      #expect(model.attachmentFailure(of: open) == .unavailable)
+      await gmail.supplyMessage(
+        """
+        {"id":"1","threadId":"conversation","payload":{"mimeType":"multipart/mixed","parts":[
+          {"mimeType":"text/plain","body":{"size":2,"data":"SGk"}},
+          {"mimeType":"application/pdf","filename":"plan.pdf","body":{"size":3,"attachmentId":"file"}}
+        ]}}
+        """)
+      let requests = await gmail.bodyRequests
+      await gmail.useCache(false)
+      try await worker.refresh()
+      try await waitUntil { model.attachmentFailure(of: open) == nil }
+      #expect(open.body?.plainText == "Hi" && !open.failed && !open.loadingAttachments)
+      if transfers { #expect(open.presentation?.attachments.map(\.name) == ["plan.pdf"]) }
+      #expect(await gmail.bodyRequests == requests + 1)
     }
 
     // #4465: received mail keeps no recipients in the list, so its line must not depend on a commit.

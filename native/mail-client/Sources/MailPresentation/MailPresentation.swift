@@ -19,6 +19,8 @@ import Observation
   /// The mailbox's list, with the change this device is still saving already applied.
   private(set) var snapshot: MailboxProjection?
   @ObservationIgnored private var published: MailboxProjection?
+  /// The mailboxes that showed only saved mail, or needed a sign-in, in the last list.
+  @ObservationIgnored private var unreachable = Set<MailboxScope>()
   @ObservationIgnored private var preview: ((MailboxProjection) -> MailboxProjection)?
   private(set) var selection: MailboxProjection.ID? {
     didSet { if selection != oldValue { messageZoom = nil } }
@@ -432,6 +434,7 @@ import Observation
         #endif
         published = observeRecovery ? value : value.listed
         showPublished()
+        loadMissingAttachments()
         if let refused = value.refused { failures.insert(refused) }
         loadedQuery = query
         if let id = restoring(value) {
@@ -644,8 +647,21 @@ import Observation
     message.attachmentFailure.map { mailboxRefused(message) ? .authorizationRequired : $0 }
   }
 
-  func mailboxRefused(_ message: ThreadMessage) -> Bool {
+  private func mailboxRefused(_ message: ThreadMessage) -> Bool {
     snapshot?.coverage.first { $0.scope == message.id.thread.scope }?.sync == .refused
+  }
+
+  /// Missing files come by themselves once their mailbox can be read again.
+  private func loadMissingAttachments() {
+    for status in snapshot?.coverage ?? [] {
+      if status.cacheOnly || status.failure != nil || status.sync == .refused {
+        unreachable.insert(status.scope)
+      } else if unreachable.remove(status.scope) != nil {
+        for message in thread where message.id.thread.scope == status.scope {
+          loadAttachments(of: message)
+        }
+      }
+    }
   }
 
   /// Asks for the list of a message's files again, while its text stays.
@@ -709,9 +725,15 @@ import Observation
         } else {
           let result =
             opened
-            ? try await window.reader(message.id) : try await window.reader(message.row)
+            ? try await window.text(message.id) : try await window.text(message.row)
           guard !Task.isCancelled, let images = self?.images else { return }
-          message.show(result, within: images)
+          if rereads, let failure = result.listFailure {
+            self?.keepReader(of: message, after: failure)
+            return
+          }
+          message.show(result.body, within: images)
+          message.attachmentFailure = result.listFailure
+          message.loadingAttachments = false
         }
         if !opened, !message.near { self?.rest(message) }
       } catch {
@@ -740,13 +762,14 @@ import Observation
     }
   }
 
-  /// The files are still missing. The reader that shows the text catches up with what the mailbox
-  /// changed meanwhile.
+  /// The files are still missing. The reader that shows the text catches up if the mailbox changed
+  /// meanwhile.
   private func keepReader(of message: ThreadMessage, after failure: MailboxFailure?) {
     message.loadingAttachments = false
     message.attachmentFailure =
       failure == .authorizationRequired ? .authorizationRequired : .unavailable
-    load(message)
+    let row = message === open ? selected : message.row
+    if let reader = message.presentation, reader.revision != row?.readerRevision { load(message) }
   }
 
   /// Try Again also takes its turn, ahead of the bodies away from the screen.
@@ -902,7 +925,7 @@ import Observation
       message.row = row
       // A body read already never changes, but its actions belong to one mailbox revision. Away
       // from the screen they wait until the message comes near again.
-      if message.presentation != nil { message.outdated = true }
+      if message.presentation != nil || message.loadingAttachments { message.outdated = true }
       if message.near, message.needsReading {
         if message.turn == .reading { load(message) } else { message.turn = .waiting }
       }
@@ -1003,7 +1026,8 @@ import Observation
   }
 
   private func reopenReader(_ id: MailboxProjection.ID) {
-    guard selection == id, let open, !open.failed, open.body == nil || open.presentation != nil
+    guard selection == id, let open, !open.failed,
+      open.body == nil || open.presentation != nil || open.loadingAttachments
     else { return }
     load(open)
   }
@@ -1282,7 +1306,7 @@ import Observation
   /// Whether the reader shows the plain text, because the document could not be shown.
   var fallback = false
   let viewport = DocumentViewport()
-  @ObservationIgnored fileprivate var reading: Task<Void, Never>?
+  @ObservationIgnored fileprivate(set) var reading: Task<Void, Never>?
   /// Whether the body is being read, or waits for the bodies on the screen.
   @ObservationIgnored fileprivate var turn: Turn?
   fileprivate enum Turn { case waiting, reading }
