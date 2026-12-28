@@ -421,14 +421,14 @@ struct Recovery: Codable {
     let idle = open.filter { !$0.autosavePending }
     // Windows can share a recovery record, so an older edit must not replace a newer one there.
     func peers(_ editor: DraftSession) -> [DraftSession] {
-      open.filter { $0 !== editor && $0.needsRecord(of: editor.checkpointID) }
+      open.filter { $0 !== editor && !$0.neededRecords.isDisjoint(with: editor.nextRecords) }
     }
     // Text that only the editor holds has no place in the edit order, so it must not pass another
     // window's edit.
     for editor in open where peers(editor).isEmpty { editor.collectText?() }
     for editor in idle
     where !editor.changed || peers(editor).allSatisfy({ $0.editOrder < editor.editOrder }) {
-      Task { try? await editor.checkpoint() }
+      _ = try? editor.queueCheckpoint()
     }
   }
 

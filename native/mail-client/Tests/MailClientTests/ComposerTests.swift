@@ -1111,9 +1111,7 @@ private let sender = Draft.Sender(
     let newer = try await repository.open(id: draft.id, profile: "personal")
     let older = try await repository.open(id: draft.id, profile: "personal")
     for (window, subject) in [(older, "Older"), (newer, "Newest")] {
-      var edit = window.value
-      edit.subject = subject
-      try window.edit(edit)
+      try edit(window, subject)
       try await window.checkpoint()
     }
     vault.profileFailure = .locked
@@ -1133,35 +1131,58 @@ private let sender = Draft.Sender(
         .first { $0.id == copy.id }?.subject == "Newest")
   }
 
+  @MainActor private func edit(_ window: DraftSession, _ subject: String) throws {
+    var edit = window.value
+    edit.subject = subject
+    try window.edit(edit)
+  }
+
   // Only the newer window follows the move, because the older one started from another version.
-  @Test(.hangLimit) @MainActor func activationKeepsTheOldRecordOfAMovedEdit() async throws {
+  // The move can come before or after its write to the old record has finished.
+  @Test(.hangLimit, arguments: [false, true]) @MainActor
+  func activationKeepsTheOldRecordOfAMovedEdit(_ unfinished: Bool) async throws {
     let vault = DeliveryFixture()
     let repository = DraftRepository(vault, automaticSync: false)
     let draft = sender.message()
     _ = try await repository.create(draft, profile: "personal")
     let newer = try await repository.open(id: draft.id, profile: "personal")
     let older = try await repository.open(id: draft.id, profile: "personal")
-    func edit(_ window: DraftSession, _ subject: String) throws {
-      var edit = window.value
-      edit.subject = subject
-      try window.edit(edit)
-    }
     try edit(newer, "Saved")
     let saved = try await newer.save().draft
     vault.journalFailures = [DraftFailure.unavailable]
     try edit(older, "Older")
     try? await older.checkpoint()
     try edit(newer, "Newest")
-    try await newer.checkpoint()
+    let write = try newer.queueCheckpoint()
+    if !unfinished { try await write.value }
     repository.follow(saved, to: saved.copyForConflict())
     #expect(newer.value.id != draft.id && older.value.id == draft.id)
-    vault.journalFailures = [DraftFailure.unavailable]
-    try? await newer.checkpoint()
-
-    vault.journalFailures = [DraftFailure.unavailable]
+    if !unfinished {
+      vault.journalFailures = [DraftFailure.unavailable]
+      try? await newer.checkpoint()
+      vault.journalFailures = [DraftFailure.unavailable]
+    }
     repository.retryAutosaves()
-    try await waitUntil { vault.journalFailures.isEmpty && !newer.autosavePending }
+    await newer.settle()
     await older.settle()
+    #expect(vault.journalFailures.isEmpty)
+    #expect(
+      try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Newest"])
+  }
+
+  // Typing goes on right after activation decided which windows write.
+  @Test(.hangLimit) @MainActor func activationKeepsAnEditThatFollowsIt() async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    let newer = try await repository.open(id: draft.id, profile: "personal")
+    let older = try await repository.open(id: draft.id, profile: "personal")
+    try edit(older, "Older")
+    try await older.checkpoint()
+    repository.retryAutosaves()
+    try edit(newer, "Newest")
+    try await waitUntil { !newer.autosavePending && !older.autosavePending }
     #expect(
       try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Newest"])
   }

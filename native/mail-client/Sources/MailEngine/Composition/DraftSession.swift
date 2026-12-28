@@ -47,6 +47,8 @@ public struct UnsavedDraft {
   private(set) var base: Draft
   private var timer: Task<Void, Never>?
   private var writing: Task<Void, Error>?
+  /// The recovery records of the checkpoints that have not finished, in order.
+  private var unfinished = [Draft.ID]()
   private var busy = false
   private var discarding = false
   private var waiting = [CheckedContinuation<Void, Never>]()
@@ -90,23 +92,30 @@ public struct UnsavedDraft {
   }
 
   /// An autosave is due or still writing, so storage has not refused the latest edit.
-  var autosavePending: Bool { timer != nil || writing != nil }
+  var autosavePending: Bool { timer != nil || !unfinished.isEmpty }
 
   // Also called on foreground return. Queue writes in edit order, including
   // forgetting an edit undone while its checkpoint was still writing.
-  public func checkpoint() async throws {
+  public func checkpoint() async throws { try await queueCheckpoint().value }
+
+  /// Takes the edit before it returns, so no other edit can come between a decision and its write.
+  @discardableResult func queueCheckpoint() throws -> Task<Void, Error> {
     guard !closed, !busy else { throw DraftFailure.stale }
     followPending()
     timer?.cancel()
     timer = nil
     let prior = writing
+    unfinished.append(value.id)
     let task = Task { [base, value] in
+      defer {
+        unfinished.removeFirst()
+        if unfinished.isEmpty { writing = nil }
+      }
       _ = await prior?.result
       try await writeCheckpoint(value, base: base)
     }
     writing = task
-    defer { if writing == task { writing = nil } }
-    try await task.value
+    return task
   }
 
   /// Stop editing without saving. A Draft that the user is discarding has no edit to keep.
@@ -164,15 +173,13 @@ public struct UnsavedDraft {
     if !busy { followPending() }
   }
 
-  /// The Draft that the next checkpoint writes, which first follows the moves that are waiting.
-  var checkpointID: Draft.ID {
-    pendingMoves.reduce(base) { $0 == $1.0 ? $1.1 : $0 }.id
-  }
+  /// The recovery records that the next checkpoint can write. It first follows the waiting moves.
+  var nextRecords: Set<Draft.ID> { Set([value.id] + pendingMoves.map(\.1.id)) }
 
-  /// Whether the recovery record of this Draft holds an unsaved edit of this window, or is where
-  /// its next checkpoint goes. After a move, the old record stays until the new one is written.
-  func needsRecord(of id: Draft.ID) -> Bool {
-    changed && (checkpointID == id || checkpoints.contains { $0.version.id == id })
+  /// The recovery records that an unsaved edit of this window has or can get. After a move, the
+  /// old record stays until the new one is written.
+  var neededRecords: Set<Draft.ID> {
+    changed ? nextRecords.union(checkpoints.map(\.version.id)).union(unfinished) : []
   }
 
   // One move can start where the previous one ended, so a failed move keeps the later ones queued.
