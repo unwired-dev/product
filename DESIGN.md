@@ -1636,6 +1636,8 @@ app follows under the issue named:
   each sender. Because mail-core keeps recipients only for Sent mail, the Mac
   reader draws the mailbox line there on the opened message, with the Thread's
   message count ("In … · 6 messages"), and no second line on the others (#3322).
+  The Swift Mac draws the frames' `To:` line, from the headers of each message's
+  body (#4465).
 - **Mac sidebar selected hover (Light):** the approved
   [2026-12-01 Mac hover frame](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2806-213514)
   draws a 16% Light wash on a hovered selected sidebar item, while the exported
