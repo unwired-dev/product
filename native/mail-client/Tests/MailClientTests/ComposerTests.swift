@@ -1229,7 +1229,7 @@ private let sender = Draft.Sender(
     #expect(recovered.map(\.body.text) == ["Refused"])
   }
 
-  // The older window's autosave is due or already queued, so it lands after the retried one.
+  // The older window's autosave is due or already queued, so it runs after the retried one.
   @Test(.hangLimit, arguments: [false, true]) @MainActor
   func activationKeepsTheNewestEditFromAPendingAutosave(_ queued: Bool) async throws {
     let vault = DeliveryFixture()
@@ -1247,10 +1247,38 @@ private let sender = Draft.Sender(
     #expect(older.autosavePending)
 
     repository.retryAutosaves()
-    try await waitUntil { !older.autosavePending }
-    try await waitUntil {
-      try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Newest"]
+    try await waitUntil { !older.autosavePending && !newer.autosavePending }
+    #expect(
+      try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Newest"])
+    // Without the newer edit, the older one can have the record.
+    try await newer.close()
+    repository.retryAutosaves()
+    await older.settle()
+    #expect(
+      try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Older"])
+  }
+
+  // A refused Save keeps its edit for recovery, after activation has stored a newer one.
+  @Test(.hangLimit) @MainActor func activationKeepsTheNewestEditFromARefusedSave() async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    let older = try await repository.open(id: draft.id, profile: "personal")
+    let newer = try await repository.open(id: draft.id, profile: "personal")
+    try edit(older, "Older")
+    try edit(newer, "Newest")
+    vault.journalFailures = [SessionFailure.locked]
+    try? await newer.checkpoint()
+    vault.beforeCommit = {
+      repository.retryAutosaves()
+      await newer.settle()
+      throw DraftFailure.unavailable
     }
+    await #expect(throws: DraftFailure.unavailable) { try await older.save() }
+    #expect(vault.beforeCommit == nil && vault.journalFailures.isEmpty)
+    #expect(
+      try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Newest"])
   }
 
   // Typing goes on right after activation decided which windows write.

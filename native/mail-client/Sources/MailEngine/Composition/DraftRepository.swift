@@ -51,6 +51,7 @@ struct Recovery: Codable {
   private var isReplaced = false
   private var editors = [WeakEditor]()
   private var editCount = 0
+  private var journaling: Task<Void, Never>?
   private var readers = [Draft.ID: PendingReads]()
   var scheduled: Task<Void, Never>?
   var synchronizing: Task<Void, Error>?
@@ -409,6 +410,25 @@ struct Recovery: Codable {
     return try await record(edit, base: base)
   }
 
+  /// Runs one recovery write at a time, so each can see what the earlier ones stored.
+  func serially<Value: Sendable>(_ write: @escaping () async throws -> Value) async throws -> Value
+  {
+    let prior = journaling
+    let task = Task {
+      await prior?.value
+      return try await write()
+    }
+    journaling = Task { _ = await task.result }
+    return try await task.value
+  }
+
+  /// Whether the record has an unsaved edit of another window that is newer than `order`.
+  func hasNewerEdit(in id: Draft.ID, than order: Int, besides editor: DraftSession) -> Bool {
+    editors.lazy.compactMap(\.value).contains {
+      $0 !== editor && !$0.closed && $0.changed && $0.hasCheckpoint(of: id, after: order)
+    }
+  }
+
   func nextEditOrder() -> Int {
     editCount += 1
     return editCount
@@ -430,15 +450,7 @@ struct Recovery: Codable {
     for editor in idle where peers(editor).isEmpty { editor.takeEditorText() }
     for editor in idle
     where !editor.changed || peers(editor).allSatisfy({ $0.editOrder < editor.editOrder }) {
-      guard let write = try? editor.queueCheckpoint() else { continue }
-      // An older autosave that is still pending can replace this write, so then decide again.
-      let pending = peers(editor).filter(\.autosavePending)
-      guard !pending.isEmpty else { continue }
-      Task {
-        _ = await write.result
-        for peer in pending { await peer.finishAutosave() }
-        retryAutosaves()
-      }
+      _ = try? editor.queueCheckpoint()
     }
   }
 

@@ -53,7 +53,7 @@ public struct UnsavedDraft {
   private var discarding = false
   private var waiting = [CheckedContinuation<Void, Never>]()
   private var pendingMoves = [(Draft, Draft)]()
-  private var checkpoints = [(version: Draft, token: String)]()
+  private var checkpoints = [(version: Draft, token: String, order: Int)]()
   private var staged = [String: DraftAsset]()
   private var imports = Set<String>()
   private(set) var retainedAssets: Set<String>
@@ -64,7 +64,7 @@ public struct UnsavedDraft {
     self.base = base
     self.value = value
     retainedAssets = Set((base.assets + value.assets).map(\.id))
-    if let token { checkpoints.append((value, token)) }
+    if let token { checkpoints.append((value, token, editOrder)) }
   }
 
   public func edit(_ draft: Draft) throws {
@@ -94,11 +94,6 @@ public struct UnsavedDraft {
   /// An autosave is due or still writing, so storage has not refused the latest edit.
   var autosavePending: Bool { timer != nil || !unfinished.isEmpty }
 
-  func finishAutosave() async {
-    await timer?.value
-    _ = await writing?.result
-  }
-
   // Also called on foreground return. Queue writes in edit order, including
   // forgetting an edit undone while its checkpoint was still writing.
   public func checkpoint() async throws { try await queueCheckpoint().value }
@@ -111,13 +106,13 @@ public struct UnsavedDraft {
     timer = nil
     let prior = writing
     unfinished.append(value.id)
-    let task = Task { [base, value] in
+    let task = Task { [base, value, editOrder] in
       defer {
         unfinished.removeFirst()
         if unfinished.isEmpty { writing = nil }
       }
       _ = await prior?.result
-      try await writeCheckpoint(value, base: base)
+      try await writeCheckpoint(value, base: base, order: editOrder)
     }
     writing = task
     return task
@@ -137,12 +132,20 @@ public struct UnsavedDraft {
     _ = await writing?.result
   }
 
-  private func writeCheckpoint(_ edit: Draft, base: Draft) async throws {
+  private func writeCheckpoint(_ edit: Draft, base: Draft, order: Int) async throws {
     let changed = !edit.sameContent(as: base)
     if changed {
-      let token = try await repository.journal(edit, base: base, profile: profile)
-      checkpoints.removeAll { $0.version.id == edit.id }
-      checkpoints.append((edit, token))
+      let written = try await repository.serially { [self] in
+        guard !repository.hasNewerEdit(in: edit.id, than: order, besides: self) else {
+          return false
+        }
+        let token = try await repository.journal(edit, base: base, profile: profile)
+        checkpoints.removeAll { $0.version.id == edit.id }
+        checkpoints.append((edit, token, order))
+        return true
+      }
+      // Without a new record, this window still needs its old one.
+      guard written else { return }
     }
     // A move during this write still needs the old record until its replacement is durable.
     guard value.id == edit.id else { return }
@@ -151,6 +154,10 @@ public struct UnsavedDraft {
     } else {
       try await clearCheckpoints()
     }
+  }
+
+  func hasCheckpoint(of id: Draft.ID, after order: Int) -> Bool {
+    checkpoints.contains { $0.version.id == id && $0.order > order }
   }
 
   func needsCheckpoint(_ version: Draft) -> Bool {
@@ -260,7 +267,7 @@ public struct UnsavedDraft {
         consuming: checkpoints.last?.token, policy: policy)
     } catch {
       // freeze cancelled the pending checkpoint, including one that would retire an undone edit.
-      try? await writeCheckpoint(value, base: base)
+      try? await writeCheckpoint(value, base: base, order: editOrder)
       throw error
     }
     base = saved.draft
