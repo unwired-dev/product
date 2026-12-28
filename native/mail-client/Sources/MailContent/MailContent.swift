@@ -14,7 +14,7 @@ package nonisolated(nonsending) func readerBody(
       var resolved: [String: ReaderImage] = [:]
       var attempted = Set<String>()
       var display = ImageBudget()
-      for (index, id) in references.enumerated() {
+      for (index, id) in references.enumerated() where !Task.isCancelled {
         if attempted.count < 20, attempted.insert(id).inserted { resolved[id] = inline(id) }
         if let image = resolved[id], display.reserve(image) { images[index] = image }
       }

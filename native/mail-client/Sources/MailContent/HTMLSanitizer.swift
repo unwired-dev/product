@@ -10,7 +10,7 @@ struct SanitizedHTML {
   var markup = ""
   /// The sender's responsive layout, restated for the app's own classes.
   var media = ""
-  /// The same content as text.
+  /// The same content as text. Empty when only list bullets would be left.
   var paragraphs: [String] = []
   var links: [(runs: [Run], href: String)] = []
   var remoteImages: [String] = []
@@ -44,11 +44,12 @@ package nonisolated(nonsending) func readableText(html: String) async throws -> 
   return text.flatMap { hasVisibleText($0) ? $0 : nil }
 }
 
-/// The caller suspends meanwhile, so it holds no cooperative thread. Nothing follows a pass whose
-/// reader is gone.
+/// The caller suspends meanwhile, so it holds no cooperative thread. No pass starts, and
+/// nothing follows one, once its reader is gone.
 private nonisolated(nonsending) func withDeepStack<Value: Sendable>(
   _ work: @escaping @Sendable () throws -> Value
 ) async throws -> Value {
+  try Task.checkCancellation()
   let value = try await withCheckedThrowingContinuation { continuation in
     let thread = Thread { continuation.resume(with: Result { try work() }) }
     thread.stackSize = 16 * 1024 * 1024
@@ -212,7 +213,7 @@ extension SanitizedHTML {
     }
     let base = try walk(nil)
     if textOnly {
-      paragraphs = base.paragraphs
+      paragraphs = base.hasText ? base.paragraphs : []
       return
     }
     var result = base
@@ -230,7 +231,7 @@ extension SanitizedHTML {
       result = try walk(nil)
     }
     markup = result.pieces.map(\.text).joined()
-    paragraphs = result.paragraphs
+    paragraphs = result.hasText ? result.paragraphs : []
     hasText = result.hasText
     links = result.links
     remoteImages = result.remoteImages

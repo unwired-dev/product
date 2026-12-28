@@ -251,18 +251,26 @@ func aHiddenBodyShowsWhatTheSenderShowsAgain(hiding: String, shown: String, box:
 }
 
 @Test func aClosedMessageStopsBeforeItsImages() async throws {
-  let reading = Task {
-    withUnsafeCurrentTask { $0?.cancel() }
-    var resolved = false
+  let image = ReaderImage(source: "data:image/png;base64,AA==", width: 9, height: 9, bytes: 1)
+  let resolved = await Task {
+    var resolved = [String]()
     await #expect(throws: CancellationError.self) {
-      try await readerBody(html: "Hi<img src='cid:a'>", text: "Plain") { _ in
-        resolved = true
-        return nil
+      try await readerBody(html: "<img src='cid:a'><img src='cid:b'>", text: "Plain") { id in
+        resolved.append(id)
+        withUnsafeCurrentTask { $0?.cancel() }
+        return image
       }
     }
     return resolved
-  }
-  #expect(await !reading.value)
+  }.value
+  #expect(resolved == ["a"])
+}
+
+@Test func aListOfImagesLeavesNoTextOfItsOwn() async throws {
+  let image = "<ul><li><img src='https://images.example/a'></li></ul>"
+  let body = try await readerBody(html: image, text: nil)
+  #expect(body.rich != nil && body.plainText.isEmpty)
+  #expect(try await readableText(html: image) == nil)
 }
 
 @Test func aSendersBulletIsText() async throws {
