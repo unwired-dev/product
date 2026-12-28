@@ -1259,15 +1259,16 @@ public actor MailboxWorker {
           let (saved, prepared) = try await readAgain()
           guard !saved.cacheOnly else { throw MailboxFailure.invalidated }
           try requireHead(head, prepared)
-          // Another save since this pass began can hold another client's move. If the message is now
-          // to be left alone, the next pass settles the change without sending it.
-          if restores || undoesNotSpam, saved.revision.number != base.revision.number + 1 {
+          // Another save since this pass began can hold another client's move, or show that the
+          // message became a Draft. If it is now to be left alone, the next pass settles the change
+          // without sending it.
+          if protectsDraft, saved.revision.number != base.revision.number + 1 {
             let found: (labels: [String], draft: Bool)?
             do { found = try await membership(head) } catch {
               try await removeUnsentAttempt(of: head)
               throw error
             }
-            guard let found, !leaves(found.labels), !(protectsDraft && found.draft) else {
+            guard let found, !leaves(found.labels), !found.draft else {
               try await removeUnsentAttempt(of: head)
               continue
             }

@@ -738,8 +738,9 @@ A change has two waits, and only the first holds back the next command:
    message or a search has closed the list. A refusal returns only its own message.
    Another save can also overtake a read the mailbox makes while it sends. The mailbox then
    reads again and keeps sending, so the change neither fails nor waits for the next refresh.
-   Not Spam, Undo of either Spam change and Move to Inbox first ask the provider again where the
-   message is, and leave it if another client has moved it.
+   A move to Spam, or a move or Undo that takes mail out of Spam or Trash, first asks the provider
+   for the message again. It leaves a Draft alone, and Not Spam, Move to Inbox and Undo of either
+   Spam change also leave mail that another client has moved.
    A move to another connection is the exception: it cannot queue behind the message's
    own unsent change, so its first wait also covers sending that change.
 
