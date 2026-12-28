@@ -184,6 +184,8 @@ public struct UnsavedDraft {
   private func canRetry(_ edit: Draft) async throws -> Bool {
     guard let token = try await repository.idleRecord(of: edit.id) else { return false }
     guard !token.isEmpty else { return true }
+    // Newer text has its own autosave. Text that the editor cannot report may be the recorded one.
+    guard collectText?() != false, value.sameContent(as: edit) else { return false }
     guard let own = (checkpoints + found).first(where: { $0.token == token }) else { return false }
     return !own.version.sameContent(as: edit)
       && !repository.mayBeShared(own.version, besides: self)
@@ -221,7 +223,9 @@ public struct UnsavedDraft {
   {
     // A retry has no new typing, so it leaves a shared record from before a move to the next write.
     func isDue(_ version: Draft) -> Bool {
-      version.id != current && !(retrying && repository.mayBeShared(version, besides: self))
+      version.id != current
+        && !(retrying
+          && (collectText?() == false || repository.mayBeShared(version, besides: self)))
     }
     while let checkpoint = checkpoints.first(where: { isDue($0.version) }) {
       let id = checkpoint.version.id

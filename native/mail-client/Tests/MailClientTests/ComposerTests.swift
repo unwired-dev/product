@@ -1472,7 +1472,11 @@ private let sender = Draft.Sender(
       try await window.checkpoint()
     }
     try edit(first, first.base.subject)
-    if typed { first.collectText = { (try? edit(first, "Typed")) != nil } }
+    if typed {
+      first.collectText = {
+        first.value.subject == "Typed" || (try? edit(first, "Typed")) != nil
+      }
+    }
     try await retryAutosave(first)
     #expect(first.changed == typed)
     // Longer than an autosave takes.
@@ -1631,6 +1635,52 @@ private let sender = Draft.Sender(
     try await retryAutosave(first)
     #expect(model.draft.body.text == "Only in the editor")
     #expect(try await recovered(vault) == ["Latest"])
+  }
+
+  // The person typed the recorded text again, but only the editor has it, because the composer is
+  // returning to the Inbox. That can happen before the retry, while it reads the records, or while
+  // it writes after a move.
+  @Test(.hangLimit, arguments: ["before", "read", "move"]) @MainActor
+  func aRetryKeepsTheRecordOfTextThatItsOwnEditorCannotReport(when: String) async throws {
+    let vault = DeliveryFixture()
+    let (repository, first, _) = try await twoWindows(vault)
+    let model = ComposerModel(session: first, senders: [sender]) { _ in }
+    model.editor.mount()
+    model.editor.view.string = "Kept"
+    #expect(model.collectText())
+    try await first.checkpoint()
+    if when == "move" { repository.follow(first.base, to: first.base.copyForConflict()) }
+    model.editor.view.string = "Temporary"
+    #expect(model.collectText())
+    vault.journalFailures = [SessionFailure.locked]
+    try? await first.checkpoint()
+    let restore = { model.editor.view.string = "Kept" }
+    await model.returnToInbox(prepare: {
+      switch when {
+      case "read": vault.afterRecoveries = restore
+      case "move": vault.beforeJournal = restore
+      default: restore()
+      }
+      try await retryAutosave(first)
+      return false
+    }) { _ in }
+    #expect(model.editor.view.string == "Kept")
+    #expect(vault.recovery.values.contains { $0.document.contains("Kept") })
+  }
+
+  // The person typed the recorded text again while the retry read the records.
+  @Test(.hangLimit) @MainActor func aRetryDoesNotWriteTextThatWasReplacedMeanwhile() async throws {
+    let vault = DeliveryFixture()
+    let (_, first, _) = try await twoWindows(vault)
+    try edit(first, "Kept")
+    try await first.checkpoint()
+    vault.journalFailures = [SessionFailure.locked]
+    try edit(first, "Temporary")
+    try? await first.checkpoint()
+    vault.afterRecoveries = { try edit(first, "Kept") }
+    try await retryAutosave(first)
+    #expect(vault.afterRecoveries == nil)
+    #expect(try await recovered(vault) == ["Kept"])
   }
 
   // New typing has its own autosave, which may replace the record of another window.
