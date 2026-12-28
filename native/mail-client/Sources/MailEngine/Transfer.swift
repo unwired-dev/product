@@ -276,8 +276,14 @@ extension MailboxWorker {
   // Undo queues only the copy this move made, by its UID or provider ID, for this connection's
   // Trash. It takes the copy as the destination lists it, so the change names the row a refresh
   // caches. A copy that is gone, or has left the folder, needs nothing.
-  func trashCopy(_ made: Transfer.Copy, of transfer: Transfer) async throws {
+  func trashCopy(
+    _ made: Transfer.Copy, of transfer: Transfer, report: (@Sendable (MailboxScope) -> Void)? = nil
+  ) async throws {
     let folder = transfer.destination.folder
+    let id = UUID()
+    let origin = report.map { report in
+      RefusalOrigin(subscription: nil, report: { [scope] in report(scope) }, ignoresGone: true)
+    }
     if case .uid(let uid) = made {
       guard let uidValidity = transfer.mark?.uidValidity, imap != nil else {
         throw MailboxFailure.invalidated
@@ -287,11 +293,13 @@ extension MailboxWorker {
         id: "\(uidValidity).\(uid).\(folder)", folder: folder, uidValidity: uidValidity,
         uid: uid, sender: message.sender, address: message.address, subject: message.subject,
         preview: message.preview, receivedAt: message.receivedAt, unread: message.unread)
-      return try await changeIMAP { state in
+      try await changeIMAP { state in
         try state.enqueue(
-          .trash, id: UUID(), message: copy, owner: owner,
+          .trash, id: id, message: copy, owner: owner,
           choices: imap?.transport.imapChoices ?? [:])
       }
+      changeOrigins[id] = origin
+      return
     }
     let state = try await read().1
     func cached(_ id: String) -> InboxMessage? {
@@ -325,9 +333,10 @@ extension MailboxWorker {
       try state.validate(message)
       state.pending =
         (state.pending ?? []) + [
-          Pending(id: UUID(), owner: owner, message: message, action: .init(GmailAction.trash))
+          Pending(id: id, owner: owner, message: message, action: .init(GmailAction.trash))
         ]
     }
+    changeOrigins[id] = origin
   }
 
   // A Message-ID that a Gmail search names exactly.
@@ -366,7 +375,8 @@ extension MailboxWorker {
   }
 
   public func transfer(
-    _ row: Row, in inbox: Inbox, to target: MailboxWorker, folder: String
+    _ row: Row, in inbox: Inbox, to target: MailboxWorker, folder: String,
+    report: (@Sendable () -> Void)? = nil
   ) async throws -> UUID {
     let folders = await target.copyFolders()
     // Once the copy is made, the source must be able to go to its own Trash.
@@ -382,7 +392,7 @@ extension MailboxWorker {
       connection: target.scope.connection.id, epoch: target.scope.connection.epoch)
     let id = UUID()
     // A refusal reaches the window that asked, even after the move returned.
-    refusalOrigins[id] = inbox.id
+    transferOrigins[id] = .init(subscription: inbox.id, report: report)
     do {
       try await update(expectedRevision: row.searchRevision) { state in
         // Search and history rows of a message still in the Inbox resolve as well as cached ones.
@@ -396,7 +406,7 @@ extension MailboxWorker {
         state.transfers = (state.transfers ?? []) + [item]
       }
     } catch {
-      refusalOrigins[id] = nil
+      transferOrigins[id] = nil
       throw error
     }
     return id
@@ -419,15 +429,18 @@ extension MailboxWorker {
     return try await readable()?.1.transfers?.contains { $0.id == id && $0.mark == nil } == true
   }
 
-  /// Returns the mailboxes that now have a change to send.
-  @discardableResult func undoTransfer(_ id: UUID) async throws -> [MailboxWorker] {
+  /// Returns the mailboxes that now have a change to send. `report` hears which of them permanently
+  /// refused its change.
+  @discardableResult func undoTransfer(
+    _ id: UUID, report: (@Sendable (MailboxScope) -> Void)? = nil
+  ) async throws -> [MailboxWorker] {
     guard var done = moved[id] else {
       try await update { state in
         guard let index = state.transfers?.firstIndex(where: { $0.id == id && $0.mark == nil })
         else { throw MailboxFailure.invalidated }
         state.transfers?.remove(at: index)
       }
-      refusalOrigins[id] = nil
+      transferOrigins[id] = nil
       return []
     }
     let transfer = done.transfer
@@ -435,26 +448,31 @@ extension MailboxWorker {
       target.receives(transfer.destination), await target.trashes(transfer.destination.folder)
     else { throw MailboxFailure.unavailable }
     if !done.restored {
-      try await update { state in
+      let restore: UUID? = try await update { state in
         if var current = state.imap {
-          _ = try current.undo(
+          let id = try current.undo(
             done.trash, original: transfer.message, owner: owner, spam: false, notSpam: false)
           state = current.snapshot()
-          return
+          return id
         }
         try state.validate(transfer.message)
+        let id = UUID()
         state.pending =
           (state.pending ?? []) + [
             Pending(
-              id: UUID(), owner: owner, message: transfer.message,
+              id: id, owner: owner, message: transfer.message,
               action: .init(kind: .restore, add: ["INBOX"], remove: ["TRASH"]))
           ]
+        return id
+      }
+      if let restore, let report {
+        changeOrigins[restore] = .init(subscription: nil, report: { [scope] in report(scope) })
       }
       // A failure below leaves the Undo available, and it then only trashes the copy.
       done.restored = true
       moved[id] = done
     }
-    try await target.trashCopy(done.copy, of: transfer)
+    try await target.trashCopy(done.copy, of: transfer, report: report)
     moved[id] = nil
     return [self, target]
   }
@@ -464,21 +482,21 @@ extension MailboxWorker {
   func recoverTransfer(_ item: Transfer, _ action: Recovery) async throws {
     if action == .discard {
       try await replace(item, with: nil)
-      refusalOrigins[item.id] = nil
+      transferOrigins[item.id] = nil
       return
     }
     guard readsSource, let target = TransferPeers.shared.worker(item.destination) else {
       throw MailboxFailure.unavailable
     }
     try await run(item, into: target, manual: true)
-    if try await read().1.transfers?.contains(where: { $0.id == item.id }) == true {
+    if try await readAgain().1.transfers?.contains(where: { $0.id == item.id }) == true {
       throw MailboxFailure.unavailable
     }
   }
 
   func dispatchTransfers() async throws {
     guard readsSource else { return }
-    for item in try await read().1.transfers ?? [] where !item.isBlocked {
+    for item in try await readAgain().1.transfers ?? [] where !item.isBlocked {
       guard let target = TransferPeers.shared.worker(item.destination) else {
         // An unreachable destination counts as a failed attempt, so the move can block for the
         // person to retry or discard instead of hiding the message indefinitely.
@@ -614,7 +632,7 @@ extension MailboxWorker {
         ]
     }
     moved[item.id] = .init(transfer: item, copy: copy, trash: trash)
-    refusalOrigins[item.id] = nil
+    transferOrigins[item.id] = nil
   }
 
   // Exactly one Message-ID that a provider search can carry; otherwise no copy can be proven ours.

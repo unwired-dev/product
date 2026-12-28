@@ -1088,7 +1088,10 @@ delivery ownership; [Send](outbox.md) claims a Draft by that same identifier.
 - **When:** opening Drafts, two seconds after edits pause, and when the app becomes
   active or moves to the background. Without a Product Sign-In session (an Apple
   device after relaunch) or Private Sync keys, or while offline, Drafts stay as
-  they are on this device and the next synchronization catches up.
+  they are on this device and the next synchronization catches up. The Swift clients
+  also synchronize every five minutes while open and on **Try Again** for a mailbox.
+  Mac counts another app becoming active as moving to the background. Drafts on this
+  device show at once, and those from other devices join the open list as they arrive.
   A failed first publication also keeps the saved Draft available for retry after
   relaunch. Discard during that publication remains discarded even if its reply
   is lost; a Draft discarded while its first files upload is not published.

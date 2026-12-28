@@ -187,6 +187,9 @@ final class UnwiredMac: NSObject, NSApplicationDelegate, NSWindowRestoration {
       events.retryFailed()
       events.session.activate()
     }
+    func applicationDidResignActive(_ notification: Notification) {
+      events.session.refresh?.resignActive()
+    }
     func application(_ application: NSApplication, open urls: [URL]) {
       for url in urls { _ = AppleSession.handleRedirect(url) }
     }

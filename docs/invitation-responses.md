@@ -141,6 +141,13 @@ separately.
   invitation carries no rule, so the card does not say how the series repeats. The
   `RECURRENCE-ID` must be the only one, without a `RANGE`, the same timed or all-day
   type as the start and in a readable time zone, with no `RRULE`, `RDATE` or `EXDATE`.
+  A response saved before [#4717](https://github.com/unwired-dev/product/issues/4717) may
+  hold that time misread as UTC, so every client matches it by the wall-clock time of the
+  `RECURRENCE-ID`. The Swift clients also match it by the message it answered.
+  Swift builds from before then saved the right time without marking it, and the record alone
+  can't tell which it holds. Such a response reads as unanswered when its invitation arrives
+  again as another message, and it can match another meeting of the series on the same day
+  whose clock time differs by exactly the zone's offset.
 - An update that names one meeting with its `RECURRENCE-ID` but also carries a
   readable weekly series' `RRULE`
   ([#1875](https://github.com/unwired-dev/product/issues/1875)) doesn't say which

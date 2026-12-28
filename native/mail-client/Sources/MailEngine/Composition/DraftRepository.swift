@@ -523,6 +523,17 @@ struct Recovery: Codable {
     for editor in editors { editor.value?.follow(original, to: copy) }
   }
 
+  /// Fetches the Drafts of other devices and publishes this device's own. After a failure, the
+  /// local Drafts stay until the next request.
+  package func requestSync() {
+    guard automaticSync else { return }
+    Task {
+      // iOS can suspend the app during a pass, which then fails. A request must not join that pass.
+      _ = await synchronizing?.result
+      try? await synchronize()
+    }
+  }
+
   func scheduleSync() {
     guard automaticSync else { return }
     scheduled?.cancel()
