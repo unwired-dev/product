@@ -1455,6 +1455,27 @@ private let sender = Draft.Sender(
     #expect(second.changed && vault.recovery.count == 1)
   }
 
+  // The cleanup of an undone edit leaves the shared record to the other window, also on activation.
+  @Test(.hangLimit, arguments: [false, true]) @MainActor
+  func aSaveAfterAnUndoAndARetryKeepsSharedText(typed: Bool) async throws {
+    let vault = DeliveryFixture()
+    let (_, first, second) = try await twoWindows(vault)
+    for window in [second, first] {
+      try edit(window, "Shared")
+      try await window.checkpoint()
+    }
+    try edit(first, first.base.subject)
+    if typed { first.collectText = { try? edit(first, "Typed") } }
+    try await first.retryAutosave()
+    #expect(first.changed == typed)
+    // Longer than an autosave takes.
+    try await Task.sleep(for: .seconds(2.5))
+    try edit(first, "Different")
+    _ = try await first.save()
+    #expect(try await recovered(vault) == ["Shared"])
+    #expect(second.changed)
+  }
+
   // Both windows typed a recorded text that is gone, so nothing is left to protect.
   @Test(.hangLimit) @MainActor func aRetryWritesWhenTheSharedRecordIsGone() async throws {
     let vault = DeliveryFixture()

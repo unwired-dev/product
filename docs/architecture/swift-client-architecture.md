@@ -1593,8 +1593,8 @@ edit every two seconds in the encrypted local recovery journal. Call
 `checkpoint()` on foreground return to retry a refused write. On the Mac,
 `RefreshCoordinator.becomeActive()` retries every open composer and includes text
 that only its editor holds. An autosave that is still due for an unsaved edit
-writes that text itself, as after typing. A retry has no new typing, so it writes
-only when the Draft has no recovery record or that record is the window's own. It
+writes that text itself, as after typing. After an undo, the due autosave first
+does its usual cleanup. A retry has no new typing, so it writes only when the Draft has no recovery record or that record is the window's own. It
 leaves its own record alone while another open window of the Draft has typed the
 same text, also after a move to a conflict copy. When storage keeps a record but
 its reply is lost, the window looks for that record before its next write, Save or
