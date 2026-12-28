@@ -408,7 +408,8 @@
       try await worker.reader(remaining, in: observing)
     }
     // The window's own attempt is the one that finds the mailbox offline.
-    try await waitUntil { await provider.requests == 1 }
+    try await waitUntil { await provider.requests >= 1 }
+    #expect(await provider.requests == 1)
     try await worker.reconnect()
     #expect(await provider.effects == 1)
   }
@@ -853,6 +854,51 @@
     #expect(inbox.snapshot?.rows.map(\.id) == listed.map(\.id))
     try await supersede("1") { scene.retire() }
     #expect(inbox.selection == nil)
+  }
+
+  // Go to Inbox can come before the first snapshot, when the notification has started no lookup.
+  // From a composer, it waits for the composer to close.
+  @Test(.hangLimit, arguments: [(false, false), (true, false), (true, true)]) @MainActor
+  func navigationBeforeTheFirstSnapshotEndsANotification(
+    superseded: Bool, composing: Bool
+  ) async throws {
+    let store = Gmail(count: 3)
+    let worker = await store.worker()
+    try await worker.refresh()
+    let scene = MobileScene(
+      connections: [
+        InboxConnection(address: "a@example.org", worker: worker, readOnOpen: .immediately) {}
+      ],
+      drafts: DraftRepository(DraftFixture()), outbox: nil, catalog: InterfaceCatalog())
+    let inbox = scene.inbox
+    scene.receive(
+      .message(
+        account: "account", connection: store.scope.connection.id, epoch: "1", message: "2"))
+    if composing {
+      scene.open()
+      try await waitUntil { !scene.opening }
+      try #require(scene.composer).editor.mount()
+    }
+    if superseded { scene.navigate(.inbox) }
+    #expect(scene.inbox === inbox && inbox.snapshot == nil && scene.revealTask == nil)
+    let observing = Task { await inbox.observe(profile: "personal") }
+    defer { observing.cancel() }
+    try await waitUntil { inbox.snapshot != nil }
+    scene.loaded()
+    #expect(inbox.selection?.message == (superseded ? nil : "2"))
+    #expect(!scene.failure && scene.revealTask == nil)
+    if composing {
+      try await waitUntil { scene.composer?.closed != false }
+      scene.finishNavigation()
+    }
+    // A message the person opens is read, so the superseded one had its chance to be.
+    if superseded { inbox.select(inbox.snapshot?.rows.first { $0.message.id == "1" }?.id) }
+    let opened = superseded ? "1" : "2"
+    try await waitUntil { await !store.state(opened).contains("UNREAD") }
+    try await waitUntil { !inbox.saving && inbox.snapshot?.pending == 0 }
+    #expect(await store.requests == 1)
+    #expect(await store.state("2").contains("UNREAD") == superseded)
+    #expect(inbox.selection?.message == opened && !scene.failure)
   }
 
   @Test @MainActor func targetedLinksResolveProfilesBeforeMailboxSelection() throws {

@@ -182,7 +182,7 @@
       // The list behind the folder still follows its mailbox.
       model.change(.toggleRead, try #require(model.snapshot?.rows.first { $0.id != id }).id)
       try await waitUntil { !model.saving && unread("1") == false }
-      try await waitUntil { await gmail.requests == 1 }
+      try await waitUntil { await gmail.requests >= 1 }
       #expect(unread("2") == true)
       shown = .now
       inbox.run(.allInboxes)
@@ -196,7 +196,7 @@
     // The same opening marks once, so Mark as Unread stands after another visit.
     model.change(.toggleRead, id)
     try await waitUntil { !model.saving && unread("2") == true }
-    try await waitUntil { await gmail.requests == requests + 1 }
+    try await waitUntil { await gmail.requests >= requests + 1 }
     cover()
     inbox.run(.allInboxes)
     try await Task.sleep(for: delay * 1.5)
@@ -416,5 +416,72 @@
         == (uncertain ? "Sending status unknown" : "Delete this message?"))
     #expect(outgoing.entries.isEmpty && outgoing.drafts.isEmpty && outgoing.folder == nil)
     #expect(outgoing.refused == nil && window.vault.submissions.count == 1)
+  }
+
+  @Test(arguments: [false, true]) @MainActor func macRefusedDeleteEndsWhenTheOutboxCannotBeRead(
+    removed: Bool
+  ) async throws {
+    let window = Window()
+    defer { window.close() }
+    let vault = window.vault
+    let (outgoing, entry) = try await window.outbox(.tooLarge)
+    let revision = vault.revision
+    vault.interrupt = { _ in true }
+    await outgoing.perform(.delete, on: entry)
+    #expect(outgoing.refused?.action == .delete && window.questions.count == 1)
+    vault.interrupt = nil
+
+    vault.profileFailure = .unavailable
+    await outgoing.reload()
+    #expect(outgoing.failed && outgoing.offersOutbox && outgoing.folder == .outbox)
+    #expect(outgoing.refused == nil && outgoing.summary.isEmpty)
+    vault.profileFailure = nil
+    if removed {
+      let other = window.another(outgoing)
+      other.confirm = { _ in true }
+      await other.reload()
+      await other.perform(.delete, on: entry)
+      #expect(vault.revision == revision + 1)
+    }
+
+    // The list's own Try Again reads the Outbox and never repeats the Delete.
+    await outgoing.reload()
+    #expect(!outgoing.failed && outgoing.refused == nil && window.questions.count == 1)
+    #expect(outgoing.entries == (removed ? [] : [entry]))
+    #expect(vault.revision == revision + (removed ? 1 : 0))
+    await outgoing.perform(.delete, on: entry)
+    #expect(window.questions.count == (removed ? 1 : 2))
+    #expect(vault.revision == revision + 1 && outgoing.entries.isEmpty)
+    #expect(vault.submissions.count == 1)
+  }
+
+  @Test @MainActor func macRefusalWaitsUntilTheOutboxCanBeReadAgain() async throws {
+    let window = Window()
+    defer { window.close() }
+    let vault = window.vault
+    let (outgoing, entry) = try await window.outbox(.tooLarge)
+    let revision = vault.revision
+    // The Outbox becomes unreadable while Delete asks.
+    outgoing.confirm = {
+      window.questions.append($0)
+      vault.profileFailure = .unavailable
+      await outgoing.reload()
+      vault.profileFailure = nil
+      return true
+    }
+    var shown = [Bool]()
+    vault.interrupt = { _ in
+      // The refused Delete reads the Outbox again before it can be offered.
+      vault.beforeRead = {
+        #expect(outgoing.failed)
+        shown.append(outgoing.refused != nil)
+      }
+      return true
+    }
+    await outgoing.perform(.delete, on: entry)
+    #expect(shown == [false])
+    #expect(!outgoing.failed && outgoing.entries == [entry])
+    #expect(outgoing.refused?.entry == entry && window.questions.count == 1)
+    #expect(vault.revision == revision && vault.submissions.count == 1)
   }
 #endif

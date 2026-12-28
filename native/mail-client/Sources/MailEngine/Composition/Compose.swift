@@ -122,7 +122,7 @@ extension Draft {
 }
 
 extension Draft.Sender {
-  private static func recipients(_ text: String) -> [Draft.Recipient] {
+  static func recipients(_ text: String) -> [Draft.Recipient] {
     guard let text = MIMEHeaders.unfolded(text) else { return [] }
     return Draft.Recipient.split(text).compactMap {
       Draft.Recipient.parse($0.replacing(#/^\s*(?:"(?:\\.|[^"\\])*"\s*|[^"<>@:]*):/#, with: ""))

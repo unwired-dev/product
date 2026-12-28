@@ -1083,14 +1083,21 @@ import Observation
 
   func move(_ id: MailboxProjection.ID, to target: SearchCoordinator.MoveTarget) {
     guard canChange, snapshot?.row(id) != nil else { return }
+    let report = reject
     apply(.move(target.folder), to: id, preview: { $0.removing(id) }) { window in
-      try await window.move(id, to: target)
+      try await window.move(id, to: target, report: { report(id.thread.scope) })
     }
   }
 
   func restore() {
     guard canUndo else { return }
-    apply { try await $0.undo() }
+    let report = reject
+    apply { try await $0.undo(report: report) }
+  }
+
+  /// Tells this window that a mailbox refused a change, whichever list it shows by then.
+  private var reject: @Sendable (MailboxScope) -> Void {
+    { [weak notices] scope in Task { @MainActor in notices?.reject(scope) } }
   }
 
   private func apply(
@@ -1212,6 +1219,8 @@ import Observation
   let id: MailboxProjection.ID
   fileprivate(set) var row: MailboxProjection.Row
   fileprivate(set) var presentation: MessageReader?
+  /// Whom the message names in To and Cc, once it was read. They stay while its body is away.
+  fileprivate(set) var recipients: (to: [String], cc: [String])?
   fileprivate(set) var body: ReaderBody?
   fileprivate(set) var failed = false
   /// Counts reads of the message, so its views retry what an outdated reader refused.
@@ -1259,6 +1268,7 @@ import Observation
 
   fileprivate func show(_ body: ReaderBody, within budget: SharedImageBudget) {
     release()
+    recipients = body.recipients
     full = body
     if fallback { self.body = body } else { admit(within: budget) }
   }

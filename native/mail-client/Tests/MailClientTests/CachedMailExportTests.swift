@@ -125,7 +125,8 @@ actor OfflineMail: MailboxStore, MailExportSource {
   let bodies: [String: String]
   var revision = 1
   var change = false
-  var locked = false
+  // A destination that locks the device during a write cannot wait for this actor.
+  private let locked = Mutex(false)
 
   init(_ source: MobileMailbox) throws {
     self.source = source
@@ -158,9 +159,9 @@ actor OfflineMail: MailboxStore, MailExportSource {
   }
 
   func changeDuringExport() { change = true }
-  func lock(_ locked: Bool) { self.locked = locked }
+  nonisolated func lock(_ locked: Bool) { self.locked.withLock { $0 = locked } }
   func exportSnapshot() throws -> (address: String, snapshot: MailboxDocument) {
-    if locked { throw MailboxFailure.locked }
+    if locked.withLock({ $0 }) { throw MailboxFailure.locked }
     return (
       source.address,
       .init(revision: .init(scope: scope, number: revision), document: document, cacheOnly: true)
@@ -168,7 +169,7 @@ actor OfflineMail: MailboxStore, MailExportSource {
   }
 
   func exportBody(id: String) throws -> String? {
-    if locked { throw MailboxFailure.locked }
+    if locked.withLock({ $0 }) { throw MailboxFailure.locked }
     if change { revision += 1 }
     return id == "132" ? bodies[id] : nil
   }
@@ -402,7 +403,7 @@ private struct FullDisk: MailExportDestination {
   let waits = Mutex(0)
   let unlocked: @Sendable () async throws -> Void = {
     waits.withLock { $0 += 1 }
-    await mail.first.lock(false)
+    mail.first.lock(false)
   }
   try await withDocuments { documents in
     let (_, summary) = try await LocalMailExport.save(
@@ -424,12 +425,12 @@ private struct FullDisk: MailExportDestination {
 @Test func anExportWaitsWhenTheDeviceLocksBeforeItsFirstFile() async throws {
   let mail = try SavedMail()
   let selected = Set(try await CachedMailExport.mailboxes(in: mail.workers).map(\.id))
-  await mail.second.lock(true)
+  mail.second.lock(true)
   try await withDocuments { documents in
     let (_, summary) = try await LocalMailExport.save(in: documents) { output in
       try await CachedMailExport.write(
         account: mail.account, workers: mail.workers, selected: selected, to: output,
-        unlocked: { await mail.second.lock(false) })
+        unlocked: { mail.second.lock(false) })
     }
     #expect(summary.complete && summary.messages == 19)
   }
@@ -454,12 +455,7 @@ private final class LockingDisk: MailExportDestination {
         let first = !$0; $0 = true; return first
       })
     {
-      let done = DispatchSemaphore(value: 0)
-      Task.detached { [mail] in
-        await mail.lock(true)
-        done.signal()
-      }
-      done.wait()
+      mail.lock(true)
       throw CocoaError(.fileWriteNoPermission)
     }
     try base.write(bytes, as: file)

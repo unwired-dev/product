@@ -34,13 +34,14 @@ public enum MacRecoveryFixture: String, Sendable {
       let date = Calendar.current.date(bySettingHour: 8, minute: minute, second: 0, of: .now)
       let row: [String: Any] = [
         "id": id, "threadId": id, "sender": sender, "address": address, "subject": subject,
-        "recipients": ["Mara Novak"], "preview": text,
+        "preview": text,
         "receivedAt": (date ?? .now).ISO8601Format(), "unread": false, "labels": ["INBOX"],
       ]
       rows.append(row)
       bodies[id] = try json([
         "version": 2, "id": id, "html": "<p>\(text)</p>", "text": text,
-        "headers": ["from": address, "to": fixture.address], "attachments": [String](),
+        "headers": ["from": address, "to": "Mara Novak <\(fixture.address)>"],
+        "attachments": [String](),
       ])
       return row
     }

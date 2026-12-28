@@ -33,6 +33,7 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   private(set) var labelReads = 0
   private(set) var profileReads = 0
   private(set) var pages = [Int]()
+  private(set) var pageTimes = [ContinuousClock.Instant]()
   private(set) var effects = 0
   private(set) var requests = 0
   private(set) var mailboxReads = 0
@@ -188,6 +189,13 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   private var onceRead: (@Sendable () async -> Void)?
   func duringRead(_ action: @Sendable @escaping () async -> Void) { onceRead = action }
 
+  /// Runs `save` during the next read after `earlier` others, so that its commit overtakes it.
+  func overtakeRead(after earlier: Int, by save: @escaping @Sendable () async -> Void) {
+    duringRead { [self] in
+      if earlier == 0 { await save() } else { await overtakeRead(after: earlier - 1, by: save) }
+    }
+  }
+
   private func stored() throws(MailboxFailure) -> MailboxDocument {
     // Locked storage says so even to a read that was cancelled meanwhile.
     guard !locked else { throw .locked }
@@ -246,11 +254,16 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
     document: String, expectedRevision: MailboxRevision, segments: [String: String],
     keep: Set<String>
   ) async throws(MailboxFailure) -> MailboxRevision {
+    if overtaking > 0 { overtaking -= 1; revision += 1 }
     let next = try await commit(document: document, expectedRevision: expectedRevision)
     files.merge(segments) { _, new in new }
     files = files.filter { keep.contains($0.key) }
     return next
   }
+
+  // Something else saves just before each of the next history commits.
+  private var overtaking = 0
+  func overtakeHistory(_ count: Int) { overtaking = count }
 
   func interrupt(at offset: Int) { stopped = offset }
   func failCommit() { rejectCommit = true }
@@ -421,6 +434,7 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
       let start = try number(token ?? "0")
       if label == nil {
         pages.append(start)
+        pageTimes.append(.now)
         let action = onPage
         onPage = nil
         await action?()
@@ -1081,7 +1095,8 @@ func aPushThatReplacesTheRuntimeKeepsItInTheForeground(suspended: Bool) async th
   }
   try await waitUntil { vault.submissions.count == 1 }
   try await waitUntil { await shown.pages.last == 100 }
-  try await waitUntil { await returned.labelReads == 1 }
+  try await waitUntil { await returned.labelReads >= 1 }
+  #expect(await returned.labelReads == 1)
   #expect(new.active)
 }
 

@@ -708,7 +708,7 @@ func tryAgainSharesTheResultOfAPassUnderWay(automatic: Bool) async throws {
   await other.failWrites(1)
   let row = try #require(list.snapshot?.rows.first { $0.id.thread.scope == other.scope })
   list.change(.archive, row.id)
-  try await waitUntil { await other.requests == 1 }
+  try await waitUntil { await other.requests >= 1 }
   try await waitFor { !list.saving }
   let reads = await other.labelReads
   let pages = await other.pages
@@ -880,7 +880,8 @@ func tryAgainSharesTheResultOfAPassUnderWay(automatic: Bool) async throws {
   #expect(try #require(await kept[0].savedInbox().coverage.synchronizedAt) > updated)
   try await waitUntil { await store.pages.last == 100 }
   try await waitUntil { await running.pages.last == 100 }
-  try await waitUntil { await changed.labelReads == 1 }
+  try await waitUntil { await changed.labelReads >= 1 }
+  #expect(await changed.labelReads == 1)
   // History that stopped waits for its own attempt.
   #expect(await stopped.pages == pages)
   // The other failure stays reported without another request.
@@ -1217,6 +1218,34 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
   try await worker.scheduledRefresh()
   #expect(try await !worker.backfillStep())
   try await waitFor { list.snapshot?.syncStatus == .idle }
+}
+
+@Test(.hangLimit) @MainActor func conflictingSavesDelayHistoryWithoutAFailure() async throws {
+  let store = Gmail(count: 250)
+  let worker = await store.worker()
+  try await worker.refresh(allowBackfill: { false })
+  // A step tries three times, so three steps fail and the fourth succeeds.
+  await store.overtakeHistory(10)
+  await #expect(throws: MailboxFailure.conflict) { try await worker.backfillStep() }
+  let waiting = await worker.savedInbox().coverage
+  #expect(waiting.syncFailure == nil && !waiting.paused)
+  let id = store.scope.connection.id
+  let runtime = RefreshCoordinator(
+    outbox: DeliveryFixture().reopen(), workers: [worker],
+    hold: { _ in false }, release: {}, route: { _ in nil }, reconcile: { _ in },
+    retryDelay: .milliseconds(100))
+  defer { runtime.retire() }
+  await runtime.resumeDelivery(foreground: true)
+  await runtime.retry(id)
+  #expect(runtime.progress[id]?.syncFailure == nil && runtime.progress[id]?.paused == false)
+  try await waitUntil { await worker.savedInbox().coverage.complete }
+  #expect(await store.pages == Array(repeating: 0, count: 11) + [100, 200])
+  // The runtime's two failed steps end with requests 5 and 8. It waits longer after the second.
+  let times = await store.pageTimes
+  #expect(times[6] - times[5] >= .milliseconds(100))
+  #expect(times[9] - times[8] >= .milliseconds(200))
+  #expect(await worker.savedInbox().coverage.downloaded == 250)
+  #expect(await worker.reportedFailure == nil)
 }
 
 @Test(.hangLimit, arguments: [MailboxFailure.locked, .unavailable])
@@ -2060,6 +2089,83 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
   #expect(await gmail.state("1") == ["SPAM"])
   #expect(await gmail.state("2") == ["Label_1"])
   await window.close()
+}
+
+// #4792: the refresh saves the move after Not Spam found the message still in Spam. Undo does not
+// reverse a move that another client made.
+@Test(arguments: [2, 3], ["Label_1", "TRASH", "INBOX"]) func notSpamLeavesMailMovedWhileItIsSent(
+  earlierReads: Int, destination: String
+) async throws {
+  let gmail = Gmail(count: 1)
+  let worker = await gmail.worker()
+  try await worker.refresh()
+  await gmail.change(["1"], to: ["SPAM"], event: "labelsAdded")
+  try await open(.spam, on: worker)
+  try await worker.refresh()
+  let window = try SearchCoordinator(
+    account: gmail.scope.account, profile: "personal", workers: [worker])
+  let row = try #require(try await window.project(.unified(.spam)).rows.first)
+  try await window.select([row.id])
+  #expect(try await window.apply(.restore).changed == 1)
+  await gmail.overtakeRead(after: earlierReads) {
+    await gmail.change(["1"], to: [destination], event: "labelsRemoved")
+    do { try await worker.refresh() } catch { Issue.record(error) }
+  }
+  try await worker.reconnect()
+  #expect(await gmail.state("1") == [destination])
+  _ = try? await window.undo()
+  try await worker.reconnect()
+  await window.close()
+  #expect(await gmail.state("1") == [destination])
+}
+
+@Test(arguments: [2, 3]) func undoOfNotSpamLeavesMailMovedWhileItIsSent(earlierReads: Int)
+  async throws
+{
+  let gmail = Gmail(count: 1)
+  let worker = await gmail.worker()
+  try await worker.refresh()
+  await gmail.change(["1"], to: ["SPAM"], event: "labelsAdded")
+  try await open(.spam, on: worker)
+  try await worker.refresh()
+  let window = try SearchCoordinator(
+    account: gmail.scope.account, profile: "personal", workers: [worker])
+  let row = try #require(try await window.project(.unified(.spam)).rows.first)
+  try await window.select([row.id])
+  #expect(try await window.apply(.restore).changed == 1)
+  try await worker.reconnect()
+  #expect(await gmail.state("1") == ["INBOX"])
+  #expect(try await window.undo().changed == 1)
+  await gmail.overtakeRead(after: earlierReads) {
+    await gmail.change(["1"], to: ["Label_1"], event: "labelsRemoved")
+    do { try await worker.refresh() } catch { Issue.record(error) }
+  }
+  try await worker.reconnect()
+  await window.close()
+  #expect(await gmail.state("1") == ["Label_1"])
+  #expect(try await worker.read().1.pending?.isEmpty != false)
+}
+
+@Test(arguments: [2, 3]) func spamLeavesMailThatBecomesADraftWhileItIsSent(earlierReads: Int)
+  async throws
+{
+  let gmail = Gmail(count: 1)
+  let worker = await gmail.worker()
+  try await worker.refresh()
+  let window = try SearchCoordinator(
+    account: gmail.scope.account, profile: "personal", workers: [worker])
+  let row = try #require(try await window.project(.inboxes).rows.first)
+  try await window.select([row.id])
+  #expect(try await window.apply(.spam).changed == 1)
+  await gmail.overtakeRead(after: earlierReads) {
+    await gmail.change(["1"], to: ["DRAFT"], event: "labelsAdded")
+    do { try await worker.refresh() } catch { Issue.record(error) }
+  }
+  try await worker.reconnect()
+  await window.close()
+  #expect(await gmail.effects == 0)
+  #expect(await gmail.state("1") == ["DRAFT"])
+  #expect(try await worker.read().1.pending?.isEmpty != false)
 }
 
 @Test(arguments: [3, 30] as [UInt32]) func imapNotSpamUndoLeavesMailAnotherClientMoved(
@@ -3663,12 +3769,15 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
     await inbox.model.synchronize([home])
     #expect(!inbox.model.actionFailed && !inbox.model.confirmsChange)
 
-    // A refusal that arrives during Refresh stays reported until the next one.
+    // A refusal that arrives during Refresh stays reported until the next one. The first restore
+    // is reported while it is still being sent. Wait for that to end, or it also sends the second.
+    try await worker.reconnect()
     await gmail.failWrites(1)
     inbox.run(.nextMessage)
     inbox.run(.restore)
-    try await waitUntil { await gmail.requests == 2 }
+    try await waitUntil { await gmail.requests >= 2 }
     try await waitFor { !inbox.model.saving }
+    #expect(await gmail.requests == 2)
     await gmail.failWrite(GmailReply(status: 400, body: ""))
     let online = InboxConnection(address: "home@example.org", worker: worker) {
       try? await worker.scheduledRefresh { true }

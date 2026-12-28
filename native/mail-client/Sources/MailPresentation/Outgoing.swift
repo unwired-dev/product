@@ -46,10 +46,15 @@ import SwiftUI
       selection = nil
       emptied = false
       coversReader?(folder != nil)
+      if folder == .drafts { outbox.repository.requestSync() }
     }
   }
   var selection: Draft.ID?
-  private(set) var refused: (entry: OutboxEntry, action: Action)?
+  private var refusal: (entry: OutboxEntry, action: Action)?
+  /// The action that storage refused. Its Try Again needs the message in the list.
+  var refused: (entry: OutboxEntry, action: Action)? {
+    refusal.flatMap { entries.contains($0.entry) ? $0 : nil }
+  }
   private(set) var working = Set<Draft.ID>()
   private(set) var failed = false
   /// Whether a read has settled. Nothing can be counted before.
@@ -117,7 +122,7 @@ import SwiftUI
       nextReminder = self.reminders.values.filter { !overdue($0) }.map(\.due).min()
       notificationsOff = !allowed
       entries = pending
-      if let refused, !pending.contains(refused.entry) { self.refused = nil }
+      if refused == nil { refusal = nil }
       if pending.isEmpty && folder == .outbox && !outbox.retrying {
         if covered { emptied = true } else { leaveOutbox() }
       }
@@ -130,8 +135,7 @@ import SwiftUI
       reminders = [:]
       nextReminder = nil
       entries = []
-      // Its message is not listed, so its Try Again would do nothing.
-      refused = nil
+      refusal = nil
       failed = true
       settled = true
     }
@@ -167,7 +171,7 @@ import SwiftUI
     guard actions(entry).contains(action), entries.contains(entry),
       working.insert(entry.id).inserted
     else { return }
-    refused = nil
+    refusal = nil
     if let question = question(action, entry), await !confirm(question) {
       working.remove(entry.id)
       return
@@ -192,7 +196,7 @@ import SwiftUI
         try await outbox.delete(
           entry, profile: profile, acknowledgingUnknown: uncertain)
       }
-    } catch { refused = (entry, action) }
+    } catch { refusal = (entry, action) }
     working.remove(entry.id)
     await reload()
   }

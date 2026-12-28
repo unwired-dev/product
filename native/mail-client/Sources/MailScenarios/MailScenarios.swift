@@ -211,6 +211,7 @@ public struct PilotTrace: Decodable, Sendable {
       return calendar.date(
         bySettingHour: even ? 9 : 8, minute: even ? 41 : 12, second: 0, of: day ?? today) ?? today
     }
+    let address = (fixture ?? .personal).address
     for index in 0..<messages {
       let id = messageID(index)
       let (sender, subject, text) = examples[index % examples.count]
@@ -220,26 +221,23 @@ public struct PilotTrace: Decodable, Sendable {
         "id": id, "threadId": index == 1 ? "original" : id, "sender": sender,
         "address": index == 1 ? "ana.kovac@gmail.com" : "sender\(index)@example.test",
         "subject": index < examples.count ? subject : "\(subject) (\(index))",
-        "recipients": ["Mara Novak", "Jonas Weber"], "preview": text,
+        "preview": text,
         "receivedAt": date.ISO8601Format(), "unread": unread,
         "labels": (unread ? ["INBOX", "UNREAD"] : ["INBOX"])
           + (fixture == .personal && designTravelIDs.contains(id) ? [MacInboxFixture.travel] : []),
       ])
       let html = index == 1 ? letter : "<p>\(text)</p>"
-      var body: [String: Any] = [
+      let body: [String: Any] = [
         "version": 2, "id": id, "html": html,
         "text": index == 1 ? paragraphs.joined(separator: "\n\n") : text,
-      ]
-      if let fixture {
-        // The populated frames show attachments on Tomáš's and Lukas's messages.
-        if [0, 6].contains(index) { rows[rows.count - 1]["attachment"] = true }
-        body["headers"] = [
+        "headers": [
           "from": index == 1 ? "Ana Kovač <ana.kovac@gmail.com>" : "sender\(index)@example.test",
-          "to": index == 1
-            ? "\(fixture.address), Jonas Weber <jonas@example.test>" : fixture.address,
-        ]
-        body["attachments"] = [String]()
-      }
+          "to": "Mara Novak <\(address)>, Jonas Weber <jonas@example.test>",
+        ],
+        "attachments": [String](),
+      ]
+      // The populated frames show attachments on Tomáš's and Lukas's messages.
+      if fixture != nil, [0, 6].contains(index) { rows[rows.count - 1]["attachment"] = true }
       bodies[id] = try json(body)
     }
     if let fixture { return (try fixture.document(rows), bodies) }

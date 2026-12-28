@@ -109,13 +109,12 @@ combines two techniques.
 
 After [setup](#build-and-test-fast), run it from the repository root with
 the two examples that cover the gate and the refusal separately.
-Check the names in the results. Swift can exit successfully with
-`No matching test cases were run`.
+Check that all three names are under `Ran`: the command fails only when
+nothing ran, not when one of the names matches no test.
 
 ```sh
-mise exec -- zsh scripts/with-native-build-lock.zsh swift test \
-  --package-path native/mail-client --force-resolved-versions \
-  --filter 'markAsUnreadOutlivesTheReadItReverses|reselectingKeepsMarkAsUnread|refusedReadKeepsTheNoticeAndUndo'
+mise exec -- zsh scripts/test-mail-client.zsh \
+  'markAsUnreadOutlivesTheReadItReverses|reselectingKeepsMarkAsUnread|refusedReadKeepsTheNoticeAndUndo'
 ```
 
 ### Choose the fixture for the risk
@@ -183,6 +182,8 @@ API you reach for is the current one.
 - **Waiting in tests:** await a stream, continuation or task, or poll with
   `waitUntil`, which ends the test at a deadline. A fixed sleep only proves that
   nothing changes, and a comment says so.
+  Wait for a request counter with `>=`, because a retry can pass an exact value between two checks,
+  and then check the exact count.
   In `MailClientTests`, limit a test that could hang with `.hangLimit`, not a
   shorter time limit: its clock also counts the tests that run beside it. Make
   sure that no slower app timer can pass the test within that limit.
@@ -292,7 +293,15 @@ Run from the repository root and wrap each command in
   Copy it first with `cp native/private-inbox/Package.resolved native/mail-client/`
   or generate the pilot project. Without it, `--force-resolved-versions` fails.
 - **Compile check:** `swift build --package-path <package> --build-tests --force-resolved-versions`
-- **One test:** `swift test --package-path <package> --force-resolved-versions --filter <name>`
+- **One mail-client test:** `mise exec -- zsh scripts/test-mail-client.zsh <filter>`.
+  It takes the build lock itself. The filter is a regular expression, as in
+  `swift test --filter`. After Swift's own output it lists the tests that ran and,
+  under `Skipped …, not evidence`, those that were skipped or cancelled. It exits
+  nonzero when a build or test fails, and when no Swift Testing case ran. It does
+  not count XCTest cases, which this package has none of.
+- **One test in another package:** `swift test --package-path <package> --force-resolved-versions --filter <name>`.
+  This exits 0 even when it prints `No matching test cases were run` or skips every
+  match, so look for a line saying that the named test passed.
 - **iOS-only code:** `swift build` compiles for macOS only. Code under
   `#if os(iOS)` and iOS deprecations reach the compiler only in an iOS build:
   - App code: the `UnwiredMobile` build from the
