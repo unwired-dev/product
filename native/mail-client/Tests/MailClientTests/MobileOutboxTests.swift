@@ -259,19 +259,29 @@ func theMobileOutboxAsksBeforeItRepeatsAnUncertainMessage(_ action: Outgoing.Act
   // An offline fetch keeps what this device has, and the next activation tries again.
   try elsewhere("activation")
   let (offline, fail) = AsyncStream.makeStream(of: Void.self)
+  let (retry, succeed) = AsyncStream.makeStream(of: Void.self)
   var pulling = false
+  var retrying = false
   vault.beforePull = {
     pulling = true
     for await _ in offline { break }
+    vault.beforePull = {
+      retrying = true
+      for await _ in retry { break }
+    }
     throw DraftFailure.unavailable
   }
   await runtime.resumeDelivery(foreground: true)
   _ = await runtime.handleWake(.foreground)
   try await waitUntil { pulling }
-  #expect(subjects() == ["local"])
   // This activation comes before the pass that a suspension interrupted has failed.
   _ = await runtime.handleWake(.foreground)
   fail.yield()
+  // The retry pulls only after the failed pass has ended.
+  try await waitUntil { retrying }
+  await outgoing.reload()
+  #expect(subjects() == ["local"])
+  succeed.yield()
   try await waitUntil { subjects() == ["local", "activation"] }
 
   try elsewhere("opening")
