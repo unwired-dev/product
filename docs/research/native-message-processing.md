@@ -126,26 +126,32 @@ construction rules ([HTMLParser][adapter]), tokenizes CSS by CSS Syntax
 corrupt memory. The cost is that this repository owns the parser. A change of
 the rules in [html-sanitizer.ts][reader] must be ported while both readers ship.
 
-[A recorded corpus][parity] holds the reader cases, the 584 CSS probes and
-underline cases: 838 inputs with the Swift reader's output, which a test
-requires to stay the same. It records whether the message shows formatted, its
-text, markup, media rules, ordered links and remote images. On 2026-12-28 each
-output was compared with [html-sanitizer.ts][reader], ignoring only how each app
-marks blocked images and names its link attributes. The probes give the same
-400 formatted and 184 fallback decisions. One probe writes a font
-size as `1e-09px` instead of `1e-9px`. Compare again before
-recording new output. Swift differs in these cases:
+[A recorded corpus][parity] holds 892 inputs with the Swift reader's output,
+which a test requires to stay the same: reader cases, the 584 CSS probes and
+underline cases. It records whether the message shows formatted, its text,
+markup, media rules, ordered links and remote images.
+
+On 2026-12-28 both readers ran on 907 inputs: those 892 and 15 reader cases
+too long to record. They include every input that the reader, reader regression
+and remote content tests pass to `sanitizeHtml`, today and at `679c5cc53`, so
+the 270 cases above are among them. Markup, media rules, links and remote
+images were compared, ignoring how each app marks blocked images and names its
+link attributes. The probes give the same 400 formatted and 184 fallback
+decisions. One probe writes a font size as `1e-09px` instead of `1e-9px`.
+Compare again before recording new output. Swift differs in these cases:
 
 - HTML over 256 KiB, 40,000 nodes or 2,000 open elements is refused whole. The
   maintained reader accepts deeper nesting and cuts it at WebKit's depth of 512.
 - A message whose only content is inline images that did not arrive stays plain
-  text instead of a page of empty boxes. This applies to 20 inputs.
+  text instead of a page of empty boxes. This applies to 23 inputs.
 - A layout over the work limits, such as a table with a million columns in a
   fixed-width box, shows as the message's visible text, without links.
 - A `mailto:` link without a recipient, such as `mailto:?subject=News`, shows as
   plain text, as it did before #4749.
 - A link or image whose host is invalid, such as `:443:443`, is dropped, and so
   is an inline image whose Content-ID contains spaces or markup.
+- A missing inline image's description has a space on each side, so it stays
+  apart from the text around it.
 - A missing inline image without a description leaves nothing behind. The
   maintained reader draws a placeholder in its place.
 - The plain text joins repeated spaces and leaves out a paragraph that holds only

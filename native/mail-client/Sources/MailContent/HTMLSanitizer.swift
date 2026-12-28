@@ -16,6 +16,8 @@ struct SanitizedHTML {
   var remoteImages: [String] = []
   /// Each visible Content-ID image in document order.
   var inlineImages: [String] = []
+  /// Whether the sender's text or a description can be read, not only a list's bullets.
+  var hasText = false
 
   struct Refused: Error {}
 }
@@ -233,6 +235,7 @@ extension SanitizedHTML {
     }
     markup = result.pieces.map(\.text).joined()
     paragraphs = result.paragraphs
+    hasText = result.hasText
     links = result.links
     remoteImages = result.remoteImages
     inlineImages = result.inlineImages
@@ -429,6 +432,7 @@ private struct Walker {
   private(set) var links: [(runs: [SanitizedHTML.Run], href: String)] = []
   private(set) var remoteImages: [String] = []
   private(set) var inlineImages: [String] = []
+  private(set) var hasText = false
   /// Each element's styles as WebKit receives them.
   private(set) var emitted: [Int: CSSProperties] = [:]
 
@@ -531,6 +535,7 @@ private struct Walker {
   private mutating func read(_ text: String) {
     guard !text.isEmpty else { return }
     paragraph += text
+    if !hasText { hasText = hasVisibleText(text) }
   }
 
   mutating func endParagraph() {
@@ -853,7 +858,7 @@ private struct Walker {
     open(tag, id, style)
     let end = pieces.count
     if isReadable {
-      if name == "li" { read("• ") }
+      if name == "li" { paragraph += "• " }
       if name == "td" || name == "th" { read(" ") }
     }
     try nested(id, underlined: underlined)
@@ -982,11 +987,15 @@ private struct Walker {
       }
       // The app styles the image itself once it loads it.
       var shown = finalStyle(id, style)
-      if shown.retained["width"] == nil,
-        let width = node.attribute("width")?.trimmingCharacters(in: .whitespacesAndNewlines),
-        let share = CSSNumber(width), share.unit == "%", share.amount > 0
-      {
-        shown.override([("width", width)])
+      if shown.retained["width"] == nil {
+        let width = node.attribute("width")?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let number = CSSNumber(pixelLength(width))
+        if let number, number.unit == "%", number.amount > 0 {
+          shown.override([("width", width)])
+        } else if number?.unit != "px", shown.retained["max-width"] != nil {
+          // A maximum sizes the placeholder, not the image.
+          shown.override([("width", "auto")])
+        }
       }
       if !shown.retained.entries.isEmpty {
         write(" data-style=\"\(attributeQuoted(shown.retained.css))\"", styling: true)

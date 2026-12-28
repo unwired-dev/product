@@ -134,7 +134,7 @@ func linksKeepWorkingWithUnencodedCharacters(href: String, opened: String?) thro
   let file = URL(filePath: #filePath).deletingLastPathComponent()
     .appending(path: "../Fixtures/reader-parity.json")
   let cases = try JSONDecoder().decode([Case].self, from: Data(contentsOf: file))
-  #expect(cases.count > 800)
+  #expect(cases.count == 892)
   for expected in cases {
     let (content, _) = try sanitize(expected.html) { _ in [:] }
     #expect(content.markup == expected.markup, "\(expected.html)")
@@ -206,6 +206,11 @@ func aMissingImagesDescriptionReadsAsItsLinkLabel(alt: String, text: String) thr
   "<div style='font-size:0;font:16px'>Secret</div>",
   "<div style='font-size:0;font:16px/x Arial'>Secret</div>",
   "<div style='font:0 Arial;font:16px'>Secret</div>",
+  "<div style='font-size:0;font:16px 123'>Secret</div>",
+  "<div style='font-size:0;font:16px Arial,'>Secret</div>",
+  "<div style='font-size:0;font:16px inherit'>Secret</div>",
+  "<div style='font-size:0;font:16pxArial'>Secret</div>",
+  "<div style='font-size:0;font:italic italic 16px Arial'>Secret</div>",
 ])
 func aHiddenMessageStaysHidden(html: String) {
   let body = readerBody(html: html, text: nil)
@@ -218,7 +223,7 @@ func aHiddenMessageStaysHidden(html: String) {
   ("font-size:0", "font-size:16px", "font-size: 0px"),
   ("font:0px Arial", "font-size:0;font:16px Arial", "font-size: 0px"),
   ("font:0px Arial", "font:bold 16px/1.5 Arial", "font-size: 0px"),
-  ("font:0px Arial", "font:italic 700 16px / 1.5 &quot;A B&quot;, serif", "font-size: 0px"),
+  ("font:0px Arial", "font:italic 700 16px / 1.5 &quot;A B&quot;,\n serif", "font-size: 0px"),
   ("font:0px Arial", "font:initial", "font-size: 0px"),
 ])
 func aHiddenBodyShowsWhatTheSenderShowsAgain(hiding: String, shown: String, box: String) throws {
@@ -234,10 +239,17 @@ func aHiddenBodyShowsWhatTheSenderShowsAgain(hiding: String, shown: String, box:
   #expect(body.plainText == "Plain")
 }
 
+@Test func aSendersBulletIsText() throws {
+  let html = "<a href='https://example.org/'>•</a>"
+  #expect(try #require(readerBody(html: html, text: "Plain").rich).links.map(\.text) == ["•"])
+}
+
 @Test(arguments: [
   ("width='50%'", "width: 50%"), ("width='50%' style='width:80px'", "width: 80px"),
+  ("style='max-width:200px'", "max-width: 200px; width: auto"),
+  ("width='40' style='max-width:200px'", "max-width: 200px"),
 ])
-func aRemoteImageKeepsItsShareOfTheWidth(attributes: String, css: String) throws {
+func aRemoteImageKeepsItsOwnWidth(attributes: String, css: String) throws {
   let html = "<img \(attributes) src='https://example.org/a'>"
   let rich = try #require(readerBody(html: html, text: nil).rich)
   #expect(rich.document.contains(#"data-style="\#(css)""#))

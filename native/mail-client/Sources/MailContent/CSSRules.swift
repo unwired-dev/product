@@ -224,31 +224,63 @@ let tableDisplays = [
   "tr": "table-row", "td": "table-cell", "th": "table-cell",
 ]
 
-private let fontPrefixes: Set = [
-  "normal", "italic", "oblique", "small-caps", "bold", "bolder", "lighter", "ultra-condensed",
-  "extra-condensed", "condensed", "semi-condensed", "semi-expanded", "expanded", "extra-expanded",
-  "ultra-expanded",
+/// The words before a `font` shorthand's size. Each group is named once, `normal` more often.
+private let fontPrefixes = [
+  ["italic", "oblique"], ["small-caps"], ["bold", "bolder", "lighter"],
+  [
+    "ultra-condensed", "extra-condensed", "condensed", "semi-condensed", "semi-expanded",
+    "expanded", "extra-expanded", "ultra-expanded",
+  ],
 ]
 private let systemFonts: Set = [
   "caption", "icon", "menu", "message-box", "small-caption", "status-bar",
 ]
 
-/// The size in a valid `font` shorthand, which needs a family after it. WebKit ignores the others.
+/// The size in a `font` shorthand WebKit accepts. A doubtful one counts as invalid, so it cannot
+/// show text again that another declaration hides.
 private func shorthandSize(_ font: String) -> String? {
-  let lower = font.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+  let lower = cssWords(font.lowercased()).joined(separator: " ")
   if isWideKeyword(lower) { return lower }
   if systemFonts.contains(lower) { return "medium" }
-  let spaced = lower.replacing(#/\s*\/\s*/#, with: "/")
-  let words = cssWords(spaced).drop {
-    fontPrefixes.contains($0) || Double($0).map { (1...1000).contains($0) } ?? false
-      || $0.hasSuffix("deg")
+  var rest = lower[...]
+  var groups = Set<Int>()
+  var prefixes = 0
+  while let match = rest.prefixMatch(of: #/([a-z0-9.+-]+)\s+/#) {
+    let word = String(match.1)
+    let isWeight = Double(word).map { (1...1000).contains($0) } ?? false
+    if word != "normal" {
+      guard let group = isWeight ? 2 : fontPrefixes.firstIndex(where: { $0.contains(word) }) else {
+        break
+      }
+      guard groups.insert(group).inserted else { return nil }
+    }
+    prefixes += 1
+    rest = rest[match.range.upperBound...]
   }
-  let parts = words.first?.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
-  guard let parts, let size = parts.first, words.count > 1, parts.count <= 2,
-    !isWideKeyword(size), keeps("font-size", size),
-    parts.count == 1 || !isWideKeyword(parts[1]) && keeps("line-height", parts[1])
+  let sizeAndFamily = #/([^\s\/"',]+)(?:\s*\/\s*([^\s\/"',]+))?(?:\s+|(?=["']))(.+)/#
+  guard prefixes <= 4, let match = rest.wholeMatch(of: sizeAndFamily) else { return nil }
+  let size = String(match.1)
+  let line = match.2.map(String.init)
+  guard !isWideKeyword(size), keeps("font-size", size),
+    line.map({ !isWideKeyword($0) && keeps("line-height", $0) }) ?? true,
+    isFontFamily(match.3)
   else { return nil }
   return size
+}
+
+/// Names in quotes, or as words that start like a name, between commas.
+private func isFontFamily(_ value: Substring) -> Bool {
+  let name =
+    #/\s*(?:"[^"]*"|'[^']*'|(-?[a-z_\u{80}-\u{10FFFF}][-\w\u{80}-\u{10FFFF}]*(?:\s+-?[a-z_\u{80}-\u{10FFFF}][-\w\u{80}-\u{10FFFF}]*)*))\s*/#
+  var rest = value
+  while let match = rest.prefixMatch(of: name) {
+    if let words = match.1, isWideKeyword(String(words)) || words == "default" { return false }
+    rest = rest[match.range.upperBound...]
+    if rest.isEmpty { return true }
+    guard rest.first == "," else { return false }
+    rest = rest.dropFirst()
+  }
+  return false
 }
 
 /// An element's style: what the sender declared, and what WebKit receives.
