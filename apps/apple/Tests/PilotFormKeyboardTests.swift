@@ -50,7 +50,7 @@ final class PilotFormKeyboardTests: XCTestCase {
       // The form can resize after the rotation, so the result has to last a second.
       let deadline = Date.now + 20
       var start: Date?
-      while start.map({ $0.timeIntervalSinceNow > -1 }) ?? true {
+      while true {
         // The button's frame is its 44-point target, 6 points larger than the button on each side.
         let space = form.frame.maxY - cancel.frame.maxY
         guard Date.now < deadline else {
@@ -59,6 +59,7 @@ final class PilotFormKeyboardTests: XCTestCase {
         }
         let turned = (app.frame.width > app.frame.height) == orientation.isLandscape
         start = turned && abs(space - 22) < 1 ? start ?? .now : nil
+        if let start, start.timeIntervalSinceNow < -1 { break }
         RunLoop.current.run(until: .now + 0.1)
       }
       attach("space \(orientation.rawValue)")
