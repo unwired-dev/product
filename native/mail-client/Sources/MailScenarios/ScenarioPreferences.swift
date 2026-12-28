@@ -69,7 +69,13 @@ import MailDomain
     account: String, profile: ProfileDetails, creating: Bool, settling: Set<String>
   ) throws { throw SyncFailure.rejected }
   public func requireProfileSupport() throws { throw SyncFailure.rejected }
-  public func publishProfiles() throws { throw SyncFailure.rejected }
+  /// The Profiles that publishing learns from another device. Without any, it is refused.
+  public var learned = [ProfileDetails]()
+  public func publishProfiles() throws {
+    guard !learned.isEmpty else { throw SyncFailure.rejected }
+    profiles += learned
+    learned = []
+  }
   public func badges(profile: String) -> Bool { false }
   public func setBadges(_ enabled: Bool, profile: String) {}
 }

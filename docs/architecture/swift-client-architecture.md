@@ -91,8 +91,12 @@ asks the Swift compiler for direct imports in Debug and Release for macOS,
 iOS devices and the iOS Simulator, defining `SWIFT_PACKAGE` for library sources.
 The [archive check](../../apps/apple/check-archives.rb) builds unsigned Release
 archives for iOS devices and Mac and scans each app's paths and bytes for the
-scenario module, test bundles and Archive fixture. These checks run in the
-Native workflow. Signed storage, distribution signing and device measurements
+scenario module, test bundles and Archive fixture. The ordinary project leaves
+out code inside `#if REGISTRATION` and `#if PILOT_TESTING`, so the
+[variant check](../../apps/apple/check-variants.rb) also compiles both apps with
+`--registration` in Release and with `--testing --mobile-fixtures=inbox` in Debug,
+unsigned and without running them. These checks run in the Native workflow.
+`mise run verify` leaves only the variant check to CI. Signed storage, distribution signing and device measurements
 remain separate qualification steps.
 
 ```text
@@ -284,10 +288,17 @@ edits to the account that opened Settings. The
 [adapter](../../native/mail-client/Sources/AppleAdapters/ApplePreferences.swift) reuses the
 protected registration for pending Profile names and styles, the maintained encrypted
 documents and the existing opaque Private Sync identifiers. Opening a destination
-reads locally. Foreground activation in the registration build retries publication.
+reads locally. Foreground activation in the registration build retries publication after
+it opens the mailboxes, so saved mail does not wait for each Profile's settings files.
+Lists, Quiet and notifications use the saved settings until that pass ends. A list
+without an open message reads again if the pass changes which mailboxes it shows, and
+scheduled reminders follow the new Quiet Schedule. A mailbox that moved to another
+Profile gets a new runtime. That ends the old Outbox, so delivery resumes only
+after the pass. A message that was already on its way when the pass started is not covered.
 File transfers release the session gate during network waits and recheck the local
 revision before saving. A conflicting write defers that step while other files
-continue. Registration commands wait for restoration to finish.
+continue. Profile names and styles publish last, because that holds the session gate.
+Registration commands wait for restoration and the settings pass to finish.
 
 [MarkReadSettings](../../native/mail-client/Sources/MailPresentation/MarkReadSettings.swift)
 shares each Profile’s Mark as Read choice across the account’s windows on iPhone,
