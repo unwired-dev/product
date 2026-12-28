@@ -116,6 +116,13 @@ struct ThreadMessageView<Document: View>: View {
     }
   }
 
+  private var oneLine: Bool { !compact && !type.isAccessibilitySize }
+  // At accessibility sizes the address takes the line under the name, as in the maintained iPad app.
+  private var identity: AnyLayout {
+    compact || oneLine
+      ? AnyLayout(HStackLayout()) : AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+  }
+
   private var header: some View {
     HStack(alignment: compact ? .center : .top, spacing: 10) {
       if compact {
@@ -150,13 +157,6 @@ struct ThreadMessageView<Document: View>: View {
     }
     .font(sender)
     .padding(.top, headerInsets.top).padding(.bottom, headerInsets.bottom)
-  }
-
-  private var oneLine: Bool { !compact && !type.isAccessibilitySize }
-  // At accessibility sizes the address takes the line under the name, as in the maintained iPad app.
-  private var identity: AnyLayout {
-    compact || oneLine
-      ? AnyLayout(HStackLayout()) : AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
   }
 
   private var addressLine: String? {
