@@ -3043,6 +3043,7 @@
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
     @State private var height: CGFloat = 590
+    @State private var typing = false
     private let colors = AccountColors()
 
     var body: some View {
@@ -3072,7 +3073,21 @@
             height = $0
           }
         }
-        .scrollBounceBehavior(.basedOnSize).scrollDismissesKeyboard(.immediately)
+        .scrollBounceBehavior(.basedOnSize)
+        // On iPad the keyboard covers part of the form, so scrolling to the rest must keep it open.
+        .scrollDismissesKeyboard(regular ? .interactively : .immediately)
+        // The system only brings a focused field's text above the keyboard, not the box around it.
+        .contentMargins(.bottom, regular && typing ? 20 : nil, for: .scrollContent)
+        .onReceive(
+          NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)
+        ) { _ in
+          typing = true
+        }
+        .onReceive(
+          NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)
+        ) { _ in
+          typing = false
+        }
         .disabled(busy).background(regular ? .clear : colors.content)
         .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
         .toolbarVisibility(regular ? .hidden : .automatic, for: .navigationBar)

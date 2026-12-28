@@ -20,14 +20,6 @@ extension Draft {
     return self == other
   }
 
-  /// A Save or a sync can store the text under the ID of a conflict copy.
-  func sameText(as other: Draft) -> Bool {
-    var other = other
-    other.id = id
-    other.conflict = conflict
-    return sameContent(as: other)
-  }
-
   // Close and a discarded recovery remove such a Draft instead of keeping it.
   package var isBlank: Bool {
     assets.isEmpty && quoted == nil && to.isEmpty && cc.isEmpty && bcc.isEmpty && entries == nil

@@ -10,8 +10,6 @@ import Testing
   var revision = 4
   var document: String?
   var recovery = [Draft.ID: DraftJournal]()
-  /// Records that a Save has used up. Like in the real store, their files stay until `forget`.
-  var consumed = Set<String>()
   var cloud = [Draft.ID: DraftRecordValue]()
   var refuseWrite = false
   var refuseForget = false
@@ -20,13 +18,6 @@ import Testing
   /// Text whose recovery records are refused.
   var refusedTexts = Set<String>()
   var loseReply = false
-  /// The next change of a recovery record is stored, but the device locks before the reply.
-  var loseRecordReply = false
-  var refuseRecoveries = false
-  /// The next commit is stored, but the device locks before the reply.
-  var loseCommitReply = false
-  /// Applies after that commit, because a commit reads the document first.
-  var refuseReads = false
   var stale = false
   var retained: [String] = []
   var beforeRead: (() async throws -> Void)?
@@ -34,9 +25,9 @@ import Testing
   var beforePull: (() async throws -> Void)?
   var beforeCommit: (() async throws -> Void)?
   var beforeForget: (() async throws -> Void)?
-  var beforeJournal: (() async throws -> Void)?
   /// Runs after the records are read and before they are returned.
   var afterRecoveries: (() async throws -> Void)?
+  var beforeJournal: (() async throws -> Void)?
   var unreadable: [Draft.ID] = []
   var stored = [String: Data]()
   var beforeStore: (() async throws -> Void)?
@@ -52,7 +43,6 @@ import Testing
     return "personal"
   }
   func read() async throws -> (revision: Int, document: String?) {
-    if refuseReads && !loseCommitReply { throw SessionFailure.locked }
     let snapshot = (revision, document)
     let hook = beforeRead
     beforeRead = nil
@@ -73,25 +63,20 @@ import Testing
       self.document = self.document?.replacing("waiting", with: "queued")
       throw DraftFailure.stale
     }
-    if let close = closingEmpty, let record = recovery[close.id], !consumed.contains(record.token),
+    if let close = closingEmpty, let record = recovery[close.id],
       !close.tokens.contains(record.token)
     {
       return expected
     }
-    if let consuming { consumed.insert(consuming) }
+    if let consuming { recovery = recovery.filter { $0.value.token != consuming } }
     self.document = document
     retained = keep
     revision += 1
-    if loseCommitReply {
-      loseCommitReply = false
-      throw SessionFailure.locked
-    }
     return revision
   }
 
   func recoveries() async throws -> [DraftJournal] {
-    if refuseRecoveries { throw SessionFailure.locked }
-    let records = recovery.values.filter { !consumed.contains($0.token) }
+    let records = Array(recovery.values)
     let hook = afterRecoveries
     afterRecoveries = nil
     try await hook?()
@@ -110,7 +95,6 @@ import Testing
     }
     let token = UUID().uuidString
     recovery[id] = (id, document, token)
-    try loseRecordReplyIfNeeded()
     return token
   }
   func forget(id: Draft.ID, token: String) async throws {
@@ -119,12 +103,6 @@ import Testing
     try await hook?()
     if refuseForget { throw DraftFailure.unavailable }
     if recovery[id]?.token == token { recovery[id] = nil }
-    try loseRecordReplyIfNeeded()
-  }
-  private func loseRecordReplyIfNeeded() throws {
-    guard loseRecordReply else { return }
-    loseRecordReply = false
-    throw SessionFailure.locked
   }
   func pull(known: [Draft.ID]) async throws -> (
     records: [DraftRecordValue], unreadable: [Draft.ID]
