@@ -1586,7 +1586,9 @@ edit every two seconds in the encrypted local recovery journal. Call
 a pending autosave. A Draft has one recovery record, which the repository owns.
 When it writes, it stores the newest edit that storage accepts, from the current
 state of all windows. An older edit never replaces a record that a window still
-needs. Windows with the same edit share the record, and it stays until each of
+needs. Text that the stored Draft already has comes last, because recovery does
+not offer it. A retry also never replaces text that only the record still has.
+Windows with the same edit share the record, and it stays until each of
 them has saved, undone or closed that edit. A window that went away without
 closing still needs it. Restore keeps the original editing base. Save returns
 the acknowledged file revision and the actual stored Draft, including its new

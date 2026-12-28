@@ -56,6 +56,8 @@ struct Recovery: Codable {
   /// The records of failed writes, removals and Saves. The device can lock after storage made the
   /// change, so the file can hold any of these versions.
   private var unconfirmed = [Draft.ID: [StoredRecovery]]()
+  /// The stored Drafts while the records of windows that share one are brought up to date.
+  private var savedDrafts = [Draft]()
   private var readers = [Draft.ID: PendingReads]()
   var scheduled: Task<Void, Never>?
   var synchronizing: Task<Void, Error>?
@@ -73,8 +75,6 @@ struct Recovery: Codable {
     var consumed = false
     /// A commit is about to use the record up, so it no longer covers other windows.
     var claimed = false
-    /// The Draft already had this version when the Drafts were last read.
-    var isDuplicate = false
 
     @MainActor init(_ editor: DraftSession, token: String) {
       version = editor.value
@@ -519,6 +519,7 @@ struct Recovery: Codable {
   }
 
   private func storeRecords(_ editor: DraftSession, in activation: Activation) async throws {
+    defer { savedDrafts = [] }
     let unknown = try await compareWithDrafts(editor, in: activation)
     try await storeRecord(of: editor.value.id, for: editor, in: activation, besides: unknown)
     // After a move, the old record stays until the new one is stored.
@@ -545,7 +546,13 @@ struct Recovery: Codable {
         if unconfirmed[id] == nil, record.matches(editor) { break }
       }
       let needed = versions(of: id).flatMap { neededOrders(of: $0, id: id) }
-      if needed.contains(where: { $0 > editor.recordOrder }) { break }
+      if needed.contains(where: { $0 > recordOrder(of: editor) }) { break }
+      // Without the retry, the only copy of that text would stay.
+      if activation.isRetry,
+        versions(of: id).contains(where: { isOnlyCopy($0, id: id, besides: editor) })
+      {
+        break
+      }
       let order = editor.editOrder
       tried.append((editor, order))
       // A window with an autosave due writes its edit then. One that saves or closes decides itself.
@@ -585,7 +592,6 @@ struct Recovery: Codable {
     guard !edits.isEmpty else { return [] }
     let drafts: [Draft]
     do { drafts = try await read().document.drafts } catch {
-      for (editor, _, _) in edits { editor.duplicate = nil }
       // An autosave after typing still writes, because its text is new.
       let unknown = edits.filter { activation.isRetry || hasFailedSave($0.editor) }
       if unknown.contains(where: { $0.editor === requester }) { throw error }
@@ -596,13 +602,8 @@ struct Recovery: Codable {
         save.sameText(as: value) && drafts.contains { $0.id == save.id && $0.sameContent(as: save) }
       }
       editor.landed = landed ? value : nil
-      editor.duplicate = drafts.contains { $0.sameContent(as: value) } ? value : nil
     }
-    for id in Set(stored.keys).union(unconfirmed.keys) {
-      change(id) { record in
-        record.isDuplicate = drafts.contains { $0.sameContent(as: record.version) }
-      }
-    }
+    savedDrafts = drafts
     return []
   }
 
@@ -671,7 +672,7 @@ struct Recovery: Codable {
         editor.hasEdit && editor.value.id == id
           && !tried.contains { $0.editor === editor && $0.order == editor.editOrder }
       }
-      .max { $0.recordOrder < $1.recordOrder }
+      .max { recordOrder(of: $0) < recordOrder(of: $1) }
   }
 
   /// Every window with the edit of this record holds it. The others release it once they do not
@@ -715,11 +716,32 @@ struct Recovery: Codable {
       // Nobody has undone the edit of a window that is gone.
       !$0.released && ($0.editor.value.map { needs(id, $0) } ?? true)
     }.map { holder in
-      let order = record.isDuplicate ? -1 : holder.order
+      let order = isSaved(record.version) ? -1 : holder.order
       // A window with such text has given up its earlier edit.
       guard let editor = holder.editor.value, !editor.closed else { return order }
-      return min(order, editor.recordOrder)
+      return min(order, recordOrder(of: editor))
     }
+  }
+
+  /// Another window needs this text, but is gone or has typed on, so nobody could store it again.
+  private func isOnlyCopy(_ record: StoredRecovery, id: Draft.ID, besides editor: DraftSession)
+    -> Bool
+  {
+    var others = record
+    others.holders.removeAll { holder in
+      holder.editor.value.map { $0 === editor || $0.hasEdit && record.matches($0) } == true
+    }
+    return neededOrders(of: others, id: id).contains { $0 >= 0 }
+  }
+
+  /// The edit order, but last for text that the Draft already has. Recovery does not offer such
+  /// text, so its record must not replace the edit of another window.
+  private func recordOrder(of editor: DraftSession) -> Int {
+    isSaved(editor.value) ? -1 : editor.editOrder
+  }
+
+  private func isSaved(_ version: Draft) -> Bool {
+    savedDrafts.contains { $0.sameContent(as: version) }
   }
 
   private func needs(_ id: Draft.ID, _ holder: DraftSession) -> Bool {
@@ -791,6 +813,15 @@ struct Recovery: Codable {
     }
     let activation = Activation(isRetry: true)
     for editor in idle { _ = try? editor.queueCheckpoint(in: activation) }
+  }
+
+  /// A sync can store the text of a shared record, which then gives way to another window's edit.
+  func storeSharedEdits() {
+    let activation = Activation(isRetry: true)
+    for editor in editors.compactMap(\.value)
+    where editor.hasEdit && !editor.autosavePending && sharesRecord(editor) {
+      _ = try? editor.queueCheckpoint(in: activation)
+    }
   }
 
   func otherEditor(of id: Draft.ID, besides editor: DraftSession) -> DraftSession? {
