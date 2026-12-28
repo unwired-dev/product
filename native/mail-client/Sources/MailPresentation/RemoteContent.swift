@@ -128,16 +128,28 @@ public final class RemoteImageHost: NSObject, WKScriptMessageHandler {
       const root = document.documentElement.style;
       root.setProperty('--image-label', JSON.stringify(label));
       root.setProperty('--image-icon', 'url(data:image/png;base64,' + icon + ')');
-      slots.forEach((slot) => {
+      let sized;
+      globalThis.sizeSlots = () => slots.forEach((slot) => {
+        if (!slot.isConnected) return;
         // The declared size is a minimum, so a long description or larger text still fits.
         const { width, height } = slot.dataset;
         if (width) slot.style.minWidth = 'min(100%, ' + width + (width.endsWith('%') ? ')' : 'px)');
         if (height) slot.style.minHeight = Math.min(height, 2000) + 'px';
-        const small = width < 120 || height < 48;
+        // Without its label, a slot shows how much its share of the line is.
+        slot.toggleAttribute('data-small', true);
+        slot.toggleAttribute('data-large', false);
+        const small = (width?.endsWith('%') ? slot.offsetWidth : width) < 120 || height < 48;
         slot.toggleAttribute('data-small', small);
         slot.toggleAttribute('data-large', Boolean(height) && !small);
       });
-      globalThis.arrange?.();
+      const resized = () => {
+        if (sized === innerWidth) return;
+        sized = innerWidth;
+        sizeSlots();
+        globalThis.arrange?.();
+      };
+      addEventListener('resize', resized);
+      resized();
       """, arguments: ["name": Self.handler, "label": label, "icon": icon],
       contentWorld: .defaultClient)
     await reportNear()
@@ -255,7 +267,10 @@ public final class RemoteImageHost: NSObject, WKScriptMessageHandler {
       """
       globalThis.remoteWithdrawals += 1;
       for (const [image, slot] of globalThis.remoteImages ?? []) image.replaceWith(slot);
-      globalThis.remoteImages?.clear();
+      if (globalThis.remoteImages?.size) {
+        remoteImages.clear();
+        sizeSlots();
+      }
       globalThis.arrange?.();
       """, contentWorld: .defaultClient)
   }

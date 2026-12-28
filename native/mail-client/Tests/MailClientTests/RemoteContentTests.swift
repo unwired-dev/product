@@ -121,6 +121,41 @@ import WebKit
   }
 
   @Test(.hangLimit) @MainActor
+  func aPlaceholderIsSmallWhenItsShareOfTheLineIs() async throws {
+    let body = readerBody(
+      html: """
+        <div><img src="https://images.example/a" style="width:25%" height="80">
+        <img src="https://images.example/b" style="width:50%" height="80"></div>
+        """, text: nil)
+    let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 340, height: 320))
+    let host = RemoteImageHost()
+    defer { host.stop() }
+    host.attach(to: view)
+    let loaded = Loaded()
+    view.navigationDelegate = loaded
+    view.loadHTMLString(try #require(body.rich).document, baseURL: nil)
+    var finished = loaded.done.stream.makeAsyncIterator()
+    _ = await finished.next()
+    // Only iPhone and iPad draw placeholders as boxes.
+    _ = try await view.callAsyncJavaScript(
+      "document.querySelectorAll('[data-remote]').forEach((slot) => slot.style.display = 'inline-block')",
+      contentWorld: .defaultClient)
+    await host.observe(label: "Image not loaded")
+    func small() async throws -> [Bool]? {
+      // An idle page that nothing draws holds back its own resize events.
+      try await view.callAsyncJavaScript(
+        """
+        dispatchEvent(new Event('resize'));
+        return [...document.querySelectorAll('[data-remote]')]
+          .map((slot) => slot.hasAttribute('data-small') && !slot.hasAttribute('data-large'));
+        """, contentWorld: .defaultClient) as? [Bool]
+    }
+    #expect(try await small() == [true, false])
+    view.frame.size.width = 200
+    try await waitUntil { try await small() == [true, true] }
+  }
+
+  @Test(.hangLimit) @MainActor
   func aLoadedImageInheritsFromItsSendersBox() async throws {
     let body = readerBody(
       html: """

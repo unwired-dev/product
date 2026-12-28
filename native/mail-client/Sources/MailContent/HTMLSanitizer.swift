@@ -1039,8 +1039,8 @@ private struct Walker {
         pixelLength($0.trimmingCharacters(in: .whitespacesAndNewlines))
       }
     guard let number = value.flatMap(CSSNumber.init) else { return nil }
-    if name == "width", number.unit == "%", (0...100).contains(number.amount) {
-      return css(number.amount) + "%"
+    if name == "width", number.unit == "%", number.amount >= 0 {
+      return css(min(number.amount, 100)) + "%"
     }
     guard number.unit == "px", (2...99_999).contains(number.amount) else { return nil }
     return css(number.amount.rounded())

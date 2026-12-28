@@ -268,6 +268,7 @@ func aRemoteImageKeepsItsOwnWidth(attributes: String, css: String) throws {
   ("style='max-width:300px;max-height:1200px'", ""),
   ("width='600' height='90' style='width:25%;height:auto'", #" data-width="25%""#),
   ("width='600' style='width:80px'", #" data-width="80""#),
+  ("width='600' style='width:125%'", #" data-width="100%""#),
   ("width='50%' height='90'", #" data-width="50%" data-height="90""#),
 ])
 func aPlaceholderTakesItsImagesOwnSize(attributes: String, size: String) throws {
