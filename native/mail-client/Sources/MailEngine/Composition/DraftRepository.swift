@@ -429,7 +429,9 @@ struct Recovery: Codable {
     try edit.validate()
     readers[edit.id, default: PendingReads()].count += 1
     defer { finishRead(edit.id) }
-    let (revision, saved) = try await update(saving: editor) { document -> Draft in
+    var written: Draft?
+    let change = { [self] (document: inout DraftDocument) throws -> Draft in
+      written = nil
       guard edit.id == base.id, try vault.profile(edit.connection) == profile,
         try vault.profile(base.connection) == profile
       else { throw DraftFailure.stale }
@@ -444,6 +446,7 @@ struct Recovery: Codable {
         }
         if current.sameContent(as: base) {
           document.drafts[index] = edit
+          written = edit
           return edit
         }
       }
@@ -451,7 +454,14 @@ struct Recovery: Codable {
       guard policy != .send, !base.sameContent(as: edit) else { throw DraftFailure.stale }
       let copy = edit.copyForConflict()
       document.drafts.append(copy)
+      written = copy
       return copy
+    }
+    let revision: Int
+    let saved: Draft
+    do { (revision, saved) = try await update(saving: editor, change) } catch {
+      editor.unconfirmedSave = written
+      throw error
     }
     scheduleSync()
     return DraftRevision(
@@ -501,6 +511,7 @@ struct Recovery: Codable {
   }
 
   private func storeRecords(_ editor: DraftSession, in activation: Activation) async throws {
+    try await confirmSaves(for: editor)
     try await storeRecord(of: editor.value.id, for: editor, in: activation)
     // After a move, the old record stays until the new one is stored.
     for id in records(heldBy: editor) where id != editor.value.id {
@@ -549,10 +560,28 @@ struct Recovery: Codable {
   }
 
   /// Waits for the running changes, and finds out what a commit of this window can use up.
-  func confirmRecords() async throws {
+  func confirmRecords(for editor: DraftSession) async throws {
     try await serially { [self] in
+      try await confirmSaves(for: editor)
       for id in unconfirmed.keys { await confirmRecord(of: id) }
     }
+  }
+
+  /// Finds out whether failed Saves reached the document. The edit of a window waits until then,
+  /// because it can be the saved version, which needs no record.
+  private func confirmSaves(for requester: DraftSession) async throws {
+    let unconfirmed = editors.compactMap(\.value).compactMap { editor in
+      editor.unconfirmedSave.map { (editor, $0) }
+    }
+    guard !unconfirmed.isEmpty else { return }
+    do {
+      let document = try await read().document
+      // A window that saves again finds out itself.
+      for (editor, saved) in unconfirmed
+      where editor.unconfirmedSave == saved && (editor === requester || !editor.autosaveDue) {
+        editor.confirmSave(in: document)
+      }
+    } catch  where requester.unconfirmedSave == nil || !requester.hasEdit {}
   }
 
   /// Finds out which version the file holds after a failed change. It stays unconfirmed while the
@@ -562,16 +591,19 @@ struct Recovery: Codable {
       // A Save can fail during the read, and the file can differ again.
       unconfirmed[id]?.count == changes.count
     else { return }
-    defer { unconfirmed[id] = nil }
-    guard let file = records[id], let token = file.token else {
+    if let file = records[id], let token = file.token {
+      if token != stored[id]?.token {
+        var record = changes.last { $0.isEdit(file.version, of: file.base) }
+        record?.token = token
+        stored[id] = record.map { withAllHolders($0, of: id) }
+      }
+    } else if stored[id]?.consumed != true {
       // Storage does not list a record that a Save has used up.
-      if stored[id]?.consumed != true { stored[id] = nil }
-      return
+      stored[id] = nil
     }
-    guard token != stored[id]?.token else { return }
-    var record = changes.last { $0.isEdit(file.version, of: file.base) }
-    record?.token = token
-    stored[id] = record.map { withAllHolders($0, of: id) }
+    unconfirmed[id] = nil
+    // A window can have returned to the edit that the file holds.
+    share(id)
   }
 
   /// A window can have the edit of an earlier write that got no reply, and type on since.
@@ -594,7 +626,7 @@ struct Recovery: Codable {
   ) -> DraftSession? {
     editors.compactMap(\.value)
       .filter { editor in
-        editor.hasEdit && editor.value.id == id
+        editor.hasEdit && editor.unconfirmedSave == nil && editor.value.id == id
           && !tried.contains { $0.editor === editor && $0.order == editor.editOrder }
       }
       .max { $0.editOrder < $1.editOrder }

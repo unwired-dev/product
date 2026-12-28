@@ -25,6 +25,8 @@ import Testing
   var refuseRecoveries = false
   /// The next commit is stored, but the device locks before the reply.
   var loseCommitReply = false
+  /// Applies after that commit, because a commit reads the document first.
+  var refuseReads = false
   var stale = false
   var retained: [String] = []
   var beforeRead: (() async throws -> Void)?
@@ -50,6 +52,7 @@ import Testing
     return "personal"
   }
   func read() async throws -> (revision: Int, document: String?) {
+    if refuseReads && !loseCommitReply { throw SessionFailure.locked }
     let snapshot = (revision, document)
     let hook = beforeRead
     beforeRead = nil

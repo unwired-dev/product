@@ -45,6 +45,9 @@ public struct UnsavedDraft {
   let repository: DraftRepository
   let profile: String
   private(set) var base: Draft
+  /// The version of a failed Save, which storage may have kept. Until the stored document tells,
+  /// this window's edit must not take the recovery record from another one.
+  @ObservationIgnored var unconfirmedSave: Draft?
   private var timer: Task<Void, Never>?
   private var writing: Task<Void, Error>?
   private var unfinished = 0
@@ -157,6 +160,21 @@ public struct UnsavedDraft {
     editOrder = order
   }
 
+  /// Continues from a failed Save when the document has its version. The person can have typed on.
+  func confirmSave(in document: DraftDocument) {
+    guard let saved = unconfirmedSave else { return }
+    unconfirmedSave = nil
+    guard document.drafts.contains(where: { $0.sameContent(as: saved) }) else { return }
+    if value.id != saved.id {
+      var moved = value
+      moved.id = saved.id
+      moved.conflict = true
+      value = moved
+    }
+    base = saved
+    retainedAssets.formUnion(saved.assets.map(\.id))
+  }
+
   // An autosave started here could later replace a newer edit of another window.
   private func withoutAutosave(_ change: () -> Void) {
     guard !busy, timer == nil else { return }
@@ -211,10 +229,13 @@ public struct UnsavedDraft {
   package func save(_ policy: SavePolicy) async throws -> DraftRevision {
     try await freeze()
     defer { unfreeze() }
+    let id = value.id
     // Undo back to the stored version has no commit that could consume the old checkpoint.
     if !changed { try await repository.store(self) }
     // Another window can still be writing this edit. Later ones leave it to this Save.
-    try await repository.confirmRecords()
+    try await repository.confirmRecords(for: self)
+    // The person has not seen yet that an earlier Save made a conflict copy.
+    guard policy != .send || value.id == id else { throw DraftFailure.stale }
     let saved: DraftRevision
     do {
       saved = try await repository.save(
@@ -249,7 +270,7 @@ public struct UnsavedDraft {
       if discarding {
         // Discarding the original would leave the copy that replaced it.
         guard !pendingMoves.contains(where: { $0.0 == base }) else { throw DraftFailure.busy }
-        try await repository.confirmRecords()
+        try await repository.confirmRecords(for: self)
         try await repository.discard(
           base, profile: profile, ifLastEditor: action == .empty ? self : nil)
       }
