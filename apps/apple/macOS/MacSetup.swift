@@ -1,4 +1,5 @@
 #if REGISTRATION
+  import AppleAdapters
   import AuthenticationServices
   import MailDomain
   import MailEngine
@@ -33,13 +34,11 @@
         case .inbox(let account) where MacRuntime.shared.mail != nil:
           AccountSetup(host: host, account: account, colors: colors, perform: perform)
             .id(account.account)
-        case .unavailable, .inbox:
-          ContentUnavailableView {
-            Label(text("native.inboxUnavailable"), systemImage: "lock")
-          } actions: {
-            Button(text("common.retry")) { MacRuntime.shared.start() }
-          }
-          .frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .unavailable:
+          StartupFailed(
+            cause: MacRuntime.shared.startupFailure?.rawValue ?? "account", colors: colors)
+        case .inbox:
+          StartupFailed(cause: "mailbox", colors: colors)
         case .setup(let state):
           setup(state)
         }
@@ -128,6 +127,46 @@
   }
 
   private typealias SetupCommand = @MainActor (SessionCoordinator) async throws -> SessionState
+
+  private struct StartupFailed: View {
+    let cause: String
+    let colors: MailColors
+    @State private var confirming = false
+    @State private var choosing = false
+
+    var body: some View {
+      VStack(spacing: 0) {
+        Image(systemName: "tray.2").font(.system(size: 26)).frame(width: 36, height: 33)
+          .accessibilityHidden(true)
+        Text(text("native.inboxUnavailable")).font(.title3.weight(.semibold))
+          .accessibilityAddTraits(.isHeader).padding(.top, 18)
+        // The system's tighter tracking needs 254pt to break lines as the frames do at 260pt.
+        Text(text("native.startup." + cause)).multilineTextAlignment(.center)
+          .lineHeight(.multiple(factor: 16 / 13)).frame(width: 254).padding(.top, 6)
+        Button(text("common.retry")) { MacRuntime.shared.start() }
+          .padding(.top, 26)
+        if choosing || MacRuntime.shared.canSeparate {
+          Button(text("native.separateStorage")) { confirming = true }
+            .padding(.top, MailSpacing.s)
+        }
+      }
+      .buttonStyle(SetupButton(inSheet: true)).disabled(choosing)
+      .foregroundStyle(colors.secondary)
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .alert(text("native.separateTitle"), isPresented: $confirming) {
+        Button(text("native.separateStorage")) {
+          choosing = true
+          Task {
+            defer { choosing = false }
+            await ApplicationSession.shared.useSeparateStorage()
+          }
+        }
+        Button(text("common.cancel"), role: .cancel) {}
+      } message: {
+        Text(text("native.separateWarning"))
+      }
+    }
+  }
 
   private struct Welcome: View {
     let opening: Bool
