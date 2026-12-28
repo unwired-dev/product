@@ -236,19 +236,34 @@ private let systemFonts: Set = [
   "caption", "icon", "menu", "message-box", "small-caption", "status-bar",
 ]
 
+// Literals inside a function would be parsed again for every declaration. `\s` would also take the
+// spaces that CSS reads as part of a word.
+
+/// Nothing changes it, and matching only reads it.
+nonisolated(unsafe) private let selectorPattern =
+  #/([A-Za-z][0-9A-Za-z]*)?((?:\.-?[_A-Za-z][0-9A-Za-z_\-]*)*)/#
+/// Nothing changes it, and matching only reads it.
+nonisolated(unsafe) private let fontWord =
+  #/([a-z0-9.+-]+)[ \t\n\r\f]+/#.matchingSemantics(.unicodeScalar)
+/// Nothing changes it, and matching only reads it.
+nonisolated(unsafe) private let sizeAndFamily =
+  #/([^ \t\n\r\f\/"',]+)(?:[ \t\n\r\f]*\/[ \t\n\r\f]*([^ \t\n\r\f\/"',]+))?(?:[ \t\n\r\f]+|(?=["']))(.+)/#
+  .matchingSemantics(.unicodeScalar).dotMatchesNewlines()
+/// Nothing changes it, and matching only reads it.
+nonisolated(unsafe) private let fontFamilyName =
+  #/[ \t\n\r\f]*(?:"[^"\n\r\f]*"|'[^'\n\r\f]*'|(-?[a-z_\u{80}-\u{10FFFF}][-a-z0-9_\u{80}-\u{10FFFF}]*(?:[ \t\n\r\f]+-?[a-z_\u{80}-\u{10FFFF}][-a-z0-9_\u{80}-\u{10FFFF}]*)*))[ \t\n\r\f]*/#
+  .matchingSemantics(.unicodeScalar)
+
 /// The size in a `font` shorthand WebKit accepts. A doubtful one counts as invalid, so it cannot
 /// show text again that another declaration hides.
 private func shorthandSize(_ font: String) -> String? {
-  // Regex `\s` also takes the spaces that CSS reads as part of a word.
   let lower = font.lowercased().trimmingCharacters(in: cssSpaces)
   if isWideKeyword(lower) { return lower }
   if systemFonts.contains(lower) { return "medium" }
   var rest = lower[...]
   var groups = Set<Int>()
   var prefixes = 0
-  while let match = rest.prefixMatch(
-    of: #/([a-z0-9.+-]+)[ \t\n\r\f]+/#.matchingSemantics(.unicodeScalar))
-  {
+  while let match = rest.prefixMatch(of: fontWord) {
     let word = String(match.1)
     let isWeight =
       CSSNumber(word).map { $0.unit.isEmpty && (1...1000).contains($0.amount) } ?? false
@@ -261,9 +276,6 @@ private func shorthandSize(_ font: String) -> String? {
     prefixes += 1
     rest = rest[match.range.upperBound...]
   }
-  let sizeAndFamily =
-    #/([^ \t\n\r\f\/"',]+)(?:[ \t\n\r\f]*\/[ \t\n\r\f]*([^ \t\n\r\f\/"',]+))?(?:[ \t\n\r\f]+|(?=["']))(.+)/#
-    .matchingSemantics(.unicodeScalar).dotMatchesNewlines()
   guard prefixes <= 4, let match = rest.wholeMatch(of: sizeAndFamily) else { return nil }
   let size = String(match.1)
   let line = match.2.map(String.init)
@@ -276,11 +288,8 @@ private func shorthandSize(_ font: String) -> String? {
 
 /// Names in quotes, or as words that start like a name, between commas.
 private func isFontFamily(_ value: Substring) -> Bool {
-  let name =
-    #/[ \t\n\r\f]*(?:"[^"\n\r\f]*"|'[^'\n\r\f]*'|(-?[a-z_\u{80}-\u{10FFFF}][-a-z0-9_\u{80}-\u{10FFFF}]*(?:[ \t\n\r\f]+-?[a-z_\u{80}-\u{10FFFF}][-a-z0-9_\u{80}-\u{10FFFF}]*)*))[ \t\n\r\f]*/#
-    .matchingSemantics(.unicodeScalar)
   var rest = value
-  while let match = rest.prefixMatch(of: name) {
+  while let match = rest.prefixMatch(of: fontFamilyName) {
     if let words = match.1, isWideKeyword(String(words)) || words == "default" { return false }
     rest = rest[match.range.upperBound...]
     if rest.isEmpty { return true }
@@ -753,8 +762,7 @@ private func selectors(_ source: String) -> [(tag: String?, classes: [String])] 
   for part in source.split(separator: ",", omittingEmptySubsequences: false) {
     let selector = part.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !selector.isEmpty,
-      let match = selector.wholeMatch(
-        of: #/([A-Za-z][0-9A-Za-z]*)?((?:\.-?[_A-Za-z][0-9A-Za-z_\-]*)*)/#)
+      let match = selector.wholeMatch(of: selectorPattern)
     else { return [] }
     selectors.append(
       (match.1.map { $0.lowercased() }, match.2.split(separator: ".").map(String.init)))
