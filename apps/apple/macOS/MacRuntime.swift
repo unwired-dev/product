@@ -221,8 +221,6 @@ import Observation
           replaceMail(nil)
           return
         }
-        // A failed Draft publication stays local until a later activation or reconnect.
-        Task { try? await refresh.drafts.synchronize() }
         // Activation and reconnect both publish the refreshed session, including when workers are reused.
         let account = current.account
         let list: [ProfileDetails] =
@@ -263,8 +261,6 @@ import Observation
             assistance: session.assistance,
             readOnOpen: reading.readOnOpen
           ) { [weak self] in
-            // Refresh also sends local edits that wait for a connection to the account.
-            Task { try? await refresh.drafts.synchronize() }
             self?.mail?.synchronizeCollections()
             await session.retry(worker.scope.connection.id)
             // The retry can recover the access that the mailbox's aliases need.
