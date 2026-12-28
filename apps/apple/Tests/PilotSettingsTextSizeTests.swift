@@ -77,7 +77,64 @@ final class PilotSettingsTextSizeTests: XCTestCase {
     let name = names.element(boundBy: names.count - 1).frame
       .union(app.staticTexts["Mac"].firstMatch.frame)
     sizes["Device"] = (try inkSize(from: name.minX - 70, width: 48, in: name), name.height)
+
+    if !regular {
+      // The iPad shows no symbol beside this status.
+      app.terminate()
+      app.launch()
+      XCTAssertTrue(app.buttons["Email Accounts"].waitForExistence(timeout: 20))
+      app.buttons["Email Accounts"].tap()
+      let verify = app.buttons["Verify…"].firstMatch
+      _ = verify.waitForExistence(timeout: 5)
+      scrollToTop(verify, in: app)
+      verify.tap()
+      let address = app.textFields["Address"]
+      XCTAssertTrue(address.waitForExistence(timeout: 10))
+      address.tap()
+      address.typeText("m@novak.cz")
+      app.buttons["Send Code"].tap()
+      let sent = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Sent.'"))
+        .firstMatch
+      XCTAssertTrue(sent.waitForExistence(timeout: 15))
+      scrollToTop(sent, in: app)
+      var line = sent.frame
+      line.size.height = min(line.height, 60)
+      sizes["Alias status"] = (
+        try inkSize(from: line.minX - 26, width: 18, height: line.height, in: line),
+        sent.frame.height
+      )
+    }
+
+    app.terminate()
+    app.launchArguments += ["-QuietFixture", "schedule"]
+    app.launch()
+    let conflict = app.staticTexts.matching(
+      NSPredicate(format: "label BEGINSWITH 'The Quiet Schedule'")
+    ).firstMatch
+    XCTAssertTrue(conflict.waitForExistence(timeout: 20))
+    scrollToTop(conflict, in: app)
+    var line = conflict.frame
+    line.size.height = regular ? 21 : 24
+    sizes["Quiet conflict"] = (
+      try inkSize(from: line.minX - (regular ? 32 : 34), width: line.height, in: line),
+      conflict.frame.height
+    )
     return sizes
+  }
+
+  /// Scrolls until `element` starts near the top of the screen, without momentum.
+  @MainActor private func scrollToTop(_ element: XCUIElement, in app: XCUIApplication) {
+    for _ in 0..<14 {
+      let distance = element.frame.minY - 190
+      if distance < 20 { return }
+      let before = element.frame.minY
+      let start = app.windows.firstMatch.coordinate(
+        withNormalizedOffset: CGVector(dx: 0.55, dy: 0.85))
+      start.press(
+        forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -min(distance, 400))),
+        withVelocity: .slow, thenHoldForDuration: 0.4)
+      if element.frame.minY == before { return }
+    }
   }
 
   /// The size of what is drawn on the plain background around the middle of `row`.
