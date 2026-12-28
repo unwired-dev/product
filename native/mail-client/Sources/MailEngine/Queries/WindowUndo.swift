@@ -89,21 +89,26 @@ package actor WindowUndo {
     return ids == receipts.mapValues(\.undo.id)
   }
 
-  func undo() async throws -> SearchCoordinator.Outcome {
+  /// `report` hears which mailbox permanently refused it, also once every list has closed.
+  func undo(report: (@Sendable (MailboxScope) -> Void)? = nil) async throws
+    -> SearchCoordinator.Outcome
+  {
     guard !undoing, !receipts.isEmpty || moved != nil else { throw MailboxFailure.invalidated }
     undoing = true
     defer { undoing = false }
     guard try await permits() else { throw MailboxFailure.unavailable }
     var outcome = SearchCoordinator.Outcome()
     if let moved {
-      outcome.saved = try await moved.source.undoTransfer(moved.id)
+      outcome.saved = try await moved.source.undoTransfer(moved.id, report: report)
       if self.moved?.id == moved.id { self.moved = nil }
       outcome.changed = 1
       return outcome
     }
     for (scope, receipt) in receipts {
+      let refused: (@Sendable () -> Void)? = if let report { { report(scope) } } else { nil }
       do {
-        outcome.changed += try await receipt.worker.undo(receipt.undo, in: receipt.inbox)
+        outcome.changed += try await receipt.worker.undo(
+          receipt.undo, in: receipt.inbox, report: refused)
         outcome.saved.append(receipt.worker)
         if receipts[scope]?.undo.id == receipt.undo.id { receipts[scope] = nil }
       } catch MailboxFailure.deviceRevoked {
