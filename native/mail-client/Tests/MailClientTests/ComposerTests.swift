@@ -1270,6 +1270,33 @@ private let sender = Draft.Sender(
         == ["Typed later"])
   }
 
+  // The moved edit is stored in its copy, so the original's record that stays behind is not needed.
+  @Test(.hangLimit) @MainActor func aRecordLeftByAMoveIsReplaced() async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    let older = try await repository.open(id: draft.id, profile: "personal")
+    let moved = try await repository.open(id: draft.id, profile: "personal")
+    try edit(moved, "Saved")
+    let saved = try await moved.save().draft
+    let copy = saved.copyForConflict()
+    _ = try await repository.create(copy, profile: "personal")
+    try edit(older, "Older")
+    try edit(moved, "Moved")
+    try await moved.checkpoint()
+    repository.follow(saved, to: copy)
+    vault.refuseForget = true
+    try await moved.checkpoint()
+    _ = try await moved.save()
+    try await moved.close(.saved)
+    #expect(vault.recovery[draft.id] != nil)
+
+    try await older.checkpoint()
+    let recovered = try await DraftRepository(vault).recovered(profile: "personal")
+    #expect(recovered.first { $0.id == draft.id }?.subject == "Older")
+  }
+
   @Test(.hangLimit) @MainActor func aRecordThatCouldNotBeRemovedKeepsTheNewestEdit() async throws {
     let vault = DeliveryFixture()
     let repository = DraftRepository(vault, automaticSync: false)
@@ -1338,24 +1365,29 @@ private let sender = Draft.Sender(
   }
 
   // The third window repeats the oldest edit, which then takes over its record. A Save has already
-  // used that record.
-  @Test(.hangLimit, arguments: [false, true]) @MainActor
-  func activationStoresAnEditAfterAnotherWindowEnds(_ save: Bool) async throws {
+  // used that record. The oldest window can be gone as well.
+  @Test(.hangLimit, arguments: [false, true], [false, true]) @MainActor
+  func activationStoresAnEditAfterAnotherWindowEnds(_ save: Bool, gone: Bool) async throws {
     let vault = DeliveryFixture()
     let repository = DraftRepository(vault, automaticSync: false)
     let draft = sender.message()
     _ = try await repository.create(draft, profile: "personal")
-    let oldest = try await repository.open(id: draft.id, profile: "personal")
+    var oldest: DraftSession? = try await repository.open(id: draft.id, profile: "personal")
+    weak let window = oldest
     let newer = try await repository.open(id: draft.id, profile: "personal")
     let third = try await repository.open(id: draft.id, profile: "personal")
-    try edit(oldest, "Shared")
+    try edit(#require(oldest), "Shared")
     try edit(newer, "Newest")
     vault.journalFailures = [SessionFailure.locked]
     try? await newer.checkpoint()
     try edit(third, "Shared")
     try await third.checkpoint()
     if save { _ = try await third.save() } else { try await third.close() }
-    #expect(oldest.changed && vault.recovery.isEmpty == save)
+    #expect(oldest?.changed == true && vault.recovery.isEmpty == save)
+    if gone {
+      oldest = nil
+      try await waitUntil { window == nil }
+    }
 
     repository.retryAutosaves()
     await newer.settle()

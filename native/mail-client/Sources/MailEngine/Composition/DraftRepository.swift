@@ -418,7 +418,15 @@ struct Recovery: Codable {
     return token
   }
 
-  func forget(id: Draft.ID, token: String) async throws {
+  /// Another window with the same edit takes over the record, which is then only as new as its edit.
+  func handOver(_ id: Draft.ID, token: String, order: Int) {
+    guard let record = journaled[id], record.token == token else { return }
+    journaled[id] = (token, min(record.order, order))
+  }
+
+  /// A record that is no longer needed can be replaced even when its removal fails.
+  func forget(id: Draft.ID, token: String, needed: Bool) async throws {
+    if !needed, isStored(id, token: token) { journaled[id] = nil }
     // Another window's write waits, because it can only take the place of a removed record.
     try await serially { [self] in
       try await vault.forget(id: id, token: token)
@@ -444,13 +452,10 @@ struct Recovery: Codable {
   func hasNewerEdit(in id: Draft.ID, than order: Int, besides editor: DraftSession) -> Bool {
     guard let record = journaled[id], record.order > order else { return false }
     let holders = editors.compactMap(\.value).filter {
-      !$0.closed && $0.checkpointOrder(of: record.token) != nil
+      !$0.closed && $0.hasCheckpoint(record.token)
     }
     // The record of a window that is gone is the only copy of its edit.
-    guard !holders.isEmpty else { return true }
-    return holders.contains {
-      $0 !== editor && $0.changed && $0.checkpointOrder(of: record.token) ?? 0 > order
-    }
+    return holders.isEmpty || holders.contains { $0 !== editor && $0.changed }
   }
 
   func nextEditOrder() -> Int {
