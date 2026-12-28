@@ -12,6 +12,7 @@ final class PilotFormKeyboardTests: XCTestCase {
     XCTAssertTrue(provider.waitForExistence(timeout: 10))
     provider.tap()
     app.buttons["Continue"].firstMatch.tap()
+    checkSpace(in: app)
 
     // The first field is low in the form and takes focus while the keyboard is closed.
     check(
@@ -37,6 +38,11 @@ final class PilotFormKeyboardTests: XCTestCase {
     let app = try open("password")
     defer { app.terminate() }
     app.buttons["Enter the Password for mara@novak.cz Again"].tap()
+    // The password field has the focus. The sheet reaches behind an open keyboard.
+    let hide = app.keyboards.buttons["Hide keyboard"]
+    XCTAssertTrue(hide.waitForExistence(timeout: 10))
+    hide.tap()
+    checkSpace(in: app)
     check(
       [
         app.secureTextFields["SMTP password, same as incoming if blank"],
@@ -60,6 +66,31 @@ final class PilotFormKeyboardTests: XCTestCase {
     // A tap while Settings still opens can be lost.
     if !app.buttons["Add Account…"].waitForExistence(timeout: 5) { row.tap() }
     return app
+  }
+
+  /// The form keeps the space below its buttons when the iPad rotates (#4811).
+  @MainActor private func checkSpace(in app: XCUIApplication) {
+    let cancel = app.buttons["Cancel"].firstMatch
+    XCTAssertTrue(cancel.waitForExistence(timeout: 10))
+    let form = app.scrollViews.containing(.button, identifier: "Cancel").firstMatch
+    for orientation in [UIDeviceOrientation.landscapeLeft, .portrait, .landscapeLeft] {
+      XCUIDevice.shared.orientation = orientation
+      // The form can resize after the rotation, so the result has to last a second.
+      let deadline = Date.now + 20
+      var start: Date?
+      while start.map({ $0.timeIntervalSinceNow > -1 }) ?? true {
+        // The button's frame is its 44-point target, 6 points larger than the button on each side.
+        let space = form.frame.maxY - cancel.frame.maxY
+        guard Date.now < deadline else {
+          attach("wrong space")
+          return XCTFail("\(space)pt are below the buttons' targets")
+        }
+        let turned = app.frame.width > app.frame.height == orientation.isLandscape
+        start = turned && abs(space - 22) < 1 ? start ?? .now : nil
+        RunLoop.current.run(until: .now + 0.1)
+      }
+      attach("space \(orientation.rawValue)")
+    }
   }
 
   /// Each field takes the focus and stays above the keyboard.
