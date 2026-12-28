@@ -426,8 +426,9 @@ struct InboxFilter: Equatable {
   func signIn(to mailbox: InboxConnection) {
     guard let authorize, mailbox.worker.provider != "imap" else {
       // Settings asks for the password only once the mailbox itself was refused, and one message
-      // can find that first.
-      Task { await mailbox.reconnect() }
+      // can find that first. A known refusal stays, because a failed check would hide it.
+      let status = inbox.snapshot?.coverage.first { $0.scope == mailbox.worker.scope }
+      if status?.sync != .refused { Task { await mailbox.reconnect() } }
       return navigate(.sendingIdentities)
     }
     authorize(mailbox.worker.scope.connection.id)

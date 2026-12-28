@@ -1934,7 +1934,9 @@ func aNotifiedMessageLeavesTrashAndSpam(
   defer { runtime.retire() }
   await runtime.retry(mailbox.id)
   #expect(runtime.access(mailbox) == .verified)
+  var checks = 0
   let connection = InboxConnection(address: "a@example.org", worker: worker) {
+    checks += 1
     await runtime.retry(mailbox.id)
   }
   let scene = MobileScene(
@@ -1944,6 +1946,15 @@ func aNotifiedMessageLeavesTrashAndSpam(
   scene.signIn(to: connection)
   #expect(scene.showSendingIdentities && scene.account)
   try await waitUntil { runtime.access(mailbox) == .authorizationRequired }
+
+  // A check without a connection would hide a refusal that is already known.
+  let observing = Task { await scene.inbox.observe(profile: "personal") }
+  defer { observing.cancel() }
+  try await waitUntil { scene.inbox.snapshot?.coverage.first?.sync == .refused }
+  await store.beforeRequest { _ in throw MailboxFailure.unavailable }
+  scene.signIn(to: connection)
+  await Task {}.value
+  #expect(checks == 1 && runtime.access(mailbox) == .authorizationRequired)
 }
 
 @Test(.hangLimit, arguments: [false, true]) @MainActor

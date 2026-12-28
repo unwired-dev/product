@@ -382,7 +382,10 @@ private struct AttachmentNotice: View {
 
   @ViewBuilder private var action: some View {
     #if os(iOS)
-      if failure == .authorizationRequired, let mobile, mobile.hasSettings, let connection {
+      // Settings cannot take a new password for a mailbox saved without a server for sending.
+      if failure == .authorizationRequired, let mobile, mobile.hasSettings, let connection,
+        !imap || connection.canSend
+      {
         button(imap ? "mailboxes.enterPasswordAction" : "mailboxes.signIn") {
           mobile.signIn(to: connection)
         }
