@@ -88,7 +88,13 @@ import Testing
     // The real transport checks this as it starts the request.
     if GmailTransport.submissionAllowed?() == false { throw RegistrationError.unavailable }
     if let gmailFailure { throw gmailFailure }
-    return try gmailReply?(url, body) ?? gmailResponse
+    let reply = try gmailReply?(url, body) ?? gmailResponse
+    // As the real transport does with a successful answer to a source read.
+    if reply.0 == 200, let source = GmailTransport.source {
+      guard source.receive(reply.1) else { throw GmailRequestInterrupted() }
+      return (200, Data())
+    }
+    return reply
   }
   func store(
     keys: DeviceKeychain, mailCache: PrivateInboxStore? = nil,

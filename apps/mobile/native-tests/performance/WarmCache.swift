@@ -62,14 +62,14 @@ extension InboxTests {
     func unified() -> Bool { first.exists && second.exists }
     let addresses = ["casey@example.invalid", "other@example.invalid", "All Inboxes"]
     func show(_ index: Int, timed: Bool = false) {
-      if pilot {
-        if app.buttons["Mailboxes"].exists { app.buttons["Mailboxes"].tap() }
-      } else if phone {
-        app.buttons["Back to Mailboxes"].tap()
+      if phone {
+        (pilot
+          ? app.navigationBars.buttons["BackButton"].firstMatch : app.buttons["Back to Mailboxes"])
+          .tap()
       } else if !app.buttons["All Inboxes"].firstMatch.exists {
         showSidebar(app)
       }
-      let label = (pilot || index == 2 ? "" : "Inbox. In ") + addresses[index]
+      let label = (index == 2 ? "" : "Inbox. In ") + addresses[index]
       let item = app.buttons[label].firstMatch
       XCTAssertTrue(item.exists || item.waitForExistence(timeout: 5), label)
       measure(timed ? "switch" : "select", { item.tap() }) {
@@ -80,11 +80,14 @@ extension InboxTests {
         }
       }
     }
-    func open(_ provider: String, _ index: Int, timed: Bool = false) {
-      let subject = String(format: "\(provider) update %03d", index % 5 + 1)
-      let body = (pilot ? app.webViews.staticTexts : app.staticTexts).matching(
+    func body(_ subject: String) -> XCUIElement {
+      (pilot ? app.webViews.staticTexts : app.staticTexts).matching(
         NSPredicate(format: "label CONTAINS %@", "\(subject) body.")
       ).firstMatch
+    }
+    func open(_ provider: String, _ index: Int, timed: Bool = false) {
+      let subject = String(format: "\(provider) update %03d", index % 5 + 1)
+      let body = body(subject)
       measure(timed ? provider : "prime", { row(subject).tap() }) { body.exists }
       if phone { app.navigationBars.buttons["BackButton"].firstMatch.tap() }
     }
@@ -97,16 +100,18 @@ extension InboxTests {
       show(index)
       for message in 0..<5 { open(provider, message) }
     }
-    func prepareRelaunch() {
-      show(2)
-      // Let the maintained iPad finish saving the view before killing its process (#3406).
-      if !pilot && !phone {
-        XCUIDevice.shared.press(.home)
-        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10))
-      }
+    // iOS saves the app's view in the background, and drops it when the app is killed in the
+    // foreground right after launching. The maintained iPad needs the pause too (#3406).
+    func saveView() {
+      guard pilot || !phone else { return }
+      XCUIDevice.shared.press(.home)
+      XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10))
+      // A launch during the Home Screen animation can leave the app behind it.
+      Thread.sleep(forTimeInterval: 1)
     }
-    prepareRelaunch()
+    show(2)
     for _ in 0..<10 {
+      saveView()
       app.terminate()
       measure("launch", { app.launch() }, until: unified)
     }
@@ -116,7 +121,22 @@ extension InboxTests {
       for message in 0..<10 { open(provider, message, timed: true) }
     }
     for _ in 0..<10 { measure("query", {}, until: { second.exists }) }
-    prepareRelaunch()
+    // Nothing queries the app for a second after these taps, so any stall is its own.
+    for message in 1...5 {
+      let subject = String(format: "Gmail update %03d", message)
+      let item = row(subject)
+      XCTAssertTrue(item.waitForExistence(timeout: 5))
+      measuringDeviceAction = true
+      let start = now()
+      item.tap()
+      Thread.sleep(forTimeInterval: 1)
+      print("ALONE \(start) \(now())")
+      measuringDeviceAction = false
+      XCTAssertTrue(body(subject).exists, subject)
+      if phone { app.navigationBars.buttons["BackButton"].firstMatch.tap() }
+    }
+    show(2)
+    saveView()
     app.terminate()
   }
 }

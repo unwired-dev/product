@@ -93,6 +93,21 @@ struct BodyAdmission: Sendable {
   }
 }
 
+extension ReaderBody {
+  func naming(_ headers: ActionHeaders?) -> ReaderBody {
+    guard let correspondence = headers?.correspondence else { return self }
+    func names(_ key: String) -> [String] {
+      Draft.Sender.recipients(correspondence[key] ?? "").map {
+        // Headers can keep a name in RFC 2047's encoding, which nobody can read.
+        $0.name.flatMap { $0.contains("=?") ? nil : $0 } ?? $0.address
+      }
+    }
+    var body = self
+    body.recipients = (names("to"), names("cc"))
+    return body
+  }
+}
+
 extension MailboxWorker {
   public func reader(_ row: Row, in inbox: Inbox) async throws -> ReaderBody {
     if imap != nil, let store = mailbox as? any IMAPBodyStore,
@@ -101,14 +116,16 @@ extension MailboxWorker {
       let id = try imapID(row, in: inbox)
       let source = try await store.source()
       let body = try await BodyReads.shared.load(scope) {
-        try await MessageReader.read(id, from: source).presentation()
+        let mime = try await MessageReader.read(id, from: source)
+        return try mime.presentation().naming(mime.headers)
       }
       guard try await !bodyAccess(row, in: inbox).cacheOnly else {
         throw MailboxFailure.invalidated
       }
       return body
     }
-    return try await content(row, in: inbox).0
+    let (body, _, _, _, headers) = try await content(row, in: inbox)
+    return body.naming(headers)
   }
 
   func cachedBody(_ id: String, readOnly: Bool = false) async throws -> CachedBody? {
