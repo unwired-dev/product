@@ -31,14 +31,24 @@ scripts/record-host-load.sh "$run/host-load.txt" after
 device_command copy from --domain-type appDataContainer --domain-identifier "$bundle" \
   --source Documents/lifecycle.jsonl --destination "$run/lifecycle.jsonl"
 # XCUITest's queries run on the app's main thread and it needs a second to attach. Ten more
-# launches that nothing queries give the launch time and stalls of the app alone.
-for mode in seed append append append append append append append append append; do
-  # Anything after the bundle ID goes to the app.
-  timeout 45 xcrun devicectl device process launch --device "$device" --terminate-existing \
-    --environment-variables "{\"UNWIRED_LIFECYCLE_PATH\":\"$mode\"}" "$bundle" > /dev/null
-  sleep 3
-done
-device_command copy from --domain-type appDataContainer --domain-identifier "$bundle" \
-  --source Documents/lifecycle.jsonl --destination "$run/launches.jsonl"
-python3 "$here/report.py" "$run/test.log" "$run/lifecycle.jsonl" "$run/launches.jsonl" \
+# launches of the Swift app that nothing queries give its own launch time and stalls.
+launches=()
+if [[ $3 == pilot ]]; then
+  function launch() {
+    # Anything after the bundle ID goes to the app.
+    timeout 45 xcrun devicectl device process launch --device "$device" --terminate-existing "$@" \
+      > /dev/null
+  }
+  for mode in seed append append append append append append append append append; do
+    launch --environment-variables "{\"UNWIRED_LIFECYCLE_PATH\":\"$mode\"}" "$bundle"
+    sleep 3
+    # iOS saves the selected mailbox when another app comes to the front.
+    launch com.apple.Preferences
+    sleep 1
+  done
+  device_command copy from --domain-type appDataContainer --domain-identifier "$bundle" \
+    --source Documents/lifecycle.jsonl --destination "$run/launches.jsonl"
+  launches=("$run/launches.jsonl")
+fi
+python3 "$here/report.py" "$run/test.log" "$run/lifecycle.jsonl" "${launches[@]}" \
   | tee "$run/report.json"

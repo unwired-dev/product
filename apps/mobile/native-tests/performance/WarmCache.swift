@@ -80,11 +80,14 @@ extension InboxTests {
         }
       }
     }
-    func open(_ provider: String, _ index: Int, timed: Bool = false) {
-      let subject = String(format: "\(provider) update %03d", index % 5 + 1)
-      let body = (pilot ? app.webViews.staticTexts : app.staticTexts).matching(
+    func body(_ subject: String) -> XCUIElement {
+      (pilot ? app.webViews.staticTexts : app.staticTexts).matching(
         NSPredicate(format: "label CONTAINS %@", "\(subject) body.")
       ).firstMatch
+    }
+    func open(_ provider: String, _ index: Int, timed: Bool = false) {
+      let subject = String(format: "\(provider) update %03d", index % 5 + 1)
+      let body = body(subject)
       measure(timed ? provider : "prime", { row(subject).tap() }) { body.exists }
       if phone { app.navigationBars.buttons["BackButton"].firstMatch.tap() }
     }
@@ -119,7 +122,9 @@ extension InboxTests {
     }
     for _ in 0..<10 { measure("query", {}, until: { second.exists }) }
     // Nothing queries the app for a second after these taps, so any stall is its own.
-    func alone(_ item: XCUIElement) {
+    for message in 1...5 {
+      let subject = String(format: "Gmail update %03d", message)
+      let item = row(subject)
       XCTAssertTrue(item.waitForExistence(timeout: 5))
       measuringDeviceAction = true
       let start = now()
@@ -127,9 +132,7 @@ extension InboxTests {
       Thread.sleep(forTimeInterval: 1)
       print("ALONE \(start) \(now())")
       measuringDeviceAction = false
-    }
-    for message in 1...5 {
-      alone(row(String(format: "Gmail update %03d", message)))
+      XCTAssertTrue(body(subject).exists, subject)
       if phone { app.navigationBars.buttons["BackButton"].firstMatch.tap() }
     }
     show(2)

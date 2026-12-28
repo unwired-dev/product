@@ -56,27 +56,58 @@ report["sessionStallsMs"] = [s["milliseconds"] for s in stalls]
 report["inSamples"] = overlap
 report["providerReads"] = len(times("provider-body"))
 report["peakBytes"] = max(e.get("peak", 0) for e in events if e["uptime"] >= launches[-1]) or None
-report["bodyAloneStallsMs"] = []
-for start, end in re.findall(r"ALONE ([\d.]+) ([\d.]+)", log):
-    start = next(t for t in times("touch") if float(start) <= t <= float(end))
-    report["bodyAloneStallsMs"].append(
-        [s["milliseconds"] for s in stalls if start <= s["uptime"] <= float(end)])
 
-alone = []
-for line in Path(sys.argv[3]).read_text().splitlines():
-    event = json.loads(line)
-    if event["event"] == "launch":
-        alone.append({"start": event["uptime"], "list": None, "stallsMs": []})
-    elif event["event"] == "list":
-        alone[-1]["list"] = round(event["uptime"] - alone[-1].pop("start"), 1)
-    elif event["event"] == "stall":
-        alone[-1]["stallsMs"].append(event["milliseconds"])
-if len(alone) != 10 or any(launch["list"] is None for launch in alone):
-    sys.exit("Expected ten launches that show the list")
-report["launchAlone"] = {
-    # Nearest-rank p95 of ten samples is the slowest.
-    "p95": max(launch["list"] for launch in alone),
-    "ms": [launch["list"] for launch in alone],
-    "stallsMs": [launch["stallsMs"] for launch in alone],
-}
+
+def overlapping(start, end):
+    return [s["milliseconds"] for s in stalls
+            if s["uptime"] <= end and s["uptime"] + s["milliseconds"] >= start]
+
+
+opens = [(float(a), float(b)) for a, b in re.findall(r"ALONE ([\d.]+) ([\d.]+)", log)]
+touches = [[t for t in times("touch") if start <= t <= end] for start, end in opens]
+if len(opens) != 5 or any(len(found) != 1 for found in touches):
+    sys.exit("Expected five message opens with one touch each")
+report["bodyAloneStallsMs"] = [
+    overlapping(found[0], end) for found, (_, end) in zip(touches, opens)]
+
+
+def split(events):
+    """The events of each launch, starting with its launch event."""
+    launches = []
+    for event in events:
+        if event["event"] == "launch":
+            launches.append([])
+        launches[-1].append(event)
+    return launches
+
+
+def only(launch, name):
+    found = [event for event in launch if event["event"] == name]
+    if len(found) != 1:
+        sys.exit(f"Expected one {name} event in a launch, got {len(found)}")
+    return found[0]
+
+
+if len(sys.argv) > 3:
+    alone = split(json.loads(line) for line in Path(sys.argv[3]).read_text().splitlines())
+    if len(alone) != 10 or any(e["event"] == "provider-body" for launch in alone for e in launch):
+        sys.exit("Expected ten launches without a provider read")
+    # The test saw both mailboxes in its relaunches, so the same list height means All Inboxes.
+    unified = {only(launch, "list")["height"] for launch in split(events)[1:]}
+    samples = []
+    for launch in alone:
+        shown, settled = only(launch, "list"), only(launch, "settled")
+        if shown["height"] not in unified:
+            sys.exit(f"Launch showed a list of {shown['height']}, not All Inboxes {unified}")
+        samples.append({
+            "ms": round(shown["uptime"] - launch[0]["uptime"] + launch[0]["milliseconds"], 1),
+            "stallsMs": [e["milliseconds"] for e in launch
+                         if e["event"] == "stall" and e["uptime"] <= settled["uptime"]],
+        })
+    report["launchAlone"] = {
+        # Nearest-rank p95 of ten samples is the slowest.
+        "p95": max(sample["ms"] for sample in samples),
+        "ms": [sample["ms"] for sample in samples],
+        "stallsMs": [sample["stallsMs"] for sample in samples],
+    }
 print(json.dumps(report))
