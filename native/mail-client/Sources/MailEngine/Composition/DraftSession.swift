@@ -221,13 +221,12 @@ public struct UnsavedDraft {
       try? await repository.store(self)
       throw error
     }
-    let former = value.id
     base = saved.draft
     value = saved.draft
     retainedAssets.formUnion(saved.draft.assets.map(\.id))
     staged.removeAll()
     // A failed cleanup stays queued for the next checkpoint or Close. The revision is durable.
-    try? await repository.store(self, also: former)
+    try? await repository.store(self)
     return saved
   }
 

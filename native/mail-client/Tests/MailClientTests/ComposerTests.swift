@@ -883,7 +883,8 @@ private let sender = Draft.Sender(
     let stored = try #require(
       try await DraftRepository(vault).list(profile: "personal").first?.draft)
     #expect(stored.body.text == "Last character! corrected" && stored.cc.first?.name == "Mara")
-    #expect(model.closed && model.session.closed && vault.recovery.isEmpty)
+    #expect(model.closed && model.session.closed)
+    #expect(try await vault.recoveries().isEmpty)
   }
 
   @Test @MainActor func refusedDiscardRetriesDeletionWithoutPublishingEdits() async throws {
@@ -1698,6 +1699,11 @@ private let sender = Draft.Sender(
     repository.follow(draft, to: copy)
     vault.refuseForget = true
     _ = try await window.save()
+    #expect(try await vault.recoveries().isEmpty)
+    // The next checkpoint removes the file.
+    #expect(!vault.recovery.isEmpty)
+    vault.refuseForget = false
+    try await window.checkpoint()
     #expect(vault.recovery.isEmpty)
   }
 
@@ -1714,11 +1720,77 @@ private let sender = Draft.Sender(
     vault.beforeCommit = { try edit(second, "Shared") }
     _ = try await first.save()
     try await second.checkpoint()
-    #expect(vault.recovery[draft.id] != nil)
+    #expect(try await vault.recoveries().count == 1)
+  }
+
+  // The first window closes or undoes the shared edit, and is gone before the other one closes.
+  @Test(.hangLimit, arguments: [false, true]) @MainActor
+  func aWindowThatEndedDoesNotKeepARecord(_ undone: Bool) async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    var first: DraftSession? = try await repository.open(id: draft.id, profile: "personal")
+    weak let gone = first
+    let second = try await repository.open(id: draft.id, profile: "personal")
+    for window in [try #require(first), second] {
+      try edit(window, "Shared")
+      try await window.checkpoint()
+    }
+    if undone {
+      try edit(#require(first), draft.subject)
+      try await first?.checkpoint()
+    } else {
+      try await first?.close()
+    }
+    first = nil
+    try await waitUntil { gone == nil }
+    try await second.close()
+    #expect(vault.recovery.isEmpty)
+  }
+
+  // Storage refuses the newest edit, and the first window repeats its stored edit meanwhile.
+  @Test(.hangLimit) @MainActor func aRefusedWriteLooksAgainForTheNewestEdit() async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    let first = try await repository.open(id: draft.id, profile: "personal")
+    let middle = try await repository.open(id: draft.id, profile: "personal")
+    let newest = try await repository.open(id: draft.id, profile: "personal")
+    try edit(first, "Kept")
+    try await first.checkpoint()
+    vault.refusedTexts = ["Middle"]
+    try edit(middle, "Middle")
+    try? await middle.checkpoint()
+    vault.refusedTexts = ["Newest", "Kept"]
+    try edit(newest, "Newest")
+    vault.beforeJournal = {
+      try edit(first, "Temporary")
+      try edit(first, "Kept")
+    }
+    try? await newest.checkpoint()
+    try? await first.checkpoint()
+    #expect(
+      try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Kept"])
+  }
+
+  // The commit only marks the record as used up. Its file counts against the storage limit.
+  @Test(.hangLimit) @MainActor func aSaveRemovesTheUsedRecord() async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    let window = try await repository.open(id: draft.id, profile: "personal")
+    try edit(window, "Saved")
+    try await window.checkpoint()
+    _ = try await window.save()
+    #expect(vault.recovery.isEmpty)
   }
 
   // The other window had the same edit and went away without closing.
-  @Test(.hangLimit) @MainActor func anEmptyCloseKeepsTheRecordOfAWindowThatIsGone() async throws {
+  @Test(.hangLimit, arguments: [false, true]) @MainActor
+  func anEmptyCloseKeepsTheRecordOfAWindowThatIsGone(_ secondEditsFirst: Bool) async throws {
     let vault = DeliveryFixture()
     let repository = DraftRepository(vault, automaticSync: false)
     let draft = sender.message()
@@ -1726,9 +1798,10 @@ private let sender = Draft.Sender(
     let first = try await repository.open(id: draft.id, profile: "personal")
     var second: DraftSession? = try await repository.open(id: draft.id, profile: "personal")
     weak let gone = second
+    if secondEditsFirst { try edit(#require(second), "Kept") }
     try edit(first, "Kept")
     try await first.checkpoint()
-    try edit(#require(second), "Kept")
+    if !secondEditsFirst { try edit(#require(second), "Kept") }
     try await second?.checkpoint()
     second = nil
     try await waitUntil { gone == nil }
@@ -1747,9 +1820,15 @@ private let sender = Draft.Sender(
     let first = try await repository.open(id: draft.id, profile: "personal")
     try edit(first, "Kept")
     try await first.checkpoint()
+    var started = false
     var finish = false
-    let slow = Task { try await repository.serially { try await waitUntil { finish } } }
-    try await waitUntil { repository.journaling != nil }
+    let slow = Task {
+      try await repository.serially {
+        started = true
+        try await waitUntil { finish }
+      }
+    }
+    try await waitUntil { started }
     let queue = repository.journaling
     try edit(first, draft.subject)
     let removal = try first.queueCheckpoint()

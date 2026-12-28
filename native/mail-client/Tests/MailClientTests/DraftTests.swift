@@ -10,6 +10,8 @@ import Testing
   var revision = 4
   var document: String?
   var recovery = [Draft.ID: DraftJournal]()
+  /// Records that a Save has used up. Like in the real store, their files stay until `forget`.
+  var consumed = Set<String>()
   var cloud = [Draft.ID: DraftRecordValue]()
   var refuseWrite = false
   var refuseForget = false
@@ -61,19 +63,21 @@ import Testing
       self.document = self.document?.replacing("waiting", with: "queued")
       throw DraftFailure.stale
     }
-    if let close = closingEmpty, let record = recovery[close.id],
+    if let close = closingEmpty, let record = recovery[close.id], !consumed.contains(record.token),
       !close.tokens.contains(record.token)
     {
       return expected
     }
-    if let consuming { recovery = recovery.filter { $0.value.token != consuming } }
+    if let consuming { consumed.insert(consuming) }
     self.document = document
     retained = keep
     revision += 1
     return revision
   }
 
-  func recoveries() async throws -> [DraftJournal] { Array(recovery.values) }
+  func recoveries() async throws -> [DraftJournal] {
+    recovery.values.filter { !consumed.contains($0.token) }
+  }
   func journal(id: Draft.ID, document: String, assets: [String]) async throws -> String {
     let hook = beforeJournal
     beforeJournal = nil
