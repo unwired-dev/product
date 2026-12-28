@@ -1170,6 +1170,38 @@ private let sender = Draft.Sender(
       try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Newest"])
   }
 
+  // Only the older window has to follow the move, so each window then has its own record.
+  @Test(.hangLimit) @MainActor func activationMovesAnOlderEditToItsOwnRecord() async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    let older = try await repository.open(id: draft.id, profile: "personal")
+    let newer = try await repository.open(id: draft.id, profile: "personal")
+    try edit(older, "Saved")
+    let saved = try await older.save().draft
+    let copy = saved.copyForConflict()
+    _ = try await repository.create(copy, profile: "personal")
+    try edit(older, "Checkpoint")
+    try await older.checkpoint()
+    for (window, subject) in [(older, "Older"), (newer, "Newest")] {
+      vault.journalFailures = [SessionFailure.locked]
+      try edit(window, subject)
+      try? await window.checkpoint()
+    }
+    vault.profileFailure = .locked
+    repository.follow(saved, to: copy)
+    vault.profileFailure = nil
+    #expect(older.value.id == draft.id)
+
+    repository.retryAutosaves()
+    await older.settle()
+    await newer.settle()
+    let recovered = try await DraftRepository(vault).recovered(profile: "personal")
+    #expect(recovered.first { $0.id == copy.id }?.subject == "Older")
+    #expect(recovered.first { $0.id == draft.id }?.subject == "Newest")
+  }
+
   // Typing goes on right after activation decided which windows write.
   @Test(.hangLimit) @MainActor func activationKeepsAnEditThatFollowsIt() async throws {
     let vault = DeliveryFixture()

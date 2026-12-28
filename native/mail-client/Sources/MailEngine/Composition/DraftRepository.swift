@@ -419,6 +419,8 @@ struct Recovery: Codable {
     let open = editors.compactMap(\.value).filter { !$0.closed }
     // A pending autosave keeps its place, so that it cannot follow a newer edit of another window.
     let idle = open.filter { !$0.autosavePending }
+    // A window that moves to a conflict copy no longer competes for the original's record.
+    for editor in idle { editor.followMoves() }
     // Windows can share a recovery record, so an older edit must not replace a newer one there.
     func peers(_ editor: DraftSession) -> [DraftSession] {
       open.filter { $0 !== editor && !$0.neededRecords.isDisjoint(with: editor.nextRecords) }

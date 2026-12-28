@@ -182,6 +182,15 @@ public struct UnsavedDraft {
     changed ? nextRecords.union(checkpoints.map(\.version.id)).union(unfinished) : []
   }
 
+  /// Follows the waiting moves without starting an autosave, because another window can hold a
+  /// newer edit of the copy.
+  func followMoves() {
+    guard !busy, timer == nil else { return }
+    followPending()
+    timer?.cancel()
+    timer = nil
+  }
+
   // One move can start where the previous one ended, so a failed move keeps the later ones queued.
   private func followPending() {
     while let (original, copy) = pendingMoves.first {
