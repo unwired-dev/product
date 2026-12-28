@@ -261,7 +261,14 @@ import Synchronization
     return saved != nil && !retired && (active || !spent)
   }
 
+  /// Mac keeps its mail running after the app stops being active, so it only publishes Drafts.
+  public func resignActive() {
+    guard !retired else { return }
+    drafts.requestSync()
+  }
+
   public func suspend() {
+    if active, !retired { drafts.requestSync() }
     active = false
     if !held { outbox.pause() }
     for observer in observers.values { observer.cancel() }
@@ -270,6 +277,7 @@ import Synchronization
 
   public func handleWake(_ wake: Wake) async -> Result {
     guard !retired, !Task.isCancelled else { return .ignored }
+    if case .foreground = wake { drafts.requestSync() }
     let tasks: [Task<Result, Never>]
     if case .push(let hint) = wake {
       guard !hint.isEmpty, let id = route(hint),
@@ -293,6 +301,7 @@ import Synchronization
     guard !retired, let worker = all.first(where: { $0.scope.connection.id == id }) else {
       return
     }
+    if !automatic { drafts.requestSync() }
     continuing.formUnion([.idle(id), .backfill(id)])
     let result = await refresh(worker, manual: !automatic).value
     if active, !retired {
@@ -312,6 +321,7 @@ import Synchronization
   /// Continues delivery and the other mailboxes after the runtime was replaced. Kept workers
   /// resume the work that was running. A new one has not asked its mailbox yet.
   public func takeOver(except id: MailboxScope.Connection.ID? = nil) async {
+    drafts.requestSync()
     startDelivery()
     for worker in all where worker.scope.connection.id != id {
       if await !worker.asked {
