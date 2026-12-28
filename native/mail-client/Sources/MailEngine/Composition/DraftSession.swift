@@ -45,8 +45,10 @@ public struct UnsavedDraft {
   let repository: DraftRepository
   let profile: String
   private(set) var base: Draft
-  /// The edit of the last failed Save. Storage may have kept it.
-  @ObservationIgnored private(set) var failedSave: Draft?
+  /// The Drafts that failed Saves tried to store. Storage may have kept them.
+  @ObservationIgnored private(set) var failedSaves = [Draft]()
+  /// The edit that storage turned out to have kept.
+  @ObservationIgnored var landed: Draft?
   private var timer: Task<Void, Never>?
   private var writing: Task<Void, Error>?
   private var unfinished = 0
@@ -139,6 +141,7 @@ public struct UnsavedDraft {
 
   func follow(_ original: Draft, to copy: Draft) {
     guard !closed else { return }
+    failedSaves = failedSaves.map { $0.sameContent(as: original) ? copy : $0 }
     pendingMoves.append((original, copy))
     if !busy { followPending() }
   }
@@ -147,7 +150,12 @@ public struct UnsavedDraft {
   var nextRecords: Set<Draft.ID> { Set([value.id] + pendingMoves.map(\.1.id)) }
 
   /// An unsaved edit that needs a recovery record.
-  var hasEdit: Bool { changed && !closed && !closing }
+  var hasEdit: Bool { changed && !closed && !closing && !hasLanded }
+
+  /// A failed Save stored this edit, so a Draft already has it.
+  var hasLanded: Bool { landed?.sameText(as: value) == true }
+
+  func saveFailed(_ draft: Draft) { failedSaves.append(draft) }
 
   /// Follows the waiting moves. An activation decides afterwards which windows write.
   func followMoves() { withoutAutosave { followPending() } }
@@ -222,13 +230,14 @@ public struct UnsavedDraft {
       saved = try await repository.save(
         value, base: base, profile: profile, saving: self, policy: policy)
     } catch {
-      failedSave = value
       // freeze cancelled the pending checkpoint, including one that would retire an undone edit.
       try? await repository.store(self)
       throw error
     }
     base = saved.draft
     value = saved.draft
+    failedSaves.removeAll()
+    landed = nil
     retainedAssets.formUnion(saved.draft.assets.map(\.id))
     staged.removeAll()
     // A failed cleanup stays queued for the next checkpoint or Close. The revision is durable.

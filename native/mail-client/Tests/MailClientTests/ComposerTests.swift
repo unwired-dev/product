@@ -2176,6 +2176,28 @@ private let sender = Draft.Sender(
         == (typedOn ? ["Typed on"] : []))
   }
 
+  // The person saved again, and that Save did not reach storage.
+  @Test(.hangLimit) @MainActor func aLandedConflictCopyIsRememberedAfterAnotherFailedSave()
+    async throws
+  {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    let window = try await repository.open(id: draft.id, profile: "personal")
+    let other = try await repository.open(id: draft.id, profile: "personal")
+    try edit(other, "Other")
+    _ = try await other.save()
+    try await other.close()
+    try edit(window, "Conflict")
+    vault.loseCommitReply = true
+    await #expect(throws: SessionFailure.locked) { try await window.save() }
+    vault.beforeCommit = { throw SessionFailure.locked }
+    await #expect(throws: SessionFailure.locked) { try await window.save() }
+    try await window.checkpoint()
+    #expect(try await DraftRepository(vault).recovered(profile: "personal").isEmpty)
+  }
+
   // A conflict Save landed without a reply, and the person typed on before they pressed Send or the
   // registration changed.
   @Test(.hangLimit, arguments: [false, true]) @MainActor
@@ -2290,6 +2312,122 @@ private let sender = Draft.Sender(
     await #expect(throws: SessionFailure.locked) { try await window.save() }
     try await window.close()
     #expect(window.closed)
+  }
+
+  // The person typed on after a Save that landed without a reply, and then undid that text.
+  @Test(.hangLimit, arguments: [false, true]) @MainActor
+  func undoToASaveThatLandedRemovesTheLaterText(withPeer: Bool) async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    let peer = try await repository.open(id: draft.id, profile: "personal")
+    let window = try await repository.open(id: draft.id, profile: "personal")
+    if withPeer {
+      try edit(peer, "Unsaved peer")
+      try await peer.checkpoint()
+    }
+    try edit(window, "Saved")
+    vault.loseCommitReply = true
+    await #expect(throws: SessionFailure.locked) { try await window.save() }
+    try edit(window, "Undone")
+    try await window.checkpoint()
+    try edit(window, "Saved")
+    try await window.checkpoint()
+    #expect(
+      try await DraftRepository(vault).recovered(profile: "personal").map(\.subject)
+        == (withPeer ? ["Unsaved peer"] : []))
+  }
+
+  // A later Save replaced the stored text, so the same text is an unsaved edit again.
+  @Test(.hangLimit) @MainActor func textOfALandedSaveIsKeptWhenTypedAgainAfterALaterSave()
+    async throws
+  {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    let window = try await repository.open(id: draft.id, profile: "personal")
+    try edit(window, "Saved")
+    vault.loseCommitReply = true
+    await #expect(throws: SessionFailure.locked) { try await window.save() }
+    try await window.checkpoint()
+    try edit(window, "Later")
+    _ = try await window.save()
+    try edit(window, "Saved")
+    try await window.checkpoint()
+    #expect(
+      try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Saved"])
+  }
+
+  // The other Draft can be discarded, so it does not show that the Save landed.
+  @Test(.hangLimit) @MainActor func anotherDraftWithTheSameTextDoesNotReplaceARecord() async throws
+  {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let draft = sender.message()
+    var other = draft
+    other.id = .unique(after: "other-")
+    other.subject = "Weekly report"
+    _ = try await repository.create(draft, profile: "personal")
+    _ = try await repository.create(other, profile: "personal")
+    let window = try await repository.open(id: draft.id, profile: "personal")
+    try edit(window, "Weekly report")
+    vault.beforeCommit = { throw SessionFailure.locked }
+    await #expect(throws: SessionFailure.locked) { try await window.save() }
+    try await window.checkpoint()
+    #expect(
+      try await DraftRepository(vault).recovered(profile: "personal").map(\.id) == [draft.id])
+  }
+
+  // The peer's own autosave is still due, and storage refuses it.
+  @Test(.hangLimit) @MainActor func aSaveKeepsTheRecordOfTextThatAPeerTypedAgain() async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    let saving = try await repository.open(id: draft.id, profile: "personal")
+    let peer = try await repository.open(id: draft.id, profile: "personal")
+    for window in [saving, peer] {
+      try edit(window, "Shared")
+      try await window.checkpoint()
+    }
+    try edit(peer, draft.subject)
+    try await peer.checkpoint()
+    try edit(saving, "Saved")
+    try edit(peer, "Shared")
+    vault.refusedTexts = ["Shared"]
+    _ = try await saving.save()
+    try? await peer.checkpoint()
+    #expect(
+      try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Shared"])
+  }
+
+  // The document can be read again when the second window tries.
+  @Test(.hangLimit) @MainActor func aFailedReadForOneDraftDoesNotStopTheRetryOfAnother()
+    async throws
+  {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let drafts = [sender.message(), sender.message()].enumerated().map { index, draft in
+      var draft = draft
+      draft.id = .unique(after: "draft-\(index)-")
+      return draft
+    }
+    for draft in drafts { _ = try await repository.create(draft, profile: "personal") }
+    let first = try await repository.open(id: drafts[0].id, profile: "personal")
+    let second = try await repository.open(id: drafts[1].id, profile: "personal")
+    try edit(second, "Unsaved")
+    vault.refusedTexts = ["Unsaved"]
+    vault.beforeCommit = { throw SessionFailure.locked }
+    await #expect(throws: SessionFailure.locked) { try await second.save() }
+    vault.refusedTexts = []
+    vault.beforeRead = { throw SessionFailure.locked }
+    repository.retryAutosaves()
+    try await waitUntil { !first.autosavePending && !second.autosavePending }
+    #expect(vault.beforeRead == nil)
+    #expect(
+      try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Unsaved"])
   }
 
   // Both windows typed the same text, but on different saved versions.

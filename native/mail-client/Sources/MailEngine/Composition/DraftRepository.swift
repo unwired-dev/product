@@ -429,7 +429,8 @@ struct Recovery: Codable {
     try edit.validate()
     readers[edit.id, default: PendingReads()].count += 1
     defer { finishRead(edit.id) }
-    let (revision, saved) = try await update(saving: editor) { document -> Draft in
+    var attempt: Draft?
+    func store(in document: inout DraftDocument) throws -> Draft {
       guard edit.id == base.id, try vault.profile(edit.connection) == profile,
         try vault.profile(base.connection) == profile
       else { throw DraftFailure.stale }
@@ -452,6 +453,18 @@ struct Recovery: Codable {
       let copy = edit.copyForConflict()
       document.drafts.append(copy)
       return copy
+    }
+    let revision: Int
+    let saved: Draft
+    do {
+      (revision, saved) = try await update(saving: editor) { document in
+        let draft = try store(in: &document)
+        attempt = draft
+        return draft
+      }
+    } catch {
+      if let attempt { editor.saveFailed(attempt) }
+      throw error
     }
     scheduleSync()
     return DraftRevision(
@@ -501,12 +514,13 @@ struct Recovery: Codable {
   }
 
   private func storeRecords(_ editor: DraftSession, in activation: Activation) async throws {
-    // An edit that a Draft already has must not take the record from another window.
-    activation.refused += try await savedEdits(for: editor)
-    try await storeRecord(of: editor.value.id, for: editor, in: activation)
+    let unknown = try await confirmSaves(for: editor)
+    try await storeRecord(of: editor.value.id, for: editor, in: activation, besides: unknown)
     // After a move, the old record stays until the new one is stored.
     for id in records(heldBy: editor) where id != editor.value.id {
-      do { try await storeRecord(of: id, for: editor, in: activation) } catch {
+      do {
+        try await storeRecord(of: id, for: editor, in: activation, besides: unknown)
+      } catch {
         if !editor.hasEdit { throw error }
       }
     }
@@ -514,10 +528,11 @@ struct Recovery: Codable {
 
   /// Stores the newest edit that storage accepts. A record that nobody needs is removed.
   private func storeRecord(
-    of id: Draft.ID, for requester: DraftSession, in activation: Activation
+    of id: Draft.ID, for requester: DraftSession, in activation: Activation,
+    besides unknown: [(editor: DraftSession, order: Int)]
   ) async throws {
     var refusal: (any Error)?
-    var tried = activation.refused
+    var tried = activation.refused + unknown
     await confirmRecord(of: id)
     // Windows can change their edits during a write, so look again after each one.
     while let editor = newestEditor(of: id, besides: tried) {
@@ -552,20 +567,29 @@ struct Recovery: Codable {
     if stored[id]?.token == record.token { stored[id] = nil }
   }
 
-  /// The edits of failed Saves that reached storage. While nobody can tell, every such edit counts.
-  private func savedEdits(for requester: DraftSession) async throws -> [(
+  /// Finds out which edits of failed Saves reached storage. A Draft with the same text is not enough,
+  /// because the person can discard it. Returns the edits that nobody can tell yet. They must not
+  /// take the record from another window.
+  private func confirmSaves(for requester: DraftSession) async throws -> [(
     editor: DraftSession, order: Int
   )] {
-    let failed = editors.compactMap(\.value).filter {
-      $0.hasEdit && $0.failedSave?.sameText(as: $0.value) == true
+    let failed = editors.compactMap(\.value).filter { editor in
+      editor.changed && !editor.closed && !editor.closing
+        && editor.failedSaves.contains { $0.sameText(as: editor.value) }
     }.map { (editor: $0, order: $0.editOrder, edit: $0.value) }
     guard !failed.isEmpty else { return [] }
-    var drafts: [Draft]?
+    let drafts: [Draft]
     do { drafts = try await read().document.drafts } catch {
       if failed.contains(where: { $0.editor === requester }) { throw error }
+      return failed.map { ($0.editor, $0.order) }
     }
-    return failed.filter { edit in drafts?.contains { $0.sameText(as: edit.edit) } != false }
-      .map { ($0.editor, $0.order) }
+    for (editor, _, edit) in failed {
+      let landed = editor.failedSaves.contains { save in
+        save.sameText(as: edit) && drafts.contains { $0.id == save.id && $0.sameContent(as: save) }
+      }
+      editor.landed = landed ? edit : nil
+    }
+    return []
   }
 
   /// Waits for the running changes, and finds out what a commit of this window can use up.
@@ -668,8 +692,9 @@ struct Recovery: Codable {
 
   private func needs(_ id: Draft.ID, _ holder: DraftSession) -> Bool {
     guard holder.changed, !holder.closing else { return false }
-    return holder.closed || holder.value.id == id
-      || stored[holder.value.id]?.matches(holder) != true
+    if holder.closed { return true }
+    return !holder.hasLanded
+      && (holder.value.id == id || stored[holder.value.id]?.matches(holder) != true)
   }
 
   private func journal(_ editor: DraftSession) async throws -> StoredRecovery {
@@ -690,7 +715,10 @@ struct Recovery: Codable {
   private func ownRecord(of editor: DraftSession) -> (id: Draft.ID, token: String)? {
     let held = records(heldBy: editor)
     let id = editor.value.id
-    guard let id = held.contains(id) ? id : held.first, var record = stored[id] else { return nil }
+    guard let id = held.contains(id) ? id : held.first else { return nil }
+    // Another window can have typed this edit again since the last write.
+    share(id)
+    guard var record = stored[id] else { return nil }
     record.holders.removeAll { $0.editor.value === editor }
     return neededOrders(of: record, id: id).isEmpty ? (id, record.token) : nil
   }
