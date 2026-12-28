@@ -13,12 +13,24 @@ final class PilotFormKeyboardTests: XCTestCase {
     provider.tap()
     app.buttons["Continue"].firstMatch.tap()
 
+    // The first field is low in the form and takes focus while the keyboard is closed.
     check(
-      app,
-      fields: [
+      [
         app.textFields["SMTP server"], app.textFields["SMTP port"], app.textFields["IMAP server"],
-        app.secureTextFields["Password"], app.textFields["Email Address"],
-      ])
+        app.textFields["Port"], app.textFields["User name"], app.secureTextFields["Password"],
+        app.textFields["Email Address"],
+      ], in: app)
+    reach(app.buttons["SMTP security"], in: app)
+    let sender = app.buttons["Outgoing (SMTP), Username"]
+    reach(sender, in: app)
+    sender.tap()
+    app.buttons["Other…"].firstMatch.tap()
+    check(
+      [
+        app.textFields["SMTP user name, same as incoming if blank"],
+        app.secureTextFields["SMTP password, same as incoming if blank"],
+      ], in: app)
+    checkButtons(in: app)
   }
 
   @MainActor func testNewPassword() throws {
@@ -26,11 +38,11 @@ final class PilotFormKeyboardTests: XCTestCase {
     defer { app.terminate() }
     app.buttons["Enter the Password for mara@novak.cz Again"].tap()
     check(
-      app,
-      fields: [
+      [
         app.secureTextFields["SMTP password, same as incoming if blank"],
         app.secureTextFields["Password"],
-      ])
+      ], in: app)
+    checkButtons(in: app)
   }
 
   @MainActor private func open(_ fixture: String) throws -> XCUIApplication {
@@ -50,10 +62,10 @@ final class PilotFormKeyboardTests: XCTestCase {
     return app
   }
 
-  /// The first field is low in the form and takes focus while the keyboard is closed.
-  @MainActor private func check(_ app: XCUIApplication, fields: [XCUIElement]) {
+  /// Each field takes the focus and stays above the keyboard.
+  @MainActor private func check(_ fields: [XCUIElement], in app: XCUIApplication) {
     XCTAssertTrue(fields[0].waitForExistence(timeout: 10))
-    attach("closed")
+    attach("before " + fields[0].label)
     for field in fields {
       if app.keyboards.firstMatch.exists { reach(field, in: app) }
       field.tap()
@@ -64,7 +76,14 @@ final class PilotFormKeyboardTests: XCTestCase {
       let result = XCTWaiter().wait(for: [visible], timeout: 5)
       attach(field.label)
       XCTAssertEqual(result, .completed, "\(field.label) is behind the keyboard")
+      // Typing would hide the on-screen keyboard, because a test types with a hardware one.
+      XCTAssertEqual(
+        field.value(forKey: "hasKeyboardFocus") as? Bool, true,
+        "\(field.label) did not take the focus")
     }
+  }
+
+  @MainActor private func checkButtons(in app: XCUIApplication) {
     for button in ["Back", "Cancel", "Sign In"] {
       reach(app.buttons[button].firstMatch, in: app)
     }
@@ -87,6 +106,7 @@ final class PilotFormKeyboardTests: XCTestCase {
     // The keyboard's own frame leaves out the bar above its keys.
     let bar = app.otherElements["SystemInputAssistantView"].firstMatch
     let top = bar.exists ? bar.frame.minY : app.keyboards.firstMatch.frame.minY
+    // A field's frame is its 44-point target, which includes the box.
     return element.frame.minY >= 32 && element.frame.maxY <= top
   }
 
