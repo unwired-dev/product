@@ -39,7 +39,7 @@ import MailDomain
   private var retries = 0
   /// Try Again takes a message out for a moment before its new attempt joins the Outbox.
   package var retrying: Bool { retries > 0 }
-  /// Told when Send refuses that attempt. No commit reports it to a window that waited for it.
+  /// Told when Try Again fails. No commit reports it to a window that waited for it.
   var retryRefused: (() -> Void)?
 
   init(
@@ -229,6 +229,7 @@ import MailDomain
       draft = try await undo(entry, profile: profile, acknowledgingUnknown: acknowledgingUnknown)
     } catch {
       replaced[key] = nil
+      retryRefused?()
       throw error
     }
     do {
