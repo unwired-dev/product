@@ -69,6 +69,8 @@ private func encode(_ bytes: Data) -> String {
     #"{"id":"42","raw":"YQ==YWJj"}"#, #"{"id":"42","raw":"YWJj\"YWJj"}"#, #"{"id":"42","raw":"é"}"#,
     #"{"id":"42","raw":"YQ="}"#, #"{"id":"42","raw":"YWJj="}"#, #"{"id":"42","raw":"YWJj++++"}"#,
     #"{"id":"42","raw":"YWJj////"}"#, #"{"id":"42","raw":"YW\/j"}"#,
+    #"{"id":"42","raw":"YWJj===="}"#, #"{"id":"42","raw":"===="}"#, #"{"id":"42","raw":"Y==="}"#,
+    #"{"id":"42","raw":"Y=Q="}"#, #"{"id":"42","raw":"YQ==="}"#, #"{"id":"42","raw":"="}"#,
     // Not one source of the message asked for.
     #"{"id":"43","raw":"YWJj"}"#, #"{"id":"42"}"#, #"{"id":"42","raw":null}"#,
     #"{"id":"42","raw":"YWJj","raw":"YWJj"}"#, #"{"id":"42","payload":{"raw":"YWJj"}}"#,

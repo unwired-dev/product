@@ -144,14 +144,27 @@ final class GmailSource: Sendable {
 
     private mutating func append(_ text: Data) -> Bool {
       guard !text.isEmpty else { return true }
-      // Padding ends the source. `Data` would also accept the standard alphabet.
-      guard !padded, !text.contains(where: { $0 == UInt8(ascii: "+") || $0 == UInt8(ascii: "/") }),
+      // `Data` would accept the standard alphabet and excess padding, so check both here. Padding
+      // ends the source.
+      let digits = text.prefix { $0 != UInt8(ascii: "=") }
+      let padding = text.dropFirst(digits.count)
+      guard !padded, padding.count <= 2, padding.allSatisfy({ $0 == UInt8(ascii: "=") }),
+        digits.allSatisfy(Self.isDigit),
         let bytes = Data(base64URLEncoded: String(decoding: text, as: UTF8.self)),
         bytes.count <= GmailSource.limit - source.count
       else { return false }
-      padded = text.last == UInt8(ascii: "=")
+      padded = !padding.isEmpty
       source.append(bytes)
       return true
+    }
+
+    private static func isDigit(_ byte: UInt8) -> Bool {
+      switch byte {
+      case UInt8(ascii: "A")...UInt8(ascii: "Z"), UInt8(ascii: "a")...UInt8(ascii: "z"),
+        UInt8(ascii: "0")...UInt8(ascii: "9"), UInt8(ascii: "-"), UInt8(ascii: "_"):
+        true
+      default: false
+      }
     }
   }
 }
