@@ -981,7 +981,13 @@ private struct Walker {
         }
       }
       // The app styles the image itself once it loads it.
-      let shown = finalStyle(id, style)
+      var shown = finalStyle(id, style)
+      if shown.retained["width"] == nil,
+        let width = node.attribute("width")?.trimmingCharacters(in: .whitespacesAndNewlines),
+        let share = CSSNumber(width), share.unit == "%", share.amount > 0
+      {
+        shown.override([("width", width)])
+      }
       if !shown.retained.entries.isEmpty {
         write(" data-style=\"\(attributeQuoted(shown.retained.css))\"", styling: true)
       }

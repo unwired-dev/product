@@ -74,6 +74,7 @@ func cssWords(_ value: String) -> [String] {
 /// Whether WebKit would accept a declaration. An invalid one never replaces a valid one.
 func acceptsDeclaration(_ name: String, _ value: String) -> Bool {
   guard !value.isEmpty else { return false }
+  if name == "font" { return shorthandSize(value) != nil }
   let sized = dimensionProperties.contains(name) || name == "font-size" || name == "line-height"
   let grammar =
     sized || offsetTokens[name] != nil || ["display", "visibility", "opacity"].contains(name)
@@ -223,6 +224,33 @@ let tableDisplays = [
   "tr": "table-row", "td": "table-cell", "th": "table-cell",
 ]
 
+private let fontPrefixes: Set = [
+  "normal", "italic", "oblique", "small-caps", "bold", "bolder", "lighter", "ultra-condensed",
+  "extra-condensed", "condensed", "semi-condensed", "semi-expanded", "expanded", "extra-expanded",
+  "ultra-expanded",
+]
+private let systemFonts: Set = [
+  "caption", "icon", "menu", "message-box", "small-caption", "status-bar",
+]
+
+/// The size in a valid `font` shorthand, which needs a family after it. WebKit ignores the others.
+private func shorthandSize(_ font: String) -> String? {
+  let lower = font.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+  if isWideKeyword(lower) { return lower }
+  if systemFonts.contains(lower) { return "medium" }
+  let spaced = lower.replacing(#/\s*\/\s*/#, with: "/")
+  let words = cssWords(spaced).drop {
+    fontPrefixes.contains($0) || Double($0).map { (1...1000).contains($0) } ?? false
+      || $0.hasSuffix("deg")
+  }
+  let parts = words.first?.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+  guard let parts, let size = parts.first, words.count > 1, parts.count <= 2,
+    !isWideKeyword(size), keeps("font-size", size),
+    parts.count == 1 || !isWideKeyword(parts[1]) && keeps("line-height", parts[1])
+  else { return nil }
+  return size
+}
+
 /// An element's style: what the sender declared, and what WebKit receives.
 struct ReaderStyle {
   var declared = CSSProperties()
@@ -250,9 +278,7 @@ struct ReaderStyle {
     let fonts = declared.entries.filter { $0.name == "font" || $0.name == "font-size" }
     let font = fonts.last { source.important.contains($0.name) } ?? fonts.last
     if let font, font.name == "font", !source.unsafe.contains("font") {
-      shorthandFont = cssWords(font.value).lazy
-        .compactMap { $0.split(separator: "/").first.map(String.init) }
-        .first { !isWideKeyword($0) && keeps("font-size", $0) }
+      shorthandFont = shorthandSize(font.value)
     }
   }
 

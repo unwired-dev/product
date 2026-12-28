@@ -162,6 +162,9 @@ recording new output. Swift differs in these cases:
 An inline image without a description that the shared image budget withholds can
 leave its sender's padded box behind. The link label is the same either way.
 
+Cases that both readers get wrong, such as `content-visibility:hidden`, are in
+[#4832](https://github.com/unwired-dev/product/issues/4832).
+
 A link with unencoded characters after the host, such as a space or `|`, keeps
 working: it opens with those characters encoded.
 

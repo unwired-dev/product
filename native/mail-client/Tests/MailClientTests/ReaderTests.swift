@@ -203,6 +203,9 @@ func aMissingImagesDescriptionReadsAsItsLinkLabel(alt: String, text: String) thr
   "<div></div><body style='font-size:0'>Secret", "<p></p><html hidden>Secret",
   "<body style='font:0/0 a'>Secret", "<noframes>Secret</noframes><noembed>Secret</noembed>",
   "<span style='display:table-column'>Secret</span>",
+  "<div style='font-size:0;font:16px'>Secret</div>",
+  "<div style='font-size:0;font:16px/x Arial'>Secret</div>",
+  "<div style='font:0 Arial;font:16px'>Secret</div>",
 ])
 func aHiddenMessageStaysHidden(html: String) {
   let body = readerBody(html: html, text: nil)
@@ -215,12 +218,29 @@ func aHiddenMessageStaysHidden(html: String) {
   ("font-size:0", "font-size:16px", "font-size: 0px"),
   ("font:0px Arial", "font-size:0;font:16px Arial", "font-size: 0px"),
   ("font:0px Arial", "font:bold 16px/1.5 Arial", "font-size: 0px"),
+  ("font:0px Arial", "font:italic 700 16px / 1.5 &quot;A B&quot;, serif", "font-size: 0px"),
+  ("font:0px Arial", "font:initial", "font-size: 0px"),
 ])
 func aHiddenBodyShowsWhatTheSenderShowsAgain(hiding: String, shown: String, box: String) throws {
   let html = "<body style='\(hiding)'>Secret<p style='\(shown)'>Shown</p>"
   let body = readerBody(html: html, text: nil)
   #expect(body.plainText == "Shown")
   #expect(try #require(body.rich).document.contains(#"<div style="\#(box)">Secret<p"#))
+}
+
+@Test func aBulletAloneGivesWayToThePlainText() {
+  let body = readerBody(html: "<ul><li><img src='cid:a'></li></ul>", text: "Plain")
+  #expect(body.rich == nil)
+  #expect(body.plainText == "Plain")
+}
+
+@Test(arguments: [
+  ("width='50%'", "width: 50%"), ("width='50%' style='width:80px'", "width: 80px"),
+])
+func aRemoteImageKeepsItsShareOfTheWidth(attributes: String, css: String) throws {
+  let html = "<img \(attributes) src='https://example.org/a'>"
+  let rich = try #require(readerBody(html: html, text: nil).rich)
+  #expect(rich.document.contains(#"data-style="\#(css)""#))
 }
 
 @Test func aBlockedImageShowsWhatItsLinkLabelSays() throws {

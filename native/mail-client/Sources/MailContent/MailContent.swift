@@ -20,9 +20,11 @@ package func readerBody(
       return images
     }
   }
+  // A list's bullets are the reader's own.
+  let paragraphs = sanitized?.0.paragraphs ?? []
+  let hasText = paragraphs.contains { hasVisibleText($0.replacing(scalar: "•", with: "")) }
   guard let (content, images) = sanitized,
-    content.paragraphs.contains(where: hasVisibleText) || !content.remoteImages.isEmpty
-      || !images.isEmpty
+    hasText || !content.remoteImages.isEmpty || !images.isEmpty
   else {
     // A refused layout, such as a very wide table, still leaves its text.
     return ReaderBody(plainText: plain ?? html.flatMap(readableText) ?? "", rich: nil)
@@ -63,9 +65,7 @@ package func readerBody(
     plainText: plain ?? content.paragraphs.joined(separator: "\n"),
     rich: .init(
       document: document, links: content.links, remoteImages: content.remoteImages,
-      inlineImages: images,
-      // A list's bullets are the reader's own.
-      hasText: content.paragraphs.contains { hasVisibleText($0.replacing(scalar: "•", with: "")) })
+      inlineImages: images, hasText: hasText)
   )
 }
 
