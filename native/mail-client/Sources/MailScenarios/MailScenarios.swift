@@ -211,6 +211,7 @@ public struct PilotTrace: Decodable, Sendable {
       return calendar.date(
         bySettingHour: even ? 9 : 8, minute: even ? 41 : 12, second: 0, of: day ?? today) ?? today
     }
+    let address = (fixture ?? .personal).address
     for index in 0..<messages {
       let id = messageID(index)
       let (sender, subject, text) = examples[index % examples.count]
@@ -229,14 +230,14 @@ public struct PilotTrace: Decodable, Sendable {
       var body: [String: Any] = [
         "version": 2, "id": id, "html": html,
         "text": index == 1 ? paragraphs.joined(separator: "\n\n") : text,
+        "headers": [
+          "from": index == 1 ? "Ana Kovač <ana.kovac@gmail.com>" : "sender\(index)@example.test",
+          "to": "Mara Novak <\(address)>, Jonas Weber <jonas@example.test>",
+        ],
       ]
       if let fixture {
         // The populated frames show attachments on Tomáš's and Lukas's messages.
         if [0, 6].contains(index) { rows[rows.count - 1]["attachment"] = true }
-        body["headers"] = [
-          "from": index == 1 ? "Ana Kovač <ana.kovac@gmail.com>" : "sender\(index)@example.test",
-          "to": "Mara Novak <\(fixture.address)>, Jonas Weber <jonas@example.test>",
-        ]
         body["attachments"] = [String]()
       }
       bodies[id] = try json(body)
