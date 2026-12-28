@@ -42,7 +42,8 @@ package func readerBody(
     @media(prefers-color-scheme:dark){[data-remote]:not(:has(img)){background:rgba(255,255,255,.06);color:#b0b0b5}}
     }}
     *{text-decoration-color:currentColor!important;text-decoration-thickness:auto!important}
-    a{text-decoration-line:underline}.link-underline{text-decoration:underline}
+    a{color:#3a3d44;text-decoration-line:underline}.link-underline{text-decoration:underline}.link-cell a{color:inherit}
+    @media(prefers-color-scheme:dark){a{color:#c8cbd2}}
     img{max-width:100%;height:auto}table{max-width:100%}pre{white-space:pre-wrap}
     \(content.media)
     .link-cell{text-indent:0!important;letter-spacing:normal!important;line-height:normal!important;max-width:none!important;max-height:none!important}

@@ -39,7 +39,7 @@ package final class SharedImageBudget: Sendable {
       if admitted[index] != nil {
         document += rest[start.lowerBound..<next]
       } else {
-        let description = rest[start.upperBound..<quote]
+        let description = " \(rest[start.upperBound..<quote]) "
         let style = rest[quote..<end].prefixMatch(of: #/" data-placeholder="([^"]*)"/#)?.1
         document += style.map { "<span style=\"\($0)\">\(description)</span>" } ?? description
       }

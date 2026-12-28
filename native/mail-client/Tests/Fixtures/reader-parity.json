@@ -222,7 +222,7 @@
     "html": "<html><head><base href=\"https://sender.invalid/\"><meta http-equiv=\"refresh\" content=\"0;url=https://sender.invalid\"><link rel=\"stylesheet\" href=\"https://sender.invalid/a.css\"><style>@import url(https://sender.invalid/b.css);</style></head><body bgcolor=\"#000\" style=\"background:#000\"><div style=\"display:none\">Hidden preheader</div><table bgcolor=\"#123\" width=\"600\" onload=\"x()\"><tr><td style=\"color:#fff;background-image:url(https://sender.invalid/bg.png);padding:4px;font-weight:bold\" align=\"center\">Cell text</td></tr></table><p><font color=\"red\">Red words</font> and <a href=\"tel:+15551234\" target=\"_blank\">call us</a>.</p><form action=\"https://sender.invalid/post\"><input name=\"q\" value=\"secret\"><button>Send</button>Form note</form><svg><a href=\"https://sender.invalid/svg\"><text>SVG</text></a></svg><img src=\"https://sender.invalid/photo.jpg\" alt=\"Team photo\"><img src=\"https://sender.invalid/open.gif\" width=\"1\" height=\"1\"><img src=\"data:image/png;base64,AAAA\" alt=\"Inline data\"><img src=\"http://sender.invalid/plain.png\"></body></html>",
     "isRich": true,
     "text": "Cell text\nRed words and call us.\nForm note\nTeam photo Inline data",
-    "markup": "<table width=\"600\" style=\"width: min(100%, 600px)\"><tbody><tr><td align=\"center\" style=\"padding: 4px; font-weight: bold\">Cell text</td></tr></tbody></table><p><span>Red words</span> and <a data-link=\"0\">call us</a>.</p><div>Form note</div><span data-remote=\"0\">Team photo</span>Inline data",
+    "markup": "<table width=\"600\" style=\"width: min(100%, 600px)\"><tbody><tr><td align=\"center\" style=\"padding: 4px; font-weight: bold\">Cell text</td></tr></tbody></table><p><span>Red words</span> and <a data-link=\"0\">call us</a>.</p><div>Form note</div><span data-remote=\"0\">Team photo</span> Inline data ",
     "media": "",
     "links": [["call us", "tel:+15551234"]],
     "images": ["https://sender.invalid/photo.jpg"]
@@ -379,7 +379,7 @@
     "html": "<p><img src=\"cid:shown@example\" style=\"max-width:calc(1px);max-height:calc(1px)\" alt=\"Shown\"></p><p><img src=\"cid:pixel@example\" style=\"max-width:1px;max-height:1px\"></p><p><img src=\"cid:minimum@example\" width=\"1\" height=\"1\" style=\"max-width:1px;max-height:1px;min-width:100px;min-height:100px\" alt=\"Minimum\"></p><p><img src=\"cid:intrinsic@example\" style=\"min-width:1px;min-height:1px\" alt=\"Intrinsic\"></p><p><img src=\"cid:zero-minimum@example\" style=\"min-width:0;min-height:0\" alt=\"Zero minimum\"></p><p><img src=\"cid:relative-size@example\" style=\"width:50%;height:auto;min-width:1px;min-height:1px\" alt=\"Relative size\"></p><p><img src=\"cid:relative-minimum@example\" width=\"1\" height=\"1\" style=\"max-width:1px;max-height:1px;min-width:100%;min-height:100%\" alt=\"Relative minimum\"></p><p><img src=\"cid:auto-minimum@example\" width=\"1\" height=\"1\" style=\"min-width:auto;min-height:auto\" alt=\"Auto minimum\"></p><p><img src=\"cid:bounded@example\" style=\"max-width:1px;max-height:1px;min-width:0;min-height:0\"></p><div style=\"width:0;height:0;overflow:hidden;white-space:nowrap\">Read <a href=\"https://phish.invalid/\">https://bank.invalid</a></div>",
     "isRich": true,
     "text": "Shown\nMinimum\nIntrinsic\nZero minimum\nRelative size\nRelative minimum\nAuto minimum\nRead https://bank.invalid",
-    "markup": "<p>Shown</p><p></p><p>Minimum</p><p>Intrinsic</p><p>Zero minimum</p><p>Relative size</p><p>Relative minimum</p><p>Auto minimum</p><p></p><div style=\"width: 0; min-height: 0; white-space: normal; box-sizing: content-box; min-width: 4px; font-size: 4px\"><span style=\"overflow-wrap: anywhere\">Read</span> <a data-link=\"0\"><span style=\"overflow-wrap: anywhere\">https://bank.invalid</span></a></div>",
+    "markup": "<p> Shown </p><p></p><p> Minimum </p><p> Intrinsic </p><p> Zero minimum </p><p> Relative size </p><p> Relative minimum </p><p> Auto minimum </p><p></p><div style=\"width: 0; min-height: 0; white-space: normal; box-sizing: content-box; min-width: 4px; font-size: 4px\"><span style=\"overflow-wrap: anywhere\">Read</span> <a data-link=\"0\"><span style=\"overflow-wrap: anywhere\">https://bank.invalid</span></a></div>",
     "media": "",
     "links": [["https://bank.invalid", "https://phish.invalid/"]],
     "images": []
@@ -397,7 +397,7 @@
     "html": "<p>Chosen</p><img src=\"cid:mixed\" alt=\"mixed\"><img src=\"cid:signed\" alt=\"signed\"><img src=\"cid:leaf\" alt=\"leaf\"><img src=\"cid:selected\" alt=\"selected\"><img src=\"cid:outer\" alt=\"outer\">",
     "isRich": true,
     "text": "Chosen\nmixed signed leaf selected outer",
-    "markup": "<p>Chosen</p>mixedsignedleafselectedouter",
+    "markup": "<p>Chosen</p> mixed  signed  leaf  selected  outer ",
     "media": "",
     "links": [],
     "images": []
@@ -406,7 +406,7 @@
     "html": "<p>Signed</p><img src=\"cid:body\" alt=\"body\"><img src=\"cid:signature\" alt=\"signature\">",
     "isRich": true,
     "text": "Signed\nbody signature",
-    "markup": "<p>Signed</p>bodysignature",
+    "markup": "<p>Signed</p> body  signature ",
     "media": "",
     "links": [],
     "images": []
@@ -444,7 +444,7 @@
     "html": "<p>Logo <img src=\"cid:logo%40example\" alt=\"Logo\"></p><p><img src=\"cid:anim@example\" alt=\"Animation\"></p><img src=\"cid:big@example\" alt=\"Big\"><img src=\"cid:short@example\" alt=\"Short\"><div hidden><img src=\"cid:hidden@example\"></div>",
     "isRich": true,
     "text": "Logo Logo\nAnimation\nBig Short",
-    "markup": "<p>Logo Logo</p><p>Animation</p>BigShort",
+    "markup": "<p>Logo  Logo </p><p> Animation </p> Big  Short ",
     "media": "",
     "links": [],
     "images": []
@@ -453,7 +453,7 @@
     "html": "<p><img src=\"cid:logo@example\" alt=\"Logo\"></p>",
     "isRich": true,
     "text": "Logo",
-    "markup": "<p>Logo</p>",
+    "markup": "<p> Logo </p>",
     "media": "",
     "links": [],
     "images": []
@@ -462,7 +462,7 @@
     "html": "<p>Readable mail</p><img src=\"cid:invalid-0\" alt=\"Invalid\"><img src=\"cid:invalid-1\" alt=\"Invalid\"><img src=\"cid:invalid-2\" alt=\"Invalid\"><img src=\"cid:invalid-3\" alt=\"Invalid\"><img src=\"cid:invalid-4\" alt=\"Invalid\">",
     "isRich": true,
     "text": "Readable mail\nInvalid Invalid Invalid Invalid Invalid",
-    "markup": "<p>Readable mail</p>InvalidInvalidInvalidInvalidInvalid",
+    "markup": "<p>Readable mail</p> Invalid  Invalid  Invalid  Invalid  Invalid ",
     "media": "",
     "links": [],
     "images": []
@@ -471,7 +471,7 @@
     "html": "<p>Cached text</p><img src=\"cid:photo\" alt=\"Photo\">",
     "isRich": true,
     "text": "Cached text\nPhoto",
-    "markup": "<p>Cached text</p>Photo",
+    "markup": "<p>Cached text</p> Photo ",
     "media": "",
     "links": [],
     "images": []
@@ -480,7 +480,7 @@
     "html": "<p>Shown text</p><img src=\"cid:photo\" alt=\"Photo\">",
     "isRich": true,
     "text": "Shown text\nPhoto",
-    "markup": "<p>Shown text</p>Photo",
+    "markup": "<p>Shown text</p> Photo ",
     "media": "",
     "links": [],
     "images": []
@@ -489,7 +489,7 @@
     "html": "<p>Photo <img src=\"cid:photo@example\" alt=\"Photo\"></p>",
     "isRich": true,
     "text": "Photo Photo",
-    "markup": "<p>Photo Photo</p>",
+    "markup": "<p>Photo  Photo </p>",
     "media": "",
     "links": [],
     "images": []
@@ -616,7 +616,7 @@
     "html": "<div style=\"visibility:hidden\">Hidden preheader<a style=\"visibility:visible\" href=\"https://phish.invalid\">https://bank.invalid<span style=\"visibility:hidden\"> masked</span></a><img src=\"cid:hidden\"><img style=\"visibility:visible\" src=\"cid:shown\"><span style=\"visibility:inherit\">Hidden inherited</span><span style=\"visibility:unset\">Hidden unset</span><span style=\"visibility:revert\">Hidden revert</span><span style=\"visibility:collapse\"><b style=\"visibility:visible\">Restored collapse</b></span><a href=\"https://phish.invalid/image\"><img style=\"visibility:visible\" src=\"cid:label\" alt=\"https://bank.invalid\"></a></div><p>Visible sibling</p>",
     "isRich": true,
     "text": "https://bank.invalidRestored collapse https://bank.invalid\nVisible sibling",
-    "markup": "<div style=\"visibility: hidden\">Hidden preheader<a data-link=\"0\" style=\"visibility: visible\">https://bank.invalid<span style=\"visibility: hidden; display: contents\"></span></a><img><span style=\"visibility: inherit\">Hidden inherited</span><span style=\"visibility: unset\">Hidden unset</span><span style=\"visibility: revert\">Hidden revert</span><span style=\"visibility: collapse\"><b style=\"visibility: visible\">Restored collapse</b></span><a data-link=\"1\"><span style=\"visibility: visible\">https://bank.invalid</span></a></div><p>Visible sibling</p>",
+    "markup": "<div style=\"visibility: hidden\">Hidden preheader<a data-link=\"0\" style=\"visibility: visible\">https://bank.invalid<span style=\"visibility: hidden; display: contents\"></span></a><img><span style=\"visibility: inherit\">Hidden inherited</span><span style=\"visibility: unset\">Hidden unset</span><span style=\"visibility: revert\">Hidden revert</span><span style=\"visibility: collapse\"><b style=\"visibility: visible\">Restored collapse</b></span><a data-link=\"1\"><span style=\"visibility: visible\"> https://bank.invalid </span></a></div><p>Visible sibling</p>",
     "media": "",
     "links": [
       ["https://bank.invalid", "https://phish.invalid"],
@@ -628,7 +628,7 @@
     "html": "<a href=\"https://phish.invalid/a\"><img src=\"cid:logo\" alt=\"Brand\"> https://bank.invalid</a><a href=\"https://phish.invalid/b\"><img src=\"cid:logo\" alt=\"https://bank.invalid\"></a><a href=\"https://phish.invalid/c\"><img src=\"cid:blocked\" alt=\"Brand\"> https://bank.invalid</a>",
     "isRich": true,
     "text": "Brand https://bank.invalid https://bank.invalid Brand https://bank.invalid",
-    "markup": "<a data-link=\"0\">Brand https://bank.invalid</a><a data-link=\"1\">https://bank.invalid</a><a data-link=\"2\">Brand https://bank.invalid</a>",
+    "markup": "<a data-link=\"0\"> Brand  https://bank.invalid</a><a data-link=\"1\"> https://bank.invalid </a><a data-link=\"2\"> Brand  https://bank.invalid</a>",
     "media": "",
     "links": [
       ["Brand https://bank.invalid", "https://phish.invalid/a"],
@@ -1021,7 +1021,7 @@
     "html": "<div style=\"visibility:hidden\"><img style=\"visibility:visible\" src=\"cid:missing\" alt=\"Restored image\"></div>",
     "isRich": true,
     "text": "Restored image",
-    "markup": "<div style=\"visibility: hidden\"><span style=\"visibility: visible\">Restored image</span></div>",
+    "markup": "<div style=\"visibility: hidden\"><span style=\"visibility: visible\"> Restored image </span></div>",
     "media": "",
     "links": [],
     "images": []
@@ -1039,7 +1039,7 @@
     "html": "<div style=\"visibility:hidden\"><img width=\"200\" height=\"100\" src=\"cid:hidden\"><a href=\"https://hidden.invalid\">Hidden</a><a href=\"https://shown.invalid\"><img style=\"visibility:initial\" src=\"cid:initial\" alt=\"Initial visible\"></a></div><div style=\"visibility:collapse\"><table><tr><td style=\"visibility:visible\"><img src=\"cid:inherited-row\"></td></tr></table></div>",
     "isRich": true,
     "text": "Initial visible",
-    "markup": "<div style=\"visibility: hidden\"><img width=\"200\" height=\"100\"><a data-link=\"0\"><span style=\"visibility: visible\">Initial visible</span></a></div><div style=\"visibility: collapse\"><table></table></div>",
+    "markup": "<div style=\"visibility: hidden\"><img width=\"200\" height=\"100\"><a data-link=\"0\"><span style=\"visibility: visible\"> Initial visible </span></a></div><div style=\"visibility: collapse\"><table></table></div>",
     "media": "",
     "links": [["Initial visible", "https://shown.invalid"]],
     "images": []
@@ -1583,7 +1583,7 @@
     "html": "<a href=\"https://example.invalid\"><div style=\"padding:20px\"><img src=\"cid:missing\" alt=\"Photo\"></div></a>",
     "isRich": true,
     "text": "Photo",
-    "markup": "<a data-link=\"0\"><div style=\"padding: 20px\">Photo</div></a>",
+    "markup": "<a data-link=\"0\"><div style=\"padding: 20px\"> Photo </div></a>",
     "media": "",
     "links": [["Photo", "https://example.invalid"]],
     "images": []
@@ -1983,7 +1983,7 @@
     "html": "<img src=\"cid:logo\" alt=\"Logo\">",
     "isRich": true,
     "text": "Logo",
-    "markup": "Logo",
+    "markup": " Logo ",
     "media": "",
     "links": [],
     "images": []
@@ -1992,7 +1992,7 @@
     "html": "<img src=\"cid:logo%40example.invalid\" alt=\"Logo\">",
     "isRich": true,
     "text": "Logo",
-    "markup": "Logo",
+    "markup": " Logo ",
     "media": "",
     "links": [],
     "images": []
@@ -2154,7 +2154,7 @@
     "html": "<p>Cached text</p><img src=\"cid:pending\" alt=\"Pending\">",
     "isRich": true,
     "text": "Cached text\nPending",
-    "markup": "<p>Cached text</p>Pending",
+    "markup": "<p>Cached text</p> Pending ",
     "media": "",
     "links": [],
     "images": []
@@ -7734,7 +7734,7 @@
     "html": "<p>Order</p><a href=\"https://s.example/\"><span style=\"visibility:hidden\"><img src=\"cid:m\" style=\"visibility:visible\" alt=\"Logo\">store.example</span></a>",
     "isRich": true,
     "text": "Order\nLogo",
-    "markup": "<p>Order</p><a data-link=\"0\"><span style=\"visibility: hidden\"><span style=\"visibility: visible\">Logo</span></span></a>",
+    "markup": "<p>Order</p><a data-link=\"0\"><span style=\"visibility: hidden\"><span style=\"visibility: visible\"> Logo </span></span></a>",
     "media": "",
     "links": [["Logo", "https://s.example/"]],
     "images": []

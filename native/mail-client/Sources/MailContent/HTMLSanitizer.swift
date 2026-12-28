@@ -907,7 +907,6 @@ private struct Walker {
       open("img", id, style)
       return
     }
-    noteContent()
     let alt = (node.attribute("alt") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     let source = (node.attribute("src") ?? "").trimmingCharacters(in: cssSpace)
     let placeholder = placeholderStyle(style)
@@ -916,6 +915,7 @@ private struct Walker {
       inlineImages.append(reference)
       describe(alt, inline: index)
       if let image = images[index] {
+        noteContent()
         link?.visible = true
         let shown = finalStyle(id, style)
         write("<img src=\"\(image.source)\" alt=\"\(attributeQuoted(alt))\"")
@@ -929,6 +929,7 @@ private struct Walker {
         writeDescription(alt, placeholder)
       }
     } else if let url = remoteImage(source) {
+      noteContent()
       link?.visible = true
       describe(alt, remote: remoteImages.count)
       write("<span data-remote=\"\(remoteImages.count)\"")
@@ -962,9 +963,11 @@ private struct Walker {
 
   private mutating func writeDescription(_ alt: String, _ placeholder: String) {
     guard hasVisibleText(alt) else { return }
+    noteContent()
     link?.visible = true
     if !placeholder.isEmpty { write("<span style=\"\(placeholder)\">", styling: true) }
-    write(escaped(alt))
+    // Parted from its neighbors, as `describe` reads it.
+    write(" \(escaped(alt)) ")
     if !placeholder.isEmpty { write("</span>", styling: true) }
   }
 

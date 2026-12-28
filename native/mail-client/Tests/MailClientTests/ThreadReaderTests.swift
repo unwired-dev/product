@@ -1007,7 +1007,7 @@
       try await waitUntil { newer.body != nil }
       #expect(shown(newer) == [0])
       let document = try #require(newer.body?.rich?.document)
-      #expect(document.contains("alt=\"image0\"") && document.contains(">image1</body>"))
+      #expect(document.contains("alt=\"image0\"") && document.contains("> image1 </body>"))
       model.approach(older, to: .near)
       try await waitUntil { older.body != nil }
       #expect(shown(older) == [])

@@ -171,6 +171,20 @@ func rawTextAndEmptyTagsReadInLinearTime() throws {
   #expect(readerBody(html: empty, text: nil).plainText == "Text")
 }
 
+@Test func aMissingImagesDescriptionStaysApartAsItsLinkLabelReads() throws {
+  let html = #"<a href="https://shop.example/">Book<img src="cid:a" alt="shop">.example</a>"#
+  let rich = try #require(readerBody(html: html, text: nil).rich)
+  #expect(rich.document.contains(">Book shop .example</a>"))
+  #expect(rich.links.map(\.text) == ["Book shop .example"])
+}
+
+@Test func aMissingImageWithoutADescriptionLeavesNoBox() throws {
+  func markup(_ image: String) throws -> String {
+    try sanitize("<p>A</p><div style='padding:70px'>\(image)</div><p>B</p>") { _ in [:] }.0.markup
+  }
+  #expect(try markup("<img src='cid:a'>") == markup(""))
+}
+
 @Test func aBlockedImageShowsWhatItsLinkLabelSays() throws {
   let body = readerBody(
     html: """
@@ -179,7 +193,7 @@ func rawTextAndEmptyTagsReadInLinearTime() throws {
       """, text: nil)
   let rich = try #require(body.rich)
   #expect(rich.links.map(\.text) == ["Logo store.example"])
-  #expect(rich.document.contains(#"<span style="visibility: visible">Logo</span>"#))
+  #expect(rich.document.contains(#"<span style="visibility: visible"> Logo </span>"#))
 }
 
 @Test func aLaterInlineImageLeavesABlockedImagesLabelReadable() throws {
@@ -201,7 +215,7 @@ func rawTextAndEmptyTagsReadInLinearTime() throws {
   let budget = SharedImageBudget()
   while budget.reserve(image) {}
   let admitted = budget.admit(body, holding: [])
-  #expect(try #require(admitted.rich).document.contains("<p>A &gt; &quot;B&quot;End</p>"))
+  #expect(try #require(admitted.rich).document.contains("<p> A &gt; &quot;B&quot; End</p>"))
 
   // The sender's font hides nothing: a withheld image shows its description, and so does the label.
   let hidden = readerBody(
@@ -210,7 +224,7 @@ func rawTextAndEmptyTagsReadInLinearTime() throws {
       <img src="cid:a" style="font-size:0;visibility:visible" alt="store.example"></a></div>
       """, text: nil, inline: { _ in image })
   let withheld = try #require(budget.admit(hidden, holding: []).rich)
-  let shown = #"<span style="visibility: visible">store.example</span></a>"#
+  let shown = #"<span style="visibility: visible"> store.example </span></a>"#
   #expect(withheld.document.contains(shown))
   #expect(withheld.links.map(\.text) == ["store.example"])
 }

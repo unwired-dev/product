@@ -146,6 +146,14 @@ recording new output. Swift differs in these cases:
   plain text, as it did before #4749.
 - A link or image whose host is invalid, such as `:443:443`, is dropped, and so
   is an inline image whose Content-ID contains spaces or markup.
+- A missing inline image without a description leaves nothing behind. The
+  maintained reader draws a placeholder in its place.
+- The plain text joins repeated spaces and leaves out a paragraph that holds only
+  a zero-width space. This applies to two inputs.
+
+Both readers start at the children of `<body>`, so they show a message whose
+`<body>` itself has the `hidden` attribute or a hiding style. The first Swift
+reader left such a message empty.
 
 A link with unencoded characters after the host, such as a space or `|`, keeps
 working: it opens with those characters encoded.
