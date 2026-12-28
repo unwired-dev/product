@@ -1472,7 +1472,7 @@ private let sender = Draft.Sender(
       try await window.checkpoint()
     }
     try edit(first, first.base.subject)
-    if typed { first.collectText = { try? edit(first, "Typed") } }
+    if typed { first.collectText = { (try? edit(first, "Typed")) != nil } }
     try await retryAutosave(first)
     #expect(first.changed == typed)
     // Longer than an autosave takes.
@@ -1496,12 +1496,12 @@ private let sender = Draft.Sender(
     vault.refusedTexts = []
     try edit(first, first.base.subject)
     // The editor has the text already. It reports only a change that the retry did not collect.
-    let report = { if first.value.subject != "Shared" { try? edit(first, "Shared") } }
+    let report = { first.value.subject == "Shared" || (try? edit(first, "Shared")) != nil }
     first.collectText = report
     let retry = Task { try await retryAutosave(first) }
     // Shorter than an autosave takes.
     try await Task.sleep(for: .seconds(0.5))
-    report()
+    #expect(report())
     try await retry.value
     // Longer than an autosave takes.
     try await Task.sleep(for: .seconds(2.5))
@@ -1527,7 +1527,7 @@ private let sender = Draft.Sender(
     var collected = false
     second.collectText = {
       collected = true
-      if shared { try? edit(second, "Shared") }
+      return !shared || (try? edit(second, "Shared")) != nil
     }
     repository.retryAutosaves()
     try await waitUntil { collected }
@@ -1551,7 +1551,7 @@ private let sender = Draft.Sender(
     // The retries wait for the cleanup of the undo now.
     try await Task.sleep(for: .seconds(0.1))
     let third = try await repository.open(id: first.value.id, profile: "personal")
-    third.collectText = { try? edit(third, "Shared") }
+    third.collectText = { (try? edit(third, "Shared")) != nil }
     while let cleanup = second.cleanup { await cleanup.value }
     // Time for the retries to write.
     try await Task.sleep(for: .seconds(0.5))
@@ -1579,7 +1579,7 @@ private let sender = Draft.Sender(
         try edit(opened, "Undone")
         try edit(opened, opened.base.subject)
       }
-      opened.collectText = { [weak opened] in opened.map { try? edit($0, "Shared") } }
+      opened.collectText = { [weak opened] in (try? opened.map { try edit($0, "Shared") }) != nil }
       third = opened
     }
     try await retryAutosave(first)
@@ -1603,11 +1603,34 @@ private let sender = Draft.Sender(
     try edit(first, "Latest")
     try? await first.checkpoint()
     vault.refusedTexts = []
-    let report = { [weak second] in _ = second.map { try? edit($0, "Shared") } }
+    let report = { [weak second] in (try? second.map { try edit($0, "Shared") }) != nil }
     vault.beforeJournal = { [weak second] in second?.collectText = report }
     try await retryAutosave(first)
     #expect(vault.beforeJournal == nil && second.changed)
     #expect(vault.recovery.values.map(\.document).filter { $0.contains("Shared") }.count == 1)
+  }
+
+  // While a composer returns to the Inbox, its Draft refuses the text that only its editor holds.
+  @Test(.hangLimit) @MainActor func aRetryWaitsForAnEditorThatCannotReportItsText() async throws {
+    let vault = DeliveryFixture()
+    let (_, first, second) = try await twoWindows(vault)
+    try edit(first, "Shared")
+    try await first.checkpoint()
+    vault.refusedTexts = ["Latest"]
+    try edit(first, "Latest")
+    try? await first.checkpoint()
+    vault.refusedTexts = []
+    let model = ComposerModel(session: second, senders: [sender]) { _ in }
+    model.editor.mount()
+    model.editor.view.string = "Only in the editor"
+    await model.returnToInbox(prepare: {
+      try await retryAutosave(first)
+      return false
+    }) { _ in }
+    #expect(try await recovered(vault) == ["Shared"])
+    try await retryAutosave(first)
+    #expect(model.draft.body.text == "Only in the editor")
+    #expect(try await recovered(vault) == ["Latest"])
   }
 
   // New typing has its own autosave, which may replace the record of another window.

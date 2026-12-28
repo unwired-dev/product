@@ -39,8 +39,10 @@ public struct UnsavedDraft {
   let repository: DraftRepository
   private let profile: String
   private(set) var base: Draft
-  /// Set by the composer. Takes the text that only its editor holds.
-  @ObservationIgnored package var collectText: (() -> Void)?
+  /// Set by the composer. Takes the text that only its editor holds. Returns false when it cannot.
+  @ObservationIgnored package var collectText: (() -> Bool)?
+  /// The editor holds text that it could not report.
+  private var hidesText = false
   private var timer: Task<Void, Never>?
   private var writing: Task<Void, Error>?
   private var busy = false
@@ -103,7 +105,7 @@ public struct UnsavedDraft {
   /// Takes the text of the editor. Returns whether this window has to retry its autosave.
   func collectForRetry() -> Bool {
     let due = timer != nil
-    collectText?()
+    hidesText = collectText?() == false
     // A due autosave writes the collected text too.
     guard !due, changed else { return false }
     // Collected text is not new typing. The retry writes it.
@@ -188,7 +190,8 @@ public struct UnsavedDraft {
   }
 
   /// Like `shares`, but also asks the editor, for a retry that is about to replace or remove the
-  /// record. An undone edit answers only after its cleanup.
+  /// record. An undone edit answers only after its cleanup. An editor that cannot report its text,
+  /// for example during a Save, may need the record.
   func mayShare(_ version: Draft) -> Bool {
     guard ids.contains(version.id) else { return false }
     guard cleanup == nil else { return true }
@@ -196,7 +199,7 @@ public struct UnsavedDraft {
     if collectForRetry(), !value.sameContent(as: known) {
       Task { try? await checkpoint(retrying: true) }
     }
-    return shares(version)
+    return hidesText || shares(version)
   }
 
   /// This window has the unsaved text of the version, also after a move to a conflict copy.
