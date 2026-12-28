@@ -1240,17 +1240,20 @@ private let sender = Draft.Sender(
     #expect(vault.recovery.isEmpty)
   }
 
-  // The window does not know the token of its earlier record. Another window can have the same text.
+  // The window does not know the token of its earlier record. Another window can have replaced it.
   @Test(.hangLimit, arguments: [false, true]) @MainActor
   func aRetryRecognizesItsOwnRecordWithoutAReply(replaced: Bool) async throws {
     let vault = DeliveryFixture()
-    let (_, first, second) = try await twoWindows(vault)
+    var windows: (repository: DraftRepository, first: DraftSession, second: DraftSession?) =
+      try await twoWindows(vault)
+    let first = windows.first
     vault.loseJournalReply = true
     try edit(first, "Earlier")
     try? await first.checkpoint()
     if replaced {
-      try edit(second, "Other")
-      try await second.checkpoint()
+      try edit(try #require(windows.second), "Other")
+      try await windows.second?.checkpoint()
+      windows.second = nil
     }
     vault.refusedTexts = ["Latest"]
     try edit(first, "Latest")
