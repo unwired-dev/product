@@ -133,18 +133,28 @@ public final class RemoteImageHost: NSObject, WKScriptMessageHandler {
         if (!slot.isConnected) return;
         // The declared size is a minimum, so a long description or larger text still fits.
         const { width, height } = slot.dataset;
-        if (width) slot.style.minWidth = 'min(100%, ' + width + (width.endsWith('%') ? ')' : 'px)');
+        const isShare = width?.endsWith('%');
+        const least = width ? 'min(100%, ' + width + (isShare ? ')' : 'px)') : '';
+        // The width of the sender's box around the slot, with or without the slot's label.
+        const box = (labelled) => {
+          slot.toggleAttribute('data-small', !labelled);
+          slot.style.minWidth = '100%';
+          const width = slot.offsetWidth;
+          slot.style.minWidth = least;
+          return width;
+        };
         if (height) slot.style.minHeight = Math.min(height, 2000) + 'px';
-        // Without its label and padding, a slot shows how much its share of the line is.
+        // Without its label and padding, a slot shows how much room its image has.
         slot.style.paddingInline = '0';
-        slot.toggleAttribute('data-small', true);
         slot.toggleAttribute('data-large', false);
-        const measured = slot.offsetWidth;
-        let room = width?.endsWith('%') ? measured : width;
-        if (measured < Math.min(room, 120)) {
-          // A table cell can still grow with the label. Any other box is as narrow as it looks.
-          slot.toggleAttribute('data-small', false);
-          if (slot.offsetWidth <= measured) room = measured;
+        const around = box(false);
+        let room = width ? slot.offsetWidth : around;
+        if (width < 120) {
+          room = width;
+        } else if (room < 120 && (!isShare || around < 12) && box(true) > around) {
+          // A table cell can still grow with the label. Any other box is as narrow as it looks. A
+          // share of the cell stays a share, unless the cell holds nothing else.
+          room = 120;
         }
         const small = room < 120 || height < 48;
         // A divider stays as thin as its image. A share is measured in whole pixels.

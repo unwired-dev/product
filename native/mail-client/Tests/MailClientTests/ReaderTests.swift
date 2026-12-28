@@ -165,7 +165,7 @@ func linksKeepWorkingWithUnencodedCharacters(href: String, opened: String?) asyn
   #expect(try await readerBody(html: html, text: nil).plainText == "Text")
 }
 
-@Test(.timeLimit(.minutes(1)))
+@Test(.hangLimit)
 func rawTextAndEmptyTagsReadInLinearTime() async throws {
   let title = "<title>" + String(repeating: "a ", count: 60_000) + "</title><p>Text</p>"
   #expect(try await readerBody(html: title, text: nil).plainText == "Text")

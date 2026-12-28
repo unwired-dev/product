@@ -133,6 +133,9 @@ import WebKit
         <img src="https://images.example/f" width="90%" height="80"></div>
         <div style="width:32px"><img src="https://images.example/g" width="128" height="80"></div>
         <table><tr><td><img src="https://images.example/h" width="128" height="80"></td></tr></table>
+        <table><tr><td><img src="https://images.example/i" style="width:100%"></td></tr></table>
+        <div style="width:24px"><img src="https://images.example/j" style="height:64px"></div>
+        <img src="https://images.example/k" height="80">
         """, text: nil)
     let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 340, height: 320))
     let host = RemoteImageHost()
@@ -168,7 +171,8 @@ import WebKit
           .map((slot) => slot.hasAttribute('data-small') && !slot.hasAttribute('data-large'));
         """, contentWorld: .defaultClient) as? [Bool]
     }
-    #expect(try await small() == [true, false, true, true, true, true, true, false])
+    #expect(
+      try await small() == [true, false, true, true, true, true, true, false, false, true, false])
     let dividers = try await view.callAsyncJavaScript(
       "return [...document.querySelectorAll('[data-remote]')].slice(2, 4).map((slot) => slot.offsetWidth)",
       contentWorld: .defaultClient)
@@ -180,11 +184,15 @@ import WebKit
     let tops = try #require(line as? [Int])
     #expect(tops.count == 2 && tops.first == tops.last)
     try await layout.apply(scale: 1.5, fitWide: true)
-    #expect(try await small() == [true, true, true, true, true, true, true, false])
+    #expect(
+      try await small() == [true, true, true, true, true, true, true, false, false, true, false])
     try await layout.apply(scale: 1, fitWide: true)
-    #expect(try await small() == [true, false, true, true, true, true, true, false])
+    #expect(
+      try await small() == [true, false, true, true, true, true, true, false, false, true, false])
     view.frame.size.width = 200
-    try await waitUntil { try await small() == [true, true, true, true, true, true, true, false] }
+    try await waitUntil {
+      try await small() == [true, true, true, true, true, true, true, false, false, true, false]
+    }
   }
 
   @Test(.hangLimit) @MainActor
