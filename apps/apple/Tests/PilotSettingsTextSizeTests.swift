@@ -51,16 +51,38 @@ final class PilotSettingsTextSizeTests: XCTestCase {
       try inkSize(from: content.frame.minX - 37, width: 36, in: content.frame),
       content.frame.height
     )
+    if regular {
+      // The chevron in a pop-up's disc. On iPhone its font has a fixed size.
+      let popUp = app.buttons["Remote Message Content"].frame
+      sizes["Pop-up"] = (
+        try inkSize(from: popUp.maxX - 15, width: 12, height: 12, in: popUp), content.frame.height
+      )
+    }
+
+    // A Mac has the widest symbol. This looks inside its circle, which the symbol must not fill.
+    app.terminate()
+    app.launch()
+    app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Mara Novak'")).firstMatch.tap()
+    let mac = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Mara’s MacBook Pro'"))
+      .firstMatch
+    XCTAssertTrue(mac.waitForExistence(timeout: 10))
+    mac.tap()
+    XCTAssertTrue(app.staticTexts["Added"].waitForExistence(timeout: 10))
+    // The page's title has the same text and comes first.
+    let names = app.staticTexts.matching(identifier: "Mara’s MacBook Pro")
+    let name = names.element(boundBy: names.count - 1).frame
+      .union(app.staticTexts["Mac"].firstMatch.frame)
+    sizes["Device"] = (try inkSize(from: name.minX - 70, width: 48, in: name), name.height)
     return sizes
   }
 
   /// The size of what is drawn on the plain background around the middle of `row`.
-  @MainActor private func inkSize(from x: CGFloat, width: CGFloat, in row: CGRect) throws
-    -> CGSize
-  {
+  @MainActor private func inkSize(
+    from x: CGFloat, width: CGFloat, height: CGFloat = 24, in row: CGRect
+  ) throws -> CGSize {
     let image = try XCTUnwrap(XCUIScreen.main.screenshot().image.cgImage)
     let scale = CGFloat(image.width) / XCUIApplication().frame.width
-    let area = CGRect(x: x, y: row.midY - 12, width: width, height: 24)
+    let area = CGRect(x: x, y: row.midY - height / 2, width: width, height: height)
       .applying(CGAffineTransform(scaleX: scale, y: scale)).integral
     let strip = try XCTUnwrap(image.cropping(to: area))
     let (columns, rows) = (strip.width, strip.height)
