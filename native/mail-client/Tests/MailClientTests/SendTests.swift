@@ -623,6 +623,80 @@ func resumeBeforeClaimOrHandoffSettles(duringClaim: Bool) async throws {
   #expect(vault.submissions == [unknown.message])
 }
 
+@Test @MainActor func completedTryAgainsLeaveNoRetainedMessages() async throws {
+  let vault = DeliveryFixture()
+  let processor = vault.reopen()
+  defer { processor.pause() }
+  await processor.resume()
+  for _ in 1...12 {
+    vault.answer = .response(GmailReply(status: 400, body: "{}"))
+    vault.time = try await vault.admit().sendAt
+    await processor.processDue()
+    let failed = try #require(try await processor.list(profile: "personal").first)
+    #expect(failed.state == .failed)
+    let next = try await processor.retry(failed, profile: "personal").entry.get()
+    // No Sent check was running, so nothing can still find the original.
+    #expect(processor.replaced.isEmpty)
+    // A second window that still shows the message cannot repeat it.
+    await #expect(throws: DraftFailure.self) {
+      try await processor.retry(failed, profile: "personal")
+    }
+    #expect(try await processor.list(profile: "personal") == [next])
+    vault.answer = .response(GmailReply(status: 200, body: #"{"id":"sent"}"#))
+    vault.time = next.sendAt
+    await processor.processDue()
+    #expect(try await processor.list(profile: "personal").isEmpty)
+    #expect(processor.replaced.isEmpty)
+  }
+  #expect(vault.submissions.count == 24)
+}
+
+enum RunningCheck: CaseIterable {
+  case inconclusive, receiptRefused, receiptUnacknowledged, attemptEdited
+}
+
+@Test(arguments: RunningCheck.allCases) @MainActor
+func tryAgainKeepsTheOriginalOnlyWhileARunningCheckMatters(_ check: RunningCheck) async throws {
+  let vault = DeliveryFixture()
+  vault.answer = .unknown
+  vault.time = try await vault.admit().sendAt
+  let processor = vault.reopen()
+  defer { processor.pause() }
+  await processor.resume()
+  let unknown = try #require(try await processor.list(profile: "personal").first)
+  var retried: OutboxEntry?
+  vault.duringCheck = {
+    retried = try await processor.retry(unknown, profile: "personal", acknowledgingUnknown: true)
+      .entry.get()
+    #expect(processor.replaced.count == 1)
+    guard check != .inconclusive else { return }
+    vault.evidence = [try #require(unknown.boundary)]
+    vault.lostWrite = check == .receiptUnacknowledged
+    vault.interrupt = { $0.contains("\"sentAt\"") }
+  }
+  await processor.resume()
+  vault.interrupt = nil
+  let next = try #require(retried)
+  if check == .inconclusive {
+    #expect(processor.replaced.isEmpty)
+    vault.answer = .response(GmailReply(status: 200, body: "{}"))
+    vault.time = next.sendAt
+    await processor.processDue()
+    #expect(vault.submissions == [unknown.message, next.message])
+    return
+  }
+  // The receipt still has to be saved, or its save confirmed.
+  #expect(processor.replaced.count == 1)
+  if check == .attemptEdited { _ = try await processor.undo(next, profile: "personal") }
+  vault.time += 30_000
+  await processor.processDue()
+  #expect(processor.replaced.isEmpty)
+  let document = try await processor.repository.read().document
+  #expect(try document.entries.isEmpty)
+  #expect(try document.hasDelivery(next.id) == (check != .attemptEdited))
+  #expect(vault.submissions == [unknown.message])
+}
+
 enum OutboxRecovery: CaseIterable {
   case edit, retry, delete
 

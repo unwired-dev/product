@@ -28,12 +28,13 @@ import MailDomain
   private var generation = 0
   private var answers = [Draft.ID: (entry: OutboxEntry, answer: DeliveryAnswer, at: Double)]()
   /// A message that Try Again replaced. A Sent lookup that was already running can still find it.
-  private struct Replaced {
+  /// Held until that pass ends or, once the lookup finds it, until the new attempt is withdrawn.
+  struct Replaced {
     let original: OutboxEntry
     var attempt: OutboxEntry?
     var sent: (message: String?, at: Double)?
   }
-  private var replaced = [Draft.ID: Replaced]()
+  private(set) var replaced = [Draft.ID: Replaced]()
   private var retries = 0
   /// Try Again takes a message out for a moment before its new attempt joins the Outbox.
   package var retrying: Bool { retries > 0 }
@@ -235,6 +236,7 @@ import MailDomain
       let next = try await admit(saved, profile: profile)
       replaced[entry.id]?.attempt = next
       if replaced[entry.id]?.sent != nil { schedule(at: now()) }
+      if running == nil { releaseUnconfirmed() }
       return (draft, .success(next))
     } catch {
       replaced[entry.id] = nil
@@ -272,10 +274,19 @@ import MailDomain
     await processDue()
   }
 
+  /// Every pass that starts after Try Again reads an Outbox without the original, so once no pass
+  /// is running, no lookup can find it any more.
+  private func releaseUnconfirmed() {
+    replaced = replaced.filter { $0.value.attempt == nil || $0.value.sent != nil }
+  }
+
   func processDue() async {
     if let running { return await running.value }
     let task = Task {
-      defer { running = nil }
+      defer {
+        running = nil
+        releaseUnconfirmed()
+      }
       while active {
         needsPass = false
         await pass(generation)
@@ -327,6 +338,8 @@ import MailDomain
     let permitted: @MainActor () -> Bool = { [self] in active && generation == start }
     do {
       readFailed = true
+      // Only an attempt admitted before this read is certain to appear in it.
+      let confirmed = replaced.filter { $0.value.sent != nil && $0.value.attempt != nil }
       let document = try await repository.read().document
       readFailed = false
       let entries = try document.entries
@@ -342,9 +355,17 @@ import MailDomain
             || ($0.state == .filing && value.entry.state == .filing)) && $0.matches(value.entry)
         }
       }
+      // The new attempt may be gone, or its receipt saved without an acknowledgement.
+      for (id, value) in confirmed
+      where !entries.contains(where: {
+        $0.state == .waiting && value.attempt?.matches($0) == true
+      }) {
+        replaced[id] = nil
+      }
       for entry in entries {
         guard permitted() else { return }
-        let sent = replaced.values.first { $0.attempt?.matches(entry) == true }?.sent
+        let original = replaced.first { $0.value.attempt?.matches(entry) == true }
+        let sent = original?.value.sent
         // A timer services only its due work. It must not bypass another
         // message's backoff or repeat a completed, inconclusive Sent check.
         if sent == nil, let date = retryAt[entry.id], date > now() {
@@ -353,13 +374,14 @@ import MailDomain
         }
         retryAt[entry.id] = nil
         do {
-          if let sent, entry.state == .waiting {
+          if let original, let sent, entry.state == .waiting {
             // The message that this attempt repeats was sent after all.
             _ = try await repository.update {
               try $0.replace(
                 entry, with: nil,
                 receipt: SentReceipt(id: entry.id, message: sent.message, sentAt: sent.at))
             }
+            replaced[original.key] = nil
             repository.scheduleSync()
           } else if let at = entry.unsubscribe?.sentAt {
             try await completeRequest(entry, at: at)
