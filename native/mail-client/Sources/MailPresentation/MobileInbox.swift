@@ -495,6 +495,32 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
     }
   }
 
+  /// What the Command Input draws. As in the frames of the largest text size, only the title grows,
+  /// and it shrinks to fit rather than shortening to "…".
+  struct CommandLabel: View {
+    let catalog: InterfaceCatalog
+    var title = true
+    var composer = false
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var type
+
+    var body: some View {
+      HStack(spacing: 10) {
+        Image(systemName: "command").accessibilityHidden(true).font(.footnote)
+          .dynamicTypeSize(.large)
+        if title {
+          Text(catalog.text("commands.open")).lineLimit(1).minimumScaleFactor(0.5)
+            .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+          Spacer(minLength: 0)
+        }
+        if !composer { KeyCap(catalog.text("commands.shortcut")).dynamicTypeSize(.large) }
+      }
+      .font(.subheadline).foregroundStyle(MailColors(scheme: scheme).secondary)
+      .padding(.leading, composer ? 13 : 14).padding(.trailing, MailSpacing.s)
+      .frame(minHeight: type.isAccessibilitySize ? 44 : composer ? 32.2 : 36)
+    }
+  }
+
   struct CommandInput: View {
     let scene: MobileScene
     var composer = false
@@ -503,27 +529,16 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-      let colors = MailColors(scheme: scheme)
       Button {
         scene.commandSource = id
         scene.palette = true
       } label: {
-        HStack(spacing: 10) {
-          Image(systemName: "command").accessibilityHidden(true).font(.footnote)
-          if compactReader || !scene.compact {
-            Text(scene.catalog.text("commands.open")).lineLimit(1)
-            Spacer(minLength: 0)
-          }
-          if !composer { KeyCap(scene.catalog.text("commands.shortcut")) }
-        }
-        .font(.subheadline).foregroundStyle(colors.secondary)
-        .padding(.leading, composer ? 13 : 14).padding(.trailing, MailSpacing.s)
-        .frame(width: compactReader ? 200 : nil)
-        .frame(
-          maxWidth: scene.compact ? nil : (scene.account ? 300 : 278),
-          minHeight: composer ? 32.2 : 36
+        CommandLabel(
+          catalog: scene.catalog, title: compactReader || !scene.compact, composer: composer
         )
-        .glassEffect(.regular.tint(colors.glassTint))
+        .frame(width: compactReader ? 200 : nil)
+        .frame(maxWidth: scene.compact ? nil : (scene.account ? 300 : 278))
+        .glassEffect(.regular.tint(MailColors(scheme: scheme).glassTint))
         .opacity(scene.palette && scene.commandSource == id ? 0 : 1)
         .anchorPreference(key: CommandAnchor.self, value: .bounds) {
           [.init(id: id, bounds: $0, composer: composer)]
