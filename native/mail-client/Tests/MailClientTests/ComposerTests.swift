@@ -1026,6 +1026,42 @@ private let sender = Draft.Sender(
     #expect(vault.recovery.isEmpty)
   }
 
+  // Storage can refuse an autosave after the last keystroke, so activation has to repeat it.
+  @Test(.hangLimit) @MainActor func activationRetriesRefusedAutosaves() async throws {
+    let vault = DeliveryFixture()
+    let inbox = try await openComposer(vault)
+    let repository = inbox.session.repository
+    let other = sender.message()
+    _ = try await repository.create(other, profile: "personal")
+    let window = ComposerModel(
+      session: try await repository.open(id: other.id, profile: "personal"), senders: [sender],
+      window: true
+    ) { _ in Issue.record("Unexpected Send") }
+    window.editor.mount()
+    let runtime = RefreshCoordinator(
+      outbox: try repository.outbox(), workers: [], hold: { _ in false }, release: {},
+      route: { _ in nil }, reconcile: { _ in })
+    defer { runtime.retire() }
+
+    vault.journalFailures = [SessionFailure.locked, SessionFailure.locked]
+    inbox.edit { $0.subject = "Inbox window" }
+    window.edit { $0.subject = "Own window" }
+    try await waitUntil { vault.journalFailures.isEmpty }
+    #expect(vault.recovery.isEmpty)
+    // The editor holds this text, but its delegate has not reported it.
+    inbox.editor.view.string = "Last input"
+
+    runtime.becomeActive()
+    try await waitUntil { vault.recovery.count == 2 }
+    let relaunched = DraftRepository(vault)
+    let restored = try await relaunched.open(
+      id: inbox.draft.id, profile: "personal", restoring: true)
+    #expect(restored.value.subject == "Inbox window" && restored.value.body.text == "Last input")
+    #expect(
+      try await relaunched.open(id: other.id, profile: "personal", restoring: true).value.subject
+        == "Own window")
+  }
+
   // A locked Keychain drops the runtime and then reuses the same repository. A mailbox change
   // replaces it.
   @Test(arguments: [ComposerModel.Action.discard, .save], [false, true]) @MainActor

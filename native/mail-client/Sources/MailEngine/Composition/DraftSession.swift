@@ -33,6 +33,9 @@ public struct UnsavedDraft {
 
   public private(set) var closed = false
 
+  /// Set by the composer. Takes the text that only its editor holds, then checkpoints.
+  @ObservationIgnored package var retryAutosave: (() -> Void)?
+
   // A restored Draft keeps its ID, so compare the saved version too.
   public func isEditing(_ draft: Draft) -> Bool { !closed && base.sameContent(as: draft) }
 

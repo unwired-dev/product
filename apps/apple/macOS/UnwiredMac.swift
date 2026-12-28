@@ -183,6 +183,7 @@ final class UnwiredMac: NSObject, NSApplicationDelegate, NSWindowRestoration {
 #if REGISTRATION
   extension UnwiredMac {
     func applicationDidBecomeActive(_ notification: Notification) {
+      events.session.refresh?.becomeActive()
       events.retryFailed()
       events.session.activate()
     }

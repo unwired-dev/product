@@ -188,6 +188,13 @@ import Synchronization
     if ending { release() }
   }
 
+  /// The Mac app came to the front. Local edits must not wait for the restoration and the mailbox
+  /// requests that follow. A mobile window checkpoints its own composer when its phase changes.
+  public func becomeActive() {
+    guard !retired else { return }
+    drafts.retryAutosaves()
+  }
+
   /// Opens this runtime now and delivers in a task of its own, so mailbox work need not wait.
   @discardableResult public func startDelivery() -> Task<Void, Never> {
     if !retired {

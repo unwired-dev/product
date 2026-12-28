@@ -408,6 +408,11 @@ struct Recovery: Codable {
     return try await record(edit, base: base)
   }
 
+  /// Tries again the autosaves that storage refused, in every open composer.
+  func retryAutosaves() {
+    for editor in editors { editor.value?.retryAutosave?() }
+  }
+
   func otherEditor(of id: Draft.ID, besides editor: DraftSession, holding correction: Draft? = nil)
     -> DraftSession?
   {

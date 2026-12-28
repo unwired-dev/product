@@ -693,13 +693,7 @@ struct InboxFilter: Equatable {
       ?? "default"
   }
 
-  public func checkpoint() {
-    guard let composer, !composer.closed, !composer.busy else { return }
-    if let body = composer.editor.finalText {
-      composer.edit { $0.body = try $0.body.editing(body) }
-    }
-    Task { try? await composer.session.checkpoint() }
-  }
+  public func checkpoint() { composer?.checkpoint() }
 
   /// Returns an open composer's last text for the account's next runtime.
   @discardableResult func retire() -> UnsavedDraft? {
