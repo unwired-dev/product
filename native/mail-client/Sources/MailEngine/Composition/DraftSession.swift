@@ -90,7 +90,7 @@ public struct UnsavedDraft {
     }
   }
 
-  var autosaveDue: Bool { timer != nil }
+  var autosaveDue: Bool { timer != nil || busy }
 
   /// An autosave is due or still writing, so storage has not refused the latest edit.
   var autosavePending: Bool { autosaveDue || unfinished > 0 }
@@ -100,7 +100,9 @@ public struct UnsavedDraft {
 
   /// Writes the latest edit after the checkpoints that have not finished. Without an edit, removes
   /// the record of an undone one.
-  @discardableResult func queueCheckpoint() throws -> Task<Void, Error> {
+  @discardableResult func queueCheckpoint(
+    in activation: DraftRepository.Activation = DraftRepository.Activation()
+  ) throws -> Task<Void, Error> {
     guard !closed, !busy else { throw DraftFailure.stale }
     followPending()
     timer?.cancel()
@@ -113,7 +115,7 @@ public struct UnsavedDraft {
         if unfinished == 0 { writing = nil }
       }
       _ = await prior?.result
-      try await repository.store(self)
+      try await repository.store(self, in: activation)
     }
     writing = task
     return task
@@ -211,6 +213,8 @@ public struct UnsavedDraft {
     defer { unfreeze() }
     // Undo back to the stored version has no commit that could consume the old checkpoint.
     if !changed { try await repository.store(self) }
+    // Another window can still be writing this edit. Later ones leave it to this Save.
+    await repository.journaling?.value
     let saved: DraftRevision
     do {
       saved = try await repository.save(
@@ -246,17 +250,20 @@ public struct UnsavedDraft {
     let discarding = action == .discard || action == .empty
     try await freeze(discarding: discarding)
     defer { unfreeze() }
-    if discarding {
-      // Discarding the original would leave the copy that replaced it.
-      guard !pendingMoves.contains(where: { $0.0 == base }) else { throw DraftFailure.busy }
-      try await repository.discard(
-        base, profile: profile, ifLastEditor: action == .empty ? self : nil)
-    }
-    if action == .saved {
-      try? await repository.abandon(self)
-    } else {
+    do {
+      if discarding {
+        // Discarding the original would leave the copy that replaced it.
+        guard !pendingMoves.contains(where: { $0.0 == base }) else { throw DraftFailure.busy }
+        await repository.journaling?.value
+        try await repository.discard(
+          base, profile: profile, ifLastEditor: action == .empty ? self : nil)
+      }
       try await repository.abandon(self)
-    }
+    } catch  where action != .saved {
+      // freeze cancelled the pending checkpoint.
+      try? await repository.store(self)
+      throw error
+    } catch {}
     closed = true
   }
 

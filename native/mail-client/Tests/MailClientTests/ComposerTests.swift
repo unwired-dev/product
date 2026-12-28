@@ -1775,6 +1775,146 @@ private let sender = Draft.Sender(
       try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Kept"])
   }
 
+  // Unlocking keeps the repository, and the person discards the edit that it offers back.
+  @Test(.hangLimit) @MainActor func anEditRepeatedAfterADiscardedRecoveryIsStored() async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    var draft = sender.message()
+    draft.subject = "Not blank"
+    _ = try await repository.create(draft, profile: "personal")
+    let first = try await repository.open(id: draft.id, profile: "personal")
+    try edit(first, "Repeated")
+    try await first.checkpoint()
+    repository.adopt([try #require(first.retire(first.value))])
+    #expect(try await repository.recovered(profile: "personal").map(\.subject) == ["Repeated"])
+    try await repository.discardRecovery(id: draft.id, profile: "personal")
+    let second = try await repository.open(id: draft.id, profile: "personal")
+    try edit(second, "Repeated")
+    try await second.checkpoint()
+    #expect(try await vault.recoveries().count == 1)
+  }
+
+  // The window stays open and still needs its record when a later write is refused.
+  @Test(.hangLimit, arguments: [false, true]) @MainActor
+  func aFailedCloseKeepsTheRecord(_ editedBefore: Bool) async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    let window = try await repository.open(id: draft.id, profile: "personal")
+    let peer = try await repository.open(id: draft.id, profile: "personal")
+    try edit(window, "Stored")
+    try await window.checkpoint()
+    vault.refusedTexts = ["Later"]
+    vault.refuseForget = true
+    if editedBefore { try edit(window, "Later") }
+    await #expect(throws: DraftFailure.unavailable) { try await window.close() }
+    vault.refuseForget = false
+    if !editedBefore { try edit(window, "Later") }
+    try await peer.checkpoint()
+    #expect(
+      try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Stored"])
+  }
+
+  // An unchanged window updates the record while the Save reads, or just before it starts.
+  @Test(.hangLimit, arguments: [false, true]) @MainActor
+  func aSaveUsesUpTheRecordThatAnotherWindowWrites(_ before: Bool) async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    let window = try await repository.open(id: draft.id, profile: "personal")
+    let peer = try await repository.open(id: draft.id, profile: "personal")
+    let other = try await repository.open(id: draft.id, profile: "personal")
+    try edit(other, "Other")
+    _ = try await other.save()
+    try edit(window, "Stored")
+    try await window.checkpoint()
+    try edit(window, "Saved")
+    var write: Task<Void, any Error>?
+    if before {
+      vault.refusedTexts = ["Saved"]
+      try? await window.checkpoint()
+      vault.refusedTexts = []
+      var writing = false
+      var finish = false
+      vault.beforeJournal = {
+        writing = true
+        try await waitUntil { finish }
+      }
+      write = try peer.queueCheckpoint()
+      try await waitUntil { writing }
+      Task { finish = true }
+    } else {
+      vault.beforeRead = { try await peer.checkpoint() }
+    }
+    vault.beforeCommit = { vault.refuseForget = true }
+    _ = try await window.save()
+    try await write?.value
+    #expect(try await vault.recoveries().isEmpty)
+  }
+
+  // Another window is still writing the undone edit of the window that closes.
+  @Test(.hangLimit) @MainActor func anEmptyCloseWaitsForARunningWrite() async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    let window = try await repository.open(id: draft.id, profile: "personal")
+    let peer = try await repository.open(id: draft.id, profile: "personal")
+    vault.refusedTexts = ["Undone"]
+    try edit(window, "Undone")
+    try? await window.checkpoint()
+    vault.refusedTexts = []
+    var writing = false
+    var finish = false
+    vault.beforeJournal = {
+      writing = true
+      try await waitUntil { finish }
+    }
+    let write = try peer.queueCheckpoint()
+    try await waitUntil { writing }
+    try edit(window, draft.subject)
+    _ = peer.retire(peer.value)
+    // The record is there only until the write removes it.
+    var removing = false
+    vault.beforeForget = {
+      removing = true
+      try await Task.sleep(for: .milliseconds(200))
+    }
+    vault.beforeRead = { try await waitUntil { removing } }
+    let close = Task { try await window.close(.empty) }
+    // Without the wait, the record arrives after the Close has looked for it.
+    for _ in 0..<100 { await Task.yield() }
+    finish = true
+    try await write.value
+    try await close.value
+    #expect(try await repository.list(profile: "personal").isEmpty)
+    #expect(vault.recovery.isEmpty)
+  }
+
+  // Each window has its own edit, and storage refuses them all.
+  @Test(.hangLimit) @MainActor func activationTriesEachRefusedEditOnce() async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    var windows = [DraftSession]()
+    vault.refusedTexts = ["Edit"]
+    for index in 0..<3 {
+      let window = try await repository.open(id: draft.id, profile: "personal")
+      try edit(window, "Edit \(index)")
+      try? await window.checkpoint()
+      windows.append(window)
+    }
+    vault.refusedTexts = []
+    let refusals = [(any Error)?](repeating: SessionFailure.locked, count: 9)
+    vault.journalFailures = refusals
+    repository.retryAutosaves()
+    for window in windows { await window.settle() }
+    #expect(refusals.count - vault.journalFailures.count == windows.count)
+  }
+
   // The commit only marks the record as used up. Its file counts against the storage limit.
   @Test(.hangLimit) @MainActor func aSaveRemovesTheUsedRecord() async throws {
     let vault = DeliveryFixture()

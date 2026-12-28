@@ -81,6 +81,11 @@ struct Recovery: Codable {
     }
   }
 
+  /// The windows that one activation tries again share the refusals, so each edit is tried once.
+  final class Activation {
+    fileprivate var refused = [(editor: DraftSession, order: Int)]()
+  }
+
   private struct WeakEditor { weak var value: DraftSession? }
 
   // Open and an unchanged Save can both adopt a snapshot. A sync may
@@ -217,7 +222,7 @@ struct Recovery: Codable {
     do {
       try await readRecovery()
       let token = try await record(edit, base: base)
-      previous?[edit.id] = Recovery(version: edit, base: base, token: token)
+      offer(Recovery(version: edit, base: base, token: token), of: edit.id)
     } catch {
       // The device can unlock before a write that failed while it was locked returns.
       if error as? SessionFailure == .locked
@@ -232,7 +237,13 @@ struct Recovery: Codable {
 
   // A failed journal or Discard leaves the editor's last checkpoint on disk. Offer that.
   private func offerCheckpoint(of id: Draft.ID) async {
-    if let records = try? await records() { previous?[id] = records[id] }
+    if let records = try? await records() { offer(records[id], of: id) }
+  }
+
+  /// The person decides about this record from now on, so it no longer covers any window's edit.
+  private func offer(_ record: Recovery?, of id: Draft.ID) {
+    previous?[id] = record
+    stored[id] = nil
   }
 
   private func record(_ edit: Draft, base: Draft) async throws -> String {
@@ -434,18 +445,19 @@ struct Recovery: Codable {
 
   /// Brings the recovery records of this window's Draft up to date with the edits of all windows.
   /// Throws when storage refuses this window's own edit, or the removal of its undone one.
-  func store(_ editor: DraftSession) async throws {
-    try await serially { [self] in try await storeRecords(editor) }
+  func store(_ editor: DraftSession, in activation: Activation = Activation()) async throws {
+    try await serially { [self] in try await storeRecords(editor, in: activation) }
   }
 
   /// Gives up the edit of a closing window. It keeps its record when this fails.
   func abandon(_ editor: DraftSession) async throws {
     try await serially { [self] in
       editor.closing = true
-      do { try await storeRecords(editor) } catch {
+      do { try await storeRecords(editor, in: Activation()) } catch {
         editor.closing = false
         throw error
       }
+      for id in records(heldBy: editor) { release(id) { $0 === editor } }
     }
   }
 
@@ -453,20 +465,22 @@ struct Recovery: Codable {
     Set(stored.filter { $0.value.holders.contains { $0.editor.value === editor } }.keys)
   }
 
-  private func storeRecords(_ editor: DraftSession) async throws {
-    try await storeRecord(of: editor.value.id, for: editor)
+  private func storeRecords(_ editor: DraftSession, in activation: Activation) async throws {
+    try await storeRecord(of: editor.value.id, for: editor, in: activation)
     // After a move, the old record stays until the new one is stored.
     for id in records(heldBy: editor) where id != editor.value.id {
-      do { try await storeRecord(of: id, for: editor) } catch {
+      do { try await storeRecord(of: id, for: editor, in: activation) } catch {
         if !editor.hasEdit { throw error }
       }
     }
   }
 
   /// Stores the newest edit that storage accepts. A record that nobody needs is removed.
-  private func storeRecord(of id: Draft.ID, for requester: DraftSession) async throws {
+  private func storeRecord(
+    of id: Draft.ID, for requester: DraftSession, in activation: Activation
+  ) async throws {
     var refusal: (any Error)?
-    var tried = [DraftSession]()
+    var tried = activation.refused.filter { $0.editor.editOrder == $0.order }.map(\.editor)
     // Windows can change their edits during a write, so look again after each one.
     while let editor = newestEditor(of: id, besides: tried) {
       if let record = stored[id] {
@@ -474,12 +488,14 @@ struct Recovery: Codable {
         if neededOrders(of: record, id: id).contains(where: { $0 > editor.editOrder }) { break }
       }
       tried.append(editor)
-      // A window with an autosave due writes its edit then.
+      // A window with an autosave due writes its edit then. One that saves or closes decides itself.
       guard editor === requester || !editor.autosaveDue else { continue }
+      let order = editor.editOrder
       do {
         stored[id] = try await journal(editor)
         break
       } catch {
+        activation.refused.append((editor, order))
         if editor === requester { refusal = error }
       }
     }
@@ -501,16 +517,22 @@ struct Recovery: Codable {
   /// Every window with the edit of this record holds it. The others release it once they do not
   /// need it, because a window that goes away later must not look like one that still does.
   private func share(_ id: Draft.ID) {
+    // A close can still fail, so its window releases the record at the end.
+    release(id) { !needs(id, $0) && !($0.closing && $0.changed) }
     guard var record = stored[id] else { return }
-    for index in record.holders.indices {
-      guard let holder = record.holders[index].editor.value, !needs(id, holder) else {
-        continue
-      }
-      record.holders[index].released = true
-    }
     for editor in editors.compactMap(\.value) where editor.hasEdit && record.matches(editor) {
       record.holders.removeAll { $0.editor.value === editor }
       record.holders.append((WeakEditor(value: editor), editor.editOrder, false))
+    }
+    stored[id] = record
+  }
+
+  private func release(_ id: Draft.ID, where finished: (DraftSession) -> Bool) {
+    guard var record = stored[id] else { return }
+    for index in record.holders.indices {
+      if let holder = record.holders[index].editor.value, finished(holder) {
+        record.holders[index].released = true
+      }
     }
     stored[id] = record
   }
@@ -583,7 +605,8 @@ struct Recovery: Codable {
         editor.takeEditorText()
       }
     }
-    for editor in idle { _ = try? editor.queueCheckpoint() }
+    let activation = Activation()
+    for editor in idle { _ = try? editor.queueCheckpoint(in: activation) }
   }
 
   func otherEditor(of id: Draft.ID, besides editor: DraftSession) -> DraftSession? {
