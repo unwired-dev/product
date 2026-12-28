@@ -547,14 +547,14 @@ struct Recovery: Codable {
       }
       let needed = versions(of: id).flatMap { neededOrders(of: $0, id: id) }
       if needed.contains(where: { $0 > recordOrder(of: editor) }) { break }
-      // Without the retry, the only copy of that text would stay.
-      if activation.isRetry,
-        versions(of: id).contains(where: { isOnlyCopy($0, id: id, besides: editor) })
-      {
-        break
-      }
       let order = editor.editOrder
       tried.append((editor, order))
+      // Only a window's own autosave can replace the only copy of another window's text.
+      if activation.isRetry || editor !== requester,
+        versions(of: id).contains(where: { isOnlyCopy($0, id: id, besides: editor) })
+      {
+        continue
+      }
       // A window with an autosave due writes its edit then. One that saves or closes decides itself.
       guard editor === requester || !editor.autosaveDue else { continue }
       do {
@@ -813,10 +813,15 @@ struct Recovery: Codable {
 
   /// A sync can store the text of a shared record, which then gives way to another window's edit.
   func storeSharedEdits() {
-    let activation = Activation(isRetry: true)
-    for editor in editors.compactMap(\.value)
-    where editor.hasEdit && !editor.autosavePending && sharesRecord(editor) {
-      _ = try? editor.queueCheckpoint(in: activation)
+    let prior = journaling
+    journaling = Task {
+      // A write that is still running can change which windows share a record.
+      await prior?.value
+      let activation = Activation(isRetry: true)
+      for editor in editors.compactMap(\.value)
+      where editor.hasEdit && !editor.autosaveDue && sharesRecord(editor) {
+        _ = try? editor.queueCheckpoint(in: activation)
+      }
     }
   }
 

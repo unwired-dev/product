@@ -2526,10 +2526,111 @@ private let sender = Draft.Sender(
     repository.retryAutosaves()
     try await waitUntil { !first.autosavePending && !second.autosavePending }
     if !duringRetry { try await repository.synchronize() }
+    try await repository.confirmRecords()
     try await waitUntil { !first.autosavePending && !second.autosavePending }
     #expect(vault.beforeJournal == nil)
     #expect(
       try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Unique"])
+  }
+
+  // The Drafts can be read again only when the second window tries. The sync ends during its write.
+  @Test(.hangLimit) @MainActor func aSyncDuringARetryGivesTheRecordBack() async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    try await repository.synchronize()
+    let first = try await repository.open(id: draft.id, profile: "personal")
+    let second = try await repository.open(id: draft.id, profile: "personal")
+    try edit(first, "Unique")
+    try await first.checkpoint()
+    vault.journalFailures = [SessionFailure.locked]
+    try edit(second, "Report")
+    try? await second.checkpoint()
+    vault.journalFailures = []
+    try publishReport(draft, to: vault)
+    vault.beforeRead = { throw SessionFailure.locked }
+    vault.beforeJournal = { try await repository.synchronize() }
+    repository.retryAutosaves()
+    try await waitUntil { !first.autosavePending && !second.autosavePending }
+    #expect(vault.beforeJournal == nil)
+    try await repository.confirmRecords()
+    try await waitUntil { !first.autosavePending && !second.autosavePending }
+    #expect(
+      try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Unique"])
+  }
+
+  // No record exists until this write ends, so the windows do not share one when the sync ends.
+  @Test(.hangLimit) @MainActor func aSyncDuringTheFirstWriteStoresTheOtherEdit() async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    try await repository.synchronize()
+    let first = try await repository.open(id: draft.id, profile: "personal")
+    let second = try await repository.open(id: draft.id, profile: "personal")
+    vault.refusedTexts = ["Unique", "Report"]
+    try edit(first, "Unique")
+    try? await first.checkpoint()
+    try edit(second, "Report")
+    try? await second.checkpoint()
+    vault.refusedTexts = []
+    try publishReport(draft, to: vault)
+    vault.beforeJournal = { try await repository.synchronize() }
+    try await first.checkpoint()
+    #expect(vault.beforeJournal == nil)
+    try await repository.confirmRecords()
+    try await waitUntil { !first.autosavePending && !second.autosavePending }
+    #expect(
+      try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Unique"])
+  }
+
+  // The first window typed on and storage refuses that. The other window's edit now fits.
+  @Test(.hangLimit, arguments: [false, true]) @MainActor
+  func anAutosaveKeepsTheOnlyCopyWhenItIsRefused(saved: Bool) async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    let first = try await repository.open(id: draft.id, profile: "personal")
+    let second = try await repository.open(id: draft.id, profile: "personal")
+    try edit(first, "Unique")
+    try await first.checkpoint()
+    vault.refusedTexts = ["Report", "Larger"]
+    try edit(second, "Report")
+    try? await second.checkpoint()
+    vault.refusedTexts = ["Larger"]
+    try edit(first, "Larger")
+    try? await first.checkpoint()
+    if saved {
+      _ = try await second.save()
+    } else {
+      try edit(second, draft.subject)
+      try await second.checkpoint()
+    }
+    #expect(
+      try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Unique"])
+  }
+
+  // The other window's newer edit cannot replace the only copy, but the window's own text can.
+  @Test(.hangLimit) @MainActor func anAutosaveReplacesItsOwnEarlierText() async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    let first = try await repository.open(id: draft.id, profile: "personal")
+    let second = try await repository.open(id: draft.id, profile: "personal")
+    try edit(first, "Unique")
+    try await first.checkpoint()
+    try edit(first, "Typed on")
+    vault.refusedTexts = ["Report"]
+    try edit(second, "Report")
+    try? await second.checkpoint()
+    vault.refusedTexts = []
+    try await first.checkpoint()
+    #expect(
+      try await DraftRepository(vault).recovered(profile: "personal").map(\.subject)
+        == ["Typed on"])
   }
 
   // The newer edit has the record until a sync stores the same text.
@@ -2547,6 +2648,7 @@ private let sender = Draft.Sender(
     try await second.checkpoint()
     try publishReport(draft, to: vault)
     try await repository.synchronize()
+    try await repository.confirmRecords()
     try await waitUntil { !first.autosavePending && !second.autosavePending }
     #expect(
       try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Unique"])
