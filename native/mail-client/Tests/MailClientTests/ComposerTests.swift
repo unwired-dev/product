@@ -1209,6 +1209,22 @@ private let sender = Draft.Sender(
     withExtendedLifetime(composer) {}
   }
 
+  // Another window could edit and save the Draft before a second autosave is due.
+  @Test(.hangLimit) @MainActor func activationStartsNoAutosaveBehindAnUnfinishedOne() async throws {
+    let vault = DeliveryFixture()
+    let model = try await openComposer(vault)
+    model.edit { $0.subject = "Saving" }
+    let write = try model.session.queueCheckpoint()
+    model.editor.view.string = "Refused"
+    model.session.repository.retryAutosaves()
+    try await write.value
+    #expect(!model.session.autosavePending)
+    model.session.repository.retryAutosaves()
+    await model.session.settle()
+    let recovered = try await DraftRepository(vault).recovered(profile: "personal")
+    #expect(recovered.map(\.body.text) == ["Refused"])
+  }
+
   // Typing goes on right after activation decided which windows write.
   @Test(.hangLimit) @MainActor func activationKeepsAnEditThatFollowsIt() async throws {
     let vault = DeliveryFixture()

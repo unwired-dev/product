@@ -425,8 +425,9 @@ struct Recovery: Codable {
     func peers(_ editor: DraftSession) -> [DraftSession] {
       open.filter { $0 !== editor && !$0.neededRecords.isDisjoint(with: editor.nextRecords) }
     }
-    // Taking this text starts an autosave, which could replace another window's newer edit.
-    for editor in open where peers(editor).isEmpty { editor.takeEditorText() }
+    // Taking this text starts an autosave, which could replace another window's newer edit. Take
+    // it only where the checkpoint below follows at once.
+    for editor in idle where peers(editor).isEmpty { editor.takeEditorText() }
     for editor in idle
     where !editor.changed || peers(editor).allSatisfy({ $0.editOrder < editor.editOrder }) {
       _ = try? editor.queueCheckpoint()
