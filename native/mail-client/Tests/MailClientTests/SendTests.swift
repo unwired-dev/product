@@ -697,6 +697,39 @@ func tryAgainKeepsTheOriginalOnlyWhileARunningCheckMatters(_ check: RunningCheck
   #expect(vault.submissions == [unknown.message])
 }
 
+@Test @MainActor func aRefusedTryAgainKeepsANewerOneThatACheckConfirms() async throws {
+  let vault = DeliveryFixture()
+  let processor = vault.reopen()
+  defer { processor.pause() }
+  // A message that fails before its claim keeps its Draft ID in the next attempt.
+  vault.time = try await vault.admit().sendAt
+  vault.access = .authorizationRequired
+  await processor.resume()
+  let failed = try #require(try await processor.list(profile: "personal").first)
+  vault.access = .verified
+  let second = try await processor.retry(failed, profile: "personal").entry.get()
+  #expect(second.id == failed.id)
+  vault.answer = .unknown
+  vault.time = second.sendAt
+  await processor.processDue()
+  let unknown = try #require(try await processor.list(profile: "personal").first)
+  #expect(unknown.state == .unknown)
+  vault.duringCheck = {
+    // A window that still shows the first message asks while another retries the second.
+    vault.beforeRead = {
+      _ = try await processor.retry(unknown, profile: "personal", acknowledgingUnknown: true)
+        .entry.get()
+    }
+    await #expect(throws: DraftFailure.stale) {
+      try await processor.retry(failed, profile: "personal")
+    }
+    vault.evidence = [try #require(unknown.boundary)]
+  }
+  await processor.resume()
+  #expect(try await processor.list(profile: "personal").isEmpty && processor.replaced.isEmpty)
+  #expect(vault.submissions == [unknown.message])
+}
+
 enum OutboxRecovery: CaseIterable {
   case edit, retry, delete
 

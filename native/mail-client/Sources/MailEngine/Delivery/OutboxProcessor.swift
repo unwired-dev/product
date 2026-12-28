@@ -34,7 +34,8 @@ import MailDomain
     var attempt: OutboxEntry?
     var sent: (message: String?, at: Double)?
   }
-  private(set) var replaced = [Draft.ID: Replaced]()
+  /// Keyed by the Try Again, because a new attempt can keep its original's Draft ID.
+  private(set) var replaced = [UUID: Replaced]()
   private var retries = 0
   /// Try Again takes a message out for a moment before its new attempt joins the Outbox.
   package var retrying: Bool { retries > 0 }
@@ -217,16 +218,17 @@ import MailDomain
     guard [.failed, .unknown].contains(entry.state), entry.problem != .claimed,
       !isAccepted(entry),
       // Another window may have retried it already. That attempt keeps its link to the original.
-      replaced[entry.id]?.original.matches(entry) != true
+      !replaced.values.contains(where: { $0.original.matches(entry) })
     else { throw DraftFailure.unavailable }
     retries += 1
     defer { retries -= 1 }
-    replaced[entry.id] = Replaced(original: entry)
+    let key = UUID()
+    replaced[key] = Replaced(original: entry)
     let draft: Draft
     do {
       draft = try await undo(entry, profile: profile, acknowledgingUnknown: acknowledgingUnknown)
     } catch {
-      replaced[entry.id] = nil
+      replaced[key] = nil
       throw error
     }
     do {
@@ -234,12 +236,12 @@ import MailDomain
       let saved = try await repository.list(profile: profile).first { $0.draft == draft }
       guard let saved else { throw DraftFailure.stale }
       let next = try await admit(saved, profile: profile)
-      replaced[entry.id]?.attempt = next
-      if replaced[entry.id]?.sent != nil { schedule(at: now()) }
+      replaced[key]?.attempt = next
+      if replaced[key]?.sent != nil { schedule(at: now()) }
       if running == nil { releaseUnconfirmed() }
       return (draft, .success(next))
     } catch {
-      replaced[entry.id] = nil
+      replaced[key] = nil
       retryRefused?()
       return (draft, .failure(error))
     }
@@ -756,8 +758,10 @@ import MailDomain
   ) async throws {
     let at = confirmedAt(entry) ?? now().rounded(.down)
     answers[entry.id] = (entry, answer, at)
-    if case .sent(let message) = answer, replaced[entry.id]?.original.matches(entry) == true {
-      replaced[entry.id]?.sent = (message, at)
+    if case .sent(let message) = answer,
+      let key = replaced.first(where: { $0.value.original.matches(entry) })?.key
+    {
+      replaced[key]?.sent = (message, at)
       needsPass = true
     }
     if case .sent = answer, !entry.editable {
