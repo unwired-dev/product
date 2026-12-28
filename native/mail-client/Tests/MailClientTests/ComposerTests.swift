@@ -1149,13 +1149,15 @@ private let sender = Draft.Sender(
     let older = try await repository.open(id: draft.id, profile: "personal")
     try edit(newer, "Saved")
     let saved = try await newer.save().draft
+    let copy = saved.copyForConflict()
+    _ = try await repository.create(copy, profile: "personal")
     vault.journalFailures = [DraftFailure.unavailable]
     try edit(older, "Older")
     try? await older.checkpoint()
     try edit(newer, "Newest")
     let write = try newer.queueCheckpoint()
     if !unfinished { try await write.value }
-    repository.follow(saved, to: saved.copyForConflict())
+    repository.follow(saved, to: copy)
     #expect(newer.value.id != draft.id && older.value.id == draft.id)
     if !unfinished {
       vault.journalFailures = [DraftFailure.unavailable]
@@ -1280,19 +1282,26 @@ private let sender = Draft.Sender(
     let draft = sender.message()
     _ = try await repository.create(draft, profile: "personal")
     let older = try await repository.open(id: draft.id, profile: "personal")
-    let moved = try await repository.open(id: draft.id, profile: "personal")
-    try edit(moved, "Saved")
-    let saved = try await moved.save().draft
+    var window: DraftSession? = try await repository.open(id: draft.id, profile: "personal")
+    weak let gone = window
+    let saved: Draft
+    do {
+      let moved = try #require(window)
+      try edit(moved, "Saved")
+      saved = try await moved.save().draft
+    }
     let copy = saved.copyForConflict()
     _ = try await repository.create(copy, profile: "personal")
     try edit(older, "Older")
-    try edit(moved, "Moved")
-    try await moved.checkpoint()
+    try edit(#require(window), "Moved")
+    try await window?.checkpoint()
     repository.follow(saved, to: copy)
     vault.refuseForget = true
-    try await moved.checkpoint()
-    _ = try await moved.save()
-    try await moved.close(.saved)
+    try await window?.checkpoint()
+    _ = try await window?.save()
+    try await window?.close(.saved)
+    window = nil
+    try await waitUntil { gone == nil }
     #expect(vault.recovery[draft.id] != nil)
 
     try await older.checkpoint()
@@ -1654,6 +1663,58 @@ private let sender = Draft.Sender(
     await first.settle()
     #expect(
       try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Kept"])
+  }
+
+  // The newest window saves a conflict copy, which leaves the original's record to the older one.
+  @Test(.hangLimit) @MainActor func aSavedCopyLeavesTheRecordToTheOtherWindow() async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    let older = try await repository.open(id: draft.id, profile: "personal")
+    let newer = try await repository.open(id: draft.id, profile: "personal")
+    let third = try await repository.open(id: draft.id, profile: "personal")
+    try edit(third, "Stored first")
+    _ = try await third.save()
+    try edit(older, "Older")
+    try edit(newer, "Newer")
+    try await newer.checkpoint()
+    try await older.checkpoint()
+    #expect(try await newer.save().draft.id != draft.id)
+    #expect(
+      try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Older"])
+  }
+
+  // The removal after the Save can fail, so the commit itself has to use up the old record.
+  @Test(.hangLimit) @MainActor func aSaveAfterAMoveUsesUpTheOldRecord() async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let draft = sender.message()
+    let copy = draft.copyForConflict()
+    for version in [draft, copy] { _ = try await repository.create(version, profile: "personal") }
+    let window = try await repository.open(id: draft.id, profile: "personal")
+    try edit(window, "Moved")
+    try await window.checkpoint()
+    repository.follow(draft, to: copy)
+    vault.refuseForget = true
+    _ = try await window.save()
+    #expect(vault.recovery.isEmpty)
+  }
+
+  // A Save uses up the record while another window makes the same edit.
+  @Test(.hangLimit) @MainActor func anEditRepeatedDuringASaveIsStored() async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    let first = try await repository.open(id: draft.id, profile: "personal")
+    let second = try await repository.open(id: draft.id, profile: "personal")
+    try edit(first, "Shared")
+    try await first.checkpoint()
+    vault.beforeCommit = { try edit(second, "Shared") }
+    _ = try await first.save()
+    try await second.checkpoint()
+    #expect(vault.recovery[draft.id] != nil)
   }
 
   // The other window had the same edit and went away without closing.

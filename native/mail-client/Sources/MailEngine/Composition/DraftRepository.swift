@@ -441,9 +441,6 @@ struct Recovery: Codable {
       editor.closing = true
       do { try await storeRecords(editor) } catch {
         editor.closing = false
-        if editor.changed {
-          for id in records(heldBy: editor) { stored[id]?.disposable = false }
-        }
         throw error
       }
     }
@@ -459,7 +456,9 @@ struct Recovery: Codable {
     var left = records(heldBy: editor)
     if let former { left.insert(former) }
     for id in left where id != editor.value.id {
-      do { try await storeRecord(of: id, for: editor) } catch  where editor.hasEdit {}
+      do { try await storeRecord(of: id, for: editor) } catch {
+        if !editor.hasEdit { throw error }
+      }
     }
   }
 
@@ -515,15 +514,12 @@ struct Recovery: Codable {
     return record
   }
 
-  /// The record of this window's edit, unless another window needs it too.
+  /// The record of this window's edit, unless another window needs it too. After a move, that can
+  /// still be the old one.
   func ownToken(of editor: DraftSession) -> String? {
+    let held = records(heldBy: editor)
     let id = editor.value.id
-    guard var record = stored[id],
-      record.holders.contains(where: { $0.editor.value === editor }),
-      !editors.compactMap(\.value).contains(where: {
-        $0 !== editor && $0.hasEdit && record.matches($0)
-      })
-    else { return nil }
+    guard let id = held.contains(id) ? id : held.first, var record = stored[id] else { return nil }
     record.holders.removeAll { $0.editor.value === editor }
     return neededOrders(of: record, id: id).isEmpty ? record.token : nil
   }

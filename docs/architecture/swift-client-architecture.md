@@ -1583,18 +1583,16 @@ keeps its starting version. Continuous typing checkpoints the latest unsaved
 edit every two seconds in the encrypted local recovery journal. Call
 `checkpoint()` on foreground return to retry a refused write. On the Mac,
 `RefreshCoordinator.becomeActive()` does this for every open composer without
-a pending autosave. When several windows need the same recovery record, only the
-newest edit writes it, and no later write of an older edit replaces it. Windows
-with the same edit share the record, which has the place of the newest of them.
-When a record is removed or handed over, every window whose unsaved edit has no
-record stores it again. Restore keeps the original editing base. Save returns
+a pending autosave. A Draft has one recovery record, which the repository owns.
+When it writes, it stores the newest edit that storage accepts, from the current
+state of all windows. An older edit never replaces a record that a window still
+needs. Windows with the same edit share the record, and it stays until each of
+them has saved, undone or closed that edit. A window that went away without
+closing still needs it. Restore keeps the original editing base. Save returns
 the acknowledged file revision and the actual stored Draft, including its new
-identity on conflict. On Undo or Close, only a window holding the same unsaved
-correction keeps its checkpoint. A window that is closing takes no checkpoint
-from another. An unchanged window cannot keep an undone edit recoverable. A Save
-records the digest of the encrypted checkpoint it consumed in the local file
-revision.
-This keeps a committed conflict from resurfacing after a crash and leaves
+identity on conflict. An unchanged window cannot keep an undone edit
+recoverable. A Save records the digest of the encrypted checkpoint it consumed
+in the local file revision. This keeps a committed conflict from resurfacing after a crash and leaves
 another window’s newer checkpoint alone. Retry an interrupted attachment
 completion with the same descriptor and bytes. Explicit discard
 removes only the unchanged stored version. A repository that replaces
