@@ -322,7 +322,8 @@ private struct AttachmentNotice: View {
   let compact: Bool
   let catalog: InterfaceCatalog
   @Environment(\.colorScheme) private var scheme
-  @ScaledMetric(relativeTo: .footnote) private var titleLine = 13.0
+  @ScaledMetric(relativeTo: .footnote) private var scaledLine = 13.0
+  private var titleLine: Double { small ? scaledLine : scaledLine * 1.15 }
   #if os(iOS)
     @Environment(MobileScene.self) private var mobile: MobileScene?
     private var small: Bool { compact }
@@ -344,11 +345,13 @@ private struct AttachmentNotice: View {
         // The symbol is centered on the title's first line and adds no height to it. The spinner
         // takes its place, so the notice keeps its size.
         Image(systemName: "exclamationmark.triangle.fill")
-          .frame(height: small ? titleLine : titleLine * 1.15)
+          .frame(width: titleLine * 14.5 / 13, height: titleLine)
           .foregroundStyle(colors.warning).opacity(message.loadingAttachments ? 0 : 1)
           .overlay { if message.loadingAttachments { ProgressView().controlSize(.mini) } }
           .accessibilityHidden(true)
+        // The glyphs stand at the bottom of a line this tight, so raise them to its middle.
         Text(title).fontWeight(.medium).lineHeight(.multiple(factor: 1))
+          .offset(y: -0.15 * titleLine)
           .accessibilityAddTraits(.isHeader)
       }
       .foregroundStyle(colors.primary)
