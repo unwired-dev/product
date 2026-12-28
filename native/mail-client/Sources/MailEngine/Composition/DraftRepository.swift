@@ -171,7 +171,10 @@ struct Recovery: Codable {
         continue
       } catch {
         // Storage may have used the record up before the failure.
-        if let own, let record = stored[own.id] { unconfirmed[own.id, default: []].append(record) }
+        if let own, var record = stored[own.id] {
+          record.claimed = false
+          unconfirmed[own.id, default: []].append(record)
+        }
         throw error
       }
     }
@@ -481,18 +484,25 @@ struct Recovery: Codable {
         editor.closing = false
         throw error
       }
-      for id in Set(stored.keys).union(unconfirmed.keys) { release(id) { $0 === editor } }
+      for id in records(heldBy: editor) { release(id) { $0 === editor } }
     }
   }
 
   private func records(heldBy editor: DraftSession) -> Set<Draft.ID> {
-    Set(stored.filter { $0.value.holders.contains { $0.editor.value === editor } }.keys)
+    Set(stored.keys).union(unconfirmed.keys).filter { id in
+      versions(of: id).contains { $0.holders.contains { $0.editor.value === editor } }
+    }
+  }
+
+  /// Every version of the record that the file can hold.
+  private func versions(of id: Draft.ID) -> [StoredRecovery] {
+    [stored[id]].compactMap(\.self) + unconfirmed[id, default: []]
   }
 
   private func storeRecords(_ editor: DraftSession, in activation: Activation) async throws {
     try await storeRecord(of: editor.value.id, for: editor, in: activation)
     // After a move, the old record stays until the new one is stored.
-    for id in records(heldBy: editor).union(unconfirmed.keys) where id != editor.value.id {
+    for id in records(heldBy: editor) where id != editor.value.id {
       do { try await storeRecord(of: id, for: editor, in: activation) } catch {
         if !editor.hasEdit { throw error }
       }
@@ -511,15 +521,14 @@ struct Recovery: Codable {
       if let record = stored[id] {
         if unconfirmed[id] == nil, record.matches(editor) { break }
       }
-      let possible = [stored[id]].compactMap(\.self) + unconfirmed[id, default: []]
-      let needed = possible.flatMap { neededOrders(of: $0, id: id) }
+      let needed = versions(of: id).flatMap { neededOrders(of: $0, id: id) }
       if needed.contains(where: { $0 > editor.editOrder }) { break }
       let order = editor.editOrder
       tried.append((editor, order))
       // A window with an autosave due writes its edit then. One that saves or closes decides itself.
       guard editor === requester || !editor.autosaveDue else { continue }
       do {
-        stored[id] = try await journal(editor)
+        stored[id] = withAllHolders(try await journal(editor), of: id)
         unconfirmed[id] = nil
         break
       } catch {
@@ -548,16 +557,37 @@ struct Recovery: Codable {
   /// Finds out which version the file holds after a failed change. It stays unconfirmed while the
   /// file cannot be read, and the next checkpoint then writes its edit again.
   private func confirmRecord(of id: Draft.ID) async {
-    guard let changes = unconfirmed[id], let records = try? await records() else { return }
-    unconfirmed[id] = nil
+    guard let changes = unconfirmed[id], let records = try? await records(),
+      // A Save can fail during the read, and the file can differ again.
+      unconfirmed[id]?.count == changes.count
+    else { return }
+    defer { unconfirmed[id] = nil }
     guard let file = records[id], let token = file.token else {
       // Storage does not list a record that a Save has used up.
       if stored[id]?.consumed != true { stored[id] = nil }
       return
     }
     guard token != stored[id]?.token else { return }
-    stored[id] = changes.last { $0.version.sameContent(as: file.version) }
-    stored[id]?.token = token
+    var record = changes.last { $0.version.sameContent(as: file.version) }
+    record?.token = token
+    stored[id] = record.map { withAllHolders($0, of: id) }
+  }
+
+  /// A window can have the edit of an earlier write that got no reply, and type on since.
+  private func withAllHolders(_ record: StoredRecovery, of id: Draft.ID) -> StoredRecovery {
+    var record = record
+    for version in versions(of: id)
+    where !version.consumed && version.version.sameContent(as: record.version)
+      && version.base.sameContent(as: record.base)
+    {
+      for holder in version.holders
+      where !record.holders.contains(where: {
+        $0.editor.value === holder.editor.value && $0.order == holder.order
+      }) {
+        record.holders.append(holder)
+      }
+    }
+    return record
   }
 
   private func newestEditor(
@@ -576,26 +606,34 @@ struct Recovery: Codable {
   private func share(_ id: Draft.ID) {
     // A close can still fail, so its window releases the record at the end.
     release(id) { !needs(id, $0) && !($0.closing && $0.changed) }
-    guard var record = stored[id] else { return }
-    for editor in editors.compactMap(\.value) where editor.hasEdit && record.matches(editor) {
-      record.holders.removeAll { $0.editor.value === editor }
-      record.holders.append((WeakEditor(value: editor), editor.editOrder, false))
+    change(id) { record in
+      for editor in editors.compactMap(\.value) where editor.hasEdit && record.matches(editor) {
+        record.holders.removeAll { $0.editor.value === editor }
+        record.holders.append((WeakEditor(value: editor), editor.editOrder, false))
+      }
     }
-    stored[id] = record
   }
 
   private func release(_ id: Draft.ID, where finished: (DraftSession) -> Bool) {
-    func released(_ record: StoredRecovery) -> StoredRecovery {
-      var record = record
+    change(id) { record in
       for index in record.holders.indices {
         if let holder = record.holders[index].editor.value, finished(holder) {
           record.holders[index].released = true
         }
       }
-      return record
     }
-    stored[id] = stored[id].map(released)
-    unconfirmed[id] = unconfirmed[id]?.map(released)
+  }
+
+  /// Changes every version alike, because each one can turn out to be the one in the file.
+  private func change(_ id: Draft.ID, _ update: (inout StoredRecovery) -> Void) {
+    if var record = stored[id] {
+      update(&record)
+      stored[id] = record
+    }
+    if var records = unconfirmed[id] {
+      for index in records.indices { update(&records[index]) }
+      unconfirmed[id] = records
+    }
   }
 
   /// The places of the edits that still need this record.
@@ -628,7 +666,7 @@ struct Recovery: Codable {
   /// The record that a commit of this window can use up: the one of its edit, unless another window
   /// needs it too. After a move, that can still be the old one.
   private func ownRecord(of editor: DraftSession) -> (id: Draft.ID, token: String)? {
-    let held = records(heldBy: editor)
+    let held = records(heldBy: editor).filter { stored[$0] != nil }
     let id = editor.value.id
     guard let id = held.contains(id) ? id : held.first, var record = stored[id] else { return nil }
     record.holders.removeAll { $0.editor.value === editor }

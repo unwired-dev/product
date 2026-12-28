@@ -33,6 +33,8 @@ import Testing
   var beforeCommit: (() async throws -> Void)?
   var beforeForget: (() async throws -> Void)?
   var beforeJournal: (() async throws -> Void)?
+  /// Runs after the records are read and before they are returned.
+  var afterRecoveries: (() async throws -> Void)?
   var unreadable: [Draft.ID] = []
   var stored = [String: Data]()
   var beforeStore: (() async throws -> Void)?
@@ -86,7 +88,11 @@ import Testing
 
   func recoveries() async throws -> [DraftJournal] {
     if refuseRecoveries { throw SessionFailure.locked }
-    return recovery.values.filter { !consumed.contains($0.token) }
+    let records = recovery.values.filter { !consumed.contains($0.token) }
+    let hook = afterRecoveries
+    afterRecoveries = nil
+    try await hook?()
+    return records
   }
   func journal(id: Draft.ID, document: String, assets: [String]) async throws -> String {
     let hook = beforeJournal

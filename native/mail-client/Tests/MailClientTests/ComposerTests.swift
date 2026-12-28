@@ -2045,6 +2045,91 @@ private let sender = Draft.Sender(
     #expect(vault.recovery.isEmpty)
   }
 
+  // Nobody can read yet that storage took the edit of both windows. One of them types on, and the
+  // other one can write the shared edit again before it saves.
+  @Test(.hangLimit, arguments: [false, true]) @MainActor
+  func aSaveKeepsASharedRecordWithoutAReply(writtenAgain: Bool) async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    let first = try await repository.open(id: draft.id, profile: "personal")
+    let second = try await repository.open(id: draft.id, profile: "personal")
+    vault.refuseRecoveries = true
+    try edit(first, "Shared")
+    try edit(second, "Shared")
+    vault.loseRecordReply = true
+    try? await second.checkpoint()
+    vault.refusedTexts = ["Shared"]
+    try? await first.checkpoint()
+    vault.refusedTexts = ["Typed on"]
+    try edit(first, "Typed on")
+    try? await first.checkpoint()
+    if writtenAgain {
+      vault.loseRecordReply = true
+      try? await second.checkpoint()
+    }
+    vault.refuseRecoveries = false
+    try edit(second, "Saved")
+    _ = try await second.save()
+    try await second.close()
+    #expect(
+      try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Shared"])
+  }
+
+  @Test(.hangLimit) @MainActor func aCloseIgnoresAFailedRemovalOfAnotherDraft() async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let draft = sender.message()
+    let unrelated = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    _ = try await repository.create(unrelated, profile: "personal")
+    let window = try await repository.open(id: draft.id, profile: "personal")
+    let other = try await repository.open(id: unrelated.id, profile: "personal")
+    try edit(window, "Undone")
+    try await window.checkpoint()
+    try edit(window, draft.subject)
+    vault.refuseForget = true
+    try? await window.checkpoint()
+    try await other.close()
+    #expect(other.closed)
+  }
+
+  // The other window reads the record back just before the Save uses it up.
+  @Test(.hangLimit) @MainActor func aSaveWithoutAReplyDuringAReadIsRemembered() async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    let window = try await repository.open(id: draft.id, profile: "personal")
+    let other = try await repository.open(id: draft.id, profile: "personal")
+    try edit(window, "Shared")
+    try await window.checkpoint()
+    vault.refuseRecoveries = true
+    vault.refusedTexts = ["Saved"]
+    try edit(window, "Saved")
+    try? await window.checkpoint()
+    var checkpoint: Task<Void, Error>?
+    vault.loseCommitReply = true
+    vault.beforeCommit = {
+      vault.refuseRecoveries = false
+      var reading = false
+      vault.afterRecoveries = {
+        reading = true
+        try await waitUntil { !vault.loseCommitReply }
+        // The failed Save takes note of the record in the meantime.
+        for _ in 0..<100 { await Task.yield() }
+      }
+      try edit(other, "Shared")
+      checkpoint = try other.queueCheckpoint()
+      try await waitUntil { reading }
+    }
+    await #expect(throws: SessionFailure.locked) { try await window.save() }
+    try await #require(checkpoint).value
+    #expect(
+      try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Shared"])
+  }
+
   // Nobody could read whether storage took the closed window's edit.
   @Test(.hangLimit) @MainActor func aClosedEditWithoutAReplyDoesNotBlockAnOlderOne() async throws {
     let vault = DeliveryFixture()
