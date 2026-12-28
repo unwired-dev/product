@@ -797,13 +797,15 @@ struct MailWindow<Document: View, Settings: View>: View {
                   .frame(width: 44, height: 44).contentShape(Rectangle())
               }
               .labelStyle(.iconOnly).buttonStyle(.plain).font(.body.weight(.light))
+              .dynamicTypeSize(.large)
             }
             CommandInput(scene: mobile)
             Spacer(minLength: 0)
             Button(catalog.text("native.refresh"), systemImage: "arrow.clockwise") {
               Task { await refresh() }
             }
-            .labelStyle(.iconOnly).buttonStyle(.glass)
+            .labelStyle(.iconOnly).buttonStyle(.glass).dynamicTypeSize(.large)
+            .touchTarget(width: 42, height: 35)
             // The Move picker's wider field covers it, and the open palette takes every tap.
             .opacity(mobile.movePicker ? 0 : 1)
           }
