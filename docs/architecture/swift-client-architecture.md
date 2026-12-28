@@ -1586,10 +1586,12 @@ keeps its starting version. Continuous typing checkpoints the latest unsaved
 edit every two seconds in the encrypted local recovery journal. Call
 `checkpoint()` on foreground return to retry a refused write. On the Mac,
 `RefreshCoordinator.becomeActive()` retries every open composer and includes text
-that only its editor holds. An autosave that is still due writes that text
-itself. Such a retry has no new typing, so it writes only when the Draft has no
-recovery record or that record is the window's own. It never replaces the text of
-another window, also of one that is gone. Restore keeps the
+that only its editor holds. An autosave that is still due for an unsaved edit
+writes that text itself, as after typing. A retry has no new typing, so it writes
+only when the Draft has no recovery record or that record is the window's own. It
+leaves a record alone when another open window typed the same text, also after a
+move to a conflict copy. When storage keeps a record but its reply is lost, the
+window finds that record before its next write, Save or Close. Restore keeps the
 original editing base. Save returns the acknowledged file revision and the
 actual stored Draft, including its new identity on conflict. On Undo or Close,
 only a window holding the same unsaved correction keeps its checkpoint.

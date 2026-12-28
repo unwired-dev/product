@@ -402,13 +402,13 @@ struct Recovery: Codable {
   }
 
   func journal(_ edit: Draft, base: Draft, profile: String) async throws -> String {
+    writes[edit.id, default: (0, 0)].started += 1
+    writes[edit.id]?.running += 1
+    defer { writes[edit.id]?.running -= 1 }
     guard try vault.profile(edit.connection) == profile,
       try vault.profile(base.connection) == profile,
       recovery(of: edit.id) == nil
     else { throw DraftFailure.stale }
-    writes[edit.id, default: (0, 0)].started += 1
-    writes[edit.id]?.running += 1
-    defer { writes[edit.id]?.running -= 1 }
     return try await record(edit, base: base)
   }
 
@@ -421,6 +421,22 @@ struct Recovery: Codable {
       return nil
     }
     return token
+  }
+
+  func startedWrites(of id: Draft.ID) -> Int { writes[id]?.started ?? 0 }
+
+  /// The token of a record whose write failed after storage kept it. Nil when storage did not, or
+  /// when another write has started since.
+  func token(of edit: Draft, afterWrites count: Int) async throws -> String? {
+    let record = try await records()[edit.id]
+    return record?.version == edit && startedWrites(of: edit.id) == count ? record?.token : nil
+  }
+
+  /// Another open window has this text, or last recorded it.
+  func isShared(_ version: Draft, besides editor: DraftSession) -> Bool {
+    editors.lazy.compactMap(\.value).contains {
+      $0 !== editor && !$0.closed && $0.shares(version)
+    }
   }
 
   /// Tries again the autosaves that storage refused, in every open composer.

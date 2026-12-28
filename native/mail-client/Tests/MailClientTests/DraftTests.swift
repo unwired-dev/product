@@ -28,6 +28,8 @@ import Testing
   /// Runs after the records are read and before they are returned.
   var afterRecoveries: (() async throws -> Void)?
   var beforeJournal: (() async throws -> Void)?
+  /// The next recovery record is stored, but the device locks before the reply.
+  var loseJournalReply = false
   var unreadable: [Draft.ID] = []
   var stored = [String: Data]()
   var beforeStore: (() async throws -> Void)?
@@ -95,6 +97,10 @@ import Testing
     }
     let token = UUID().uuidString
     recovery[id] = (id, document, token)
+    if loseJournalReply {
+      loseJournalReply = false
+      throw SessionFailure.locked
+    }
     return token
   }
   func forget(id: Draft.ID, token: String) async throws {

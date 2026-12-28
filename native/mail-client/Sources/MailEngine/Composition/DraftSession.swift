@@ -48,6 +48,8 @@ public struct UnsavedDraft {
   private var waiting = [CheckedContinuation<Void, Never>]()
   private var pendingMoves = [(Draft, Draft)]()
   private var checkpoints = [(version: Draft, token: String)]()
+  /// The last failed write. Storage may have kept its record.
+  private var unconfirmed: (version: Draft, writes: Int)?
   private var staged = [String: DraftAsset]()
   private var imports = Set<String>()
   private(set) var retainedAssets: Set<String>
@@ -90,7 +92,8 @@ public struct UnsavedDraft {
 
   /// Tries a refused autosave again when the Mac app becomes active.
   func retryAutosave() async throws {
-    let due = timer != nil
+    // After an undo, the due autosave only removes the record, so it cannot take new text.
+    let due = timer != nil && changed
     collectText?()
     // That autosave writes the collected text too.
     if !due { try await checkpoint(retrying: true) }
@@ -127,9 +130,15 @@ public struct UnsavedDraft {
 
   private func writeCheckpoint(_ edit: Draft, base: Draft, retrying: Bool = false) async throws {
     let changed = !edit.sameContent(as: base)
+    await confirmWrite()
     if changed {
       if retrying, try await !canRetry(edit) { return }
-      let token = try await repository.journal(edit, base: base, profile: profile)
+      let writes = repository.startedWrites(of: edit.id) + 1
+      let token: String
+      do { token = try await repository.journal(edit, base: base, profile: profile) } catch {
+        unconfirmed = (edit, writes)
+        throw error
+      }
       checkpoints.removeAll { $0.version.id == edit.id }
       checkpoints.append((edit, token))
     }
@@ -142,14 +151,32 @@ public struct UnsavedDraft {
     }
   }
 
+  /// Finds out whether storage kept the record of a failed write, so this window can remove it.
+  /// While storage cannot be read, the next change asks again.
+  private func confirmWrite() async {
+    guard let (version, writes) = unconfirmed,
+      let token = try? await .some(repository.token(of: version, afterWrites: writes))
+    else { return }
+    unconfirmed = nil
+    guard let token else { return }
+    checkpoints.removeAll { $0.version.id == version.id }
+    checkpoints.append((version, token))
+  }
+
   /// A retry has no new typing, so it leaves the text of another window alone, also of one that is
   /// gone. Nothing may suspend between this and the write.
   private func canRetry(_ edit: Draft) async throws -> Bool {
-    guard let token = try await repository.idleRecord(of: edit.id) else { return false }
+    // After a move, the write also removes the old record.
+    guard let token = try await repository.idleRecord(of: edit.id), value.id == edit.id,
+      !checkpoints.contains(where: { repository.isShared($0.version, besides: self) })
+    else { return false }
     guard !token.isEmpty else { return true }
     guard let own = checkpoints.first(where: { $0.token == token }) else { return false }
     return !own.version.sameContent(as: edit)
-      && repository.otherEditor(of: edit.id, besides: self, holding: own.version) == nil
+  }
+
+  func shares(_ version: Draft) -> Bool {
+    changed && (value.sameText(as: version) || version.sameText(as: checkpoints.last?.version))
   }
 
   func needsCheckpoint(_ version: Draft) -> Bool {
@@ -204,6 +231,7 @@ public struct UnsavedDraft {
     timer?.cancel()
     timer = nil
     _ = await writing?.result
+    await confirmWrite()
   }
 
   private func unfreeze() {
