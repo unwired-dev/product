@@ -3,7 +3,7 @@ import MailDomain
 
 /// The approved Outbox frames on iPhone and iPad (1361:304702 and 1361:248657). Nothing leaves the
 /// process.
-extension ScenarioDrafts: DeliveryOperations {
+extension ScenarioDrafts: UnsubscribeOperations {
   /// The Mac frames' three messages, sent from this account's Gmail mailbox.
   public func outbox() async throws -> [Draft] {
     try await MacInboxFixture.outbox(self).map {
@@ -55,6 +55,10 @@ extension ScenarioDrafts: DeliveryOperations {
     if headers.contains("@offline.example") { return .unavailable }
     return .response(GmailReply(status: 200, body: #"{"id":"\#(UUID().uuidString)"}"#))
   }
+
+  public func requests() -> (revision: Int, document: String?) { (0, nil) }
+  public func saveRequests(_ document: String, expected: Int) {}
+  public func oneClick(_ url: URL, scope: MailboxScope) -> UnsubscribeOutcome { .failed }
 
   public func prepare(
     _ message: FrozenMessage, messageId: String, files: [GraphDraftFile],

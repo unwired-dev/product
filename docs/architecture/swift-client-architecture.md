@@ -168,7 +168,9 @@ and [Mac host](../../apps/apple/macOS/MacSetup.swift) present registration.
 On Mac, [the launch decision](../../native/mail-client/Sources/MailPresentation/MacRegistration.swift)
 uses the saved registration independently of Inbox workers. Only an empty
 registration starts at Welcome, also after sign-out. From there, Settings offers only
-Privacy & Data with the [error reporting](telemetry.md#swift-client) choice. A failed read offers Retry, and a pending
+Privacy & Data with the [error reporting](telemetry.md#swift-client) choice. A failed read shows its cause
+and code with **Try Again**, and [separate storage](../private-inbox-storage.md#failure-behavior)
+when the installation did not open. A pending
 removal resumes only that operation, without Settings. One Inbox window owns setup and presents
 Apple or Google sign-in. A Pending Device can check for approval or use its
 Recovery Key. If its saved sign-in stops renewing, the same provider can
@@ -1218,6 +1220,10 @@ size and contrast, in Light and Dark.
 The [form keyboard test](../../apps/apple/Tests/PilotFormKeyboardTests.swift) runs on iPad
 only, in landscape. It checks that every text field and button of Other IMAP Account and the
 new password form can be reached above the on-screen keyboard while it stays open.
+The [unsubscribe test](../../apps/apple/Tests/PilotUnsubscribeTests.swift) runs on iPhone
+and iPad. It chooses Undo eleven seconds after an unsubscribe request and checks that an alert
+reports the failure, in portrait and on iPad also in landscape. It launches with `-MobileFixture unsubscribe`,
+which opens a mailing list message over the app's own Outbox. Nothing leaves the process.
 Run one test with `-only-testing:PilotReadingTests/<class>`, the
 [native validation guide](../agents/native-validation.md) and the simulator's
 UDID in `DEVICE_ID`.
@@ -2185,12 +2191,17 @@ can resume keyless mailbox cleanup. The receipt stays until the remaining
 key and authenticates the current Drafts and mailbox heads before publishing a
 writable store. A refusal starts no account worker. No copy or conversion is needed.
 
-On iOS, only after an unsuccessful open, the person can confirm
+Only after an unsuccessful open, the person can confirm
 [separate storage](../private-inbox-storage.md#failure-behavior). The Swift
 client records this choice in a device-only Keychain item. It uses a separate
 directory, registration service and database key on subsequent opens. The
 bundle ID, OAuth audience and bridge namespace do not change. The choice cannot
-race an outstanding open or replace a running writer. It never adopts the old
+race an outstanding open or replace a running writer. On Mac, separate
+storage takes the original installation's `writer.lock`, because both share
+temporary files and notifications. So one process owns both, and the choice
+cannot be made while another copy runs. Until a process opens an installation,
+each attempt reads the choice again, because another process can have saved it.
+It never adopts the old
 Outbox or changes an existing credential to match another deployment.
 
 | Durable state                                                        | Maintained readers and writers                                                       | Swift readers and writers                                                                                                                                     |

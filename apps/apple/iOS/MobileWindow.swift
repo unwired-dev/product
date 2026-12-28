@@ -225,7 +225,7 @@
       @State private var offer: MailboxScope?
       @State private var notificationFailed = false
     #else
-      private static let mode =
+      static let mode =
         Bundle.main.object(forInfoDictionaryKey: "UnwiredMobileFixtures") as? String
         ?? UserDefaults.standard.string(forKey: "MobileFixture")
       @State private var signedIn = false
@@ -244,7 +244,7 @@
       private static let drafts = DraftRepository(store)
       private static let pins = MobilePins()
       private static let scenes = MobileScenes()
-      /// Sends the `outbox` fixture's messages. The other fixtures cannot send.
+      /// Sends the messages of the `outbox` and `unsubscribe` fixtures. The others cannot send.
       private static var runtime: RefreshCoordinator?
 
       init(settings: Bool = false) {
@@ -278,9 +278,9 @@
               try? await worker.reconnect()
             })
         }
-        if mode == "outbox" {
+        if ["outbox", "unsubscribe"].contains(mode) {
           store.senders = result.flatMap(\.workers).map(\.scope)
-          for draft in try await store.outbox() {
+          for draft in mode == "outbox" ? try await store.outbox() : [] {
             let saved = try await drafts.create(draft, profile: "personal")
             _ = try await drafts.outbox().admit(saved, profile: "personal")
           }
