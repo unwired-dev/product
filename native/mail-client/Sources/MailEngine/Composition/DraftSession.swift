@@ -78,8 +78,6 @@ public struct UnsavedDraft {
     timer = Task { [weak self] in
       do {
         try await Task.sleep(for: .seconds(2))
-        // It can be cancelled after the sleep ended.
-        try Task.checkCancellation()
         try await self?.checkpoint()
       } catch {
         // Keep the edit for the next checkpoint or explicit save.
@@ -87,11 +85,7 @@ public struct UnsavedDraft {
     }
   }
 
-  /// Drops the pending autosave when a newer edit takes the Draft's recovery record.
-  func cancelAutosave() {
-    timer?.cancel()
-    timer = nil
-  }
+  var autosavePending: Bool { timer != nil }
 
   // Also called on foreground return. Queue writes in edit order, including
   // forgetting an edit undone while its checkpoint was still writing.

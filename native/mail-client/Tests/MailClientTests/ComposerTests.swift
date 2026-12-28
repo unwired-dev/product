@@ -1077,12 +1077,16 @@ private let sender = Draft.Sender(
       route: { _ in nil }, reconcile: { _ in })
     defer { runtime.retire() }
     try older.edit(edit)
+    try await older.checkpoint()
+    vault.journalFailures = [SessionFailure.locked]
     newer.edit { $0.subject = "Newest" }
+    try await waitUntil { vault.journalFailures.isEmpty }
 
+    let token = vault.recovery[id]?.token
     runtime.becomeActive()
-    try await waitUntil { vault.recovery[id] != nil }
-    // The older window's autosave was due two seconds after its edit, and must not follow.
-    try await Task.sleep(for: .seconds(3))
+    try await waitUntil { vault.recovery[id]?.token != token }
+    // A write by the older window would have started with the first one.
+    await older.settle()
     #expect(
       try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Newest"])
     withExtendedLifetime(older) {}
