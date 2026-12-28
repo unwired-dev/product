@@ -110,9 +110,10 @@ struct SavedQuery: Sendable {
 }
 
 extension CachedBody {
-  var searchable: String? {
-    let plain = readerBody(html: nil, text: text).plainText
-    let rich = html.flatMap(readableText) ?? ""
+  nonisolated(nonsending) func searchable() async -> String? {
+    let plain = await readerBody(html: nil, text: text).plainText
+    var rich = ""
+    if let html { rich = await readableText(html: html) ?? "" }
     return plain.isEmpty && rich.isEmpty ? nil : plain + "\n" + rich
   }
 }

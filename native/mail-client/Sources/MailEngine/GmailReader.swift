@@ -237,7 +237,7 @@ struct GmailReader: Sendable {
     { interruption = failure }
     let filesPending = interruption != nil
     var references = [String]()
-    let fallback = readerBody(html: html, text: text) { cid in
+    let fallback = await readerBody(html: html, text: text) { cid in
       references.append(cid); return nil
     }
     if fallback.rich == nil, fallback.plainText.isEmpty { text = nil }

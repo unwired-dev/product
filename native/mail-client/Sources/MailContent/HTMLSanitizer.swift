@@ -23,44 +23,36 @@ struct SanitizedHTML {
 }
 
 /// `inline` receives the visible Content-ID references and returns the images that may be shown.
-func sanitize(_ html: String, inline: ([String]) -> [Int: ReaderImage]) throws -> (
-  SanitizedHTML, [Int: ReaderImage]
-) {
+nonisolated(nonsending) func sanitize(
+  _ html: String, inline: ([String]) -> [Int: ReaderImage]
+) async throws -> (SanitizedHTML, [Int: ReaderImage]) {
   // Kept elements can nest 512 deep, more than the small stack of a cooperative thread holds.
-  func run(images: [Int: ReaderImage]) throws -> SanitizedHTML {
-    try withDeepStack { try SanitizedHTML(html, images: images) }
+  nonisolated(nonsending) func run(images: [Int: ReaderImage]) async throws -> SanitizedHTML {
+    try await withDeepStack { try SanitizedHTML(html, images: images) }
   }
-  let blocked = try run(images: [:])
+  let blocked = try await run(images: [:])
   let images = blocked.inlineImages.isEmpty ? [:] : inline(blocked.inlineImages)
-  return (images.isEmpty ? blocked : try run(images: images), images)
+  return (images.isEmpty ? blocked : try await run(images: images), images)
 }
 
 /// The message's visible text, without the passes that lay it out.
-package func readableText(html: String) -> String? {
-  let text = try? withDeepStack {
+package nonisolated(nonsending) func readableText(html: String) async -> String? {
+  let text = try? await withDeepStack {
     try SanitizedHTML(html, images: [:], textOnly: true).paragraphs.joined(separator: "\n")
   }
   return text.flatMap { hasVisibleText($0) ? $0 : nil }
 }
 
-/// Safety: the thread writes the result once, before the semaphore lets the waiting reader see it.
-private final class ResultBox<Value>: @unchecked Sendable {
-  var result: Result<Value, any Error>?
-}
-private func withDeepStack<Value: Sendable>(_ work: @escaping @Sendable () throws -> Value) throws
-  -> Value
-{
-  let box = ResultBox<Value>()
-  let done = DispatchSemaphore(value: 0)
-  let thread = Thread {
-    box.result = Result { try work() }
-    done.signal()
+/// The caller suspends meanwhile, so it holds no cooperative thread.
+private nonisolated(nonsending) func withDeepStack<Value: Sendable>(
+  _ work: @escaping @Sendable () throws -> Value
+) async throws -> Value {
+  try await withCheckedThrowingContinuation { continuation in
+    let thread = Thread { continuation.resume(with: Result { try work() }) }
+    thread.stackSize = 16 * 1024 * 1024
+    thread.qualityOfService = Thread.current.qualityOfService
+    thread.start()
   }
-  thread.stackSize = 16 * 1024 * 1024
-  thread.qualityOfService = Thread.current.qualityOfService
-  thread.start()
-  done.wait()
-  return try box.result!.get()
 }
 
 private func set(_ names: String) -> Set<String> {

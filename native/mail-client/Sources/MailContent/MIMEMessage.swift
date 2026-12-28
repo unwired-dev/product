@@ -34,9 +34,9 @@ package struct MIMEMessage {
     images = found
   }
 
-  package func presentation(
+  package nonisolated(nonsending) func presentation(
     resolved: (String, (image: ReaderImage, mimeType: String, data: Data)?) -> Void = { _, _ in }
-  ) throws -> ReaderBody {
+  ) async throws -> ReaderBody {
     var exceeded = false
     func alternative(_ part: MIMEPart?) throws -> String? {
       do { return try part?.text() } catch MIMEFailure.limit {
@@ -45,7 +45,7 @@ package struct MIMEMessage {
       }
     }
     var budget = ImageBudget()
-    let body = readerBody(
+    let body = await readerBody(
       html: try alternative(html), text: try alternative(root.readable("text/plain")?.last)
     ) { id in
       guard !Task.isCancelled, let part = images[id],

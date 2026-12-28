@@ -92,7 +92,7 @@ extension GraphReader {
     let html = message.body.contentType == "html" ? message.body.content : nil
     let text = html == nil ? message.body.content : nil
     var references = [String]()
-    let fallback = readerBody(html: html, text: text) { cid in
+    let fallback = await readerBody(html: html, text: text) { cid in
       references.append(cid); return nil
     }
     var metadata = [File]()
@@ -167,7 +167,7 @@ extension GraphReader {
     if preserveCompleteBody, let failure { throw failure }
     let rendered =
       images.isEmpty
-      ? fallback : readerBody(html: html, text: text) { images[$0] }
+      ? fallback : await readerBody(html: html, text: text) { images[$0] }
     let attachments = metadata.filter { $0.isInline != true }.enumerated().map { $1.descriptor($0) }
     guard !rendered.plainText.isEmpty || rendered.rich != nil || !attachments.isEmpty else {
       throw failure ?? MailboxFailure.unavailable

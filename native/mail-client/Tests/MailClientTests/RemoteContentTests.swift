@@ -53,7 +53,7 @@ import WebKit
   @Test(.hangLimit) @MainActor
   func imagesBesideTheScreenLoadOnceScrolledTo() async throws {
     let cells = (1...80).map { "<td>\($0)</td>" }.joined()
-    let body = readerBody(
+    let body = await readerBody(
       html: """
         <p>Plan</p><img src='https://images.example/near' alt='Map'>
         <table><tr>\(cells)<td><img src='https://images.example/beside' alt='Tram'></td></tr></table>
@@ -110,7 +110,8 @@ import WebKit
     let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 640, height: 320))
     let loaded = Loaded()
     view.navigationDelegate = loaded
-    view.loadHTMLString(try #require(readerBody(html: html, text: nil).rich).document, baseURL: nil)
+    view.loadHTMLString(
+      try #require(await readerBody(html: html, text: nil).rich).document, baseURL: nil)
     var finished = loaded.done.stream.makeAsyncIterator()
     _ = await finished.next()
     let widths = try await view.callAsyncJavaScript(
@@ -122,11 +123,12 @@ import WebKit
 
   @Test(.hangLimit) @MainActor
   func aPlaceholderIsSmallWhenItsShareOfTheLineIs() async throws {
-    let body = readerBody(
+    let body = await readerBody(
       html: """
         <div><img src="https://images.example/a" style="width:25%" height="80">
         <img src="https://images.example/b" style="width:50%" height="80"></div>
         <img src="https://images.example/c" width="1" height="80">
+        <img src="https://images.example/d" width="1%" height="80">
         """, text: nil)
     let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 340, height: 320))
     let host = RemoteImageHost()
@@ -156,22 +158,22 @@ import WebKit
           .map((slot) => slot.hasAttribute('data-small') && !slot.hasAttribute('data-large'));
         """, contentWorld: .defaultClient) as? [Bool]
     }
-    #expect(try await small() == [true, false, true])
-    let divider = try await view.callAsyncJavaScript(
-      "return document.querySelector('[data-remote=\"2\"]').offsetWidth",
+    #expect(try await small() == [true, false, true, true])
+    let dividers = try await view.callAsyncJavaScript(
+      "return [...document.querySelectorAll('[data-remote]')].slice(2).map((slot) => slot.offsetWidth)",
       contentWorld: .defaultClient)
-    #expect(divider as? Int == 1)
+    #expect(dividers as? [Int] == [1, 3])
     try await layout.apply(scale: 1.5, fitWide: true)
-    #expect(try await small() == [true, true, true])
+    #expect(try await small() == [true, true, true, true])
     try await layout.apply(scale: 1, fitWide: true)
-    #expect(try await small() == [true, false, true])
+    #expect(try await small() == [true, false, true, true])
     view.frame.size.width = 200
-    try await waitUntil { try await small() == [true, true, true] }
+    try await waitUntil { try await small() == [true, true, true, true] }
   }
 
   @Test(.hangLimit) @MainActor
   func aLoadedImageInheritsFromItsSendersBox() async throws {
-    let body = readerBody(
+    let body = await readerBody(
       html: """
         <div style="width:200px;margin-top:40px">Title
         <img src="https://images.example/a" style="display:block;width:inherit;margin-top:inherit">
@@ -214,7 +216,7 @@ import WebKit
   func authorizedImagesLoadOnlyNearTheVisibleText() async throws {
     let stops = (1...200).map { "<p>Lisbon stop \($0)</p>" }.joined()
     // Newsletters often leave images without a description.
-    let body = readerBody(
+    let body = await readerBody(
       html: """
         <p>Plan</p><img src='https://images.example/near'>
         <img src='https://images.example/near' alt='Map' width='120' height='60'>\(stops)

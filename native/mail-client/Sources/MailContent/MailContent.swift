@@ -3,12 +3,13 @@ import Foundation
 import MailDomain
 
 /// Only references surviving the entire sanitizer may resolve an image.
-package func readerBody(
+package nonisolated(nonsending) func readerBody(
   html: String?, text: String?, inline: (String) -> ReaderImage? = { _ in nil }
-) -> ReaderBody {
+) async -> ReaderBody {
   let plain = text.flatMap { $0.utf8.count <= 256 * 1024 && hasVisibleText($0) ? $0 : nil }
-  let sanitized = html.flatMap { html in
-    try? sanitize(html) { references in
+  var sanitized: (SanitizedHTML, [Int: ReaderImage])?
+  if let html {
+    sanitized = try? await sanitize(html) { references in
       var images: [Int: ReaderImage] = [:]
       var resolved: [String: ReaderImage] = [:]
       var attempted = Set<String>()
@@ -24,7 +25,9 @@ package func readerBody(
     content.hasText || !content.remoteImages.isEmpty || !images.isEmpty
   else {
     // A refused layout, such as a very wide table, still leaves its text.
-    return ReaderBody(plainText: plain ?? html.flatMap(readableText) ?? "", rich: nil)
+    var readable = plain
+    if readable == nil, let html { readable = await readableText(html: html) }
+    return ReaderBody(plainText: readable ?? "", rich: nil)
   }
   let style = """
     :root{color-scheme:light dark}body{margin:0;font:15px/22px -apple-system;color:#262626;overflow-wrap:break-word;-webkit-text-size-adjust:100%}

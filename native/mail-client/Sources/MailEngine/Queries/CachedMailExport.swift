@@ -130,7 +130,7 @@ public enum CachedMailExport {
           let (size, preview) = try await unlocking(source, unlocked) {
             let body = CachedBody.decode(
               try await source.exportBody(id: message.id), id: message.id)
-            let (bytes, preview) = try export(message, body: body, as: destination.format)
+            let (bytes, preview) = try await export(message, body: body, as: destination.format)
             try destination.write(bytes, as: .message(mailbox: number, number: position))
             return (bytes.count, preview)
           }
@@ -179,7 +179,7 @@ public enum CachedMailExport {
 
   private static func export(
     _ message: InboxMessage, body: CachedBody?, as format: MailExportFormat
-  ) throws -> (Data, Bool) {
+  ) async throws -> (Data, Bool) {
     func recipients(_ key: String) -> [Draft.Recipient] {
       // The list projection combines To, Cc and Bcc for searching.
       guard let field = body?.headers?.correspondence?[key],
@@ -187,7 +187,8 @@ public enum CachedMailExport {
       else { return [] }
       return Draft.Recipient.split(text).compactMap(Draft.Recipient.parse)
     }
-    let text = body.map { readerBody(html: $0.html, text: $0.text).plainText }
+    var text: String?
+    if let body { text = await readerBody(html: body.html, text: body.text).plainText }
     let plain = text?.isEmpty == false ? text : nil
     let bytes = try savedMessage(
       message, plainText: plain, to: recipients("to"), cc: recipients("cc"))

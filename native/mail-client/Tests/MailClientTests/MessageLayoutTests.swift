@@ -13,7 +13,7 @@
     private(set) var moved: CGFloat = 0
 
     init(_ html: String) async throws {
-      let rich = try #require(readerBody(html: html, text: nil).rich)
+      let rich = try #require(await readerBody(html: html, text: nil).rich)
       let configuration = WKWebViewConfiguration()
       configuration.websiteDataStore = .nonPersistent()
       configuration.defaultWebpagePreferences.allowsContentJavaScript = false

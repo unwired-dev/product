@@ -135,13 +135,15 @@ public final class RemoteImageHost: NSObject, WKScriptMessageHandler {
         const { width, height } = slot.dataset;
         if (width) slot.style.minWidth = 'min(100%, ' + width + (width.endsWith('%') ? ')' : 'px)');
         if (height) slot.style.minHeight = Math.min(height, 2000) + 'px';
-        // A divider stays as thin as its image.
-        slot.style.paddingInline = width < 12 ? '0' : '';
-        slot.style.paddingBlock = height < 4 ? '0' : '';
-        // Without its label, a slot shows how much its share of the line is.
+        // Without its label and padding, a slot shows how much its share of the line is.
+        slot.style.paddingInline = '0';
         slot.toggleAttribute('data-small', true);
         slot.toggleAttribute('data-large', false);
-        const small = (width?.endsWith('%') ? slot.offsetWidth : width) < 120 || height < 48;
+        const room = width?.endsWith('%') ? slot.offsetWidth : width;
+        const small = room < 120 || height < 48;
+        // A divider stays as thin as its image.
+        slot.style.paddingInline = room < 12 ? '0' : '';
+        slot.style.paddingBlock = height < 4 ? '0' : '';
         slot.toggleAttribute('data-small', small);
         slot.toggleAttribute('data-large', Boolean(height) && !small);
       });
