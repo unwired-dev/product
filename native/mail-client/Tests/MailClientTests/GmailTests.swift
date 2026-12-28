@@ -172,12 +172,14 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   private var superseded: MailboxDocument?
   func returnOnce(_ stale: MailboxDocument) { superseded = stale }
 
-  private var onRead: (@Sendable () async -> Void)?
-  func beforeRead(_ action: (@Sendable () async -> Void)?) { onRead = action }
+  private var onRead: (@Sendable () async throws(MailboxFailure) -> Void)?
+  func beforeRead(_ action: (@Sendable () async throws(MailboxFailure) -> Void)?) {
+    onRead = action
+  }
   private var unreadable = false
   func failReads(_ value: Bool) { unreadable = value }
   func read() async throws(MailboxFailure) -> MailboxDocument {
-    await onRead?()
+    try await onRead?()
     if unreadable { throw .unavailable }
     let document = try stored()
     let action = onceRead

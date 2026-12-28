@@ -1031,9 +1031,10 @@
       #expect(open.presentation?.attachments.map(\.name) == ["plan.pdf"])
     }
 
-    // A later read follows the open reader and replaces the one that the reconnect found.
-    @Test(.hangLimit) @MainActor
-    func aReconnectBeforeAReplacedReadLoadsMissingFiles() async throws {
+    // The mailbox comes back while a read follows the open reader. That read does not ask for the
+    // files. Another one replaces it, or it fails.
+    @Test(.hangLimit, arguments: [true, false]) @MainActor
+    func aReconnectWhileAReaderFollowsLoadsMissingFiles(replaced: Bool) async throws {
       let gmail = Gmail(count: 1)
       let (model, worker, observing) = try await reader(
         of: gmail, opening: "1", transfer: ImageServer(image: Data())
@@ -1062,9 +1063,16 @@
         """)
       let read = Gate()
       defer { read.open() }
-      await gmail.beforeRead {
-        await gmail.beforeRead(nil)
-        try? await read.hold()
+      let follow = Mutex<Int?>(nil)
+      await gmail.beforeRead { () async throws(MailboxFailure) in
+        let task = withUnsafeCurrentTask { $0?.hashValue }
+        let first = follow.withLock { held in
+          defer { held = held ?? task }
+          return held == nil
+        }
+        if first { try? await read.hold() }
+        // It tries twice. Other reads, as those of the list, go on.
+        if !replaced, follow.withLock({ $0 }) == task { throw .unavailable }
       }
       model.load(open)
       await read.entered()
@@ -1074,10 +1082,11 @@
         model.snapshot?.coverage.first.map { $0.syncFailure == nil && !$0.refreshing } == true
       }
       #expect(!open.loadingAttachments && model.attachmentFailure(of: open) != nil)
-      model.load(open)
+      if replaced { model.load(open) }
       read.open()
       try await waitUntil { model.attachmentFailure(of: open) == nil }
       #expect(open.presentation?.attachments.map(\.name) == ["plan.pdf"])
+      #expect(open.body?.plainText == "Hi" && !open.failed)
     }
 
     // #4465: received mail keeps no recipients in the list, so its line must not depend on a commit.

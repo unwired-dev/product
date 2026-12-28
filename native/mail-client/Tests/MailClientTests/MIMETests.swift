@@ -169,6 +169,38 @@ func gmailStopsOptionalReadsAndKeepsText(failure: String) async throws {
   #expect(await store.savedBodies["1"] == earlier)
 }
 
+// #4732: a later picture that fails must not lose the invitation that this read did load.
+@Test func gmailShowsTheInvitationBesideAnOlderIncompleteCopy() async throws {
+  let store = Gmail(count: 1)
+  let worker = await store.worker()
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await snapshots.next()?.rows.first)
+  let earlier = #"{"version":2,"id":"1","text":"Hi","headers":{}}"#
+  try await store.cache(earlier, id: "1", protectedIDs: [], revision: store.read().revision)
+  let event = [
+    "BEGIN:VCALENDAR", "VERSION:2.0", "METHOD:REQUEST", "BEGIN:VEVENT", "UID:project",
+    "DTSTART:20261103T120000Z", "ORGANIZER:mailto:pat@example.org",
+    "ATTENDEE:mailto:from@example.org", "END:VEVENT", "END:VCALENDAR",
+  ].joined(separator: "\r\n")
+  let html = #"<p>Hi</p><img src="cid:picture">"#
+  await store.supplyMessage(
+    """
+    {"id":"1","threadId":"1","payload":{"mimeType":"multipart/mixed","parts":[
+      {"mimeType":"text/html","body":{"size":\(html.utf8.count),
+       "data":"\(Data(html.utf8).base64EncodedString())"}},
+      {"mimeType":"text/calendar","body":{"size":\(event.utf8.count),
+       "data":"\(Data(event.utf8).base64EncodedString())"}},
+      {"mimeType":"image/png","headers":[{"name":"Content-ID","value":"<picture>"}],
+       "body":{"size":42,"attachmentId":"interrupted"}}
+    ]}}
+    """)
+  let reader = try await worker.presentation(row, in: inbox) { Transfer() }
+  #expect(reader.body.plainText == "Hi" && reader.attachmentInventoryComplete)
+  #expect(reader.invitation?.uid == "project")
+}
+
 @Test func gmailKeepsTextBesideTooManyFiles() async throws {
   let store = Gmail(count: 1)
   let worker = await store.worker()
