@@ -1072,21 +1072,17 @@ private let sender = Draft.Sender(
     var edit = older.value
     edit.subject = "Older"
     edit.updatedAt = Date.now.timeIntervalSince1970 * 1000 - 60_000
-    try older.edit(edit)
-    try await older.checkpoint()
     let runtime = RefreshCoordinator(
       outbox: try repository.outbox(), workers: [], hold: { _ in false }, release: {},
       route: { _ in nil }, reconcile: { _ in })
     defer { runtime.retire() }
-    vault.journalFailures = [SessionFailure.locked]
+    try older.edit(edit)
     newer.edit { $0.subject = "Newest" }
-    try await waitUntil { vault.journalFailures.isEmpty }
 
-    let token = vault.recovery[id]?.token
     runtime.becomeActive()
-    try await waitUntil { vault.recovery[id]?.token != token }
-    // Give a second write the time to replace the first.
-    for _ in 0..<100 { await Task.yield() }
+    try await waitUntil { vault.recovery[id] != nil }
+    // The older window's autosave was due two seconds after its edit, and must not follow.
+    try await Task.sleep(for: .seconds(3))
     #expect(
       try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Newest"])
     withExtendedLifetime(older) {}

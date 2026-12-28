@@ -416,8 +416,12 @@ struct Recovery: Codable {
     let newest = Dictionary(open.filter(\.changed).map { ($0.value.id, $0) }) {
       $1.value.updatedAt < $0.value.updatedAt ? $0 : $1
     }
-    for editor in open where !editor.changed || newest[editor.value.id] === editor {
-      Task { try? await editor.checkpoint() }
+    for editor in open {
+      if !editor.changed || newest[editor.value.id] === editor {
+        Task { try? await editor.checkpoint() }
+      } else {
+        editor.cancelAutosave()
+      }
     }
   }
 
