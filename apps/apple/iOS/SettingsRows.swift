@@ -131,7 +131,7 @@
             .opacity(regular ? 1 : 0.885)
             .frame(width: regular ? 18 : 22, height: regular ? 18 : 22)
             .background(colors.control, in: .circle)
-            .accessibilityHidden(true)
+            .dynamicTypeSize(.large).accessibilityHidden(true)
         }
         .foregroundStyle(enabled ? colors.primary : colors.secondary)
         .frame(minHeight: 44).contentShape(.rect)

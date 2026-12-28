@@ -385,7 +385,8 @@
         Image(systemName: regular ? "exclamationmark.triangle.fill" : "clock.arrow.circlepath")
           .font(regular ? .subheadline : .body)
           .foregroundStyle(regular ? colors.warning : colors.secondary)
-          .frame(width: regular ? 21 : 24, height: regular ? 21 : 24).accessibilityHidden(true)
+          .frame(width: regular ? 21 : 24, height: regular ? 21 : 24)
+          .dynamicTypeSize(.large).accessibilityHidden(true)
         VStack(alignment: .leading, spacing: MailSpacing.m) {
           VStack(alignment: .leading, spacing: 2) {
             if regular {

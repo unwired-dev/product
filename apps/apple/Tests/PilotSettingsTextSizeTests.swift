@@ -51,16 +51,100 @@ final class PilotSettingsTextSizeTests: XCTestCase {
       try inkSize(from: content.frame.minX - 37, width: 36, in: content.frame),
       content.frame.height
     )
+    if regular {
+      // The chevron in a pop-up's disc. On iPhone its font has a fixed size.
+      let popUp = app.buttons["Remote Message Content"].frame
+      sizes["Pop-up"] = (
+        try inkSize(from: popUp.maxX - 15, width: 12, height: 12, in: popUp), content.frame.height
+      )
+    }
+
+    // A Mac has the widest symbol. This looks inside its circle, which the symbol must not fill.
+    app.terminate()
+    app.launch()
+    let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Mara Novak'")).firstMatch
+    XCTAssertTrue(row.waitForExistence(timeout: 20))
+    row.tap()
+    let mac = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Mara’s MacBook Pro'"))
+      .firstMatch
+    // A tap while Settings still opens can be lost.
+    if !mac.waitForExistence(timeout: 5) { row.tap() }
+    XCTAssertTrue(mac.waitForExistence(timeout: 10))
+    mac.tap()
+    XCTAssertTrue(app.staticTexts["Added"].waitForExistence(timeout: 10))
+    // The page's title has the same text and comes first.
+    let names = app.staticTexts.matching(identifier: "Mara’s MacBook Pro")
+    let name = names.element(boundBy: names.count - 1).frame
+      .union(app.staticTexts["Mac"].firstMatch.frame)
+    sizes["Device"] = (try inkSize(from: name.minX - 70, width: 48, in: name), name.height)
+
+    if !regular {
+      // The iPad shows no symbol beside this status.
+      app.terminate()
+      app.launch()
+      XCTAssertTrue(app.buttons["Email Accounts"].waitForExistence(timeout: 20))
+      app.buttons["Email Accounts"].tap()
+      let verify = app.buttons["Verify…"].firstMatch
+      if !verify.waitForExistence(timeout: 5) { app.buttons["Email Accounts"].tap() }
+      XCTAssertTrue(verify.waitForExistence(timeout: 10))
+      scrollToTop(verify, in: app)
+      verify.tap()
+      let address = app.textFields["Address"]
+      XCTAssertTrue(address.waitForExistence(timeout: 10))
+      address.tap()
+      address.typeText("m@novak.cz")
+      app.buttons["Send Code"].tap()
+      let sent = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Sent.'"))
+        .firstMatch
+      XCTAssertTrue(sent.waitForExistence(timeout: 15))
+      scrollToTop(sent, in: app)
+      var line = sent.frame
+      line.size.height = min(line.height, 60)
+      sizes["Alias status"] = (
+        try inkSize(from: line.minX - 26, width: 18, height: line.height, in: line),
+        sent.frame.height
+      )
+    }
+
+    app.terminate()
+    app.launchArguments += ["-QuietFixture", "schedule"]
+    app.launch()
+    let conflict = app.staticTexts.matching(
+      NSPredicate(format: "label BEGINSWITH 'The Quiet Schedule'")
+    ).firstMatch
+    XCTAssertTrue(conflict.waitForExistence(timeout: 20))
+    scrollToTop(conflict, in: app)
+    var line = conflict.frame
+    line.size.height = regular ? 21 : 24
+    sizes["Quiet conflict"] = (
+      try inkSize(from: line.minX - (regular ? 32 : 34), width: line.height, in: line),
+      conflict.frame.height
+    )
     return sizes
   }
 
+  /// Scrolls until `element` starts near the top of the screen, without momentum.
+  @MainActor private func scrollToTop(_ element: XCUIElement, in app: XCUIApplication) {
+    for _ in 0..<14 {
+      let distance = element.frame.minY - 190
+      if distance < 20 { return }
+      let before = element.frame.minY
+      let start = app.windows.firstMatch.coordinate(
+        withNormalizedOffset: CGVector(dx: 0.55, dy: 0.85))
+      start.press(
+        forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -min(distance, 400))),
+        withVelocity: .slow, thenHoldForDuration: 0.4)
+      if element.frame.minY == before { return }
+    }
+  }
+
   /// The size of what is drawn on the plain background around the middle of `row`.
-  @MainActor private func inkSize(from x: CGFloat, width: CGFloat, in row: CGRect) throws
-    -> CGSize
-  {
+  @MainActor private func inkSize(
+    from x: CGFloat, width: CGFloat, height: CGFloat = 24, in row: CGRect
+  ) throws -> CGSize {
     let image = try XCTUnwrap(XCUIScreen.main.screenshot().image.cgImage)
     let scale = CGFloat(image.width) / XCUIApplication().frame.width
-    let area = CGRect(x: x, y: row.midY - 12, width: width, height: 24)
+    let area = CGRect(x: x, y: row.midY - height / 2, width: width, height: height)
       .applying(CGAffineTransform(scaleX: scale, y: scale)).integral
     let strip = try XCTUnwrap(image.cropping(to: area))
     let (columns, rows) = (strip.width, strip.height)

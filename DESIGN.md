@@ -974,9 +974,12 @@ form accessories, keyboards, status bar).
   ([iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3308-16411),
   [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3308-29813),
   [#4658](https://github.com/unwired-dev/product/issues/4658)).
-- **Settings icons on iPhone and iPad:** leading icons in fixed-width slots and the
-  account's monogram keep their default size as the text grows, as in Mailboxes, so
-  names stay clear of them ([#4770](https://github.com/unwired-dev/product/issues/4770)).
+- **Settings icons on iPhone and iPad:** leading icons in fixed-width slots, the
+  account's monogram and the symbol in a device page's circle keep their default size
+  as the text grows, as in Mailboxes. So do the symbols beside a Quiet Schedule
+  conflict and an alias verification status, and the chevron in a pop-up's disc
+  ([#4770](https://github.com/unwired-dev/product/issues/4770),
+  [#4776](https://github.com/unwired-dev/product/issues/4776)).
 - **Settings rows without a page or a choice:** a connected mailbox in Email
   Accounts has no chevron, because it opens no page. In Privacy & Data,
   Attachment Downloads shows When Opened as plain text, because
