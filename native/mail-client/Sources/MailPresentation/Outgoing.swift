@@ -46,6 +46,7 @@ import SwiftUI
       selection = nil
       emptied = false
       coversReader?(folder != nil)
+      if folder == .drafts { outbox.repository.requestSync() }
     }
   }
   var selection: Draft.ID?

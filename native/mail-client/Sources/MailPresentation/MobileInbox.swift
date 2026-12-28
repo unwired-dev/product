@@ -413,10 +413,12 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         }
         .navigationTitle(scene.catalog.text("drafts.heading"))
         .toolbar { Button(scene.catalog.text("common.done")) { dismiss() } }
-        .task {
+        // Drafts from other devices can arrive while the list is open.
+        .task(id: scene.outgoing?.drafts) {
           let profile = scene.connection.profile
           do {
             saved = try await scene.drafts.list(profile: profile).map(\.draft)
+            failed = false
           } catch { failed = true }
         }
       }
