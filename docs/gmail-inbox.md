@@ -78,7 +78,10 @@ waiting changes and synchronization. Adding a mailbox never adds a Product Sign-
   row, and the reader, names its mailbox (`In alex@example.com`), and VoiceOver
   reads it with the row. The Swift iPhone and iPad reader names only the message's
   recipients, as its approved frames do
-  ([#4695](https://github.com/unwired-dev/product/issues/4695)).
+  ([#4695](https://github.com/unwired-dev/product/issues/4695)). Lists keep recipients
+  only for Sent mail, so every Swift reader takes those of other messages from the To
+  and Cc of the opened body
+  ([#4465](https://github.com/unwired-dev/product/issues/4465)).
   Choosing a mailbox's Inbox in the Mailboxes sidebar shows only that mailbox; **All Inboxes** returns. Each window chooses on its own. A
   removed mailbox's view falls back to **All Inboxes**. A chosen mailbox whose
   provider authorization lapsed stays chosen: its Inbox shows the authorization notice,

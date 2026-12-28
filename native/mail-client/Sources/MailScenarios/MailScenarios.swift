@@ -220,7 +220,7 @@ public struct PilotTrace: Decodable, Sendable {
         "id": id, "threadId": index == 1 ? "original" : id, "sender": sender,
         "address": index == 1 ? "ana.kovac@gmail.com" : "sender\(index)@example.test",
         "subject": index < examples.count ? subject : "\(subject) (\(index))",
-        "recipients": ["Mara Novak", "Jonas Weber"], "preview": text,
+        "preview": text,
         "receivedAt": date.ISO8601Format(), "unread": unread,
         "labels": (unread ? ["INBOX", "UNREAD"] : ["INBOX"])
           + (fixture == .personal && designTravelIDs.contains(id) ? [MacInboxFixture.travel] : []),
@@ -235,8 +235,7 @@ public struct PilotTrace: Decodable, Sendable {
         if [0, 6].contains(index) { rows[rows.count - 1]["attachment"] = true }
         body["headers"] = [
           "from": index == 1 ? "Ana Kovač <ana.kovac@gmail.com>" : "sender\(index)@example.test",
-          "to": index == 1
-            ? "\(fixture.address), Jonas Weber <jonas@example.test>" : fixture.address,
+          "to": "Mara Novak <\(fixture.address)>, Jonas Weber <jonas@example.test>",
         ]
         body["attachments"] = [String]()
       }

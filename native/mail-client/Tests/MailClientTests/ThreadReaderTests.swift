@@ -908,6 +908,44 @@
       #expect(model.thread.isEmpty && model.open == nil)
     }
 
+    // #4465: received mail keeps no recipients in the list, so its line must not depend on a commit.
+    @Test(.hangLimit) @MainActor func recipientsStayWhenTheReadStateChanges() async throws {
+      let gmail = Gmail(count: 1)
+      let (model, _, observing) = try await reader(
+        of: gmail, opening: "1", transfer: ImageServer(image: Data())
+      ) {
+        let body = CachedBody(
+          version: 2, id: "1", text: "Hi", html: nil, excluded: nil, images: nil, attachments: [],
+          headers: ActionHeaders([
+            "to": ["Mara Novak <mara@example.org>, \"Weber, Jonas\" <jonas@example.org>"],
+            "cc": ["=?UTF-8?Q?Ana_Kova=C4=8D?= <ana@example.org>"],
+          ]))
+        try await gmail.cache(
+          String(decoding: JSONEncoder().encode(body), as: UTF8.self), id: "1", protectedIDs: [],
+          revision: gmail.read().revision)
+      }
+      defer { observing.cancel() }
+      let open = try #require(model.open)
+      try await waitUntil { open.presentation != nil }
+      let directory = URL(filePath: #filePath).deletingLastPathComponent()
+        .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
+      func line(compact: Bool) -> String? {
+        ThreadMessageView(
+          render: { _, _ in EmptyView() }, model: model, message: open, compact: compact,
+          leads: true, catalog: InterfaceCatalog(directory: directory, preferred: { ["en"] }),
+          moved: { _ in }
+        ).addressLine
+      }
+      let compact = "to Mara Novak, Weber, Jonas · cc ana@example.org"
+      #expect(line(compact: true) == compact)
+      #expect(line(compact: false) == "To: Mara Novak, Weber, Jonas · Cc: ana@example.org")
+      let row = try #require(model.selected), unread = row.message.unread
+      model.change(.toggleRead, row.id, unread: unread)
+      #expect(model.selected?.message.unread == !unread && line(compact: true) == compact)
+      try await waitUntil { !model.saving }
+      #expect(model.selected?.message.unread == !unread && line(compact: true) == compact)
+    }
+
     // The read of another message can be the first to find that the mailbox is locked.
     // So can the check whether a commit overtook that read, a read that ends as its message
     // scrolls away, or a remote image, also one of the open message.

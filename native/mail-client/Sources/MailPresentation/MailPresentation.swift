@@ -674,6 +674,7 @@ import Observation
             message.show(result.body, within: images)
           }
           message.presentation = result
+          message.recipients = result.recipients
           message.readings += 1
         } else {
           let result =
@@ -1212,6 +1213,8 @@ import Observation
   let id: MailboxProjection.ID
   fileprivate(set) var row: MailboxProjection.Row
   fileprivate(set) var presentation: MessageReader?
+  /// Whom the message names in To and Cc, once it was read. They stay while its body is away.
+  fileprivate(set) var recipients: (to: [String], cc: [String])?
   fileprivate(set) var body: ReaderBody?
   fileprivate(set) var failed = false
   /// Counts reads of the message, so its views retry what an outdated reader refused.
