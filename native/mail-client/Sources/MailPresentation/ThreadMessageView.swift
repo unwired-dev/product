@@ -116,6 +116,8 @@ struct ThreadMessageView<Document: View>: View {
     }
   }
 
+  // A sender without a name shows its address in place of one.
+  private var unnamed: Bool { content.sender == content.address }
   private var oneLine: Bool { !compact && !type.isAccessibilitySize }
   // At accessibility sizes the address takes the line under the name, as in the maintained iPad app.
   private var identity: AnyLayout {
@@ -137,8 +139,9 @@ struct ThreadMessageView<Document: View>: View {
         identity {
           // The address gives way before the name.
           Text(content.sender).fontWeight(.semibold)
-            .lineLimit(oneLine ? 1 : nil).layoutPriority(1)
-          if !compact {
+            .lineLimit(oneLine || unnamed ? 1 : nil).truncationMode(unnamed ? .middle : .tail)
+            .layoutPriority(1)
+          if !compact, !unnamed {
             Text(content.address).foregroundStyle(colors.secondary)
               .lineLimit(1).truncationMode(.middle)
           }

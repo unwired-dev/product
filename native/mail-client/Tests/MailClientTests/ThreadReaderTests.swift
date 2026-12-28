@@ -1217,10 +1217,22 @@
     }
 
     // A long address took a hyphen and a second line in a narrow reader (#4708).
-    @Test(.hangLimit) @MainActor func aLongAddressKeepsTheHeaderOnOneLine() async throws {
+    @Test(
+      .hangLimit,
+      arguments: [
+        (
+          "Jonas Weber <jonas.weber.lisbon.travel.plans@correspondence.example>",
+          DynamicTypeSize.large
+        ),
+        ("jonas.weber.lisbon.travel.plans@correspondence.example", .large),
+        ("jonas.weber.lisbon.travel.plans@correspondence.example", .accessibility3),
+      ])
+    @MainActor func aLongAddressKeepsTheHeaderOnOneLine(from: String, size: DynamicTypeSize)
+      async throws
+    {
       let gmail = Gmail(count: 3)
       await gmail.deliver(
-        "4", from: "Jonas Weber <jonas.weber.lisbon.travel.plans@correspondence.example>",
+        "4", from: from,
         subject: "Lisbon", thread: "conversation")
       let (model, _, observing) = try await reader(of: gmail, opening: "4")
       defer { observing.cancel() }
@@ -1238,7 +1250,8 @@
             render: { _, _ in Color.clear }, model: model, message: message, compact: false,
             leads: true, catalog: .init()
           ) { top = $0.minY }
-          .frame(width: width).coordinateSpace(.named(ReadingPlace.content)))
+          .frame(width: width).coordinateSpace(.named(ReadingPlace.content))
+          .dynamicTypeSize(size))
         window.orderFrontRegardless()
         try await waitUntil { top != nil }
         return try #require(top)
