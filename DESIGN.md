@@ -303,6 +303,7 @@ styles) so the file stays editable.
   with a hyphen. Where the header shows both the name and the address, the
   address takes the line under the name at accessibility text sizes, and the
   date takes its short form when the full one does not fit on the first line.
+  The frames show neither layout; both were approved by the owner, 2026-12-28.
   On iPhone the navigation bar's system Back returns to the list and shows the
   mailbox's unread count on a disk beside its chevron, as Mail does; Previous
   (`chevron.up`) and Next (`chevron.down`) share one glass capsule at the bar's
