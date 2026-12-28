@@ -43,7 +43,7 @@ jobs:
       - name: Setup Ruby for native autolinking fixtures
         uses: ruby/setup-ruby@f9c4492e86def3e644ab32a0ef185eda5b0c20d0 # v1
         with:
-          ruby-version: '3.3.12'
+          ruby-version: '3.4.13'
 
       # Homebrew's bottles come from ghcr.io, so an Ubuntu archive outage cannot fail this (#2009).
       # Install zsh concurrently with bun install so the shell adds no wall-clock latency.
