@@ -39,6 +39,9 @@ public struct UnsavedDraft {
   // A restored Draft keeps its ID, so compare the saved version too.
   public func isEditing(_ draft: Draft) -> Bool { !closed && base.sameContent(as: draft) }
 
+  /// The place of the latest edit among all windows. The clock can move back, so dates cannot tell.
+  @ObservationIgnored private(set) var editOrder = 0
+
   let repository: DraftRepository
   private let profile: String
   private(set) var base: Draft
@@ -65,6 +68,7 @@ public struct UnsavedDraft {
   public func edit(_ draft: Draft) throws {
     guard draft.id == value.id else { throw DraftFailure.stale }
     try apply(draft)
+    editOrder = repository.nextEditOrder()
   }
 
   private func apply(_ draft: Draft) throws {

@@ -1072,7 +1072,8 @@ private let sender = Draft.Sender(
     let older = try await repository.open(id: id, profile: "personal")
     var edit = older.value
     edit.subject = "Older"
-    edit.updatedAt = Date.now.timeIntervalSince1970 * 1000 - 60_000
+    // The clock moves back after this edit, so the newer one has an earlier date.
+    edit.updatedAt = Date.now.timeIntervalSince1970 * 1000 + 600_000
     let runtime = RefreshCoordinator(
       outbox: try repository.outbox(), workers: [], hold: { _ in false }, release: {},
       route: { _ in nil }, reconcile: { _ in })

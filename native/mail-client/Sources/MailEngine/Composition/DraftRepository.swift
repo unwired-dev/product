@@ -50,6 +50,7 @@ struct Recovery: Codable {
   // The replacement journals `refused` instead. Two writers would replace each other's tokens.
   private var isReplaced = false
   private var editors = [WeakEditor]()
+  private var editCount = 0
   private var readers = [Draft.ID: PendingReads]()
   var scheduled: Task<Void, Never>?
   var synchronizing: Task<Void, Error>?
@@ -408,13 +409,19 @@ struct Recovery: Codable {
     return try await record(edit, base: base)
   }
 
+  func nextEditOrder() -> Int {
+    editCount += 1
+    return editCount
+  }
+
   /// Tries again the autosaves that storage refused, in every open composer.
   func retryAutosaves() {
     let open = editors.compactMap(\.value).filter { !$0.closed }
     // A pending autosave keeps its place, so that it cannot follow a newer edit of another window.
     let idle = open.filter { !$0.autosavePending }
     for editor in open {
-      // Nothing dates text that only the editor holds, so it must not pass another window's edit.
+      // Text that only the editor holds has no place in the edit order, so it must not pass
+      // another window's edit.
       let edited = open.contains {
         $0 !== editor && $0.changed && $0.value.id == editor.value.id
       }
@@ -422,7 +429,7 @@ struct Recovery: Codable {
     }
     // Windows on the same Draft share one recovery record, so an older edit must not replace it.
     let newest = Dictionary(open.filter(\.changed).map { ($0.value.id, $0) }) {
-      $1.value.updatedAt < $0.value.updatedAt ? $0 : $1
+      $1.editOrder < $0.editOrder ? $0 : $1
     }
     for editor in idle where !editor.changed || newest[editor.value.id] === editor {
       Task { try? await editor.checkpoint() }
