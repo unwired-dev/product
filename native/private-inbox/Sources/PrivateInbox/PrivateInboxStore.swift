@@ -139,6 +139,10 @@ public final class PrivateInboxStore: Sendable {
       defer { opening = nil }
       let lock = try await store.perform { cache in
         let lock = try (owner ?? cache).takeOwnership()
+        #if os(macOS)
+          // Another process can have owned the store since this one last read its key.
+          cache.keychain.forget()
+        #endif
         try cache.clearStaging(staging)
         // A confirmed purge can remove unreadable ciphertext without the database key.
         // Leave the receipt in place for normal restoration to finish the remaining steps.

@@ -46,6 +46,8 @@ extension PrivateInboxStore {
             guard separate == (identifier != bundle) else {
               throw SessionVault.OpeningError.choiceChanged
             }
+            // Nor can this process trust what it read before.
+            keys.forget()
             do { _ = try keys.read("registration") } catch {
               throw SessionVault.OpeningError.keychain
             }
