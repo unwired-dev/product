@@ -28,8 +28,11 @@ final class PilotSettingsTextSizeTests: XCTestCase {
   @MainActor private func measureAlias(at textSize: String) -> (address: CGFloat, line: CGFloat) {
     let app = launch("alias", at: textSize)
     defer { app.terminate() }
-    app.buttons["Email Accounts"].tap()
+    let row = app.buttons["Email Accounts"]
+    row.tap()
     let open = app.buttons["Verify…"]
+    // A tap while Settings still opens can be lost.
+    if !open.waitForExistence(timeout: 5) { row.tap() }
     XCTAssertTrue(open.waitForExistence(timeout: 10))
     open.tap()
     let field = app.textFields["Address"]
