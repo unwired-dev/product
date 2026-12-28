@@ -1,4 +1,5 @@
 import AppleAdapters
+import Darwin
 import Foundation
 import MailDomain
 import MailEngine
@@ -117,6 +118,70 @@ import Testing
 }
 
 extension PrivateInboxTests {
+  #if os(macOS)
+    // A process keeps the installation it opened until it ends, so test.zsh runs each of these two
+    // in a StorageHost of its own.
+    private static let ownProcess =
+      ProcessInfo.processInfo.environment["UNWIRED_OWN_PROCESS"] != nil
+
+    @Test(.enabled(if: ownProcess)) @MainActor
+    func originalInstallationReachesSignIn() async throws {
+      let identifier = try #require(Bundle.main.bundleIdentifier)
+      try #require(identifier == "dev.unwired.storage-probe.StorageHost")
+      let picks = PrivateInboxStore.Staging.application.pickedDraftFiles
+      try FileManager.default.createDirectory(at: picks, withIntermediateDirectories: true)
+      let adapter = try await AppleSession(
+        window: { nil },
+        withdrawNotifications: { _ in Issue.record("Withdrew the account's notifications") })
+      #expect(try adapter.state() == .signedOut(nil))
+      #expect(!AppleSession.canSeparate)
+      #expect(!FileManager.default.fileExists(atPath: picks.path))
+    }
+
+    @Test(.enabled(if: ownProcess)) @MainActor
+    func separateStorageLeavesARunningOwnerAlone() async throws {
+      let identifier = try #require(Bundle.main.bundleIdentifier)
+      try #require(identifier == "dev.unwired.storage-probe.StorageHost")
+      let support = URL.applicationSupportDirectory
+      let original = support.appending(path: identifier).appending(path: "PrivateInbox")
+      let selection = DeviceKeychain(service: identifier + ".swift-storage")
+      let picks = PrivateInboxStore.Staging.application.pickedDraftFiles
+      let pick = picks.appending(path: "pasted")
+      let preview = original.appending(path: "attachments").appending(path: "preview")
+      defer {
+        try? selection.remove("separate")
+        for url in [picks, original, support.appending(path: identifier + ".swift")] {
+          try? FileManager.default.removeItem(at: url)
+        }
+      }
+      for file in [pick, preview] {
+        try FileManager.default.createDirectory(
+          at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data([1]).write(to: file)
+      }
+      // A lock on another descriptor excludes this process as it would exclude another one.
+      let descriptor = Darwin.open(
+        original.appending(path: "writer.lock").path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
+      try #require(descriptor >= 0)
+      defer { close(descriptor) }
+      try #require(flock(descriptor, LOCK_EX | LOCK_NB) == 0)
+      let open = {
+        try await AppleSession(
+          window: { nil },
+          withdrawNotifications: { _ in Issue.record("Withdrew the owner's notifications") })
+      }
+      await #expect(throws: AppleSession.StartupFailure.storage) { _ = try await open() }
+      try #require(AppleSession.canSeparate)
+      // The next attempt must follow a choice that another process saved.
+      try DeviceKeychain(service: selection.service, items: .init(DeviceKeychain.SystemKeychain()))
+        .insert(Data([1]), account: "separate")
+      #expect(try await open().state() == .signedOut(nil))
+      #expect(!AppleSession.canSeparate)
+      #expect(FileManager.default.fileExists(atPath: pick.path))
+      #expect(FileManager.default.fileExists(atPath: preview.path))
+    }
+  #endif
+
   @Test @MainActor func freshInstallationReachesSignIn() async throws {
     let identifier = try #require(Bundle.main.bundleIdentifier)
     try #require(identifier == "dev.unwired.storage-probe.StorageHost")
@@ -195,7 +260,17 @@ extension PrivateInboxTests {
     }
     #expect(try selection.read("separate") == nil)
     try #require(AppleSession.canSeparate)
+    // An activation can be opening the installation while the person confirms.
+    var opening = false
+    let activation = Task {
+      opening = true
+      return try await AppleSession(window: { nil }, withdrawNotifications: { _ in })
+    }
+    while !opening { await Task.yield() }
     try await AppleSession.useSeparateStorage()
+    await #expect(throws: AppleSession.StartupFailure.registration) {
+      _ = try await activation.value
+    }
     // The Expo bridge still opens the original store, but must remove Swift previews first.
     do {
       let previews = cache.appending(path: "attachments")

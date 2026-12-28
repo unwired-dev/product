@@ -156,8 +156,6 @@
       .alert(text("native.separateTitle"), isPresented: $confirming) {
         Button(text("native.separateStorage")) {
           choosing = true
-          // The person already chose to sign in, so Welcome has nothing to add.
-          for host in UnwiredMac.shared.inboxes { host.welcomed = true }
           Task {
             defer { choosing = false }
             await ApplicationSession.shared.useSeparateStorage()

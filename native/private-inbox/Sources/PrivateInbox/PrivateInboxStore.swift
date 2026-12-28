@@ -174,12 +174,21 @@ public final class PrivateInboxStore: Sendable {
     #endif
   }
 
+  #if os(macOS)
+    /// Runs `work` unless another process owns this installation, and keeps new owners out meanwhile.
+    func whileUnowned(_ work: () throws -> Void) throws {
+      guard FileManager.default.fileExists(atPath: directory.path) else { return try work() }
+      guard let lock = try? takeOwnership() else { return }
+      defer { try? lock.close() }
+      try work()
+    }
+  #endif
+
   private func clearStaging(_ staging: Staging) throws {
-    var urls = [
-      staging.recoveryKeyExports, staging.messagePDFExports, staging.pickedDraftFiles,
-      mailExportStaging, attachments,
-    ]
+    let shared = [staging.recoveryKeyExports, staging.messagePDFExports, staging.pickedDraftFiles]
+    var urls = [mailExportStaging, attachments]
     #if os(iOS)
+      urls += shared
       // Either client can leave previews behind when the next launch uses the other directory.
       if let other = staging.other { urls += [other.mailExportStaging, other.attachments] }
       // expo-print's rendered PDFs are staged here before Export as PDF.
@@ -187,12 +196,13 @@ public final class PrivateInboxStore: Sendable {
     #endif
     try startupTransaction { try removeURLs(urls) }
     #if os(macOS)
-      // Another process can still own the other installation, and clears it at its own launch.
-      if let other = staging.other, FileManager.default.fileExists(atPath: other.directory.path),
-        let lock = try? other.takeOwnership()
-      {
-        defer { try? lock.close() }
-        try removeURLs([other.mailExportStaging, other.attachments])
+      // A process that owns the other installation can still use its files and the shared ones.
+      if let other = staging.other {
+        try other.whileUnowned {
+          try removeURLs(shared + [other.mailExportStaging, other.attachments])
+        }
+      } else {
+        try removeURLs(shared)
       }
     #endif
   }

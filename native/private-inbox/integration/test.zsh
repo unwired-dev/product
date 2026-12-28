@@ -251,6 +251,16 @@ for attempt in 1 2; do
       [[ -f "$UNWIRED_STORAGE_PROBE/imap/result.json" ]]
       [[ -f "$UNWIRED_STORAGE_PROBE/imap/smtp-result.json" ]]
     fi
+    if [[ "$platform" == macos ]]; then
+      # A process keeps the installation it opened until it ends, so these need one each.
+      for name in originalInstallationReachesSignIn separateStorageLeavesARunningOwnerAlone; do
+        log="$UNWIRED_STORAGE_PROBE/test-$name.log"
+        run_stage "test-$name" env TEST_RUNNER_UNWIRED_OWN_PROCESS=1 $xcodebuild test-without-building \
+          -destination "$destination" -only-testing:"StorageProbe/PrivateInboxTests/$name()" \
+          -test-timeouts-enabled YES -maximum-test-execution-time-allowance 120 > "$log" 2>&1 &&
+          grep -q "Test $name() passed" "$log" || { tail -60 "$log" >&2; exit 1; }
+      done
+    fi
     print "Private Inbox integration evidence: $UNWIRED_STORAGE_PROBE"
     exit 0
   fi

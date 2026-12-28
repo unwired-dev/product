@@ -346,15 +346,18 @@ import SwiftUI
         guard adapter == nil, startupFailure != nil else { return }
         do {
           try await AppleSession.useSeparateStorage()
-          AppleSession.withdrawNotifications(nil)
-          reactivate()
-          await activation?.value
-        } catch {
-          guard adapter == nil else { return }
+          // The person already chose to sign in, so Welcome has nothing to add.
+          for host in UnwiredMac.shared.inboxes { host.welcomed = true }
+        } catch  where AppleSession.canSeparate {
           startupFailure = .keychain
           refreshChanged?()
           reporting.record(SessionFailure.unavailable)
+          return
+        } catch {
+          // An open that ended meanwhile settled the storage. Opening again shows its result.
         }
+        reactivate()
+        await activation?.value
       }
     #endif
 

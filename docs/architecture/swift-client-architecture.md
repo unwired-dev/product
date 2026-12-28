@@ -2188,12 +2188,17 @@ can resume keyless mailbox cleanup. The receipt stays until the remaining
 key and authenticates the current Drafts and mailbox heads before publishing a
 writable store. A refusal starts no account worker. No copy or conversion is needed.
 
-On iOS, only after an unsuccessful open, the person can confirm
+Only after an unsuccessful open, the person can confirm
 [separate storage](../private-inbox-storage.md#failure-behavior). The Swift
 client records this choice in a device-only Keychain item. It uses a separate
 directory, registration service and database key on subsequent opens. The
 bundle ID, OAuth audience and bridge namespace do not change. The choice cannot
-race an outstanding open or replace a running writer. It never adopts the old
+race an outstanding open or replace a running writer. On Mac, each installation has
+its own `writer.lock`, so a process can run on either one. Until it opens one,
+each attempt reads the choice again, because another process can have saved it.
+While another process owns the other installation, the opener leaves that
+installation's plaintext, the shared temporary files and the notifications
+alone. It never adopts the old
 Outbox or changes an existing credential to match another deployment.
 
 | Durable state                                                        | Maintained readers and writers                                                       | Swift readers and writers                                                                                                                                     |

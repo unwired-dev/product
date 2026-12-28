@@ -11,7 +11,7 @@ import GoogleSignIn
 typealias RegistrationWindow = @MainActor () -> ASPresentationAnchor?
 
 extension PrivateInboxStore {
-  private static func applicationCache(_ identifier: String) -> PrivateInboxStore {
+  fileprivate static func applicationCache(_ identifier: String) -> PrivateInboxStore {
     PrivateInboxStore(
       directory: URL.applicationSupportDirectory.appending(path: identifier).appending(
         path: "PrivateInbox"),
@@ -72,8 +72,19 @@ extension SessionVault {
   }
 
   private static var opening = 0
+  private static var settling: [CheckedContinuation<Void, Never>] = []
   private static var selecting = false
   fileprivate static var choice: DeviceKeychain?
+
+  /// Whether `separate` holds until exit. Until a Mac process opens an installation, another one
+  /// can still save the choice.
+  private static var settled: Bool {
+    #if os(iOS)
+      choice != nil
+    #else
+      choice != nil && (separate || !PrivateInboxStore.unopened)
+    #endif
+  }
 
   public static var canSeparate: Bool {
     choice != nil && !separate && shared == nil && PrivateInboxStore.unopened
@@ -81,10 +92,12 @@ extension SessionVault {
 
   /// The person confirmed that existing drafts and pending sends must remain in place.
   public static func useSeparateStorage() async throws {
+    // An activation or a push can be opening the installation behind the confirmation.
+    while opening > 0 { await withCheckedContinuation { settling.append($0) } }
     #if os(iOS)
       guard UIApplication.shared.isProtectedDataAvailable else { throw PrivateInboxError.locked }
     #endif
-    guard canSeparate, let choice, opening == 0, !selecting
+    guard canSeparate, let choice, !selecting
     else { throw PrivateInboxError.unavailable }
     selecting = true
     defer { selecting = false }
@@ -93,7 +106,23 @@ extension SessionVault {
   }
 
   @concurrent nonisolated private static func saveChoice(_ keys: DeviceKeychain) async throws {
-    try keys.insert(Data([1]), account: "separate")
+    // Another Mac process can have saved the same choice.
+    try keys.save(Data([1]), account: "separate")
+  }
+
+  /// Nil when the choice cannot be read.
+  @concurrent nonisolated private static func savedChoice(_ keys: DeviceKeychain) async -> Bool? {
+    do {
+      #if os(iOS)
+        await keys.warm()
+        let saved = try keys.read("separate")
+      #else
+        // Skip this process's copy, which misses what another process saved.
+        let saved = try keys.items.store.read(service: keys.service, account: "separate")
+      #endif
+      guard let saved else { return false }
+      return saved == Data([1]) ? true : nil
+    } catch { return nil }
   }
 
   public enum OpeningError: Error { case keychain }
@@ -114,17 +143,21 @@ extension SessionVault {
     guard let bundle = Bundle.main.bundleIdentifier else { throw RegistrationError.unavailable }
     guard !selecting else { throw OpeningError.keychain }
     opening += 1
-    defer { opening -= 1 }
-    if choice == nil {
+    defer {
+      opening -= 1
+      if opening == 0 {
+        for continuation in settling { continuation.resume() }
+        settling = []
+      }
+    }
+    if !settled {
       let keys = DeviceKeychain(service: bundle + ".swift-storage")
-      await keys.warm()
-      do {
-        let saved = try keys.read("separate")
-        guard saved == nil || saved == Data([1]) else { throw OpeningError.keychain }
-        separate = saved != nil
-        choice = keys
-      } catch {
-        // Still run the serialized cleanup below. No registration may be read.
+      let saved = await savedChoice(keys)
+      // Another open can have started meanwhile with the earlier choice.
+      if !settled {
+        // Without a choice, still run the serialized cleanup below. No registration may be read.
+        choice = saved == nil ? nil : keys
+        separate = saved ?? false
       }
     }
     #if os(iOS)
@@ -157,8 +190,11 @@ extension SessionVault {
     store.reportFailure = { ErrorReportingRuntime.shared.record(.operation) }
     store.withdrawNotifications = withdrawNotifications
     #if os(macOS)
-      // An earlier build can have left notifications for the original account.
-      if separate, try store.load() == nil { withdrawNotifications(nil) }
+      // An earlier build can have left notifications for the original account. A process that
+      // still owns that account keeps them.
+      if separate, try store.load() == nil {
+        try PrivateInboxStore.applicationCache(bundle).whileUnowned { withdrawNotifications(nil) }
+      }
     #endif
     let vault = SessionVault(store)
     shared = vault
