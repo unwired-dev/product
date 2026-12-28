@@ -53,7 +53,7 @@ public struct UnsavedDraft {
   private var discarding = false
   private var waiting = [CheckedContinuation<Void, Never>]()
   private var pendingMoves = [(Draft, Draft)]()
-  private var checkpoints = [(version: Draft, token: String)]()
+  private var checkpoints = [(version: Draft, token: String, order: Int)]()
   private var staged = [String: DraftAsset]()
   private var imports = Set<String>()
   private(set) var retainedAssets: Set<String>
@@ -64,7 +64,7 @@ public struct UnsavedDraft {
     self.base = base
     self.value = value
     retainedAssets = Set((base.assets + value.assets).map(\.id))
-    if let token { checkpoints.append((value, token)) }
+    if let token { checkpoints.append((value, token, editOrder)) }
   }
 
   public func edit(_ draft: Draft) throws {
@@ -142,7 +142,7 @@ public struct UnsavedDraft {
         let token = try await repository.journal(
           edit, base: base, profile: profile, order: order)
         checkpoints.removeAll { $0.version.id == edit.id }
-        checkpoints.append((edit, token))
+        checkpoints.append((edit, token, order))
         return true
       }
       // Without a new record, this window still needs its old one.
@@ -167,13 +167,19 @@ public struct UnsavedDraft {
       && (value.sameContent(as: version) || version.sameContent(as: checkpoints.last?.version))
   }
 
+  /// The place of a correction that this window still has, or had at its last checkpoint.
+  private func order(of version: Draft) -> Int {
+    value.sameContent(as: version) ? editOrder : checkpoints.last?.order ?? editOrder
+  }
+
   private func clearCheckpoints(keeping current: Draft.ID? = nil) async throws {
     while let checkpoint = checkpoints.first(where: { $0.version.id != current }) {
       let id = checkpoint.version.id
       if let peer = repository.otherEditor(of: id, besides: self, holding: checkpoint.version) {
         // Only a peer with this unsaved correction needs the record. Keep its own write last.
-        peer.checkpoints.insert(checkpoint, at: 0)
-        repository.handOver(id, token: checkpoint.token, order: peer.editOrder)
+        let order = peer.order(of: checkpoint.version)
+        peer.checkpoints.insert((checkpoint.version, checkpoint.token, order), at: 0)
+        repository.handOver(id, token: checkpoint.token, order: order)
       } else {
         // An unsaved edit needs its record until another one has it.
         try await repository.forget(

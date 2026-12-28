@@ -418,10 +418,9 @@ struct Recovery: Codable {
     return token
   }
 
-  /// Another window with the same edit takes over the record, which is then only as new as its edit.
+  /// Another window with the same edit takes over the record, which gets the place of its edit.
   func handOver(_ id: Draft.ID, token: String, order: Int) {
-    guard let record = journaled[id], record.token == token else { return }
-    journaled[id] = (token, min(record.order, order))
+    if isStored(id, token: token) { journaled[id] = (token, order) }
   }
 
   /// A record that is no longer needed can be replaced even when its removal fails.

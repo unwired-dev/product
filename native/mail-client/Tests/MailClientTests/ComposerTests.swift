@@ -1396,6 +1396,51 @@ private let sender = Draft.Sender(
     withExtendedLifetime(oldest) {}
   }
 
+  // The first window repeats another window's edit and undoes it, so that window takes over the
+  // record. It then goes away with an edit that is newer or older than the remaining window's.
+  @Test(.hangLimit, arguments: [false, true]) @MainActor
+  func aRecordTakesThePlaceOfTheEditThatNeedsIt(_ newer: Bool) async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    let first = try await repository.open(id: draft.id, profile: "personal")
+    let left = try await repository.open(id: draft.id, profile: "personal")
+    var heir: DraftSession? = try await repository.open(id: draft.id, profile: "personal")
+    weak let window = heir
+    if newer {
+      try edit(first, "Shared")
+      try await first.checkpoint()
+    } else {
+      try edit(#require(heir), "Shared")
+      try await heir?.checkpoint()
+    }
+    vault.journalFailures = [SessionFailure.locked]
+    try edit(left, "Left")
+    try? await left.checkpoint()
+    if newer {
+      vault.journalFailures = [SessionFailure.locked]
+      try edit(#require(heir), "Shared")
+      try? await heir?.checkpoint()
+    } else {
+      try edit(first, "Shared")
+      try await first.checkpoint()
+      vault.journalFailures = [SessionFailure.locked]
+      try edit(#require(heir), "Refused")
+      try? await heir?.checkpoint()
+    }
+    try edit(first, draft.subject)
+    try await first.checkpoint()
+    heir = nil
+    try await waitUntil { window == nil }
+
+    repository.retryAutosaves()
+    await left.settle()
+    #expect(
+      try await DraftRepository(vault).recovered(profile: "personal").map(\.subject)
+        == [newer ? "Shared" : "Left"])
+  }
+
   // A refused Save keeps its edit for recovery, after activation has stored a newer one.
   @Test(.hangLimit) @MainActor func activationKeepsTheNewestEditFromARefusedSave() async throws {
     let vault = DeliveryFixture()
