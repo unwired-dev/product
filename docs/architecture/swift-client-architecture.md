@@ -1218,8 +1218,9 @@ The [editor accessibility test](../../apps/apple/Tests/PilotEditorAccessibilityT
 runs on iPad only. It audits Delete in Signatures and New Template in Templates for touch
 size and contrast, in Light and Dark.
 The [form keyboard test](../../apps/apple/Tests/PilotFormKeyboardTests.swift) runs on iPad
-only, in landscape. It checks that every text field and button of Other IMAP Account and the
+only. In landscape it checks that every text field and button of Other IMAP Account and the
 new password form can be reached above the on-screen keyboard while it stays open.
+It also rotates the iPad with Other IMAP Account open and checks the 28pt below the buttons.
 The [unsubscribe test](../../apps/apple/Tests/PilotUnsubscribeTests.swift) runs on iPhone
 and iPad. It chooses Undo eleven seconds after an unsubscribe request and checks that an alert
 reports the failure, in portrait and on iPad also in landscape. It launches with `-MobileFixture unsubscribe`,

@@ -974,9 +974,12 @@ form accessories, keyboards, status bar).
   ([iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3308-16411),
   [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3308-29813),
   [#4658](https://github.com/unwired-dev/product/issues/4658)).
-- **Settings icons on iPhone and iPad:** leading icons in fixed-width slots and the
-  account's monogram keep their default size as the text grows, as in Mailboxes, so
-  names stay clear of them ([#4770](https://github.com/unwired-dev/product/issues/4770)).
+- **Settings icons on iPhone and iPad:** leading icons in fixed-width slots, the
+  account's monogram and the symbol in a device page's circle keep their default size
+  as the text grows, as in Mailboxes. So do the symbols beside a Quiet Schedule
+  conflict and an alias verification status, and the chevron in a pop-up's disc
+  ([#4770](https://github.com/unwired-dev/product/issues/4770),
+  [#4776](https://github.com/unwired-dev/product/issues/4776)).
 - **Settings rows without a page or a choice:** a connected mailbox in Email
   Accounts has no chevron, because it opens no page. In Privacy & Data,
   Attachment Downloads shows When Opened as plain text, because
@@ -1239,7 +1242,9 @@ decides for what cannot be customized in a provided control:
   y62 for y58, Back, the title and Sign In are centred at y100 for y107, Sign In ends at x386 for
   x373, and the grabber is 60 × 4pt and fainter for 36 × 5pt in `text/secondary`. Add a Mailbox
   from Settings fills the window, where the frames draw the same sheet. The IMAP form adds an incoming Username row, and its iPad
-  fields are 36pt high in 44pt rows, so that each is a 44pt target. The footers of the
+  fields are 36pt high in 44pt rows, so that each is a 44pt target. In Dark the quiet buttons of
+  the iPad mail server forms draw #282828 for the frames' #272727, because the system rounds the 6%
+  white over the sheet up ([#4812](https://github.com/unwired-dev/product/issues/4812)). The footers of the
   page that waits for approval use `text/secondary`, which has more contrast than the
   frames' grey.
 - **Swift Sync Status:** the capsule, its details and Gmail's pause
