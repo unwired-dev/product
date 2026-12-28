@@ -226,7 +226,7 @@ struct GmailReader: Sendable {
     var files = [ReceivedAttachment]()
     do { files = try payload.attachments() } catch MailboxFailure.unavailable {
       interruption = .unavailable
-    }
+    } catch is MIMEFailure { interruption = .unavailable }
     let filesPending = interruption != nil
     let html = try await payload.text("text/html", fetch: fetch)
     var text = try await payload.text("text/plain", fetch: fetch)

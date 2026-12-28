@@ -654,9 +654,9 @@ import Observation
   /// Missing files come by themselves once their mailbox can be read again.
   private func loadMissingAttachments() {
     for status in snapshot?.coverage ?? [] {
-      if status.cacheOnly || status.failure != nil || status.sync == .refused {
+      if status.cacheOnly || status.failure != nil || status.syncFailure != nil {
         unreachable.insert(status.scope)
-      } else if unreachable.remove(status.scope) != nil {
+      } else if !status.refreshing, unreachable.remove(status.scope) != nil {
         for message in thread where message.id.thread.scope == status.scope {
           loadAttachments(of: message)
         }

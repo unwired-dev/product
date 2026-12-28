@@ -104,7 +104,7 @@
                 'BEGIN:VCALENDAR','VERSION:2.0','METHOD:REQUEST','BEGIN:VEVENT','UID:project',
                 'DTSTART:20261103T120000Z','ORGANIZER:mailto:pat@example.org',
                 'ATTENDEE:mailto:from@example.org','END:VEVENT','END:VCALENDAR'].join('\\r\\n')
-              graph.deliver({subject:'Photo',calendar:event,body:{contentType:'html',content:'<img src="cid:picture">'},
+              graph.deliver({subject:'Photo',calendar:event,body:{contentType:'html',content:'<p>Look</p><img src="cid:picture">'},
                 attachments:[{name:'photo.png',contentType:'image/png',isInline:true,contentId:'picture',
                   bytes:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGP4z8AARAwQCgAf7gP9i18U1AAAAABJRU5ErkJggg==','base64')}]})
               graph.deliver({subject:'Oversized',calendar:event,
@@ -473,6 +473,12 @@
     #expect(try await worker.reader(hit, in: inbox).plainText.contains("Synthetic body."))
     #expect(await store.body(id: hit.message.id, readOnly: true) == nil)
     let photo = try #require(rows.first { $0.message.subject == "Photo" })
+    // It has no ordinary files, so only its picture is missing when the list does not load.
+    await store.raceRead("/attachments?") { throw MailboxFailure.unavailable }
+    let pictureless = try await worker.presentation(photo, in: inbox) { NoImages() }
+    #expect(
+      pictureless.attachmentFailure == .unavailable && pictureless.attachmentListFailure == nil)
+    #expect(pictureless.body.plainText.contains("Look"))
     let online = try #require(try await worker.reader(photo, in: inbox).rich?.inlineImages[0])
     let count = await store.bodyReads
     #expect(
@@ -619,12 +625,15 @@
     try await worker.refresh(allowBackfill: { false })
     let model = InboxModel(workers: [worker])
     model.transfer = { NoImages() }
-    let observing = Task { await model.observe(profile: "personal") }
+    // A search result belongs to one mailbox revision, so a commit ends its reads.
+    let observing = Task { await model.observe(profile: "personal", query: "Itinerary") }
     defer { observing.cancel() }
     try await waitUntil { model.snapshot?.rows.isEmpty == false }
 
     await store.raceRead("/attachments?") { throw MailboxFailure.unavailable }
-    model.select(try #require(model.snapshot?.rows.first).id)
+    let row = try #require(model.snapshot?.rows.first)
+    try #require(row.readerRevision != nil)
+    model.select(row.id)
     let open = try #require(model.open)
     try await waitUntil { open.presentation != nil }
     let text = try #require(open.body?.plainText)
@@ -640,12 +649,14 @@
     #expect(open.presentation === first && open.body?.plainText == text && !open.failed)
 
     // A commit during the read restarts it, and must not end it without the files.
+    let before = await store.bodyReads
     await store.raceRead("/attachments?") {
       try await store.command("categorize")
       try await worker.refresh(allowBackfill: { false })
     }
     model.loadAttachments(of: open)
     try await waitUntil { !open.loadingAttachments }
+    #expect(await store.bodyReads == before + 2)
     #expect(open.presentation !== first)
     #expect(model.attachmentFailure(of: open) == nil && open.body?.plainText == text)
     #expect(open.presentation?.attachments.map(\.name) == ["plan.pdf", "ordinary.png"])

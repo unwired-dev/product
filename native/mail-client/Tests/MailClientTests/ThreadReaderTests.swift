@@ -931,8 +931,10 @@
       #expect(model.attachmentFailure(of: open) == .unavailable)
     }
 
-    @Test(.hangLimit, arguments: [true, false])
-    @MainActor func missingFilesLoadOnceTheMailboxReconnects(transfers: Bool) async throws {
+    @Test(.hangLimit, arguments: [true, false], [true, false])
+    @MainActor func missingFilesLoadOnceTheMailboxReconnects(transfers: Bool, locally: Bool)
+      async throws
+    {
       let gmail = Gmail(count: 1)
       let (model, worker, observing) = try await reader(
         of: gmail, opening: "1", transfer: transfers ? ImageServer(image: Data()) : nil
@@ -943,12 +945,21 @@
         try await gmail.cache(
           String(decoding: JSONEncoder().encode(body), as: UTF8.self), id: "1", protectedIDs: [],
           revision: gmail.read().revision)
-        await gmail.useCache(true)
+        // The device is offline, or only the last synchronization failed.
+        if locally {
+          await gmail.useCache(true)
+        } else {
+          await gmail.failRequests(.unavailable)
+        }
       }
       defer { observing.cancel() }
       let open = try #require(model.open)
       try await waitUntil { open.body != nil }
       #expect(model.attachmentFailure(of: open) == .unavailable)
+      if !locally {
+        await #expect(throws: MailboxFailure.unavailable) { try await worker.refresh() }
+        try await waitUntil { model.snapshot?.coverage.first?.syncFailure == .unavailable }
+      }
       await gmail.supplyMessage(
         """
         {"id":"1","threadId":"conversation","payload":{"mimeType":"multipart/mixed","parts":[
@@ -958,6 +969,7 @@
         """)
       let requests = await gmail.bodyRequests
       await gmail.useCache(false)
+      await gmail.failRequests(nil)
       try await worker.refresh()
       try await waitUntil { model.attachmentFailure(of: open) == nil }
       #expect(open.body?.plainText == "Hi" && !open.failed && !open.loadingAttachments)

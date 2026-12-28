@@ -174,7 +174,8 @@ public actor MessageReader {
   ) async throws -> MessageReader {
     let mime = try await read(message, from: source)
     let reader = try MessageReader(
-      body: mime.presentation(), sender: mime.sender, attachments: mime.attachments(),
+      // A file that cannot be decoded leaves the list missing beside the text.
+      body: mime.presentation(), sender: mime.sender, attachments: try? mime.attachments(),
       downloads: Downloads(store: source) { descriptor in
         let mime = try await Self.read(message, from: source)
         return try mime.download(descriptor)

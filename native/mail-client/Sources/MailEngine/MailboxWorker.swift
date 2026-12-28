@@ -812,8 +812,13 @@ public actor MailboxWorker {
     {
       // A retry with incomplete resources must not replace an earlier copy.
       if interruption != nil,
-        let saved = try await CachedBody.read(mailbox, id: message.id, readOnly: true)
+        var saved = try await CachedBody.read(mailbox, id: message.id, readOnly: true)
       {
+        // It still shows the files that only this read could list.
+        if saved.attachments == nil, let files = body.attachments {
+          saved.attachments = files
+          saved.calendarPending = saved.calendar == nil ? body.calendarPending : nil
+        }
         return saved
       }
       try await current.save(body, in: store)

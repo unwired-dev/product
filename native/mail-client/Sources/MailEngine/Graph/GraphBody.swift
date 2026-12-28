@@ -136,11 +136,13 @@ extension GraphReader {
         .authorizationRequired
       { calendarFailed = true }
     }
-    let listed = failure == nil
+    let loaded = failure == nil
+    // Graph counts only ordinary files here, so a message with none keeps its empty list.
+    let listed = loaded || message.hasAttachments == false
     var images = [String: ReaderImage]()
     var resolved = CachedBody.Images()
     var budget = ImageBudget(), remaining = 20 * 1024 * 1024
-    for cid in references where listed {
+    for cid in references where loaded {
       let matches = metadata.filter { $0.contentId == cid }
       guard matches.count == 1, let file = matches.first, file.isInline == true,
         file.size <= min(remaining, 5 * 1024 * 1024),

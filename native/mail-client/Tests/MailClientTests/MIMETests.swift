@@ -145,6 +145,49 @@ func gmailStopsOptionalReadsAndKeepsText(failure: String) async throws {
   #expect(await store.bodyRequests == 2)
 }
 
+@Test func gmailListsFilesBesideAnOlderIncompleteCopy() async throws {
+  let store = Gmail(count: 1)
+  let worker = await store.worker()
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await snapshots.next()?.rows.first)
+  let earlier = #"{"version":2,"id":"1","text":"Hi","headers":{}}"#
+  try await store.cache(earlier, id: "1", protectedIDs: [], revision: store.read().revision)
+  await store.supplyMessage(
+    """
+    {"id":"1","threadId":"1","payload":{"mimeType":"multipart/mixed","parts":[
+      {"mimeType":"text/plain","body":{"size":2,"data":"SGk"}},
+      {"mimeType":"application/pdf","filename":"plan.pdf","body":{"size":3,"attachmentId":"file"}},
+      {"mimeType":"text/calendar","body":{"size":12,"attachmentId":"interrupted"}}
+    ]}}
+    """)
+  let reader = try await worker.presentation(row, in: inbox) { Transfer() }
+  #expect(reader.body.plainText == "Hi" && reader.attachments.map(\.name) == ["plan.pdf"])
+  // The invitation is still missing, so Forward waits.
+  #expect(reader.attachmentListFailure == nil && !reader.attachmentInventoryComplete)
+  #expect(await store.savedBodies["1"] == earlier)
+}
+
+@Test func gmailKeepsTextBesideTooManyFiles() async throws {
+  let store = Gmail(count: 1)
+  let worker = await store.worker()
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await snapshots.next()?.rows.first)
+  let file = #"{"mimeType":"application/pdf","filename":"a.pdf","body":{"size":3,"data":"YWJj"}}"#
+  await store.supplyMessage(
+    """
+    {"id":"1","threadId":"1","payload":{"mimeType":"multipart/mixed","parts":[
+      {"mimeType":"text/plain","body":{"size":2,"data":"SGk"}},
+      \(Array(repeating: file, count: 501).joined(separator: ","))
+    ]}}
+    """)
+  let reader = try await worker.presentation(row, in: inbox) { Transfer() }
+  #expect(reader.body.plainText == "Hi" && reader.attachmentListFailure == .unavailable)
+}
+
 @Test func gmailDownloadRechecksOnlyTheRequestedFileWhenASiblingBodyDisappears() async throws {
   let store = Gmail(count: 1)
   let worker = await store.worker()
@@ -516,6 +559,35 @@ func readableHeadersIgnoreANameOnTheWrongOne(disposition: String) throws {
     #expect(try parsed.calendar() == "BEGIN:VCALENDAR")
     #expect(throws: (any Error).self) { _ = try parsed.attachments() }
   }
+}
+
+// #4732: a file that cannot be decoded must not hide the text, nor look like a message without files.
+@Test func anUnreadableFileKeepsTheTextAndIsMissing() async throws {
+  let message = """
+    Content-Type: multipart/mixed; boundary=b
+
+    --b
+    Content-Type: text/plain
+
+    Hello
+    --b
+    Content-Type: application/pdf
+    Content-Disposition: attachment; filename=plan.pdf
+    Content-Transfer-Encoding: base64
+
+    !not-base64!
+    --b--
+    """
+  let mailbox = ICloudSource(IMAPFixture(account: UUID().uuidString), bytes: Data(message.utf8))
+  let worker = MailboxWorker(mailbox: mailbox, profile: "personal")
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await snapshots.next()?.rows.first)
+  let text = try await worker.text(row, in: inbox)
+  #expect(text.body.plainText == "Hello" && text.listFailure == .unavailable)
+  let reader = try await worker.presentation(row, in: inbox) { Transfer() }
+  #expect(reader.body.plainText == "Hello" && reader.attachmentListFailure == .unavailable)
 }
 
 @Test func inlineImagesFollowOnlyTheSelectedBranch() throws {

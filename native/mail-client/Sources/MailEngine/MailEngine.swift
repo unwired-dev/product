@@ -21,7 +21,7 @@ struct CachedBody: Codable {
   let text, html: String?
   let excluded: Bool?
   let images: Images?
-  let attachments: [ReceivedAttachment]?
+  var attachments: [ReceivedAttachment]?
   var calendar: String?
   var headers: ActionHeaders?
   /// The invitation did not load, which a later read tries again. The files are known.
@@ -124,14 +124,18 @@ extension MailboxWorker {
     {
       let id = try imapID(row, in: inbox)
       let source = try await store.source()
-      let body = try await BodyReads.shared.load(scope) {
+      let result = try await BodyReads.shared.load(scope) {
         let mime = try await MessageReader.read(id, from: source)
-        return try mime.presentation().naming(mime.headers)
+        let listed = (try? mime.attachments()) != nil
+        return (
+          body: try mime.presentation().naming(mime.headers),
+          listFailure: listed ? nil : MailboxFailure.unavailable
+        )
       }
       guard try await !bodyAccess(row, in: inbox).cacheOnly else {
         throw MailboxFailure.invalidated
       }
-      return (body, nil)
+      return result
     }
     let (body, files, failure, _, headers) = try await content(row, in: inbox)
     return (body.naming(headers), files == nil ? failure ?? .unavailable : nil)

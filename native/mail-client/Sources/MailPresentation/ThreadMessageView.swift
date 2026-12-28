@@ -322,6 +322,7 @@ private struct AttachmentNotice: View {
   let compact: Bool
   let catalog: InterfaceCatalog
   @Environment(\.colorScheme) private var scheme
+  @ScaledMetric(relativeTo: .footnote) private var titleLine = 13.0
   #if os(iOS)
     @Environment(MobileScene.self) private var mobile: MobileScene?
     private var small: Bool { compact }
@@ -338,10 +339,12 @@ private struct AttachmentNotice: View {
   }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 4) {
-      HStack(alignment: .firstTextBaseline, spacing: 4) {
-        // The spinner takes the symbol's place, so the notice keeps its size.
-        Image(systemName: "exclamationmark.triangle.fill").imageScale(.small)
+    VStack(alignment: .leading, spacing: small ? 4 : 4.6) {
+      HStack(alignment: .top, spacing: small ? 4 : 4.6) {
+        // The symbol is centered on the title's first line and adds no height to it. The spinner
+        // takes its place, so the notice keeps its size.
+        Image(systemName: "exclamationmark.triangle.fill")
+          .frame(height: small ? titleLine : titleLine * 1.15)
           .foregroundStyle(colors.warning).opacity(message.loadingAttachments ? 0 : 1)
           .overlay { if message.loadingAttachments { ProgressView().controlSize(.mini) } }
           .accessibilityHidden(true)
@@ -403,7 +406,7 @@ private struct BannerButton: ButtonStyle {
       .padding(.horizontal, compact ? 12 : 13.8).padding(.vertical, 4)
       .frame(minHeight: compact ? 28 : 32)
       .background(colors.track, in: .capsule)
-      .opacity(!enabled ? 0.3 : configuration.isPressed ? 0.6 : 1)
+      .compositingGroup().opacity(!enabled ? 0.3 : configuration.isPressed ? 0.6 : 1)
       #if os(iOS)
         .touchTarget(height: compact ? 28 : 32)
       #endif
