@@ -53,16 +53,9 @@
 
     private var list: some View {
       VStack(alignment: .leading, spacing: 1) {
-        HStack(spacing: 10) {
-          Image(systemName: "command").font(.footnote).accessibilityHidden(true)
-          Text(catalog.text("commands.open")).lineLimit(1)
-          Spacer(minLength: 0)
-          KeyCap(catalog.text("commands.shortcut"))
-        }
-        .font(.subheadline).foregroundStyle(colors.secondary)
-        .padding(.leading, 14).padding(.trailing, MailSpacing.s).frame(minHeight: 36)
-        .glassEffect(.regular.tint(colors.glassTint)).frame(minHeight: 44)
-        .padding(.top, 14)
+        CommandLabel(catalog: catalog)
+          .glassEffect(.regular.tint(colors.glassTint)).frame(minHeight: 44)
+          .padding(.top, 14)
         Text(catalog.text("inbox.allInboxes")).font(text.title3Emphasized)
           .foregroundStyle(colors.primary).frame(minHeight: 23).padding(.top, 7)
         Text(catalog.text("inbox.noMailboxesYet")).font(text.subheadline)
