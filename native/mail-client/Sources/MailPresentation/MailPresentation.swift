@@ -1314,7 +1314,7 @@ import Observation
   nonisolated enum Distance { case visible, near, away }
   /// Whether the message is on the screen or within one screen of it.
   fileprivate(set) var near = false
-  @ObservationIgnored fileprivate var visible = false
+  @ObservationIgnored fileprivate(set) var visible = false
   /// Whether the reader shows the plain text, because the document could not be shown.
   var fallback = false
   let viewport = DocumentViewport()
