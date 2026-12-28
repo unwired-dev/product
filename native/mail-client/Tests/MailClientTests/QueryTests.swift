@@ -881,6 +881,7 @@ func tryAgainSharesTheResultOfAPassUnderWay(automatic: Bool) async throws {
   try await waitUntil { await store.pages.last == 100 }
   try await waitUntil { await running.pages.last == 100 }
   try await waitUntil { await changed.labelReads >= 1 }
+  #expect(await changed.labelReads == 1)
   // History that stopped waits for its own attempt.
   #expect(await stopped.pages == pages)
   // The other failure stays reported without another request.
