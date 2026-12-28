@@ -1030,19 +1030,20 @@ private struct Walker {
     link?.runs.append((inline, remote, " \(alt) "))
   }
 
-  /// The pixels a placeholder holds for its image.
-  private func size(_ name: String, _ node: HTMLTree.Node, _ style: ReaderStyle) -> Int? {
-    func whole(_ value: String?) -> Int? {
-      guard let value, let number = CSSNumber(value), number.unit == "px",
-        (2...99_999).contains(number.amount)
-      else { return nil }
-      return Int(number.amount.rounded())
+  /// The pixels, or the share of the width, that a placeholder holds for its image. As for the
+  /// image, a style counts before the attribute.
+  private func size(_ name: String, _ node: HTMLTree.Node, _ style: ReaderStyle) -> String? {
+    let value =
+      style.retained[name].map(senderWidth)
+      ?? node.attribute(name).map {
+        pixelLength($0.trimmingCharacters(in: .whitespacesAndNewlines))
+      }
+    guard let number = value.flatMap(CSSNumber.init) else { return nil }
+    if name == "width", number.unit == "%", (0...100).contains(number.amount) {
+      return css(number.amount) + "%"
     }
-    return whole(style.retained[name].map(senderWidth))
-      ?? whole(
-        node.attribute(name).map {
-          pixelLength($0.trimmingCharacters(in: .whitespacesAndNewlines))
-        })
+    guard number.unit == "px", (2...99_999).contains(number.amount) else { return nil }
+    return css(number.amount.rounded())
   }
 
   /// Images declared one pixel large or empty track the reader, so they leave nothing behind.

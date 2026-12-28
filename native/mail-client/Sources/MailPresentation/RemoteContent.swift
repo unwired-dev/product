@@ -131,7 +131,7 @@ public final class RemoteImageHost: NSObject, WKScriptMessageHandler {
       slots.forEach((slot) => {
         // The declared size is a minimum, so a long description or larger text still fits.
         const { width, height } = slot.dataset;
-        if (width) slot.style.minWidth = 'min(100%, ' + width + 'px)';
+        if (width) slot.style.minWidth = 'min(100%, ' + width + (width.endsWith('%') ? ')' : 'px)');
         if (height) slot.style.minHeight = Math.min(height, 2000) + 'px';
         const small = width < 120 || height < 48;
         slot.toggleAttribute('data-small', small);

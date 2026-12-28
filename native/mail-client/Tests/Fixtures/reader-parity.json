@@ -333,7 +333,7 @@
     "html": "<p><a href=\"https://phish.invalid/login\"><img src=\"https://phish.invalid/logo.png\" alt=\"https://bank.invalid\"></a></p><img src=\"https://sender.invalid/banner.png\" width=\"1\" height=\"1\" style=\"width:100%;height:auto\" alt=\"Banner\"><img src=\"https://sender.invalid/logo.png\" width=\"1\" height=\"1\" style=\"width:.5em;height:+.5em\" alt=\"Enlarged logo\"><img src=\"https://sender.invalid/photo.png\" width=\"100\" height=\"100\" style=\"max-width:+1;max-height:1e0\" alt=\"Photo\">",
     "isRich": true,
     "text": "https://bank.invalid\nBanner Enlarged logo Photo",
-    "markup": "<p><a data-link=\"0\"><span data-remote=\"0\">https://bank.invalid</span></a></p><span data-remote=\"1\" data-style=\"width: min(100%, 100%); height: auto\">Banner</span><span data-remote=\"2\" data-style=\"width: .5em; height: +.5em\">Enlarged logo</span><span data-remote=\"3\" data-width=\"100\" data-height=\"100\" data-style=\"width: 100px\">Photo</span>",
+    "markup": "<p><a data-link=\"0\"><span data-remote=\"0\">https://bank.invalid</span></a></p><span data-remote=\"1\" data-width=\"100%\" data-style=\"width: min(100%, 100%); height: auto\">Banner</span><span data-remote=\"2\" data-style=\"width: .5em; height: +.5em\">Enlarged logo</span><span data-remote=\"3\" data-width=\"100\" data-height=\"100\" data-style=\"width: 100px\">Photo</span>",
     "media": "",
     "links": [["https://bank.invalid", "https://phish.invalid/login"]],
     "images": [
@@ -972,7 +972,7 @@
     "html": "<img src=\"https://images.example/photo\" width=\"400\" height=\"200\"><img src=\"https://images.example/styled\" style=\"width:50%;height:80px\"><img src=\"https://images.example/pixel\" width=\"1\" height=\"1\">",
     "isRich": true,
     "text": "",
-    "markup": "<span data-remote=\"0\" data-width=\"400\" data-height=\"200\" data-style=\"width: 400px\"></span><span data-remote=\"1\" data-height=\"80\" data-style=\"width: 50%; height: 80px\"></span>",
+    "markup": "<span data-remote=\"0\" data-width=\"400\" data-height=\"200\" data-style=\"width: 400px\"></span><span data-remote=\"1\" data-width=\"50%\" data-height=\"80\" data-style=\"width: 50%; height: 80px\"></span>",
     "media": "",
     "links": [],
     "images": ["https://images.example/photo", "https://images.example/styled"]
