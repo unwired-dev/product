@@ -1691,7 +1691,8 @@
               HStack(spacing: 16) {
                 Image(systemName: deviceSymbol(device)).font(.title2)
                   .frame(width: 60, height: 60).background(colors.content, in: Circle())
-                  .accessibilityHidden(true)
+                  // The symbol keeps its size while the name grows, so it stays in the circle.
+                  .dynamicTypeSize(.large).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
                   Text(device.name).font(regular ? .headline : .title3.weight(.semibold))
                   if let kind = device.kind, ["iphone", "ipad", "mac"].contains(kind) {
@@ -3349,7 +3350,7 @@
         } else if !regular {
           Image(systemName: failed ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
             .font(failed ? .subheadline : .footnote).frame(width: 18)
-            .accessibilityHidden(true)
+            .dynamicTypeSize(.large).accessibilityHidden(true)
         }
         Text(status).lineHeight(regular ? nil : .multiple(factor: 18 / 13))
           .fixedSize(horizontal: false, vertical: true)
