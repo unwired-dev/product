@@ -10,14 +10,6 @@ public struct DraftRevision: Sendable {
   public let draft: Draft
 }
 
-/// A recovery record that a window wrote or took over.
-struct DraftCheckpoint {
-  let version: Draft
-  let token: String
-  /// Counts the writes of this Draft in every window.
-  let order: Int
-}
-
 struct Recovery: Codable {
   let version: Draft
   let base: Draft?
@@ -432,25 +424,19 @@ struct Recovery: Codable {
   }
 
   /// The recovery records of a Draft and of the Drafts it moved from.
-  func recorded(_ ids: Set<Draft.ID>) async throws -> [DraftCheckpoint] {
-    let before = writes
-    return try await records().values.compactMap { record in
-      let id = record.version.id
-      guard ids.contains(id), let token = record.token else { return nil }
-      return DraftCheckpoint(
-        version: record.version, token: token, order: before[id]?.started ?? 0)
+  func recorded(_ ids: Set<Draft.ID>) async throws -> [(version: Draft, token: String)] {
+    try await records().values.compactMap { record in
+      guard ids.contains(record.version.id), let token = record.token else { return nil }
+      return (record.version, token)
     }
   }
-
-  /// The writes of this Draft so far. Only the record of the last one can be stored.
-  func startedWrites(of id: Draft.ID) -> Int { writes[id]?.started ?? 0 }
 
   /// This window writes the text now, so a record with it is no longer the write of another one.
   func claim(_ edit: Draft, for editor: DraftSession) {
     for other in editors.compactMap(\.value) where other !== editor { other.disclaim(edit) }
   }
 
-  /// Another open window that needs the record of this version.
+  /// Another open window with the unsaved text of this version, also after a move.
   func sharingEditor(of version: Draft, besides editor: DraftSession) -> DraftSession? {
     editors.lazy.compactMap(\.value).first {
       $0 !== editor && !$0.closed && $0.shares(version)
@@ -464,9 +450,12 @@ struct Recovery: Codable {
     }
   }
 
-  func otherEditor(of id: Draft.ID, besides editor: DraftSession) -> DraftSession? {
+  func otherEditor(of id: Draft.ID, besides editor: DraftSession, holding correction: Draft? = nil)
+    -> DraftSession?
+  {
     editors.lazy.compactMap(\.value).first {
       $0 !== editor && !$0.closed && $0.value.id == id
+        && (correction.map($0.needsCheckpoint) ?? true)
     }
   }
 

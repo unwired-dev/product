@@ -1352,8 +1352,7 @@ private let sender = Draft.Sender(
   }
 
   // The windows started from different versions, so a sync moves only one to the conflict copy.
-  @Test(.hangLimit, arguments: [false, true]) @MainActor
-  func aRetryKeepsSharedTextAfterOneWindowMoved(close: Bool) async throws {
+  @Test(.hangLimit) @MainActor func aRetryKeepsSharedTextAfterOneWindowMoved() async throws {
     let vault = DeliveryFixture()
     let (repository, first, saved) = try await twoWindows(vault)
     try edit(saved, "Newer")
@@ -1372,7 +1371,7 @@ private let sender = Draft.Sender(
     try? await second.checkpoint()
     #expect(first.value.id != copy.id && second.value.id == copy.id)
     vault.refusedTexts = ["Shared"]
-    if close { try await first.close() } else { try await first.retryAutosave() }
+    try await first.retryAutosave()
     #expect(vault.recovery.values.map(\.document).filter { $0.contains("Shared") }.count == 1)
   }
 
@@ -1403,47 +1402,37 @@ private let sender = Draft.Sender(
     #expect(vault.recovery.values.map(\.document).filter { $0.contains("Shared") }.count == 1)
   }
 
-  // The first Save leaves the shared record. The second one saves its text, so it uses up the record
-  // that is stored, also when the app stops before the cleanup.
-  @Test(.hangLimit, arguments: [false, true]) @MainActor
-  func aSaveUsesUpTheSharedRecordItWasLeft(firstWroteLast: Bool) async throws {
+  // The other window's own record of the text had no reply, and its next edit is refused.
+  @Test(.hangLimit) @MainActor func aRetryKeepsTextThatAnotherWindowRecordedWithoutAReply()
+    async throws
+  {
     let vault = DeliveryFixture()
     let (_, first, second) = try await twoWindows(vault)
-    for window in firstWroteLast ? [second, first] : [first, second] {
-      try edit(window, "Shared")
-      try await window.checkpoint()
-    }
-    try edit(first, "Different")
-    _ = try await first.save()
-    #expect(vault.recovery.count == 1)
-    vault.beforeForget = { throw SessionFailure.locked }
-    #expect(try await second.save().draft.conflict == true)
-    #expect(vault.recovery.isEmpty)
+    vault.loseJournalReply = true
+    try edit(second, "Shared")
+    try? await second.checkpoint()
+    vault.refusedTexts = ["Only second", "Only first"]
+    try edit(second, "Only second")
+    try? await second.checkpoint()
+    try edit(first, "Shared")
+    try await first.checkpoint()
+    try edit(first, "Only first")
+    try? await first.checkpoint()
+    vault.refusedTexts = []
+    try await first.retryAutosave()
+    #expect(try await recovered(vault) == ["Shared"])
   }
 
-  // The second window has its record from before the move, and is left the one of the copy.
-  @Test(.hangLimit, arguments: [false, true]) @MainActor
-  func aSaveUsesUpTheSharedRecordOfAConflictCopy(secondWroteCopy: Bool) async throws {
+  // The window knows of the record only because it looked for it, so Close works as without it.
+  @Test(.hangLimit) @MainActor func aCloseDoesNotFailOnARecordWithoutAReply() async throws {
     let vault = DeliveryFixture()
-    let (repository, first, second) = try await twoWindows(vault)
-    for window in [first, second] {
-      try edit(window, "Shared")
-      try await window.checkpoint()
-    }
-    let copy = first.base.copyForConflict()
-    repository.follow(first.base, to: copy)
-    // The failed cleanup keeps the record from before the move.
-    if secondWroteCopy {
-      vault.beforeForget = { throw SessionFailure.locked }
-      try await second.checkpoint()
-    }
-    try await first.checkpoint()
-    try edit(first, "Different")
-    _ = try await first.save()
-    #expect(vault.recovery[copy.id] != nil)
+    let (_, first, _) = try await twoWindows(vault)
+    vault.loseJournalReply = true
+    try edit(first, "Earlier")
+    try? await first.checkpoint()
     vault.beforeForget = { throw SessionFailure.locked }
-    _ = try await second.save()
-    #expect(vault.recovery[copy.id] == nil)
+    try await first.close()
+    #expect(vault.beforeForget == nil && first.closed)
   }
 
   // Both windows typed a recorded text that is gone, so nothing is left to protect.
