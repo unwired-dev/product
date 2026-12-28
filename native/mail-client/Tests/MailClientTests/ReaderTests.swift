@@ -171,11 +171,12 @@ func rawTextAndEmptyTagsReadInLinearTime() throws {
   #expect(readerBody(html: empty, text: nil).plainText == "Text")
 }
 
-@Test func aMissingImagesDescriptionStaysApartAsItsLinkLabelReads() throws {
-  let html = #"<a href="https://shop.example/">Book<img src="cid:a" alt="shop">.example</a>"#
+@Test(arguments: [("shop", "Book shop .example"), ("&#8205;", "Book.example")])
+func aMissingImagesDescriptionReadsAsItsLinkLabel(alt: String, text: String) throws {
+  let html = #"<a href="https://shop.example/">Book<img src="cid:a" alt="\#(alt)">.example</a>"#
   let rich = try #require(readerBody(html: html, text: nil).rich)
-  #expect(rich.document.contains(">Book shop .example</a>"))
-  #expect(rich.links.map(\.text) == ["Book shop .example"])
+  #expect(rich.document.contains(">\(text)</a>"))
+  #expect(rich.links.map(\.text) == [text])
 }
 
 @Test func aMissingImageWithoutADescriptionLeavesNoBox() throws {
@@ -189,6 +190,7 @@ func rawTextAndEmptyTagsReadInLinearTime() throws {
 @Test(arguments: [
   "<body hidden><p>Secret</p>", "<body style='display:none'><p>Secret</p>",
   "<html hidden><body><p>Secret</p>", "<body style='visibility:hidden'><p>Secret</p>",
+  "<body style='font-size:0'>Secret<p>Secret</p>", "<html style='font-size:0'><p>Secret</p>",
 ])
 func aHiddenMessageStaysHidden(html: String) {
   let body = readerBody(html: html, text: nil)
@@ -196,11 +198,15 @@ func aHiddenMessageStaysHidden(html: String) {
   #expect(body.plainText.isEmpty)
 }
 
-@Test func aHiddenBodyShowsWhatTheSenderShowsAgain() throws {
-  let html = "<body style='visibility:hidden'>Secret<p style='visibility:visible'>Shown</p>"
+@Test(arguments: [
+  ("visibility:hidden", "visibility:visible", "visibility: hidden"),
+  ("font-size:0", "font-size:16px", "font-size: 0px"),
+])
+func aHiddenBodyShowsWhatTheSenderShowsAgain(hiding: String, shown: String, box: String) throws {
+  let html = "<body style='\(hiding)'>Secret<p style='\(shown)'>Shown</p>"
   let body = readerBody(html: html, text: nil)
   #expect(body.plainText == "Shown")
-  #expect(try #require(body.rich).document.contains(#"<div style="visibility: hidden">Secret<p"#))
+  #expect(try #require(body.rich).document.contains(#"<div style="\#(box)">Secret<p"#))
 }
 
 @Test func aBlockedImageShowsWhatItsLinkLabelSays() throws {
@@ -253,6 +259,11 @@ func aHiddenMessageStaysHidden(html: String) {
   let joined = try #require(budget.admit(bare, holding: []).rich)
   #expect(joined.document.contains(">Book.example</a>"))
   #expect(joined.links.map(\.text) == ["Book.example"])
+
+  // Without its images nothing of this message shows, so its plain alternative does.
+  let picture = readerBody(html: #"<img src="cid:a">"#, text: "Plain", inline: { _ in image })
+  #expect(picture.rich != nil)
+  #expect(budget.admit(picture, holding: []).rich == nil)
 }
 
 @Test(arguments: [

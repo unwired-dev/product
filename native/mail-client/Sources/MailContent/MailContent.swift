@@ -20,9 +20,9 @@ package func readerBody(
       return images
     }
   }
+  let hasText = sanitized?.0.paragraphs.contains(where: hasVisibleText) ?? false
   guard let (content, images) = sanitized,
-    content.paragraphs.contains(where: hasVisibleText) || !content.remoteImages.isEmpty
-      || !images.isEmpty
+    hasText || !content.remoteImages.isEmpty || !images.isEmpty
   else {
     // A refused layout, such as a very wide table, still leaves its text.
     return ReaderBody(plainText: plain ?? html.flatMap(readableText) ?? "", rich: nil)
@@ -63,7 +63,7 @@ package func readerBody(
     plainText: plain ?? content.paragraphs.joined(separator: "\n"),
     rich: .init(
       document: document, links: content.links, remoteImages: content.remoteImages,
-      inlineImages: images)
+      inlineImages: images, hasText: hasText)
   )
 }
 

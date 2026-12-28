@@ -747,19 +747,26 @@ private struct Walker {
 
   /// The message, unless the sender hid its root elements.
   mutating func message(_ body: Int) throws {
+    var font = state.font
     for id in [tree[body].parent, body] {
       let style = breakpoint.map { document.style(of: id, at: $0) } ?? document.style(of: id)
       guard !isDropped(id, style, state.visibility) else { return }
       state.visibility = visibility(style, state.visibility)
+      font = fontSize(style, tree[id].name, parent: font)
     }
-    // These elements are not written, so hidden text needs a box that hides it.
-    let isHidden = !isVisible
-    if isHidden {
+    // These elements are not written, so text they hide needs a box that hides it.
+    var styles = isVisible ? [] : ["visibility: hidden"]
+    if font < ReaderMetrics.minimumText {
+      state.font = font
+      state.naturalFont = font
+      styles.append("font-size: \(css(font))px")
+    }
+    if !styles.isEmpty {
       depth += 1
-      write("<div style=\"visibility: hidden\">")
+      write("<div style=\"\(styles.joined(separator: "; "))\">")
     }
     try children(of: body)
-    if isHidden { write("</div>") }
+    if !styles.isEmpty { write("</div>") }
   }
 
   private mutating func element(_ id: Int) throws {
@@ -924,7 +931,8 @@ private struct Walker {
       open("img", id, style)
       return
     }
-    let alt = (node.attribute("alt") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    var alt = (node.attribute("alt") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    if !hasVisibleText(alt) { alt = "" }
     let source = (node.attribute("src") ?? "").trimmingCharacters(in: cssSpace)
     let placeholder = placeholderStyle(style)
     if let reference = contentID(source) {
@@ -979,7 +987,7 @@ private struct Walker {
   }
 
   private mutating func writeDescription(_ alt: String, _ placeholder: String) {
-    guard hasVisibleText(alt) else { return }
+    guard !alt.isEmpty else { return }
     noteContent()
     link?.visible = true
     if !placeholder.isEmpty { write("<span style=\"\(placeholder)\">", styling: true) }

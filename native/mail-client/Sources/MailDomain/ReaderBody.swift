@@ -27,11 +27,14 @@ public struct ReaderBody: Sendable {
     public let remoteImages: [String]
 
     public let inlineImages: [Int: ReaderImage]
+    /// Whether the message shows text, such as an image's description, without its images.
+    package let hasText: Bool
 
     package init(
       document: String, links: [(runs: [Run], href: String)], remoteImages: [String],
-      inlineImages: [Int: ReaderImage]
+      inlineImages: [Int: ReaderImage], hasText: Bool
     ) {
+      self.hasText = hasText
       self.inlineImages = inlineImages
       self.document = document
       self.linkRuns = links
