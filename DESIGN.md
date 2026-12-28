@@ -1062,6 +1062,11 @@ decides for what cannot be customized in a provided control:
   spinning motion. The frames use `text/secondary` for the spokes. On macOS
   27.3 the spinner ignores `tint` and `foregroundStyle` in both appearances.
   The two capsule buttons keep native press and keyboard focus behavior.
+- **Swift Attachments Not Loaded** while it loads
+  ([iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3939-4420),
+  [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3939-13389)
+  and [Mac](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3939-20520)):
+  the mini progress indicator keeps its system size, gray spokes and motion.
 - **iPad Move picker:** by the owner's decision of 2026-12-19
   ([#4391](https://github.com/unwired-dev/product/issues/4391)), the iPad
   Command Palette's Move picker is the Mac's, at the
