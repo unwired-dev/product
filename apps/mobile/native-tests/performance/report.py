@@ -105,7 +105,8 @@ if len(sys.argv) > 3:
         if launch[0]["milliseconds"] <= 0:
             sys.exit("Launch has no process start time")
         start = launch[0]["uptime"] - launch[0]["milliseconds"]
-        if any(e["event"] == "inactive" and e["uptime"] <= start + 2500 for e in launch):
+        measured = max(start + 2500, shown["uptime"])
+        if any(e["event"] == "inactive" and e["uptime"] <= measured for e in launch):
             sys.exit("Something interrupted a launch")
         if shown["height"] not in unified:
             sys.exit(f"Launch showed a list of {shown['height']}, not All Inboxes {unified}")
