@@ -1243,7 +1243,9 @@ decides for what cannot be customized in a provided control:
   y62 for y58, Back, the title and Sign In are centred at y100 for y107, Sign In ends at x386 for
   x373, and the grabber is 60 × 4pt and fainter for 36 × 5pt in `text/secondary`. Add a Mailbox
   from Settings fills the window, where the frames draw the same sheet. The IMAP form adds an incoming Username row, and its iPad
-  fields are 36pt high in 44pt rows, so that each is a 44pt target. The footers of the
+  fields are 36pt high in 44pt rows, so that each is a 44pt target. In Dark the quiet buttons of
+  the iPad mail server forms draw #282828 for the frames' #272727, because the system rounds the 6%
+  white over the sheet up ([#4812](https://github.com/unwired-dev/product/issues/4812)). The footers of the
   page that waits for approval use `text/secondary`, which has more contrast than the
   frames' grey.
 - **Swift Sync Status:** the capsule, its details and Gmail's pause
