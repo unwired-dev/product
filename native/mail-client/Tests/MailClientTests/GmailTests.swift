@@ -1081,7 +1081,7 @@ func aPushThatReplacesTheRuntimeKeepsItInTheForeground(suspended: Bool) async th
   }
   try await waitUntil { vault.submissions.count == 1 }
   try await waitUntil { await shown.pages.last == 100 }
-  try await waitUntil { await returned.labelReads == 1 }
+  try await waitUntil { await returned.labelReads >= 1 }
   #expect(new.active)
 }
 

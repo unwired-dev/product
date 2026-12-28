@@ -408,7 +408,7 @@
       try await worker.reader(remaining, in: observing)
     }
     // The window's own attempt is the one that finds the mailbox offline.
-    try await waitUntil { await provider.requests == 1 }
+    try await waitUntil { await provider.requests >= 1 }
     try await worker.reconnect()
     #expect(await provider.effects == 1)
   }

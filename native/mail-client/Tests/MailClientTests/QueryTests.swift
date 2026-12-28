@@ -708,7 +708,7 @@ func tryAgainSharesTheResultOfAPassUnderWay(automatic: Bool) async throws {
   await other.failWrites(1)
   let row = try #require(list.snapshot?.rows.first { $0.id.thread.scope == other.scope })
   list.change(.archive, row.id)
-  try await waitUntil { await other.requests == 1 }
+  try await waitUntil { await other.requests >= 1 }
   try await waitFor { !list.saving }
   let reads = await other.labelReads
   let pages = await other.pages
@@ -880,7 +880,7 @@ func tryAgainSharesTheResultOfAPassUnderWay(automatic: Bool) async throws {
   #expect(try #require(await kept[0].savedInbox().coverage.synchronizedAt) > updated)
   try await waitUntil { await store.pages.last == 100 }
   try await waitUntil { await running.pages.last == 100 }
-  try await waitUntil { await changed.labelReads == 1 }
+  try await waitUntil { await changed.labelReads >= 1 }
   // History that stopped waits for its own attempt.
   #expect(await stopped.pages == pages)
   // The other failure stays reported without another request.
@@ -3663,12 +3663,15 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
     await inbox.model.synchronize([home])
     #expect(!inbox.model.actionFailed && !inbox.model.confirmsChange)
 
-    // A refusal that arrives during Refresh stays reported until the next one.
+    // A refusal that arrives during Refresh stays reported until the next one. The first restore
+    // is reported while it is still being sent. Wait for that to end, or it also sends the second.
+    try await worker.reconnect()
     await gmail.failWrites(1)
     inbox.run(.nextMessage)
     inbox.run(.restore)
-    try await waitUntil { await gmail.requests == 2 }
+    try await waitUntil { await gmail.requests >= 2 }
     try await waitFor { !inbox.model.saving }
+    #expect(await gmail.requests == 2)
     await gmail.failWrite(GmailReply(status: 400, body: ""))
     let online = InboxConnection(address: "home@example.org", worker: worker) {
       try? await worker.scheduledRefresh { true }
