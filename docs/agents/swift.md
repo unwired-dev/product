@@ -182,6 +182,8 @@ API you reach for is the current one.
 - **Waiting in tests:** await a stream, continuation or task, or poll with
   `waitUntil`, which ends the test at a deadline. A fixed sleep only proves that
   nothing changes, and a comment says so.
+  Wait for a request counter with `>=`, because a retry can pass an exact value between two checks,
+  and then check the exact count.
   In `MailClientTests`, limit a test that could hang with `.hangLimit`, not a
   shorter time limit: its clock also counts the tests that run beside it. Make
   sure that no slower app timer can pass the test within that limit.
