@@ -1329,7 +1329,8 @@
                   .foregroundStyle(colors.primary).frame(width: 32, height: 32)
                   .background(colors.quiet, in: .circle)
                   .padding(6).contentShape(.rect).padding(-6)
-                  .accessibilityLabel(text("settings.back"))
+                  // The chevron keeps its size while the title grows, so it stays in the circle.
+                  .dynamicTypeSize(.large).accessibilityLabel(text("settings.back"))
               }
             }
             Text(title).font(.headline).foregroundStyle(colors.primary)
@@ -1405,7 +1406,7 @@
     private func back(_ label: String, action: @escaping () -> Void) -> some View {
       Button(action: action) {
         Image(systemName: "chevron.left").frame(width: 44, height: 44)
-          .foregroundStyle(colors.primary)
+          .foregroundStyle(colors.primary).dynamicTypeSize(.large)
       }.accessibilityLabel(label).buttonStyle(.plain).glassEffect(
         .regular.tint(colors.glassTint), in: Circle())
     }

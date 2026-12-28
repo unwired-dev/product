@@ -246,7 +246,8 @@ styles) so the file stays editable.
   beside the reader, with Drafts and Settings pinned below its scrolling list.
   In the top row only the Command Input's title grows, and it shrinks before it would end in "…".
   The Command Input is 44pt high, and its symbol, its key cap and the buttons beside it keep their
-  standard size.
+  standard size. The symbols in the bottom bar's round buttons, also on iPhone, and in the two Back
+  buttons of iPad Settings do too, because their circles do not grow.
 - **Sidebar order:** the Mail Profile switcher (full column width) at the top,
   then the primary Unified Mailboxes (Inbox, Snoozed, Pins and Sent),
   secondary Archive, All Mail, Spam and Trash, one collapsible section per

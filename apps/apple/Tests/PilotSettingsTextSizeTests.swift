@@ -15,6 +15,55 @@ final class PilotSettingsTextSizeTests: XCTestCase {
     }
   }
 
+  /// The bottom bar's round buttons, and on iPad the two Back buttons in Settings, do not grow with
+  /// the text, so neither may their symbols.
+  @MainActor func testSymbolsStayInsideRoundButtons() throws {
+    let standard = try roundButtons(at: "UICTContentSizeCategoryL")
+    let largest = try roundButtons(at: "UICTContentSizeCategoryAccessibilityXXXL")
+    for (name, before) in standard {
+      let after = try XCTUnwrap(largest[name])
+      XCTAssertGreaterThan(before.width, 5, "\(name) has no symbol where the test looks")
+      XCTAssertEqual(after.width, before.width, accuracy: 1, "\(name) symbol width")
+      XCTAssertEqual(after.height, before.height, accuracy: 1, "\(name) symbol height")
+    }
+  }
+
+  /// The size of the symbol in each round button, in points.
+  @MainActor private func roundButtons(at textSize: String) throws -> [String: CGSize] {
+    let app = XCUIApplication()
+    let language = ["-AppleLanguages", "(en)", "-interfaceLanguage", "en"]
+    let size = ["-UIPreferredContentSizeCategoryName", textSize]
+    var sizes: [String: CGSize] = [:]
+    // Only the middle of the button, which the circle fills.
+    func measure(_ name: String, width: CGFloat) throws {
+      let button = app.buttons[name].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 20), name)
+      sizes[name] = try inkSize(from: button.frame.midX - width / 2, width: width, in: button.frame)
+    }
+
+    app.launchArguments = language + size
+    app.launch()
+    defer { app.terminate() }
+    try measure("New Message", width: 30)
+    try measure("Filter", width: 30)
+    guard app.frame.width > 500 else { return sizes }
+
+    app.terminate()
+    app.launchArguments = language + size + ["-MobileFixture", "settings"]
+    app.launch()
+    try measure("Back to Mail", width: 28)
+    let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Mara Novak'")).firstMatch
+    let mac = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Mara’s MacBook Pro'"))
+      .firstMatch
+    row.tap()
+    // A tap while Settings still opens can be lost.
+    if !mac.waitForExistence(timeout: 5) { row.tap() }
+    XCTAssertTrue(mac.waitForExistence(timeout: 10))
+    mac.tap()
+    try measure("Back", width: 20)
+    return sizes
+  }
+
   /// The size of each icon and the height of the element that names it, in points.
   @MainActor private func measure(at textSize: String) throws
     -> [String: (icon: CGSize, row: CGFloat)]
