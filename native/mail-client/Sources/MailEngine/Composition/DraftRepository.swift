@@ -613,11 +613,7 @@ struct Recovery: Codable {
 
   /// Another window has or had an edit for the same record.
   private func sharesRecord(_ editor: DraftSession) -> Bool {
-    let id = editor.value.id
-    return editors.contains {
-      $0.value.map { $0 !== editor && $0.hasEdit && $0.value.id == id } == true
-    }
-      || versions(of: id).contains { $0.holders.contains { $0.editor.value !== editor } }
+    versions(of: editor.value.id).contains { $0.holders.contains { $0.editor.value !== editor } }
   }
 
   /// Waits for the running changes, and finds out what a commit of this window can use up.
