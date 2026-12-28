@@ -1117,7 +1117,7 @@ decides for what cannot be customized in a provided control:
   ([#4291](https://github.com/unwired-dev/product/issues/4291)).
 - **Alert cards:** the system's two-button alert has leading text, on a card about
   260pt wide on the Mac and 320pt on iPhone and iPad. The Mac puts Cancel beside the
-  action. iPhone and iPad do too when both labels are short; a long label, such as
+  action, or under it when a label is long, such as **Use Separate Storage**. iPhone and iPad do too when both labels are short; a long label, such as
   **Respond Again**, stacks the buttons with Cancel last.
   The frames, such as Remove Profile (467:56241, 469:23549), center the text and
   stack the buttons. No API changes the card. The owner approved the system's
