@@ -156,8 +156,8 @@ public struct UnsavedDraft {
     }
   }
 
-  func hasCheckpoint(of id: Draft.ID, after order: Int) -> Bool {
-    checkpoints.contains { $0.version.id == id && $0.order > order }
+  func hasCheckpoint(_ token: String, after order: Int) -> Bool {
+    checkpoints.contains { $0.token == token && $0.order > order }
   }
 
   func needsCheckpoint(_ version: Draft) -> Bool {
@@ -171,9 +171,11 @@ public struct UnsavedDraft {
       let id = checkpoint.version.id
       if let peer = repository.otherEditor(of: id, besides: self, holding: checkpoint.version) {
         // Only a peer with this unsaved correction needs the record. Keep its own write last.
-        peer.checkpoints.insert(checkpoint, at: 0)
+        // The record then stands for the peer's edit, which can be older.
+        let order = min(checkpoint.order, peer.editOrder)
+        peer.checkpoints.insert((checkpoint.version, checkpoint.token, order), at: 0)
       } else {
-        try await repository.vault.forget(id: id, token: checkpoint.token)
+        try await repository.forget(id: id, token: checkpoint.token)
       }
       checkpoints.removeAll { $0.token == checkpoint.token }
     }

@@ -52,6 +52,8 @@ struct Recovery: Codable {
   private var editors = [WeakEditor]()
   private var editCount = 0
   private var journaling: Task<Void, Never>?
+  /// The tokens of the recovery records that open windows wrote and that are still stored.
+  private var journaled = [Draft.ID: String]()
   private var readers = [Draft.ID: PendingReads]()
   var scheduled: Task<Void, Never>?
   var synchronizing: Task<Void, Error>?
@@ -115,6 +117,7 @@ struct Recovery: Codable {
         let revision = try await vault.commit(
           encoded.text, expected: opened.revision, keep: encoded.keep + held,
           consuming: consuming, closingEmpty: closingEmpty)
+        if let consuming { journaled = journaled.filter { $0.value != consuming } }
         if closingEmpty != nil, revision == opened.revision { return (revision, result) }
         guard revision == opened.revision + 1 else { throw DraftFailure.invalid }
         committed?(revision, document, document.drafts != opened.document.drafts)
@@ -407,7 +410,15 @@ struct Recovery: Codable {
       try vault.profile(base.connection) == profile,
       recovery(of: edit.id) == nil
     else { throw DraftFailure.stale }
-    return try await record(edit, base: base)
+    let token = try await record(edit, base: base)
+    journaled[edit.id] = token
+    return token
+  }
+
+  func forget(id: Draft.ID, token: String) async throws {
+    // Another window can write the record while this one is being removed.
+    if journaled[id] == token { journaled[id] = nil }
+    try await vault.forget(id: id, token: token)
   }
 
   /// Runs one recovery write at a time, so each can see what the earlier ones stored.
@@ -424,8 +435,9 @@ struct Recovery: Codable {
 
   /// Whether the record has an unsaved edit of another window that is newer than `order`.
   func hasNewerEdit(in id: Draft.ID, than order: Int, besides editor: DraftSession) -> Bool {
-    editors.lazy.compactMap(\.value).contains {
-      $0 !== editor && !$0.closed && $0.changed && $0.hasCheckpoint(of: id, after: order)
+    guard let token = journaled[id] else { return false }
+    return editors.lazy.compactMap(\.value).contains {
+      $0 !== editor && !$0.closed && $0.changed && $0.hasCheckpoint(token, after: order)
     }
   }
 

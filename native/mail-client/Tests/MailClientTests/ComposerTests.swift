@@ -1258,6 +1258,33 @@ private let sender = Draft.Sender(
       try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Older"])
   }
 
+  // The third window repeats the oldest edit, which then takes over its record. A Save has already
+  // used that record.
+  @Test(.hangLimit, arguments: [false, true]) @MainActor
+  func activationStoresAnEditAfterAnotherWindowEnds(_ save: Bool) async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    let oldest = try await repository.open(id: draft.id, profile: "personal")
+    let newer = try await repository.open(id: draft.id, profile: "personal")
+    let third = try await repository.open(id: draft.id, profile: "personal")
+    try edit(oldest, "Shared")
+    try edit(newer, "Newest")
+    vault.journalFailures = [SessionFailure.locked]
+    try? await newer.checkpoint()
+    try edit(third, "Shared")
+    try await third.checkpoint()
+    if save { _ = try await third.save() } else { try await third.close() }
+    #expect(oldest.changed && vault.recovery.isEmpty == save)
+
+    repository.retryAutosaves()
+    await newer.settle()
+    #expect(
+      try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Newest"])
+    withExtendedLifetime(oldest) {}
+  }
+
   // A refused Save keeps its edit for recovery, after activation has stored a newer one.
   @Test(.hangLimit) @MainActor func activationKeepsTheNewestEditFromARefusedSave() async throws {
     let vault = DeliveryFixture()
