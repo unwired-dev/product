@@ -28,7 +28,7 @@ test('test-mail-client fails unless a matching test ran', (t) => {
   writeFileSync(
     swift,
     `#!/bin/sh
-while [ "$1" != --event-stream-output-path ]; do shift; done
+while [ "$1" != --event-stream-output-path ]; do shift || exit 2; done
 printf '%s' "$EVENTS" > "$2"
 exit "$STATUS"
 `,
