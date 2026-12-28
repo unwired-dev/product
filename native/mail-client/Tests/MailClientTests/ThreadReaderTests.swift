@@ -1256,6 +1256,52 @@
       #expect(place.anchor == thread[2].id)
     }
 
+    // A long address took a hyphen and a second line in a narrow reader (#4708).
+    @Test(
+      .hangLimit,
+      arguments: [
+        (
+          "Jonas Weber <jonas.weber.lisbon.travel.plans@correspondence.example>",
+          DynamicTypeSize.large
+        ),
+        ("jonas.weber.lisbon.travel.plans@correspondence.example", .large),
+        ("jonas.weber.lisbon.travel.plans@correspondence.example", .accessibility3),
+      ])
+    @MainActor func aLongAddressKeepsTheHeaderOnOneLine(from: String, size: DynamicTypeSize)
+      async throws
+    {
+      let gmail = Gmail(count: 3)
+      await gmail.deliver(
+        "4", from: from,
+        subject: "Lisbon", thread: "conversation")
+      let (model, _, observing) = try await reader(of: gmail, opening: "4")
+      defer { observing.cancel() }
+      let message = try #require(model.open)
+      #expect(message.row.message.address.hasPrefix("jonas.weber.lisbon"))
+      func bodyTop(width: CGFloat) async throws -> CGFloat {
+        var top: CGFloat?
+        let window = NSWindow(
+          contentRect: CGRect(x: 0, y: 0, width: width, height: 300), styleMask: .borderless,
+          backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = NSHostingView(
+          rootView: ThreadMessageView(
+            render: { _, _ in Color.clear }, model: model, message: message, compact: false,
+            leads: true, catalog: .init()
+          ) { top = $0.minY }
+          .frame(width: width).coordinateSpace(.named(ReadingPlace.content))
+          .dynamicTypeSize(size))
+        window.orderFrontRegardless()
+        try await waitUntil { top != nil }
+        return try #require(top)
+      }
+      let wide = try await bodyTop(width: 900)
+      for width: CGFloat in [600, 450, 350, 280] {
+        #expect(try await bodyTop(width: width) == wide, "at \(width)pt")
+      }
+    }
+
     // A message above the screen has no place to keep, also when the next one shows only its header.
     @Test(.hangLimit) @MainActor func aHeaderAtTheTopKeepsItsOwnMessage() async throws {
       let gmail = Gmail(count: 3)
