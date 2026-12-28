@@ -1921,6 +1921,31 @@ func aNotifiedMessageLeavesTrashAndSpam(
   #expect((inbox.selection == nil) == compact)
 }
 
+// #4732: reading one message can find the refusal before the mailbox does. Settings asks for the
+// password only once the mailbox knows.
+@Test(.hangLimit) @MainActor func enteringThePasswordChecksTheMailbox() async throws {
+  let vault = DeliveryFixture()
+  let store = IMAPFixture(account: vault.accountID)
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  let mailbox = SessionMailbox(id: store.scope.connection.id, consent: nil, access: .verified)
+  let runtime = RefreshCoordinator(
+    outbox: vault.reopen(), workers: [worker],
+    hold: { _ in false }, release: {}, route: { _ in nil }, reconcile: { _ in })
+  defer { runtime.retire() }
+  await runtime.retry(mailbox.id)
+  #expect(runtime.access(mailbox) == .verified)
+  let connection = InboxConnection(address: "a@example.org", worker: worker) {
+    await runtime.retry(mailbox.id)
+  }
+  let scene = MobileScene(
+    connections: [connection], drafts: DraftRepository(vault), outbox: nil,
+    catalog: InterfaceCatalog(), transfer: { Letters() })
+  await store.beforeRequest { _ in throw MailboxFailure.authorizationRequired }
+  scene.signIn(to: connection)
+  #expect(scene.showSendingIdentities && scene.account)
+  try await waitUntil { runtime.access(mailbox) == .authorizationRequired }
+}
+
 @Test(.hangLimit, arguments: [false, true]) @MainActor
 func heldReaderFollowsMailboxCommits(pageIntoList: Bool) async throws {
   let store = Gmail(count: 310)

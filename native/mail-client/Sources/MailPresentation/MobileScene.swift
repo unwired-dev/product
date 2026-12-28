@@ -425,6 +425,9 @@ struct InboxFilter: Equatable {
   /// Opens where a refused mailbox gets its permission again.
   func signIn(to mailbox: InboxConnection) {
     guard let authorize, mailbox.worker.provider != "imap" else {
+      // Settings asks for the password only once the mailbox itself was refused, and one message
+      // can find that first.
+      Task { await mailbox.reconnect() }
       return navigate(.sendingIdentities)
     }
     authorize(mailbox.worker.scope.connection.id)
