@@ -1,3 +1,4 @@
+import Foundation
 import MailDomain
 import Testing
 
@@ -229,4 +230,77 @@ func theMobileOutboxAsksBeforeItRepeatsAnUncertainMessage(_ action: Outgoing.Act
   windows.scenes.outgoingChanged()
   try await waitUntil { !other.offersOutbox }
   withExtendedLifetime(second) {}
+}
+
+@Test(.hangLimit) @MainActor func draftsOfOtherDevicesArriveWithoutALocalEdit() async throws {
+  let windows = OutboxWindows(), vault = windows.vault
+  func written(_ subject: String) throws -> Draft {
+    var draft = Draft(connection: "personal", from: "from@example.org", updatedAt: 1)
+    draft.subject = subject
+    return draft
+  }
+  func elsewhere(_ subject: String) throws {
+    let draft = try written(subject)
+    let text = String(decoding: try JSONEncoder().encode(draft), as: UTF8.self)
+    vault.cloud[draft.id] = (draft.id, 1, 1, text)
+  }
+  // Creating it through the app's own repository would schedule a sync.
+  _ = try await DraftRepository(vault, automaticSync: false).create(
+    try written("local"), profile: "personal")
+  let outbox = vault.reopen()
+  let runtime = RefreshCoordinator(
+    outbox: outbox, workers: [], hold: { _ in false }, release: {}, route: { _ in nil },
+    reconcile: { _ in })
+  runtime.outgoingChanged = { windows.scenes.outgoingChanged() }
+  defer { runtime.retire() }
+  let (scene, outgoing) = try await windows.open(outbox)
+  func subjects() -> Set<String> { Set(outgoing.drafts.map(\.subject)) }
+
+  // An offline fetch keeps what this device has, and the next activation tries again.
+  try elsewhere("activation")
+  let (offline, fail) = AsyncStream.makeStream(of: Void.self)
+  let (retry, succeed) = AsyncStream.makeStream(of: Void.self)
+  var pulling = false
+  var retrying = false
+  vault.beforePull = {
+    pulling = true
+    for await _ in offline { break }
+    vault.beforePull = {
+      retrying = true
+      for await _ in retry { break }
+    }
+    throw DraftFailure.unavailable
+  }
+  await runtime.resumeDelivery(foreground: true)
+  _ = await runtime.handleWake(.foreground)
+  try await waitUntil { pulling }
+  // This activation comes before the pass that a suspension interrupted has failed.
+  _ = await runtime.handleWake(.foreground)
+  fail.yield()
+  // The retry pulls only after the failed pass has ended.
+  try await waitUntil { retrying }
+  await outgoing.reload()
+  #expect(subjects() == ["local"])
+  succeed.yield()
+  try await waitUntil { subjects() == ["local", "activation"] }
+
+  try elsewhere("opening")
+  scene.navigate(.drafts)
+  #expect(scene.draftList)
+  try await waitUntil { subjects().contains("opening") }
+
+  // Mac stays active in the background.
+  try elsewhere("inactive Mac")
+  runtime.resignActive()
+  #expect(runtime.active)
+  try await waitUntil { subjects().contains("inactive Mac") }
+
+  try elsewhere("background")
+  runtime.suspend()
+  try await waitUntil { subjects().contains("background") }
+
+  // The Mac sidebar opens Drafts here.
+  try elsewhere("Mac opening")
+  outgoing.folder = .drafts
+  try await waitUntil { subjects().contains("Mac opening") }
 }

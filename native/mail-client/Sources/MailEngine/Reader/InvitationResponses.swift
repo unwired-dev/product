@@ -7,7 +7,8 @@ public struct InvitationRecord: Codable, Equatable, Sendable {
   public let uid: String
   public let sequence: Int
   public let recurrence: Double?
-  // Set by the Expo and React Native apps, which misread some times before `zoned` marked them.
+  // The Expo and React Native apps saved this time as `recurrence` before `zoned` marked the
+  // records whose times are right.
   var recurrenceWallClock: Double?
   var zoned: Bool?
   public let choice: InvitationChoice
@@ -17,8 +18,18 @@ public struct InvitationRecord: Codable, Equatable, Sendable {
   var kind, boundary: String?
   public internal(set) var at: Double?
 
-  func matches(_ invitation: Invitation) -> Bool {
-    uid == invitation.uid && recurrence == invitation.recurrence
+  func matches(_ invitation: Invitation, in message: String) -> Bool {
+    sameMeeting(as: invitation.answer(choice, in: message))
+  }
+
+  /// Whether both answer the same meeting, in any revision of it.
+  func sameMeeting(as other: Self) -> Bool {
+    guard uid == other.uid else { return false }
+    if zoned == true, other.zoned == true { return recurrence == other.recurrence }
+    // Swift builds without the mark saved the right time. Only the message tells their records
+    // from misread ones.
+    return message != nil && message == other.message
+      || (recurrenceWallClock ?? recurrence) == (other.recurrenceWallClock ?? other.recurrence)
   }
 
   func confirmed(_ time: Double) -> Self {
@@ -28,6 +39,15 @@ public struct InvitationRecord: Codable, Equatable, Sendable {
     copy.boundary = nil
     copy.at = time
     return copy
+  }
+}
+
+extension Invitation {
+  func answer(_ choice: InvitationChoice, in message: String) -> InvitationRecord {
+    InvitationRecord(
+      uid: uid, sequence: sequence, recurrence: recurrence,
+      recurrenceWallClock: recurrenceWallClock, zoned: true, choice: choice, start: start,
+      end: end, message: message)
   }
 }
 
@@ -75,7 +95,7 @@ extension MailboxStore {
       guard !base.cacheOnly, let text = base.document,
         var fields = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]
       else { throw MailboxFailure.unavailable }
-      let series = records.filter { $0.uid == revision.uid && $0.recurrence == revision.recurrence }
+      let series = records.filter { $0.sameMeeting(as: revision) }
       let current = series.first { $0.sequence == revision.sequence }
       guard current == previous,
         next?.kind != "unknown" || !series.contains(where: { $0.sequence > revision.sequence })
@@ -149,12 +169,13 @@ extension OutboxProcessor {
   ) async throws -> InvitationStatus {
     guard event.invites(sender.address) else { return .unavailable }
     let (_, records) = try await context.worker.mailbox.invitationHistory()
-    let latest = records.filter { $0.matches(event) }.max { $0.sequence < $1.sequence }
+    let message = context.row.message.id
+    let latest = records.filter { $0.matches(event, in: message) }.max { $0.sequence < $1.sequence }
     if let latest, latest.sequence > event.sequence { return .older(latest) }
     if sender.provider == .imap {
       let entries = try await list(profile: context.profile).filter {
         $0.draft.connection == sender.connection && $0.epoch == sender.epoch
-          && $0.invitation?.matches(event) == true
+          && $0.invitation?.matches(event, in: message) == true
       }
       if let newer = entries.filter({ $0.state != .failed }).compactMap(\.invitation).max(by: {
         $0.sequence < $1.sequence
@@ -218,7 +239,8 @@ extension OutboxProcessor {
     case .pending(let failed):
       let (_, history) = try await context.worker.mailbox.invitationHistory()
       if let confirmed = history.first(where: {
-        $0.matches(event) && $0.sequence == event.sequence && $0.at != nil && $0.choice == choice
+        $0.matches(event, in: context.row.message.id) && $0.sequence == event.sequence
+          && $0.at != nil && $0.choice == choice
       }) {
         try await reader.requireCurrent()
         _ = try await repository.update { document in
@@ -254,9 +276,7 @@ extension OutboxProcessor {
     let token = UUID().uuidString.lowercased().replacing("-", with: "")
     let frozen = try await freezeMessage(
       draft, at: date, provider: mailbox.provider, calendar: calendar, token: token)
-    var answer = InvitationRecord(
-      uid: event.uid, sequence: event.sequence, recurrence: event.recurrence,
-      zoned: true, choice: choice, start: event.start, end: event.end, message: source.id)
+    var answer = event.answer(choice, in: source.id)
     try await reader.requireCurrent()
     guard try sender(for: context) == mailbox else { throw DraftFailure.stale }
     if mailbox.provider == .imap {

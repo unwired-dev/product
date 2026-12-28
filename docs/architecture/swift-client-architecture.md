@@ -743,6 +743,11 @@ A change has two waits, and only the first holds back the next command:
    refuses that command as `invalidated` or `conflict`, and the coordinator runs it again
    on the new list if the message still offers it, also when that list no longer shows the
    message or a search has closed the list. A refusal returns only its own message.
+   Another save can also overtake a read the mailbox makes while it sends. The mailbox then
+   reads again and keeps sending, so the change neither fails nor waits for the next refresh.
+   A move to Spam, or a move or Undo that takes mail out of Spam or Trash, first asks the provider
+   for the message again. It leaves a Draft alone, and Not Spam, Move to Inbox and Undo of either
+   Spam change also leave mail that another client has moved.
    A move to another connection is the exception: it cannot queue behind the message's
    own unsent change, so its first wait also covers sending that change.
 
@@ -921,6 +926,12 @@ refreshing and reads other saved Inboxes for the badge. Each connection's
 progress uses the same [coverage and status](#saved-history-and-sync-status)
 as the window observing its worker.
 
+The coordinator also decides when [Drafts synchronize](../drafts.md#continuing-on-another-device),
+so both apps do it at the same times: on activation, each poll, a person's retry, a
+replaced runtime, and the move to the background. The apps only report those events.
+Opening Drafts asks the shared `DraftRepository` directly. A request made during a pass
+starts another after it, because suspension can make the running pass fail.
+
 A quarantined connection, whose Mail Profile is missing or being removed, keeps a
 worker that syncs, sends and takes push wakes, as the
 [ADR](../adr/profiles.md#replacement-connection-bound-routing-amendment--2026-10-17)
@@ -1075,7 +1086,9 @@ Each [All Mail step](../../native/mail-client/Sources/MailEngine/GmailHistory.sw
 lists 100 messages or folds changes into at most 20 existing segments.
 `GmailHistoryStore` uses the vault's existing encrypted segment commit and
 read operations. A lost revision race retries from the winning document at
-most twice. Windows share foreground refreshes. Background work yields to
+most twice. If other saves still come first, the step ends without a failure and
+the account runtime tries again after 2 seconds, doubling after each such step
+up to about a minute. Windows share foreground refreshes. Background work yields to
 refreshes and explicit body reads. Cancelling the last caller of a refresh or
 backfill step cancels its work, and the next one starts after that work ends.
 A caller cancelled while it waits in a queue leaves it at once. Identical body
@@ -2061,7 +2074,9 @@ folder and IMAP must support moves
 ([#845](https://github.com/unwired-dev/product/issues/845)).
 IMAP keeps a copied message pending while deletion of its source is uncertain.
 The initiating window receives a permanent refusal of either operation even
-if Search changed or closed before the next reconnect.
+if Search changed or closed before the next reconnect. The same goes for a
+refused move to another connection and for a refused Undo of any change
+([#4591](https://github.com/unwired-dev/product/issues/4591)).
 
 New Message in the Inbox requires its mailbox to support sending. A reader
 covering the list prefers its own mailbox. For receive-only mail it uses
