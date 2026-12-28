@@ -977,6 +977,54 @@
       #expect(await gmail.bodyRequests == requests + 1)
     }
 
+    // The mailbox comes back while Try Again still waits for a request that then fails.
+    @Test(.hangLimit) @MainActor func aReconnectDuringAFailingRetryLoadsMissingFiles() async throws
+    {
+      let gmail = Gmail(count: 1)
+      let (model, worker, observing) = try await reader(
+        of: gmail, opening: "1", transfer: ImageServer(image: Data())
+      ) {
+        let body = CachedBody(
+          version: 2, id: "1", text: "Hi", html: nil, excluded: nil, images: nil, attachments: nil,
+          headers: ActionHeaders([:]))
+        try await gmail.cache(
+          String(decoding: JSONEncoder().encode(body), as: UTF8.self), id: "1", protectedIDs: [],
+          revision: gmail.read().revision)
+        await gmail.failRequests(.unavailable)
+      }
+      defer { observing.cancel() }
+      let open = try #require(model.open)
+      try await waitUntil { open.body != nil }
+      await #expect(throws: MailboxFailure.unavailable) { try await worker.refresh() }
+      try await waitUntil { model.snapshot?.coverage.first?.syncFailure == .unavailable }
+      await gmail.supplyMessage(
+        """
+        {"id":"1","threadId":"conversation","payload":{"mimeType":"multipart/mixed","parts":[
+          {"mimeType":"text/plain","body":{"size":2,"data":"SGk"}},
+          {"mimeType":"application/pdf","filename":"plan.pdf","body":{"size":3,"attachmentId":"file"}}
+        ]}}
+        """)
+      let request = Gate()
+      defer { request.open() }
+      await gmail.beforeBody {
+        try await request.hold()
+        throw MailboxFailure.unavailable
+      }
+      model.loadAttachments(of: open)
+      await request.entered()
+      await gmail.failRequests(nil)
+      // Older mail would wait for the held read.
+      try await worker.refresh(allowBackfill: { false })
+      try await waitUntil {
+        model.snapshot?.coverage.first.map { $0.syncFailure == nil && !$0.refreshing } == true
+      }
+      #expect(open.loadingAttachments)
+      request.open()
+      try await waitUntil { !open.loadingAttachments }
+      #expect(model.attachmentFailure(of: open) == nil)
+      #expect(open.presentation?.attachments.map(\.name) == ["plan.pdf"])
+    }
+
     // #4465: received mail keeps no recipients in the list, so its line must not depend on a commit.
     // Mac reads the body alone, without a transfer.
     @Test(.hangLimit, arguments: [true, false])

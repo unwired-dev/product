@@ -335,8 +335,14 @@ private struct AttachmentNotice: View {
   private var colors: MailColors { MailColors(scheme: scheme) }
   private var imap: Bool { connection?.worker.provider == "imap" }
 
-  private var title: String {
-    catalog.text(message.loadingAttachments ? "attachment.listLoading" : "attachment.listFailed")
+  /// Both titles take their room, so the notice keeps its size where only one of them wraps.
+  private var title: some View {
+    ZStack(alignment: .topLeading) {
+      ForEach(["attachment.listFailed", "attachment.listLoading"], id: \.self) { key in
+        let shown = message.loadingAttachments == (key == "attachment.listLoading")
+        Text(catalog.text(key)).opacity(shown ? 1 : 0).accessibilityHidden(!shown)
+      }
+    }
   }
 
   var body: some View {
@@ -350,7 +356,7 @@ private struct AttachmentNotice: View {
           .overlay { if message.loadingAttachments { ProgressView().controlSize(.mini) } }
           .accessibilityHidden(true)
         // The glyphs stand at the bottom of a line this tight, so raise them to its middle.
-        Text(title).fontWeight(.medium).lineHeight(.multiple(factor: 1))
+        title.fontWeight(.medium).lineHeight(.multiple(factor: 1))
           .offset(y: -0.15 * titleLine)
           .accessibilityAddTraits(.isHeader)
       }
