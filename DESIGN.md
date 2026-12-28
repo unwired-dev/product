@@ -298,6 +298,9 @@ styles) so the file stays editable.
   its recipients, such as "to Mara, Jonas", and the body is Body 17/22, as the
   approved [iOS Thread](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2758-445)
   frame draws them.
+  In the Swift iPad and Mac readers a sender's address stays on one line. When
+  it does not fit beside the name and the date it shortens in the middle, never
+  with a hyphen; at accessibility text sizes it takes the line under the name.
   On iPhone the navigation bar's system Back returns to the list and shows the
   mailbox's unread count on a disk beside its chevron, as Mail does; Previous
   (`chevron.up`) and Next (`chevron.down`) share one glass capsule at the bar's
