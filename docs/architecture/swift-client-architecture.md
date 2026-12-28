@@ -1203,6 +1203,9 @@ that Settings icons keep their default size at the largest text size, on iPhone 
 The [editor accessibility test](../../apps/apple/Tests/PilotEditorAccessibilityTests.swift)
 runs on iPad only. It audits Delete in Signatures and New Template in Templates for touch
 size and contrast, in Light and Dark.
+The [form keyboard test](../../apps/apple/Tests/PilotFormKeyboardTests.swift) runs on iPad
+only, in landscape. It checks that every text field and button of Other IMAP Account and the
+new password form can be reached above the on-screen keyboard while it stays open.
 Run one test with `-only-testing:PilotReadingTests/<class>`, the
 [native validation guide](../agents/native-validation.md) and the simulator's
 UDID in `DEVICE_ID`.
