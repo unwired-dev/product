@@ -83,6 +83,9 @@ struct DeviceKeychain {
     await Items.settle()
   }
 
+  // Drops this process's copy, which misses what another Mac process wrote.
+  func forget() { items.forget(service) }
+
   fileprivate func load() {
     let epoch = items.epoch
     do {
@@ -215,6 +218,14 @@ extension DeviceKeychain {
       state.withLock { state in
         guard state.available, state.epoch == epoch else { return }
         state.complete.insert(service)
+      }
+    }
+
+    func forget(_ service: String) {
+      state.withLock { state in
+        state.items = state.items.filter { $0.key.service != service }
+        state.complete.remove(service)
+        state.epoch += 1
       }
     }
 
