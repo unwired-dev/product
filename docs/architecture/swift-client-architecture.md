@@ -2070,7 +2070,9 @@ folder and IMAP must support moves
 ([#845](https://github.com/unwired-dev/product/issues/845)).
 IMAP keeps a copied message pending while deletion of its source is uncertain.
 The initiating window receives a permanent refusal of either operation even
-if Search changed or closed before the next reconnect.
+if Search changed or closed before the next reconnect. The same goes for a
+refused move to another connection and for a refused Undo of any change
+([#4591](https://github.com/unwired-dev/product/issues/4591)).
 
 New Message in the Inbox requires its mailbox to support sending. A reader
 covering the list prefers its own mailbox. For receive-only mail it uses

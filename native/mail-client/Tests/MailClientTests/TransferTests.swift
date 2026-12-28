@@ -2,6 +2,7 @@ import Foundation
 import MailDomain
 @testable import MailEngine
 @testable import MailPresentation
+import Synchronization
 import Testing
 
 // A Gmail message moved into an iCloud folder of the same Profile. The bytes include a Latin-1
@@ -737,6 +738,62 @@ private func gmailDestination(account: String) async throws -> (Gmail, MailboxWo
   #expect(await gmail.state("900").contains("TRASH"))
 }
 
+// Undo restores the source and trashes the copy. Gmail is on either side and refuses its part once
+// the list has closed.
+@Test(arguments: [false, true])
+func refusedMoveUndoReportsItsMailbox(copyInGmail: Bool) async throws {
+  let account = UUID().uuidString
+  let gmail: Gmail, source: MailboxWorker, target: MailboxWorker
+  if copyInGmail {
+    (_, _, source) = try await icloudSource(account: account)
+    (gmail, target) = try await gmailDestination(account: account)
+  } else {
+    (gmail, source, _, target) = try await connections()
+  }
+  let window = try SearchCoordinator(
+    account: source.scope.account, profile: "personal", workers: [source], peers: [target])
+  try await window.select([try #require(try await window.project(.inboxes).rows.first).id])
+  _ = try await window.move(to: try #require(await window.moveTargets().last))
+  _ = try await window.reconnect()
+  let reports = Mutex([MailboxScope]())
+  let undone = try await window.undo { scope in reports.withLock { $0.append(scope) } }
+  await window.close()
+  await gmail.failWrite(GmailReply(status: 400, body: ""))
+  #expect(await window.send(undone).isEmpty)
+  #expect(reports.withLock { $0 } == [gmail.scope])
+}
+
+// Another client can delete the copy first. Undo then has nothing left to trash, so it succeeded.
+@Test(arguments: [false, true])
+func moveUndoWithoutItsCopyReportsNothing(copyInGmail: Bool) async throws {
+  let account = UUID().uuidString
+  let source: MailboxWorker, target: MailboxWorker
+  let delete: () async -> Void
+  if copyInGmail {
+    (_, _, source) = try await icloudSource(account: account)
+    let gmail: Gmail
+    (gmail, target) = try await gmailDestination(account: account)
+    delete = { await gmail.change(["900"], to: nil, event: "messagesDeleted") }
+  } else {
+    let icloud: IMAPFixture
+    (_, source, icloud, target) = try await connections()
+    delete = { await icloud.expunge(4, in: "Saved") }
+  }
+  let window = try SearchCoordinator(
+    account: source.scope.account, profile: "personal", workers: [source], peers: [target])
+  try await window.select([try #require(try await window.project(.inboxes).rows.first).id])
+  let folder = try #require(
+    await window.moveTargets().first { $0.folder == (copyInGmail ? "Label_1" : "Saved") })
+  _ = try await window.move(to: folder)
+  _ = try await window.reconnect()
+  let reports = Mutex([MailboxScope]())
+  let undone = try await window.undo { scope in reports.withLock { $0.append(scope) } }
+  await delete()
+  #expect(await window.send(undone).isEmpty)
+  #expect(await target.rejected != nil && reports.withLock { $0.isEmpty })
+  await window.close()
+}
+
 // Gmail already holds a message with the same Message-ID, so it could merge the import with it:
 // nothing is imported, the source stays and the window hears the refusal.
 @Test func gmailHoldingTheMessageIDRefusesTheMove() async throws {
@@ -1120,6 +1177,29 @@ private func gmailDestination(account: String) async throws -> (Gmail, MailboxWo
   #expect(!model.actionFailed && model.snapshot?.rows.isEmpty == true)
   let copy = try #require(await icloud.appended.first)
   #expect(await icloud.appended.count == 1 && copy.flags == [.seen])
+}
+
+// A search closes one list before it opens the next, so for a moment no list hears a refusal.
+@Test(.hangLimit) @MainActor func moveRefusedBetweenTwoListsIsReported() async throws {
+  let (gmail, source, icloud, target) = try await connections()
+  await gmail.supplyRaw("1", Data("From: pat@example.org\r\n\r\nbody\r\n".utf8))
+  let model = InboxModel(workers: [source], peers: [source, target])
+  let observing = Task { await model.observe(profile: "personal") }
+  defer { observing.cancel() }
+  try await waitUntil { model.snapshot?.rows.count == 1 }
+  let id = try #require(model.snapshot?.rows.first).id
+  let saved = try #require(await model.moveTargets(for: id).first { $0.folder == "Saved" })
+  let save = Gate()
+  defer { save.open() }
+  await gmail.duringCommit { try? await save.hold() }
+  model.move(id, to: saved)
+  await save.entered()
+  observing.cancel()
+  await observing.value
+  save.open()
+  try await waitUntil { model.actionFailed }
+  #expect(await icloud.appended.isEmpty)
+  #expect(await gmail.state("1").contains("INBOX"))
 }
 
 enum Unsent: CaseIterable { case unavailable, otherMessage, overtaken }
