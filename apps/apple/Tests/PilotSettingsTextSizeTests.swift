@@ -32,7 +32,7 @@ final class PilotSettingsTextSizeTests: XCTestCase {
     row.tap()
     let open = app.buttons["Verify…"]
     // A tap while Settings still opens can be lost.
-    if !open.waitForExistence(timeout: 5) { row.tap() }
+    if !open.waitForExistence(timeout: 5), row.exists, row.isHittable { row.tap() }
     XCTAssertTrue(open.waitForExistence(timeout: 10))
     open.tap()
     let field = app.textFields["Address"]
