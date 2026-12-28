@@ -688,7 +688,7 @@ extension PrivateInboxTests {
   }
 
   // Gmail names its retry deadline in the refusal, so the reader needs the whole answer.
-  @Test @MainActor func aRefusedSourceKeepsGmailsAnswer() async throws {
+  @Test @MainActor func aSourceIsDecodedAndARefusalKeepsGmailsAnswer() async throws {
     let keys = device()
     let account = "account-synthetic-product-subject"
     defer { remove(keys, accounts: [account]) }
@@ -712,6 +712,16 @@ extension PrivateInboxTests {
       _ = try await mailbox.source(id: "42")
     }
     #expect(refusal?.status == 429 && refusal?.body == body)
+    google.gmailResponse = (200, Data(#"{"id":"42","raw":"U3ViamVjdDogMQ0KDQo_"}"#.utf8))
+    #expect(try await mailbox.source(id: "42") == Data("Subject: 1\r\n\r\n?".utf8))
+    // Another message's answer, and one that was cut short.
+    await #expect(throws: PrivateInboxError.unavailable) {
+      _ = try await mailbox.source(id: "43")
+    }
+    google.gmailResponse = (200, Data(#"{"id":"42","raw":"U3ViamVj"#.utf8))
+    await #expect(throws: PrivateInboxError.unavailable) {
+      _ = try await mailbox.source(id: "42")
+    }
   }
 
   // A mailbox that is removed and added again keeps its connection identifier, but none of the
