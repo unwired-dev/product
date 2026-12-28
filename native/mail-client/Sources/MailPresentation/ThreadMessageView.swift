@@ -18,6 +18,7 @@ struct ThreadMessageView<Document: View>: View {
   @State private var bodyHeight: CGFloat?
   @AppStorage(MessageZoom.defaultKey) private var storedZoom = 100
   @Environment(\.colorScheme) private var scheme
+  @Environment(\.dynamicTypeSize) private var type
   private var colors: MailColors { MailColors(scheme: scheme) }
   private var opened: Bool { message === model.open }
   // Message Zoom acts on the open message. The others keep this device's zoom.
@@ -126,9 +127,14 @@ struct ThreadMessageView<Document: View>: View {
           .accessibilityHidden(true)
       }
       VStack(alignment: .leading, spacing: metadataSpacing) {
-        HStack {
+        identity {
+          // The address gives way before the name.
           Text(content.sender).fontWeight(.semibold)
-          if !compact { Text(content.address).foregroundStyle(colors.secondary) }
+            .lineLimit(oneLine ? 1 : nil).layoutPriority(1)
+          if !compact {
+            Text(content.address).foregroundStyle(colors.secondary)
+              .lineLimit(1).truncationMode(.middle)
+          }
         }
         .frame(minHeight: compact ? 22 : nil)
         if let addressLine {
@@ -140,9 +146,17 @@ struct ThreadMessageView<Document: View>: View {
       Spacer()
       Text(content.readerTime(catalog, short: compact))
         .font(caption).foregroundStyle(colors.secondary)
+        .lineLimit(oneLine ? 1 : nil).layoutPriority(oneLine ? 1 : 0)
     }
     .font(sender)
     .padding(.top, headerInsets.top).padding(.bottom, headerInsets.bottom)
+  }
+
+  private var oneLine: Bool { !compact && !type.isAccessibilitySize }
+  // At accessibility sizes the address takes the line under the name, as in the maintained iPad app.
+  private var identity: AnyLayout {
+    compact || oneLine
+      ? AnyLayout(HStackLayout()) : AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
   }
 
   private var addressLine: String? {
