@@ -48,7 +48,7 @@
       "jose": "^6.3.1",
       "react-i18next": "18.0.3",
       "fallow": "^3.55.0",
-      "oxfmt": "^0.82.0",
+      "oxfmt": "^0.84.0",
       "oxlint": "1.97.0",
       "parse5": "8.1.1",
       "pixelmatch": "8.0.0",
