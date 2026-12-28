@@ -2899,6 +2899,7 @@
         }
         .font(.footnote).lineHeight(.multiple(factor: (regular ? 16 : 18) / 13))
         .foregroundStyle(colors.secondary).padding(.horizontal, regular ? 0 : 16)
+        .padding(.bottom, regular ? 3 : 0)
       } extra: {
         Button(text("onboarding.back")) { dismiss() }
           .buttonStyle(QuietButton(colors: colors, regular: true))
