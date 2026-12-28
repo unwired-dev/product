@@ -41,12 +41,13 @@ final class PilotSettingsTextSizeTests: XCTestCase {
       sizes[name] = try inkSize(from: button.frame.midX - width / 2, width: width, in: button.frame)
     }
 
+    XCUIDevice.shared.orientation = .portrait
     app.launchArguments = language + size
     app.launch()
     defer { app.terminate() }
     try measure("New Message", width: 30)
     try measure("Filter", width: 30)
-    guard app.frame.width > 500 else { return sizes }
+    guard UIDevice.current.userInterfaceIdiom == .pad else { return sizes }
 
     app.terminate()
     app.launchArguments = language + size + ["-MobileFixture", "settings"]
