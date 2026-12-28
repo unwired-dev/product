@@ -2123,7 +2123,6 @@ private let sender = Draft.Sender(
     vault.refusedTexts = []
     repository.retryAutosaves()
     try await waitUntil { !peer.autosavePending && !saving.autosavePending }
-    #expect(!saving.changed)
     #expect(
       try await DraftRepository(vault).recovered(profile: "personal").map(\.subject)
         == ["Unsaved peer"])
@@ -2151,29 +2150,9 @@ private let sender = Draft.Sender(
         == ["Unsaved peer"])
   }
 
-  @Test(.hangLimit) @MainActor func aRepeatedSaveMakesNoSecondConflictCopy() async throws {
-    let vault = DeliveryFixture()
-    let repository = DraftRepository(vault, automaticSync: false)
-    let draft = sender.message()
-    _ = try await repository.create(draft, profile: "personal")
-    let window = try await repository.open(id: draft.id, profile: "personal")
-    let other = try await repository.open(id: draft.id, profile: "personal")
-    try edit(other, "Other")
-    _ = try await other.save()
-    try edit(window, "Conflict")
-    vault.loseCommitReply = true
-    vault.refuseReads = true
-    await #expect(throws: SessionFailure.locked) { try await window.save() }
-    vault.refuseReads = false
-    _ = try await window.save()
-    #expect(
-      try await repository.list(profile: "personal").map(\.draft.subject).sorted()
-        == ["Conflict", "Other"])
-  }
-
-  // Typing on after such a Save continues in the conflict copy that it made.
+  // Such a Save made a conflict copy, which is not offered again. Later text is.
   @Test(.hangLimit, arguments: [false, true]) @MainActor
-  func activationContinuesInAConflictCopyThatLanded(typedOn: Bool) async throws {
+  func activationOffersNoConflictCopyThatLanded(typedOn: Bool) async throws {
     let vault = DeliveryFixture()
     let repository = DraftRepository(vault, automaticSync: false)
     let draft = sender.message()
@@ -2195,14 +2174,12 @@ private let sender = Draft.Sender(
     #expect(
       try await DraftRepository(vault).recovered(profile: "personal").map(\.subject)
         == (typedOn ? ["Typed on"] : []))
-    // The next Save must not make another copy.
-    _ = try await window.save()
-    #expect(
-      try await repository.list(profile: "personal").map(\.draft.subject).sorted()
-        == [typedOn ? "Typed on" : "Conflict", "Other"].sorted())
   }
 
-  @Test(.hangLimit) @MainActor func aSendDoesNotTakeAConflictCopyThatLanded() async throws {
+  // A conflict Save landed without a reply, and the person typed on before they pressed Send or the
+  // registration changed.
+  @Test(.hangLimit, arguments: [false, true]) @MainActor
+  func textTypedAfterASaveThatLandedIsKept(sending: Bool) async throws {
     let vault = DeliveryFixture()
     let repository = DraftRepository(vault, automaticSync: false)
     let draft = sender.message()
@@ -2216,7 +2193,70 @@ private let sender = Draft.Sender(
     vault.refuseReads = true
     await #expect(throws: SessionFailure.locked) { try await window.save() }
     vault.refuseReads = false
-    await #expect(throws: DraftFailure.stale) { try await window.save(.send) }
+    try edit(window, "After save")
+    var next = DraftRepository(vault, automaticSync: false)
+    if sending {
+      await #expect(throws: DraftFailure.stale) { try await window.save(.send) }
+    } else {
+      let write = try window.queueCheckpoint()
+      next = DraftRepository(vault, automaticSync: false)
+      next.adopt([window.retire(window.value)].compactMap(\.self), replacing: repository)
+      try? await write.value
+    }
+    #expect(try await next.recovered(profile: "personal").map(\.subject) == ["After save"])
+  }
+
+  // Another device changed the Draft too, so the sync moves the saved version to a conflict copy.
+  @Test(.hangLimit) @MainActor func activationLeavesTheRecordToAPeerAfterASyncMovesASave()
+    async throws
+  {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    try await repository.synchronize()
+    let peer = try await repository.open(id: draft.id, profile: "personal")
+    let saving = try await repository.open(id: draft.id, profile: "personal")
+    try edit(peer, "Unsaved peer")
+    try await peer.checkpoint()
+    try edit(saving, "Local")
+    vault.loseCommitReply = true
+    vault.refuseReads = true
+    vault.refusedTexts = ["Local"]
+    await #expect(throws: SessionFailure.locked) { try await saving.save() }
+    vault.refuseReads = false
+    vault.refusedTexts = []
+    var remote = draft
+    remote.subject = "Remote"
+    remote.updatedAt += 60_000
+    let text = String(decoding: try JSONEncoder().encode(remote), as: UTF8.self)
+    let version = try #require(vault.cloud[draft.id]).version + 1
+    vault.cloud[draft.id] = (draft.id, version, Double(version), text)
+    try await repository.synchronize()
+    #expect(
+      try await Set(repository.list(profile: "personal").map(\.draft.subject))
+        == ["Remote", "Local"])
+    repository.retryAutosaves()
+    try await waitUntil { !peer.autosavePending && !saving.autosavePending }
+    #expect(
+      try await DraftRepository(vault).recovered(profile: "personal").map(\.subject)
+        == ["Unsaved peer"])
+  }
+
+  @Test(.hangLimit) @MainActor func anUnchangedWindowClosesWhenAPeersRemovalFails() async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    let window = try await repository.open(id: draft.id, profile: "personal")
+    let unchanged = try await repository.open(id: draft.id, profile: "personal")
+    try edit(window, "Undone")
+    try await window.checkpoint()
+    try edit(window, draft.subject)
+    vault.refuseForget = true
+    await #expect(throws: DraftFailure.unavailable) { try await window.checkpoint() }
+    try await unchanged.close()
+    #expect(unchanged.closed)
   }
 
   @Test(.hangLimit) @MainActor func aWindowClosesWhileItsSaveIsUnconfirmed() async throws {

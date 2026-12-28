@@ -429,9 +429,7 @@ struct Recovery: Codable {
     try edit.validate()
     readers[edit.id, default: PendingReads()].count += 1
     defer { finishRead(edit.id) }
-    var written: Draft?
-    let change = { [self] (document: inout DraftDocument) throws -> Draft in
-      written = nil
+    let (revision, saved) = try await update(saving: editor) { document -> Draft in
       guard edit.id == base.id, try vault.profile(edit.connection) == profile,
         try vault.profile(base.connection) == profile
       else { throw DraftFailure.stale }
@@ -446,7 +444,6 @@ struct Recovery: Codable {
         }
         if current.sameContent(as: base) {
           document.drafts[index] = edit
-          written = edit
           return edit
         }
       }
@@ -454,14 +451,7 @@ struct Recovery: Codable {
       guard policy != .send, !base.sameContent(as: edit) else { throw DraftFailure.stale }
       let copy = edit.copyForConflict()
       document.drafts.append(copy)
-      written = copy
       return copy
-    }
-    let revision: Int
-    let saved: Draft
-    do { (revision, saved) = try await update(saving: editor, change) } catch {
-      editor.unconfirmedSave = written
-      throw error
     }
     scheduleSync()
     return DraftRevision(
@@ -511,7 +501,8 @@ struct Recovery: Codable {
   }
 
   private func storeRecords(_ editor: DraftSession, in activation: Activation) async throws {
-    try await confirmSaves(for: editor)
+    // An edit that a Draft already has must not take the record from another window.
+    activation.refused += try await savedEdits(for: editor)
     try await storeRecord(of: editor.value.id, for: editor, in: activation)
     // After a move, the old record stays until the new one is stored.
     for id in records(heldBy: editor) where id != editor.value.id {
@@ -554,29 +545,34 @@ struct Recovery: Codable {
     guard let record = stored[id], neededOrders(of: record, id: id).isEmpty else { return }
     do { try await vault.forget(id: id, token: record.token) } catch {
       unconfirmed[id, default: []].append(record)
-      throw error
+      // Only a window that had this edit has to try again.
+      if record.holders.contains(where: { $0.editor.value === requester }) { throw error }
+      return
     }
     if stored[id]?.token == record.token { stored[id] = nil }
   }
 
-  /// Waits for the running changes, and finds out what a commit of this window can use up.
-  func confirmRecords(for editor: DraftSession) async throws {
-    try await serially { [self] in
-      try await confirmSaves(for: editor)
-      for id in unconfirmed.keys { await confirmRecord(of: id) }
+  /// The edits of failed Saves that reached storage. While nobody can tell, every such edit counts.
+  private func savedEdits(for requester: DraftSession) async throws -> [(
+    editor: DraftSession, order: Int
+  )] {
+    let failed = editors.compactMap(\.value).filter {
+      $0.hasEdit && $0.failedSave?.sameText(as: $0.value) == true
+    }.map { (editor: $0, order: $0.editOrder, edit: $0.value) }
+    guard !failed.isEmpty else { return [] }
+    var drafts: [Draft]?
+    do { drafts = try await read().document.drafts } catch {
+      if failed.contains(where: { $0.editor === requester }) { throw error }
     }
+    return failed.filter { edit in drafts?.contains { $0.sameText(as: edit.edit) } != false }
+      .map { ($0.editor, $0.order) }
   }
 
-  /// Finds out whether failed Saves reached the document. The edit of a window waits until then,
-  /// because it can be the saved version, which needs no record.
-  private func confirmSaves(for requester: DraftSession) async throws {
-    // A Save that fails during the read is not in this document yet.
-    let unconfirmed = editors.compactMap(\.value).filter { $0.unconfirmedSave != nil }
-    guard !unconfirmed.isEmpty else { return }
-    do {
-      let document = try await read().document
-      for editor in unconfirmed { editor.confirmSave(in: document) }
-    } catch  where requester.unconfirmedSave == nil || !requester.hasEdit {}
+  /// Waits for the running changes, and finds out what a commit of this window can use up.
+  func confirmRecords() async throws {
+    try await serially { [self] in
+      for id in unconfirmed.keys { await confirmRecord(of: id) }
+    }
   }
 
   /// Finds out which version the file holds after a failed change. It stays unconfirmed while the
@@ -621,7 +617,7 @@ struct Recovery: Codable {
   ) -> DraftSession? {
     editors.compactMap(\.value)
       .filter { editor in
-        editor.hasEdit && editor.unconfirmedSave == nil && editor.value.id == id
+        editor.hasEdit && editor.value.id == id
           && !tried.contains { $0.editor === editor && $0.order == editor.editOrder }
       }
       .max { $0.editOrder < $1.editOrder }
