@@ -1441,6 +1441,72 @@ private let sender = Draft.Sender(
         == [newer ? "Shared" : "Left"])
   }
 
+  // The window gets the record of a later edit while its earlier write, and the cleanup of an undone
+  // edit, still wait.
+  @Test(.hangLimit, arguments: [false, true]) @MainActor
+  func aWaitingWriteKeepsALaterRecord(_ undone: Bool) async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    let window = try await repository.open(id: draft.id, profile: "personal")
+    let other = try await repository.open(id: draft.id, profile: "personal")
+    vault.journalFailures = [SessionFailure.locked]
+    try edit(window, "Older")
+    try? await window.checkpoint()
+    try edit(other, "Shared")
+    try await other.checkpoint()
+    try edit(other, draft.subject)
+    var started = false
+    var finish = false
+    let slow = Task {
+      try await repository.serially {
+        started = true
+        try await waitUntil { finish }
+      }
+    }
+    try await waitUntil { started }
+    repository.retryAutosaves()
+    if undone {
+      try edit(window, draft.subject)
+      try window.queueCheckpoint()
+    }
+    try edit(window, "Shared")
+    try await other.checkpoint()
+    finish = true
+    try await slow.value
+    await window.settle()
+    #expect(
+      try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Shared"])
+  }
+
+  @Test(.hangLimit) @MainActor func aCleanupKeepsARecordThatArrivesDuringIt() async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    let window = try await repository.open(id: draft.id, profile: "personal")
+    let other = try await repository.open(id: draft.id, profile: "personal")
+    try edit(window, "Old")
+    try await window.checkpoint()
+    vault.refuseForget = true
+    try edit(window, draft.subject)
+    try? await window.checkpoint()
+    vault.refuseForget = false
+    try edit(other, "Shared")
+    try await other.checkpoint()
+    try edit(other, draft.subject)
+    vault.beforeForget = {
+      try edit(window, "Shared")
+      try await other.checkpoint()
+    }
+    repository.retryAutosaves()
+    await window.settle()
+    #expect(vault.beforeForget == nil)
+    #expect(
+      try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Shared"])
+  }
+
   // A refused Save keeps its edit for recovery, after activation has stored a newer one.
   @Test(.hangLimit) @MainActor func activationKeepsTheNewestEditFromARefusedSave() async throws {
     let vault = DeliveryFixture()

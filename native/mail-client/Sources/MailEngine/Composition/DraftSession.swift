@@ -136,9 +136,7 @@ public struct UnsavedDraft {
     let changed = !edit.sameContent(as: base)
     if changed {
       let written = try await repository.serially { [self] in
-        guard !repository.hasNewerEdit(in: edit.id, than: order, besides: self) else {
-          return false
-        }
+        guard !repository.hasNewerEdit(in: edit.id, than: order) else { return false }
         let token = try await repository.journal(
           edit, base: base, profile: profile, order: order)
         checkpoints.removeAll { $0.version.id == edit.id }
@@ -151,9 +149,9 @@ public struct UnsavedDraft {
     // A move during this write still needs the old record until its replacement is durable.
     guard value.id == edit.id else { return }
     if changed {
-      try? await clearCheckpoints(keeping: edit.id)
+      try? await clearCheckpoints(keeping: edit.id, through: order)
     } else {
-      try await clearCheckpoints()
+      try await clearCheckpoints(through: order)
     }
   }
 
@@ -172,8 +170,12 @@ public struct UnsavedDraft {
     value.sameContent(as: version) ? editOrder : checkpoints.last?.order ?? editOrder
   }
 
-  private func clearCheckpoints(keeping current: Draft.ID? = nil) async throws {
-    while let checkpoint = checkpoints.first(where: { $0.version.id != current }) {
+  // Another window can hand over its record for a later edit while this waits.
+  private func clearCheckpoints(keeping current: Draft.ID? = nil, through order: Int = .max)
+    async throws
+  {
+    for checkpoint in checkpoints
+    where checkpoint.version.id != current && checkpoint.order <= order {
       let id = checkpoint.version.id
       if let peer = repository.otherEditor(of: id, besides: self, holding: checkpoint.version) {
         // Only a peer with this unsaved correction needs the record. Keep its own write last.

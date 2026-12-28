@@ -447,14 +447,14 @@ struct Recovery: Codable {
     return try await task.value
   }
 
-  /// Whether the record has an unsaved edit of another window that is newer than `order`.
-  func hasNewerEdit(in id: Draft.ID, than order: Int, besides editor: DraftSession) -> Bool {
+  /// Whether the record has an unsaved edit that is newer than `order`.
+  func hasNewerEdit(in id: Draft.ID, than order: Int) -> Bool {
     guard let record = journaled[id], record.order > order else { return false }
     let holders = editors.compactMap(\.value).filter {
       !$0.closed && $0.hasCheckpoint(record.token)
     }
     // The record of a window that is gone is the only copy of its edit.
-    return holders.isEmpty || holders.contains { $0 !== editor && $0.changed }
+    return holders.isEmpty || holders.contains(where: \.changed)
   }
 
   func nextEditOrder() -> Int {
