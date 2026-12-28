@@ -1488,10 +1488,13 @@ private let sender = Draft.Sender(
     try? await second.checkpoint()
     vault.refusedTexts = []
     try edit(first, first.base.subject)
+    // The editor has the text already. It reports only a change that the retry did not collect.
+    let report = { if first.value.subject != "Shared" { try? edit(first, "Shared") } }
+    first.collectText = report
     let retry = Task { try await first.retryAutosave() }
     // Shorter than an autosave takes.
     try await Task.sleep(for: .seconds(0.5))
-    try edit(first, "Shared")
+    report()
     try await retry.value
     // Longer than an autosave takes.
     try await Task.sleep(for: .seconds(2.5))
