@@ -233,7 +233,6 @@ public final class RemoteImageHost: NSObject, WKScriptMessageHandler {
       image.className = slot.dataset.class ?? '';
       image.style.cssText = slot.dataset.style ?? '';
       image.style.maxWidth ||= '100%';
-      if (slot.dataset.width) image.style.width ||= slot.dataset.width + 'px';
       image.src = source;
       await image.decode();
       const replace = () => {

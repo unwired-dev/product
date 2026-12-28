@@ -29,7 +29,9 @@ import Testing
   #expect(rich.document.contains(#"<a data-link="0"><b>Bank</b><small"#))
   #expect(rich.document.contains(#"<span data-remote="0">Photo</span>"#))
   #expect(
-    rich.document.contains(#"<span data-remote="1" data-width="600" data-height="180"></span>"#))
+    rich.document.contains(
+      #"<span data-remote="1" data-width="600" data-height="180" data-style="width: 600px"></span>"#
+    ))
   for forbidden in ["<img", "href=", "src=", "example", "secret", "bad()", "42"] {
     #expect(!rich.document.contains(forbidden))
   }
@@ -211,6 +213,10 @@ func aMissingImagesDescriptionReadsAsItsLinkLabel(alt: String, text: String) thr
   "<div style='font-size:0;font:16px inherit'>Secret</div>",
   "<div style='font-size:0;font:16pxArial'>Secret</div>",
   "<div style='font-size:0;font:italic italic 16px Arial'>Secret</div>",
+  "<div style='font-size:0;font:16px&#11;Arial'>Secret</div>",
+  "<div style='font-size:0;font:16px&nbsp;Arial'>Secret</div>",
+  "<div style='font-size:0;font:bold&nbsp;16px Arial'>Secret</div>",
+  "<div style='font-size:0;font:16px &quot;A\nB&quot;'>Secret</div>",
 ])
 func aHiddenMessageStaysHidden(html: String) {
   let body = readerBody(html: html, text: nil)
@@ -224,6 +230,7 @@ func aHiddenMessageStaysHidden(html: String) {
   ("font:0px Arial", "font-size:0;font:16px Arial", "font-size: 0px"),
   ("font:0px Arial", "font:bold 16px/1.5 Arial", "font-size: 0px"),
   ("font:0px Arial", "font:italic 700 16px / 1.5 &quot;A B&quot;,\n serif", "font-size: 0px"),
+  ("font:0px A&nbsp;B", "font:16px A&nbsp;B", "font-size: 0px"),
   ("font:0px Arial", "font:initial", "font-size: 0px"),
 ])
 func aHiddenBodyShowsWhatTheSenderShowsAgain(hiding: String, shown: String, box: String) throws {
@@ -246,8 +253,9 @@ func aHiddenBodyShowsWhatTheSenderShowsAgain(hiding: String, shown: String, box:
 
 @Test(arguments: [
   ("width='50%'", "width: 50%"), ("width='50%' style='width:80px'", "width: 80px"),
-  ("style='max-width:200px'", "max-width: 200px; width: auto"),
-  ("width='40' style='max-width:200px'", "max-width: 200px"),
+  ("style='max-width:200px'", "max-width: 200px"),
+  ("width='40' style='max-width:200px'", "max-width: 200px; width: 40px"),
+  ("width='1' height='100' style='max-width:200px'", "max-width: 200px; width: 1px"),
 ])
 func aRemoteImageKeepsItsOwnWidth(attributes: String, css: String) throws {
   let html = "<img \(attributes) src='https://example.org/a'>"

@@ -987,15 +987,12 @@ private struct Walker {
       }
       // The app styles the image itself once it loads it.
       var shown = finalStyle(id, style)
-      if shown.retained["width"] == nil {
-        let width = node.attribute("width")?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let number = CSSNumber(pixelLength(width))
-        if let number, number.unit == "%", number.amount > 0 {
-          shown.override([("width", width)])
-        } else if number?.unit != "px", shown.retained["max-width"] != nil {
-          // A maximum sizes the placeholder, not the image.
-          shown.override([("width", "auto")])
-        }
+      if shown.retained["width"] == nil,
+        let width = node.attribute("width")?.trimmingCharacters(in: .whitespacesAndNewlines),
+        let number = CSSNumber(pixelLength(width)), ["%", "px"].contains(number.unit),
+        number.amount > 0, number.amount <= 99_999
+      {
+        shown.override([("width", css(number.amount) + number.unit)])
       }
       if !shown.retained.entries.isEmpty {
         write(" data-style=\"\(attributeQuoted(shown.retained.css))\"", styling: true)

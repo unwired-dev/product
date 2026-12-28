@@ -98,6 +98,15 @@ public final class MessageLayout: NSObject, WKScriptMessageHandlerWithReply {
         }
         return { image, element };
       };
+      // Right-to-left content reaches out on the left, where nothing scrolls.
+      const reach = () => {
+        let left = 0;
+        for (const element of body.querySelectorAll('*')) {
+          left = Math.min(left, element.getBoundingClientRect().left + scrollX);
+        }
+        if (left > -1) left = 0;
+        return { left, width: root.scrollWidth - left };
+      };
       const layout = (top) => {
         const { mark, image, element } = top > 0 ? find(top + 1, 1) : {};
         // A wrapping container can grow below its image when the text reflows.
@@ -111,12 +120,13 @@ public final class MessageLayout: NSObject, WKScriptMessageHandlerWithReply {
         root.style.overflowY = 'hidden';
         root.style.height = '0';
         body.style.display = 'flow-root';
-        if (fit && root.scrollWidth > root.clientWidth) {
+        if (fit && reach().width > root.clientWidth) {
           body.style.width = 'fit-content';
           body.style.minWidth = '100%';
-          const ratio = root.clientWidth / root.scrollWidth;
+          const { left, width } = reach();
           body.style.transformOrigin = 'top left';
-          body.style.transform = 'scale(' + ratio + ')';
+          body.style.transform =
+            'scale(' + root.clientWidth / width + ') translateX(' + -left / scale + 'px)';
         }
         if (!before) return 0;
         const after = anchor.getBoundingClientRect();
@@ -124,20 +134,21 @@ public final class MessageLayout: NSObject, WKScriptMessageHandlerWithReply {
         return after.top - before.top + fraction * (after.height - before.height);
       };
       // The last paragraph's margin belongs to the reader's own spacing.
+      // Only layout knows which margins take room, so measure without them.
       const height = () => {
-        let last = body, margin = 0, beside = 0;
-        // A cell or another element beside the last one can reach further down.
+        const margins = [];
+        let last = body;
         while ((last = last.lastElementChild) && !last.nextSibling?.textContent.trim()) {
-          margin = Math.max(margin, parseFloat(getComputedStyle(last).marginBottom) || 0);
+          margins.push([last, last.getAttribute('style')]);
+          last.style.setProperty('margin-bottom', '0', 'important');
           if (last.tagName === 'TABLE') break;
-          for (const other of last.parentElement.children) {
-            if (other !== last) beside = Math.max(beside, other.getBoundingClientRect().bottom);
-          }
         }
-        const box = body.getBoundingClientRect();
-        const bar = window.innerHeight - root.clientHeight;
-        const end = box.bottom - margin * (box.width / body.offsetWidth || 1);
-        return Math.max(1, end, beside) + bar;
+        const end = body.getBoundingClientRect().bottom;
+        for (const [element, style] of margins) {
+          if (style === null) element.removeAttribute('style');
+          else element.setAttribute('style', style);
+        }
+        return Math.max(1, end) + window.innerHeight - root.clientHeight;
       };
       const report = (moved) => {
         const size = height();

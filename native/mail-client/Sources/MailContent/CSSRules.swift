@@ -239,13 +239,16 @@ private let systemFonts: Set = [
 /// The size in a `font` shorthand WebKit accepts. A doubtful one counts as invalid, so it cannot
 /// show text again that another declaration hides.
 private func shorthandSize(_ font: String) -> String? {
-  let lower = cssWords(font.lowercased()).joined(separator: " ")
+  // Regex `\s` also takes the spaces that CSS reads as part of a word.
+  let lower = font.lowercased().trimmingCharacters(in: cssSpaces)
   if isWideKeyword(lower) { return lower }
   if systemFonts.contains(lower) { return "medium" }
   var rest = lower[...]
   var groups = Set<Int>()
   var prefixes = 0
-  while let match = rest.prefixMatch(of: #/([a-z0-9.+-]+)\s+/#) {
+  while let match = rest.prefixMatch(
+    of: #/([a-z0-9.+-]+)[ \t\n\r\f]+/#.matchingSemantics(.unicodeScalar))
+  {
     let word = String(match.1)
     let isWeight = Double(word).map { (1...1000).contains($0) } ?? false
     if word != "normal" {
@@ -257,7 +260,9 @@ private func shorthandSize(_ font: String) -> String? {
     prefixes += 1
     rest = rest[match.range.upperBound...]
   }
-  let sizeAndFamily = #/([^\s\/"',]+)(?:\s*\/\s*([^\s\/"',]+))?(?:\s+|(?=["']))(.+)/#
+  let sizeAndFamily =
+    #/([^ \t\n\r\f\/"',]+)(?:[ \t\n\r\f]*\/[ \t\n\r\f]*([^ \t\n\r\f\/"',]+))?(?:[ \t\n\r\f]+|(?=["']))(.+)/#
+    .matchingSemantics(.unicodeScalar).dotMatchesNewlines()
   guard prefixes <= 4, let match = rest.wholeMatch(of: sizeAndFamily) else { return nil }
   let size = String(match.1)
   let line = match.2.map(String.init)
@@ -271,7 +276,8 @@ private func shorthandSize(_ font: String) -> String? {
 /// Names in quotes, or as words that start like a name, between commas.
 private func isFontFamily(_ value: Substring) -> Bool {
   let name =
-    #/\s*(?:"[^"]*"|'[^']*'|(-?[a-z_\u{80}-\u{10FFFF}][-\w\u{80}-\u{10FFFF}]*(?:\s+-?[a-z_\u{80}-\u{10FFFF}][-\w\u{80}-\u{10FFFF}]*)*))\s*/#
+    #/[ \t\n\r\f]*(?:"[^"\n\r\f]*"|'[^'\n\r\f]*'|(-?[a-z_\u{80}-\u{10FFFF}][-a-z0-9_\u{80}-\u{10FFFF}]*(?:[ \t\n\r\f]+-?[a-z_\u{80}-\u{10FFFF}][-a-z0-9_\u{80}-\u{10FFFF}]*)*))[ \t\n\r\f]*/#
+    .matchingSemantics(.unicodeScalar)
   var rest = value
   while let match = rest.prefixMatch(of: name) {
     if let words = match.1, isWideKeyword(String(words)) || words == "default" { return false }

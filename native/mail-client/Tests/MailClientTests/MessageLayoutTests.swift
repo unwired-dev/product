@@ -99,6 +99,46 @@
     #expect(Double(page.view.frame.height) >= (try #require(end)))
   }
 
+  // Only a margin that takes room at the end belongs to the reader's own spacing.
+  @Test(
+    .hangLimit,
+    arguments: [
+      "<a href='https://example.org/' style='margin-bottom:100px'>View invoice</a>",
+      "<div style='min-height:60px'><p style='margin-bottom:100px'>View invoice</p></div>",
+      "<div style='display:table-cell;margin-bottom:100px'>View invoice</div>",
+    ]) @MainActor
+  func messageShowsTheWholeOfItsLastLine(html: String) async throws {
+    let page = try await Page(html)
+    try await page.apply(scale: 1, fitWide: true)
+    let end =
+      try await page.run(
+        """
+        const range = document.createRange();
+        range.selectNodeContents(document.body);
+        return range.getBoundingClientRect().bottom;
+        """) as? Double
+    #expect(try #require(end) > 10 && Double(page.view.frame.height) >= (try #require(end)))
+  }
+
+  @Test(.hangLimit, arguments: [1, 2]) @MainActor
+  func messageFitsWideRightToLeftContent(scale: Double) async throws {
+    let page = try await Page(
+      """
+      <div dir="rtl"><div style="width:300px;padding-right:300px;margin-right:40px">Invoice</div>
+      <div style="width:300px"><div style="width:300px;padding-right:300px">Total</div></div></div>
+      """)
+    try await page.apply(scale: scale, fitWide: true)
+    let edges =
+      try await page.run(
+        """
+        const boxes = [...document.querySelectorAll('div')].map((box) => box.getBoundingClientRect());
+        return [Math.min(...boxes.map((box) => box.left)), Math.max(...boxes.map((box) => box.right)),
+          document.documentElement.clientWidth];
+        """) as? [Double]
+    let found = try #require(edges)
+    #expect(found[0] >= -1 && found[0] <= 2 && found[1] <= found[2] + 1)
+  }
+
   @Test(.hangLimit, arguments: [false, true]) @MainActor
   func messageZoomHoldsWrappedText(direct: Bool) async throws {
     let paragraph = (1...180).map { "Lisbon stop \($0)" }.joined(separator: " ")
