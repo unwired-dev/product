@@ -175,6 +175,21 @@ extension InterfaceCatalog {
     func updateUIView(_ uiView: UIView, context: Context) {}
   }
 
+  private struct NoticeAlert: ViewModifier {
+    @Binding var notice: String?
+    let catalog: InterfaceCatalog
+    let undo: (() -> Void)?
+
+    func body(content: Content) -> some View {
+      content.alert(
+        notice ?? "", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })
+      ) {
+        if let undo { Button(catalog.text("native.undo"), action: undo) }
+        Button(catalog.text("common.ok")) {}
+      }
+    }
+  }
+
   struct MobileMessageActions: View {
     let scene: MobileScene
     let reader: MessageReader
@@ -184,6 +199,7 @@ extension InterfaceCatalog {
     @Environment(\.colorScheme) private var scheme
     @State private var busy = false
     @State private var notice: String?
+    @State private var secondAlert = false
     @State private var confirm = false
     @State private var request: OutboxEntry?
 
@@ -284,37 +300,51 @@ extension InterfaceCatalog {
                 && scene.inbox.presentation === reader
             }
             switch result {
-            case .sent: notice = scene.catalog.text("unsubscribe.requestSent")
+            case .sent: show(scene.catalog.text("unsubscribe.requestSent"))
             case .waiting(let entry):
               request = entry
-              notice = scene.catalog.text("unsubscribe.requestWaiting")
+              show(scene.catalog.text("unsubscribe.requestWaiting"))
             case .cancelled: break
-            case .uncertain: notice = scene.catalog.text("unsubscribe.requestUncertain")
+            case .uncertain: show(scene.catalog.text("unsubscribe.requestUncertain"))
             case .failed, .receiveOnly:
-              notice = scene.catalog.text("unsubscribe.requestFailed")
+              show(scene.catalog.text("unsubscribe.requestFailed"))
             }
           }
         }
       } message: {
         Text(confirmation)
       }
-      .alert(
-        notice ?? "", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })
-      ) {
-        if let entry = request, entry.state == .waiting {
-          Button(scene.catalog.text("native.undo")) {
-            perform {
-              do {
-                try await scene.outbox?.undoRequest(entry, profile: scene.connection.profile)
-              } catch {
-                // Until the request is sent, a failed Undo can be tried again.
-                if Date.now.timeIntervalSince1970 < entry.sendAt / 1000 { request = entry }
-                throw error
-              }
-            }
+      .modifier(NoticeAlert(notice: shown(second: false), catalog: scene.catalog, undo: undo))
+      .modifier(NoticeAlert(notice: shown(second: true), catalog: scene.catalog, undo: undo))
+    }
+
+    /// Two alerts take turns. An action of one alert can fail before SwiftUI draws that alert
+    /// closed, and an alert that closes and opens in one update stays closed.
+    private func show(_ text: String) {
+      secondAlert.toggle()
+      notice = text
+    }
+
+    private func shown(second: Bool) -> Binding<String?> {
+      Binding {
+        secondAlert == second ? notice : nil
+      } set: {
+        if secondAlert == second { notice = $0 }
+      }
+    }
+
+    private var undo: (() -> Void)? {
+      guard let entry = request, entry.state == .waiting else { return nil }
+      return {
+        perform {
+          do {
+            try await scene.outbox?.undoRequest(entry, profile: scene.connection.profile)
+          } catch {
+            // Until the request is sent, a failed Undo can be tried again.
+            if Date.now.timeIntervalSince1970 < entry.sendAt / 1000 { request = entry }
+            throw error
           }
         }
-        Button(scene.catalog.text("common.ok")) { request = nil }
       }
     }
 
@@ -361,7 +391,7 @@ extension InterfaceCatalog {
         defer { busy = false }
         do { try await action() } catch {
           if scene.inbox.presentation === reader {
-            notice = failure ?? scene.catalog.text("message.actionFailed")
+            show(failure ?? scene.catalog.text("message.actionFailed"))
           }
         }
       }
