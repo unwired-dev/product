@@ -1022,6 +1022,8 @@ struct InboxFilter: Equatable {
     editingFilters = false
     guard let composer else { show(route); return }
     guard pending == nil, !composer.busy, !composer.question else { return }
+    // The list can load while the composer closes, and must not open an earlier destination.
+    cancelReveal()
     pending = route
     Task {
       await composer.perform(.close)

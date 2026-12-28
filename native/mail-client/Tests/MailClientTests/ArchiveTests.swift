@@ -856,8 +856,11 @@
   }
 
   // Go to Inbox can come before the first snapshot, when the notification has started no lookup.
-  @Test(.hangLimit, arguments: [false, true]) @MainActor
-  func navigationBeforeTheFirstSnapshotEndsANotification(superseded: Bool) async throws {
+  // From a composer, it waits for the composer to close.
+  @Test(.hangLimit, arguments: [(false, false), (true, false), (true, true)]) @MainActor
+  func navigationBeforeTheFirstSnapshotEndsANotification(
+    superseded: Bool, composing: Bool
+  ) async throws {
     let store = Gmail(count: 3)
     let worker = await store.worker()
     try await worker.refresh()
@@ -870,6 +873,11 @@
     scene.receive(
       .message(
         account: "account", connection: store.scope.connection.id, epoch: "1", message: "2"))
+    if composing {
+      scene.open()
+      try await waitUntil { !scene.opening }
+      try #require(scene.composer).editor.mount()
+    }
     if superseded { scene.navigate(.inbox) }
     #expect(scene.inbox === inbox && inbox.snapshot == nil && scene.revealTask == nil)
     let observing = Task { await inbox.observe(profile: "personal") }
@@ -878,6 +886,10 @@
     scene.loaded()
     #expect(inbox.selection?.message == (superseded ? nil : "2"))
     #expect(!scene.failure && scene.revealTask == nil)
+    if composing {
+      try await waitUntil { scene.composer?.closed != false }
+      scene.finishNavigation()
+    }
     // A message the person opens is read, so the superseded one had its chance to be.
     if superseded { inbox.select(inbox.snapshot?.rows.first { $0.message.id == "1" }?.id) }
     let opened = superseded ? "1" : "2"
