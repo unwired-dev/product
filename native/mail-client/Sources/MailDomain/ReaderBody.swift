@@ -2,6 +2,8 @@
 public struct ReaderBody: Sendable {
   public let plainText: String
   public let rich: Rich?
+  /// The names in To and Cc, or the address of a recipient without a readable name.
+  package var recipients: (to: [String], cc: [String])?
 
   public struct Rich: Sendable {
     public let document: String

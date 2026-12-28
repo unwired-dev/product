@@ -217,6 +217,36 @@ func theMobileOutboxAsksBeforeItRepeatsAnUncertainMessage(_ action: Outgoing.Act
   #expect(scene.destination == .allInboxes)
 }
 
+@Test(.hangLimit) @MainActor func aTryAgainThatFindsItsMessageGoneReachesOtherWindows()
+  async throws
+{
+  let windows = OutboxWindows()
+  try await windows.send(into: .tooLarge)
+  // A sync would make the windows read again later.
+  let outbox = OutboxProcessor(
+    DraftRepository(windows.vault, automaticSync: false), delivery: windows.vault,
+    now: { windows.vault.time })
+  let runtime = RefreshCoordinator(
+    outbox: outbox, workers: [], hold: { _ in false }, release: {}, route: { _ in nil },
+    reconcile: { _ in })
+  runtime.outgoingChanged = { windows.scenes.outgoingChanged() }
+  defer { runtime.retire() }
+  let (scene, other) = try await windows.open(outbox)
+  scene.navigate(.outbox)
+  let entry = try #require(other.entries.first)
+  windows.vault.beforeRead = {
+    try await outbox.delete(entry, profile: "personal")
+    try await waitUntil { other.entries.isEmpty }
+    // Try Again may still bring a message back, so the window waits.
+    #expect(scene.shownOutbox === other)
+  }
+  await #expect(throws: DraftFailure.stale) {
+    try await outbox.retry(entry, profile: "personal")
+  }
+  try await waitUntil { scene.shownOutbox == nil }
+  #expect(scene.destination == .allInboxes)
+}
+
 @Test(.hangLimit) @MainActor func everyMobileWindowFollowsTheOutbox() async throws {
   let windows = OutboxWindows()
   try await windows.send(into: .tooLarge)

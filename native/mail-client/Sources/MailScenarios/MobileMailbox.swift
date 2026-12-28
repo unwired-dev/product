@@ -87,13 +87,12 @@ public enum MobileMailbox: String, Sendable {
         default: "sender\(example.rawValue)@example.test"
         }
       let single = sample == .reading || example == .lena
-      let to = "Mara Novak <\(address)>" + (single ? "" : ", Jonas Weber <jonas@example.test>")
+      let mara = example == .lena && !tablet ? "Mara" : "Mara Novak"
+      let to = "\(mara) <\(address)>" + (single ? "" : ", Jonas Weber <jonas@example.test>")
       rows.append([
         "id": id, "threadId": ana ? "original" : id, "sender": sender,
         "address": from,
         "subject": subject ?? title,
-        "recipients": single
-          ? [example == .lena && !tablet ? "Mara" : "Mara Novak"] : ["Mara Novak", "Jonas Weber"],
         "preview": text,
         "receivedAt": date.ISO8601Format(), "unread": !read,
         "labels": read ? ["INBOX"] : ["INBOX", "UNREAD"],
