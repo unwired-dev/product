@@ -33,6 +33,7 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   private(set) var labelReads = 0
   private(set) var profileReads = 0
   private(set) var pages = [Int]()
+  private(set) var pageTimes = [ContinuousClock.Instant]()
   private(set) var effects = 0
   private(set) var requests = 0
   private(set) var mailboxReads = 0
@@ -426,6 +427,7 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
       let start = try number(token ?? "0")
       if label == nil {
         pages.append(start)
+        pageTimes.append(.now)
         let action = onPage
         onPage = nil
         await action?()

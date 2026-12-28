@@ -1235,13 +1235,14 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
     retryDelay: .milliseconds(100))
   defer { runtime.retire() }
   await runtime.resumeDelivery(foreground: true)
-  let started = ContinuousClock.now
   await runtime.retry(id)
   #expect(runtime.progress[id]?.syncFailure == nil && runtime.progress[id]?.paused == false)
   try await waitUntil { await worker.savedInbox().coverage.complete }
-  // The runtime waited after two steps, the second time for longer.
-  #expect(ContinuousClock.now - started >= .milliseconds(300))
   #expect(await store.pages == Array(repeating: 0, count: 11) + [100, 200])
+  // The runtime's two failed steps end with requests 5 and 8. It waits longer after the second.
+  let times = await store.pageTimes
+  #expect(times[6] - times[5] >= .milliseconds(100))
+  #expect(times[9] - times[8] >= .milliseconds(200))
   #expect(await worker.savedInbox().coverage.downloaded == 250)
   #expect(await worker.reportedFailure == nil)
 }
