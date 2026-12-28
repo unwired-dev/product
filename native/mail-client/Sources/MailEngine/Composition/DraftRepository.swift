@@ -558,7 +558,6 @@ struct Recovery: Codable {
     guard token != stored[id]?.token else { return }
     stored[id] = changes.last { $0.version.sameContent(as: file.version) }
     stored[id]?.token = token
-    stored[id]?.claimed = false
   }
 
   private func newestEditor(

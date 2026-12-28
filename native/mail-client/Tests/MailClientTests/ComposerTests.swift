@@ -2045,6 +2045,29 @@ private let sender = Draft.Sender(
     #expect(vault.recovery.isEmpty)
   }
 
+  // Nobody could read whether storage took the closed window's edit.
+  @Test(.hangLimit) @MainActor func aClosedEditWithoutAReplyDoesNotBlockAnOlderOne() async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    let older = try await repository.open(id: draft.id, profile: "personal")
+    var newer: DraftSession? = try await repository.open(id: draft.id, profile: "personal")
+    try edit(older, "Older")
+    vault.refuseRecoveries = true
+    vault.loseRecordReply = true
+    try edit(#require(newer), "Closed")
+    try? await newer?.checkpoint()
+    try await newer?.close()
+    weak let closed = newer
+    newer = nil
+    try await waitUntil { closed == nil }
+    try await older.checkpoint()
+    vault.refuseRecoveries = false
+    #expect(
+      try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Older"])
+  }
+
   // The first record of a Draft is written without a reply, and the window undoes its edit.
   @Test(.hangLimit) @MainActor func aFirstRecordWithoutAReplyIsRemovedWithItsEdit() async throws {
     let vault = DeliveryFixture()
@@ -2107,9 +2130,12 @@ private let sender = Draft.Sender(
       removing = true
       try await Task.sleep(for: .milliseconds(200))
     }
-    vault.beforeRead = { try await waitUntil { removing } }
-    let close = Task { try await window.close(.empty) }
     // Without the wait, the record arrives after the Close has looked for it.
+    vault.beforeCommit = {
+      finish = true
+      try await waitUntil { removing }
+    }
+    let close = Task { try await window.close(.empty) }
     for _ in 0..<100 { await Task.yield() }
     finish = true
     try await write.value
