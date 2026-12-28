@@ -413,7 +413,13 @@ struct Recovery: Codable {
     let open = editors.compactMap(\.value).filter { !$0.closed }
     // A pending autosave keeps its place, so that it cannot follow a newer edit of another window.
     let idle = open.filter { !$0.autosavePending }
-    for editor in open { editor.collectText?() }
+    for editor in open {
+      // Nothing dates text that only the editor holds, so it must not pass another window's edit.
+      let edited = open.contains {
+        $0 !== editor && $0.changed && $0.value.id == editor.value.id
+      }
+      if !edited { editor.collectText?() }
+    }
     // Windows on the same Draft share one recovery record, so an older edit must not replace it.
     let newest = Dictionary(open.filter(\.changed).map { ($0.value.id, $0) }) {
       $1.value.updatedAt < $0.value.updatedAt ? $0 : $1

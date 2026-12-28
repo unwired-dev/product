@@ -1046,7 +1046,8 @@ private let sender = Draft.Sender(
     vault.journalFailures = [SessionFailure.locked, SessionFailure.locked]
     inbox.edit { $0.subject = "Inbox window" }
     window.edit { $0.subject = "Own window" }
-    try await waitUntil { vault.journalFailures.isEmpty }
+    try await waitUntil { !inbox.session.autosavePending && !window.session.autosavePending }
+    #expect(vault.journalFailures.isEmpty)
     #expect(vault.recovery.isEmpty)
     // The editor holds this text, but its delegate has not reported it.
     inbox.editor.view.string = "Last input"
@@ -1080,7 +1081,13 @@ private let sender = Draft.Sender(
     try await older.checkpoint()
     vault.journalFailures = [SessionFailure.locked]
     newer.edit { $0.subject = "Newest" }
-    try await waitUntil { vault.journalFailures.isEmpty }
+    try await waitUntil { !newer.session.autosavePending }
+    #expect(vault.journalFailures.isEmpty)
+
+    // Refused input that the older window's Draft never took does not become the newest edit.
+    let stale = ComposerModel(session: older, senders: [sender]) { _ in }
+    stale.editor.mount()
+    stale.editor.view.string = "Refused earlier"
 
     let token = vault.recovery[id]?.token
     runtime.becomeActive()
@@ -1089,7 +1096,7 @@ private let sender = Draft.Sender(
     await older.settle()
     #expect(
       try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Newest"])
-    withExtendedLifetime(older) {}
+    withExtendedLifetime(stale) {}
   }
 
   // A locked Keychain drops the runtime and then reuses the same repository. A mailbox change
