@@ -143,7 +143,7 @@ struct ThreadMessageView<Document: View>: View {
             .frame(minHeight: compact ? 18 : nil)
         }
       }
-      Spacer()
+      Spacer(minLength: compact ? nil : 0)
       Text(content.readerTime(catalog, short: compact))
         .font(caption).foregroundStyle(colors.secondary)
         .lineLimit(oneLine ? 1 : nil).layoutPriority(oneLine ? 1 : 0)
