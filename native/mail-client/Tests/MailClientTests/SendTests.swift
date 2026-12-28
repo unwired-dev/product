@@ -1326,6 +1326,72 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
   #expect(vault.claims == [entry.id] && vault.submissions == [entry.message])
 }
 
+// Publishing Profiles can end the Outbox, which must not happen while a provider has a message.
+@Test(.hangLimit) @MainActor func deliveryWaitsForTheSettingsPass() async throws {
+  let gmail = Gmail(count: 150)
+  let worker = await gmail.worker()
+  let vault = DeliveryFixture()
+  let entry = try await vault.admit()
+  vault.time = entry.sendAt
+  let (settled, settle) = AsyncStream.makeStream(of: Void.self)
+  var waiting = 0
+  let runtime = RefreshCoordinator(
+    outbox: vault.reopen(), workers: [worker], hold: { _ in false }, release: {},
+    route: { _ in nil },
+    deliverable: {
+      waiting += 1
+      for await _ in settled {}
+    }, reconcile: { _ in })
+  defer { runtime.retire() }
+  // The mailboxes do not wait, neither for new mail nor for their history.
+  await runtime.takeOver()
+  try await waitUntil { waiting == 1 }
+  try await waitUntil { await gmail.pages.last == 100 }
+  #expect(vault.claims.isEmpty && vault.submissions.isEmpty)
+  // The app closes during the wait.
+  let closed = runtime.startDelivery()
+  try await waitUntil { waiting == 2 }
+  runtime.suspend()
+  settle.finish()
+  await closed.value
+  #expect(vault.claims.isEmpty && vault.submissions.isEmpty)
+  await runtime.resumeDelivery(foreground: true)
+  #expect(vault.submissions == [entry.message])
+}
+
+// The app opens, which starts a settings pass, and closes again before a queued message is due.
+@Test(.hangLimit) @MainActor func aPausedDeliveryContinuesInItsBackgroundTime() async throws {
+  let vault = DeliveryFixture()
+  let entry = try await vault.admit()
+  vault.time = entry.sendAt - 50
+  let (settled, settle) = AsyncStream.makeStream(of: Void.self)
+  var settling = false
+  var held = false
+  let runtime = RefreshCoordinator(
+    outbox: vault.reopen(), workers: [],
+    hold: { _ in
+      held = true
+      return true
+    }, release: { held = false }, route: { _ in nil },
+    deliverable: {
+      guard settling else { return }
+      for await _ in settled {}
+    }, reconcile: { _ in })
+  defer { runtime.retire() }
+  await runtime.resumeDelivery(foreground: true)
+  settling = true
+  runtime.pauseDelivery()
+  runtime.suspend()
+  vault.time = entry.sendAt
+  // The timer that was set before the pause ends.
+  await runtime.outbox.processDue()
+  #expect(held && vault.claims.isEmpty && vault.submissions.isEmpty)
+  settle.finish()
+  try await waitUntil { vault.submissions == [entry.message] }
+  try await waitUntil { !held }
+  #expect(!runtime.active)
+}
+
 @MainActor private func syntheticSession() -> SessionCoordinator {
   let store = RegistrationStore(
     keys: DeviceKeychain(service: "dev.unwired.send.tests"), deployment: "", clientID: "",
