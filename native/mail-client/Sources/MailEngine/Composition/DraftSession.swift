@@ -184,7 +184,19 @@ public struct UnsavedDraft {
     guard !token.isEmpty else { return true }
     guard let own = (checkpoints + found).first(where: { $0.token == token }) else { return false }
     return !own.version.sameContent(as: edit)
-      && repository.sharingEditor(of: own.version, besides: self) == nil
+      && !repository.mayBeShared(own.version, besides: self)
+  }
+
+  /// Like `shares`, but also asks the editor, for a retry that is about to replace or remove the
+  /// record. An undone edit answers only after its cleanup.
+  func mayShare(_ version: Draft) -> Bool {
+    guard ids.contains(version.id) else { return false }
+    guard cleanup == nil else { return true }
+    let known = value
+    if collectForRetry(), !value.sameContent(as: known) {
+      Task { try? await checkpoint(retrying: true) }
+    }
+    return shares(version)
   }
 
   /// This window has the unsaved text of the version, also after a move to a conflict copy.
@@ -207,7 +219,7 @@ public struct UnsavedDraft {
     // A retry has no new typing, so it leaves a shared record from before a move to the next write.
     while let checkpoint = checkpoints.first(where: {
       $0.version.id != current
-        && !(retrying && repository.sharingEditor(of: $0.version, besides: self) != nil)
+        && !(retrying && repository.mayBeShared($0.version, besides: self))
     }) {
       let id = checkpoint.version.id
       if let peer = repository.otherEditor(of: id, besides: self, holding: checkpoint.version) {

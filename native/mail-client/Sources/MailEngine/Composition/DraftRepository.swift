@@ -443,6 +443,13 @@ struct Recovery: Codable {
     }
   }
 
+  /// Whether another open window may need the record of this version.
+  func mayBeShared(_ version: Draft, besides editor: DraftSession) -> Bool {
+    editors.compactMap(\.value).contains {
+      $0 !== editor && !$0.closed && $0.mayShare(version)
+    }
+  }
+
   /// Tries again the autosaves that storage refused, in every open composer.
   func retryAutosaves() {
     Task {
