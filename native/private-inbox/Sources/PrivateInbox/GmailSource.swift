@@ -127,7 +127,8 @@ final class GmailSource: Sendable {
       } else {
         envelope.append(rest[end])
         member = .read
-        guard append(group) else { return false }
+        // Padding may be left out, but not in part.
+        guard !group.contains(UInt8(ascii: "=")), append(group) else { return false }
       }
       rest = rest[(end + 1)...]
       return true
@@ -143,8 +144,9 @@ final class GmailSource: Sendable {
 
     private mutating func append(_ text: Data) -> Bool {
       guard !text.isEmpty else { return true }
-      // Padding ends the source.
-      guard !padded, let bytes = Data(base64URLEncoded: String(decoding: text, as: UTF8.self)),
+      // Padding ends the source. `Data` would also accept the standard alphabet.
+      guard !padded, !text.contains(where: { $0 == UInt8(ascii: "+") || $0 == UInt8(ascii: "/") }),
+        let bytes = Data(base64URLEncoded: String(decoding: text, as: UTF8.self)),
         bytes.count <= GmailSource.limit - source.count
       else { return false }
       padded = text.last == UInt8(ascii: "=")
