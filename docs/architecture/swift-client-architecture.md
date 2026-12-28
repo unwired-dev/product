@@ -91,8 +91,12 @@ asks the Swift compiler for direct imports in Debug and Release for macOS,
 iOS devices and the iOS Simulator, defining `SWIFT_PACKAGE` for library sources.
 The [archive check](../../apps/apple/check-archives.rb) builds unsigned Release
 archives for iOS devices and Mac and scans each app's paths and bytes for the
-scenario module, test bundles and Archive fixture. These checks run in the
-Native workflow. Signed storage, distribution signing and device measurements
+scenario module, test bundles and Archive fixture. The ordinary project leaves
+out code inside `#if REGISTRATION` and `#if PILOT_TESTING`, so the
+[variant check](../../apps/apple/check-variants.rb) also compiles both apps with
+`--registration` in Release and with `--testing --mobile-fixtures=inbox` in Debug,
+unsigned and without running them. These checks run in the Native workflow.
+`mise run verify` leaves only the variant check to CI. Signed storage, distribution signing and device measurements
 remain separate qualification steps.
 
 ```text

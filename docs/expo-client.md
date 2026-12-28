@@ -458,8 +458,8 @@ The [Native workflow](../.github/workflows/native.yml) holds the checks that out
 this host. `Swift package tests` installs the workspace without either legacy app and
 runs the package tests, the Darwin-only distribution contracts, the storage runner
 contracts and the native error reporting tests, reusing cached `.build` directories.
-`Swift archives` compiles the package tests for iPhone and iPad and checks the Release
-archives, without workspace JavaScript packages. The required `Swift client` check
+`Swift archives` compiles the package tests for iPhone and iPad, checks the Release
+archives and compiles the [registration and testing apps](../apps/apple/check-variants.rb), without workspace JavaScript packages. The required `Swift client` check
 passes when both do or the changes skip them. Drafts report `Swift client (draft)`
 instead, so a draft cannot satisfy it. `Native storage checks` runs the [private storage
 checks](private-inbox-storage.md#verification) without installing workspace JavaScript
