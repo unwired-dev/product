@@ -73,6 +73,8 @@ struct Recovery: Codable {
     var consumed = false
     /// A commit is about to use the record up, so it no longer covers other windows.
     var claimed = false
+    /// The Draft already had this version when the Drafts were last read.
+    var isDuplicate = false
 
     @MainActor init(_ editor: DraftSession, token: String) {
       version = editor.value
@@ -596,6 +598,11 @@ struct Recovery: Codable {
       editor.landed = landed ? value : nil
       editor.duplicate = drafts.contains { $0.sameContent(as: value) } ? value : nil
     }
+    for id in Set(stored.keys).union(unconfirmed.keys) {
+      change(id) { record in
+        record.isDuplicate = drafts.contains { $0.sameContent(as: record.version) }
+      }
+    }
     return []
   }
 
@@ -708,9 +715,10 @@ struct Recovery: Codable {
       // Nobody has undone the edit of a window that is gone.
       !$0.released && ($0.editor.value.map { needs(id, $0) } ?? true)
     }.map { holder in
+      let order = record.isDuplicate ? -1 : holder.order
       // A window with such text has given up its earlier edit.
-      guard let editor = holder.editor.value, !editor.closed else { return holder.order }
-      return min(holder.order, editor.recordOrder)
+      guard let editor = holder.editor.value, !editor.closed else { return order }
+      return min(order, editor.recordOrder)
     }
   }
 

@@ -2433,6 +2433,36 @@ private let sender = Draft.Sender(
       try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Unique"])
   }
 
+  // The window with the saved text typed on without success, or went away.
+  @Test(.hangLimit, arguments: [false, true]) @MainActor
+  func aRecordOfSavedTextGivesWayToAnOlderEdit(gone: Bool) async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let current: DraftSession
+    var stale: DraftSession?
+    (current, stale) = try await windowsOnTwoVersions(repository)
+    // Its own autosave is still due when the other window stores the saved text.
+    try edit(current, "Unique")
+    try edit(try #require(stale), "Report")
+    try await stale?.checkpoint()
+    if gone {
+      weak let window = stale
+      stale = nil
+      try await waitUntil { window == nil }
+    }
+    vault.refusedTexts = ["Unique", "Typed on"]
+    if let stale {
+      try edit(stale, "Typed on")
+      try? await stale.checkpoint()
+    }
+    try? await current.checkpoint()
+    vault.refusedTexts = ["Typed on"]
+    repository.retryAutosaves()
+    try await waitUntil { !current.autosavePending && stale?.autosavePending != true }
+    #expect(
+      try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Unique"])
+  }
+
   // The window replaced its stored text with the saved text. Its peer's edit is still refused.
   @Test(.hangLimit) @MainActor func savedTextReplacesTheWindowsOwnEarlierText() async throws {
     let vault = DeliveryFixture()
