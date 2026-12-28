@@ -131,6 +131,8 @@ import WebKit
         <img src="https://images.example/d" width="1%" height="80">
         <div style="width:116px"><img src="https://images.example/e" width="10%" height="80">\
         <img src="https://images.example/f" width="90%" height="80"></div>
+        <div style="width:32px"><img src="https://images.example/g" width="128" height="80"></div>
+        <table><tr><td><img src="https://images.example/h" width="128" height="80"></td></tr></table>
         """, text: nil)
     let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 340, height: 320))
     let host = RemoteImageHost()
@@ -146,9 +148,15 @@ import WebKit
     view.loadHTMLString(try #require(body.rich).document, baseURL: nil)
     var finished = loaded.done.stream.makeAsyncIterator()
     _ = await finished.next()
-    // Only iPhone and iPad draw placeholders as boxes.
+    // Only iPhone and iPad draw placeholders as boxes with a label.
     _ = try await view.callAsyncJavaScript(
-      "document.querySelectorAll('[data-remote]').forEach((slot) => slot.style.cssText = 'display:inline-block;box-sizing:border-box;padding:2px 6px')",
+      """
+      const sheet = document.styleSheets[0];
+      sheet.insertRule('[data-remote]{display:inline-block;box-sizing:border-box;max-width:100%;' +
+        'padding:2px 6px;vertical-align:top}', sheet.cssRules.length);
+      sheet.insertRule('[data-remote]:empty:not([data-small])::after{content:var(--image-label)}',
+        sheet.cssRules.length);
+      """,
       contentWorld: .defaultClient)
     await host.observe(label: "Image not loaded")
     func small() async throws -> [Bool]? {
@@ -160,23 +168,23 @@ import WebKit
           .map((slot) => slot.hasAttribute('data-small') && !slot.hasAttribute('data-large'));
         """, contentWorld: .defaultClient) as? [Bool]
     }
-    #expect(try await small() == [true, false, true, true, true, true])
+    #expect(try await small() == [true, false, true, true, true, true, true, false])
     let dividers = try await view.callAsyncJavaScript(
       "return [...document.querySelectorAll('[data-remote]')].slice(2, 4).map((slot) => slot.offsetWidth)",
       contentWorld: .defaultClient)
     #expect(dividers as? [Int] == [1, 3])
     // The first is 11.6 pixels wide, so padding would push the second below it.
     let line = try await view.callAsyncJavaScript(
-      "return [...document.querySelectorAll('[data-remote]')].slice(4).map((slot) => slot.offsetTop)",
+      "return [...document.querySelectorAll('[data-remote]')].slice(4, 6).map((slot) => slot.offsetTop)",
       contentWorld: .defaultClient)
     let tops = try #require(line as? [Int])
     #expect(tops.count == 2 && tops.first == tops.last)
     try await layout.apply(scale: 1.5, fitWide: true)
-    #expect(try await small() == [true, true, true, true, true, true])
+    #expect(try await small() == [true, true, true, true, true, true, true, false])
     try await layout.apply(scale: 1, fitWide: true)
-    #expect(try await small() == [true, false, true, true, true, true])
+    #expect(try await small() == [true, false, true, true, true, true, true, false])
     view.frame.size.width = 200
-    try await waitUntil { try await small() == [true, true, true, true, true, true] }
+    try await waitUntil { try await small() == [true, true, true, true, true, true, true, false] }
   }
 
   @Test(.hangLimit) @MainActor

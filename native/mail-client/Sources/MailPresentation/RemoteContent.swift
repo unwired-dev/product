@@ -139,7 +139,13 @@ public final class RemoteImageHost: NSObject, WKScriptMessageHandler {
         slot.style.paddingInline = '0';
         slot.toggleAttribute('data-small', true);
         slot.toggleAttribute('data-large', false);
-        const room = width?.endsWith('%') ? slot.offsetWidth : width;
+        const measured = slot.offsetWidth;
+        let room = width?.endsWith('%') ? measured : width;
+        if (measured < Math.min(room, 120)) {
+          // A table cell can still grow with the label. Any other box is as narrow as it looks.
+          slot.toggleAttribute('data-small', false);
+          if (slot.offsetWidth <= measured) room = measured;
+        }
         const small = room < 120 || height < 48;
         // A divider stays as thin as its image. A share is measured in whole pixels.
         slot.style.paddingInline = room <= 12 ? '0' : '';
