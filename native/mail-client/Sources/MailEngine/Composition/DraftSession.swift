@@ -182,18 +182,20 @@ public struct UnsavedDraft {
     changed ? nextRecords.union(checkpoints.map(\.version.id)).union(unfinished) : []
   }
 
+  /// Follows the waiting moves. An activation decides afterwards which windows write.
+  func followMoves() { withoutAutosave { followPending() } }
+
   /// Takes the editor's text without a new place in the edit order, because its age is unknown.
   func takeEditorText() {
     let order = editOrder
-    collectText?()
+    withoutAutosave { collectText?() }
     editOrder = order
   }
 
-  /// Follows the waiting moves without starting an autosave, because another window can hold a
-  /// newer edit of the copy.
-  func followMoves() {
+  // An autosave started here could later replace a newer edit of another window.
+  private func withoutAutosave(_ change: () -> Void) {
     guard !busy, timer == nil else { return }
-    followPending()
+    change()
     timer?.cancel()
     timer = nil
   }

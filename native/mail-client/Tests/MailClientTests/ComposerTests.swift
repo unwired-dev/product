@@ -1085,7 +1085,7 @@ private let sender = Draft.Sender(
     try await waitUntil { !newer.session.autosavePending }
     #expect(vault.journalFailures.isEmpty)
 
-    // Refused input that the older window's Draft never took must not start an autosave there.
+    // Refused input that the older window's Draft never took stays in its editor.
     let stale = ComposerModel(session: older, senders: [sender]) { _ in }
     stale.editor.mount()
     stale.editor.view.string = "Refused earlier"
@@ -1095,7 +1095,7 @@ private let sender = Draft.Sender(
     try await waitUntil { vault.recovery[id]?.token != token }
     // A write by the older window would have started with the first one.
     await older.settle()
-    #expect(!older.autosavePending)
+    #expect(older.value.body.text.isEmpty)
     #expect(
       try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Newest"])
     withExtendedLifetime(stale) {}
@@ -1217,8 +1217,12 @@ private let sender = Draft.Sender(
     let write = try model.session.queueCheckpoint()
     model.editor.view.string = "Refused"
     model.session.repository.retryAutosaves()
+    #expect(model.draft.body.text.isEmpty)
     try await write.value
     #expect(!model.session.autosavePending)
+    // Another window can still keep this one from writing after its text is taken.
+    model.session.takeEditorText()
+    #expect(model.draft.body.text == "Refused" && !model.session.autosavePending)
     model.session.repository.retryAutosaves()
     await model.session.settle()
     let recovered = try await DraftRepository(vault).recovered(profile: "personal")
