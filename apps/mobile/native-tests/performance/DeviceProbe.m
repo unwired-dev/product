@@ -27,6 +27,32 @@ static void ping(void) {
   });
 }
 
+static BOOL showsList(UIView *view) {
+  if (view.hidden) return NO;
+  // Only a filled message list is this tall. It needs no accessibility query to find.
+  if ([view isKindOfClass:UIScrollView.class] && ((UIScrollView *)view).contentSize.height > 4000)
+    return YES;
+  for (UIView *child in view.subviews)
+    if (showsList(child)) return YES;
+  return NO;
+}
+
+@interface ListWatch : NSObject
+@end
+@implementation ListWatch
+- (void)frame:(CADisplayLink *)link {
+  for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+    if (![scene isKindOfClass:UIWindowScene.class]) continue;
+    for (UIWindow *window in ((UIWindowScene *)scene).windows)
+      if (showsList(window)) {
+        [link invalidate];
+        record("list", now(), 0);
+        return;
+      }
+  }
+}
+@end
+
 __attribute__((constructor)) static void startDeviceProbe(void) {
   @autoreleasepool {
     const char *mode = getenv("UNWIRED_LIFECYCLE_PATH");
@@ -39,7 +65,11 @@ __attribute__((constructor)) static void startDeviceProbe(void) {
     setenv("UNWIRED_LIFECYCLE_PATH", path.fileSystemRepresentation, 1);
     record("launch", now(), 0);
     ping();
-    dispatch_async(dispatch_get_main_queue(), ^{ UIApplication.sharedApplication.idleTimerDisabled = YES; });
+    dispatch_async(dispatch_get_main_queue(), ^{
+      UIApplication.sharedApplication.idleTimerDisabled = YES;
+      [[CADisplayLink displayLinkWithTarget:[ListWatch new] selector:@selector(frame:)]
+        addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+    });
 
     Method send = class_getInstanceMethod(UIApplication.class, @selector(sendEvent:));
     void (*original)(UIApplication *, SEL, UIEvent *) = (void *)method_getImplementation(send);

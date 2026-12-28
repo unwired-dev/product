@@ -30,4 +30,15 @@ zsh scripts/with-native-build-lock.zsh xcodebuild test-without-building \
 scripts/record-host-load.sh "$run/host-load.txt" after
 device_command copy from --domain-type appDataContainer --domain-identifier "$bundle" \
   --source Documents/lifecycle.jsonl --destination "$run/lifecycle.jsonl"
-python3 "$here/report.py" "$run/test.log" "$run/lifecycle.jsonl" | tee "$run/report.json"
+# XCUITest's queries run on the app's main thread and it needs a second to attach. Ten more
+# launches that nothing queries give the launch time and stalls of the app alone.
+for mode in seed append append append append append append append append append; do
+  # Anything after the bundle ID goes to the app.
+  timeout 45 xcrun devicectl device process launch --device "$device" --terminate-existing \
+    --environment-variables "{\"UNWIRED_LIFECYCLE_PATH\":\"$mode\"}" "$bundle" > /dev/null
+  sleep 3
+done
+device_command copy from --domain-type appDataContainer --domain-identifier "$bundle" \
+  --source Documents/lifecycle.jsonl --destination "$run/launches.jsonl"
+python3 "$here/report.py" "$run/test.log" "$run/lifecycle.jsonl" "$run/launches.jsonl" \
+  | tee "$run/report.json"

@@ -56,4 +56,27 @@ report["sessionStallsMs"] = [s["milliseconds"] for s in stalls]
 report["inSamples"] = overlap
 report["providerReads"] = len(times("provider-body"))
 report["peakBytes"] = max(e.get("peak", 0) for e in events if e["uptime"] >= launches[-1]) or None
+report["bodyAloneStallsMs"] = []
+for start, end in re.findall(r"ALONE ([\d.]+) ([\d.]+)", log):
+    start = next(t for t in times("touch") if float(start) <= t <= float(end))
+    report["bodyAloneStallsMs"].append(
+        [s["milliseconds"] for s in stalls if start <= s["uptime"] <= float(end)])
+
+alone = []
+for line in Path(sys.argv[3]).read_text().splitlines():
+    event = json.loads(line)
+    if event["event"] == "launch":
+        alone.append({"start": event["uptime"], "list": None, "stallsMs": []})
+    elif event["event"] == "list":
+        alone[-1]["list"] = round(event["uptime"] - alone[-1].pop("start"), 1)
+    elif event["event"] == "stall":
+        alone[-1]["stallsMs"].append(event["milliseconds"])
+if len(alone) != 10 or any(launch["list"] is None for launch in alone):
+    sys.exit("Expected ten launches that show the list")
+report["launchAlone"] = {
+    # Nearest-rank p95 of ten samples is the slowest.
+    "p95": max(launch["list"] for launch in alone),
+    "ms": [launch["list"] for launch in alone],
+    "stallsMs": [launch["stallsMs"] for launch in alone],
+}
 print(json.dumps(report))

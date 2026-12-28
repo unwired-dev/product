@@ -2452,8 +2452,8 @@ done
 
 The [journey](../apps/mobile/native-tests/performance/WarmCache.swift) opens
 five bodies per connection, returns to All Inboxes and measures ten relaunches,
-21 switches and ten opens per connection. Before ending the seeding launch
-on the maintained iPad, the runner backgrounds the app so it can save the
+21 switches and ten opens per connection. Before each relaunch, except on the
+maintained iPhone app, the runner backgrounds the app so it can save the
 selected view. Each timed launch must show both mailboxes without help.
 Both fixtures have 126 and 128 Threads. The maintained Release app uses the registration-performance Microsoft
 and Gmail mailboxes with plain and rich bodies. The Swift pilot uses the
@@ -2481,3 +2481,11 @@ starting at process initialization. The report lists observed delays of at
 least 100 ms and identifies overlapping samples. The last observed lifetime
 peak physical footprint is for the final app process alone, excluding WebKit
 child processes.
+
+XCTest needs about a second to attach to a launched app, and its queries run on
+the app's main thread, so judge launch time and stalls by the samples that
+nothing queries. After the test, `run.zsh` starts the app ten more times with
+`devicectl`. `launchAlone` gives the time from process start until the message
+list is on screen, and the stalls. The test also opens five messages and queries
+nothing for a second after each; `bodyAloneStallsMs` lists their stalls. XCTest
+is still attached and recording the screen during those opens.
