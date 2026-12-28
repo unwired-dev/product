@@ -167,7 +167,7 @@ public struct UnsavedDraft {
   /// gone. Nothing may suspend between this and the write.
   private func canRetry(_ edit: Draft) async throws -> Bool {
     // After a move, the write also removes the old record.
-    guard let token = try await repository.idleRecord(of: edit.id), value.id == edit.id,
+    guard let token = try await repository.idleRecord(of: edit.id),
       !checkpoints.contains(where: { repository.isShared($0.version, besides: self) })
     else { return false }
     guard !token.isEmpty else { return true }

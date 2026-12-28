@@ -1119,7 +1119,8 @@ private let sender = Draft.Sender(
     #expect(try await recovered(vault) == ["Unique"])
   }
 
-  // The other window's write starts after the retry has read the records, or is still running.
+  // The other window's write starts after the retry has read the records, or is still running. The
+  // retry reads them twice: for its refused edit, and to decide.
   @Test(.hangLimit, arguments: [false, true]) @MainActor
   func aRetryGivesWayToAWriteOfAnotherWindow(running: Bool) async throws {
     let vault = DeliveryFixture()
@@ -1135,13 +1136,17 @@ private let sender = Draft.Sender(
       let writing = Task { try await first.checkpoint() }
       try await waitUntil { vault.beforeJournal == nil }
       vault.afterRecoveries = {
-        read = true
-        try await waitUntil { !vault.recovery.isEmpty }
+        vault.afterRecoveries = {
+          read = true
+          try await waitUntil { !vault.recovery.isEmpty }
+        }
       }
       try await second.retryAutosave()
       try await writing.value
     } else {
-      vault.afterRecoveries = { try await first.checkpoint() }
+      vault.afterRecoveries = {
+        vault.afterRecoveries = { try await first.checkpoint() }
+      }
       try await second.retryAutosave()
     }
     #expect(vault.beforeJournal == nil && vault.afterRecoveries == nil)
@@ -1197,7 +1202,10 @@ private let sender = Draft.Sender(
     let original = first.base
     let copy = original.copyForConflict()
     if duringRetry {
-      vault.afterRecoveries = { repository.follow(original, to: copy) }
+      // The first read looks for the refused edit, the second one decides on the retry.
+      vault.afterRecoveries = {
+        vault.afterRecoveries = { repository.follow(original, to: copy) }
+      }
     } else {
       repository.follow(original, to: copy)
       vault.refusedTexts = ["Only first", "Shared"]
@@ -1250,6 +1258,26 @@ private let sender = Draft.Sender(
     vault.refusedTexts = []
     try await first.retryAutosave()
     #expect(try await recovered(vault) == [replaced ? "Other" : "Latest"])
+  }
+
+  // The record has the refused text, but another window wrote it later and is gone.
+  @Test(.hangLimit) @MainActor func aRetryLeavesTheSameTextOfAWindowThatIsGone() async throws {
+    let vault = DeliveryFixture()
+    var windows: (repository: DraftRepository, first: DraftSession, second: DraftSession?) =
+      try await twoWindows(vault)
+    let first = windows.first
+    vault.refusedTexts = ["Same"]
+    try edit(first, "Same")
+    try? await first.checkpoint()
+    vault.refusedTexts = ["Latest"]
+    try edit(try #require(windows.second), "Same")
+    try await windows.second?.checkpoint()
+    windows.second = nil
+    try edit(first, "Latest")
+    try? await first.checkpoint()
+    vault.refusedTexts = []
+    try await first.retryAutosave()
+    #expect(try await recovered(vault) == ["Same"])
   }
 
   // Another window can have typed the recorded text too, and then needs that record.
