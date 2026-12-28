@@ -25,6 +25,7 @@ import Testing
   var beforePull: (() async throws -> Void)?
   var beforeCommit: (() async throws -> Void)?
   var beforeForget: (() async throws -> Void)?
+  var beforeJournal: (() async throws -> Void)?
   var unreadable: [Draft.ID] = []
   var stored = [String: Data]()
   var beforeStore: (() async throws -> Void)?
@@ -74,6 +75,9 @@ import Testing
 
   func recoveries() async throws -> [DraftJournal] { Array(recovery.values) }
   func journal(id: Draft.ID, document: String, assets: [String]) async throws -> String {
+    let hook = beforeJournal
+    beforeJournal = nil
+    try await hook?()
     if invalidated || refuseJournal { throw DraftFailure.stale }
     if refusedTexts.contains(where: document.contains) { throw SessionFailure.locked }
     if !journalFailures.isEmpty, let failure = journalFailures.removeFirst() { throw failure }

@@ -51,9 +51,9 @@ struct Recovery: Codable {
   private var isReplaced = false
   private var editors = [WeakEditor]()
   private var editCount = 0
-  private var journaling: Task<Void, Never>?
+  private(set) var journaling: Task<Void, Never>?
   /// The stored recovery records that windows wrote or restored, with the place of their edits.
-  private var journaled = [Draft.ID: (token: String, order: Int)]()
+  private var journaled = [Draft.ID: (version: Draft, token: String, order: Int)]()
   private var readers = [Draft.ID: PendingReads]()
   var scheduled: Task<Void, Never>?
   var synchronizing: Task<Void, Error>?
@@ -337,7 +337,7 @@ struct Recovery: Codable {
       base = stored
       value = stored
     }
-    if let token { journaled[id] = (token, 0) }
+    if let token { journaled[id] = (value, token, 0) }
     let editor = DraftSession(self, profile: profile, base: base, value: value, token: token)
     editors.removeAll { $0.value == nil }
     editors.append(WeakEditor(value: editor))
@@ -414,13 +414,26 @@ struct Recovery: Codable {
       recovery(of: edit.id) == nil
     else { throw DraftFailure.stale }
     let token = try await record(edit, base: base)
-    journaled[edit.id] = (token, order)
+    journaled[edit.id] = (edit, token, order)
     return token
+  }
+
+  /// The record that already holds this edit. It gets the edit's place when that is later.
+  func claimRecord(of edit: Draft, order: Int) -> String? {
+    guard let record = journaled[edit.id], record.version.sameContent(as: edit) else { return nil }
+    journaled[edit.id]?.order = max(record.order, order)
+    return record.token
+  }
+
+  /// Every window that has the edit of a new record needs that record.
+  func shareRecords() {
+    for editor in editors.compactMap(\.value) { editor.claimRecord() }
   }
 
   /// Another window with the same edit takes over the record, which gets the place of its edit.
   func handOver(_ id: Draft.ID, token: String, order: Int) {
-    if isStored(id, token: token) { journaled[id] = (token, order) }
+    guard isStored(id, token: token) else { return }
+    journaled[id]?.order = order
     storeUnsaved()
   }
 
@@ -432,7 +445,8 @@ struct Recovery: Codable {
   }
 
   private func release(_ token: String) {
-    journaled = journaled.filter { $0.value.token != token }
+    guard let id = journaled.first(where: { $0.value.token == token })?.key else { return }
+    journaled[id] = nil
     storeUnsaved()
   }
 
@@ -484,13 +498,18 @@ struct Recovery: Codable {
     }
   }
 
-  func otherEditor(of id: Draft.ID, besides editor: DraftSession, holding correction: Draft? = nil)
-    -> DraftSession?
-  {
-    editors.lazy.compactMap(\.value).first {
-      $0 !== editor && !$0.closed && $0.value.id == id
-        && (correction.map($0.needsCheckpoint) ?? true)
-    }
+  func otherEditor(of id: Draft.ID, besides editor: DraftSession) -> DraftSession? {
+    editors.lazy.compactMap(\.value).first { $0 !== editor && !$0.closed && $0.value.id == id }
+  }
+
+  /// The window with the newest edit among those that still need this correction.
+  func heir(of correction: Draft, besides editor: DraftSession) -> DraftSession? {
+    editors.compactMap(\.value)
+      .filter {
+        $0 !== editor && !$0.closed && $0.value.id == correction.id
+          && $0.needsCheckpoint(correction)
+      }
+      .max { $0.order(of: correction) < $1.order(of: correction) }
   }
 
   public func discardRecovery(id: Draft.ID, profile: String) async throws {

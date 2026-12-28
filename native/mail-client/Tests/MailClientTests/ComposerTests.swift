@@ -1475,7 +1475,10 @@ private let sender = Draft.Sender(
       }
     }
     try await waitUntil { started }
+    var queue = repository.journaling
     repository.retryAutosaves()
+    try await waitUntil { repository.journaling != queue }
+    queue = repository.journaling
     if undone {
       // The second write waits behind the other window's record, and the cleanup behind that write.
       try window.queueCheckpoint()
@@ -1484,7 +1487,8 @@ private let sender = Draft.Sender(
     }
     try edit(window, "Shared")
     try other.queueCheckpoint()
-    try await Task.sleep(for: .milliseconds(20))
+    // Both writes wait now.
+    try await waitUntil { repository.journaling != queue }
     finish = true
     try await slow.value
     await window.settle()
@@ -1510,9 +1514,12 @@ private let sender = Draft.Sender(
     await newer.settle()
     #expect(
       try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Newer"])
+    // The older edit is written once.
+    vault.journalFailures = [nil, DraftFailure.unavailable]
     try edit(newer, draft.subject)
     try await newer.checkpoint()
     await older.settle()
+    #expect(vault.journalFailures.count == 1)
     #expect(
       try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Older"])
   }
@@ -1560,6 +1567,72 @@ private let sender = Draft.Sender(
       try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Older"])
   }
 
+  // The first window returns to its stored edit, or another window makes the same edit. Storage
+  // refuses that window's own write, but the text is stored, so an older edit must not replace it.
+  @Test(.hangLimit, arguments: [false, true]) @MainActor
+  func aRepeatedEditKeepsTheStoredRecord(_ sameWindow: Bool) async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    let first = try await repository.open(id: draft.id, profile: "personal")
+    let second = try await repository.open(id: draft.id, profile: "personal")
+    let third = try await repository.open(id: draft.id, profile: "personal")
+    try edit(first, "Stored")
+    try await first.checkpoint()
+    vault.refusedTexts = ["Stored", "Older"]
+    try edit(second, "Older")
+    try? await second.checkpoint()
+    let last = sameWindow ? first : third
+    try edit(last, "Changed")
+    try edit(last, "Stored")
+    try? await last.checkpoint()
+    vault.refusedTexts = ["Stored"]
+    try? await second.checkpoint()
+    #expect(
+      try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Stored"])
+  }
+
+  @Test(.hangLimit) @MainActor func anEditRepeatedDuringAWriteKeepsTheStoredRecord() async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    let first = try await repository.open(id: draft.id, profile: "personal")
+    let second = try await repository.open(id: draft.id, profile: "personal")
+    let third = try await repository.open(id: draft.id, profile: "personal")
+    try edit(first, "Stored")
+    try edit(second, "Older")
+    vault.beforeJournal = { try edit(third, "Stored") }
+    try await first.checkpoint()
+    vault.refusedTexts = ["Stored"]
+    try? await third.checkpoint()
+    try await second.checkpoint()
+    #expect(
+      try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Stored"])
+  }
+
+  // The oldest and the third window have the edit of the record that the last one gives away.
+  @Test(.hangLimit) @MainActor func theNewestWindowTakesOverARecord() async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault, automaticSync: false)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    var windows = [DraftSession]()
+    for subject in ["Shared", "Middle", "Shared", "Shared"] {
+      let window = try await repository.open(id: draft.id, profile: "personal")
+      try edit(window, subject)
+      try await window.checkpoint()
+      windows.append(window)
+    }
+    vault.refusedTexts = ["Shared"]
+    try edit(windows[3], draft.subject)
+    try await windows[3].checkpoint()
+    for window in windows { await window.settle() }
+    #expect(
+      try await DraftRepository(vault).recovered(profile: "personal").map(\.subject) == ["Shared"])
+  }
+
   @Test(.hangLimit) @MainActor func windowsWithTheSameEditCloseTogether() async throws {
     let vault = DeliveryFixture()
     let repository = DraftRepository(vault, automaticSync: false)
@@ -1588,7 +1661,7 @@ private let sender = Draft.Sender(
     try await waitUntil { started }
     async let first: Void = left.close()
     async let second: Void = right.close()
-    try await Task.sleep(for: .milliseconds(20))
+    try await waitUntil { left.closing && right.closing }
     finish = true
     try await slow.value
     _ = try await (first, second)

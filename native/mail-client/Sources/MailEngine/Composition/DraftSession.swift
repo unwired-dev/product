@@ -50,7 +50,7 @@ public struct UnsavedDraft {
   /// The recovery records of the checkpoints that have not finished, in order.
   private var unfinished = [Draft.ID]()
   private var busy = false
-  private var closing = false
+  private(set) var closing = false
   private var discarding = false
   private var waiting = [CheckedContinuation<Void, Never>]()
   private var pendingMoves = [(Draft, Draft)]()
@@ -72,6 +72,7 @@ public struct UnsavedDraft {
     guard draft.id == value.id else { throw DraftFailure.stale }
     try apply(draft)
     editOrder = repository.nextEditOrder()
+    claimRecord()
   }
 
   private func apply(_ draft: Draft) throws {
@@ -142,6 +143,7 @@ public struct UnsavedDraft {
           edit, base: base, profile: profile, order: order)
         checkpoints.removeAll { $0.version.id == edit.id }
         checkpoints.append((edit, token, order))
+        repository.shareRecords()
         return true
       }
       // Without a new record, this window still needs its old one.
@@ -166,6 +168,16 @@ public struct UnsavedDraft {
     _ = try? queueCheckpoint()
   }
 
+  /// Holds the stored record of the same edit, also when another window wrote it. The record then
+  /// keeps this edit's place, even when storage refuses the next write.
+  func claimRecord() {
+    guard !closed, !closing, changed,
+      let token = repository.claimRecord(of: value, order: editOrder)
+    else { return }
+    checkpoints.removeAll { $0.token == token }
+    checkpoints.append((value, token, editOrder))
+  }
+
   func needsCheckpoint(_ version: Draft) -> Bool {
     // Typing can advance past a shared correction before the next write is durable. A closing
     // window gives its records away, so two of them must not pass one back and forth.
@@ -174,7 +186,7 @@ public struct UnsavedDraft {
   }
 
   /// The place of a correction that this window still has, or had at its last checkpoint.
-  private func order(of version: Draft) -> Int {
+  func order(of version: Draft) -> Int {
     value.sameContent(as: version) ? editOrder : checkpoints.last?.order ?? editOrder
   }
 
@@ -188,7 +200,7 @@ public struct UnsavedDraft {
     }) {
       let id = checkpoint.version.id
       try await repository.serially { [self] in
-        if let peer = repository.otherEditor(of: id, besides: self, holding: checkpoint.version) {
+        if let peer = repository.heir(of: checkpoint.version, besides: self) {
           // Only a peer with this unsaved correction needs the record. Keep its own write last.
           let order = peer.order(of: checkpoint.version)
           peer.checkpoints.insert((checkpoint.version, checkpoint.token, order), at: 0)
