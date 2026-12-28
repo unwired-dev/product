@@ -461,8 +461,12 @@ import SwiftUI
       {
         return refresh
       }
-      restoration = Task {
-        defer { restoration = nil }
+      restoration = Task { [self] in
+        defer {
+          // Set before anyone who waits for this restoration can start delivery.
+          if restoring, active { synchronizeSettings() }
+          restoration = nil
+        }
         guard
           case .account(let session) = try? await coordinator.restore(
             routed: routed, resuming: refresh != nil),
@@ -474,17 +478,6 @@ import SwiftUI
         }
         do {
           let account = session.account
-          if restoring {
-            try? await PreferenceStore(adapter, account: account).retryPending()
-            let model = writingSettings(for: account, adapter: adapter)
-            for profile in ["default"]
-              + ((try? adapter.profiles(account: account.id)) ?? []).map(\.id)
-            {
-              _ = model.shelf(profile)
-            }
-            Task { await model.refresh() }
-            if let reading, reading.account == account { await reading.model.refresh() }
-          }
           let stores = try stores(session, adapter)
           if refresh?.matches(account: account, scopes: stores.map(\.scope)) == true { return }
           let outbox = try coordinator.outbox {
@@ -510,6 +503,10 @@ import SwiftUI
             outbox: outbox, workers: workers, replacing: refresh,
             refusals: coordinator.refusals, hold: adapter.holdDelivery,
             release: adapter.releaseDelivery, route: adapter.pushRoute,
+            // Publishing Profiles can end this Outbox, which would lose a provider's answer.
+            deliverable: { [weak self] in
+              while let settings = self?.settings { await settings.value }
+            },
             refreshReminderPreferences: {
               await policy.refreshReminderPreferences { profile in
                 try await PreferenceStore(adapter, account: account).synchronize(
@@ -533,6 +530,65 @@ import SwiftUI
       refresh?.continueForeground { self.active }
       refreshRecoveryKey()
       return refresh
+    }
+
+    private var settings: Task<Void, Never>?
+    private var settingsDue = false
+
+    /// Runs after the mailboxes open with the saved settings. An activation during a pass starts
+    /// another one after it, which sends the edits made since.
+    private func synchronizeSettings() {
+      refresh?.pauseDelivery()
+      settingsDue = true
+      guard settings == nil else { return }
+      settings = Task {
+        defer { settings = nil }
+        // Publishing holds the session gate during its network waits, so saved mail reads first.
+        await refresh?.updateNotifications()
+        while settingsDue {
+          settingsDue = false
+          guard let adapter, let account = currentAccount else { return }
+          try? await PreferenceStore(adapter, account: account).retryPending()
+          // The account can end meanwhile, and its settings with it.
+          if currentAccount == account {
+            let model = writingSettings(for: account, adapter: adapter)
+            for profile in ["default"]
+              + ((try? adapter.profiles(account: account.id)) ?? []).map(\.id)
+            {
+              _ = model.shelf(profile)
+            }
+            Task { await model.refresh() }
+            if let reading, reading.account == account { await reading.model.refresh() }
+          }
+          // Publishing can show that another device moved a mailbox, which needs a new runtime. As
+          // the old one loses its Outbox, its activation first ends, outside this pass.
+          // It also has no more use for background time.
+          if refresh?.outbox.isCurrent == false { refresh?.expire() }
+          if active, stale {
+            Task {
+              await activation?.value
+              if stale { refreshForeground(restoring: false) }
+            }
+            continue
+          }
+          if active {
+            #if os(iOS)
+              publish()
+            #else
+              refreshAssistance()
+            #endif
+          }
+          // Alerts that are already scheduled follow the new Quiet Schedule, also in the background.
+          await refresh?.updateNotifications()
+        }
+      }
+    }
+
+    private var currentAccount: MailboxScope.Account? {
+      guard case .account(let session) = try? adapter?.state(), !session.pendingDevice else {
+        return nil
+      }
+      return session.account
     }
 
     #if os(iOS)
@@ -570,8 +626,11 @@ import SwiftUI
 
     /// Whether the runtime misses a new password. After another change it cannot keep its Outbox, so
     /// a running activation first waits for the answers to the messages that it is sending.
-    private var outdated: Bool {
-      guard let refresh, refresh.outbox.isCurrent, let adapter,
+    private var outdated: Bool { refresh?.outbox.isCurrent == true && stale }
+
+    /// Whether the runtime was made for other mailboxes or Profiles than the saved ones.
+    private var stale: Bool {
+      guard let refresh, let adapter,
         case .account(let session) = try? adapter.state(),
         let stores = try? stores(session, adapter)
       else { return false }
@@ -579,7 +638,12 @@ import SwiftUI
     }
 
     private func refreshForeground(restoring: Bool) {
-      guard active, window == nil, activation == nil else { return }
+      guard active, window == nil else { return }
+      guard activation == nil else {
+        // It can be waiting for a settings pass that already exchanged the file edited since.
+        if restoring, settings != nil { synchronizeSettings() }
+        return
+      }
       if restoring { Task { await errorReporting.flush() } }
       activation = Task {
         defer { if !Task.isCancelled { activation = nil } }
@@ -591,14 +655,17 @@ import SwiftUI
         #endif
         guard prepared != nil else { return }
         while active, !Task.isCancelled, let current = refresh {
-          if restoring || !current.active { await current.resumeDelivery(foreground: true) }
+          // Delivery waits for the settings pass. The mailboxes do not.
+          let delivery = restoring || !current.active ? current.startDelivery() : nil
           _ = await current.handleWake(.foreground)
-          guard active, !Task.isCancelled else { return }
+          if active, !Task.isCancelled, current === refresh {
+            current.observe()
+            // The vault renews only watches due for refresh, including on the warm poll path.
+            await registerPush()
+          }
+          await delivery?.value
           // A mailbox's attempt can replace the runtime meanwhile. The next one starts here too.
-          guard current === refresh else { continue }
-          current.observe()
-          // The vault renews only watches due for refresh, including on the warm poll path.
-          return await registerPush()
+          guard current !== refresh else { return }
         }
       }
     }
@@ -639,6 +706,8 @@ import SwiftUI
     }
 
     func deliver() async -> Bool {
+      // A pass that the app left running can still end the current runtime's Outbox.
+      await settings?.value
       guard !active, let refresh = await prepare(), !Task.isCancelled, !active else { return false }
       return await refresh.resumeDelivery(foreground: false)
     }
@@ -659,7 +728,8 @@ import SwiftUI
       _ operation: (SessionCoordinator) async throws -> SessionState
     ) async throws -> SessionState {
       await openInstallation()
-      while let restoration { await restoration.value }
+      // Both hold the session gate at times, which would refuse the command.
+      while let running = restoration ?? settings { await running.value }
       try Task.checkCancellation()
       guard window == nil else { throw SessionFailure.busy }
       guard let coordinator else { throw SessionFailure.unavailable }

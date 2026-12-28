@@ -806,14 +806,8 @@ struct InboxFilter: Equatable {
         restored = nil
       }
     }
-    if let preferences,
-      let visible = try? await preferences.visibleInboxes(
-        profileMailboxes.map(\.worker), profile: activeProfile)
-    {
-      guard current === inbox, !Task.isCancelled else { return }
-      mailboxes.hidden = Set(profileMailboxes.map(\.worker.scope.connection.id))
-        .subtracting(visible.map(\.scope.connection.id))
-    }
+    await readHidden()
+    guard current === inbox, !Task.isCancelled else { return }
     let query = query, pins = pins, profile = activeProfile
     guard let readsPins = listing.pins else {
       current.markUnavailable(false)
@@ -857,6 +851,17 @@ struct InboxFilter: Equatable {
       }
       return reopen(in: value)
     }
+  }
+
+  /// Reads which mailboxes the active Profile hides from All Inboxes.
+  func readHidden() async {
+    let current = inbox, mailboxes = profileMailboxes.map(\.worker)
+    guard let preferences,
+      let visible = try? await preferences.visibleInboxes(mailboxes, profile: activeProfile),
+      current === inbox, !Task.isCancelled
+    else { return }
+    self.mailboxes.hidden = Set(mailboxes.map(\.scope.connection.id))
+      .subtracting(visible.map(\.scope.connection.id))
   }
 
   /// The restored message, once its mailbox lists it. That mailbox may still bring it back if it

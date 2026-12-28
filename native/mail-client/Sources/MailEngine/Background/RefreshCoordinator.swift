@@ -59,6 +59,7 @@ import Synchronization
   private let hold: (@escaping @MainActor () -> Void) -> Bool
   private let release: () -> Void
   private let retryDelay: Duration
+  private let deliverable: () async -> Void
   private var resuming = 0
   private var queued = false
   private var reconciling: Task<Void, Never>?
@@ -69,12 +70,14 @@ import Synchronization
   /// The workers that the next runtime can keep, with their requests, failures and history.
   public var reusable: [MailboxWorker] { outbox.isCurrent ? all : [] }
 
-  /// Retires the `previous` runtime, except for the workers that this one keeps.
+  /// Retires the `previous` runtime, except for the workers that this one keeps. Delivery resumes
+  /// after `deliverable` returns, if the app is still open or still has background time.
   public init(
     outbox: OutboxProcessor, workers: [MailboxWorker],
     replacing previous: RefreshCoordinator? = nil, refusals: RefusedMail = RefusedMail(),
     hold: @escaping (@escaping @MainActor () -> Void) -> Bool,
     release: @escaping () -> Void, route: @escaping (String) -> MailboxScope.Connection.ID?,
+    deliverable: @escaping () async -> Void = {},
     refreshReminderPreferences: @escaping () async -> Void = {},
     reconcile: @escaping ([(MailboxScope, Int?)]) async -> Void,
     reminders: @escaping (String) async -> [Draft.ID: DraftReminder] = { _ in [:] },
@@ -88,6 +91,7 @@ import Synchronization
     self.hold = hold
     self.release = release
     self.retryDelay = retryDelay
+    self.deliverable = deliverable
     self.route = route
     self.refreshReminderPreferences = refreshReminderPreferences
     self.reconcile = reconcile
@@ -184,6 +188,16 @@ import Synchronization
     if ending { release() }
   }
 
+  /// Opens this runtime now and delivers in a task of its own, so mailbox work need not wait.
+  @discardableResult public func startDelivery() -> Task<Void, Never> {
+    if !retired {
+      active = true
+      spent = false
+    }
+    // The app can close before the task starts.
+    return Task { if active { await resumeDelivery(foreground: true) } }
+  }
+
   // APNs and background Inbox refresh reach this only through `continueForeground`.
   /// Cancelling a background call, on the main actor, ends its time before `cancel` returns. The
   /// runtime that replaced this one, or the app once it opened, keeps its own.
@@ -206,8 +220,25 @@ import Synchronization
       acquire()
       guard held else { return false }
     }
-    resuming += 1
-    await outbox.resume(coalescing: true)
+    return await drain(foreground: foreground)
+  }
+
+  /// Stops delivery, which its own timer could otherwise start, until `deliverable` returns. An
+  /// open app and granted background time then continue it.
+  public func pauseDelivery() {
+    guard !retired, active || held else { return }
+    outbox.pause()
+    Task { await drain(foreground: true) }
+  }
+
+  private func drain(foreground: Bool) async -> Bool {
+    // Background time was just granted, so nothing may release it before the first pass. An open
+    // app can release it during the wait, once nothing is left to send.
+    if !foreground { resuming += 1 }
+    await deliverable()
+    if foreground { resuming += 1 }
+    // The app can close, or its background time end, during that wait.
+    if active || held, !retired { await outbox.resume(coalescing: true) }
     var saved = try? await outbox.repository.read()
     // A failed read is not an empty Outbox. Retry until the OS or the caller ends this time.
     while saved == nil || outbox.readFailed, held, !active, !retired {
@@ -291,7 +322,7 @@ import Synchronization
   /// resume the work that was running. A new one has not asked its mailbox yet.
   public func takeOver(except id: MailboxScope.Connection.ID? = nil) async {
     drafts.requestSync()
-    await resumeDelivery(foreground: true)
+    startDelivery()
     for worker in all where worker.scope.connection.id != id {
       if await !worker.asked {
         Task { await retry(worker.scope.connection.id, automatic: true) }
