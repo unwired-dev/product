@@ -1571,11 +1571,12 @@ edit every two seconds in the encrypted local recovery journal. Call
 `checkpoint()` on foreground return to retry a refused write. On the Mac,
 `RefreshCoordinator.becomeActive()` does this for every open composer without
 a pending autosave. When several windows need the same recovery record, only the
-newest edit writes it, and no later write of an older edit replaces it. An older
-edit that was held back is stored once the newer record is gone. Restore keeps
-the original editing base. Save returns the acknowledged file revision and the
+newest edit writes it, and no later write of an older edit replaces it. When a
+record is removed or handed over, every window whose unsaved edit has no record
+stores it again. Restore keeps the original editing base. Save returns the acknowledged file revision and the
 actual stored Draft, including its new identity on conflict. On Undo or Close,
 only a window holding the same unsaved correction keeps its checkpoint.
+A window that is closing takes no checkpoint from another.
 An unchanged window cannot keep an undone edit recoverable. A Save records the
 digest of the encrypted checkpoint it consumed in the local file revision.
 This keeps a committed conflict from resurfacing after a crash and leaves

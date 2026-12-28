@@ -421,7 +421,7 @@ struct Recovery: Codable {
   /// Another window with the same edit takes over the record, which gets the place of its edit.
   func handOver(_ id: Draft.ID, token: String, order: Int) {
     if isStored(id, token: token) { journaled[id] = (token, order) }
-    storeHeldBack()
+    storeUnsaved()
   }
 
   /// A record that is no longer needed can be replaced even when its removal fails.
@@ -433,14 +433,12 @@ struct Recovery: Codable {
 
   private func release(_ token: String) {
     journaled = journaled.filter { $0.value.token != token }
-    storeHeldBack()
+    storeUnsaved()
   }
 
-  /// Writes the edits that a newer record held back, as it can be gone now.
-  private func storeHeldBack() {
-    for editor in editors.compactMap(\.value) where editor.heldBack {
-      _ = try? editor.queueCheckpoint()
-    }
+  /// Writes the edits that have no record, as the newer one that kept them from it can be gone.
+  private func storeUnsaved() {
+    for editor in editors.compactMap(\.value) { editor.storeUnsaved() }
   }
 
   func isStored(_ id: Draft.ID, token: String) -> Bool { journaled[id]?.token == token }

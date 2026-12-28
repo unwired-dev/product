@@ -49,9 +49,8 @@ public struct UnsavedDraft {
   private var writing: Task<Void, Error>?
   /// The recovery records of the checkpoints that have not finished, in order.
   private var unfinished = [Draft.ID]()
-  /// The last write gave way to a newer record. The repository tries again once that is gone.
-  @ObservationIgnored private(set) var heldBack = false
   private var busy = false
+  private var closing = false
   private var discarding = false
   private var waiting = [CheckedContinuation<Void, Never>]()
   private var pendingMoves = [(Draft, Draft)]()
@@ -106,7 +105,6 @@ public struct UnsavedDraft {
     followPending()
     timer?.cancel()
     timer = nil
-    heldBack = false
     let prior = writing
     unfinished.append(value.id)
     let task = Task { [base, value, editOrder] in
@@ -139,8 +137,7 @@ public struct UnsavedDraft {
     let changed = !edit.sameContent(as: base)
     if changed {
       let written = try await repository.serially { [self] in
-        heldBack = repository.hasNewerRecord(of: edit.id, than: order)
-        guard !heldBack else { return false }
+        guard !repository.hasNewerRecord(of: edit.id, than: order) else { return false }
         let token = try await repository.journal(
           edit, base: base, profile: profile, order: order)
         checkpoints.removeAll { $0.version.id == edit.id }
@@ -159,9 +156,20 @@ public struct UnsavedDraft {
     }
   }
 
+  /// Stores an unsaved edit that has no record and no autosave due.
+  func storeUnsaved() {
+    guard changed, timer == nil,
+      !checkpoints.contains(where: {
+        $0.version.sameContent(as: value) && repository.isStored(value.id, token: $0.token)
+      })
+    else { return }
+    _ = try? queueCheckpoint()
+  }
+
   func needsCheckpoint(_ version: Draft) -> Bool {
-    // Typing can advance past a shared correction before the next write is durable.
-    changed
+    // Typing can advance past a shared correction before the next write is durable. A closing
+    // window gives its records away, so two of them must not pass one back and forth.
+    changed && !closing
       && (value.sameContent(as: version) || version.sameContent(as: checkpoints.last?.version))
   }
 
@@ -183,8 +191,6 @@ public struct UnsavedDraft {
         if let peer = repository.otherEditor(of: id, besides: self, holding: checkpoint.version) {
           // Only a peer with this unsaved correction needs the record. Keep its own write last.
           let order = peer.order(of: checkpoint.version)
-          // Its own older write can have replaced the record since.
-          if !repository.isStored(id, token: checkpoint.token) { peer.heldBack = true }
           peer.checkpoints.insert((checkpoint.version, checkpoint.token, order), at: 0)
           repository.handOver(id, token: checkpoint.token, order: order)
         } else {
@@ -314,7 +320,13 @@ public struct UnsavedDraft {
   package func close(_ action: Close) async throws {
     let discarding = action == .discard || action == .empty
     try await freeze(discarding: discarding)
-    defer { unfreeze() }
+    closing = true
+    defer {
+      closing = false
+      unfreeze()
+      // The window stays open when this fails.
+      storeUnsaved()
+    }
     if discarding {
       // Discarding the original would leave the copy that replaced it.
       guard !pendingMoves.contains(where: { $0.0 == base }) else { throw DraftFailure.busy }
