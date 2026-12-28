@@ -669,7 +669,12 @@ func tryAgainKeepsTheOriginalOnlyWhileARunningCheckMatters(_ check: RunningCheck
     retried = try await processor.retry(unknown, profile: "personal", acknowledgingUnknown: true)
       .entry.get()
     #expect(processor.replaced.count == 1)
-    guard check != .inconclusive else { return }
+    if check == .inconclusive {
+      // The pass that follows this check at once has no use for the original either.
+      vault.beforeRead = { #expect(processor.replaced.isEmpty) }
+      Task.immediate { await processor.resume() }
+      return
+    }
     vault.evidence = [try #require(unknown.boundary)]
     vault.lostWrite = check == .receiptUnacknowledged
     vault.interrupt = { $0.contains("\"sentAt\"") }
@@ -678,7 +683,7 @@ func tryAgainKeepsTheOriginalOnlyWhileARunningCheckMatters(_ check: RunningCheck
   vault.interrupt = nil
   let next = try #require(retried)
   if check == .inconclusive {
-    #expect(processor.replaced.isEmpty)
+    #expect(vault.beforeRead == nil && processor.replaced.isEmpty)
     vault.answer = .response(GmailReply(status: 200, body: "{}"))
     vault.time = next.sendAt
     await processor.processDue()

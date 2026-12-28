@@ -276,8 +276,8 @@ import MailDomain
     await processDue()
   }
 
-  /// Every pass that starts after Try Again reads an Outbox without the original, so once no pass
-  /// is running, no lookup can find it any more.
+  /// Every pass that starts after Try Again reads an Outbox without the original, so between
+  /// passes no lookup can still find it.
   private func releaseUnconfirmed() {
     replaced = replaced.filter { $0.value.attempt == nil || $0.value.sent != nil }
   }
@@ -290,6 +290,7 @@ import MailDomain
         releaseUnconfirmed()
       }
       while active {
+        releaseUnconfirmed()
         needsPass = false
         await pass(generation)
         if !needsPass { break }
