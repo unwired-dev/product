@@ -85,7 +85,7 @@ final class PilotFormKeyboardTests: XCTestCase {
           attach("wrong space")
           return XCTFail("\(space)pt are below the buttons' targets")
         }
-        let turned = app.frame.width > app.frame.height == orientation.isLandscape
+        let turned = (app.frame.width > app.frame.height) == orientation.isLandscape
         start = turned && abs(space - 22) < 1 ? start ?? .now : nil
         RunLoop.current.run(until: .now + 0.1)
       }
