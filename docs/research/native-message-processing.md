@@ -152,6 +152,9 @@ Compare again before recording new output. Swift differs in these cases:
   is an inline image whose Content-ID contains spaces or markup.
 - A missing inline image's description has a space on each side, so it stays
   apart from the text around it.
+- A blocked remote image keeps room for its declared height, up to 2,000 pixels,
+  so the text stays in place when it loads. The maintained reader leaves out a
+  height of 320 pixels or more.
 - A missing inline image without a description leaves nothing behind. The
   maintained reader draws a placeholder in its place.
 - The plain text joins repeated spaces and leaves out a paragraph that holds only

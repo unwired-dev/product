@@ -1043,7 +1043,6 @@ private struct Walker {
         node.attribute(name).map {
           pixelLength($0.trimmingCharacters(in: .whitespacesAndNewlines))
         })
-      ?? whole(style.retained["max-" + name].map(senderWidth))
   }
 
   /// Images declared one pixel large or empty track the reader, so they leave nothing behind.

@@ -33,15 +33,15 @@ package func readerBody(
     @supports(-webkit-touch-callout:none){body{font:-apple-system-body;line-height:1.47}p,.paragraph{margin-bottom:16px}}
     @media(max-device-width:600px){body{line-height:1.294}p,.paragraph{margin-bottom:10px}}
     @media screen{@supports(-webkit-touch-callout:none){
-    [data-remote]:not(:has(img)){display:inline-flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;box-sizing:border-box;max-width:100%;overflow:clip;vertical-align:top;padding:2px 6px;border-radius:10px;background:rgba(0,0,0,.05);color:#4f4f54;font:-apple-system-footnote;text-align:center}
-    a [data-remote]:not(:has(img)){text-decoration:underline}
+    [data-remote]:not(img){display:inline-flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;box-sizing:border-box;max-width:100%;overflow:clip;vertical-align:top;padding:2px 6px;border-radius:10px;background:rgba(0,0,0,.05);color:#4f4f54;font:-apple-system-footnote;text-align:center}
+    a [data-remote]:not(img){text-decoration:underline}
     [data-remote]:empty:not([data-small])::after{content:var(--image-label)}
-    [data-remote][data-large]:not(:has(img))::before{content:"";flex:0 1 18px;width:23px;background:currentColor;-webkit-mask:var(--image-icon) center/auto 117% no-repeat}
-    @media(max-device-width:600px){[data-remote]:not(:has(img)){line-height:1.08}}
-    @media(min-device-width:601px){[data-remote]:not(:has(img)){border-radius:11.5px}[data-remote][data-large]:not(:has(img))::before{flex-basis:21px;width:27px}}
-    @media(prefers-color-scheme:dark){[data-remote]:not(:has(img)){background:rgba(255,255,255,.06);color:#b0b0b5}}
+    [data-remote][data-large]:not(img)::before{content:"";flex:0 1 18px;width:23px;background:currentColor;-webkit-mask:var(--image-icon) center/auto 117% no-repeat}
+    @media(max-device-width:600px){[data-remote]:not(img){line-height:1.08}}
+    @media(min-device-width:601px){[data-remote]:not(img){border-radius:11.5px}[data-remote][data-large]:not(img)::before{flex-basis:21px;width:27px}}
+    @media(prefers-color-scheme:dark){[data-remote]:not(img){background:rgba(255,255,255,.06);color:#b0b0b5}}
     }}
-    @supports not (-webkit-touch-callout:none){[data-remote]:not(:empty,:has(img))::before,[data-remote]:not(:empty,:has(img))::after{content:" "}}
+    @supports not (-webkit-touch-callout:none){[data-remote]:not(:empty)::before,[data-remote]:not(:empty)::after{content:" "}}
     *{text-decoration-color:currentColor!important;text-decoration-thickness:auto!important}
     a{color:#3a3d44;text-decoration-line:underline}.link-underline{text-decoration:underline}.link-cell a{color:inherit}
     @media(prefers-color-scheme:dark){a{color:#c8cbd2}}

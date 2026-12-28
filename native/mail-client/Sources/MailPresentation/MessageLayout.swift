@@ -167,7 +167,8 @@ public final class MessageLayout: NSObject, WKScriptMessageHandlerWithReply {
         return true;
       };
       // Changes an element and keeps the text at the top of the screen in place. Between two lines
-      // that is the next one, unless the element is on the screen itself.
+      // that is the next one, unless the element is on the screen itself. The change can return the
+      // element that takes its place.
       const arrange = async (element, change) => {
         const [top, end] = await webkit.messageHandlers[name].postMessage([]);
         const place = (box) => box.getBoundingClientRect();
@@ -175,10 +176,10 @@ public final class MessageLayout: NSObject, WKScriptMessageHandlerWithReply {
         let mark = top > 0 ? find(top + 1, 1).mark : undefined;
         for (let y = top + 9; above && !mark && y < end; y += 8) mark = find(y, 8).mark;
         const before = mark && place(mark).top;
-        change();
+        const changed = change() ?? element;
         if (!root.clientWidth) return;
         layout(0);
-        report(mark ? place(mark).top - before : above ? place(element).bottom - bottom : 0);
+        report(mark ? place(mark).top - before : above ? place(changed).bottom - bottom : 0);
       };
       // Each change starts from where the one before it left the text.
       let turn = Promise.resolve();

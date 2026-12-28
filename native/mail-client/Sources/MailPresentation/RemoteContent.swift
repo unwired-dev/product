@@ -114,7 +114,7 @@ public final class RemoteImageHost: NSObject, WKScriptMessageHandler {
         const { scale, offsetTop, offsetLeft, width } = visualViewport;
         const [top, bottom] = visibleRange.map((edge) => edge / scale + offsetTop);
         const margin = (bottom - top) * 3 / 4;
-        const near = slots.filter((slot) => {
+        const near = [...document.querySelectorAll('[data-remote]')].filter((slot) => {
           const box = slot.getBoundingClientRect();
           return margin > 0 && box.bottom > top - margin && box.top < bottom + margin &&
             box.right >= offsetLeft && box.left <= offsetLeft + width;
@@ -226,19 +226,22 @@ public final class RemoteImageHost: NSObject, WKScriptMessageHandler {
     _ = try? await view?.callAsyncJavaScript(
       """
       const slot = document.querySelector('[data-remote="' + index + '"]');
-      if (!slot || remoteImages.has(slot)) return;
+      if (!slot || slot.localName === 'img') return;
       const withdrawals = remoteWithdrawals;
       const image = document.createElement('img');
       image.alt = slot.textContent;
+      image.dataset.remote = index;
       image.className = slot.dataset.class ?? '';
       image.style.cssText = slot.dataset.style ?? '';
       image.style.maxWidth ||= '100%';
       image.src = source;
       await image.decode();
+      // The image takes the placeholder's place, so it inherits what its sender's boxes set.
       const replace = () => {
-        if (withdrawals !== remoteWithdrawals || remoteImages.has(slot)) return;
-        remoteImages.set(slot, [...slot.childNodes]);
-        slot.replaceChildren(image);
+        if (withdrawals !== remoteWithdrawals || !slot.isConnected) return;
+        remoteImages.set(image, slot);
+        slot.replaceWith(image);
+        return image;
       };
       if (globalThis.arrange) await arrange(slot, replace); else replace();
       reportNear();
@@ -251,7 +254,7 @@ public final class RemoteImageHost: NSObject, WKScriptMessageHandler {
     _ = try? await view?.callAsyncJavaScript(
       """
       globalThis.remoteWithdrawals += 1;
-      for (const [slot, children] of globalThis.remoteImages ?? []) slot.replaceChildren(...children);
+      for (const [image, slot] of globalThis.remoteImages ?? []) image.replaceWith(slot);
       globalThis.remoteImages?.clear();
       globalThis.arrange?.();
       """, contentWorld: .defaultClient)

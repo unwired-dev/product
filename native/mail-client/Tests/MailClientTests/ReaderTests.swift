@@ -264,6 +264,14 @@ func aRemoteImageKeepsItsOwnWidth(attributes: String, css: String) throws {
   #expect(rich.document.contains(#"data-style="\#(css)""#))
 }
 
+@Test func aMaximumDoesNotSizeAPlaceholder() throws {
+  let html = """
+    <img src='https://example.org/a' style='max-width:300px;max-height:1200px'>
+    """
+  let rich = try #require(readerBody(html: html, text: nil).rich)
+  #expect(rich.document.contains(#"data-remote="0" data-style="max-width"#))
+}
+
 @Test func aRemoteImagesSpacingFollowsItsOwnFont() throws {
   let html = """
     <img src='https://example.org/a' alt='A' style='display:block;font-size:32px;margin-top:12em'>

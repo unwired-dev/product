@@ -121,6 +121,47 @@ import WebKit
   }
 
   @Test(.hangLimit) @MainActor
+  func aLoadedImageInheritsFromItsSendersBox() async throws {
+    let body = readerBody(
+      html: """
+        <div style="width:200px;margin-top:40px">Title
+        <img src="https://images.example/a" style="display:block;width:inherit;margin-top:inherit">
+        </div>
+        """, text: nil)
+    let images = Images()
+    let reader = MessageReader(body: body, sender: nil, transfer: { images }, validate: {})
+    let configuration = WKWebViewConfiguration()
+    configuration.websiteDataStore = .nonPersistent()
+    configuration.defaultWebpagePreferences.allowsContentJavaScript = false
+    let view = WKWebView(
+      frame: CGRect(x: 0, y: 0, width: 340, height: 320), configuration: configuration)
+    let host = RemoteImageHost()
+    defer { host.stop() }
+    host.attach(to: view)
+    host.move(to: 0...320)
+    let loaded = Loaded()
+    view.navigationDelegate = loaded
+    view.loadHTMLString(try #require(body.rich).document, baseURL: nil)
+    var finished = loaded.done.stream.makeAsyncIterator()
+    _ = await finished.next()
+    host.update(RemoteImageAccess(reader: reader, policy: .always, consent: false, withdrawals: 0))
+    await host.observe(label: "Image not loaded")
+    var box: [String]?
+    try await waitUntil {
+      box =
+        try await view.callAsyncJavaScript(
+          """
+          const image = document.querySelector('img');
+          if (!image) return null;
+          const { width, marginTop } = getComputedStyle(image);
+          return [width, marginTop];
+          """, contentWorld: .defaultClient) as? [String]
+      return box != nil
+    }
+    #expect(box == ["200px", "40px"])
+  }
+
+  @Test(.hangLimit) @MainActor
   func authorizedImagesLoadOnlyNearTheVisibleText() async throws {
     let stops = (1...200).map { "<p>Lisbon stop \($0)</p>" }.joined()
     // Newsletters often leave images without a description.
@@ -157,7 +198,7 @@ import WebKit
       try await view.callAsyncJavaScript(
         """
         return [...document.querySelectorAll('[data-remote]')]
-          .map((slot) => slot.querySelector('img')?.complete ? 'image' : slot.textContent);
+          .map((slot) => slot.localName === 'img' ? 'image' : slot.textContent);
         """, contentWorld: .defaultClient) as? [String] ?? []
     }
 
@@ -208,7 +249,7 @@ import WebKit
         "return document.querySelector(selector)?.getBoundingClientRect().width",
         arguments: ["selector": selector], contentWorld: .defaultClient) as? Double
     }
-    #expect(try await width("[data-remote='1'] img") == 120)
+    #expect(try await width("img[data-remote='1']") == 120)
 
     // Never restores every description. Asking again needs consent again.
     host.update(RemoteImageAccess(reader: reader, policy: .never, consent: false, withdrawals: 0))
