@@ -423,19 +423,25 @@ struct Recovery: Codable {
     return token
   }
 
-  func startedWrites(of id: Draft.ID) -> Int { writes[id]?.started ?? 0 }
-
-  /// The token of a record whose write failed after storage kept it. Nil when storage did not, or
-  /// when another write has started since.
-  func token(of edit: Draft, afterWrites count: Int) async throws -> String? {
-    let record = try await records()[edit.id]
-    return record?.version == edit && startedWrites(of: edit.id) == count ? record?.token : nil
+  /// The recovery records of a Draft and of the Drafts it moved from.
+  func recorded(_ ids: Set<Draft.ID>) async throws -> [(version: Draft, token: String)] {
+    try await records().values.compactMap { record in
+      guard ids.contains(record.version.id), let token = record.token else { return nil }
+      return (record.version, token)
+    }
   }
 
-  /// Another open window has this text, or last recorded it.
+  /// This window writes the text now, so a record with it is no longer the write of another one.
+  func claim(_ edit: Draft, for editor: DraftSession) {
+    for other in editors.compactMap(\.value) where other !== editor { other.disclaim(edit) }
+  }
+
+  /// Another open window of the Draft has this text, or last recorded it. The window can still be on
+  /// the version from before a move.
   func isShared(_ version: Draft, besides editor: DraftSession) -> Bool {
     editors.lazy.compactMap(\.value).contains {
-      $0 !== editor && !$0.closed && $0.shares(version)
+      $0 !== editor && !$0.closed && [version.id, editor.value.id].contains($0.value.id)
+        && $0.shares(version)
     }
   }
 

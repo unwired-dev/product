@@ -1280,6 +1280,56 @@ private let sender = Draft.Sender(
     #expect(try await recovered(vault) == ["Same"])
   }
 
+  // The reply of the first write is lost, and the next write is refused before storage can be read.
+  @Test(.hangLimit) @MainActor func aRetryRecognizesItsRecordAfterMoreRefusals() async throws {
+    let vault = DeliveryFixture()
+    let (_, first, _) = try await twoWindows(vault)
+    vault.loseJournalReply = true
+    try edit(first, "First")
+    try? await first.checkpoint()
+    vault.refusedTexts = ["Latest"]
+    vault.afterRecoveries = { throw SessionFailure.locked }
+    try edit(first, "Latest")
+    try? await first.checkpoint()
+    #expect(vault.afterRecoveries == nil)
+    vault.refusedTexts = []
+    try await first.retryAutosave()
+    #expect(try await recovered(vault) == ["Latest"])
+  }
+
+  // A Save removes the record it knows, but the other window still needs this one.
+  @Test(.hangLimit) @MainActor func aSaveKeepsASharedRecordWithoutAReply() async throws {
+    let vault = DeliveryFixture()
+    let (_, first, second) = try await twoWindows(vault)
+    try edit(second, "Shared")
+    try await second.checkpoint()
+    vault.loseJournalReply = true
+    try edit(first, "Shared")
+    try? await first.checkpoint()
+    try edit(first, "Different")
+    _ = try await first.save()
+    #expect(try await recovered(vault) == ["Shared"])
+    #expect(second.changed)
+  }
+
+  @Test(.hangLimit) @MainActor func aRetryIgnoresTheSameTextInAnotherDraft() async throws {
+    let vault = DeliveryFixture()
+    let (repository, first, _) = try await twoWindows(vault)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    let other = try await repository.open(id: draft.id, profile: "personal")
+    for window in [first, other] {
+      try edit(window, "Meeting")
+      try await window.checkpoint()
+    }
+    vault.refusedTexts = ["Meeting tomorrow"]
+    try edit(first, "Meeting tomorrow")
+    try? await first.checkpoint()
+    vault.refusedTexts = []
+    try await first.retryAutosave()
+    #expect(try await recovered(vault).sorted() == ["Meeting", "Meeting tomorrow"])
+  }
+
   // Another window can have typed the recorded text too, and then needs that record.
   @Test(.hangLimit, arguments: [false, true]) @MainActor
   func aRetryReplacesOnlyItsOwnEarlierText(shared: Bool) async throws {

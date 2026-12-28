@@ -1589,9 +1589,10 @@ edit every two seconds in the encrypted local recovery journal. Call
 that only its editor holds. An autosave that is still due for an unsaved edit
 writes that text itself, as after typing. A retry has no new typing, so it writes
 only when the Draft has no recovery record or that record is the window's own. It
-leaves a record alone when another open window typed the same text, also after a
-move to a conflict copy. When storage keeps a record but its reply is lost, the
-window finds that record before its next write, Save or Close. Restore keeps the
+leaves a record alone when another open window of the Draft typed the same text,
+also after a move to a conflict copy. When storage keeps a record but its reply is
+lost, the window finds that record before its next write, Save or Close, unless
+another open window of the Draft needs it. Restore keeps the
 original editing base. Save returns the acknowledged file revision and the
 actual stored Draft, including its new identity on conflict. On Undo or Close,
 only a window holding the same unsaved correction keeps its checkpoint.
