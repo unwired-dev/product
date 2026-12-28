@@ -85,7 +85,8 @@ final class PilotSettingsTextSizeTests: XCTestCase {
       XCTAssertTrue(app.buttons["Email Accounts"].waitForExistence(timeout: 20))
       app.buttons["Email Accounts"].tap()
       let verify = app.buttons["Verify…"].firstMatch
-      _ = verify.waitForExistence(timeout: 5)
+      if !verify.waitForExistence(timeout: 5) { app.buttons["Email Accounts"].tap() }
+      XCTAssertTrue(verify.waitForExistence(timeout: 10))
       scrollToTop(verify, in: app)
       verify.tap()
       let address = app.textFields["Address"]
