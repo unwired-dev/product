@@ -217,10 +217,10 @@ public struct UnsavedDraft {
     async throws
   {
     // A retry has no new typing, so it leaves a shared record from before a move to the next write.
-    while let checkpoint = checkpoints.first(where: {
-      $0.version.id != current
-        && !(retrying && repository.mayBeShared($0.version, besides: self))
-    }) {
+    func isDue(_ version: Draft) -> Bool {
+      version.id != current && !(retrying && repository.mayBeShared(version, besides: self))
+    }
+    while let checkpoint = checkpoints.first(where: { isDue($0.version) }) {
       let id = checkpoint.version.id
       if let peer = repository.otherEditor(of: id, besides: self, holding: checkpoint.version) {
         // Only a peer with this unsaved correction needs the record. Keep its own write last.
@@ -231,7 +231,7 @@ public struct UnsavedDraft {
       checkpoints.removeAll { $0.token == checkpoint.token }
     }
     // A failure here must not fail a Save or Close. The next change tries again.
-    for record in found where record.version.id != current {
+    for record in found where isDue(record.version) {
       if let peer = repository.sharingEditor(of: record.version, besides: self) {
         peer.found.append(record)
       } else {

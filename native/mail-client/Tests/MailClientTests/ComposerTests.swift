@@ -1589,11 +1589,15 @@ private let sender = Draft.Sender(
   }
 
   // The retry removes its record from before a move, unless another editor has that text.
-  @Test(.hangLimit) @MainActor func aRetryAfterAMoveKeepsTextThatOnlyAnEditorHolds() async throws {
+  // Storage can have kept that record without a reply.
+  @Test(.hangLimit, arguments: [false, true]) @MainActor
+  func aRetryAfterAMoveKeepsTextThatOnlyAnEditorHolds(replied: Bool) async throws {
     let vault = DeliveryFixture()
     let (repository, first, second) = try await twoWindows(vault)
+    vault.loseJournalReply = !replied
     try edit(first, "Shared")
-    try await first.checkpoint()
+    try? await first.checkpoint()
+    #expect(vault.recovery.count == 1)
     repository.follow(first.base, to: first.base.copyForConflict())
     vault.refusedTexts = ["Latest"]
     try edit(first, "Latest")
