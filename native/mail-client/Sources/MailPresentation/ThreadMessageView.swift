@@ -116,19 +116,23 @@ struct ThreadMessageView<Document: View>: View {
     }
   }
 
-  // A sender without a name shows its address in place of one. iPhone wraps it, as nothing else
-  // there names the sender.
-  private var unnamed: Bool {
+  // iPhone's header wraps its text at both widths. These rules are for iPad and Mac.
+  private var phone: Bool {
     #if os(iOS)
-      if compact, UIDevice.current.userInterfaceIdiom == .phone { return false }
+      UIDevice.current.userInterfaceIdiom == .phone
+    #else
+      false
     #endif
-    return content.sender == content.address
   }
-  private var oneLine: Bool { !compact && !type.isAccessibilitySize }
+  private var regular: Bool { !phone && !compact }
+  private var oneLine: Bool { regular && !type.isAccessibilitySize }
   // At accessibility sizes the address takes the line under the name, as in the maintained iPad app.
+  private var stacked: Bool { regular && type.isAccessibilitySize }
+  // A sender without a name shows its address in place of one.
+  private var unnamed: Bool { !phone && content.sender == content.address }
   private var identity: AnyLayout {
-    compact || oneLine
-      ? AnyLayout(HStackLayout()) : AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+    stacked
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout())
   }
 
   private var header: some View {
@@ -146,10 +150,10 @@ struct ThreadMessageView<Document: View>: View {
           // The address gives way before the name.
           Text(content.sender).fontWeight(.semibold)
             .lineLimit(oneLine || unnamed ? 1 : nil).truncationMode(unnamed ? .middle : .tail)
-            .layoutPriority(1)
+            .layoutPriority(regular ? 1 : 0)
           if !compact, !unnamed {
             Text(content.address).foregroundStyle(colors.secondary)
-              .lineLimit(1).truncationMode(.middle)
+              .lineLimit(regular ? 1 : nil).truncationMode(.middle)
           }
         }
         .frame(minHeight: compact ? 22 : nil)
@@ -159,14 +163,14 @@ struct ThreadMessageView<Document: View>: View {
             .frame(minHeight: compact ? 18 : nil)
         }
       }
-      Spacer(minLength: compact ? nil : 0)
+      Spacer(minLength: regular ? 0 : nil)
       ViewThatFits(in: .horizontal) {
         Text(content.readerTime(catalog, short: compact))
         // The largest text leaves room beside the name only for the list's short date.
-        if !compact, !oneLine { Text(content.readerTime(catalog, short: true)) }
+        if stacked { Text(content.readerTime(catalog, short: true)) }
       }
       .font(caption).foregroundStyle(colors.secondary)
-      .lineLimit(compact ? nil : 1).layoutPriority(oneLine ? 1 : 0)
+      .lineLimit(regular ? 1 : nil).layoutPriority(oneLine ? 1 : 0)
       .accessibilityLabel(content.readerTime(catalog, short: compact))
     }
     .font(sender)
