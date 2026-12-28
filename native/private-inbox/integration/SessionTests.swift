@@ -198,28 +198,35 @@ extension PrivateInboxTests {
       #expect(FileManager.default.fileExists(atPath: pick.path))
       #expect(FileManager.default.fileExists(atPath: preview.path))
       try #require(flock(descriptor, LOCK_UN) == 0)
-      // A failed open must not hide what another process writes before the next one.
+      // In either client, a failed open must not hide what another process writes before the next.
       let other = DeviceKeychain.Items(DeviceKeychain.SystemKeychain())
-      let database = DeviceKeychain(
-        service: identifier + ".swift.private-inbox.database", items: other)
-      let registration = DeviceKeychain(
-        service: identifier + ".swift.google-registration", items: other)
-      defer {
-        try? database.remove("encryption-key")
-        try? registration.remove("registration")
+      for (runtime, installation) in [
+        (PrivateInboxStore.Runtime.bridge, identifier), (.swift, identifier + ".swift"),
+      ] {
+        let database = DeviceKeychain(
+          service: installation + ".private-inbox.database", items: other)
+        let registration = DeviceKeychain(
+          service: installation + ".google-registration", items: other)
+        defer {
+          try? database.remove("encryption-key")
+          try? registration.remove("registration")
+        }
+        try database.insert(Data([1]), account: "encryption-key")
+        await #expect(throws: PrivateInboxError.unavailable) {
+          try await PrivateInboxStore.applicationStore(runtime: runtime)
+        }
+        try database.remove("encryption-key")
+        try registration.insert(
+          JSONEncoder().encode(
+            SavedRegistration(
+              deployment: "https://previous.invalid", clientID: "previous",
+              deviceIdentifier: "installation", subject: "synthetic",
+              identityCredential: Data([1]))),
+          account: "registration")
+        await #expect(throws: RegistrationError.unavailable) {
+          try await PrivateInboxStore.applicationStore(runtime: runtime)
+        }
       }
-      try database.insert(Data([1]), account: "encryption-key")
-      await #expect(throws: AppleSession.StartupFailure.storage) { _ = try await open() }
-      try database.remove("encryption-key")
-      try registration.insert(
-        JSONEncoder().encode(
-          SavedRegistration(
-            deployment: "https://previous.invalid", clientID: "previous",
-            deviceIdentifier: "installation", subject: "synthetic", identityCredential: Data([1]))),
-        account: "registration")
-      await #expect(throws: AppleSession.StartupFailure.registration) { _ = try await open() }
-      #expect(withdrawn == 0)
-      try registration.remove("registration")
       #expect(try await open().state() == .signedOut(nil))
       #expect(withdrawn == 1)
       #expect(!FileManager.default.fileExists(atPath: pick.path))

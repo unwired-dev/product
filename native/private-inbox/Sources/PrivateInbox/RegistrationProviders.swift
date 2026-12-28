@@ -35,6 +35,8 @@ extension PrivateInboxStore {
         guard selected else { throw SessionVault.OpeningError.keychain }
         let keys = DeviceKeychain(service: identifier + ".google-registration")
         #if os(macOS)
+          // Another process can have owned the installation since this one last read it.
+          keys.forget()
           // Only the owner of the installation reads its registration, so a Keychain failure is
           // first known here.
           if runtime == .swift {
@@ -46,8 +48,6 @@ extension PrivateInboxStore {
             guard separate == (identifier != bundle) else {
               throw SessionVault.OpeningError.choiceChanged
             }
-            // Nor can this process trust what it read before.
-            keys.forget()
             do { _ = try keys.read("registration") } catch {
               throw SessionVault.OpeningError.keychain
             }

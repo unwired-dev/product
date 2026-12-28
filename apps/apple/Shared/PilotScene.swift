@@ -317,6 +317,7 @@ import SwiftUI
           mobile.openFailed(failure, signedOut: signedOut)
         #else
           startupFailure = failure
+          refreshChanged?()
         #endif
         Self.logger.error("Could not open installation: \(failure.rawValue, privacy: .public)")
         reporting.record(SessionFailure.unavailable)
