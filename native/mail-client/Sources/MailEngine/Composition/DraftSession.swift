@@ -49,7 +49,7 @@ public struct UnsavedDraft {
   private var pendingMoves = [(Draft, Draft)]()
   /// The Draft and the ones it moved from since the last Save. Their records can still have this window's text.
   private var ids: Set<Draft.ID>
-  private var checkpoints = [(version: Draft, token: String)]()
+  private var checkpoints = [DraftCheckpoint]()
   /// Writes without a reply. Storage may have kept the record of one of them.
   private var unconfirmed = [Draft]()
   private var staged = [String: DraftAsset]()
@@ -63,7 +63,10 @@ public struct UnsavedDraft {
     self.value = value
     ids = [value.id]
     retainedAssets = Set((base.assets + value.assets).map(\.id))
-    if let token { checkpoints.append((value, token)) }
+    if let token {
+      let order = repository.startedWrites(of: value.id)
+      checkpoints.append(DraftCheckpoint(version: value, token: token, order: order))
+    }
   }
 
   public func edit(_ draft: Draft) throws {
@@ -138,10 +141,11 @@ public struct UnsavedDraft {
       if retrying, try await !canRetry(edit) { return }
       repository.claim(edit, for: self)
       if !unconfirmed.contains(edit) { unconfirmed.append(edit) }
+      let order = repository.startedWrites(of: edit.id) + 1
       let token = try await repository.journal(edit, base: base, profile: profile)
       unconfirmed.removeAll { $0.id == edit.id }
       checkpoints.removeAll { $0.version.id == edit.id }
-      checkpoints.append((edit, token))
+      checkpoints.append(DraftCheckpoint(version: edit, token: token, order: order))
     }
     // A move during this write still needs the old record until its replacement is durable.
     guard value.id == edit.id else { return }
@@ -253,7 +257,10 @@ public struct UnsavedDraft {
     // Undo back to the stored version has no commit that could consume the old checkpoint.
     if !changed { try await clearCheckpoints() }
     // The cleanup below hands a record that another window needs to that window.
-    let own = checkpoints.last.flatMap {
+    let last =
+      checkpoints.filter { $0.version.id == value.id }.max { $0.order < $1.order }
+      ?? checkpoints.last
+    let own = last.flatMap {
       repository.sharingEditor(of: $0.version, besides: self) == nil ? $0.token : nil
     }
     let saved: DraftRevision
