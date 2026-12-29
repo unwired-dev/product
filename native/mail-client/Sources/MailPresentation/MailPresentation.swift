@@ -291,14 +291,14 @@ import Observation
   var remoteImages: RemoteImageAccess? { open.flatMap(remoteImages) }
 
   func remoteImages(for message: ThreadMessage) -> RemoteImageAccess? {
-    guard let presentation = message.presentation,
+    guard let reader = message.imageReader,
       message.body?.rich?.remoteImages.isEmpty == false
     else { return nil }
     let connection = message.id.thread.scope.connection.id
     let policy = remoteContent.policy(for: connection)
     let withdrawals = remoteContent.withdrawals
     return RemoteImageAccess(
-      reader: presentation, policy: policy, consent: message.imageConsent == withdrawals,
+      reader: reader, policy: policy, consent: message.imageConsent == withdrawals,
       withdrawals: withdrawals, readings: message.readings
     ) { [remoteContent] in
       remoteContent.policy(for: connection) == policy && remoteContent.withdrawals == withdrawals
@@ -313,7 +313,7 @@ import Observation
 
   /// Consent is for the message that asked, even if another one opened meanwhile.
   func loadImages(for reader: MessageReader) {
-    thread.first { $0.presentation === reader }?.imageConsent = remoteContent.withdrawals
+    thread.first { $0.imageReader === reader }?.imageConsent = remoteContent.withdrawals
   }
 
   func assist(message id: String, translateTo target: String? = nil) {
@@ -722,8 +722,6 @@ import Observation
             self?.keepReader(of: message, after: failure)
             return
           }
-          let remote = previous?.body.rich?.remoteImages
-          let continues = remote != nil && remote == result.body.rich?.remoteImages
           if result !== previous, let images = self?.images {
             await result.share(images, message.remote) { [weak self] in
               Task { @MainActor in self?.offerImages() }
@@ -731,21 +729,13 @@ import Observation
               Task { await window.withdraw(scope, after: failure) }
             }
             guard !Task.isCancelled else { return await result.close() }
-            if let previous, continues {
-              await result.takeOver(from: previous)
-              guard !Task.isCancelled else {
-                await previous.takeBack(from: result)
-                return await result.close()
-              }
-            }
             message.show(result.body, within: images)
           }
-          message.presentation = result
+          message.present(result)
           message.readings += 1
           if result !== previous {
             message.attachmentFailure = result.attachmentListFailure
             message.loadingAttachments = false
-            if let previous, !continues { Task { await previous.close() } }
           }
         } else {
           let result =
@@ -776,11 +766,10 @@ import Observation
           return
         }
         // Keep the selection, but retire actions we could not validate and offer Try Again.
-        message.presentation = nil
+        message.present(nil)
         message.attachmentFailure = nil
         message.hide()
         message.failed = true
-        await previous?.close()
       }
       guard opened, let self, open === message else { return }
       readOpened()
@@ -881,8 +870,8 @@ import Observation
   func followFallback(of message: ThreadMessage) {
     if message.fallback {
       message.release()
-      let presentation = message.presentation
-      Task { await presentation?.release() }
+      let reader = message.imageReader
+      Task { await reader?.release() }
       offerImages()
     } else {
       message.admit(within: images)
@@ -903,7 +892,7 @@ import Observation
       if !message.waits { message.admit(within: images) }
     }
     Task {
-      for message in shown where await message.presentation?.takeHeldBack() == true {
+      for message in shown where await message.imageReader?.takeHeldBack() == true {
         message.readings += 1
       }
     }
@@ -1314,7 +1303,10 @@ import Observation
 @Observable final class ThreadMessage: Identifiable {
   let id: MailboxProjection.ID
   fileprivate(set) var row: MailboxProjection.Row
-  fileprivate(set) var presentation: MessageReader?
+  private(set) var presentation: MessageReader?
+  /// Loads the remote images. It stays when another reader brings the missing files, because the
+  /// document on the screen stays too.
+  private(set) var imageReader: MessageReader?
   /// Whom the message names in To and Cc, once it was read. They stay while its body is away.
   fileprivate(set) var recipients: (to: [String], cc: [String])?
   fileprivate(set) var body: ReaderBody?
@@ -1368,8 +1360,32 @@ import Observation
     full?.rich?.inlineImages.count != body?.rich?.inlineImages.count
   }
 
+  /// Replaces the reader and closes the one it had, unless that one still loads the images.
+  fileprivate func present(_ reader: MessageReader?) {
+    guard reader !== presentation else { return }
+    let replaced = [presentation, imageReader]
+    presentation = reader
+    if let reader, let imageReader, let images = reader.body.rich?.remoteImages, !images.isEmpty,
+      images == imageReader.body.rich?.remoteImages
+    {
+      imageReader.continueImages(for: reader)
+    } else {
+      imageReader = reader
+    }
+    for old in replaced where old !== presentation && old !== imageReader {
+      if let old { Task { await old.close() } }
+    }
+  }
+
   fileprivate func show(_ body: ReaderBody, within budget: SharedImageBudget) {
     release()
+    if let full {
+      // A document names its remote images by their place, so the same one can mean others. The
+      // permission was for those it had.
+      let sameImages = full.rich?.remoteImages == body.rich?.remoteImages
+      if !sameImages { imageConsent = nil }
+      if !sameImages || full.rich?.document != body.rich?.document { admissions += 1 }
+    }
     recipients = body.recipients
     full = body
     if fallback { self.body = body } else { admit(within: budget) }
@@ -1405,8 +1421,7 @@ import Observation
     waits = false
     outdated = false
     hide()
-    if let presentation { Task { await presentation.close() } }
-    presentation = nil
+    present(nil)
     attachmentFailure = nil
     loadingAttachments = false
   }

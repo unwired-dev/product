@@ -68,9 +68,6 @@ public actor MessageReader {
   private var budget: SharedImageBudget
   private var reserved = [ReaderImage]()
   private var heldBack = false
-  private var handedOver = false
-  /// The reader whose transfers under way this one waits for.
-  private var replaced: MessageReader?
   private var returned: @Sendable () -> Void = {}
   private var lost: @Sendable (MailboxFailure) -> Void = { _ in }
 
@@ -114,40 +111,11 @@ public actor MessageReader {
     self.lost = lost
   }
 
-  /// Continues the images of `previous`, which showed the same message: those on the screen stay
-  /// counted, and those on their way arrive in the allowance that both readers share.
-  package func takeOver(from previous: MessageReader) async {
-    let held = await previous.handOver()
-    policy = held.policy
-    consent = held.consent
-    replaced = previous
-    receive(held.displayed, held.reserved)
-  }
-
-  /// Undoes `takeOver`, when `next` does not replace this reader after all.
-  package func takeBack(from next: MessageReader) async {
-    let held = await next.handOver()
-    handedOver = false
-    receive(held.displayed, held.reserved)
-  }
-
-  private func handOver() -> (
-    policy: Policy, consent: Bool, displayed: Set<Int>, reserved: [ReaderImage]
-  ) {
-    defer {
-      handedOver = true
-      replaced = nil
-      displayed = []
-      reserved = []
+  /// Keeps loading the images of the document on the screen while `next` acts for the message.
+  package nonisolated func continueImages(for next: MessageReader) {
+    binding.withLock {
+      $0 = Binding(context: nil, downloads: nil, validate: { try await next.requireCurrent() })
     }
-    return (policy, consent, displayed, reserved)
-  }
-
-  private func receive(_ displayed: Set<Int>, _ reserved: [ReaderImage]) {
-    self.displayed = displayed
-    self.reserved = reserved
-    // The message closed, or its permission ended, meanwhile.
-    if !authorized { release() }
   }
 
   private func reserve(_ image: ReaderImage) -> Bool {
@@ -425,8 +393,6 @@ public actor MessageReader {
   /// Returns the room of the remote images shown, as when their document goes away.
   package func release() {
     for task in pending.values { task.cancel() }
-    if let replaced { Task { await replaced.close() } }
-    replaced = nil
     displayed.removeAll()
     guard !reserved.isEmpty else { return }
     budget.release(reserved)
@@ -458,7 +424,7 @@ public actor MessageReader {
     at index: Int, while permitted: @escaping @MainActor @Sendable () -> Bool
   ) async throws -> ReaderImage? {
     try await requireCurrent()
-    guard authorized, !handedOver, nearby.contains(index), let images = body.rich?.remoteImages,
+    guard authorized, nearby.contains(index), let images = body.rich?.remoteImages,
       let url = URL(string: images[index], encodingInvalidCharacters: false)
     else { return nil }
     let key = images[index]
@@ -492,8 +458,8 @@ public actor MessageReader {
       return nil
     }
     // One permission asks for an image once, so it stays at hand even without room to show it.
-    if policy == .ask || handedOver { allowance.keep(image, for: key) }
-    guard !handedOver, nearby.contains(index), reserve(image) else { return nil }
+    if policy == .ask { allowance.keep(image, for: key) }
+    guard nearby.contains(index), reserve(image) else { return nil }
     // A commit during the transfer refuses this request. The next one finds the image here.
     allowance.keep(image, for: key)
     displayed.insert(index)

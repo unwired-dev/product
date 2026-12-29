@@ -977,16 +977,18 @@
       #expect(await gmail.bodyRequests == requests + 1)
     }
 
-    // The document stays on the screen, so the reader that brings the files continues its images.
-    @Test(.hangLimit, arguments: [true, false]) @MainActor
-    func imagesContinueWhenMissingFilesLoad(arrived: Bool) async throws {
-      let html = "<p>Lisbon</p><img src='https://images.example/0'>"
+    // The document stays on the screen while the files load, so its images go on as they were. A
+    // changed document needs a new permission.
+    enum ImageState: CaseIterable { case shown, loading, changed }
+    @Test(.hangLimit, arguments: ImageState.allCases) @MainActor
+    func imagesContinueWhenMissingFilesLoad(state: ImageState) async throws {
+      func html(_ path: Int) -> String { "<p>Lisbon</p><img src='https://images.example/\(path)'>" }
       let png = try largeImage(), transfer = Gate(), gmail = Gmail(count: 1)
       let server = ImageServer(image: png, gate: transfer)
       let (model, _, observing) = try await reader(of: gmail, opening: "1", transfer: server) {
         let body = CachedBody(
-          version: 2, id: "1", text: nil, html: html, excluded: nil, images: nil, attachments: nil,
-          headers: ActionHeaders([:]))
+          version: 2, id: "1", text: nil, html: html(0), excluded: nil, images: nil,
+          attachments: nil, headers: ActionHeaders([:]))
         try await gmail.cache(
           String(decoding: JSONEncoder().encode(body), as: UTF8.self), id: "1", protectedIDs: [],
           revision: gmail.read().revision)
@@ -996,45 +998,55 @@
       let open = try #require(model.open)
       try await waitUntil { open.presentation != nil }
       await open.reading?.value
-      let first = try #require(open.presentation)
+      let first = try #require(open.presentation), document = open.admissions
+      model.loadImages(for: first)
       await first.configure(device: .always)
       await first.visibleImages([0])
       let request = Task { try? await first.remoteImage(at: 0) }
       try await waitUntil { await server.requests == 1 }
-      var shown: ReaderImage?
-      if arrived {
+      if state != .loading {
         transfer.open()
-        shown = await request.value
+        #expect(await request.value != nil)
       }
 
+      let live = html(state == .changed ? 1 : 0)
       await gmail.supplyMessage(
         """
         {"id":"1","threadId":"conversation","payload":{"mimeType":"multipart/mixed","parts":[
-          {"mimeType":"text/html","body":{"size":\(html.utf8.count),
-            "data":"\(Data(html.utf8).base64EncodedString())"}},
+          {"mimeType":"text/html","body":{"size":\(live.utf8.count),
+            "data":"\(Data(live.utf8).base64EncodedString())"}},
           {"mimeType":"application/pdf","filename":"plan.pdf","body":{"size":3,"attachmentId":"file"}}
         ]}}
         """)
       await gmail.failRequests(nil)
       model.loadAttachments(of: open)
       try await waitUntil { model.attachmentFailure(of: open) == nil }
-      let next = try #require(open.presentation)
-      #expect(next !== first && next.attachments.map(\.name) == ["plan.pdf"])
-      // The document asks again only for an image that it does not show yet.
-      if !arrived {
-        await next.configure(device: .always)
-        await next.visibleImages([0])
-        transfer.open()
-        _ = await request.value
-        shown = try await next.remoteImage(at: 0)
-      }
-      let image = try #require(shown)
-      #expect(await server.requests == 1)
+      #expect(open.presentation?.attachments.map(\.name) == ["plan.pdf"])
+      let images = try #require(model.remoteImages(for: open))
+      #expect(images.consent == (state != .changed))
+      #expect((open.admissions == document) == (state != .changed))
+      transfer.open()
       // Two images of this size fill the display budget. The one on the screen counts once.
-      #expect(model.images.reserve(image) && !model.images.reserve(image))
-      model.images.release([image])
-      await next.close()
-      #expect(model.images.reserve(image) && model.images.reserve(image))
+      var decoder = ImageBudget()
+      let decoded = decoder.admit(png, remote: true)
+      let image = try #require(decoded)
+      if state == .changed {
+        #expect(images.reader === open.presentation)
+      } else {
+        #expect(await request.value != nil)
+        #expect(try await images.reader.remoteImage(at: 0) != nil)
+        #expect(model.images.reserve(image) && !model.images.reserve(image))
+        model.images.release([image])
+      }
+      #expect(await server.requests == 1)
+      model.select(nil)
+      try await waitUntil {
+        guard model.images.reserve(image) else { return false }
+        defer { model.images.release([image]) }
+        guard model.images.reserve(image) else { return false }
+        model.images.release([image])
+        return true
+      }
     }
 
     // The mailbox comes back while the first read, or Try Again, waits for a request that then fails.
