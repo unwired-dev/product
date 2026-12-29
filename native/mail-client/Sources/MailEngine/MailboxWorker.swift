@@ -925,13 +925,17 @@ public actor MailboxWorker {
         // The invitation of that copy stays only if this read did not learn about one.
         body.keepsCalendar = body.calendar == nil && body.attachments == nil
         if body.keepsCalendar { body.calendar = saved.calendar }
-        if let attachments = saved.attachments {
-          // The other client can have missed files that this read found.
-          body.attachments = body.files ?? attachments
-          body.listed = nil
-        } else {
-          body.listed = body.files ?? saved.listed
-          if body.calendar != nil { body.attachments = body.listed }
+        if let found = body.files {
+          // Each client can recognize files that the other one missed.
+          let files =
+            found + (saved.files ?? []).filter { !found.map(\.locator).contains($0.locator) }
+          let complete =
+            saved.attachments != nil || body.attachments != nil || body.calendar != nil
+          body.attachments = complete ? files : nil
+          body.listed = complete ? nil : files
+        } else if let files = saved.files, !files.isEmpty {
+          // This message has files that cannot be listed, so the earlier list may lack some.
+          body.listed = files
         }
       }
       try await current.save(body, in: store)

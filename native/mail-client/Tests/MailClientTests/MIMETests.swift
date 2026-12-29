@@ -221,32 +221,71 @@ func gmailStopsOptionalReadsAndKeepsText(failure: String) async throws {
   #expect(saved.attachments == nil && saved.listed?.map(\.name) == ["plan.pdf"])
 }
 
-// #4732: React Native misses a file that only its MIME header names. Forward must not drop it.
-@Test func gmailKeepsAFileThatAnEarlierCopyMissed() async throws {
+// #4732: each client can miss files that the other one recognizes. Forward must not drop them.
+@Test(arguments: ["interrupted", "missing"], [false, true])
+func gmailKeepsFilesThatOnlyOneCopyLists(calendar: String, known: Bool) async throws {
+  let earlier =
+    known ? #"[{"locator":"9","name":"notes.pdf","mimeType":"application/pdf","size":3}]"# : "[]"
+  let invitation =
+    calendar == "missing"
+    ? ""
+    : #",{"partId":"3","mimeType":"text/calendar","body":{"size":9,"attachmentId":"interrupted"}}"#
+  let file = """
+    {"partId":"2","mimeType":"application/pdf",
+      "headers":[{"name":"Content-Type","value":"application/pdf; name=plan.pdf"}],
+      "body":{"size":3,"attachmentId":"file"}}
+    """
+  let (reader, saved) = try await interruptedGmailRead(earlier: earlier, parts: file + invitation)
+  let names = known ? ["plan.pdf", "notes.pdf"] : ["plan.pdf"]
+  #expect(reader.attachments.map(\.name) == names && reader.attachmentInventoryComplete)
+  #expect(saved.images == nil && saved.attachments?.map(\.name) == names)
+}
+
+// #4732: an earlier list is not complete when the message has files that cannot be listed.
+@Test(arguments: [false, true])
+func gmailBlocksForwardWhenAnEarlierListMayLackFiles(known: Bool) async throws {
+  let earlier =
+    known ? #"[{"locator":"9","name":"notes.pdf","mimeType":"application/pdf","size":3}]"# : "[]"
+  let files = (2...502).map {
+    """
+    {"partId":"\($0)","mimeType":"application/pdf",
+      "headers":[{"name":"Content-Type","value":"application/pdf; name=plan.pdf"}],
+      "body":{"size":3,"attachmentId":"file"}}
+    """
+  }
+  let (reader, saved) = try await interruptedGmailRead(
+    earlier: earlier, parts: files.joined(separator: ","))
+  #expect(!reader.attachmentInventoryComplete)
+  #expect(reader.attachmentListFailure == (known ? nil : .unavailable))
+  #expect(saved.attachments == nil && saved.listed?.count == (known ? 1 : nil))
+}
+
+/// Reads a message again because its image is missing, which fails once more.
+private func interruptedGmailRead(earlier: String, parts: String) async throws
+  -> (MessageReader, CachedBody)
+{
   let store = Gmail(count: 1)
   let worker = await store.worker()
   try await worker.refresh()
   let inbox = try await worker.open(profile: "personal")
   var snapshots = inbox.snapshots.makeAsyncIterator()
   let row = try #require(await snapshots.next()?.rows.first)
-  let earlier =
-    #"{"version":2,"id":"1","html":"<p>Hi</p><img src='cid:chart'>","attachments":[],"headers":{}}"#
-  try await store.cache(earlier, id: "1", protectedIDs: [], revision: store.read().revision)
+  try await store.cache(
+    """
+    {"version":2,"id":"1","html":"<p>Hi</p><img src='cid:chart'>","attachments":\(earlier),
+      "headers":{}}
+    """, id: "1", protectedIDs: [], revision: store.read().revision)
   await store.supplyMessage(
     """
     {"id":"1","threadId":"1","payload":{"mimeType":"multipart/mixed","parts":[
       {"partId":"0","mimeType":"text/html","body":{"size":2,"data":"SGk"}},
       {"partId":"1","mimeType":"image/png","headers":[{"name":"Content-ID","value":"<chart>"}],
         "body":{"size":12,"attachmentId":"interrupted"}},
-      {"partId":"2","mimeType":"application/pdf",
-        "headers":[{"name":"Content-Type","value":"application/pdf; name=plan.pdf"}],
-        "body":{"size":3,"attachmentId":"file"}}
+      \(parts)
     ]}}
     """)
   let reader = try await worker.presentation(row, in: inbox) { Transfer() }
-  #expect(reader.attachments.map(\.name) == ["plan.pdf"])
-  let saved = try #require(CachedBody.decode(await store.savedBodies["1"], id: "1"))
-  #expect(saved.images == nil && saved.attachments?.map(\.name) == ["plan.pdf"])
+  return (reader, try #require(CachedBody.decode(await store.savedBodies["1"], id: "1")))
 }
 
 // #4732: a later picture that fails must not lose the invitation that this read did load.
