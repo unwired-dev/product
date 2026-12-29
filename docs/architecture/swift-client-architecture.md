@@ -542,9 +542,10 @@ Accounts opens the [repair form](../imap-mailboxes.md#first-mailbox-and-provider
 platform. On Mac the form is a sheet on the Settings window.
 `SessionMailbox.access` is what the last restoration saved. `RefreshCoordinator.access`
 adds what synchronization and the Outbox learned since, so Email Accounts reads that.
-`SessionCoordinator.refusals` keeps which messages a server refused for the password and
-which of them a new password answered, because runtimes come and go while the account stays.
-The end of the account clears it.
+`SessionCoordinator.refusals` keeps which messages a provider refused for the mailbox's
+permission or password and which of them signing in again answered, because runtimes come and go
+while the account stays. A restoration checks only reading, so a Microsoft 365 permission that can
+read but not send still needs sign-in. The end of the account clears it.
 The login is refused unless the saved mailbox still equals the `IMAPRepair` the form showed.
 On Mac, **Sign In…** beside a Gmail or Microsoft 365 mailbox asks its provider for permission
 again. [MailboxSignIn](../../apps/apple/macOS/MailboxSignIn.swift) runs both for every window.

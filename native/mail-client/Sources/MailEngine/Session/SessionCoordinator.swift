@@ -268,16 +268,7 @@ extension IMAPLogin {
   public func repairIMAP(_ login: IMAPLogin, for account: MailboxScope.Account) async throws
     -> SessionState
   {
-    // The new password must answer every refusal from before it, but not one that comes after it.
-    // The first delivery can still be waiting for a server, or a failed restoration left no
-    // runtime, also while a message was being sent. The command holds the installation gate, which
-    // this read needs. If it fails, the mailbox asks once more, as after a relaunch.
-    if !refusals.followed,
-      let saved = try? await DraftDocument(vault.drafts(account: account).read().document).entries,
-      !refusals.followed
-    {
-      refusals.update(saved)
-    }
+    await readRefusals(account)
     return try await perform { state in
       guard let connection = login.repairs, case .account(let current) = state,
         current.account == account, !current.pendingDevice
@@ -292,11 +283,27 @@ extension IMAPLogin {
     }
   }
 
+  /// Signing in again must answer every refusal from before it, but not one that comes after it.
+  /// The first delivery can still be waiting for a server, or a failed restoration left no
+  /// runtime, also while a message was being sent. The command holds the installation gate, which
+  /// this read needs. If it fails, the mailbox asks once more, as after a relaunch.
+  private func readRefusals(_ account: MailboxScope.Account) async {
+    if !refusals.followed,
+      let saved = try? await DraftDocument(vault.drafts(account: account).read().document).entries,
+      !refusals.followed
+    {
+      refusals.update(saved)
+    }
+  }
+
   public func authorize(
     _ provider: ConsentProvider, connection: MailboxScope.Connection.ID? = nil,
     chooseAccount: Bool = false
   ) async throws -> SessionState {
-    try await perform { state in
+    if connection != nil, case .account(let current) = try? vault.state() {
+      await readRefusals(current.account)
+    }
+    return try await perform { state in
       guard case .account(let account) = state, !account.pendingDevice else {
         throw SessionFailure.unavailable
       }
@@ -336,6 +343,7 @@ extension IMAPLogin {
       }
       return try vault.state()
     }
+    if let connection { refusals.answer(connection) }
     return try await synchronizeIfAvailable()
   }
 

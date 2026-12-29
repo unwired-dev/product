@@ -1427,7 +1427,8 @@ decides for what cannot be customized in a provided control:
   ([#4824](https://github.com/unwired-dev/product/issues/4824)) is the Other IMAP Account sheet
   (92:21512, 92:38876) on the Settings window, as the owner approved on 2026-12-29. The address is
   fixed text, notes name the servers in place of their fields, and there is no Back. A refusal shows
-  above the fields, because the system's password suggestions open below the focused one. Email
+  above the fields, because the system's password suggestions open below the focused one. The fields
+  dim while the app connects. The system's secure field draws larger dots than the frames. Email
   Accounts (33:5001, 34:6168) says **Enter the Password…** for an IMAP mailbox, where the frames show
   **Sign In…** for Microsoft 365. So do the Sync Status details. The capsule says **Sign In…** for
   every provider (2454:5267, 2454:5368).

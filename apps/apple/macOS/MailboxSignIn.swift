@@ -74,14 +74,18 @@ import SwiftUI
     #endif
   }
 
-  /// Tries a new password for the open form's `repair`. `window` is the form's own.
+  /// Tries a new password for the open form's `repair`. `window` is the form's own. Returns
+  /// whether it started, so that the form keeps what was typed otherwise.
   func enter(
     _ password: String, smtpPassword: String, for repair: IMAPRepair, in window: NSWindow
-  ) {
-    guard signingIn == nil, repair == self.repair else { return }
+  ) -> Bool {
+    guard signingIn == nil, repair == self.repair else { return false }
     failure = nil
     #if REGISTRATION
-      guard case .inbox(let account) = MacRuntime.shared.registration else { return }
+      guard case .inbox(let account) = MacRuntime.shared.registration else {
+        failure = UnwiredMac.shared.catalog.text("registration.setupFailed")
+        return false
+      }
       signingIn = repair.id
       let login = AppleSession.imapLogin(repair, password: password, smtpPassword: smtpPassword)
       Task {
@@ -111,6 +115,7 @@ import SwiftUI
         failure = UnwiredMac.shared.catalog.text("imap.failure.imap-refused")
       }
     #endif
+    return true
   }
 
   #if REGISTRATION
@@ -192,7 +197,7 @@ struct MailboxPasswordSheet: View {
               prompt: catalog.text("imap.sameAsIncoming"))
           }
         }
-      }
+      }.opacity(busy ? 0.5 : 1)
       VStack(alignment: .leading, spacing: MailSpacing.s) {
         ForEach(repair.notes(catalog), id: \.self) {
           Text($0).fixedSize(horizontal: false, vertical: true)
@@ -203,9 +208,11 @@ struct MailboxPasswordSheet: View {
         Button(catalog.text("common.cancel")) { dismiss() }
           .buttonStyle(SetupButton(inSheet: true)).keyboardShortcut(.cancelAction)
         Button {
-          model.enter(
-            password, smtpPassword: smtpPassword, for: repair,
-            in: host.window.attachedSheet ?? host.window)
+          guard
+            model.enter(
+              password, smtpPassword: smtpPassword, for: repair,
+              in: host.window.attachedSheet ?? host.window)
+          else { return }
           password = ""
           smtpPassword = ""
         } label: {

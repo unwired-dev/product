@@ -865,7 +865,82 @@ extension PrivateInboxTests {
   #expect(try adapter.imapRepair(connection) == nil)
 }
 
-@MainActor private func imapRuntime(
+/// Microsoft keeps a permission that can read but no longer send, which a restoration accepts.
+@Test @MainActor func microsoftSendRefusedAfterStart() async throws {
+  let fixture = SyncFixture()
+  let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  let service = "dev.unwired.graph.tests.\(UUID().uuidString)"
+  defer {
+    fixture.cleanup()
+    try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+    try? FileManager.default.removeItem(at: folder)
+  }
+  let microsoft = SyntheticMicrosoftMailProvider()
+  microsoft.scopes = ["Mail.ReadWrite", "User.Read"]
+  let (store, adapter, session) = fixture.device(
+    cache: PrivateInboxStore(directory: folder, service: service, protectedDataAvailable: { true }),
+    microsoft: microsoft)
+  guard case .account(let signedIn) = try await session.signIn(.google) else {
+    Issue.record("Missing account")
+    return
+  }
+  let account = signedIn.account
+  let recovery = try #require(adapter.backupPrompt(account: account).recovery)
+  _ = try await session.synchronize(.confirmBackup(String(recovery.suffix(4))), for: account)
+  _ = try await session.authorize(.microsoft)
+  func saved() throws -> SessionMailbox {
+    guard case .account(let current) = try adapter.state() else { throw SessionFailure.unavailable }
+    return try #require(current.mailboxes.first)
+  }
+  let id = try saved().id
+  func open(
+    _ session: SessionCoordinator, replacing previous: RefreshCoordinator? = nil
+  ) throws -> RefreshCoordinator {
+    try deliveryRuntime(
+      adapter, session, adapter.mailbox(account: account, connection: id, profile: "default"),
+      replacing: previous)
+  }
+  microsoft.graphReply = { _, url, _ in
+    #expect(url.path == "/v1.0/me/sendMail")
+    return (403, Data())
+  }
+  store.deliveryAllowed = { true }
+  let runtime = try open(session)
+  defer { runtime.retire() }
+  var draft = Draft(connection: id, from: microsoft.address, updatedAt: 1)
+  draft.to = try JSONDecoder().decode(
+    [Draft.Recipient].self, from: Data(#"[{"address":"to@example.invalid"}]"#.utf8))
+  let revision = try await runtime.drafts.create(draft, profile: "default")
+  _ = try await runtime.outbox.admit(revision, profile: "default")
+  try await expireUndoDelay(adapter.drafts(account: account))
+  let before = try saved()
+  await runtime.resumeDelivery(foreground: true)
+  #expect(try await runtime.outbox.list(profile: "default").map(\.problem) == [.authorization])
+  #expect(before.access == .verified && runtime.access(before) == .authorizationRequired)
+
+  // A restoration that verifies reading does not hide that sending still needs permission.
+  try store.markMailbox(id.rawValue, access: "unverified")
+  try await adapter.vault.verify(id.rawValue)
+  let restored = try open(session, replacing: runtime)
+  defer { restored.retire() }
+  #expect(try saved().access == .verified)
+  #expect(restored.access(try saved()) == .authorizationRequired)
+
+  // Signing in again answers the refusal, although the message waits for the person's retry.
+  _ = try await session.authorize(.microsoft, connection: id)
+  #expect(restored.access(try saved()) == .verified)
+  #expect(try await restored.outbox.list(profile: "default").map(\.problem) == [.authorization])
+
+  // After a cold launch, that sign-in can also come before a runtime reports the refusal.
+  let relaunched = SessionCoordinator(adapter)
+  _ = try await relaunched.authorize(.microsoft, connection: id)
+  let cold = try open(relaunched, replacing: restored)
+  defer { cold.retire() }
+  await cold.resumeDelivery(foreground: true)
+  #expect(cold.access(try saved()) == .verified)
+}
+
+@MainActor private func deliveryRuntime(
   _ adapter: AppleSession, _ session: SessionCoordinator, _ mailboxes: AppleMailbox...,
   replacing previous: RefreshCoordinator? = nil
 ) throws -> RefreshCoordinator {
@@ -915,7 +990,7 @@ extension PrivateInboxTests {
     for: account)
   let id = try saved().id
   let mailbox = try adapter.mailbox(account: account, connection: id, profile: "default")
-  let runtime = try imapRuntime(adapter, session, mailbox)
+  let runtime = try deliveryRuntime(adapter, session, mailbox)
   defer { runtime.retire() }
   #expect(await runtime.handleWake(.foreground) == .synchronized)
   #expect(runtime.access(try saved()) == .verified)
@@ -943,7 +1018,7 @@ extension PrivateInboxTests {
   _ = try await session.repairIMAP(
     AppleSession.imapLogin(repair, password: "second"), for: account)
   let repaired = try adapter.mailbox(account: account, connection: id, profile: "default")
-  let second = try imapRuntime(adapter, session, repaired, replacing: runtime)
+  let second = try deliveryRuntime(adapter, session, repaired, replacing: runtime)
   defer { second.retire() }
   // A message that another mailbox is sending keeps its Outbox.
   #expect(second.drafts === runtime.drafts)
@@ -971,7 +1046,7 @@ extension PrivateInboxTests {
     AppleSession.imapLogin(repair, password: "second", smtpPassword: "third"), for: account)
   #expect(imap.requests().last?.1 == "second" && smtp.logins().last?.1 == "third")
   #expect(try adapter.imapRepair(id)?.separateSMTPPassword == true)
-  let third = try imapRuntime(
+  let third = try deliveryRuntime(
     adapter, session, adapter.mailbox(account: account, connection: id, profile: "default"),
     replacing: second)
   defer { third.retire() }
@@ -982,7 +1057,7 @@ extension PrivateInboxTests {
   // Removing another mailbox on another device, or a failed restoration, drops the runtime without
   // a replacement. The next one does not ask for the new password again.
   third.retire()
-  let later = try imapRuntime(
+  let later = try deliveryRuntime(
     adapter, session, adapter.mailbox(account: account, connection: id, profile: "default"))
   defer { later.retire() }
   #expect(later.access(try saved()) == .verified)
@@ -1005,7 +1080,7 @@ extension PrivateInboxTests {
   smtp.failure = nil
   try adapter.forgetAccess()
   _ = try await session.restore()
-  let restored = try imapRuntime(
+  let restored = try deliveryRuntime(
     adapter, session, adapter.mailbox(account: account, connection: id, profile: "default"),
     replacing: later)
   defer { restored.retire() }
@@ -1020,7 +1095,7 @@ extension PrivateInboxTests {
     AppleSession.imapLogin(
       try #require(try adapter.imapRepair(id)), password: "second", smtpPassword: "fourth"),
     for: account)
-  let cold = try imapRuntime(
+  let cold = try deliveryRuntime(
     adapter, relaunched, adapter.mailbox(account: account, connection: id, profile: "default"))
   defer { cold.retire() }
   await cold.resumeDelivery(foreground: true)
@@ -1053,7 +1128,7 @@ extension PrivateInboxTests {
   smtp.failure = nil
   smtp.duringSend = nil
   try await repairAgain("fifth")
-  let next = try imapRuntime(
+  let next = try deliveryRuntime(
     adapter, relaunched, adapter.mailbox(account: account, connection: id, profile: "default"))
   defer { next.retire() }
   await next.resumeDelivery(foreground: true)
@@ -1068,7 +1143,7 @@ extension PrivateInboxTests {
   guard case .account(let both) = try adapter.state() else { throw SessionFailure.unavailable }
   let other = try #require(both.mailboxes.first { $0.id != id }).id
   #expect(restored.reusable.isEmpty)
-  var fourth: RefreshCoordinator? = try imapRuntime(
+  var fourth: RefreshCoordinator? = try deliveryRuntime(
     adapter, session, adapter.mailbox(account: account, connection: id, profile: "default"),
     adapter.mailbox(account: account, connection: other, profile: "default"),
     replacing: restored)
@@ -1100,11 +1175,11 @@ extension PrivateInboxTests {
   #expect(try store.saved().connection(id.rawValue)?.credential == Data("original".utf8))
 
   // The next account does not inherit what this one's servers refused.
-  #expect(session.refusals.needsPassword(mailbox.scope.connection))
+  #expect(session.refusals.needsSignIn(mailbox.scope.connection))
   #expect(outbox != nil)
   fixture.backend.revoked.insert(try #require(store.saved().product?.trustedDeviceId))
   #expect(try await session.restore() == .signedOut(.revoked))
-  #expect(!session.refusals.needsPassword(mailbox.scope.connection))
+  #expect(!session.refusals.needsSignIn(mailbox.scope.connection))
   #expect(outbox == nil)
 }
 
