@@ -735,7 +735,7 @@ import Observation
             if result !== previous { await result.close() }
             return
           }
-          if rereads, !result.answersRetry(showing: previous?.calendar),
+          if rereads, previous != nil, !result.answersRetry(showing: previous?.calendar),
             let failure = result.attachmentListFailure
           {
             await result.close()
@@ -789,8 +789,10 @@ import Observation
           self?.keepReader(of: message, after: error as? MailboxFailure)
           return
         }
-        // Keep the selection, but retire actions we could not validate and offer Try Again.
+        // Keep the selection, but retire actions we could not validate and offer Try Again. The
+        // notice of missing files already offers it beside the text.
         message.present(nil)
+        if error as? MailboxFailure == .unavailable, message.attachmentFailure != nil { return }
         message.attachmentFailure = nil
         message.hide()
         message.failed = true

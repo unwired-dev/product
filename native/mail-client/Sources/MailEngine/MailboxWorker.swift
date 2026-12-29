@@ -137,7 +137,18 @@ public actor MailboxWorker {
   // hold it, until another body is saved.
   var awaitingBody = Set<String>()
   private(set) var bodySaves = 0
-  // The previews taken from opened messages, until a commit had the chance to save them.
+  // When the last synchronization ended, whose recent bodies are read until none is left or a read
+  // failed.
+  var bodiesDue: Int64?
+  // The same instant, for the bodies opened until the next synchronization.
+  private var selected: Int64?
+  // The messages being opened, which nothing reads ahead.
+  var opening = [String: Int]()
+  var prefetching: (id: String, task: Task<BodyAhead, any Error>)?
+  // The bodies read since the last commit that `endPrefetch` made.
+  var prefetched = 0
+  var failedBodies = [String: Int]()
+  // The previews taken from read messages, until a commit had the chance to save them.
   private var previews = [String: String]()
   // Previews that the published document lacks. It has none for rows outside the cached views,
   // such as search results and older mail. A preview in the document is as new or newer.
@@ -154,7 +165,7 @@ public actor MailboxWorker {
   // A Microsoft folder is gone, but no commit has said so yet.
   private var lostFolder = false
   let owner: MailboxOwner
-  private let now: @Sendable () -> Int64
+  let now: @Sendable () -> Int64
   private var windows: [UUID: AsyncStream<Snapshot>.Continuation] = [:]
   private var shownViews = [UUID: MailboxSelection]()
   private let viewOpenings = WaitLine()
@@ -168,7 +179,7 @@ public actor MailboxWorker {
   // Who hears of a second refusal, by the ID of the automatic read.
   private var claimedReads = [String: RefusalOrigin]()
   private(set) var published: InboxState?
-  private var latest = (revision: -1, cacheOnly: false, publication: 0)
+  private(set) var latest = (revision: -1, cacheOnly: false, publication: 0)
   /// The last revision this worker published to its windows.
   var savedRevision: Int { latest.revision }
   let reads = ReadScheduler()
@@ -182,7 +193,7 @@ public actor MailboxWorker {
       return GmailReader(transport: admitted, reads: reads)
     }
   }
-  private let waits: GmailWaits
+  let waits: GmailWaits
   private var gmailPause: (until: Int64?, retryAt: Int64, id: UUID)? { waits[scope].pause }
 
   func checkGmailLimit(automatic: Bool = false) throws {
@@ -227,8 +238,7 @@ public actor MailboxWorker {
       return value
     } catch MailboxFailure.authorizationRequired {
       endGmailPause(previous)
-      syncFailure = .authorizationRequired
-      if !windows.isEmpty { _ = await savedInbox() }
+      await needsAuthorization()
       throw MailboxFailure.authorizationRequired
     } catch MailboxFailure.gmailLimit(let until) {
       waits.limited(scope, .queue)
@@ -302,10 +312,17 @@ public actor MailboxWorker {
       }
     }
   }
-  private var paused = false {
+  private(set) var paused = false {
     didSet { if !paused { backfillFailure = nil } }
   }
-  private var refreshing = false
+  private let stopped = Mutex(false)
+  /// Whether history stopped at a failure or an expired page. It then waits for a person or a poll,
+  /// also in the next account runtime.
+  nonisolated var historyStopped: Bool {
+    get { stopped.withLock { $0 } }
+    set { stopped.withLock { $0 = newValue } }
+  }
+  private(set) var refreshing = false
   /// Whether a runtime has asked this mailbox for changes.
   private(set) var asked = false
   private var syncFailure: MailboxFailure?
@@ -514,7 +531,7 @@ public actor MailboxWorker {
     if windows[inbox.id] != nil { bodyObservers[inbox.id] = changed }
   }
 
-  private func bodiesChanged() {
+  func bodiesChanged() {
     awaitingBody = []
     bodySaves += 1
     // Admission may evict other bodies without changing the mailbox revision.
@@ -561,7 +578,7 @@ public actor MailboxWorker {
     )
   }
 
-  private func publish(
+  func publish(
     _ state: InboxState, revision: MailboxRevision, cacheOnly: Bool,
     status: MailboxProjection.Coverage? = nil
   ) {
@@ -685,23 +702,34 @@ public actor MailboxWorker {
     throw MailboxFailure.conflict
   }
 
-  /// Lists an opened message with the text its reader shows. A provider's own preview also has the
-  /// text that the sender hid. A Microsoft draft keeps its ID when it is edited and sent, so it
-  /// keeps the provider's preview.
-  func adoptPreview(_ body: ReaderBody, of message: InboxMessage) {
-    guard !message.isDraft, graph == nil || !message.isLegacySentDraft else { return }
+  /// A Microsoft draft keeps its ID when it is edited and sent, so its text here could be out of date.
+  func keepsPreview(_ message: InboxMessage) -> Bool {
+    message.isDraft || graph != nil && message.isLegacySentDraft
+  }
+
+  /// Lists a read message with the text its reader shows. A provider's own preview also has the
+  /// text that the sender hid. An entry that repeats the listed preview says the body was read.
+  func adoptPreview(_ body: ReaderBody, of message: InboxMessage, ahead: Bool = false) {
+    guard imap == nil, !keepsPreview(message) else { return }
     let shown = body.preview
     let same = !message.preview.isEmpty && shown.hasPrefix(message.preview)
     let preview = same ? message.preview : shown
-    guard imap == nil, let published, (readerPreview(message.id) ?? message.preview) != preview
-    else { return }
+    let earlier = readerPreview(message.id)
+    guard earlier != preview else { return }
     previews[message.id] = preview
-    // No revision of its own: that would withdraw search rows from the reader that just opened.
-    // Every synchronization commits, and saves it.
+    // Texts read ahead are listed several at a time.
+    guard !ahead, preview != earlier ?? message.preview else { return }
+    publishPreviews()
+    for changed in bodyObservers.values { changed() }
+  }
+
+  /// No revision of its own: that would withdraw search rows from the reader that just opened.
+  /// Every synchronization commits, and saves the previews.
+  func publishPreviews() {
+    guard let published else { return }
     publish(
       published, revision: MailboxRevision(scope: scope, number: latest.revision),
       cacheOnly: latest.cacheOnly)
-    for changed in bodyObservers.values { changed() }
   }
 
   /// Saves what no synchronization saved while a window was open.
@@ -714,7 +742,7 @@ public actor MailboxWorker {
     }) { _ in }
   }
 
-  /// Nil for a message whose provider preview is right, or that was not opened.
+  /// Nil for a message whose provider preview is right, or whose body was not read.
   func readerPreview(_ id: String) -> String? {
     previews[id] ?? published?.previews?[id] ?? unsavedPreviews[id]
   }
@@ -827,9 +855,20 @@ public actor MailboxWorker {
     {
       return nil
     }
-    return BodyAdmission(revision: revision, inbox: state.projected, now: now()) { [weak self] in
-      await self?.bodiesChanged()
-    }
+    let instant = now()
+    return BodyAdmission(
+      revision: revision, inbox: state.projected, selected: selected ?? instant, now: instant
+    ) { [weak self] in await self?.bodiesChanged() }
+  }
+
+  func needsAuthorization() async { await stop(.authorizationRequired) }
+
+  /// Shows a failure that every other request would meet too, and stops history as well.
+  func stop(_ failure: MailboxFailure) async {
+    syncFailure = failure
+    // Before the wait below, during which another runtime can take over.
+    historyStopped = true
+    if !windows.isEmpty { _ = await savedInbox() }
   }
 
   private func pauseGmailReads(until: Int64?) async {
@@ -858,12 +897,17 @@ public actor MailboxWorker {
 
   // The request belongs to this connection. A refresh may replace one subscriber's
   // row while another window is opening the same immutable Gmail message.
-  func gmailBody(_ message: InboxMessage) async throws -> CachedBody {
+  // Text that is already `saved`, and a message that was just `read`, are not downloaded again.
+  func gmailBody(_ message: InboxMessage, saved: CachedBody?, read ahead: GmailReader.Received?)
+    async throws -> CachedBody
+  {
     try Task.checkCancellation()
     guard mailbox is any GmailTransport, !latest.cacheOnly,
       try await !read(displayOnly: true).0.cacheOnly
     else { throw MailboxFailure.unavailable }
-    let body = try await gmailRead { try await $0.body(message) }
+    var body = try await gmailRead {
+      try await $0.body(message, saved: saved, read: ahead)
+    }
     if case .gmailLimit(let until) = body.interruption { await pauseGmailReads(until: until) }
     try Task.checkCancellation()
     let (base, state) = try await read(displayOnly: true)
@@ -873,20 +917,21 @@ public actor MailboxWorker {
     if let store = mailbox as? any WritableBodyStore,
       let current = admission(for: message, in: state, revision: base.revision)
     {
-      // A retry with incomplete resources must not replace an earlier copy.
+      // A read with incomplete resources keeps those of an earlier copy.
       if body.interruption != nil,
-        var saved = try await CachedBody.read(mailbox, id: message.id, readOnly: true)
+        let saved = try await CachedBody.read(mailbox, id: message.id, readOnly: true)
       {
-        // It still shows the files and the invitation that this read could load. The invitation
-        // that it had stays only if this read did not learn about one.
-        saved.keepsCalendar = body.calendar == nil && body.attachments == nil
-        if !saved.keepsCalendar { saved.calendar = body.calendar }
-        if saved.attachments == nil, let files = body.files {
-          saved.attachments = saved.calendar == nil ? body.attachments : files
-          saved.listed = files
+        body.images = body.images ?? saved.images
+        // The invitation of that copy stays only if this read did not learn about one.
+        body.keepsCalendar = body.calendar == nil && body.attachments == nil
+        if body.keepsCalendar { body.calendar = saved.calendar }
+        if let attachments = saved.attachments {
+          body.attachments = attachments
+          body.listed = nil
+        } else {
+          body.listed = body.files ?? saved.listed
+          if body.calendar != nil { body.attachments = body.listed }
         }
-        saved.interruption = body.interruption
-        return saved
       }
       try await current.save(body, in: store)
       guard !latest.cacheOnly else { throw MailboxFailure.invalidated }
@@ -1467,16 +1512,19 @@ public actor MailboxWorker {
     try checkGmailLimit(automatic: !manual())
     refreshing = true
     if !windows.isEmpty { _ = await savedInbox() }
+    var synchronized = false
     do {
       try await reads.refresh(manual: manual) {
         try await self.synchronize(scheduled: true, manual: $0)
       }
+      synchronized = true
       try Task.checkCancellation()
       try await reconnect()
-      syncFailure = nil
       waits.settle(scope)
     } catch {
-      if case .gmailLimit = error as? MailboxFailure {
+      if synchronized, syncFailure == .authorizationRequired {
+        // The provider refused a body read ahead meanwhile, which still needs a new sign-in.
+      } else if case .gmailLimit = error as? MailboxFailure {
         syncFailure = nil
       } else if !(error is CancellationError) && error as? MailboxFailure != .cancelled {
         syncFailure = error as? MailboxFailure ?? .unavailable
@@ -1524,6 +1572,8 @@ public actor MailboxWorker {
     let recovering = previous != nil || syncFailure != nil
     endGmailPause(previous)
     syncFailure = nil
+    selected = now()
+    bodiesDue = selected
     if !scheduled {
       waits.settle(scope)
       if recovering && !windows.isEmpty { _ = await savedInbox() }
@@ -1597,15 +1647,23 @@ public actor MailboxWorker {
   /// Throws `.conflict` when other saves kept coming first. That is no failure: wait, then step again.
   @discardableResult
   public func backfillStep() async throws -> Bool {
-    try checkGmailLimit(automatic: true)
+    try checkHistoryLimit()
     return try await reads.background(scope.account.id) { try await self.backfill() }
+  }
+
+  private func checkHistoryLimit() throws {
+    do { try checkGmailLimit(automatic: true) } catch {
+      historyStopped = true
+      throw error
+    }
   }
 
   private func backfill() async throws -> Bool {
     let previous = gmailPause?.id
-    try checkGmailLimit(automatic: true)
+    try checkHistoryLimit()
     do {
       let more = try await download()
+      historyStopped = paused
       endGmailPause(previous)
       if !more && !paused { waits.settle(scope, .history) }
       if !more { categorizeSoon() }
@@ -1615,6 +1673,8 @@ public actor MailboxWorker {
       // Suspension can cancel a wait for the open reader. A real provider
       // response still applies even when the caller has since been cancelled.
       if error is CancellationError || error as? MailboxFailure == .cancelled { throw error }
+      // Before the wait below, during which another runtime can take over.
+      if error as? MailboxFailure != .conflict { historyStopped = true }
       // Keep Gmail's deadline even if protected storage locked during the request.
       if case .gmailLimit(let until) = error as? MailboxFailure {
         waits.limited(scope, .history)
@@ -1769,23 +1829,56 @@ actor BodyReads {
   private var interactive = [String: Int]()
   private var waiting = [String: [CheckedContinuation<Void, Never>]]()
 
-  func load<Value: Sendable>(_ scope: MailboxScope, operation: @Sendable () async throws -> Value)
-    async throws -> Value
-  {
-    let account = scope.account.id, connection = scope.connection.id
+  func load<Value: Sendable>(
+    _ scope: MailboxScope, operation: @Sendable () async throws -> Value
+  ) async throws -> Value {
+    let account = scope.account.id
     interactive[account, default: 0] += 1
     defer {
       interactive[account]? -= 1
       if interactive[account] == 0 { interactive[account] = nil }
       wake(account)
     }
-    while let loads = active[account],
-      loads[connection, default: 0] >= 2 || loads.values.reduce(0, +) >= 4
-    {
+    while loads(scope) >= 2 || loads(account) >= 4 {
       try Task.checkCancellation()
       await wait(account)
     }
     try Task.checkCancellation()
+    return try await run(scope, operation)
+  }
+
+  /// Nil when it is not the `turn` of a body that nobody waits for.
+  func loadAhead<Value: Sendable>(
+    _ scope: MailboxScope, operation: @Sendable () async throws -> Value
+  ) async throws -> Value? {
+    guard isFree(scope) else { return nil }
+    defer { wake(scope.account.id) }
+    return try await run(scope, operation)
+  }
+
+  func turn(_ scope: MailboxScope) async throws {
+    while !isFree(scope) {
+      try Task.checkCancellation()
+      await wait(scope.account.id)
+    }
+  }
+
+  /// Nobody waits for a body, the connection loads nothing, and two of the account's four slots stay
+  /// free for an open.
+  private func isFree(_ scope: MailboxScope) -> Bool {
+    interactive[scope.account.id] == nil && loads(scope) == 0 && loads(scope.account.id) < 2
+  }
+
+  private func loads(_ scope: MailboxScope) -> Int {
+    active[scope.account.id]?[scope.connection.id] ?? 0
+  }
+
+  private func loads(_ account: String) -> Int { active[account]?.values.reduce(0, +) ?? 0 }
+
+  private func run<Value: Sendable>(
+    _ scope: MailboxScope, _ operation: @Sendable () async throws -> Value
+  ) async throws -> Value {
+    let account = scope.account.id, connection = scope.connection.id
     active[account, default: [:]][connection, default: 0] += 1
     defer {
       active[account]?[connection]? -= 1
@@ -1916,7 +2009,7 @@ actor ReadScheduler {
   }
 
   // Backfill follows a refresh without keeping it alive. A cancelled refresh did not fail.
-  private func afterRefresh() async throws {
+  func afterRefresh() async throws {
     while let work = current {
       let result = await work.task.result
       if !work.task.isCancelled { try result.get() }

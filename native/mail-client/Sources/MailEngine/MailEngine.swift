@@ -20,7 +20,7 @@ struct CachedBody: Codable {
   let id: String
   let text, html: String?
   let excluded: Bool?
-  let images: Images?
+  var images: Images?
   var attachments: [ReceivedAttachment]?
   var calendar: String?
   var headers: ActionHeaders?
@@ -61,7 +61,10 @@ struct CachedBody: Codable {
     return body
   }
 
-  nonisolated(nonsending) func presentation() async throws -> (body: ReaderBody, complete: Bool) {
+  /// With `placeholders`, an image that was not read counts as shown, as an open reads it.
+  nonisolated(nonsending) func presentation(placeholders: Bool = false) async throws
+    -> (body: ReaderBody, complete: Bool)
+  {
     let admitted = images?.admitted ?? []
     var budget = ImageBudget()
     var complete = attachments != nil
@@ -72,7 +75,10 @@ struct CachedBody: Codable {
         let bytes = Data(base64Encoded: candidate.data),
         let image = budget.admit(bytes, declared: candidate.mimeType),
         image.width == candidate.width, image.height == candidate.height
-      else { complete = false; return nil }
+      else {
+        complete = false
+        return placeholders ? ReaderImage(source: "", width: 1, height: 1, bytes: 0) : nil
+      }
       return image
     }
     return (body, complete)
@@ -82,26 +88,38 @@ struct CachedBody: Codable {
 struct BodyAdmission: Sendable {
   let revision: MailboxRevision
   let inbox: [InboxMessage]
+  /// When the last synchronization ended, from which the 30 days count back.
+  let selected: Int64
   let now: Int64
   let changed: @Sendable () async -> Void
 
-  func save(_ body: CachedBody, in store: any WritableBodyStore) async throws {
-    // Match message-body.ts recentWorkingSet. The cached Inbox is capped at 200 rows.
-    let end = Date(timeIntervalSince1970: Double(now) / 1000)
-    let recent = end.addingTimeInterval(-30 * 86400)...end
-    let protectedIDs = inbox.prefix(200).compactMap { row -> String? in
-      guard let date = try? Date.ISO8601FormatStyle().parse(row.receivedAt), recent.contains(date)
-      else { return nil }
-      return row.id
+  /// Matches message-body.ts recentWorkingSet. The cached Inbox is capped at 200 rows.
+  var recent: [InboxMessage] {
+    let start = Date(timeIntervalSince1970: Double(selected) / 1000 - 30 * 86400)
+    let days = start...max(start, Date(timeIntervalSince1970: Double(now) / 1000))
+    return inbox.prefix(200).filter { row in
+      guard let date = try? Date.ISO8601FormatStyle().parse(row.receivedAt) else { return false }
+      return days.contains(date) && !row.labels.contains("SPAM") && !row.labels.contains("TRASH")
     }
+  }
+
+  /// False when another commit came first. A body read `ahead` that does not fit is a failure.
+  @discardableResult
+  func save(_ body: CachedBody, ahead: Bool = false, in store: any WritableBodyStore)
+    async throws -> Bool
+  {
     let data = try JSONEncoder().encode(body)
     try Task.checkCancellation()
     do {
-      try await store.cache(
-        String(decoding: data, as: UTF8.self), id: body.id,
-        protectedIDs: protectedIDs, revision: revision)
+      let fits = try await store.cache(
+        String(decoding: data, as: UTF8.self), id: body.id, preflight: !ahead,
+        protectedIDs: recent.map(\.id), revision: revision)
+      guard fits || !ahead else { throw MailboxFailure.unavailable }
       await changed()
-    } catch MailboxFailure.conflict {}  // Each window revalidates the row before presentation.
+      return true
+    } catch MailboxFailure.conflict {
+      return false  // Each window revalidates the row before presentation.
+    }
   }
 }
 
@@ -165,8 +183,22 @@ extension MailboxWorker {
     try validate(row, in: inbox)
     let id = row.message.id
     guard graph == nil || GraphReader.valid(id) else { throw MailboxFailure.invalidated }
+    opening[id, default: 0] += 1
+    defer { opening[id] = opening[id].flatMap { $0 > 1 ? $0 - 1 : nil } }
+    var ahead: BodyAhead?
+    if let prefetching, prefetching.id == id {
+      // Its text needs no second download, even if it was not saved. What it left out is read below.
+      do { ahead = try await prefetching.task.value } catch {
+        try Task.checkCancellation()
+        // Asking again would only meet the same refusal.
+        if error as? MailboxFailure == .authorizationRequired { throw error }
+      }
+      try Task.checkCancellation()
+      try validate(row, in: inbox)
+    }
     let downloads = await reads.endedDownloads
-    let cached = try await cachedBody(id)
+    // An open that reads nothing more must fail, not show an empty message.
+    let cached = try await cachedBody(id) ?? (ahead?.blank == true ? nil : ahead?.body)
     try Task.checkCancellation()
     try validate(row, in: inbox)
     let saved = try await cached?.presentation()
@@ -207,14 +239,15 @@ extension MailboxWorker {
         let key = ReadScheduler.BodyKey.gmail(
           id: id, thread: message.thread, receivedAt: message.receivedAt)
         do {
-          let body = try await reads.body(key, scope: scope) {
+          let body = try await reads.body(key, scope: scope) { [ahead] in
             // A read that ended since the check above can have saved the body.
             if cached == nil, await self.reads.endedDownloads != downloads,
               let saved = try await CachedBody.read(self.mailbox, id: id, readOnly: true)
             {
               return saved
             }
-            return try await self.gmailBody(message)
+            return try await self.gmailBody(
+              message, saved: cached ?? ahead?.body, read: ahead?.gmail)
           }
           try Task.checkCancellation()
           let shown = try await body?.presentation().body
@@ -284,7 +317,8 @@ extension MailboxWorker {
     // offering a download so a replacement at that path cannot be opened.
     let identified =
       cached?.attachments?.allSatisfy { GraphReader.valid($0.providerID ?? "") } == true
-    let files = identified ? cached?.attachments : nil
+    // A meeting without files is known to have none, while its invitation is not read yet.
+    let files = identified ? cached?.attachments : cached?.listed
     // The React Native apps leave out the calendar of a large meeting, and can have saved the one of
     // an attached or inline file in its place. Only the provider tells them apart.
     let calendar = identified ? cached?.calendar : nil
@@ -295,13 +329,13 @@ extension MailboxWorker {
     if let fallback, readable,
       access.cacheOnly || complete && (!actions || cached?.headers?.correspondence != nil)
     {
-      return (fallback, files, nil, calendar, cached?.headers)
+      return (fallback, files, identified ? nil : .unavailable, calendar, cached?.headers)
     }
     guard !access.cacheOnly else { throw MailboxFailure.unavailable }
     do {
-      let result = try await BodyReads.shared.load(scope) {
+      let result = try await BodyReads.shared.load(scope) { [read = ahead?.graph] in
         try await graph.body(
-          id, admission: access.admission, preserveCompleteBody: complete)
+          id, read: read, admission: access.admission, preserveCompleteBody: complete)
       }
       guard try await !bodyAccess(row, in: inbox).cacheOnly else {
         throw MailboxFailure.invalidated

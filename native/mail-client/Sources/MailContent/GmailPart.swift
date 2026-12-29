@@ -122,6 +122,14 @@ package struct GmailPart: Decodable, Sendable {
     try attachmentParts().map { try attachment($0).file }
   }
 
+  private static let textLimit = 256 * 1024
+
+  /// Whether `text` leaves out text of this type because of its size.
+  package func omitsText(_ type: String) -> Bool {
+    let body = message.root.readable(type)?.last.flatMap { bodies[$0.locator] }
+    return (body?.size ?? 0) > Self.textLimit
+  }
+
   package func text(_ type: String, fetch: Fetch) async throws -> String? {
     let part = type == "text/calendar" ? message.calendarPart : message.root.readable(type)?.last
     guard let part else { return nil }
@@ -130,8 +138,8 @@ package struct GmailPart: Decodable, Sendable {
       if type == "text/calendar" { throw MailboxFailure.unavailable }
       return nil
     }
-    guard body.size <= 256 * 1024 else { return nil }
-    let bytes = try await body.bytes(limit: 256 * 1024, fetch: fetch)
+    guard body.size <= Self.textLimit else { return nil }
+    let bytes = try await body.bytes(limit: Self.textLimit, fetch: fetch)
     return try MIMEPart(fields: part.fields, locator: part.locator, body: bytes, children: [])
       .text()
   }

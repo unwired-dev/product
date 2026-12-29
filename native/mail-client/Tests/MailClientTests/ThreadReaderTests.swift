@@ -1060,6 +1060,39 @@
       #expect(!away.loadingAttachments)
     }
 
+    // Following the mailbox after a failed Try Again can fail too. Its actions go, but the text and
+    // Try Again stay, and the next answer brings the actions back even without the files.
+    @Test(.hangLimit) @MainActor func theTextStaysWhenItsReaderCannotFollow() async throws {
+      let gmail = Gmail(count: 1)
+      let (model, _, observing) = try await reader(
+        of: gmail, opening: "1", transfer: ImageServer(image: Data())
+      ) {
+        try await save("1", images: 0, listed: false, of: Data(), in: gmail)
+        await gmail.failRequests(.unavailable)
+      }
+      defer { observing.cancel() }
+      let open = try #require(model.open)
+      try await waitUntil { open.presentation != nil }
+      await open.reading?.value
+      let follow = Mutex<Int?>(nil)
+      await gmail.beforeRead { () async throws(MailboxFailure) in
+        let task = withUnsafeCurrentTask { $0?.hashValue }
+        let fails = follow.withLock { held in
+          held = held ?? task
+          return held == task
+        }
+        if fails { throw .unavailable }
+      }
+      model.load(open)
+      await open.reading?.value
+      #expect(follow.withLock { $0 } != nil && open.presentation == nil)
+      #expect(open.body?.rich != nil && !open.failed)
+      #expect(model.attachmentFailure(of: open) == .unavailable)
+      model.loadAttachments(of: open)
+      try await waitUntil { !open.loadingAttachments }
+      #expect(open.presentation != nil && model.attachmentFailure(of: open) == .unavailable)
+    }
+
     // Settings can close while a message away from the screen still follows the mailbox. That read
     // brings no files, so another one does once the message is back.
     @Test(.hangLimit) @MainActor func missingFilesLoadAfterAReadThatWasOnItsWay() async throws {
@@ -1139,6 +1172,13 @@
           {"mimeType":"application/pdf","filename":"plan.pdf","body":{"size":3,"attachmentId":"file"}}
         ]}}
         """)
+      if state == .changed {
+        try await replace(
+          "1", html: live,
+          files: [
+            .init(locator: "0.1", name: "plan.pdf", mimeType: "application/pdf", size: 3)
+          ], in: gmail)
+      }
       await gmail.failRequests(nil)
       model.loadAttachments(of: open)
       try await waitUntil { model.attachmentFailure(of: open) == nil }
@@ -1189,12 +1229,8 @@
       model.approach(other, to: .away)
       #expect(other.body == nil)
 
-      let html = "<p>Lisbon</p><img src='https://images.example/other' alt='remote'>"
-      await gmail.supplyMessage(
-        """
-        {"id":"1","threadId":"conversation","payload":{"mimeType":"text/html",
-          "body":{"size":\(html.utf8.count),"data":"\(Data(html.utf8).base64EncodedString())"}}}
-        """)
+      try await replace(
+        "1", html: "<p>Lisbon</p><img src='https://images.example/other' alt='remote'>", in: gmail)
       await gmail.failRequests(nil)
       model.approach(other, to: .near)
       try await waitUntil { other.presentation != nil }
@@ -1421,7 +1457,6 @@
 
     // Other images need a new permission, whose prompt comes back above the text being read.
     @Test(.hangLimit) @MainActor func thePromptThatComesBackLeavesTheTextInPlace() async throws {
-      func html(_ path: Int) -> String { "<p>Lisbon</p><img src='https://images.example/\(path)'>" }
       let gmail = Gmail(count: 1)
       let (model, _, observing) = try await reader(
         of: gmail, opening: "1", transfer: ImageServer(image: Data())
@@ -1443,12 +1478,8 @@
         probes.views.last.flatMap { $0.window == nil ? nil : $0.convert($0.bounds, to: nil).maxY }
       }
       let before = try #require(top())
-      await gmail.supplyMessage(
-        """
-        {"id":"1","threadId":"conversation","payload":{"mimeType":"text/html",
-          "body":{"size":\(html(1).utf8.count),
-            "data":"\(Data(html(1).utf8).base64EncodedString())"}}}
-        """)
+      try await replace(
+        "1", html: "<p>Lisbon</p><img src='https://images.example/1'>", in: gmail)
       await gmail.failRequests(nil)
       model.loadAttachments(of: open)
       try await waitUntil { model.attachmentFailure(of: open) == nil }
@@ -2158,6 +2189,18 @@
       }
       let image = NSBitmapImageRep(cgImage: try #require(context.makeImage()))
       return try #require(image.representation(using: .png, properties: [:]))
+    }
+
+    /// Another app on this device can save a newer copy. Saved text is not downloaded again.
+    private func replace(
+      _ id: String, html: String, files: [ReceivedAttachment] = [], in gmail: Gmail
+    ) async throws {
+      let body = CachedBody(
+        version: 2, id: id, text: nil, html: html, excluded: nil, images: nil, attachments: files,
+        headers: ActionHeaders([:]))
+      try await gmail.cache(
+        String(decoding: JSONEncoder().encode(body), as: UTF8.self), id: id, protectedIDs: [],
+        revision: gmail.read().revision)
     }
 
     private func save(

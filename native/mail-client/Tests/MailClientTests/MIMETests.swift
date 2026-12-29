@@ -217,7 +217,8 @@ func gmailStopsOptionalReadsAndKeepsText(failure: String) async throws {
   #expect(reader.body.plainText == "Hi" && reader.attachments.map(\.name) == ["plan.pdf"])
   // The invitation is still missing, so Forward waits.
   #expect(reader.attachmentListFailure == nil && !reader.attachmentInventoryComplete)
-  #expect(await store.savedBodies["1"] == earlier)
+  let saved = try #require(CachedBody.decode(await store.savedBodies["1"], id: "1"))
+  #expect(saved.attachments == nil && saved.listed?.map(\.name) == ["plan.pdf"])
 }
 
 // #4732: a later picture that fails must not lose the invitation that this read did load.

@@ -1317,7 +1317,8 @@ public final class PrivateInboxStore: Sendable {
       // Reserve capacity before publication, so interruption cannot leave an over-budget cache.
       guard
         try evictBodies(
-          reserving: storedSize, replacing: bodyURL(connection, name, tier), protected: protected)
+          reserving: storedSize, replacing: bodyURL(connection, name, tier), protected: protected,
+          within: tier == .prefetched ? connection : nil)
       else {
         return false
       }
@@ -1527,17 +1528,25 @@ public final class PrivateInboxStore: Sendable {
   }
 
   // Deterministic: opened bodies before prefetched ones, each least recently read first, then
-  // by name. Nothing is removed unless the reservation then fits.
-  private func evictBodies(reserving bytes: Int, replacing file: URL?, protected: Set<String>)
-    throws
-    -> Bool
-  {
+  // by name. Nothing is removed unless the reservation then fits. The protected set names only one
+  // connection's mail. Every body of the last 30 days' mail was also saved in those days, so a
+  // prefetched body spares what other connections saved or read since. The extra day covers a
+  // connection that chose its recent mail at its last synchronization.
+  private func evictBodies(
+    reserving bytes: Int, replacing file: URL?, protected: Set<String>,
+    within connection: String? = nil
+  ) throws -> Bool {
     let entries = try bodies()
+    let own = try connection.map { Set(try bodies($0).map(\.file)) }
+    let recent = Date.now.addingTimeInterval(-31 * 86400)
     let name = file?.deletingPathExtension().lastPathComponent
     // Conservatively reserve the old tier and its replacement before deleting anything.
     // A refused tier change must preserve the old ciphertext and every protected body.
     var total = entries.reduce(bytes) { $0 + ($1.file == file ? 0 : $1.size) }
-    let eligible = entries.filter { $0.name != name && !protected.contains($0.name) }.sorted {
+    let eligible = entries.filter {
+      $0.name != name && !protected.contains($0.name)
+        && (own?.contains($0.file) != false || $0.read < recent)
+    }.sorted {
       ($0.tier == .opened ? 0 : 1, $0.read, $0.name) < (
         $1.tier == .opened ? 0 : 1, $1.read, $1.name
       )

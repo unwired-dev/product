@@ -79,16 +79,53 @@ extension GraphReader {
     return try await bytes(message, file: file, limit: 25 * 1024 * 1024)
   }
 
-  func body(_ id: String, admission: BodyAdmission?, preserveCompleteBody: Bool) async throws
-    -> ReaderContent
-  {
+  typealias Received = (Body, ActionHeaders)
+
+  /// Microsoft asked to wait.
+  struct Throttled: Error {}
+
+  private func message(
+    _ id: String, throttled: any Error = MailboxFailure.unavailable
+  ) async throws -> Received {
     let url =
       Self.root
       + "messages/\(id)?$select=id,body,hasAttachments,internetMessageId,internetMessageHeaders"
-    let message: Body = try decode(await request(.read(url)))
+    let reply = try await request(.read(url))
+    if reply.status == 429 { throw throttled }
+    let message: Body = try decode(reply)
     guard message.id == id, ["html", "text"].contains(message.body.contentType) else {
       throw MailboxFailure.unavailable
     }
+    var headers = ActionHeaders(
+      Dictionary(grouping: message.internetMessageHeaders ?? []) {
+        $0.name.lowercased()
+      }.mapValues { $0.map(\.value) })
+    if let id = message.internetMessageId, id.utf8.count <= 998 { headers.messageId = id }
+    return (message, headers)
+  }
+
+  /// The text of a message nobody opened. An open then reads the attachment list, the invitation
+  /// and the Inline Images.
+  func text(_ id: String) async throws -> (CachedBody, Received) {
+    let read = try await message(id, throttled: Throttled())
+    let (message, headers) = read
+    let html = message.body.contentType == "html"
+    let partial =
+      message.hasAttachments == true
+      || message.type?.hasPrefix("#microsoft.graph.eventMessage") == true
+    let body = CachedBody(
+      version: 2, id: id, text: html ? nil : message.body.content,
+      html: html ? message.body.content : nil, excluded: nil, images: nil,
+      attachments: partial ? nil : [], calendar: nil, headers: headers,
+      listed: partial && message.hasAttachments == false ? [] : nil)
+    return (body, read)
+  }
+
+  /// Without another request for a message that was just `read`.
+  func body(
+    _ id: String, read: Received?, admission: BodyAdmission?, preserveCompleteBody: Bool
+  ) async throws -> ReaderContent {
+    let (message, headers) = if let read { read } else { try await message(id) }
     let html = message.body.contentType == "html" ? message.body.content : nil
     let text = html == nil ? message.body.content : nil
     var references = [String]()
@@ -102,11 +139,6 @@ extension GraphReader {
         failure = .unavailable
       } catch MailboxFailure.authorizationRequired { failure = .authorizationRequired }
     }
-    var headers = ActionHeaders(
-      Dictionary(grouping: message.internetMessageHeaders ?? []) {
-        $0.name.lowercased()
-      }.mapValues { $0.map(\.value) })
-    if let id = message.internetMessageId, id.utf8.count <= 998 { headers.messageId = id }
     var calendar: String?
     var calendarFailed = false
     if failure == nil {

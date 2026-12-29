@@ -239,11 +239,6 @@
       account: account, connection: connection, epoch: epoch, generation: UUID().uuidString)
   }
 
-  private func snapshot(_ inbox: MailboxWorker.Inbox) async throws -> MailboxWorker.Snapshot {
-    var iterator = inbox.snapshots.makeAsyncIterator()
-    return try #require(await iterator.next())
-  }
-
   @Test(arguments: [false, true]) @MainActor
   func mobileFixturesKeepMailboxScopeAndReopenTheLease(tablet: Bool) async throws {
     let inbox = try MobileMailbox.gmail.seed(tablet: tablet)
