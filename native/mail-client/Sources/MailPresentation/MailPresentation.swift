@@ -38,7 +38,7 @@ import Observation
   /// The open message's Thread, newest first. It holds the open message alone until that one's
   /// body is read, and when the saved Thread cannot be read.
   private(set) var thread = [ThreadMessage]()
-  @ObservationIgnored private let images = SharedImageBudget()
+  @ObservationIgnored let images = SharedImageBudget()
   @ObservationIgnored private var following: Task<Void, Never>?
   // The mailbox revision that the Thread was last read at.
   @ObservationIgnored private var followed: Int?
@@ -722,6 +722,8 @@ import Observation
             self?.keepReader(of: message, after: failure)
             return
           }
+          let remote = previous?.body.rich?.remoteImages
+          let continues = remote != nil && remote == result.body.rich?.remoteImages
           if result !== previous, let images = self?.images {
             await result.share(images, message.remote) { [weak self] in
               Task { @MainActor in self?.offerImages() }
@@ -729,6 +731,13 @@ import Observation
               Task { await window.withdraw(scope, after: failure) }
             }
             guard !Task.isCancelled else { return await result.close() }
+            if let previous, continues {
+              await result.takeOver(from: previous)
+              guard !Task.isCancelled else {
+                await previous.takeBack(from: result)
+                return await result.close()
+              }
+            }
             message.show(result.body, within: images)
           }
           message.presentation = result
@@ -736,7 +745,7 @@ import Observation
           if result !== previous {
             message.attachmentFailure = result.attachmentListFailure
             message.loadingAttachments = false
-            if let previous { Task { await previous.close() } }
+            if let previous, !continues { Task { await previous.close() } }
           }
         } else {
           let result =
