@@ -165,7 +165,7 @@
       """
       <style>@media(max-width:480px){td.a{display:block!important}}</style>
       <table width="100"><tr>
-      <td class="a" width="20%" bgcolor="#ffffff"><a href="https://example.com"
+      <td class="a" width="20%" bgcolor="#ffffff" style="margin-right:100%"><a href="https://example.com"
       style="display:inline-block">Newsletter</a></td>
       <td class="a"><table align="left" width="60"><tr><td>One<br>two</td></tr></table></td>
       <td class="a">Three</td></tr></table>
@@ -191,15 +191,15 @@
     .hangLimit,
     arguments: [
       "@media(max-width:800px){.b{color:red}}@media(max-width:320px){.a{display:block}}",
-      "@media(max-width:800px){.a{display:block}}@media(max-width:480px){.a{display:table-cell}}",
+      "@media(max-width:800px){.a{display:block}}@media(max-width:700px){.a{display:table-cell}}",
     ]) @MainActor
   func columnsKeepTheirSizesBesideAStackingWidth(rules: String) async throws {
     let page = try await Page(
       """
-      <style>\(rules)</style><table width="340" cellpadding="0" cellspacing="0"><tr>
-      <td class="a" width="250" height="60"><p class="b">One</p></td>
-      <td class="a" width="90">Two</td></tr></table>
-      """)
+      <style>\(rules)</style><table width="100%" cellpadding="0" cellspacing="0"><tr>
+      <td class="a" width="400" height="60" style="height:100%"><p class="b">One</p></td>
+      <td class="a" width="200">Two</td></tr></table>
+      """, width: 660)
     try await page.apply(scale: 1, fitWide: true)
     let sizes = try #require(
       try await page.run(
@@ -209,7 +209,7 @@
           return [box.width, box.height];
         });
         """) as? [Double])
-    #expect(sizes == [250, 60, 90, 60])
+    #expect(sizes == [440, 60, 220, 60])
   }
 
   @Test(.hangLimit, arguments: [1, 2]) @MainActor

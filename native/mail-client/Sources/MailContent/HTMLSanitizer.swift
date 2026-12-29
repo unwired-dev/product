@@ -1148,15 +1148,11 @@ private struct Walker {
     }
 
     let isStacked = document.isStacked(id, at: breakpoint)
-    if breakpoint != nil, document.breakpoints.contains(where: { document.isStacked(id, at: $0) }) {
-      // Stacking restates the size, which drops these attributes at every narrower width.
-      for size in ["width", "height"] where style.retained[size] == nil {
-        if let value = node.attribute(size).flatMap({ attribute(size, $0, on: name) }) {
-          style.override([(size, pixelLength(value))])
-        }
-      }
-      // A stacked cell fills its line and grows with its content.
-      if isStacked { style.override([("width", "auto"), ("max-width", "none")]) }
+    if isStacked {
+      // It fills its line and grows with its content. Like any cell, it has no margins.
+      style.override(
+        [("width", "auto"), ("max-width", "none")]
+          + ["left", "right", "top", "bottom"].map { ("margin-" + $0, "0") })
     }
     // Inside a sender box only a native table keeps table layout.
     var display = displayOf(name, style)
@@ -1169,6 +1165,14 @@ private struct Walker {
 
     var margins = marginEdges(style, inherited: outer.margins)
     normalizeSpacing(&style, font: state.font)
+    if breakpoint != nil, document.breakpoints.contains(where: { document.isStacked(id, at: $0) }) {
+      // Stacking restates the size, which drops these attributes at every narrower width.
+      for size in ["width", "height"] where style.retained[size] == nil {
+        if let value = node.attribute(size).flatMap({ attribute(size, $0, on: name) }) {
+          style.override([(size, pixelLength(value))])
+        }
+      }
+    }
     let isRTL = state.direction == "rtl" || outer.direction == "rtl"
     for edge in ["left", "right", "top", "bottom"]
     where isFar(margins[edge], font: state.font)
