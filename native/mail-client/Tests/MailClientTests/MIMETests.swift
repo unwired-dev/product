@@ -263,6 +263,14 @@ func gmailSaysThatFilesMayBeMissingFromAnEarlierList(known: Bool, stale: String)
   }
 }
 
+// #4732: another body can take the room of the saved copy while the message is read.
+@Test func gmailKeepsTheFilesOfACopyEvictedDuringTheRead() async throws {
+  let (reader, saved) = try #require(
+    await interruptedGmailReads(earlier: savedNotes, reads: [[unnamedPDF(2)]], evicts: true).last)
+  #expect(reader.attachments.map(\.name) == ["plan.pdf", "notes.pdf"])
+  #expect(saved.attachments?.map(\.name) == ["plan.pdf", "notes.pdf"])
+}
+
 // #4732: a message outside the cached views keeps its saved copy, which is not saved again.
 @Test func gmailKeepsTheFilesOfAnEarlierListInOlderMail() async throws {
   let store = Gmail(count: 1)
@@ -305,7 +313,7 @@ private func unnamedPDF(_ part: Int) -> String {
 /// Reads a message again because its image is missing, which fails each time. With `completes`, the
 /// last read has no image, so that nothing is missing.
 private func interruptedGmailReads(
-  earlier: String, reads: [[String]], completes: Bool = false
+  earlier: String, reads: [[String]], completes: Bool = false, evicts: Bool = false
 ) async throws -> [(MessageReader, CachedBody)] {
   let store = Gmail(count: 1)
   let worker = await store.worker()
@@ -332,6 +340,7 @@ private func interruptedGmailReads(
         \(parts.joined(separator: ","))
       ]}}
       """)
+    if evicts { await store.beforeReply { await store.evictBody("1") } }
     let reader = try await worker.presentation(row, in: inbox) { Transfer() }
     let saved = CachedBody.decode(await store.savedBodies["1"], id: "1")
     results.append((reader, try #require(saved)))

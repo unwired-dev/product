@@ -955,10 +955,11 @@ public actor MailboxWorker {
     guard !base.cacheOnly, !latest.cacheOnly, base.revision.number == latest.revision else {
       throw MailboxFailure.invalidated
     }
-    let earlier =
+    // Another body can have taken the room of the saved copy meanwhile.
+    let stored =
       body.interruption == nil
-      ? saved : try await CachedBody.read(mailbox, id: message.id, readOnly: true)
-    if let saved = earlier {
+      ? nil : try await CachedBody.read(mailbox, id: message.id, readOnly: true)
+    if let saved = stored ?? saved {
       // A read with incomplete resources keeps those of an earlier copy.
       if body.interruption != nil {
         body.images = body.images ?? saved.images
