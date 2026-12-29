@@ -284,7 +284,18 @@ describe('received attachments', () => {
       name: 'reads the invitation again when it did not load beside a list without headers',
       copy: { text: 'Hi', attachments: savedNotes },
       reply: (body: string) => body,
-      lists: { listed: savedNotes },
+      // The earlier list lacks the invitation's own file.
+      lists: {
+        listed: [
+          ...savedNotes,
+          {
+            locator: '0.2',
+            name: 'attachment',
+            mimeType: 'text/calendar',
+            size: 15,
+          },
+        ],
+      },
     },
   ])('$name', async ({ copy, reply: change, lists }) => {
     expect.hasAssertions();

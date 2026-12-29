@@ -1553,7 +1553,7 @@ const withInventory = (
   // one's metadata, which its download compares.
   const files = attachmentMetadata(payload);
   const locators = new Set(files.map(({ locator }) => locator));
-  const all = attachments ?? [
+  const all = [
     ...files,
     ...(saved ?? []).filter(({ locator }) => !locators.has(locator)),
   ];

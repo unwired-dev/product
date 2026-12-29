@@ -572,6 +572,21 @@ func gmailOpensFilesBesideAnInvitationThatDoesNotLoad(calendar: String) async th
     #expect(reader.attachments.map(\.name) == ["plan.pdf"] && reader.invitation == nil)
     #expect(reader.attachmentListFailure == nil)
   }
+  // Once Gmail leaves out the file's body, the saved list no longer counts as complete, although
+  // the message has nothing else to show.
+  await store.supplyMessage(
+    """
+    {"id":"1","threadId":"1","payload":{"mimeType":"multipart/mixed","parts":[
+      {"mimeType":"application/pdf","filename":"plan.pdf"},{"mimeType":"text/calendar"\(calendar)}
+    ]}}
+    """)
+  for offline in [false, true] {
+    await store.useCache(offline)
+    let reader = try await worker.presentation(row, in: inbox) { Transfer() }
+    #expect(reader.attachments.isEmpty && reader.attachmentListFailure == .unavailable)
+  }
+  let saved = try #require(CachedBody.decode(await store.savedBodies["1"], id: "1"))
+  #expect(saved.files == nil && saved.unconfirmed?.map(\.name) == ["plan.pdf"])
 }
 
 // #4732: a retry that cannot list the files says nothing about the invitation, so the next open
