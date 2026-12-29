@@ -808,9 +808,10 @@ differences from the maintained clients:
   and asks the provider for access again. **Enter the Password…** opens Email Accounts in
   Settings, on Mac with the password form. On Mac both move below an address that is too long
   to stay beside them.
-- On Mac the capsule says **Sign In…** instead of **Try Again** when every problem is a refused
-  grant or password. For one mailbox it does the same as the action in the details, and for
-  several it opens the details.
+- On Mac the capsule says **Sign In…** instead of **Try Again** when signing in can repair every
+  problem. For one mailbox it does the same as the action in the details, and for several it
+  opens the details. A refused mailbox that signing in cannot repair, such as an IMAP mailbox
+  without SMTP settings, keeps **Try Again**.
 
 A pull, **Refresh** (⌘R) and **Try Again** call `InboxModel.synchronize`. It asks
 the chosen connections at once, skips those waiting for a time that Gmail named,
