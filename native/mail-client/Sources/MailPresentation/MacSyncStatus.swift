@@ -1,4 +1,5 @@
 #if os(macOS)
+  import MailDomain
   import MailEngine
   import SwiftUI
 
@@ -15,6 +16,25 @@
     }
   }
 
+  /// Asks a refused mailbox's provider for its permission, or the person for its password.
+  @MainActor public struct MacSignIn {
+    /// Whether signing in alone can repair the mailbox.
+    let offers: (MailboxScope.Connection.ID) -> Bool
+    /// The mailbox that is signing in.
+    let running: () -> MailboxScope.Connection.ID?
+    let start: (MailboxScope.Connection.ID) -> Void
+
+    public init(
+      offers: @escaping (MailboxScope.Connection.ID) -> Bool,
+      running: @escaping () -> MailboxScope.Connection.ID?,
+      start: @escaping (MailboxScope.Connection.ID) -> Void
+    ) {
+      self.offers = offers
+      self.running = running
+      self.start = start
+    }
+  }
+
   private struct MacSyncStatus: View {
     let inbox: MacInbox
     @State private var waited = false
@@ -22,10 +42,12 @@
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var signIn: (() -> Void)? {
-      guard let signIn = inbox.signIn, let refused = inbox.syncRows.refused else { return nil }
+      guard let signIn = inbox.signIn, let refused = inbox.syncRows.refused,
+        refused.allSatisfy({ signIn.offers($0.id.connection.id) })
+      else { return nil }
       return {
         // Several accounts each have their own action in the details.
-        if refused.count == 1 { signIn(refused[0].id.connection.id) } else { details = true }
+        if refused.count == 1 { signIn.start(refused[0].id.connection.id) } else { details = true }
       }
     }
 
@@ -51,7 +73,7 @@
                 said: said, catalog: inbox.catalog,
                 tryAgain: failing.isEmpty
                   ? nil : { Task { await inbox.model.tryAgain(failing) } },
-                signIn: signIn,
+                signIn: signIn, signingIn: inbox.signIn?.running() != nil,
                 showDetails: { details = true })
             }
           }
@@ -136,9 +158,11 @@
           allowAccess: inbox.signIn.map { signIn in
             { row in
               shown.wrappedValue = false
-              signIn(row.id.connection.id)
+              signIn.start(row.id.connection.id)
             }
-          }
+          },
+          offersAccess: { inbox.signIn?.offers($0.id.connection.id) == true },
+          signingIn: inbox.signIn?.running()
         )
         .frame(width: SyncDetails.paused(rows) ? 320 : 340)
         .presentationBackground { SyncPanel() }

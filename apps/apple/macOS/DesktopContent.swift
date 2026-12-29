@@ -767,7 +767,7 @@ private struct DesktopSettings: View {
                   }
                 }.accessibilityElement(children: .combine)
                 Spacer(minLength: 0)
-                if refused, signIn.offers(account.mailbox) { signInButton(account) }
+                if refused, signIn.offers(account.id) { signInButton(account) }
               }.frame(minHeight: 52)
             }
           }
@@ -778,7 +778,6 @@ private struct DesktopSettings: View {
 
   private func signInButton(_ account: MacProfiles.Account) -> some View {
     let imap = account.mailbox.consent == nil
-    let busy = signIn.signingIn == account.id
     return Button(catalog.text(imap ? "mailboxes.enterPasswordAction" : "mailboxes.signIn")) {
       signIn.start(account.id, in: host)
     }
@@ -788,13 +787,7 @@ private struct DesktopSettings: View {
         imap ? "mailboxes.enterPasswordFor" : "mailboxes.signInFor",
         values: ["address": account.address])
     )
-    .opacity(busy ? 0 : 1)
-    .overlay {
-      if busy {
-        ProgressView().controlSize(.small)
-          .accessibilityLabel(catalog.text("registration.connecting"))
-      }
-    }
+    .pending(signIn.signingIn == account.id, label: catalog.text("registration.connecting"))
   }
 
   private var leaveSetup: some View {

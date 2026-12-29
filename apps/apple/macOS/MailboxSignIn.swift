@@ -17,28 +17,31 @@ import SwiftUI
   private(set) var signingIn: MailboxScope.Connection.ID?
   private(set) var failure: String?
 
+  private func mailbox(_ id: MailboxScope.Connection.ID) -> SessionMailbox? {
+    MacRuntime.shared.mail?.profiles.mailboxes.first { $0.id == id }?.mailbox
+  }
+
   /// Whether signing in alone can repair the mailbox.
-  func offers(_ mailbox: SessionMailbox) -> Bool {
+  func offers(_ id: MailboxScope.Connection.ID) -> Bool {
+    guard let mailbox = mailbox(id) else { return false }
     switch mailbox.consent {
-    case nil: imapRepair(mailbox) != nil
+    case nil: return imapRepair(mailbox) != nil
     #if REGISTRATION
-      case .microsoft: Bundle.main.object(forInfoDictionaryKey: "UnwiredMicrosoftClientID") != nil
+      case .microsoft:
+        return Bundle.main.object(forInfoDictionaryKey: "UnwiredMicrosoftClientID") != nil
     #endif
-    default: true
+    default: return true
     }
   }
 
   func start(_ id: MailboxScope.Connection.ID, in host: DesktopWindow) {
-    guard signingIn == nil,
-      let mailbox = MacRuntime.shared.mail?.profiles.mailboxes.first(where: { $0.id == id })?
-        .mailbox
-    else { return }
-    guard let provider = mailbox.consent, offers(mailbox) else {
-      // Email Accounts explains a mailbox that a password alone cannot repair.
-      let found = mailbox.consent == nil ? imapRepair(mailbox) : nil
+    guard signingIn == nil, let mailbox = mailbox(id) else { return }
+    guard repair == nil, let provider = mailbox.consent else {
       UnwiredMac.shared.showMailboxes { [self] in
+        // An open form comes forward with what was typed in it.
+        guard repair == nil else { return }
         failure = nil
-        repair = found
+        repair = imapRepair(mailbox)
       }
       return
     }
@@ -48,7 +51,9 @@ import SwiftUI
         let refused: Bool
         do {
           let state = try await ApplicationSession.shared.perform(in: host.window) {
-            try await $0.authorize(provider, connection: id)
+            // The window can close while this waits for the session gate.
+            guard host.window.isVisible else { throw SessionFailure.cancelled }
+            return try await $0.authorize(provider, connection: id)
           }
           // Without another usable mailbox, a refusal is the setup reason instead of an error.
           if case .account(let account) = state, let reason = account.setupReason {
@@ -66,9 +71,11 @@ import SwiftUI
     #endif
   }
 
-  /// Tries a new password for the open form. `window` is the form's own.
-  func enter(_ password: String, smtpPassword: String, in window: NSWindow) {
-    guard signingIn == nil, let repair else { return }
+  /// Tries a new password for the open form's `repair`. `window` is the form's own.
+  func enter(
+    _ password: String, smtpPassword: String, for repair: IMAPRepair, in window: NSWindow
+  ) {
+    guard signingIn == nil, repair == self.repair else { return }
     failure = nil
     #if REGISTRATION
       guard case .inbox(let account) = MacRuntime.shared.registration else { return }
@@ -194,7 +201,8 @@ struct MailboxPasswordSheet: View {
           .buttonStyle(SetupButton(inSheet: true)).keyboardShortcut(.cancelAction)
         Button {
           model.enter(
-            password, smtpPassword: smtpPassword, in: host.window.attachedSheet ?? host.window)
+            password, smtpPassword: smtpPassword, for: repair,
+            in: host.window.attachedSheet ?? host.window)
           password = ""
           smtpPassword = ""
         } label: {
@@ -203,13 +211,7 @@ struct MailboxPasswordSheet: View {
         .buttonStyle(SetupButton(fill: colors.accent, inSheet: true))
         .keyboardShortcut(.defaultAction).disabled(password.isEmpty)
         // The hidden button keeps Cancel in its place beside the indicator.
-        .opacity(busy ? 0 : 1)
-        .overlay {
-          if busy {
-            ProgressView().controlSize(.small)
-              .accessibilityLabel(catalog.text("imap.connecting"))
-          }
-        }
+        .pending(busy, label: catalog.text("imap.connecting"))
       }.padding(.top, MailSpacing.s)
     }
     .font(.body).foregroundStyle(colors.primary)

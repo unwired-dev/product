@@ -156,6 +156,15 @@ extension InboxModel {
   }
 }
 
+extension View {
+  /// Shows progress in a button's place, which stays as wide as the button.
+  public func pending(_ pending: Bool, label: String) -> some View {
+    opacity(pending ? 0 : 1).overlay {
+      if pending { ProgressView().controlSize(.small).accessibilityLabel(label) }
+    }
+  }
+}
+
 /// Side by side, or stacked at the accessibility text sizes and, with `fits`, when the content is
 /// too wide for one line.
 private struct SyncBeside<Content: View>: View {
@@ -224,6 +233,7 @@ struct SyncCapsuleContent: View {
   let tryAgain: (() -> Void)?
   /// Takes the place of Try Again, which cannot help while every failure is a refusal.
   var signIn: (() -> Void)?
+  var signingIn = false
   let showDetails: () -> Void
   @Environment(\.colorScheme) private var scheme
   @Environment(\.dynamicTypeSize) private var type
@@ -269,6 +279,8 @@ struct SyncCapsuleContent: View {
             .fontWeight(.semibold)
             .foregroundStyle(colors.ink).frame(minHeight: SyncTarget.height).contentShape(.rect)
         }
+        .disabled(signIn != nil && signingIn)
+        .pending(signIn != nil && signingIn, label: catalog.text("registration.connecting"))
         .padding(.vertical, type.isAccessibilitySize ? MailSpacing.xs : -SyncTarget.height / 2)
       }
     }
@@ -284,6 +296,10 @@ struct SyncDetails: View {
   let tryAgain: (SyncRow) -> Void
   /// Opens where a refused mailbox gets its permission again.
   var allowAccess: ((SyncRow) -> Void)?
+  /// Whether that alone can repair the mailbox. Otherwise its row keeps Try Again.
+  var offersAccess: (SyncRow) -> Bool = { _ in true }
+  /// The mailbox that is signing in. The others wait for it.
+  var signingIn: MailboxScope.Connection.ID?
   /// The iPhone sheet's Done.
   var done: (() -> Void)?
   @Environment(\.colorScheme) private var scheme
@@ -429,7 +445,7 @@ struct SyncDetails: View {
   /// Beside the title. A paused connection has its Try Again below its status.
   @ViewBuilder private func action(_ row: SyncRow, title: String) -> some View {
     switch row.sync {
-    case .refused where allowAccess != nil:
+    case .refused where allowAccess != nil && offersAccess(row):
       let provider = row.connection.providerName(catalog)
       let imap = row.connection.worker.provider == "imap"
       rowButton(
@@ -440,6 +456,9 @@ struct SyncDetails: View {
           imap ? "mailboxes.enterPassword" : "mailboxes.allow",
           values: ["provider": provider, "address": row.connection.address])
       ) { allowAccess?(row) }
+      .disabled(signingIn != nil)
+      .pending(
+        signingIn == row.id.connection.id, label: catalog.text("registration.connecting"))
     case .unreadable, .refused, .failed:
       rowButton(
         catalog.text("syncStatus.tryAgain"),

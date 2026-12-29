@@ -218,8 +218,9 @@ import SwiftUI
     next.compose = { [weak self] in self?.newMessage() }
     next.settings = { UnwiredMac.shared.showSettings() }
     next.manageProfiles = { UnwiredMac.shared.showProfiles() }
-    next.signIn = { [weak self] in
-      if let self { MailboxSignIn.shared.start($0, in: self) }
+    let signIn = MailboxSignIn.shared
+    next.signIn = MacSignIn(offers: signIn.offers, running: { signIn.signingIn }) { [weak self] in
+      if let self { signIn.start($0, in: self) }
     }
     next.showProfiles = { [weak self] frame in
       guard let self, !blocked else { return }
