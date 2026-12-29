@@ -359,6 +359,30 @@ func aCancellationOnTheScreenOutlivesAnOlderIncompleteCopy(calendar: String?) as
   #expect(open.presentation?.invitation?.cancelled == true)
 }
 
+// #4732: a message with only files opens with all of them when its invitation does not load.
+@Test(arguments: [#","body":{"size":12,"attachmentId":"interrupted"}"#, ""])
+func gmailOpensFilesBesideAnInvitationThatDoesNotLoad(calendar: String) async throws {
+  let store = Gmail(count: 1)
+  let worker = await store.worker()
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await snapshots.next()?.rows.first)
+  await store.supplyMessage(
+    """
+    {"id":"1","threadId":"1","payload":{"mimeType":"multipart/mixed","parts":[
+      {"mimeType":"application/pdf","filename":"plan.pdf",
+       "body":{"size":3,"attachmentId":"plan"}},
+      {"mimeType":"text/calendar"\(calendar)}
+    ]}}
+    """)
+  for _ in 1...2 {
+    let reader = try await worker.presentation(row, in: inbox) { Transfer() }
+    #expect(reader.attachments.map(\.name) == ["plan.pdf"] && reader.invitation == nil)
+    #expect(reader.attachmentListFailure == nil)
+  }
+}
+
 // #4732: a retry that cannot list the files says nothing about the invitation.
 @Test func gmailKeepsAnInvitationPendingWhenTheFilesCannotBeListed() async throws {
   let store = Gmail(count: 1)

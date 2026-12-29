@@ -271,7 +271,7 @@ struct GmailReader: Sendable {
     guard
       fallback.rich != nil || !fallback.plainText.isEmpty || calendar != nil
         || (!imagesPending && !images.admitted.isEmpty)
-        || (!filesPending && !calendarPending && !files.isEmpty)
+        || (!filesPending && !files.isEmpty)
     else { throw interruption ?? MailboxFailure.unavailable }
     // As in inbox-store.ts, missing images or attachment metadata allow a later
     // open to retry optional parts without losing the text on an offline restart.
