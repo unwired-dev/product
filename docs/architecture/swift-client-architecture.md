@@ -1714,8 +1714,17 @@ a retry. When the person types while a retry writes, the window writes the new
 text right after it, by the same rules. A retry has no new typing, so it writes
 only when the Draft has no recovery record or that record is the window's own.
 It leaves its own record alone while another open window of the Draft has typed
-the same text, also after a move to a conflict copy. When storage keeps a record
-but its reply is lost, the window looks for that record before its next write,
+the same text, also after a move to a conflict copy. A window that has no
+unsaved edit but still has a record, because storage refused to remove it, tries
+that again on activation, by the same rules. When the device locks right after a
+record is written, `journal` throws its token in `LockedRecord`, and the window
+treats the record like one whose reply was lost. `forget` also works while the
+device is locked. When it cannot read the record, it stores an empty folder
+named by the record and its token in `composer-forgotten`, and the next read of
+the records removes the record before anything uses it. So closing the window of
+an undone edit succeeds while the records cannot be read, and no restart offers
+the edit. When storage keeps a record but its reply is lost, the window looks
+for that record before its next write,
 Save or Close. It removes the record afterwards, or leaves it to another open
 window with the same unsaved text. Restore keeps the original editing base. Save
 returns the acknowledged file revision and the actual stored Draft, including

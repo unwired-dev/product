@@ -102,12 +102,14 @@ public struct UnsavedDraft {
   /// The due autosave of an undone edit. It only cleans up.
   var cleanup: Task<Void, Never>? { closed || busy || changed ? nil : timer }
 
-  /// Takes the text of the editor. Returns whether this window has to retry its autosave.
+  /// Takes the text of the editor. Returns whether this window has to retry its autosave, or the
+  /// cleanup of an undone edit.
   func collectForRetry() -> Bool {
     let due = timer != nil
     hidesText = collectText?() == false
+    let hasRecord = !(checkpoints.isEmpty && found.isEmpty && unconfirmed.isEmpty)
     // A due autosave writes the collected text too.
-    guard !due, changed else { return false }
+    guard !due, changed || hasRecord else { return false }
     // Collected text is not new typing. The retry writes it.
     timer?.cancel()
     timer = nil
@@ -125,10 +127,11 @@ public struct UnsavedDraft {
     let task = Task { [base, value] in
       _ = await prior?.result
       try await writeCheckpoint(value, base: base, retrying: retrying)
-      // Typing during the retry can restore the text that it just replaced, so write that at once,
-      // by the rules of a retry. The due autosave stays as a second attempt.
+      // Typing during the retry can restore the text that it just replaced or removed, so write that
+      // at once, by the rules of a retry. The due autosave stays as a second attempt.
       if retrying, timer != nil, changed, self.value.id == value.id,
-        !self.value.sameContent(as: value), checkpoints.last?.version.sameContent(as: value) == true
+        !self.value.sameContent(as: value),
+        value.sameContent(as: base) || checkpoints.last?.version.sameContent(as: value) == true
       {
         try? await writeCheckpoint(self.value, base: self.base, retrying: true)
       }
@@ -159,7 +162,14 @@ public struct UnsavedDraft {
       if retrying, try await !canRetry(edit) { return }
       repository.claim(edit, for: self)
       if !unconfirmed.contains(edit) { unconfirmed.append(edit) }
-      let token = try await repository.journal(edit, base: base, profile: profile)
+      let token: String
+      do {
+        token = try await repository.journal(edit, base: base, profile: profile)
+      } catch let record as LockedRecord {
+        unconfirmed.removeAll { $0.id == edit.id }
+        found.append((edit, record.token))
+        throw SessionFailure.locked
+      }
       unconfirmed.removeAll { $0.id == edit.id }
       found.removeAll { $0.version.id == edit.id }
       checkpoints.removeAll { $0.version.id == edit.id }
@@ -170,7 +180,7 @@ public struct UnsavedDraft {
     if changed {
       try? await clearCheckpoints(keeping: edit.id, retrying: retrying ? edit : nil)
     } else {
-      try await clearCheckpoints()
+      try await clearCheckpoints(retrying: retrying ? edit : nil)
     }
   }
 

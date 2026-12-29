@@ -194,7 +194,7 @@ struct Recovery: Codable {
       previous?[edit.id] = Recovery(version: edit, base: base, token: token)
     } catch {
       // The device can unlock before a write that failed while it was locked returns.
-      if error as? SessionFailure == .locked
+      if error is LockedRecord || error as? SessionFailure == .locked
         || (vault as? any DeliveryOperations)?.isCurrent == false
       {
         return false
@@ -452,7 +452,7 @@ struct Recovery: Codable {
     }
   }
 
-  /// Tries again the autosaves that storage refused, in every open composer.
+  /// Tries again the autosaves and cleanups that storage refused, in every open composer.
   func retryAutosaves() {
     Task {
       for editor in await editorsToRetry() {
