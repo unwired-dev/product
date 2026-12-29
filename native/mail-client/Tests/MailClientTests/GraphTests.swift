@@ -943,6 +943,22 @@
     #expect(offline.attachments == reader.attachments)
   }
 
+  @Test(.hangLimit) func anOlderCopyStillForwardsWithoutAnAnswer() async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let row = try #require(try await snapshot(inbox).rows.first)
+    _ = try await worker.presentation(row, in: inbox) { NoImages() }
+    try await unmark(row.message.id, in: store)
+    let reads = await store.bodyReads
+    await store.raceRead("id,body") { throw MailboxFailure.unavailable }
+    let reader = try await worker.presentation(row, in: inbox) { NoImages() }
+    #expect(await store.bodyReads == reads + 1)
+    #expect(reader.attachmentInventoryComplete && reader.attachments.count == 2)
+  }
+
   /// What the local copy of a message records about its attachments.
   enum SavedFiles: CaseIterable { case missing, unidentified, none, listed }
 

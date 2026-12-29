@@ -347,11 +347,10 @@ extension MailboxWorker {
     let fallback = saved?.body
     let readable =
       fallback?.rich != nil || fallback?.plainText.isEmpty == false || files?.isEmpty == false
-    let complete =
-      readable && identified && saved?.complete == true && cached?.draft == false
-    if let fallback, readable,
-      access.cacheOnly || complete && (!actions || cached?.headers?.correspondence != nil)
-    {
+    let whole = readable && identified && saved?.complete == true
+    let complete = whole && cached?.draft == false
+    let answerable = !actions || cached?.headers?.correspondence != nil
+    if let fallback, readable, access.cacheOnly || complete && answerable {
       return (fallback, files, nil, cached?.calendar, cached?.headers)
     }
     guard !access.cacheOnly else { throw MailboxFailure.unavailable }
@@ -385,7 +384,10 @@ extension MailboxWorker {
     {
       guard let fallback, readable else { throw failure }
       _ = try await bodyAccess(row, in: inbox)
-      return (fallback, files, failure, cached?.calendar, cached?.headers)
+      // A whole copy from before `draft` was recorded is most likely of received mail, which
+      // Forward must not refuse offline.
+      let known = whole && answerable && cached?.draft == nil
+      return (fallback, files, known ? nil : failure, cached?.calendar, cached?.headers)
     }
     guard try await !bodyAccess(row, in: inbox).cacheOnly else {
       throw MailboxFailure.invalidated
