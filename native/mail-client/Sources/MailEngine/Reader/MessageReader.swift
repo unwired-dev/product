@@ -120,6 +120,12 @@ public actor MessageReader {
     self.lost = lost
   }
 
+  /// Whether a new request for missing files shows this reader. An invitation other than the one on
+  /// the screen comes beside files that are still missing, also one that nobody can answer.
+  package nonisolated func answersRetry(showing shown: String?) -> Bool {
+    attachmentListFailure == nil || calendar != nil && calendar != shown
+  }
+
   /// The reader that acts for the message now: this one, or the one that brought missing files.
   package nonisolated var current: MessageReader { binding.withLock(\.next)?.current ?? self }
 

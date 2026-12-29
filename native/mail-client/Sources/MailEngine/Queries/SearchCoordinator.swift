@@ -475,10 +475,10 @@ public actor SearchCoordinator {
   }
 
   /// A message's text alone, and why the list of its files is missing.
-  package func text(_ id: MailboxProjection.ID) async throws
+  package func text(_ id: MailboxProjection.ID, retrying: Bool = false) async throws
     -> (body: ReaderBody, listFailure: MailboxFailure?)
   {
-    try await read(id) { try await $0.text($1, in: $2) }
+    try await read(id) { try await $0.text($1, in: $2, retrying: retrying) }
   }
 
   // A local commit can invalidate a reader request before its snapshot reaches the window.
@@ -508,7 +508,7 @@ public actor SearchCoordinator {
 
   package func presentation(
     _ id: MailboxProjection.ID, refreshing previous: MessageReader? = nil,
-    actions: Bool = true, calendar: String? = nil,
+    actions: Bool = true, calendar: String? = nil, retrying: Bool = false,
     transfer: @escaping @Sendable () -> any RemoteImages
   )
     async throws -> MessageReader
@@ -530,7 +530,8 @@ public actor SearchCoordinator {
     }
     return try await read(id) { worker, row, inbox in
       try await worker.presentation(
-        row, in: inbox, actions: actions, calendar: calendar, transfer: transfer)
+        row, in: inbox, actions: actions, calendar: calendar, retrying: retrying,
+        transfer: transfer)
     }
   }
 
@@ -540,22 +541,23 @@ public actor SearchCoordinator {
   }
 
   /// The text of a message that `companions` read.
-  package func text(_ row: MailboxProjection.Row) async throws
+  package func text(_ row: MailboxProjection.Row, retrying: Bool = false) async throws
     -> (body: ReaderBody, listFailure: MailboxFailure?)
   {
-    try await read(row) { try await $0.text($1, in: $2) }
+    try await read(row) { try await $0.text($1, in: $2, retrying: retrying) }
   }
 
   /// Opens a message that `companions` read, or follows it to its row there.
   package func presentation(
     _ row: MailboxProjection.Row, refreshing previous: MessageReader? = nil,
-    actions: Bool = true, calendar: String? = nil,
+    actions: Bool = true, calendar: String? = nil, retrying: Bool = false,
     transfer: @escaping @Sendable () -> any RemoteImages
   ) async throws -> MessageReader {
     try await read(row) { worker, row, inbox in
       guard let previous else {
         return try await worker.presentation(
-          row, in: inbox, actions: actions, calendar: calendar, transfer: transfer)
+          row, in: inbox, actions: actions, calendar: calendar, retrying: retrying,
+          transfer: transfer)
       }
       try await previous.follow(row, in: inbox)
       return previous

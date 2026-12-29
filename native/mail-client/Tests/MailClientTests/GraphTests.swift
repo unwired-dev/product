@@ -605,11 +605,22 @@
     try await waitUntil { open.presentation != nil }
     #expect(model.attachmentFailure(of: open) == .unavailable)
     #expect(open.presentation?.invitation == nil)
+    let preview = try #require(open.body?.preview)
+    func shown() async -> String { await worker.readerPreview(id) ?? row.message.preview }
+    let listed = await shown()
+    #expect(preview.hasPrefix(listed))
+    // The other text, which these failures bring, does not show, so the list keeps its preview.
+    await store.raceRead(failing[1]) { throw MailboxFailure.unavailable }
+    let text = try await worker.text(row, in: inbox, retrying: true)
+    #expect(text.listFailure == .unavailable && text.body.preview != preview)
+    #expect(await shown() == listed)
     await store.raceRead(failing[1]) { throw MailboxFailure.unavailable }
     model.loadAttachments(of: open)
     try await waitUntil { !open.loadingAttachments }
     #expect(model.attachmentFailure(of: open) == .unavailable)
     #expect(open.presentation?.invitation == nil)
+    #expect(open.body?.preview == preview)
+    #expect(await shown() == listed)
     model.loadAttachments(of: open)
     try await waitUntil { !open.loadingAttachments }
     #expect(model.attachmentFailure(of: open) == nil)

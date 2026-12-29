@@ -125,8 +125,9 @@ extension MailboxWorker {
     try await text(row, in: inbox).body
   }
 
-  /// A message's text alone, and why the list of its files is missing.
-  func text(_ row: Row, in inbox: Inbox) async throws
+  /// A message's text alone, and why the list of its files is missing. `retrying` asks for that list
+  /// again: the text on the screen stays without it, and so does its preview.
+  func text(_ row: Row, in inbox: Inbox, retrying: Bool = false) async throws
     -> (body: ReaderBody, listFailure: MailboxFailure?)
   {
     if imap != nil, let store = mailbox as? any IMAPBodyStore,
@@ -148,7 +149,7 @@ extension MailboxWorker {
       return result
     }
     let (body, files, failure, _, headers) = try await content(row, in: inbox)
-    adoptPreview(body, of: row.message)
+    if !retrying || files != nil { adoptPreview(body, of: row.message) }
     return (body.naming(headers), files == nil ? failure ?? .unavailable : nil)
   }
 
@@ -317,10 +318,11 @@ extension MailboxWorker {
 
   /// `actions` also asks the provider for the addressing of a response that an older saved body
   /// lacks. Without it, a complete saved body opens at once. `shown` is the calendar of the
-  /// invitation on the screen, which stays if a Gmail read cannot load it.
+  /// invitation on the screen, which stays if a Gmail read cannot load it. `retrying` asks for
+  /// missing files again.
   public func presentation(
     _ row: Row, in inbox: Inbox, actions: Bool = true, calendar shown: String? = nil,
-    transfer: @escaping @Sendable () -> any RemoteImages
+    retrying: Bool = false, transfer: @escaping @Sendable () -> any RemoteImages
   ) async throws -> MessageReader {
     let context = MessageReader.Context(
       worker: self, row: row, inbox: inbox, profile: owner.profile)
@@ -340,14 +342,16 @@ extension MailboxWorker {
     let (body, files, failure, calendar, headers) = try await content(
       row, in: inbox, actions: actions, calendar: shown)
     try validate(row, in: inbox)
-    adoptPreview(body, of: row.message)
-    return MessageReader(
+    let reader = MessageReader(
       body: body, sender: row.message.address, attachments: files,
       attachmentFailure: failure, downloads: downloads(for: row, in: inbox), context: context,
       calendar: calendar, headers: headers, transfer: transfer
     ) {
       _ = try await self.bodyAccess(row, in: inbox)
     }
+    // The reader on the screen stays when a retry brings nothing, and so does its preview.
+    if !retrying || reader.answersRetry(showing: shown) { adoptPreview(body, of: row.message) }
+    return reader
   }
 
   func downloads(for row: Row, in inbox: Inbox) -> MessageReader.Downloads? {

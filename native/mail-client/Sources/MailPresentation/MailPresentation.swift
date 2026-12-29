@@ -710,18 +710,17 @@ import Observation
             opened
             ? try await window.presentation(
               message.id, refreshing: followed, actions: actions, calendar: previous?.calendar,
-              transfer: transfer)
+              retrying: rereads, transfer: transfer)
             : try await window.presentation(
               message.row, refreshing: followed, actions: actions, calendar: previous?.calendar,
-              transfer: transfer)
+              retrying: rereads, transfer: transfer)
           guard !Task.isCancelled else {
             if result !== previous { await result.close() }
             return
           }
-          // An invitation that loaded beside files that are still missing comes with its reader. One
-          // that nobody can answer also retires the card before it.
-          let found = result.calendar != nil && result.calendar != previous?.calendar
-          if rereads, !found, let failure = result.attachmentListFailure {
+          if rereads, !result.answersRetry(showing: previous?.calendar),
+            let failure = result.attachmentListFailure
+          {
             await result.close()
             guard !Task.isCancelled else { return }
             self?.keepReader(of: message, after: failure)
@@ -745,7 +744,8 @@ import Observation
         } else {
           let result =
             opened
-            ? try await window.text(message.id) : try await window.text(message.row)
+            ? try await window.text(message.id, retrying: rereads)
+            : try await window.text(message.row, retrying: rereads)
           guard !Task.isCancelled, let images = self?.images else { return }
           if rereads, let failure = result.listFailure {
             self?.keepReader(of: message, after: failure)
