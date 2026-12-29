@@ -1704,6 +1704,8 @@ unsaved correction keeps its checkpoint. An unchanged window cannot keep an
 undone edit recoverable. A Save records the digest of the encrypted checkpoint
 it consumed in the local file revision. This keeps a committed conflict from
 resurfacing after a crash and leaves another window’s newer checkpoint alone.
+A Save does not consume a checkpoint that another open window with the same
+unsaved correction still needs. That window takes it over after the commit.
 Retry an interrupted attachment completion with the same descriptor and bytes.
 Explicit discard removes only the unchanged stored version. A repository that
 replaces another waits for an editor’s Discard still in progress before it

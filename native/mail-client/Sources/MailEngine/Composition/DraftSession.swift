@@ -327,6 +327,17 @@ public struct UnsavedDraft {
 
   package var changed: Bool { !base.sameContent(as: value) }
 
+  /// The token of the record that a Save consumes. The cleanup after the commit gives a record that
+  /// another window needs to that window.
+  private func unsharedRecord() -> String? {
+    // A record that another window gave to this one can be newer than its own last write.
+    let record =
+      checkpoints.last { $0.token == repository.newest[$0.version.id] } ?? checkpoints.last
+    return record.flatMap { version, token in
+      repository.otherEditor(of: version.id, besides: self, holding: version) == nil ? token : nil
+    }
+  }
+
   package enum SavePolicy { case allowAdoption, displayed, send }
 
   public func save() async throws -> DraftRevision { try await save(.allowAdoption) }
@@ -339,8 +350,7 @@ public struct UnsavedDraft {
     let saved: DraftRevision
     do {
       saved = try await repository.save(
-        value, base: base, profile: profile,
-        consuming: checkpoints.last?.token, policy: policy)
+        value, base: base, profile: profile, consuming: unsharedRecord, policy: policy)
     } catch {
       // freeze cancelled the pending checkpoint, including one that would retire an undone edit.
       try? await writeCheckpoint(value, base: base)
