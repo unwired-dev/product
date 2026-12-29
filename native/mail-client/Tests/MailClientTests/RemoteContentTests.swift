@@ -435,22 +435,8 @@ import WebKit
     host.move(to: (end - 320)...end)
     try await Task.sleep(for: .milliseconds(200))
     #expect(await images.paths == ["/near"])
-    host.move(to: 0...320)
-    try await Task.sleep(for: .milliseconds(200))
-    func scroll(to x: Double, _ y: Double) async throws {
-      _ = try await view.callAsyncJavaScript(
-        "scrollTo(x, y)", arguments: ["x": x, "y": y], contentWorld: .defaultClient)
-    }
-    // Scrolling inside the enlarged page puts its middle where the document starts.
-    try await scroll(to: 0, end / 2)
-    host.move(to: 0...320)
-    try await Task.sleep(for: .milliseconds(200))
-    #expect(await images.paths == ["/near"])
-    try await scroll(to: 170, end / 2)
-    host.move(to: (end - 320)...end)
-    try await waitUntil { try await shown() == ["image", "image", "image"] }
-    try await scroll(to: 0, 0)
     view.setMagnification(1, centeredAt: .zero)
+    try await waitUntil { try await shown() == ["image", "image", "image"] }
     #expect(await images.paths == ["/near", "/far"])
 
     // The declared size holds the space before, during and after loading.
@@ -473,6 +459,30 @@ import WebKit
     #expect(try await shown() == ["", "Map", "Tram"])
     #expect(await images.paths == ["/near", "/far"])
 
+    // Inside an enlarged page, each box already leaves out how far that page has scrolled.
+    func flag(_ script: String) async throws -> Bool {
+      try await view.callAsyncJavaScript(script, contentWorld: .defaultClient) as? Bool == true
+    }
+    func scroll(to x: Double, _ y: Double) async throws {
+      _ = try await view.callAsyncJavaScript(
+        "scrollTo(x, y)", arguments: ["x": x, "y": y], contentWorld: .defaultClient)
+    }
+    view.setMagnification(2, centeredAt: .zero)
+    try await waitUntil { try await flag("return visualViewport.scale === 2") }
+    try await scroll(to: 0, end / 2)
+    host.move(to: 0...320)
+    try await waitUntil { try await flag("return visibleRange[0] === 0") }
+    host.update(RemoteImageAccess(reader: reader, policy: .ask, consent: true, withdrawals: 0))
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(try await shown() == ["", "Map", "Tram"])
+    // Only the page scrolls here. The reader stays where it is.
+    try await scroll(to: 170, end - 160)
+    try await waitUntil { try await shown() == ["", "Map", "image"] }
+    host.update(RemoteImageAccess(reader: reader, policy: .never, consent: false, withdrawals: 0))
+    try await waitUntil { try await shown() == ["", "Map", "Tram"] }
+    try await scroll(to: 0, 0)
+    view.setMagnification(1, centeredAt: .zero)
+
     // An image still decoding when access ends never appears.
     _ = try await view.callAsyncJavaScript(
       """
@@ -481,9 +491,6 @@ import WebKit
       """, contentWorld: .defaultClient)
     host.move(to: 0...320)
     host.update(RemoteImageAccess(reader: reader, policy: .ask, consent: true, withdrawals: 0))
-    func flag(_ script: String) async throws -> Bool {
-      try await view.callAsyncJavaScript(script, contentWorld: .defaultClient) as? Bool == true
-    }
     try await waitUntil { try await flag("return globalThis.started === true") }
     #expect(await host.displayed() == [])
     let before =
