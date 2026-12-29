@@ -88,11 +88,12 @@ const wording = (host: string, tail: string, alone: boolean) =>
 const labelAddresses = (text: string) => {
   // Invisible characters, such as soft hyphens and emoji variation selectors, do not divide the
   // address that a person reads. An emoji made from a digit or letter, "1️⃣" or "ℹ️", does. An
-  // address with a scheme keeps its emoji, because a "#" in one can start the fragment.
+  // address with a scheme keeps its emoji, because a "#" in one can start the fragment, and its
+  // joiners, which Persian and Indic domains can contain.
   const label = text
-    .replaceAll(/\p{Cf}/gu, '')
+    .replaceAll(/(?![\u200C\u200D])\p{Cf}/gu, '')
     .replaceAll(
-      /(?<full>https?:[/\\]{2}\S*)|(?<emoji>[\d#*]\uFE0F?\u20E3|\u2139\uFE0F)|[\uFE00-\uFE0F]/giu,
+      /(?<full>https?:[/\\]{2}\S*)|(?<emoji>[\d#*]\uFE0F?\u20E3|\u2139\uFE0F)|\u200C|\u200D|[\uFE00-\uFE0F]/giu,
       (_, full?: string, emoji?: string) =>
         full ?? (emoji === undefined ? '' : '•'),
     )
@@ -204,9 +205,9 @@ const ipv6Key = (host: string) => {
 };
 
 const comparisonHost = (host: string) => {
-  // Domain names ignore invisible characters.
+  // Domain names ignore variation selectors, but not every invisible character.
   const normalized = decoded(host)
-    .replaceAll(/[\p{Cf}\uFE00-\uFE0F]/gu, '')
+    .replaceAll(/[\uFE00-\uFE0F]/gu, '')
     .toLowerCase()
     .replace(/\.$/u, '');
   const ip = ipv4Key(normalized) ?? ipv6Key(normalized);

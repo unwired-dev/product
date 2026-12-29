@@ -365,6 +365,21 @@
     "differs": false
   },
   {
+    "href": "https://کتاب\u200cها.example/",
+    "label": "https://کتاب\u200cها.example/",
+    "differs": false
+  },
+  {
+    "href": "https://کتاب\u200cها.example/",
+    "label": "https://کتابها.example/",
+    "differs": true
+  },
+  {
+    "href": "https://کتابها.example/",
+    "label": "https://کتاب\u200cها.example/",
+    "differs": true
+  },
+  {
     "href": "https://shop.example/",
     "label": "Open \"bank.example\"",
     "differs": true

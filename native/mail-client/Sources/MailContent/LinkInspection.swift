@@ -50,10 +50,13 @@ package func inspect(_ link: (text: String, href: String)) -> LinkInspection {
 private func labelAddresses(_ text: String) -> [String] {
   // Invisible characters, such as soft hyphens and emoji variation selectors, do not divide the
   // address that a person reads. An emoji made from a digit or letter, "1️⃣" or "ℹ️", does. An
-  // address with a scheme keeps its emoji, because a "#" in one can start the fragment.
-  let visible = text.unicodeScalars.filter { $0.properties.generalCategory != .format }
+  // address with a scheme keeps its emoji, because a "#" in one can start the fragment, and its
+  // joiners, which Persian and Indic domains can contain.
+  let visible = text.unicodeScalars.filter {
+    $0.properties.generalCategory != .format || $0.properties.isJoinControl
+  }
   let emoji =
-    #/(?i)(https?:[\/\\]{2}\S*)|([0-9\#*]\u{FE0F}?\u{20E3}|\u{2139}\u{FE0F})|[\u{FE00}-\u{FE0F}]/#
+    #/(?i)(https?:[\/\\]{2}\S*)|([0-9\#*]\u{FE0F}?\u{20E3}|\u{2139}\u{FE0F})|[\u{200C}\u{200D}\u{FE00}-\u{FE0F}]/#
     .matchingSemantics(.unicodeScalar)
   let label = String(String.UnicodeScalarView(visible))
     .replacing(emoji) { $0.output.1 ?? ($0.output.2 == nil ? "" : "•") }
