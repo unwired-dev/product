@@ -665,7 +665,8 @@ opening, because a new revision withdraws search rows from the reader that just 
 quits before either lists the provider's preview again until
 [#4855](https://github.com/unwired-dev/product/issues/4855) recovers it from the saved body. Other
 rows, also those that newer mail moved out of the cached views, keep it in memory while the app
-runs. Mail that was never opened on this device keeps the provider's preview.
+runs. Mail that was never opened on this device keeps the provider's preview. So does a draft,
+because Microsoft keeps its message ID when it is edited and sent.
 
 [Saved mail](../../native/mail-client/Sources/MailEngine/Queries/SavedMail.swift)
 checks cached views, downloaded segments, the replacement pass and pending
