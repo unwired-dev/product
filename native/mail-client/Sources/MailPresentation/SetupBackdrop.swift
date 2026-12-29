@@ -98,7 +98,8 @@
       .overlay(alignment: .trailing) {
         Image(systemName: "square.and.pencil").foregroundStyle(colors.ink)
           .frame(width: 46, height: 46)
-          .glassEffect(.regular.tint(colors.glassTint), in: Circle()).accessibilityHidden(true)
+          .glassEffect(.regular.tint(colors.glassTint), in: Circle())
+          .dynamicTypeSize(.large).accessibilityHidden(true)
       }
       .padding(.horizontal, MailSpacing.l)
       .padding(.bottom, -MailSpacing.xs)
