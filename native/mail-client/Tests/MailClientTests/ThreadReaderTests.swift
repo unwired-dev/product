@@ -1435,6 +1435,8 @@
       message.links.choose(0, in: rich, displaying: images, with: open)
       await message.links.choosing?.value
       #expect(opened.withLock { $0 } == 1)
+      // Copy Link and Proceed check the link again too.
+      #expect(await message.links.inspect(0, in: rich) == nil)
 
       // It can also stay away.
       await gmail.beforeRead { await MainActor.run { model.approach(message, to: .away) } }

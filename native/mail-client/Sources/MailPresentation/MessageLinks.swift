@@ -27,6 +27,8 @@ public final class MessageLinks: NSObject, WKScriptMessageHandler {
   }
 
   public func stop() {
+    // A page that goes away cannot say that the pointer left its link.
+    pointed(nil)
     view?.configuration.userContentController.removeScriptMessageHandler(
       forName: Self.handler, contentWorld: .defaultClient)
   }
@@ -131,6 +133,8 @@ extension EnvironmentValues {
   #endif
   @ObservationIgnored private(set) var choosing: Task<Void, Never>?
   @ObservationIgnored private var pointing: Task<Void, Never>?
+  /// How often the message left the screen. A link chosen before must not open once it is back.
+  private var departures = 0
   /// Where the link under the pointer leads.
   private(set) var pointed: String?
   /// The link that the alert asks about.
@@ -176,20 +180,21 @@ extension EnvironmentValues {
     _ index: Int, in rich: ReaderBody.Rich, displaying images: Set<Int> = []
   ) async -> LinkInspection? {
     guard let message, let reader = message.presentation else { return nil }
+    let departure = departures
     var conflicts = 0
-    while !Task.isCancelled, shows(rich, of: reader) {
+    while !Task.isCancelled, departures == departure, shows(rich, of: reader) {
       let readings = message.readings
       do {
         let inspection = try await reader.inspectLink(at: index, in: rich, displaying: images)
-        return shows(rich, of: reader) ? inspection : nil
+        return departures == departure && shows(rich, of: reader) ? inspection : nil
       } catch MailboxFailure.conflict where conflicts < 3 {
         // A commit overtook the check.
         conflicts += 1
       } catch MailboxFailure.invalidated where message.row.readerRevision != nil {
         // After a mailbox change, the reader first follows the message to its new row.
-        let followed = Observations { [weak message] in
+        let followed = Observations { [weak self, weak message] in
           message?.readings != readings || message?.presentation !== reader
-            || message?.stale == true || message?.near == false
+            || message?.stale == true || self?.departures != departure
         }
         for await followed in followed where followed { break }
         // One that cannot follow gives up the choice.
@@ -203,7 +208,7 @@ extension EnvironmentValues {
 
   public func point(at index: Int?, in rich: ReaderBody.Rich) {
     pointing?.cancel()
-    pointed = nil
+    if pointed != nil { pointed = nil }
     guard let index else { return }
     pointing = Task {
       let destination = await inspect(index, in: rich)?.destination
@@ -212,6 +217,7 @@ extension EnvironmentValues {
   }
 
   func clear() {
+    departures += 1
     choosing?.cancel()
     pointing?.cancel()
     pointed = nil
@@ -251,15 +257,14 @@ extension EnvironmentValues {
         .onChange(of: choice.pointed) { place = pointer }
         .overlay(alignment: .topLeading) {
           GeometryReader { space in
-            if let destination = choice.pointed, pointer != nil, let place {
+            if let destination = choice.pointed, pointer != nil, let place,
+              let bounds = space.bounds(of: .scrollView(axis: .vertical))
+            {
               let width = space.size.width
-              let screen =
-                space.bounds(of: .scrollView(axis: .vertical))
-                ?? CGRect(origin: .zero, size: space.size)
+              // The window's search bar and New Message float over the end of the reader.
+              let screen = bounds.divided(atDistance: 60, from: .maxYEdge).remainder
               Text(verbatim: destination)
                 .font(.caption2).foregroundStyle(colors.primary)
-                // A short message must not cut a long destination.
-                .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 9).padding(.vertical, 5)
                 .background(
                   colors.panel.shadow(.drop(color: colors.helpTagShadow, radius: 3, y: 2)),
@@ -268,13 +273,15 @@ extension EnvironmentValues {
                 .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(colors.separator) }
                 .visualEffect { tag, proxy in
                   let size = proxy.size
-                  // In the lower half it goes above, clear of the bars at the bottom.
+                  // In the lower half it goes above.
                   let y = place.y > screen.midY ? place.y - size.height - 8 : place.y + 18
                   return tag.offset(
                     x: max(0, min(place.x, width - size.width)),
                     y: max(screen.minY, min(y, screen.maxY - size.height)))
                 }
-                .frame(maxWidth: 400, alignment: .leading)
+                // Room to show it whole, also over a short message. One too long for the screen
+                // ends in an ellipsis.
+                .frame(width: min(width, 400), height: screen.height, alignment: .topLeading)
                 .transition(.opacity.animation(.easeOut(duration: 0.15)))
             }
           }

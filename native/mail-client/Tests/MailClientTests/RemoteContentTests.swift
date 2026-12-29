@@ -146,6 +146,12 @@ import WebKit
     let found = try #require(page as? [String])
     #expect(MessageLinks.index(in: URL(string: found[0])) == 0)
     #expect(!found[1].contains("shop.example") && !found[1].contains("title="))
+
+    // Its help tag goes away with it.
+    var pointed: Int? = 0
+    links.pointed = { pointed = $0 }
+    links.stop()
+    #expect(pointed == nil)
   }
 
   @Test(.hangLimit) @MainActor

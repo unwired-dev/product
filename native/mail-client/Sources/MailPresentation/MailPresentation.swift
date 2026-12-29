@@ -727,7 +727,6 @@ import Observation
     let near = distance != .away
     if message.near != near {
       message.near = near
-      // A link chosen before must not open once the message comes back.
       if !near { message.links.clear() }
     }
     message.visible = distance == .visible
