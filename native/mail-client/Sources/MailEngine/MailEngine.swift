@@ -384,6 +384,10 @@ extension MailboxWorker {
     {
       guard let fallback, readable else { throw failure }
       _ = try await bodyAccess(row, in: inbox)
+      // Another open can have saved the sent text meanwhile.
+      if cached?.draft != false, try await cachedBody(id)?.draft == false {
+        return try await content(row, in: inbox, actions: actions)
+      }
       // A whole copy from before `draft` was recorded is most likely of received mail, which
       // Forward must not refuse offline.
       let known = whole && answerable && cached?.draft == nil

@@ -600,6 +600,24 @@
     #expect(try await worker.reader(draft, in: inbox).plainText == "Sent text")
   }
 
+  @Test(.hangLimit) func anUnansweredOpenShowsTheSentTextSavedMeanwhile() async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    try await store.command("unsent")
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let draft = try #require(
+      try await snapshot(inbox).rows.first { $0.message.subject == "Unsent" })
+    #expect(try await worker.reader(draft, in: inbox).plainText == "Unsent text")
+    await store.raceRead("id,body") {
+      try await store.command("send")
+      #expect(try await worker.reader(draft, in: inbox).plainText == "Sent text")
+      throw MailboxFailure.unavailable
+    }
+    #expect(try await worker.reader(draft, in: inbox).plainText == "Sent text")
+  }
+
   @Test(.hangLimit) func theDraftsTextNeverOverwritesASentCopySavedMeanwhile() async throws {
     let store = try Outlook()
     defer { Task { await store.close() } }
@@ -707,6 +725,8 @@
       try await worker.folder("SENT", in: inbox).first { $0.message.id == draft.message.id })
     try await store.command("denyFiles")
     await #expect(throws: MailboxFailure.invalidated) { try await worker.reader(sent, in: inbox) }
+    await store.offline()
+    await #expect(throws: MailboxFailure.unavailable) { try await worker.reader(sent, in: inbox) }
   }
 
   @Test(.hangLimit) func graphBodyCacheAndTransientSearch() async throws {

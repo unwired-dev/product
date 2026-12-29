@@ -201,15 +201,15 @@ extension GraphReader {
       ? fallback : try await readerBody(html: html, text: text) { images[$0] }
     rendered.isDraft = message.isDraft
     let attachments = metadata.filter { $0.isInline != true }.enumerated().map { $1.descriptor($0) }
-    guard !rendered.plainText.isEmpty || rendered.rich != nil || !attachments.isEmpty else {
-      throw failure ?? MailboxFailure.unavailable
-    }
-    let whole = failure == nil && !calendarFailed
+    let empty = rendered.plainText.isEmpty && rendered.rich == nil && attachments.isEmpty
+    let whole = failure == nil && !calendarFailed && !empty
     try await save(
       CachedBody(
         version: 2, id: id, text: text, html: html, excluded: nil, images: resolved,
         attachments: whole ? attachments : nil, calendar: calendar, headers: headers,
         draft: message.isDraft), whole)
+    // Nothing to show, but the text of a draft that was saved before is gone.
+    if empty { throw failure ?? MailboxFailure.unavailable }
     return (rendered, attachments, failure, calendar, headers)
   }
 }
