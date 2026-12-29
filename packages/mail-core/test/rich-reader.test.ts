@@ -7,9 +7,9 @@ import {
 import { palette } from '@private-email/mail-core/theme';
 import * as Schema from 'effect/Schema';
 
-import linkLabels from '../../../native/mail-client/Tests/Fixtures/link-labels.json' with { type: 'json' };
 import type { GmailInbox } from '../src/inbox-store.ts';
 
+import linkLabels from '../../../native/mail-client/Tests/Fixtures/link-labels.json' with { type: 'json' };
 import { createInboxStore, threadMessages } from '../src/inbox-store.ts';
 import { inspectImage } from '../src/inline-images.ts';
 import {
