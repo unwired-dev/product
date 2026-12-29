@@ -251,9 +251,11 @@ extension EnvironmentValues {
               Text(verbatim: destination)
                 .font(.caption2).foregroundStyle(colors.primary)
                 .padding(.horizontal, 9).padding(.vertical, 5)
-                .background(colors.panel, in: .rect(cornerRadius: 6))
+                .background(
+                  colors.panel.shadow(.drop(color: colors.helpTagShadow, radius: 3, y: 2)),
+                  in: .rect(cornerRadius: 6)
+                )
                 .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(colors.separator) }
-                .shadow(color: colors.macMenuGlassShadow, radius: 4, y: 2)
                 .visualEffect { tag, proxy in
                   tag.offset(
                     x: max(0, min(place.x, width - proxy.size.width)),
