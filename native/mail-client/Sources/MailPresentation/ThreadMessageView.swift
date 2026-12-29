@@ -140,7 +140,7 @@ struct ThreadMessageView<Document: View>: View {
                 let mailbox = mobile.readerMailbox
               {
                 MobileInvitation(reader: reader, scene: mobile, mailbox: mailbox, compact: compact)
-                  .id(message.id)
+                  .id(reader.invitation).id(message.id)
               }
               if !promptLeads { imagePrompt }
             }

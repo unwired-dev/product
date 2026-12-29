@@ -58,7 +58,8 @@ separately.
   Unwired never sends the response from another mailbox
   ([#1868](https://github.com/unwired-dev/product/issues/1868)).
 - In the Swift apps, a response that has not left yet is not sent when the
-  message's files load meanwhile and show that the message names another meeting.
+  message's files load meanwhile and show another meeting, or that this one
+  changed or is cancelled. The card then shows the new invitation from the start.
 - When Gmail may have sent the response but did not confirm it, the card says
   **Delivery unknown** and never sends it again on its own. **Check Again** looks
   for the message in Gmail's Sent; **Respond Again…** asks first, because a second

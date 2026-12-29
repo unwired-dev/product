@@ -123,12 +123,10 @@ public actor MessageReader {
   /// The reader that acts for the message now: this one, or the one that brought missing files.
   package nonisolated var current: MessageReader { binding.withLock(\.next)?.current ?? self }
 
-  /// Whether the reader that acts now still has the meeting that this one answers. The files can
-  /// show that an earlier copy named another one.
+  /// Whether the reader that acts now still has the invitation that this one answers. The files
+  /// can show that an earlier copy named another meeting, or that this one is cancelled.
   package nonisolated var keepsInvitation: Bool {
-    guard let invitation, let latest = current.invitation else { return false }
-    return latest.uid == invitation.uid && latest.recurrence == invitation.recurrence
-      && latest.sequence == invitation.sequence && latest.organizer == invitation.organizer
+    invitation != nil && current.invitation == invitation
   }
 
   /// `next` acts for the message from now on. What this reader still does, such as sending a

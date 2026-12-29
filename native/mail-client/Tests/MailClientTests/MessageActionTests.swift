@@ -65,8 +65,8 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages {
   func reviseInvitation() {
     calendar = calendar?.replacing("SEQUENCE:1", with: "SEQUENCE:2")
   }
-  func nameAnotherMeeting() {
-    calendar = calendar?.replacing(#/UID:.*/#, with: "UID:another")
+  func reviseInvitation(_ text: String, to other: String) {
+    calendar = calendar?.replacing(text, with: other)
   }
   func answered(_ record: String) {
     text = text.replacing(#""messages":["#, with: #""responses":[\#(record)],"messages":["#)
@@ -882,9 +882,17 @@ func aResponseEndsWhenMissingFilesLoadMeanwhile(remote: Bool, sent: Bool) async 
 }
 
 // #4732: a search result is pinned to a revision, which the response's own first save advances.
-// It is not sent when the files show that the message names another meeting.
-@Test(.hangLimit, arguments: [false, true]) @MainActor
-func aSearchedResponseIsSentWhenMissingFilesLoadBeforeItsSave(another: Bool) async throws {
+// It is not sent when the files show another meeting, a cancelled one or one without this guest.
+@Test(
+  .hangLimit,
+  arguments: [
+    nil, ("UID:event-1", "UID:another"), ("METHOD:REQUEST", "METHOD:CANCEL"),
+    ("from@example.org", "sam@example.org"),
+  ])
+@MainActor
+func aSearchedResponseIsSentWhenMissingFilesLoadBeforeItsSave(revision: (String, String)?)
+  async throws
+{
   let vault = DeliveryFixture()
   let letters = Letters(calendar: invitation)
   try await letters.missFiles(remote: false)
@@ -900,7 +908,7 @@ func aSearchedResponseIsSentWhenMissingFilesLoadBeforeItsSave(another: Bool) asy
   await Letters.$duringRead.withValue({
     guard !loaded else { return }
     loaded = true
-    if another { await letters.nameAnotherMeeting() }
+    if let (text, other) = revision { await letters.reviseInvitation(text, to: other) }
     await letters.findFiles(remote: false)
     inbox.loadAttachments(of: open)
     do { try await waitUntil { inbox.attachmentFailure(of: open) == nil } } catch {
@@ -910,7 +918,11 @@ func aSearchedResponseIsSentWhenMissingFilesLoadBeforeItsSave(another: Bool) asy
     await response.update(reader: reader, in: scene, choice: .accepted)
   }
   #expect(loaded && inbox.presentation !== reader)
-  if another { #expect(vault.submissions.isEmpty); return }
+  if revision != nil {
+    #expect(vault.submissions.isEmpty)
+    #expect(inbox.presentation?.invitation != nil)
+    return
+  }
   #expect(response.failure == nil && vault.submissions.count == 1)
   guard case .sent = response.status else { Issue.record("The confirmation is missing"); return }
 }

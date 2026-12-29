@@ -2,7 +2,7 @@ import Foundation
 import MailDomain
 
 // Preserve the organizer and the invited mailbox's parameters for the iTIP reply.
-public struct Invitation: Sendable {
+public struct Invitation: Hashable, Sendable {
   public let uid, organizer: String
   public let summary, location: String?
   public let sequence: Int
@@ -34,7 +34,7 @@ public struct Invitation: Sendable {
   private let title: Line?
   private let guests: [Line]
 
-  private struct Line: Sendable {
+  private struct Line: Hashable {
     let name, value: String
     var parameters = [String: String]()
 

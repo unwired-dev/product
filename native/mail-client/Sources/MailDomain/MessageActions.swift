@@ -2,7 +2,7 @@ import Foundation
 
 public enum InvitationChoice: String, Codable, Sendable { case accepted, tentative, declined }
 
-public struct MeetingTime: Codable, Equatable, Sendable {
+public struct MeetingTime: Codable, Hashable, Sendable {
   public let at: Double
   public let allDay: Bool
 
