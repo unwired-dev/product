@@ -1157,7 +1157,8 @@
       let new = try #require(open.body?.rich)
       // The web view stays, with its images and the place being read.
       #expect(new.document == old.document && open.admissions == document)
-      #expect(open.links.pointed == nil)
+      // So the pointer can still be over the link.
+      try await waitUntil { open.links.pointed == "https://shop.example/new" }
       #expect(await open.links.inspect(0, in: old) == nil)
       #expect(await open.links.inspect(0, in: new)?.destination == "https://shop.example/new")
     }

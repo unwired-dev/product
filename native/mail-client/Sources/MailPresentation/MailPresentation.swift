@@ -1452,6 +1452,7 @@ import Observation
         Task { await old.close() }
       }
     }
+    if reader != nil { links.pointAgain() }
   }
 
   fileprivate func show(_ body: ReaderBody, within budget: SharedImageBudget) {
@@ -1475,8 +1476,7 @@ import Observation
     reserved = next.rich?.inlineImages ?? [:]
     self.budget = budget
     body = next
-    // The same document stays on the screen when only its links lead elsewhere.
-    if let previous, next.rich?.matches(previous) != true { links.point(at: nil, in: previous) }
+    if let previous { links.replace(previous, with: next.rich) }
     // A document names its remote images by their place, so the same text can mean others.
     if let previous,
       previous.inlineImages.keys != next.rich?.inlineImages.keys

@@ -188,6 +188,8 @@ extension EnvironmentValues {
   #endif
   @ObservationIgnored private(set) var choosing: Task<Void, Never>?
   @ObservationIgnored private var pointing: Task<Void, Never>?
+  /// The link under the pointer, also before its destination is known.
+  @ObservationIgnored private var hovered: Int?
   /// How often the message left the screen. A link chosen before must not open once it is back.
   private var departures = 0
   /// How long a chosen link may take, with every wait and check. It must not open later.
@@ -311,6 +313,7 @@ extension EnvironmentValues {
 
   public func point(at index: Int?, in rich: ReaderBody.Rich) {
     pointing?.cancel()
+    hovered = index
     if pointed != nil { pointed = nil }
     guard let index else { return }
     pointing = Task {
@@ -319,10 +322,25 @@ extension EnvironmentValues {
     }
   }
 
+  /// Call before the reader changes. The pointer can stay over a link of the same document.
+  func replace(_ rich: ReaderBody.Rich, with next: ReaderBody.Rich?) {
+    guard next?.matches(rich) != true else { return }
+    let kept = next?.document == rich.document ? hovered : nil
+    point(at: nil, in: rich)
+    hovered = kept
+  }
+
+  /// Names the destination again once another reader shows the message.
+  func pointAgain() {
+    guard pointed == nil, let hovered, let rich = message?.body?.rich else { return }
+    point(at: hovered, in: rich)
+  }
+
   func clear() {
     departures += 1
     choosing?.cancel()
     pointing?.cancel()
+    hovered = nil
     pointed = nil
     link = nil
   }
