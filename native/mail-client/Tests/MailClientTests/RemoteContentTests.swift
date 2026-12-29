@@ -149,6 +149,35 @@ import WebKit
   }
 
   @Test(.hangLimit) @MainActor
+  func aLinkThatIsNotOfferedLooksLikeText() async throws {
+    // The second link is too deep for an underline of its own.
+    let link = "<a href='https://shop.example/' style='text-decoration:none'>Shop</a>"
+    let deep = String(repeating: "<div>", count: 509) + link
+    let rich = try #require(await readerBody(html: link + deep, text: nil).rich)
+    #expect(rich.document.contains("<span class=\"link-underline\">"))
+    #expect(rich.document.contains("text-decoration-line: underline\""))
+    let withheld = ReaderBody.Rich(
+      document: rich.document, links: rich.linkRuns.map { ($0.runs, $0.href, [0]) },
+      remoteImages: [], inlineImages: [:], hasText: true)
+    let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 340, height: 320))
+    let links = MessageLinks()
+    links.attach(to: view)
+    defer { links.stop() }
+    let loaded = Loaded()
+    view.navigationDelegate = loaded
+    view.loadHTMLString(withheld.document, baseURL: nil)
+    var finished = loaded.done.stream.makeAsyncIterator()
+    _ = await finished.next()
+    await links.offer(withheld)
+    let underlined = try await view.callAsyncJavaScript(
+      """
+      return [...document.body.querySelectorAll('*')].filter((element) =>
+        getComputedStyle(element).textDecorationLine.includes('underline')).length;
+      """, contentWorld: .defaultClient)
+    #expect(underlined as? Int == 0)
+  }
+
+  @Test(.hangLimit) @MainActor
   func aPlaceholderIsSmallWhenItsShareOfTheLineIs() async throws {
     let body = try await readerBody(
       html: """

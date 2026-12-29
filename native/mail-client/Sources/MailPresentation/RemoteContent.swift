@@ -76,6 +76,9 @@ extension EnvironmentValues {
 public final class RemoteImageHost: NSObject, WKScriptMessageHandler {
   private static let handler = "nearbyImages"
   private weak var view: WKWebView?
+  #if os(macOS)
+    var window: NSWindow? { view?.window }
+  #endif
   private var access: RemoteImageAccess?
   private var near: Set<Int> = []
   private var visible: ClosedRange<CGFloat> = 0...0

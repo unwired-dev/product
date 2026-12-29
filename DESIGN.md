@@ -1151,14 +1151,15 @@ decides for what cannot be customized in a provided control:
   [iOS](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3452-144628).
 - **Swift suspicious link alert and link menu:** both follow the system's card and menu above. The
   frames (macOS 90:19457, 91:36587; iPadOS 98:57344, 98:57734; iOS 134:91465, 134:91743) center the
-  text and draw the shield in a tile. The app's text is leading. The Mac shows the shield in
-  `status/warning` without the tile, and iPhone and iPad alerts take no symbol. The message lists
-  each reason and then the exact destination, where the frames join one reason and a shortened
-  address in a sentence. The buttons keep the names **Cancel** and **Proceed** until
+  text and the shield. On the Mac the app's text and the shield in its tile are leading, and iPhone
+  and iPad alerts take no symbol. The message lists each reason and then the exact destination,
+  where the frames join one reason and a shortened address in a sentence. The buttons keep the
+  names **Cancel** and **Proceed** until
   [#2868](https://github.com/unwired-dev/product/issues/2868) adopts the frames' **Go Back** and
   **Open Anyway**. The system draws the heading of the iPhone and iPad link menu (2551:20992,
-  2551:21281) without the frames' divider, and lifts the held link
-  ([#4825](https://github.com/unwired-dev/product/issues/4825)).
+  2551:21281) without the frames' divider, and lifts the held link. The Mac's help tag is the
+  system's, `#E3E3E3` in Light and `#282828` in Dark, where the frames (2550:268432, 2550:268817)
+  show `#F8F8F8` and `#1A1A1A` ([#4825](https://github.com/unwired-dev/product/issues/4825)).
 - **Error Reporting switches and alert:** the system draws a switch's off track; `tint` colors
   only the on state. Off measures `#BCBCBE` in Light and `#646467` in Dark on iPhone and iPad,
   and `#D9D9D9` and `#414141` on the Mac, where the frames (386:139385, 386:55705, 386:133907)

@@ -57,6 +57,9 @@ public final class MessageLinks: NSObject, WKScriptMessageHandler {
           line.replaceWith(...line.childNodes);
         }
         text.append(...link.childNodes);
+        for (const { style } of [text, ...text.querySelectorAll('[style]')]) {
+          if (style.textDecorationLine === 'underline') style.removeProperty('text-decoration-line');
+        }
         link.replaceWith(text);
       }
       // Copied text would carry the app's own addresses.
@@ -115,6 +118,10 @@ extension EnvironmentValues {
   }
 
   @ObservationIgnored weak var message: ThreadMessage?
+  #if os(macOS)
+    /// The window that the alert belongs to.
+    @ObservationIgnored fileprivate weak var window: NSWindow?
+  #endif
   @ObservationIgnored private var choosing: Task<Void, Never>?
   @ObservationIgnored private var pointing: Task<Void, Never>?
   /// Where the link under the pointer leads.
@@ -140,6 +147,9 @@ extension EnvironmentValues {
     with open: OpenURLAction
   ) {
     guard !asks, let reader = message?.presentation else { return }
+    #if os(macOS)
+      window = images.window
+    #endif
     choosing?.cancel()
     choosing = Task {
       guard let images = await images.displayed(),
@@ -217,8 +227,9 @@ struct LinkDetails: ViewModifier {
   @Bindable var choice: LinkChoice
   let catalog: InterfaceCatalog
   @Environment(\.openURL) private var openURL
+  @Environment(\.colorScheme) private var scheme
+  private var colors: MailColors { MailColors(scheme: scheme) }
   #if os(macOS)
-    @Environment(\.colorScheme) private var scheme
     @State private var escape: Any?
   #endif
 
@@ -228,51 +239,78 @@ struct LinkDetails: ViewModifier {
         .help(choice.pointed ?? "")
         // As the default action Cancel answers only Return, which leaves Escape without a button.
         .onChange(of: choice.asks) {
-          if let escape { NSEvent.removeMonitor(escape) }
-          escape =
-            !choice.asks
-            ? nil
-            : NSEvent.addLocalMonitorForEvents(matching: .keyDown) {
-              guard choice.asks, $0.keyCode == 53, $0.window?.isSheet == true else { return $0 }
-              choice.asks = false
-              return nil
-            }
+          stopEscape()
+          guard choice.asks else { return }
+          escape = NSEvent.addLocalMonitorForEvents(matching: .keyDown) {
+            guard $0.keyCode == 53, let window = choice.window, $0.window?.sheetParent === window
+            else { return $0 }
+            choice.asks = false
+            return nil
+          }
         }
+        .onDisappear(perform: stopEscape)
       #endif
-      .alert(
-        catalog.text("messageBody.cautionTitle"), isPresented: $choice.asks, presenting: choice.link
-      ) { link in
-        Button(catalog.text("common.cancel"), role: .cancel) {}
-          // iPhone and iPad would fill a default action in system blue.
-          #if os(macOS)
-            .keyboardShortcut(.defaultAction)
-          #endif
-        // The Mac puts the red action last. iPhone and iPad put it first, and Cancel last by itself.
+      // Behind the message, so that the alert's tint does not reach its content.
+      .background {
         #if os(macOS)
-          copy(link)
-          proceed(to: link)
+          alert.dialogIcon(icon)
         #else
-          proceed(to: link)
-          copy(link)
+          alert.tint(colors.ink)
         #endif
-      } message: {
-        Text(verbatim: message($0.inspection))
       }
-      // iPhone and iPad alerts have no icon.
-      #if os(macOS)
-        .dialogIcon(icon)
-      #endif
       .onChange(of: choice.isCurrent) { if !$1 { choice.asks = false } }
   }
 
+  private var alert: some View {
+    Color.clear.alert(
+      catalog.text("messageBody.cautionTitle"), isPresented: $choice.asks, presenting: choice.link
+    ) { link in
+      Button(catalog.text("common.cancel"), role: .cancel) {}
+        // iPhone and iPad would fill a default action in system blue.
+        #if os(macOS)
+          .keyboardShortcut(.defaultAction)
+        #endif
+      // The Mac puts the red action last. iPhone and iPad put it first, and Cancel last by itself.
+      #if os(macOS)
+        copy(link)
+        proceed(to: link)
+      #else
+        proceed(to: link)
+        copy(link)
+      #endif
+    } message: {
+      Text(verbatim: message($0.inspection))
+    }
+  }
+
   #if os(macOS)
-    /// An alert draws a plain symbol in gray, so the color is in the image.
+    private func stopEscape() {
+      if let escape { NSEvent.removeMonitor(escape) }
+      escape = nil
+    }
+
+    /// The shield in its 56pt tile. An alert enlarges a plain symbol, draws it in gray, and gives
+    /// any image 64pt.
     private var icon: Image {
-      let color = NSColor(MailColors(scheme: scheme).warning)
       let symbol = NSImage(
-        systemSymbolName: "exclamationmark.shield", accessibilityDescription: nil)
+        systemSymbolName: "exclamationmark.shield", accessibilityDescription: nil)?
+        .withSymbolConfiguration(
+          .init(pointSize: 22, weight: .regular)
+            .applying(.init(paletteColors: [NSColor(colors.warning)])))
+      let tile = NSColor(colors.quiet)
       return Image(
-        nsImage: symbol?.withSymbolConfiguration(.init(paletteColors: [color])) ?? NSImage())
+        nsImage: NSImage(size: CGSize(width: 64, height: 64), flipped: false) { bounds in
+          let box = bounds.insetBy(dx: 4, dy: 4)
+          tile.setFill()
+          NSBezierPath(roundedRect: box, xRadius: 14, yRadius: 14).fill()
+          if let size = symbol?.size {
+            symbol?.draw(
+              in: CGRect(
+                x: box.midX - size.width / 2, y: box.midY - size.height / 2,
+                width: size.width, height: size.height))
+          }
+          return true
+        })
     }
   #endif
 
