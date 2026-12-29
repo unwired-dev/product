@@ -316,6 +316,9 @@ extension EnvironmentValues {
     hovered = index
     if pointed != nil { pointed = nil }
     guard let index else { return }
+    // The web view can still hold the links from before a read that changed only where they lead.
+    let current = message?.body?.rich
+    let rich = current?.document == rich.document ? current ?? rich : rich
     pointing = Task {
       let destination = await inspect(index, in: rich)?.destination
       if !Task.isCancelled { pointed = destination }

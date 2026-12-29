@@ -1159,6 +1159,11 @@
       #expect(new.document == old.document && open.admissions == document)
       // So the pointer can still be over the link.
       try await waitUntil { open.links.pointed == "https://shop.example/new" }
+      // It can also reach the link before the web view has the new destinations.
+      open.links.point(at: nil, in: old)
+      #expect(open.links.pointed == nil)
+      open.links.point(at: 0, in: old)
+      try await waitUntil { open.links.pointed == "https://shop.example/new" }
       #expect(await open.links.inspect(0, in: old) == nil)
       #expect(await open.links.inspect(0, in: new)?.destination == "https://shop.example/new")
     }
