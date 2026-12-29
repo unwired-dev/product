@@ -664,11 +664,21 @@ import Observation
           if message.turn == .reading {
             message.reloadsAttachments = true
           } else {
-            loadAttachments(of: message)
+            queueAttachments(of: message)
           }
         }
+        readNext()
       }
     }
+  }
+
+  /// The open message loads its files at once. Another one takes its turn, and away from the screen
+  /// it waits until it comes near again.
+  private func queueAttachments(of message: ThreadMessage) {
+    guard message !== open else { return loadAttachments(of: message) }
+    guard message.attachmentFailure != nil else { return }
+    message.loadingAttachments = true
+    if message.near { message.turn = .waiting }
   }
 
   /// Asks for the list of a message's files again, while its text stays.
@@ -697,7 +707,7 @@ import Observation
           message.turn = nil
           if message.reloadsAttachments {
             message.reloadsAttachments = false
-            self?.loadAttachments(of: message)
+            self?.queueAttachments(of: message)
           }
         }
         self?.readNext()
@@ -1366,7 +1376,7 @@ import Observation
     self.row = row
   }
 
-  fileprivate var needsReading: Bool { outdated || body == nil && !failed }
+  fileprivate var needsReading: Bool { outdated || loadingAttachments || body == nil && !failed }
   fileprivate var holdsImages: Bool { full?.rich?.inlineImages.isEmpty == false }
   fileprivate var heldBack: Bool {
     full?.rich?.inlineImages.count != body?.rich?.inlineImages.count

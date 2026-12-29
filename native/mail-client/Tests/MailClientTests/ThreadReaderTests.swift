@@ -977,6 +977,54 @@
       #expect(await gmail.bodyRequests == requests + 1)
     }
 
+    // A message away from the screen keeps its text, but asks for its files only once it is near.
+    @Test(.hangLimit) @MainActor func missingFilesAwayFromTheScreenWaitAfterAReconnect()
+      async throws
+    {
+      let gmail = Gmail(count: 2)
+      let (model, worker, observing) = try await reader(
+        of: gmail, opening: "2", transfer: ImageServer(image: Data())
+      ) {
+        for id in ["1", "2"] {
+          let body = CachedBody(
+            version: 2, id: id, text: "Hi", html: nil, excluded: nil, images: nil,
+            attachments: id == "1" ? nil : [], headers: ActionHeaders([:]))
+          try await gmail.cache(
+            String(decoding: JSONEncoder().encode(body), as: UTF8.self), id: id, protectedIDs: [],
+            revision: gmail.read().revision)
+        }
+        await gmail.failRequests(.unavailable)
+      }
+      defer { observing.cancel() }
+      let other = model.thread[1]
+      model.approach(other, to: .near)
+      try await waitUntil { other.body != nil }
+      await other.reading?.value
+      #expect(model.attachmentFailure(of: other) == .unavailable)
+      model.approach(other, to: .away)
+      #expect(other.body != nil)
+      await #expect(throws: MailboxFailure.unavailable) { try await worker.refresh() }
+      try await waitUntil { model.snapshot?.coverage.first?.syncFailure == .unavailable }
+
+      await gmail.supplyMessage(
+        """
+        {"id":"1","threadId":"conversation","payload":{"mimeType":"multipart/mixed","parts":[
+          {"mimeType":"text/plain","body":{"size":2,"data":"SGk"}},
+          {"mimeType":"application/pdf","filename":"plan.pdf","body":{"size":3,"attachmentId":"file"}}
+        ]}}
+        """)
+      let requests = await gmail.bodyRequests, read = other.reading
+      await gmail.failRequests(nil)
+      try await worker.refresh(allowBackfill: { false })
+      try await waitUntil { other.loadingAttachments }
+      #expect(other.reading == read)
+      #expect(model.attachmentFailure(of: other) == .unavailable)
+      model.approach(other, to: .near)
+      try await waitUntil { model.attachmentFailure(of: other) == nil }
+      #expect(other.presentation?.attachments.map(\.name) == ["plan.pdf"])
+      #expect(await gmail.bodyRequests == requests + 1)
+    }
+
     // The document stays on the screen while the files load, so its images go on as they were. A
     // changed document needs a new permission.
     enum ImageState: CaseIterable { case shown, loading, changed }

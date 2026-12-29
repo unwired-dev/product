@@ -520,7 +520,8 @@ A read that finds an invitation takes over even while the files are missing.
 When the mailbox needs a
 sign-in or a password, the notice on iPhone and iPad opens it; the Mac app has
 no such route yet and keeps Try Again. The list also loads by itself once the
-mailbox can be read again. Forward refuses the message meanwhile; on iPhone and
+mailbox can be read again; other messages of the Thread take their turn as they
+come near the screen. Forward refuses the message meanwhile; on iPhone and
 iPad an alert says that the attachments could not be checked. A known list,
 even an empty one, shows no notice and still forwards offline.
 
