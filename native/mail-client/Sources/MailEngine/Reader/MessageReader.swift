@@ -94,7 +94,7 @@ public actor MessageReader {
   /// Shares the display budget of the messages shown together, before this one loads an image, and
   /// takes the allowance of this opening of the message. The Thread reserves the inline images
   /// itself. `returned` runs whenever remote images give their room back, and `lost` when one of
-  /// them finds the mailbox locked or this device removed.
+  /// them finds the mailbox locked, or them or a link this device removed.
   package func share(
     _ budget: SharedImageBudget, _ allowance: RemoteImageAllowance,
     returned: @escaping @Sendable () -> Void, lost: @escaping @Sendable (MailboxFailure) -> Void
@@ -217,9 +217,12 @@ public actor MessageReader {
   ) async throws {
     guard let context else { throw MailboxFailure.invalidated }
     let expected = responseRevision ?? context.row.searchRevision
-    let write = try await context.worker.mailbox.saveResponse(
-      next, replacing: previous, revision: revision,
-      expected: next == revision && next?.kind == "unknown" ? expected : nil)
+    let mailbox = context.worker.mailbox
+    let write = try await context.worker.publishing {
+      try await mailbox.saveResponse(
+        next, replacing: previous, revision: revision,
+        expected: next == revision && next?.kind == "unknown" ? expected : nil)
+    }
     // The list may already have followed this write, or a later one.
     if expected == write.base, let listed = self.context?.row.searchRevision, listed < write.saved {
       responseRevision = write.saved
@@ -233,6 +236,20 @@ public actor MessageReader {
         context.row, in: context.inbox, acknowledged: responseRevision)
     } else {
       try await binding.withLock(\.validate)()
+    }
+    try check()
+  }
+
+  /// Checks the same access for a link, without letting the backend learn that one was used.
+  private func requireCurrentLocally() async throws {
+    try check()
+    let binding = binding.withLock(\.self)
+    guard let context = binding.context else { return try await requireCurrent() }
+    let access = try await context.worker.bodyAccess(
+      context.row, in: context.inbox, acknowledged: responseRevision, locally: true)
+    if context.row.imap != nil, let source = binding.downloads?.store as? any MessageSource {
+      guard !access.cacheOnly else { throw MailboxFailure.invalidated }
+      try await source.validate()
     }
     try check()
   }
@@ -349,12 +366,21 @@ public actor MessageReader {
     return bytes
   }
 
-  public func inspectLink(at index: Int) async throws -> LinkInspection {
-    try await requireCurrent()
-    guard let rich = body.rich, rich.linkRuns.indices.contains(index) else {
+  /// `shown` is the body on the screen, where descriptions can stand in for inline images, and
+  /// `images` are the remote images that took the place of theirs.
+  public func inspectLink(
+    at index: Int, in shown: ReaderBody.Rich? = nil, displaying images: Set<Int> = []
+  ) async throws -> LinkInspection {
+    // A lock found here only refuses the link. The app hides the mail when the device locks, and a
+    // window that withdraws it reads the mailbox again, which asks the backend.
+    do { try await requireCurrentLocally() } catch MailboxFailure.deviceRevoked {
+      lost(.deviceRevoked)
+      throw MailboxFailure.deviceRevoked
+    }
+    guard let rich = shown ?? body.rich, rich.offeredLinks.contains(index) else {
       throw MailboxFailure.unavailable
     }
-    return inspect(rich.link(at: index, displayed: displayed))
+    return inspect(rich.link(at: index, displayed: images))
   }
 
   /// Unknown settings block even a one-time grant. An override belongs to this connection.

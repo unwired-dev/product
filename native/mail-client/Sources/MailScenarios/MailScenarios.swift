@@ -239,6 +239,13 @@ public struct PilotTrace: Decodable, Sendable {
           "<p><img src='https://images.example.test/desk' width='607' height='180' style='display:block'></p>"
           + html
       }
+      if fixture == nil, index == 7 {
+        // The links of the frames for an ordinary one (2550:268432) and a suspicious one (90:19457).
+        let issue = "https://fieldnotes.example/issues/112/quiet-tools"
+        html +=
+          "<p><a href='\(issue)'>Read the full issue on the web</a>.</p>"
+          + "<p><a href='https://docs-example.test/login'>docs.example.com</a></p>"
+      }
       let body: [String: Any] = [
         "version": 2, "id": id, "html": html, "text": shown.joined(separator: "\n\n"),
         "headers": [

@@ -1158,6 +1158,21 @@ decides for what cannot be customized in a provided control:
   [macOS](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3448-740),
   [iPadOS](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3452-152135) and
   [iOS](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3452-144628).
+- **Swift suspicious link alert and link menu:** both follow the system's card and menu above. The
+  frames (macOS 90:19457, 91:36587; iPadOS 98:57344, 98:57734; iOS 134:91465, 134:91743) center the
+  text and the shield. On the Mac the app's text and the shield in its tile are leading, and iPhone
+  and iPad alerts take no symbol. The message lists each reason and then the exact destination,
+  where the frames join one reason and a shortened address in a sentence. The buttons keep the
+  names **Cancel** and **Proceed** until
+  [#2868](https://github.com/unwired-dev/product/issues/2868) adopts the frames' **Go Back** and
+  **Open Anyway**. The system draws the heading of the iPhone and iPad link menu (2551:20992,
+  2551:21281) without the frames' divider, and lifts the held link. The menu's text starts 28pt
+  from its edge and its rows are 42pt apart, against 16pt and 56pt. The heading is `#868686` in
+  Light and `#7A7A7A` in Dark, against `#4F4F54` and `#B0B0B5`, and the items are `#090909` and
+  `#F7F7F7`, against `#242424` and `#DDDDDD`. The Mac's help tag is the
+  system's, `#E3E3E3` in Light and `#282828` in Dark, where the frames (2550:268432, 2550:268817)
+  show `#F8F8F8` and `#1A1A1A`. iPadOS has no help tag, so the app draws the frames' tag under
+  the pointer, or above it in the lower half of the reader ([#4825](https://github.com/unwired-dev/product/issues/4825)).
 - **Error Reporting switches and alert:** the system draws a switch's off track; `tint` colors
   only the on state. Off measures `#BCBCBE` in Light and `#646467` in Dark on iPhone and iPad,
   and `#D9D9D9` and `#414141` on the Mac, where the frames (386:139385, 386:55705, 386:133907)

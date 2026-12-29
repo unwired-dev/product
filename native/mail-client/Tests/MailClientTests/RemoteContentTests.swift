@@ -43,6 +43,14 @@ import WebKit
     }
   }
 
+  private final class RevealingView: WKWebView {
+    var revealed: CGRect?
+    override func scrollToVisible(_ rect: NSRect) -> Bool {
+      revealed = rect
+      return true
+    }
+  }
+
   private final class Loaded: NSObject, WKNavigationDelegate {
     let done = AsyncStream<Void>.makeStream()
     func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {
@@ -121,6 +129,125 @@ import WebKit
       contentWorld: .defaultClient)
     let both = try #require(widths as? [Int])
     #expect(both.count == 2 && both.first == both.last)
+  }
+
+  @Test(.hangLimit) @MainActor
+  func theDocumentNeverHoldsALinksDestination() async throws {
+    let rich = try #require(
+      await readerBody(
+        html: "<p title='Sender'><a href='https://shop.example/' title='Bank'>Shop</a></p>",
+        text: nil
+      ).rich)
+    let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 340, height: 320))
+    let links = MessageLinks()
+    links.attach(to: view)
+    defer { links.stop() }
+    let loaded = Loaded()
+    view.navigationDelegate = loaded
+    view.loadHTMLString(rich.document, baseURL: nil)
+    var finished = loaded.done.stream.makeAsyncIterator()
+    _ = await finished.next()
+    await links.offer(rich, naming: "Open Link")
+    let page = try await view.callAsyncJavaScript(
+      "return [document.querySelector('a').href, document.documentElement.outerHTML]",
+      contentWorld: .defaultClient)
+    let found = try #require(page as? [String])
+    #expect(MessageLinks.index(in: URL(string: found[0])) == 0)
+    #expect(!found[1].contains("shop.example") && !found[1].contains("title="))
+
+    // Its help tag goes away with it.
+    var pointed: Int? = 0
+    links.pointed = { pointed = $0 }
+    links.stop()
+    #expect(pointed == nil)
+  }
+
+  @Test(.hangLimit) @MainActor
+  func aFocusedLinkAsksTheReaderToShowIt() async throws {
+    let rich = try #require(
+      await readerBody(
+        html: "<div style='height:300px'>Text</div><a href='https://shop.example/'>Shop</a>",
+        text: nil
+      ).rich)
+    let view = RevealingView(frame: CGRect(x: 0, y: 0, width: 340, height: 640))
+    let links = MessageLinks()
+    links.attach(to: view)
+    defer { links.stop() }
+    let loaded = Loaded()
+    view.navigationDelegate = loaded
+    view.loadHTMLString(rich.document, baseURL: nil)
+    var finished = loaded.done.stream.makeAsyncIterator()
+    _ = await finished.next()
+    await links.offer(rich, naming: "Open Link")
+    // WebKit focuses nothing without an active window, so the page gets the event alone.
+    let top = try await view.callAsyncJavaScript(
+      """
+      const link = document.querySelector('a');
+      link.matches = () => true;
+      link.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+      return link.getBoundingClientRect().top;
+      """, contentWorld: .defaultClient)
+    try await waitUntil { view.revealed != nil }
+    let link = try #require(view.revealed).insetBy(dx: 0, dy: 24)
+    #expect(try #require(top as? Double) >= 300 && link.minY == top as? Double)
+  }
+
+  @Test(.hangLimit) @MainActor
+  func aLinkOfImagesWithoutADescriptionHasAName() async throws {
+    let link = "<a href='https://shop.example/'>"
+    let image = ReaderImage(
+      source: "data:image/png;base64,AA==", width: 8, height: 8, bytes: 1)
+    let rich = try #require(
+      await readerBody(
+        html: """
+          \(link)<img src='cid:a'></a>\(link)<img src='cid:a'>&#8203;</a>
+          \(link)<img src='cid:a' alt='Shop'></a>\(link)Shop</a>
+          """,
+        text: nil, inline: { _ in image }
+      ).rich)
+    let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 340, height: 320))
+    let links = MessageLinks()
+    links.attach(to: view)
+    defer { links.stop() }
+    let loaded = Loaded()
+    view.navigationDelegate = loaded
+    view.loadHTMLString(rich.document, baseURL: nil)
+    var finished = loaded.done.stream.makeAsyncIterator()
+    _ = await finished.next()
+    await links.offer(rich, naming: "Open Link")
+    let names = try await view.callAsyncJavaScript(
+      "return [...document.querySelectorAll('a')].map((link) => link.ariaLabel ?? '')",
+      contentWorld: .defaultClient)
+    #expect(names as? [String] == ["Open Link", "Open Link", "", ""])
+  }
+
+  @Test(.hangLimit) @MainActor
+  func aLinkThatIsNotOfferedLooksLikeText() async throws {
+    // The second link is too deep for an underline of its own.
+    let link = "<a href='https://shop.example/' style='text-decoration:none'>Shop</a>"
+    let deep = String(repeating: "<div>", count: 509) + link
+    let rich = try #require(await readerBody(html: link + deep, text: nil).rich)
+    #expect(rich.document.contains("<span class=\"link-underline\">"))
+    #expect(rich.document.contains("text-decoration-line: underline\""))
+    let withheld = ReaderBody.Rich(
+      document: rich.document, links: rich.linkRuns.map { ($0.runs, $0.href, [0]) },
+      remoteImages: [], inlineImages: [:], text: rich.text, hasText: true)
+    let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 340, height: 320))
+    let links = MessageLinks()
+    links.attach(to: view)
+    defer { links.stop() }
+    let loaded = Loaded()
+    view.navigationDelegate = loaded
+    view.loadHTMLString(withheld.document, baseURL: nil)
+    var finished = loaded.done.stream.makeAsyncIterator()
+    _ = await finished.next()
+    await links.offer(withheld, naming: "Open Link")
+    let underlined = try await view.callAsyncJavaScript(
+      """
+      return [...document.body.querySelectorAll('*')].filter((element) =>
+        getComputedStyle(element).textDecorationLine.includes('underline')).length;
+      """, contentWorld: .defaultClient)
+    #expect(underlined as? Int == 0)
   }
 
   @Test(.hangLimit) @MainActor
@@ -286,6 +413,7 @@ import WebKit
     // Choosing the same policy again after Never is new access, though nothing else differs.
     host.update(RemoteImageAccess(reader: reader, policy: .ask, consent: true, withdrawals: 1))
     try await waitUntil { try await shown() == ["image", "image", "Tram"] }
+    #expect(await host.displayed() == [0, 1])
     #expect(await images.paths == ["/near"])
 
     // The reader can have moved a quarter of a page since it last said so.
@@ -342,6 +470,7 @@ import WebKit
       try await view.callAsyncJavaScript(script, contentWorld: .defaultClient) as? Bool == true
     }
     try await waitUntil { try await flag("return globalThis.started === true") }
+    #expect(await host.displayed() == [])
     let before =
       try await view.callAsyncJavaScript(
         "return remoteWithdrawals", contentWorld: .defaultClient) as? Int

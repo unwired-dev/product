@@ -611,6 +611,12 @@
       notices.profiles[profile] = model.notices
     }
 
+    /// Ends the reader at once, before the window takes away its view. A link that is still being
+    /// checked then opens nothing.
+    public func closeReader() { model.closeReader() }
+
+    public func forgetLinks() { model.forgetLinks() }
+
     /// Lets the window's notices outlive this inbox with the failures it reports.
     public func keepFailures() { model.keepFailures() }
 
@@ -626,6 +632,7 @@
       model.dismissAssistance()
       // A delayed provider refusal belongs to this window even after a search edit.
       let notices = model.notices
+      closeReader()
       model = InboxModel(
         workers: listed.workers, assistance: listed.assistance, readOnOpen: listed.readOnOpen,
         peers: connections.dropFirst().flatMap(\.workers))
