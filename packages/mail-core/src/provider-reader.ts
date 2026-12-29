@@ -37,6 +37,8 @@ export type ViewEntry = NonNullable<MailboxDocument['views']>[number];
 export type ProviderPayload = GmailPart &
   Readonly<{
     attachmentsPending?: boolean;
+    // The provider counts no files, also when the metadata of its inline images did not load.
+    withoutFiles?: boolean;
     authentication?: boolean;
   }>;
 

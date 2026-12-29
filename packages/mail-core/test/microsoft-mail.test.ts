@@ -1,4 +1,5 @@
 import { english } from '@private-email/localization';
+import * as Option from 'effect/Option';
 
 import type { GmailInboxState } from '../src/inbox-store.ts';
 
@@ -10,6 +11,7 @@ import {
   createMailboxes,
   inboxMessages,
 } from '../src/mailboxes.ts';
+import { decodeBodyDocument } from '../src/message-body.ts';
 import {
   createRegistration,
   defaultProfile,
@@ -896,6 +898,38 @@ describe('reading Microsoft mail through Graph', () => {
       }
     },
   );
+
+  it('keeps that a message has no files when the metadata of its inline image does not load', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph();
+    const id = graph.deliver({
+      body: { contentType: 'html', content: '<p>Hi</p><img src="cid:logo">' },
+      attachments: [
+        {
+          name: 'logo.png',
+          contentType: 'image/png',
+          bytes: [1],
+          isInline: true,
+          contentId: 'logo',
+        },
+      ],
+    });
+    const inbox = createInboxStore(
+      interceptGraph(graph, (url) => unavailableMetadata(url, 503)),
+      { provider: 'microsoft-graph' },
+    );
+    await inbox.load();
+    const close = inbox.retainMessage(id);
+    await inbox.readMessage(id);
+    // The Swift apps show no notice for `listed`, and the next open still reads the image.
+    const saved = Option.getOrThrow(
+      decodeBodyDocument(graph.cachedBodies().get(id)),
+    );
+    expect(saved.listed).toStrictEqual([]);
+    expect(saved.attachments).toBeUndefined();
+    close();
+    inbox.forget();
+  });
 
   it.each([
     { status: 200, reason: 'failed', reply: () => undefined },

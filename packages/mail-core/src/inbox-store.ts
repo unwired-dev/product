@@ -1540,13 +1540,16 @@ const requireAttachments = (payload: ProviderPayload) =>
     : Effect.succeed(payload);
 
 // The copy keeps one list of files, under the key that says how complete it is: `pending` when only
-// the invitation did not load.
+// the invitation or the inline images of a message without files did not load.
 const withInventory = (
   { attachments, listed, unconfirmed, ...document }: BodyDocument,
   payload: ProviderPayload,
   pending: boolean,
 ): BodyDocument => {
   const saved = attachments ?? listed ?? unconfirmed;
+  if (payload.attachmentsPending === true && payload.withoutFiles === true) {
+    return { ...document, listed: saved ?? [] };
+  }
   if (payload.attachmentsPending === true || missesAttachments(payload)) {
     return { ...document, ...(saved && { unconfirmed: saved }) };
   }
@@ -2643,7 +2646,7 @@ export function createInboxStore(
   const withInvitation = Effect.fnUntraced(function* (
     scope: MailboxScope,
     document: BodyDocument,
-    payload: GmailPart & Readonly<{ attachmentsPending?: boolean }>,
+    payload: ProviderPayload,
   ) {
     // The Swift apps keep an earlier invitation beside an incomplete list. It can be out of date,
     // so only a complete list settles it.

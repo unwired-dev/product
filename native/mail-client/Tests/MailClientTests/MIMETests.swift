@@ -557,6 +557,18 @@ func aRetryNeverShowsLessText(brings: String, actions: Bool) async throws {
   #expect(await worker.readerPreview("1") == "Hi")
 }
 
+// #4732: when no image fits, a message with only images shows its plain alternative. An answer
+// without that one does not replace it.
+@Test func aPlainAlternativeInPlaceOfImagesCountsAsText() {
+  let images = ReaderBody.Rich(
+    document: "", links: [], remoteImages: [], inlineImages: [:], text: "", hasText: false)
+  let shown = ReaderBody(plainText: "Hi", rich: images)
+  let without = ReaderBody(plainText: "", rich: images)
+  #expect(shown.stays(insteadOf: without, listed: true))
+  #expect(!without.stays(insteadOf: shown, listed: true))
+  #expect(!shown.stays(insteadOf: shown, listed: true))
+}
+
 // #4732: a partial read found a cancellation, but did not replace the incomplete copy. Try Again
 // must not bring back the older invitation of that copy, or show none: the calendar cannot be
 // fetched, comes without its body, or the whole read fails.

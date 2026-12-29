@@ -1446,9 +1446,10 @@ notice and the copy keeps that list under `unconfirmed`. A React Native app
 moves the list in the same way, also when it reads the message only for its
 inline images, and adds it to the files that it finds itself. An unnamed
 invitation without body metadata is not a file, so its copy keeps the list
-under `listed`. Every read that lists the files adds those that only the
-earlier copy lists. A saved copy opens with any number
-of files, because a list of either app, or both together, can pass the 500 of
+under `listed`. So does the copy of an Outlook message that Graph says has no
+files, while the metadata of its inline images does not load. Every read that
+lists the files adds those that only the earlier copy lists. A saved copy opens
+with any number of files, because a list of either app, or both together, can pass the 500 of
 one read. Gmail quota responses during an open or download pause background work
 for that connection.
 
