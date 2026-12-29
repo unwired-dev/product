@@ -161,7 +161,14 @@ public struct UnsavedDraft {
       if retrying, try await !canRetry(edit) { return }
       repository.claim(edit, for: self)
       if !unconfirmed.contains(edit) { unconfirmed.append(edit) }
-      let token = try await repository.journal(edit, base: base, profile: profile)
+      let token: String
+      do {
+        token = try await repository.journal(edit, base: base, profile: profile)
+      } catch let record as LockedRecord {
+        unconfirmed.removeAll { $0.id == edit.id }
+        found.append((edit, record.token))
+        throw SessionFailure.locked
+      }
       unconfirmed.removeAll { $0.id == edit.id }
       found.removeAll { $0.version.id == edit.id }
       checkpoints.removeAll { $0.version.id == edit.id }

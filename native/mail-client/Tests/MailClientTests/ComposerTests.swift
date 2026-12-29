@@ -1459,7 +1459,7 @@ private let sender = Draft.Sender(
     _ = try await repository.create(draft, profile: "default")
     let window = try await repository.open(id: draft.id, profile: "default")
 
-    device.lock(afterWriting: directory.appending(path: "composer-recovery"))
+    device.lockAfterNextRecord(in: directory)
     try edit(window, "Undone")
     try? await window.checkpoint()
     #expect(device.locked)
@@ -1475,6 +1475,31 @@ private let sender = Draft.Sender(
 
     device.locked = false
     #expect(try await device.launch(directory).recovered(profile: "default").isEmpty)
+  }
+
+  // The device locks while it replaces the record with the same text from another window.
+  @Test(.hangLimit) @MainActor func aSaveKeepsASharedRecordWrittenBeforeALock() async throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let device = LockableDevice()
+    let repository = try device.launch(directory)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "default")
+    let first = try await repository.open(id: draft.id, profile: "default")
+    let second = try await repository.open(id: draft.id, profile: "default")
+    try edit(second, "Shared")
+    try await second.checkpoint()
+
+    device.lockAfterNextRecord(in: directory)
+    try edit(first, "Shared")
+    await #expect(throws: SessionFailure.locked) { try await first.checkpoint() }
+    device.locked = false
+    try edit(first, "Different")
+    _ = try await first.save()
+    #expect(
+      try await device.launch(directory).recovered(profile: "default").map(\.subject)
+        == ["Shared"])
+    #expect(second.changed)
   }
 
   // Storage refuses to remove the record of an undone edit. The other window types the same text
@@ -2512,32 +2537,57 @@ private let sender = Draft.Sender(
       .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL)
 }
 
-/// A signed-in device whose Keychain and encrypted files lock together.
+/// A signed-in device whose Keychain and recovery records lock together. The records keep their
+/// folder entries but cannot be read, as under complete file protection.
 private final class LockableDevice: DeviceKeychain.Store {
   private struct State {
     var items = [String: Data]()
     var locked = false
     var folder: URL?
+    /// The records before the write that locks the device.
+    var records: [URL: Data]?
+
+    mutating func lock(_ locked: Bool) throws {
+      self.locked = locked
+      for url in try files() {
+        try FileManager.default.setAttributes(
+          [.posixPermissions: locked ? 0 : 0o600], ofItemAtPath: url.path)
+      }
+    }
+
+    func files() throws -> [URL] {
+      guard let folder, FileManager.default.fileExists(atPath: folder.path) else { return [] }
+      return try FileManager.default.contentsOfDirectory(
+        at: folder, includingPropertiesForKeys: nil)
+    }
+
+    func read() throws -> [URL: Data] {
+      try Dictionary(uniqueKeysWithValues: files().map { ($0, try Data(contentsOf: $0)) })
+    }
   }
 
   private let state = Mutex(State())
 
   var locked: Bool {
     get { state.withLock { $0.locked } }
-    set { state.withLock { $0.locked = newValue } }
+    set { #expect(throws: Never.self) { try state.withLock { try $0.lock(newValue) } } }
   }
 
-  /// Locks once the folder has a file.
-  func lock(afterWriting folder: URL) { state.withLock { $0.folder = folder } }
+  /// Locks once the store in this directory has written a record.
+  func lockAfterNextRecord(in directory: URL) {
+    #expect(throws: Never.self) {
+      try state.withLock {
+        $0.folder = directory.appending(path: "composer-recovery")
+        $0.records = try $0.read()
+      }
+    }
+  }
 
   private var available: Bool {
     state.withLock { state in
-      if let folder = state.folder,
-        let files = try? FileManager.default.contentsOfDirectory(atPath: folder.path),
-        !files.isEmpty
-      {
-        state.folder = nil
-        state.locked = true
+      if let records = state.records, (try? state.read()) != records {
+        state.records = nil
+        #expect(throws: Never.self) { try state.lock(true) }
       }
       return !state.locked
     }

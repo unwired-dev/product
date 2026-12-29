@@ -851,11 +851,20 @@ public final class PrivateInboxStore: Sendable {
       if let token {
         do {
           guard try Self.hex(SHA256.hash(data: Data(contentsOf: url))) == token else { return }
-        } catch CocoaError.fileReadNoSuchFile { return }
+        } catch CocoaError.fileReadNoSuchFile { return } catch {
+          // A locked iPhone does not read the record, so the next one to read the records removes it.
+          // A folder has no contents to protect, so a locked device can create it.
+          return try FileManager.default.createDirectory(
+            at: forgottenRecoveries.appending(path: token), withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
+        }
       }
       try removeAttachmentItem(url)
     }
   }
+
+  // An empty folder for each record that an editor forgot while it could not be read, named by token.
+  private var forgottenRecoveries: URL { directory.appending(path: "composer-forgotten") }
 
   // Named by a digest, so any Draft identifier is a safe file name.
   private static func recoveryName(_ id: String) -> String {
@@ -880,7 +889,8 @@ public final class PrivateInboxStore: Sendable {
     }
     guard !urls.isEmpty else { return [] }
     let key = SymmetricKey(data: try existingKey())
-    return try urls.compactMap { url in
+    let records: [(url: URL, record: ComposerRecovery?, token: String)] = try urls.compactMap {
+      url in
       let name = url.lastPathComponent
       let data: Data
       do {
@@ -888,13 +898,21 @@ public final class PrivateInboxStore: Sendable {
       } catch CocoaError.fileReadNoSuchFile {
         return nil
       }
+      let token = Self.hex(SHA256.hash(data: data))
+      if FileManager.default.fileExists(atPath: forgottenRecoveries.appending(path: token).path) {
+        try removeAttachmentItem(url)
+        return nil
+      }
       guard let box = try? AES.GCM.SealedBox(combined: data),
         let plaintext = try? AES.GCM.open(box, using: key, authenticating: recoveryIdentity(name)),
         let record = try? JSONDecoder().decode(ComposerRecovery.self, from: plaintext),
         Self.recoveryName(record.id) == name
       else { return (url, nil, "") }
-      return (url, record, Self.hex(SHA256.hash(data: data)))
+      return (url, record, token)
     }
+    // Every record it named is gone or replaced.
+    try? removeAttachmentItem(forgottenRecoveries)
+    return records
   }
 
   private func draftAssetURL(_ id: String) throws -> URL {
@@ -1061,7 +1079,7 @@ public final class PrivateInboxStore: Sendable {
       try removeURLs(
         [
           "mailboxes", "mailbox.enc", "bodies", "drafts.enc", "draft-assets", "composer-recovery",
-          "mail-templates.enc", "send-reminders.enc", "blocked-senders.enc",
+          "composer-forgotten", "mail-templates.enc", "send-reminders.enc", "blocked-senders.enc",
           "inbox-preferences.enc", "reading-preferences.enc", "compose-preferences.enc",
           "pins.enc", "unsubscribe-requests.enc", "window-places.enc", "saved-searches.enc",
         ].map { directory.appending(path: $0) } + [attachments, mailExportStaging])

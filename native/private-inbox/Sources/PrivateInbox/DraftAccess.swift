@@ -232,8 +232,11 @@ import Synchronization
     try await local { try $0.openCheckpoints(owner: $1) }
   }
 
-  /// Returns the token of a stored record also when the device locked before the reply. Without it,
-  /// the editor could not remove the record while the records cannot be read.
+  /// The device locked after it stored the record with this token.
+  public struct LockedRecord: Error { public let token: String }
+
+  /// Throws `LockedRecord` when the device locked before the reply. Without its token, the editor
+  /// could not remove the record while the records cannot be read.
   public func journal(id: String, document: String, assets: [String]) async throws -> String {
     let written = Mutex<String?>(nil)
     do {
@@ -245,7 +248,7 @@ import Synchronization
       }
     } catch PrivateInboxError.locked {
       guard let token = written.withLock({ $0 }) else { throw PrivateInboxError.locked }
-      return token
+      throw LockedRecord(token: token)
     }
   }
 

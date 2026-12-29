@@ -5,6 +5,12 @@ public typealias DraftRecordValue = (
 )
 public typealias DraftJournal = (id: Draft.ID, document: String, token: String)
 
+/// The device locked after it stored the recovery record with this token.
+public struct LockedRecord: Error {
+  public let token: String
+  public init(token: String) { self.token = token }
+}
+
 // Only this editor's checkpoints may be removed along with an empty Draft.
 public typealias EmptyDraftClose = (id: Draft.ID, tokens: Set<String>)
 
@@ -18,6 +24,7 @@ public typealias EmptyDraftClose = (id: Draft.ID, tokens: Set<String>)
     closingEmpty: EmptyDraftClose?
   ) async throws -> Int
   func recoveries() async throws -> [DraftJournal]
+  /// Throws `LockedRecord` when the device locked after it stored the record.
   func journal(id: Draft.ID, document: String, assets: [String]) async throws -> String
   func forget(id: Draft.ID, token: String) async throws
   func pickedBytes(_ url: URL) async throws -> Data
