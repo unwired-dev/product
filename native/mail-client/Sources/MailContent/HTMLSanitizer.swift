@@ -1256,12 +1256,16 @@ private struct Walker {
     }
     if !isImage, !isTableBox(display) { containBox(&style, display: display, offsets: offsets) }
     if state.isStacked, !isStacked, !isImage, display != "inline", !display.hasPrefix("table-") {
+      let isTable = isTableBox(display)
+      if isTable, style.retained["width"] == nil, node.attribute("width")?.contains("%") == true {
+        // A width in CSS would drop the attribute at every narrower width, so the margins go.
+        style.override([("margin-left", "0"), ("margin-right", "0")])
+      }
       containStackedBox(
-        &style, isTable: isTableBox(display), width: node.attribute("width"),
+        &style, isTable: isTable,
         offsets: horizontalOffsets(
-          style.retained.entries.filter {
-            !isTableBox(display) || $0.name.hasPrefix("margin")
-          }, defaults: isTableBox(display) ? [] : defaultOffsets(id, outer.columns)))
+          style.retained.entries.filter { !isTable || $0.name.hasPrefix("margin") },
+          defaults: isTable ? [] : defaultOffsets(id, outer.columns)))
     }
     // Its height is a minimum, and it holds its floats as a cell does.
     if isStacked { style.override([("height", "auto"), ("display", "flow-root")]) }

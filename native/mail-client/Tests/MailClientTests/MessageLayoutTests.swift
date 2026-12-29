@@ -174,7 +174,7 @@
       """
       <style>@media(max-width:480px){td.a{display:block!important}}</style>
       <table style="text-indent:25%"><tr style="padding-left:25%">
-      <td class="a" width="20%" bgcolor="#ffffff" style="\(cell)"><a
+      <td class="a" width="20%" \(label.isEmpty ? "bgcolor='#ffffff'" : "") style="\(cell)"><a
       href="https://example.com" style="display:inline-block;\(label)">Newsletter</a></td>
       <td class="a"><table align="left" width="60"><tr><td>One<br>two</td></tr></table></td>
       <td class="a">Three</td><td>Four</td></tr></table>
@@ -209,7 +209,9 @@
       """
       <style>\(rules)</style><table width="100%" cellpadding="0" cellspacing="0"><tr>
       <td class="a" width="400" height="60" style="height:100%"><p class="b">One</p></td>
-      <td class="a" width="200">Two</td></tr></table>
+      <td class="a" width="200"><table
+      width="100%" cellpadding="0" cellspacing="0"><tr><td height="22">Two</td></tr></table></td>
+      </tr></table>
       """, width: 660)
     try await page.apply(scale: 1, fitWide: true)
     let sizes = try #require(
@@ -220,7 +222,7 @@
           return [box.width, box.height];
         });
         """) as? [Double])
-    #expect(sizes == [440, 60, 220, 60])
+    #expect(sizes == [440, 60, 220, 60, 220, 22])
   }
 
   @Test(.hangLimit, arguments: [1, 2]) @MainActor

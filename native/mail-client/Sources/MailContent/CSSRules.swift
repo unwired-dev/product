@@ -660,12 +660,7 @@ func withoutPercentages(_ value: String, font: Double, of width: Double?) -> Str
 
 /// A stacked cell can be as narrow as its text. There a share of the width leaves room for the
 /// box's own offsets, and no width is less than the text needs.
-func containStackedBox(
-  _ style: inout ReaderStyle, isTable: Bool, width: String?, offsets: [String]
-) {
-  if isTable, style.retained["width"] == nil, let width, width.contains("%") {
-    style.retained["width"] = width.trimmingCharacters(in: .whitespacesAndNewlines)
-  }
+func containStackedBox(_ style: inout ReaderStyle, isTable: Bool, offsets: [String]) {
   for name in ["width", "min-width"] where !offsets.isEmpty {
     guard let value = style.retained[name] else { continue }
     if value.lowercased() == "inherit" {
