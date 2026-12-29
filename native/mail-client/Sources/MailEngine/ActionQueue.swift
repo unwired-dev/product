@@ -300,6 +300,22 @@ struct InboxState: Codable, Sendable {
 
   var cachedIDs: Set<String> { Set((messages + (views ?? []).flatMap(\.messages)).map(\.id)) }
 
+  /// The messages that recent changes took out of the downloaded older mail. Nil before any of it
+  /// is downloaded.
+  var deletedIDs: Set<String>? {
+    let histories = (history.map { [$0] } ?? []) + (graphHistory?.folders.map(\.history) ?? [])
+    guard !histories.isEmpty else { return nil }
+    var listed = Set<String>(), removed = Set<String>()
+    for history in histories {
+      // The last change of a message applies.
+      let latest = Dictionary(history.changes.map { ($0.id, $0.message != nil) }) { $1 }
+      for (id, isListed) in latest {
+        if isListed { listed.insert(id) } else { removed.insert(id) }
+      }
+    }
+    return removed.subtracting(listed)
+  }
+
   /// The Inbox window with its pending changes, also those that take a message out of the Inbox.
   var projectedWindow: [InboxMessage] {
     var rows = Dictionary(uniqueKeysWithValues: messages.map { ($0.id, $0) })

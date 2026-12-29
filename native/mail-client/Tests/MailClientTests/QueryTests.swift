@@ -141,7 +141,7 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
 
 @Test(.hangLimit) @MainActor func loadedHistoryAndServerMatchesListTheirReaderText() async throws {
   let gmail = Gmail(count: 250)
-  for id in ["1", "900"] { await gmail.preview(id, as: "Hidden Invoice \(id)") }
+  for id in ["1", "51", "52", "900"] { await gmail.preview(id, as: "Hidden Invoice \(id)") }
   let worker = await gmail.worker()
   try await worker.refresh(allowBackfill: { false })
   while try await worker.backfillStep() {}
@@ -160,6 +160,21 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   #expect(older.message.preview == "Hidden Invoice 1")
   list.select(older.id)
   try await waitUntil { preview(list.snapshot?.rows, "1") == "Invoice 1" }
+
+  // The oldest cached messages keep it when newer mail moves them to the older mail, whether a
+  // synchronization saved it before or not.
+  for id in ["51", "52"] {
+    let row = try #require(list.snapshot?.rows.first { $0.id.message == id })
+    list.select(row.id)
+    try await waitUntil { preview(list.snapshot?.rows, id) == "Invoice \(id)" }
+    if id == "51" { try await worker.refresh(allowBackfill: { false }) }
+  }
+  #expect(try await gmail.read().document?.contains(#":"Invoice 51"#) == true)
+  await gmail.change(["251", "252"], to: ["INBOX"], event: "messagesAdded")
+  try await worker.refresh(allowBackfill: { false })
+  try await waitUntil { preview(list.snapshot?.rows, "252") != nil }
+  for id in ["51", "52"] { #expect(preview(list.snapshot?.rows, id) == "Invoice \(id)") }
+  #expect(try await gmail.read().document?.contains(#":"Invoice 5"#) == false)
 
   // This device does not list the match, so opening it saves nothing.
   await gmail.change(["900"], to: ["Label_2"], event: "messagesAdded")
