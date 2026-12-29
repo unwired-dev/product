@@ -1692,6 +1692,57 @@ private let sender = Draft.Sender(
     #expect(vault.recovery.values.contains { $0.document.contains("Kept") })
   }
 
+  // The person types while the retry reads the records, or while it writes and the other window
+  // records its text right after. Only the due autosave may replace that record.
+  @Test(.hangLimit, arguments: [false, true]) @MainActor
+  func typingDuringARetryLeavesTheRecordOfAnotherWindow(writing: Bool) async throws {
+    let vault = DeliveryFixture()
+    let (_, first, second) = try await twoWindows(vault)
+    try edit(second, "Old")
+    try await second.checkpoint()
+    try edit(first, "Unique")
+    if writing {
+      vault.journalFailures = [SessionFailure.locked]
+      try edit(second, "Refused")
+      try? await second.checkpoint()
+      vault.beforeJournal = {
+        try edit(second, "Typed")
+        vault.afterRecoveries = { try await first.checkpoint() }
+      }
+    } else {
+      // This window still has the text of its own record, which the other window replaces.
+      try await first.checkpoint()
+      vault.afterRecoveries = { try edit(second, "Typed") }
+    }
+    try await retryAutosave(second)
+    #expect(vault.beforeJournal == nil && vault.afterRecoveries == nil)
+    #expect(second.value.subject == "Typed")
+    #expect(try await recovered(vault) == ["Unique"])
+  }
+
+  // Both windows typed the recorded text before a move, and the other one has no newer record.
+  @Test(.hangLimit) @MainActor func typingDuringARetryKeepsSharedTextFromBeforeAMove() async throws
+  {
+    let vault = DeliveryFixture()
+    let (repository, first, second) = try await twoWindows(vault)
+    for window in [first, second] {
+      try edit(window, "Shared")
+      try await window.checkpoint()
+    }
+    repository.follow(first.base, to: first.base.copyForConflict())
+    vault.refusedTexts = ["Shared", "Refused"]
+    try? await first.checkpoint()
+    try edit(second, "Refused")
+    try? await second.checkpoint()
+    vault.refusedTexts = []
+    vault.beforeJournal = { try edit(second, "Typed") }
+    try await retryAutosave(second)
+    #expect(vault.beforeJournal == nil && first.changed)
+    let documents = vault.recovery.values.map(\.document)
+    #expect(documents.contains { $0.contains("Shared") })
+    #expect(documents.contains { $0.contains("Typed") })
+  }
+
   // The editor can report its text only when the retry reads the records. That is no new typing.
   @Test(.hangLimit) @MainActor func lateEditorTextLeavesTheRecordOfAnotherWindow() async throws {
     let vault = DeliveryFixture()
