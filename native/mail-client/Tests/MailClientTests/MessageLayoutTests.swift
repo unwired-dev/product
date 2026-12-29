@@ -12,13 +12,13 @@
     /// How far the reader moved to keep its place.
     private(set) var moved: CGFloat = 0
 
-    init(_ html: String) async throws {
+    init(_ html: String, width: CGFloat = 340) async throws {
       let rich = try #require(await readerBody(html: html, text: nil).rich)
       let configuration = WKWebViewConfiguration()
       configuration.websiteDataStore = .nonPersistent()
       configuration.defaultWebpagePreferences.allowsContentJavaScript = false
       view = WKWebView(
-        frame: CGRect(x: 0, y: 0, width: 340, height: 1), configuration: configuration)
+        frame: CGRect(x: 0, y: 0, width: width, height: 1), configuration: configuration)
       layout.attach(to: view, in: viewport)
       viewport.hold = { [weak self] in self?.moved += $0 }
       view.loadHTMLString(rich.document, baseURL: nil)
@@ -122,6 +122,109 @@
         return range.getBoundingClientRect().bottom;
         """) as? Double
     #expect(try #require(end) > 10 && Double(page.view.frame.height) >= (try #require(end)))
+  }
+
+  // A phone shows the sender's columns below each other, and a wider reader beside each other.
+  @Test(.hangLimit, arguments: [(340, true), (700, false)]) @MainActor
+  func newsletterColumnsStackOnlyInANarrowReader(width: CGFloat, stacked: Bool) async throws {
+    let page = try await Page(
+      """
+      <style>@media only screen and (max-width:480px){
+      .container{width:100%!important}
+      .stack{display:block!important;width:100%!important;padding:0 20px!important}}</style>
+      <table class="container" width="600" cellpadding="0" cellspacing="0"><tr>
+      <td class="stack" width="300" height="20">Plant garlic cloves deep, with the pointed end up,
+      before the first frost of the year reaches the garden.</td>
+      <td class="stack" width="300" style="width:300px">Divide perennials.</td></tr></table>
+      """, width: width)
+    try await page.apply(scale: 1, fitWide: true)
+    let boxes = try #require(
+      try await page.run(
+        """
+        return [...document.querySelectorAll('td')].flatMap((cell) => {
+          const range = document.createRange();
+          range.selectNodeContents(cell);
+          const box = cell.getBoundingClientRect(), text = range.getBoundingClientRect();
+          return [box.left, box.right, box.top, box.bottom, text.bottom];
+        });
+        """) as? [Double])
+    // The fixed height does not let the first column's text run into the second.
+    #expect(boxes[4] <= boxes[3])
+    #expect(boxes[6] <= width)
+    if stacked {
+      #expect(boxes[7] >= boxes[3] && boxes[5] == boxes[0] && boxes[1] == width)
+    } else {
+      #expect(boxes[7] == boxes[2] && boxes[5] >= boxes[1])
+    }
+  }
+
+  // A stacked cell holds its button's label and a floating table, as an unstacked cell does.
+  @Test(
+    .hangLimit,
+    arguments: [
+      ("margin-right:100%", ""), ("min-width:100%;padding:0 40px;text-align:right", ""),
+      ("padding-left:25%", ""), ("", "padding-left:25%"),
+      ("padding:0%25%", ""), ("padding-left:inherit", ""), ("text-indent:inherit", ""),
+      ("text-align:right", "min-width:80%;padding-left:40px;text-align:right"),
+      ("text-align:right", "width:80%;padding-left:40px;text-align:right"),
+      ("text-align:right", "width:50%;min-width:60px;padding-left:40px"),
+      ("text-align:right", "min-width:0;max-width:5%"),
+    ]) @MainActor
+  func stackedCellsHoldTheirContent(cell: String, label: String) async throws {
+    let page = try await Page(
+      """
+      <style>@media(max-width:480px){td.a{display:block!important}}</style>
+      <table style="text-indent:25%"><tr style="padding-left:25%">
+      <td class="a" width="20%" \(label.isEmpty ? "bgcolor='#ffffff'" : "") style="\(cell)"><a
+      href="https://example.com" style="display:inline-block;\(label)">Newsletter</a></td>
+      <td class="a"><table align="left" width="60"><tr><td>One<br>two</td></tr></table></td>
+      <td class="a">Three</td><td>Four</td></tr></table>
+      """)
+    try await page.apply(scale: 1, fitWide: true)
+    let boxes = try #require(
+      try await page.run(
+        """
+        const text = document.createRange();
+        text.selectNodeContents(document.querySelector('a'));
+        const label = text.getBoundingClientRect();
+        const inner = document.querySelector('table table').getBoundingClientRect();
+        const cells = [...document.querySelectorAll('td')].filter(
+          (cell) => !cell.parentElement.closest('td')).map((cell) => cell.getBoundingClientRect());
+        return [label.right, cells[0].right, cells[0].right, cells[3].left, label.bottom,
+          cells[0].bottom, cells[0].bottom, cells[1].top, inner.bottom, cells[2].top];
+        """) as? [Double])
+    for pair in stride(from: 0, to: boxes.count, by: 2) {
+      #expect(boxes[pair] <= boxes[pair + 1], "\(boxes)")
+    }
+  }
+
+  // Columns keep the sizes their attributes give where another width stacks them.
+  @Test(
+    .hangLimit,
+    arguments: [
+      "@media(max-width:800px){.b{color:red}}@media(max-width:320px){.a{display:block}}",
+      "@media(max-width:800px){.a{display:block}}@media(max-width:700px){.a{display:table-cell}}",
+    ]) @MainActor
+  func columnsKeepTheirSizesBesideAStackingWidth(rules: String) async throws {
+    let page = try await Page(
+      """
+      <style>\(rules)</style><table width="100%" cellpadding="0" cellspacing="0"><tr>
+      <td class="a" width="400" height="60" style="height:100%"><p class="b">One</p></td>
+      <td class="a" width="200"><table
+      width="50%" align="center" cellpadding="0" cellspacing="0"><tr><td
+      height="22">Two</td></tr></table></td>
+      </tr></table>
+      """, width: 660)
+    try await page.apply(scale: 1, fitWide: true)
+    let sizes = try #require(
+      try await page.run(
+        """
+        return [...document.querySelectorAll('td')].flatMap((cell) => {
+          const box = cell.getBoundingClientRect();
+          return [box.left, box.width, box.height];
+        });
+        """) as? [Double])
+    #expect(sizes == [0, 440, 60, 440, 220, 60, 495, 110, 22])
   }
 
   @Test(.hangLimit, arguments: [1, 2]) @MainActor

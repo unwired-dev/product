@@ -649,6 +649,36 @@ func containBox(_ style: inout ReaderStyle, display: String, offsets: [String]?)
   }
 }
 
+/// Spacing with its percentages in pixels, also where no space parts them.
+func withoutPercentages(_ value: String, font: Double, of width: Double?) -> String {
+  cssWords(value.replacing("%", with: "% ")).map { word in
+    guard word.hasSuffix("%") else { return word }
+    let length = pixels(word, font: font, percent: width ?? ReaderMetrics.narrowest)
+    return length.map { css($0) + "px" } ?? "0"
+  }.joined(separator: " ")
+}
+
+/// A stacked cell can be as narrow as its text. There a share of the width leaves room for the
+/// box's own offsets, and no width is less than the text needs.
+func containStackedBox(_ style: inout ReaderStyle, isTable: Bool, offsets: [String]) {
+  for name in ["width", "min-width"] where !offsets.isEmpty {
+    guard let value = style.retained[name] else { continue }
+    if value.lowercased() == "inherit" {
+      style.retained[name] = name == "width" ? widthLeft(offsets) : "0"
+    } else if value.contains("%"), !value.hasPrefix("min(calc") {
+      style.retained[name] = "min(\(widthLeft(offsets)), \(senderWidth(value)))"
+    }
+  }
+  guard !isTable, style.retained["width"] ?? style.retained["max-width"] != nil else { return }
+  if let minimum = style.retained["min-width"], isDefinite(minimum), !minimum.hasSuffix("%") {
+    // Beside its own minimum, the box fits its text.
+    style.retained["width"] = nil
+    style.retained["max-width"] = nil
+  } else {
+    style.retained["min-width"] = "min-content"
+  }
+}
+
 /// The width a box leaves its text in the narrowest reader, inside boxes of sender width.
 func roomIn(_ style: ReaderStyle, display: String, parent: Double?, used: Double, font: Double)
   -> Double?
@@ -682,7 +712,8 @@ struct ResponsiveRule {
   }
 }
 
-/// Visibility and decoration never depend on the reader's width.
+/// Visibility and decoration never depend on the reader's width. Neither does display, except where
+/// a narrower reader stacks a table's cells.
 func isRestated(_ name: String) -> Bool {
   !["display", "visibility", "text-decoration"].contains(name)
 }
@@ -705,7 +736,9 @@ func responsiveRules(_ sheets: [String]) -> [ResponsiveRule] {
         guard !selectors.isEmpty else { continue }
         let source = CSSDeclarations(cssSource(block, comment: " "))
         let kept = source.declared.entries.filter {
-          isRestated($0.name) && !source.unsafe.contains($0.name) && keeps($0.name, $0.value)
+          // Any display takes part in the cascade, and none is written.
+          $0.name == "display"
+            || isRestated($0.name) && !source.unsafe.contains($0.name) && keeps($0.name, $0.value)
         }
         rules.append(
           ResponsiveRule(
