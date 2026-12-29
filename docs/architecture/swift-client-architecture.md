@@ -1226,6 +1226,9 @@ The [form keyboard test](../../apps/apple/Tests/PilotFormKeyboardTests.swift) ru
 only. In landscape it checks that every text field and button of Other IMAP Account and the
 new password form can be reached above the on-screen keyboard while it stays open.
 It also rotates the iPad with Other IMAP Account open and checks the 28pt below the buttons.
+The [search test](../../apps/apple/Tests/PilotSearchTests.swift) runs on iPad only. In portrait
+it checks the place of the Search button, that it closes Mailboxes and that the field takes typing at
+once. In landscape it checks the field's height at the largest text size.
 The [unsubscribe test](../../apps/apple/Tests/PilotUnsubscribeTests.swift) runs on iPhone
 and iPad. It chooses Undo eleven seconds after an unsubscribe request and checks that an alert
 reports the failure, in portrait and on iPad also in landscape. It launches with `-MobileFixture unsubscribe`,

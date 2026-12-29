@@ -48,13 +48,15 @@ final class PilotSettingsTextSizeTests: XCTestCase {
     try measure("New Message", width: 30)
     try measure("Filter", width: 30)
     let phone = UIDevice.current.userInterfaceIdiom == .phone
+    // On iPhone, Search shrinks from a field to a round button while a filter is on.
+    if phone { app.buttons["Filter"].firstMatch.tap() }
+    try measure("Search", width: 30)
     if phone {
-      // With a filter on, Search shrinks from a field to a round button.
       app.buttons["Filter"].firstMatch.tap()
-      try measure("Search", width: 30)
-      app.buttons["Filter"].firstMatch.tap()
+      app.textFields["Search"].firstMatch.tap()
+    } else {
+      app.buttons["Search"].firstMatch.tap()
     }
-    app.textFields["Search"].firstMatch.tap()
     try measure("Close Search", width: 30)
     if phone { return sizes }
 

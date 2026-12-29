@@ -20,7 +20,7 @@
     public var body: some View {
       GeometryReader { bounds in
         // The widths of the Inbox that follows.
-        let wide = bounds.size.width >= 1100 && !type.isAccessibilitySize
+        let wide = bounds.size.width >= threeColumnWidth && !type.isAccessibilitySize
         HStack(spacing: 0) {
           if wide { sidebar.sidebarPanel(scale: scale).frame(width: 236 * scale + 16) }
           list.frame(width: wide ? 340 * scale : min(391, bounds.size.width * 0.47))

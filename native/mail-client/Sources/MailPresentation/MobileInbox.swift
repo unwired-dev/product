@@ -40,6 +40,15 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
       [.foregroundColor: UIColor.label.withAlphaComponent(0.85), .font: font], for: .normal)
   }()
 
+  /// A narrower window shows two columns: the list or Mailboxes, and the reader.
+  let threeColumnWidth: CGFloat = 1100
+
+  extension Animation {
+    static func search(opening: Bool) -> Animation {
+      .timingCurve(0.23, 1, 0.32, 1, duration: opening ? 0.2 : 0.15)
+    }
+  }
+
   extension MobileScene {
     enum Page { case list, reader, settings }
 
@@ -81,6 +90,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
     @Environment(\.scenePhase) private var phase
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var type
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @SceneStorage("mailbox") private var mailbox: String?
     @SceneStorage("unifiedProfile") private var unifiedProfile: String?
     @SceneStorage("view") private var view: String?
@@ -125,23 +135,39 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
       let paused = scene.syncSummary.flatMap {
         compact && !type.isAccessibilitySize && $0.kind == .paused ? $0 : nil
       }
-      let filtered = (scene.filtering || paused != nil) && !scene.searching
+      // Filter leaves with the list that Mailboxes covers.
+      let showsFilter = !scene.searching && !scene.showsMailboxes
+      let filtered = (scene.filtering || paused != nil) && showsFilter
       let spacing: CGFloat = compact ? MailSpacing.m : MailSpacing.s
       // Center Search alone, or the summary and Search together when filtering.
-      let beforeSearch = scene.searching ? 0 : filterWidth + spacing
-      let leading = (windowWidth - fieldWidth) / 2 - (filtered ? beforeSearch / 2 : beforeSearch)
+      let beforeSearch = showsFilter ? filterWidth + spacing : 0
+      let covered = scene.showsMailboxes ? scene.sidebarWidth : 0
+      let centered = max(
+        scene.sidebarWidth + MailSpacing.xl,
+        (covered + windowWidth - fieldWidth) / 2 - (filtered ? beforeSearch / 2 : beforeSearch))
+      let resting = restsAsIcon && !scene.searching
+      // The regular-width field stays in place when a hardware keyboard types into it.
+      let raised = focused && (compact || bottomInset > 100)
       return HStack(spacing: spacing) {
         if compact && scene.showsMailboxes {
           Spacer(minLength: 0)
           NewMessage(scene: scene, diameter: diameter)
         } else {
-          searchControls(paused: paused, filtered: filtered, diameter: diameter)
+          searchControls(
+            paused: paused, filtered: filtered, diameter: diameter,
+            // The open field ends as far from the window's edge as it starts, clear of Close.
+            fieldEnd: restsAsIcon && scene.searching
+              ? max(0, windowWidth - centered - fieldWidth - spacing - diameter - MailSpacing.l) : 0
+          )
         }
       }
       .buttonStyle(.plain).tint(colors.ink).foregroundStyle(colors.ink)
-      .padding(.leading, compact ? 28 : max(scene.sidebarWidth + MailSpacing.xl, leading))
+      .padding(.leading, compact ? 28 : resting ? MailSpacing.l : centered)
       .padding(.trailing, compact ? 28 : MailSpacing.l)
-      .padding(.bottom, focused ? MailSpacing.m : max(-6, (compact ? 28 : 18) - bottomInset))
+      .animation(compact ? nil : .search(opening: scene.searching), value: scene.searching)
+      .padding(
+        .bottom, raised ? MailSpacing.m : max(-6, (compact ? 28 : 18) - bottomInset)
+      )
       .background {
         LinearGradient(
           colors: [.clear, colors.content.opacity(0.94), colors.content],
@@ -154,15 +180,23 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
       }
     }
 
+    /// In iPad portrait, Search rests as an icon beside New Message.
+    private var restsAsIcon: Bool { padBar && windowWidth < threeColumnWidth }
+    /// The regular-width bar on iPad. A large iPhone in landscape is regular width too.
+    private var padBar: Bool {
+      size != .compact && UIDevice.current.userInterfaceIdiom == .pad
+    }
+
     @ViewBuilder private func searchControls(
-      paused: SyncSummary?, filtered: Bool, diameter: CGFloat
+      paused: SyncSummary?, filtered: Bool, diameter: CGFloat, fieldEnd: CGFloat
     ) -> some View {
       let compact = size == .compact
       let colors = MailColors(scheme: scheme)
+      let resting = restsAsIcon && !scene.searching
       if !scene.searching, let paused {
         PausedCapsule(scene: scene, said: paused, compact: true)
-      } else if !scene.searching {
-        FilterControl(scene: scene, compact: compact)
+      } else if !scene.searching && !scene.showsMailboxes {
+        FilterControl(scene: scene, compact: compact, leads: restsAsIcon)
           .onGeometryChange(for: CGFloat.self) {
             $0.size.width
           } action: {
@@ -184,45 +218,71 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         }
       } else {
         HStack(spacing: MailSpacing.s) {
-          Image(systemName: "magnifyingglass").font(.subheadline).foregroundStyle(
-            colors.secondary
-          )
-          .accessibilityHidden(true)
-          TextField(
-            scene.catalog.text("search.placeholder"), text: $scene.query,
-            prompt: Text(scene.catalog.text("search.placeholder")).foregroundStyle(
-              colors.secondary)
-          )
-          .font(compact ? .body : .subheadline)
-          .foregroundStyle(colors.primary)
-          .padding(.leading, compact && scene.searching ? 3 : 0)
-          .focused($focused)
-          .autocorrectionDisabled().textInputAutocapitalization(.never)
-          .commandHeader(scene)
+          // One view in both states, so the symbol moves with the field that grows around it.
+          Image(systemName: "magnifyingglass")
+            .font(resting ? .body : .subheadline)
+            .foregroundStyle(resting ? colors.ink : colors.secondary)
+            .frame(width: resting ? diameter : nil, height: resting ? diameter : nil)
+            .accessibilityHidden(true)
+          if !resting {
+            TextField(
+              scene.catalog.text("search.placeholder"), text: $scene.query,
+              prompt: Text(scene.catalog.text("search.placeholder")).foregroundStyle(
+                colors.secondary)
+            )
+            .font(compact ? .body : .subheadline)
+            .foregroundStyle(colors.primary)
+            .padding(.leading, compact && scene.searching ? 3 : 0)
+            .focused($focused)
+            .autocorrectionDisabled().textInputAutocapitalization(.never)
+            .commandHeader(scene)
+          }
         }
-        .padding(.horizontal, MailSpacing.l).frame(
-          maxWidth: compact ? .infinity : fieldWidth, minHeight: diameter
+        .padding(.horizontal, resting ? 0 : MailSpacing.l)
+        .frame(
+          maxWidth: compact ? .infinity : resting ? diameter : fieldWidth, minHeight: diameter
         )
-        .glassEffect(.regular.tint(colors.glassTint))
-      }
-      if !compact { Spacer(minLength: 0) }
-      if scene.searching {
-        Button {
-          focused = false
-          scene.searching = false
-        } label: {
-          Image(systemName: "xmark")
-            .font(compact ? .body : .title3)
-            .foregroundStyle(compact ? colors.primary : colors.ink)
-            .frame(width: diameter, height: diameter)
-            .contentShape(Circle()).glassEffect(.regular.tint(colors.glassTint), in: Circle())
-            .dynamicTypeSize(.large)
+        // The iPad field keeps its height, so its text and symbol keep their size.
+        .dynamicTypeSize(...(padBar ? .large : .accessibility5))
+        .glassEffect(.regular.tint(colors.glassTint).interactive(resting))
+        .overlay {
+          if resting {
+            Button {
+              scene.searching = true
+            } label: {
+              Color.clear.contentShape(Circle())
+            }
+            .accessibilityLabel(scene.catalog.text("search.title"))
+          }
         }
-        .accessibilityLabel(scene.catalog.text("search.close"))
-      } else {
-        NewMessage(scene: scene, diameter: diameter)
-          .foregroundStyle(compact && filtered ? colors.primary : colors.ink)
+        .padding(.trailing, fieldEnd)
+        // With Reduce Motion the icon and the field cross-fade in place. An open field keeps its
+        // identity, and so its focus, when the window turns.
+        .id(reduceMotion && resting)
+        .frame(maxWidth: .infinity, alignment: restsAsIcon ? .trailing : .leading)
       }
+      // New Message turns into Close in one circle, which the keyboard raises.
+      ZStack {
+        if scene.searching {
+          Button {
+            focused = false
+            scene.searching = false
+          } label: {
+            Image(systemName: "xmark")
+              .font(compact ? .body : .title3)
+              .foregroundStyle(compact ? colors.primary : colors.ink)
+              .frame(width: diameter, height: diameter)
+              .contentShape(Circle())
+              .dynamicTypeSize(.large)
+          }
+          .accessibilityLabel(scene.catalog.text("search.close"))
+        } else {
+          NewMessage(scene: scene, diameter: diameter, glass: false)
+            .foregroundStyle(compact && filtered ? colors.primary : colors.ink)
+        }
+      }
+      .glassEffect(.regular.tint(colors.glassTint), in: Circle())
+      .geometryGroup()
     }
 
     private var mailboxWindow: some View {
@@ -440,6 +500,8 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
     let scene: MobileScene
 
     var diameter: CGFloat?
+    /// False where the bar draws the circle.
+    var glass = true
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
@@ -450,8 +512,10 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
           scene.catalog.text("drafts.newMessage"), systemImage: "square.and.pencil"
         ).labelStyle(.iconOnly)
         if let diameter {
-          label.frame(width: diameter, height: diameter)
-            .glassEffect(.regular.tint(MailColors(scheme: scheme).glassTint), in: Circle())
+          label.frame(width: diameter, height: diameter).contentShape(Circle())
+            .glassEffect(
+              glass ? .regular.tint(MailColors(scheme: scheme).glassTint) : .identity, in: Circle()
+            )
             .dynamicTypeSize(.large)
         } else {
           label
