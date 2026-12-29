@@ -1811,6 +1811,12 @@
         #expect(await message.links.inspect(0, in: rich) == nil)
       }
 
+      // It can also leave before the check has started.
+      await gmail.beforeRead(nil)
+      let checking = Task { await message.links.inspect(0, in: rich) }
+      Task { message.links.clear() }
+      #expect(await checking.value == nil)
+
       // Drafts can take the reader's place, and give it back.
       let covered = NSHostingView(rootView: AnyView(linked(message)))
       let window = NSWindow(

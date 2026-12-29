@@ -193,9 +193,12 @@ extension EnvironmentValues {
     _ index: Int, in rich: ReaderBody.Rich, displaying images: Set<Int> = [],
     by deadline: ContinuousClock.Instant? = nil
   ) async -> LinkInspection? {
-    await result(by: deadline ?? .now + patience) {
-      await self.check(index, in: rich, displaying: images)
+    guard let reader = message?.presentation else { return nil }
+    let departure = departures
+    let inspection = await result(by: deadline ?? .now + patience) {
+      await self.check(index, in: rich, displaying: images, with: reader, since: departure)
     }
+    return departures == departure && shows(rich, of: reader) ? inspection : nil
   }
 
   /// What `work` finds before the deadline. Some of its waits do not end when they are cancelled, so
@@ -218,15 +221,14 @@ extension EnvironmentValues {
   }
 
   private func check(
-    _ index: Int, in rich: ReaderBody.Rich, displaying images: Set<Int>
+    _ index: Int, in rich: ReaderBody.Rich, displaying images: Set<Int>,
+    with reader: MessageReader, since departure: Int
   ) async -> LinkInspection? {
-    guard let message, let reader = message.presentation else { return nil }
-    let departure = departures
+    guard let message else { return nil }
     while !Task.isCancelled, departures == departure, shows(rich, of: reader) {
       let (readings, lapses) = (message.readings, message.lapses)
       do {
-        let inspection = try await reader.inspectLink(at: index, in: rich, displaying: images)
-        return departures == departure && shows(rich, of: reader) ? inspection : nil
+        return try await reader.inspectLink(at: index, in: rich, displaying: images)
       } catch MailboxFailure.conflict {
         // A commit overtook the check.
         try? await Task.sleep(for: .milliseconds(100))
