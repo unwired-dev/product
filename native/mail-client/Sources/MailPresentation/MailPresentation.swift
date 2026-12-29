@@ -675,17 +675,24 @@ import Observation
   /// The open message loads its files at once. Another one takes its turn, and away from the screen
   /// it waits until it comes near again.
   private func queueAttachments(of message: ThreadMessage) {
-    guard message !== open else { return loadAttachments(of: message) }
     guard message.attachmentFailure != nil else { return }
-    message.loadingAttachments = true
-    if message.near { message.turn = .waiting }
+    if message === open {
+      guard !message.loadingAttachments else { return }
+      message.loadingAttachments = true
+      load(message)
+    } else {
+      message.loadingAttachments = true
+      guard message.near else { return }
+      message.reading?.cancel()
+      message.turn = .waiting
+    }
   }
 
   /// Asks for the list of a message's files again, while its text stays.
   func loadAttachments(of message: ThreadMessage) {
-    guard message.attachmentFailure != nil, !message.loadingAttachments else { return }
-    message.loadingAttachments = true
-    load(message)
+    guard !message.loadingAttachments else { return }
+    queueAttachments(of: message)
+    readNext()
   }
 
   /// Reads a message's body, also when Try Again asks for it. A read can overtake the first body
@@ -832,13 +839,15 @@ import Observation
     readNext()
   }
 
-  /// The bodies on the screen are read first, all at once. Those near it follow one at a time,
-  /// nearest first, and give way again when another body comes on the screen.
+  /// The bodies and missing files on the screen are read first, all at once. Those near it follow
+  /// one at a time, nearest first, and give way again when another one on the screen has to load.
   private func readNext() {
-    if thread.contains(where: { $0.visible && $0.turn != nil && $0.body == nil }) {
+    if thread.contains(where: {
+      $0.visible && $0.turn != nil && ($0.body == nil || $0.loadingAttachments)
+    }) {
       for message in thread where message.turn == .reading && !message.visible && message !== open {
         message.reading?.cancel()
-        message.turn = .waiting
+        message.turn = message.near ? .waiting : nil
         message.outdated = message.body != nil
       }
     }

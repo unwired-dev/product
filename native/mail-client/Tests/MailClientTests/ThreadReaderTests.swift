@@ -977,10 +977,10 @@
       #expect(await gmail.bodyRequests == requests + 1)
     }
 
-    // A message away from the screen keeps its text, but asks for its files only once it is near.
-    @Test(.hangLimit) @MainActor func missingFilesAwayFromTheScreenWaitAfterAReconnect()
-      async throws
-    {
+    // A message away from the screen keeps its text, but asks for its files only once it is near,
+    // after a reconnect and after Settings closes.
+    @Test(.hangLimit, arguments: [true, false]) @MainActor
+    func missingFilesAwayFromTheScreenWaitAfterAReconnect(reconnects: Bool) async throws {
       let gmail = Gmail(count: 2)
       let (model, worker, observing) = try await reader(
         of: gmail, opening: "2", transfer: ImageServer(image: Data())
@@ -1015,7 +1015,11 @@
         """)
       let requests = await gmail.bodyRequests, read = other.reading
       await gmail.failRequests(nil)
-      try await worker.refresh(allowBackfill: { false })
+      if reconnects {
+        try await worker.refresh(allowBackfill: { false })
+      } else {
+        model.loadAttachments(of: other)
+      }
       try await waitUntil { other.loadingAttachments }
       #expect(other.reading == read)
       #expect(model.attachmentFailure(of: other) == .unavailable)
@@ -1023,6 +1027,37 @@
       try await waitUntil { model.attachmentFailure(of: other) == nil }
       #expect(other.presentation?.attachments.map(\.name) == ["plan.pdf"])
       #expect(await gmail.bodyRequests == requests + 1)
+    }
+
+    // A retry that scrolled away and gave way to a body on the screen waits until it is near again.
+    @Test(.hangLimit) @MainActor func aRetryThatGaveWayStaysAwayFromTheScreen() async throws {
+      let gmail = Gmail(count: 3), retry = Gate()
+      defer { retry.open() }
+      let (model, _, observing) = try await reader(of: gmail, opening: "1") {
+        try await save("1", images: 0, of: Data(), in: gmail)
+        try await save("2", images: 0, of: Data(), in: gmail)
+        try await save("3", images: 0, listed: false, of: Data(), in: gmail)
+        await gmail.failRequests(.unavailable)
+      }
+      defer { observing.cancel() }
+      let away = model.thread[0], shown = model.thread[1]
+      model.approach(away, to: .near)
+      try await waitUntil { away.body != nil }
+      await away.reading?.value
+      #expect(model.attachmentFailure(of: away) == .unavailable)
+      await gmail.failRequests(nil)
+      await gmail.beforeBody { try await retry.hold() }
+      model.loadAttachments(of: away)
+      await retry.entered()
+      model.approach(away, to: .away)
+      let read = away.reading
+      model.approach(shown, to: .visible)
+      try await waitUntil { shown.body != nil }
+      await shown.reading?.value
+      #expect(away.reading == read && away.loadingAttachments)
+      model.approach(away, to: .near)
+      try await waitUntil { model.attachmentFailure(of: away) == nil }
+      #expect(!away.loadingAttachments)
     }
 
     // The document stays on the screen while the files load, so its images go on as they were. A
@@ -1807,19 +1842,22 @@
     }
 
     // Another window and a body that scrolled off the screen can hold both of the connection's reads.
-    @Test(.hangLimit) @MainActor func tryAgainOnTheOpenMessageTakesAReadFromThoseAway() async throws
-    {
+    // Try Again asks for the message, or only for its missing files.
+    @Test(.hangLimit, arguments: [true, false]) @MainActor
+    func tryAgainOnTheOpenMessageTakesAReadFromThoseAway(files: Bool) async throws {
       let gmail = Gmail(count: 3)
       let (model, _, observing) = try await reader(of: gmail, opening: "1") {
         for id in ["2", "3"] {
           try await gmail.cache(
             Self.body(id), id: id, protectedIDs: [], revision: gmail.read().revision)
         }
+        if files { try await save("1", images: 0, listed: false, of: Data(), in: gmail) }
         await gmail.failRequests(.unavailable)
       }
       defer { observing.cancel() }
       let open = try #require(model.open)
-      try await waitUntil { open.failed }
+      try await waitUntil { files ? open.body != nil : open.failed }
+      await open.reading?.value
       await gmail.failRequests(nil)
       let window = Gate(), prefetch = Gate()
       defer { window.open() }
@@ -1832,8 +1870,8 @@
       model.approach(model.thread[0], to: .near)
       await prefetch.entered()
       model.approach(open, to: .visible)
-      model.retry(open)
-      try await waitUntil { open.body != nil }
+      if files { model.loadAttachments(of: open) } else { model.retry(open) }
+      try await waitUntil { open.body != nil && model.attachmentFailure(of: open) == nil }
     }
 
     // Bodies that load later above the screen must not move what it shows.
