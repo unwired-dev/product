@@ -6,13 +6,15 @@ import MailDomain
 /// The rules are ADR 0029's.
 struct SanitizedHTML {
   typealias Run = ReaderBody.Rich.Run
+  typealias Link = ReaderBody.Rich.Link
 
   var markup = ""
   /// The sender's responsive layout, restated for the app's own classes.
   var media = ""
   /// The same content as text. Empty when only list bullets would be left.
   var paragraphs: [String] = []
-  var links: [(runs: [Run], href: String)] = []
+  /// Up to 200 links that show something in any case, with those that only show inline images.
+  var links: [Link] = []
   var remoteImages: [String] = []
   /// Each visible Content-ID image in document order.
   var inlineImages: [String] = []
@@ -426,7 +428,9 @@ private struct Walker {
 
   private(set) var pieces: [Piece] = []
   private(set) var paragraphs: [String] = []
-  private(set) var links: [(runs: [SanitizedHTML.Run], href: String)] = []
+  private(set) var links: [SanitizedHTML.Link] = []
+  /// The links that show something without their inline images.
+  private var lastingLinks = 0
   private(set) var remoteImages: [String] = []
   private(set) var inlineImages: [String] = []
   private(set) var hasText = false
@@ -435,8 +439,9 @@ private struct Walker {
 
   private var paragraph = ""
   private var state = TextState()
-  /// The open link's visible text, and whether anything in it shows.
-  private var link: (runs: [SanitizedHTML.Run], visible: Bool)?
+  /// The open link's visible text, whether anything in it always shows, and its inline images
+  /// without a description, which show nothing once SharedImageBudget withholds them.
+  private var link: (runs: [SanitizedHTML.Run], visible: Bool, images: [Int])?
   private var visibleContent = 0
   /// Elements open in the output, with html and body.
   private var depth = 2
@@ -880,11 +885,13 @@ private struct Walker {
     let target = pieces.count
     let shown = finalStyle(id, style)
     let opened = opening("", id, shown)
-    guard link == nil, links.count < 200, let href = href.flatMap(destination)?.string else {
+    guard link == nil, lastingLinks < ReaderBody.Rich.linkLimit,
+      let href = href.flatMap(destination)?.string
+    else {
       try wrap(opened) { try $0.nested(id) }
       return
     }
-    link = ([], false)
+    link = ([], false, [])
     // Links stay underlined even where the sender removes it, beside the sender's own decoration.
     var linkStyle = shown
     let underlined =
@@ -895,7 +902,7 @@ private struct Walker {
     let inside = pieces[target...]
     pieces.removeSubrange(target...)
     // A link is offered only when something in it shows.
-    guard let label, label.visible else {
+    guard let label, label.visible || !label.images.isEmpty else {
       wrap(opened) { $0.pieces += inside }
       return
     }
@@ -906,7 +913,8 @@ private struct Walker {
     write(">")
     pieces += inside
     write("</a>")
-    links.append((label.runs, href))
+    links.append((label.runs, href, label.visible ? [] : label.images))
+    if label.visible { lastingLinks += 1 }
   }
 
   /// Text without a destination, in a span only when it has attributes to carry.
@@ -964,7 +972,7 @@ private struct Walker {
       describe(alt, inline: index)
       if let image = images[index] {
         noteContent()
-        link?.visible = true
+        if alt.isEmpty { link?.images.append(index) } else { link?.visible = true }
         let shown = finalStyle(id, style)
         write("<img src=\"\(image.source)\" alt=\"\(attributeQuoted(alt))\"")
         // SharedImageBudget.admit shows the description this way when it withholds the image.

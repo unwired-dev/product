@@ -89,6 +89,7 @@ struct ThreadMessageView<Document: View>: View {
     }
     .onChange(of: message.fallback) { model.followFallback(of: message) }
     .onChange(of: model.remoteImages(for: message)) { model.follow($1) }
+    .modifier(LinkConfirmation(choice: message.links, catalog: catalog))
   }
 
   private func content(of message: ThreadMessage) -> some View {
@@ -243,9 +244,14 @@ struct ThreadMessageView<Document: View>: View {
     return render(rich, $message.fallback)
       .opacity(viewport.height == nil ? 0 : 1)
       .environment(\.documentViewport, viewport)
+      .environment(\.linkChoice, message.links)
       .environment(\.receivedMessageScale, CGFloat(zoom.percent) / 100)
       .environment(\.remoteImageAccess, model.remoteImages(for: message))
       .environment(\.remoteImageLabel, catalog.text("messageBody.imageNotLoaded"))
+      #if os(iOS)
+        .environment(\.openLinkLabel, catalog.text("messageBody.openLink"))
+        .environment(\.copyLinkLabel, catalog.text("messageBody.copyLink"))
+      #endif
       .onGeometryChange(for: ClosedRange<CGFloat>.self) { proxy in
         let screen = proxy.bounds(of: .scrollView(axis: .vertical)) ?? .zero
         return screen.minY...screen.maxY

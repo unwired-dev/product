@@ -8,7 +8,13 @@ public struct ReaderBody: Sendable {
   public struct Rich: Sendable {
     public let document: String
     package typealias Run = (inline: Int?, remote: Int?, text: String)
-    package let linkRuns: [(runs: [Run], href: String)]
+    /// `images` are the inline images without which nothing of the link shows. It is empty when
+    /// something else does.
+    package typealias Link = (runs: [Run], href: String, images: [Int])
+    package let linkRuns: [Link]
+    /// The links a person can choose: those that show something, at most 200.
+    public let offeredLinks: Set<Int>
+    package static let linkLimit = 200
     public var links: [(text: String, href: String)] {
       linkRuns.indices.map { link(at: $0, displayed: []) }
     }
@@ -31,13 +37,18 @@ public struct ReaderBody: Sendable {
     package let hasText: Bool
 
     package init(
-      document: String, links: [(runs: [Run], href: String)], remoteImages: [String],
+      document: String, links: [Link], remoteImages: [String],
       inlineImages: [Int: ReaderImage], hasText: Bool
     ) {
       self.hasText = hasText
       self.inlineImages = inlineImages
       self.document = document
       self.linkRuns = links
+      offeredLinks = Set(
+        links.indices.lazy.filter { index in
+          let images = links[index].images
+          return images.isEmpty || images.contains { inlineImages[$0] != nil }
+        }.prefix(Self.linkLimit))
       self.remoteImages = remoteImages
     }
   }
@@ -73,8 +84,9 @@ public struct ReaderImage: Sendable {
 }
 
 public struct LinkInspection: Sendable {
-  public enum Warning: Sendable {
-    case text, insecure, credentials, numeric, international, direction, forwards
+  /// Named as in the catalog's `linkWarnings`, in the order a person reads them.
+  public enum Warning: String, CaseIterable, Sendable {
+    case direction, text, insecure, international, numeric, credentials, forwards
   }
   public let destination: String
   public let warnings: Set<Warning>

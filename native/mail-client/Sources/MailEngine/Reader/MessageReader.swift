@@ -347,9 +347,12 @@ public actor MessageReader {
     return bytes
   }
 
-  public func inspectLink(at index: Int) async throws -> LinkInspection {
+  /// `shown` is the body on the screen, where descriptions can stand in for inline images.
+  public func inspectLink(
+    at index: Int, in shown: ReaderBody.Rich? = nil
+  ) async throws -> LinkInspection {
     try await requireCurrent()
-    guard let rich = body.rich, rich.linkRuns.indices.contains(index) else {
+    guard let rich = shown ?? body.rich, rich.offeredLinks.contains(index) else {
       throw MailboxFailure.unavailable
     }
     return inspect(rich.link(at: index, displayed: displayed))

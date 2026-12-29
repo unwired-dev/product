@@ -1239,6 +1239,7 @@ import Observation
   /// Whether the reader shows the plain text, because the document could not be shown.
   var fallback = false
   let viewport = DocumentViewport()
+  let links = LinkChoice()
   @ObservationIgnored fileprivate var reading: Task<Void, Never>?
   /// Whether the body is being read, or waits for the bodies on the screen.
   @ObservationIgnored fileprivate var turn: Turn?
@@ -1263,6 +1264,7 @@ import Observation
   fileprivate init(_ row: MailboxProjection.Row) {
     id = row.id
     self.row = row
+    links.message = self
   }
 
   fileprivate var needsReading: Bool { outdated || body == nil && !failed }
