@@ -1366,9 +1366,11 @@
     }
 
     // The commit is saved, and then published or not, only after the link started to wait for it.
-    // A late one is published once the link gave up. An unread one never brings the message along.
+    // One listed first reaches the message while its worker still waits for the reply. A late one is
+    // published once the link gave up. An unread one never brings the message along.
     enum Commit: CaseIterable {
-      case saved, late, failed, overtaken, afterLapse, goingOffline, unread, duringChecks
+      case saved, listedFirst, late, failed, overtaken, afterLapse, goingOffline, unread,
+        duringChecks
       // The check itself does not end in time.
       case stalled, slow, overtakenTooLong
     }
@@ -1425,6 +1427,13 @@
       switch commit {
       case .saved, .afterLapse:
         await gmail.beforeCommitReply(choose)
+        try await worker.refresh()
+      case .listedFirst:
+        await gmail.beforeCommitReply {
+          await choose()
+          _ = await worker.unreadInbox()
+          try? await waitUntilEnd(of: message.links.choosing)
+        }
         try await worker.refresh()
       case .late:
         await gmail.beforeCommitReply {
@@ -1521,6 +1530,8 @@
           await gmail.failCommit()
         }
         await #expect(throws: MailboxFailure.unavailable) { try await worker.refresh() }
+        // The message then follows the change that was saved elsewhere. The link stays forgotten.
+        try await waitUntil { message.readings == 2 }
       case .overtaken:
         // Another commit fails first. The link still waits for this one.
         await gmail.beforeCommitReply {
@@ -1538,7 +1549,7 @@
       }
       #expect(opened.withLock(\.self) == (opens ? ["https://shop.example/"] : []))
       if ![.duringChecks, .overtakenTooLong].contains(commit) {
-        #expect(message.readings == (opens || commit == .late ? 2 : 1))
+        #expect(message.readings == (opens || [.late, .failed].contains(commit) ? 2 : 1))
       }
       await gmail.beforeRead(nil)
       held.withLock { $0 = false }

@@ -184,8 +184,8 @@ public actor MailboxWorker {
   var savedRevision: Int { latest.revision }
   private var commits = 0
   private(set) var awaitingCommit = [CheckedContinuation<Void, Never>]()
-  /// Whether this worker published a change after `revision`. A commit under way decides first,
-  /// because it is saved before it is published, or fails. A cancelled caller does not wait for it.
+  /// Whether this worker published a change after `revision`. Without one, a commit under way decides
+  /// first, because it is saved before it is published, or fails. A cancelled caller does not wait for it.
   func published(after revision: Int) async -> Bool {
     while latest.revision <= revision, commits > 0, !Task.isCancelled {
       await withTaskCancellationHandler {
@@ -604,6 +604,7 @@ public actor MailboxWorker {
     guard revision.number >= latest.revision else { return }
     let isNewer = revision.number > latest.revision
     latest = (revision.number, cacheOnly, latest.publication + 1)
+    if isNewer { resumeAwaiting() }
     let visible = state.projected
     let progress = status ?? coverage(state, cacheOnly: cacheOnly)
     let folderState = state.imap
