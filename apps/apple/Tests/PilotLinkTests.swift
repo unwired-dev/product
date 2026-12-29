@@ -7,6 +7,10 @@ final class PilotLinkTests: XCTestCase {
     let app = XCUIApplication()
     app.launchArguments = ["-AppleLanguages", "(en)", "-interfaceLanguage", "en"]
     app.launch()
+    // The iPad frames are in landscape.
+    if UIDevice.current.userInterfaceIdiom == .pad {
+      XCUIDevice.shared.orientation = .landscapeLeft
+    }
     defer { app.terminate() }
     let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
     defer { safari.terminate() }

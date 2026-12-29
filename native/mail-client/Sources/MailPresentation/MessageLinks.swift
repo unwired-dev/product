@@ -53,6 +53,9 @@ public final class MessageLinks: NSObject, WKScriptMessageHandler {
         for (const { name, value } of link.attributes) {
           if (name !== 'data-link') text.setAttribute(name, value);
         }
+        for (const line of link.querySelectorAll('.link-underline')) {
+          line.replaceWith(...line.childNodes);
+        }
         text.append(...link.childNodes);
         link.replaceWith(text);
       }
@@ -112,7 +115,7 @@ extension EnvironmentValues {
   }
 
   @ObservationIgnored weak var message: ThreadMessage?
-  @ObservationIgnored private var inspecting = false
+  @ObservationIgnored private var choosing: Task<Void, Never>?
   @ObservationIgnored private var pointing: Task<Void, Never>?
   /// Where the link under the pointer leads.
   private(set) var pointed: String?
@@ -136,13 +139,12 @@ extension EnvironmentValues {
     _ index: Int, in rich: ReaderBody.Rich, displaying images: RemoteImageHost,
     with open: OpenURLAction
   ) {
-    guard !asks, !inspecting, let reader = message?.presentation else { return }
-    inspecting = true
-    Task {
-      defer { inspecting = false }
+    guard !asks, let reader = message?.presentation else { return }
+    choosing?.cancel()
+    choosing = Task {
       guard let images = await images.displayed(),
         let inspection = await inspect(index, in: rich, displaying: images),
-        shows(rich, of: reader)
+        !Task.isCancelled, shows(rich, of: reader)
       else { return }
       if inspection.warnings.isEmpty {
         if let url = URL(string: inspection.destination) { open(url) }
@@ -157,12 +159,16 @@ extension EnvironmentValues {
     _ index: Int, in rich: ReaderBody.Rich, displaying images: Set<Int> = []
   ) async -> LinkInspection? {
     guard let message, let reader = message.presentation else { return nil }
+    var conflicts = 0
     while !Task.isCancelled, shows(rich, of: reader) {
       let readings = message.readings
       do {
         let inspection = try await reader.inspectLink(at: index, in: rich, displaying: images)
         return shows(rich, of: reader) ? inspection : nil
-      } catch MailboxFailure.invalidated, MailboxFailure.conflict {
+      } catch MailboxFailure.conflict where conflicts < 3 {
+        // A commit overtook the check.
+        conflicts += 1
+      } catch MailboxFailure.invalidated where message.row.readerRevision != nil {
         // After a mailbox change, the reader first follows the message to its new row.
         let followed = Observations { [weak message] in
           message?.readings != readings || message?.presentation !== reader
@@ -186,6 +192,7 @@ extension EnvironmentValues {
   }
 
   func clear() {
+    choosing?.cancel()
     pointing?.cancel()
     pointed = nil
     link = nil
@@ -210,11 +217,27 @@ struct LinkDetails: ViewModifier {
   @Bindable var choice: LinkChoice
   let catalog: InterfaceCatalog
   @Environment(\.openURL) private var openURL
+  #if os(macOS)
+    @Environment(\.colorScheme) private var scheme
+    @State private var escape: Any?
+  #endif
 
   func body(content: Content) -> some View {
     content
       #if os(macOS)
         .help(choice.pointed ?? "")
+        // As the default action Cancel answers only Return, which leaves Escape without a button.
+        .onChange(of: choice.asks) {
+          if let escape { NSEvent.removeMonitor(escape) }
+          escape =
+            !choice.asks
+            ? nil
+            : NSEvent.addLocalMonitorForEvents(matching: .keyDown) {
+              guard choice.asks, $0.keyCode == 53, $0.window?.isSheet == true else { return $0 }
+              choice.asks = false
+              return nil
+            }
+        }
       #endif
       .alert(
         catalog.text("messageBody.cautionTitle"), isPresented: $choice.asks, presenting: choice.link
@@ -224,21 +247,49 @@ struct LinkDetails: ViewModifier {
           #if os(macOS)
             .keyboardShortcut(.defaultAction)
           #endif
-        Button(catalog.text("messageBody.copyLink")) { choice.copy(link.index, in: link.rich) }
-        Button(catalog.text("messageBody.proceed"), role: .destructive) {
-          Task {
-            if let destination = await choice.inspect(link.index, in: link.rich)?.destination,
-              let url = URL(string: destination)
-            {
-              openURL(url)
-            }
-          }
-        }
+        // The Mac puts the red action last. iPhone and iPad put it first, and Cancel last by itself.
+        #if os(macOS)
+          copy(link)
+          proceed(to: link)
+        #else
+          proceed(to: link)
+          copy(link)
+        #endif
       } message: {
         Text(verbatim: message($0.inspection))
       }
-      .dialogIcon(Image(systemName: "exclamationmark.shield"))
+      // iPhone and iPad alerts have no icon.
+      #if os(macOS)
+        .dialogIcon(icon)
+      #endif
       .onChange(of: choice.isCurrent) { if !$1 { choice.asks = false } }
+  }
+
+  #if os(macOS)
+    /// An alert draws a plain symbol in gray, so the color is in the image.
+    private var icon: Image {
+      let color = NSColor(MailColors(scheme: scheme).warning)
+      let symbol = NSImage(
+        systemSymbolName: "exclamationmark.shield", accessibilityDescription: nil)
+      return Image(
+        nsImage: symbol?.withSymbolConfiguration(.init(paletteColors: [color])) ?? NSImage())
+    }
+  #endif
+
+  private func copy(_ link: LinkChoice.Link) -> some View {
+    Button(catalog.text("messageBody.copyLink")) { choice.copy(link.index, in: link.rich) }
+  }
+
+  private func proceed(to link: LinkChoice.Link) -> some View {
+    Button(catalog.text("messageBody.proceed"), role: .destructive) {
+      Task {
+        if let destination = await choice.inspect(link.index, in: link.rich)?.destination,
+          let url = URL(string: destination)
+        {
+          openURL(url)
+        }
+      }
+    }
   }
 
   private func message(_ link: LinkInspection) -> String {
