@@ -9,9 +9,9 @@ package func inspect(_ link: (text: String, href: String)) -> LinkInspection {
   where value.unicodeScalars.contains(where: { $0.properties.isBidiControl }) {
     reasons.insert(.direction)
   }
-  // Foundation gives "tel:///+18005550123" an empty host.
+  // Only a web address has a host to compare; Foundation also reads one in "mailto://host/path".
   if let address = URLComponents(string: link.href), let host = address.host?.lowercased(),
-    !host.isEmpty
+    ["http", "https"].contains(address.scheme?.lowercased())
   {
     if address.user != nil || address.password != nil { reasons.insert(.credentials) }
     if !host.utf8.allSatisfy({ $0 < 128 })

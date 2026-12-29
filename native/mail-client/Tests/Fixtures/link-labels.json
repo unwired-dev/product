@@ -310,6 +310,16 @@
     "differs": false
   },
   {
+    "href": "mailto://shop.example/help@shop.example",
+    "label": "Open bank.example",
+    "differs": false
+  },
+  {
+    "href": "tel://+18005550123/123",
+    "label": "Open bank.example",
+    "differs": false
+  },
+  {
     "href": "mailto:help@shop.example",
     "label": "Open bank.example",
     "differs": false
