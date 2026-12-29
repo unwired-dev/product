@@ -1007,7 +1007,7 @@
       try await waitUntil { newer.body != nil }
       #expect(shown(newer) == [0])
       let document = try #require(newer.body?.rich?.document)
-      #expect(document.contains("alt=\"image0\"") && document.contains(">image1</body>"))
+      #expect(document.contains("alt=\"image0\"") && document.contains("> image1 </body>"))
       model.approach(older, to: .near)
       try await waitUntil { older.body != nil }
       #expect(shown(older) == [])
@@ -1094,7 +1094,8 @@
       let budget = SharedImageBudget()
       #expect(budget.reserve(image) && budget.reserve(image))
       let reader = MessageReader(
-        body: readerBody(html: "<p>Lisbon</p><img src='https://images.example/0'>", text: nil),
+        body: try await readerBody(
+          html: "<p>Lisbon</p><img src='https://images.example/0'>", text: nil),
         sender: nil, transfer: { server }, validate: {})
       await reader.share(budget, RemoteImageAllowance(), returned: {}, lost: { _ in })
       await reader.configure(device: .ask)
@@ -1116,7 +1117,7 @@
       try await withThrowingTaskGroup { group in
         for _ in 0..<3 {
           let reader = MessageReader(
-            body: readerBody(html: "<p>Lisbon</p>" + html, text: nil), sender: nil,
+            body: try await readerBody(html: "<p>Lisbon</p>" + html, text: nil), sender: nil,
             transfer: { server },
             validate: { if locking, gone() { throw MailboxFailure.locked } })
           await reader.configure(device: .always)

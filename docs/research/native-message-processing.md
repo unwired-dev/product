@@ -10,6 +10,10 @@ Swift module shared by iPhone, iPad and Mac.
 
 ## HTML and CSS
 
+> **Decided in #4749 (2026-12-27):** the Swift reader uses its own port of the
+> maintained parser and rules and adds no dependency. See
+> [Styled mail](#styled-mail-4749). The Lexbor notes below are the earlier record.
+
 The [reader][reader] uses `parse5` for the HTML tree and `@csstools/css-tokenizer`
 and `@csstools/css-parser-algorithms` for CSS tokens and component values.
 [Draft import][draft] shares the HTML parser and declaration logic but has a
@@ -45,8 +49,8 @@ does not establish the cascade, link visibility or resource policy. Keep
 adoption pending a bounded integration, full parity, memory and device
 qualification and approval. No trial code or binary ships.
 
-For now [MailContent][content] uses the Apple SDK's HTML parser through a
-[bounded adapter][adapter]. The caller supplies the selected decoded HTML and
+Until #4749 [MailContent][content] used the Apple SDK's HTML parser through a
+bounded adapter. The caller supplies the selected decoded HTML and
 text from the [cached body][cache]. Each alternative is limited to 256 KiB of
 UTF-8. Before projecting Swift values the adapter disables network access and
 ignores encoding hints. It caps the copied tree at 10,000 nodes and depth 64.
@@ -112,10 +116,80 @@ including the repeated port. Keep a safer rejection only with a recorded decisio
 Retain the maintained reader if the adapter cannot meet the limits or isolation
 rules. This estimate excludes live image transport and the Draft editor.
 
+### Styled mail (#4749)
+
+Lexbor needs a distribution review and the owner's approval, so the port does
+without it. [MailContent][content] builds the tree by the HTML standard's
+construction rules ([HTMLParser][adapter]), tokenizes CSS by CSS Syntax
+([CSSSyntax][syntax]) and applies the maintained sanitization rules
+([HTMLSanitizer][sanitizer]). All of it is Swift, so malformed mail cannot
+corrupt memory. The cost is that this repository owns the parser. A change of
+the rules in [html-sanitizer.ts][reader] must be ported while both readers ship.
+
+[A recorded corpus][parity] holds 892 inputs with the Swift reader's output,
+which a test requires to stay the same: reader cases, the 584 CSS probes and
+underline cases. It records whether the message shows formatted, its text,
+markup, media rules, ordered links and remote images.
+
+On 2026-12-28 both readers ran on 907 inputs: those 892 and 15 reader cases
+too long to record. They include every input that the reader, reader regression
+and remote content tests pass to `sanitizeHtml`, today and at `679c5cc53`, so
+the 270 cases above are among them. Markup, media rules, links and remote
+images were compared, ignoring how each app marks blocked images and names its
+link attributes. The probes give the same 400 formatted and 184 fallback
+decisions. One probe writes a font size as `1e-09px` instead of `1e-9px`.
+Compare again before recording new output. Swift differs in these cases:
+
+- HTML over 256 KiB, 40,000 nodes or 2,000 open elements is refused whole. The
+  maintained reader accepts deeper nesting and cuts it at WebKit's depth of 512.
+- A message whose only content is inline images that did not arrive stays plain
+  text instead of a page of empty boxes. This applies to 23 inputs.
+- A layout over the work limits, such as a table with a million columns in a
+  fixed-width box, shows as the message's visible text, without links.
+  When the limit is reached while finding collapsed columns, text in the
+  collapsed columns not yet checked shows too, so the message is not lost.
+- A `mailto:` link without a recipient, such as `mailto:?subject=News`, shows as
+  plain text, as it did before #4749.
+- A link or image whose host is invalid, such as `:443:443`, is dropped, and so
+  is an inline image whose Content-ID contains spaces or markup.
+- A missing inline image's description has a space on each side, so it stays
+  apart from the text around it.
+- A blocked remote image keeps room for its declared height, up to 2,000 pixels,
+  so the text stays in place when it loads. The maintained reader leaves out a
+  height of 320 pixels or more.
+- A missing inline image without a description leaves nothing behind. The
+  maintained reader draws a placeholder in its place.
+- Outside a link, line breaks and rules stay when text uses the sender's font at
+  its normal line height, as Outlook mail does. The maintained reader drops them
+  and joins the words around them.
+- The plain text joins repeated spaces and leaves out a paragraph that holds only
+  a zero-width space. This applies to two inputs.
+- A message whose `<html>` or `<body>` has the `hidden` attribute, a hiding
+  style or a zero font size stays hidden. The maintained reader starts at the
+  children of `<body>` and shows it.
+- A paragraph that holds a table, which happens without a doctype, becomes a
+  `<div>`, so its styles still apply to the table. In the maintained reader the
+  table leaves the paragraph, also when the paragraph is hidden.
+- Text in a column box, `<noframes>` or `<noembed>`, or hidden by the size in a
+  `font` shorthand, stays hidden. The maintained reader shows it.
+
+An inline image without a description that the shared image budget withholds can
+leave its sender's padded box behind. The link label is the same either way.
+
+Cases that both readers get wrong, such as `content-visibility:hidden`, are in
+[#4832](https://github.com/unwired-dev/product/issues/4832).
+
+A link with unencoded characters after the host, such as a space or `|`, is kept
+with those characters encoded. Links do not open in the Swift reader yet; see
+[#4825](https://github.com/unwired-dev/product/issues/4825).
+
 [licence]: https://github.com/lexbor/lexbor/blob/v3.0.0/LICENSE
 [notice]: https://github.com/lexbor/lexbor/blob/v3.0.0/NOTICE
 [content]: ../../native/mail-client/Sources/MailContent/MailContent.swift
-[adapter]: ../../native/mail-client/Sources/MailContent/HTML.swift
+[adapter]: ../../native/mail-client/Sources/MailContent/HTMLParser.swift
+[syntax]: ../../native/mail-client/Sources/MailContent/CSSSyntax.swift
+[sanitizer]: ../../native/mail-client/Sources/MailContent/HTMLSanitizer.swift
+[parity]: ../../native/mail-client/Tests/Fixtures/reader-parity.json
 [cache]: ../../packages/mail-core/src/body-document.ts
 [presentation]: ../../packages/mail-core/src/message-presentation.ts
 [display]: ../../packages/mail-core/src/body-display.ts

@@ -192,6 +192,10 @@ public struct PilotTrace: Decodable, Sendable {
     var rows = [[String: Any]]()
     var bodies = [String: String]()
     let unreadMessages = fixture == nil ? unreadIDs : designUnreadIDs
+    let newsletter = [
+      "The best tools disappear. This week we look at five readers’ desks and the software they stopped noticing — which is the highest compliment software can get.",
+      "Plus: a short history of the index card, and why paper still wins for planning a week.",
+    ]
     let calendar = Calendar.current
     let today = calendar.startOfDay(for: .now)
     let week = calendar.dateInterval(of: .weekOfYear, for: today)?.start ?? today
@@ -226,10 +230,17 @@ public struct PilotTrace: Decodable, Sendable {
         "labels": (unread ? ["INBOX", "UNREAD"] : ["INBOX"])
           + (fixture == .personal && designTravelIDs.contains(id) ? [MacInboxFixture.travel] : []),
       ])
-      let html = index == 1 ? letter : "<p>\(text)</p>"
+      // The Remote Content frames show an image in this message (2550:269205).
+      let pictured = fixture != nil && index == 7
+      let shown = index == 1 ? paragraphs : pictured ? newsletter : [text]
+      var html = index == 1 ? letter : shown.map { "<p>\($0)</p>" }.joined()
+      if pictured {
+        html =
+          "<p><img src='https://images.example.test/desk' width='607' height='180' style='display:block'></p>"
+          + html
+      }
       let body: [String: Any] = [
-        "version": 2, "id": id, "html": html,
-        "text": index == 1 ? paragraphs.joined(separator: "\n\n") : text,
+        "version": 2, "id": id, "html": html, "text": shown.joined(separator: "\n\n"),
         "headers": [
           "from": index == 1 ? "Ana Kovač <ana.kovac@gmail.com>" : "sender\(index)@example.test",
           "to": "Mara Novak <\(address)>, Jonas Weber <jonas@example.test>",
@@ -245,6 +256,17 @@ public struct PilotTrace: Decodable, Sendable {
       "version": 1, "messages": rows, "checkpoint": ["kind": "current", "historyId": "1"],
     ]
     return (try json(document), bodies)
+  }
+}
+
+/// Answers every remote image with the same picture and contacts no host.
+public struct SampleImages: RemoteImages {
+  public init() {}
+  public func image(_ url: URL) async throws(MailboxFailure) -> Data? {
+    Data(
+      base64Encoded:
+        "iVBORw0KGgoAAAANSUhEUgAAAl8AAAC0AQMAAACQbds2AAAAA1BMVEVba4yllIHsAAAAJElEQVR42u3BAQ0AAADCoPdPbQ43oAAAAAAAAAAAAAAAAAB4NTYkAAGUXnxCAAAAAElFTkSuQmCC"
+    )
   }
 }
 

@@ -28,6 +28,8 @@ import Observation
   /// last listed, until the list returns to one of them. Opening another message ends it.
   var stepped: [MailboxProjection.ID] = []
   var transfer: (@Sendable () -> any RemoteImages)?
+  /// Whether opening a message also readies its responses. The Mac reads those when one starts.
+  @ObservationIgnored var readiesResponses = true
   let remoteContent: RemoteContentSettings
   /// The open message, which every command acts on.
   private(set) var open: ThreadMessage?
@@ -656,10 +658,13 @@ import Observation
       }
       do {
         if let transfer = self?.transfer {
+          let actions = self?.readiesResponses == true
           let result =
             opened
-            ? try await window.presentation(message.id, refreshing: previous, transfer: transfer)
-            : try await window.presentation(message.row, refreshing: previous, transfer: transfer)
+            ? try await window.presentation(
+              message.id, refreshing: previous, actions: actions, transfer: transfer)
+            : try await window.presentation(
+              message.row, refreshing: previous, actions: actions, transfer: transfer)
           guard !Task.isCancelled else {
             if result !== previous { await result.close() }
             return

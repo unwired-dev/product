@@ -31,6 +31,10 @@ public nonisolated struct MailColors {
   var sidebarHighlight: Color { .white.opacity(scheme == .light ? 1 : 0.015) }
   public var focusRing: Color { accent.opacity(scheme == .light ? 0.32 : 0.28) }
   public var quiet: Color { scheme == .light ? .black.opacity(0.05) : .white.opacity(0.06) }
+  /// The Mac reader's banner about remote images, with its action's fill and label.
+  var banner: Color { token(0xF2F2F5, 0x2B2B2E) }
+  var bannerAction: Color { scheme == .light ? .black.opacity(0.07) : .white.opacity(0.14) }
+  var bannerLabel: Color { scheme == .light ? .black : .white }
   /// A control on a selected row, darker so its white label keeps its contrast.
   var selectedQuiet: Color { .black.opacity(0.2) }
   var unread: Color { token(0x3A3D44, 0x7A7E88) }

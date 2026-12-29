@@ -1,12 +1,14 @@
-import MailContent
+import Foundation
 import MailDomain
+import MailEngine
 import SwiftUI
 import Testing
 
+@testable import MailContent
 @testable import MailPresentation
 
-@Test func cachedReaderKeepsDestinationsOutsideTheDocument() throws {
-  let body = readerBody(
+@Test func cachedReaderKeepsDestinationsOutsideTheDocument() async throws {
+  let body = try await readerBody(
     html: """
       <p onclick="bad()">Čau &amp; &lt;script&gt;</p>
       <a href=" https://example.org/a?x=1&amp;y=2&#9;"><b>Bank</b><small><small> suffix</small></small><span hidden>secret</span></a>
@@ -24,19 +26,21 @@ import Testing
     rich.remoteImages == ["https://images.example/a%2Fb", "https://images.example/caf%E9.jpg"])
   #expect(rich.document.contains("default-src 'none'"))
   #expect(rich.document.contains("Čau &amp; &lt;script&gt;"))
-  #expect(rich.document.contains(#"<a data-link="0"><b>Bank</b> suffix</a>"#))
+  #expect(rich.document.contains(#"<a data-link="0"><b>Bank</b><small"#))
   #expect(rich.document.contains(#"<span data-remote="0">Photo</span>"#))
   #expect(
-    rich.document.contains(#"<span data-remote="1" data-width="600" data-height="180"></span>"#))
+    rich.document.contains(
+      #"<span data-remote="1" data-width="600" data-height="180" data-style="width: 600px"></span>"#
+    ))
   for forbidden in ["<img", "href=", "src=", "example", "secret", "bad()", "42"] {
     #expect(!rich.document.contains(forbidden))
   }
 }
 
-@Test func markupIsEscapedBeforeACombiningMark() throws {
+@Test func markupIsEscapedBeforeACombiningMark() async throws {
   let mark = "\u{301}"
   let image = ReaderImage(source: "data:image/png;base64,AA==", width: 1, height: 1, bytes: 1)
-  let body = readerBody(
+  let body = try await readerBody(
     html:
       "<p>&lt;\(mark)b&gt;\(mark)&amp;\(mark)</p><img src='cid:a' alt='&quot;\(mark) onload=x'>",
     text: nil, inline: { _ in image })
@@ -45,16 +49,31 @@ import Testing
   #expect(document.unicodeScalars.contains("&quot;\(mark) onload=x".unicodeScalars))
 }
 
-@Test func spacersResetOnlyForVisibleContent() throws {
-  let body = readerBody(
+@Test func spacersResetOnlyForVisibleContent() async throws {
+  let body = try await readerBody(
     html: "<div>A<br><hr><br><br>&#8203;<span hidden>B</span><br><hr>C<br>D</div>", text: nil)
   let rich = try #require(body.rich)
-  #expect(rich.document.contains("A<br><hr><br><br>\u{200B}C<br>D"))
-  #expect(body.plainText == "A\n\n\n\n\u{200B}C\nD")
+  #expect(rich.document.contains("<br><br>\u{200B}C<br>D"))
+  #expect(rich.document.ranges(of: "<br>").count == 4)
+  #expect(body.plainText.hasSuffix("C\nD"))
 }
 
-@Test func htmlOnlyFallbackKeepsTextBeyondTheLinkBudget() throws {
-  let body = readerBody(
+@Test(arguments: [
+  ("https://a.example/100%?q=a b|c%20d&é", "https://a.example/100%25?q=a%20b%7Cc%20d&%C3%A9"),
+  ("https://bücher.example/", "https://xn--bcher-kva.example/"),
+  ("https://xn--bcher-kva.example/", "https://xn--bcher-kva.example/"),
+  ("https://a.example/?to=https%3A%2F%2Fb<c", "https://a.example/?to=https%3A%2F%2Fb%3Cc"),
+  ("mailto:a@b.example?subject=Hi there", "mailto:a@b.example?subject=Hi%20there"),
+  ("https://a.example/a%2Fb?x=%7E#c", "https://a.example/a%2Fb?x=%7E#c"),
+  ("https://a b.example/", nil), ("https://a%.example/", nil), ("https://a.example<b>/", nil),
+])
+func linksKeepWorkingWithUnencodedCharacters(href: String, opened: String?) async throws {
+  let body = try await readerBody(html: "<a href='\(href)'>Link</a>", text: nil)
+  #expect(try #require(body.rich).links.map(\.href) == (opened.map { [$0] } ?? []))
+}
+
+@Test func htmlOnlyFallbackKeepsTextBeyondTheLinkBudget() async throws {
+  let body = try await readerBody(
     html: (0...200).map { "<p><a href='https://example.org/\($0)'>Label \($0)</a></p>" }.joined(),
     text: nil)
   let rich = try #require(body.rich)
@@ -63,18 +82,306 @@ import Testing
   #expect(body.plainText.hasSuffix("Label 199\nLabel 200"))
 }
 
-@Test func unsupportedOrExcessiveHTMLDiscardsTheWholePresentation() {
+@Test func excessiveHTMLDiscardsTheWholePresentation() async throws {
   let prefix = "<a href='https://example.org'>Start</a><img src='https://example.org/image'>"
   for suffix in [
-    "<div></a>", "<svg onload='bad()'></svg>", "<style>p{display:none}</style>",
-    "<p style='opacity:calc(1/**/-/**/1)'>Hidden?</p>", "\u{0}",
-    String(repeating: "<div>", count: 65), String(repeating: "<br>", count: 10_000),
+    String(repeating: "<div>", count: 2001), String(repeating: "<br>", count: 40_000),
+    "<table><col style=visibility:collapse>"
+      + String(repeating: "<tr><td colspan=1000>x", count: 2000),
     String(repeating: "č", count: 131_072),
   ] {
-    let body = readerBody(html: prefix + suffix, text: "<img src='plain'>")
+    let body = try await readerBody(html: prefix + suffix, text: "<img src='plain'>")
     #expect(body.rich == nil)
     #expect(body.plainText == "<img src='plain'>")
   }
+}
+
+@Test func styledMailKeepsItsLayoutAndNothingHiddenOrRemote() async throws {
+  let body = try await readerBody(
+    html: """
+      <!doctype html><html><head><style>
+      @import url(https://tracker.example/a.css);
+      .hero{color:red}
+      @media only screen and (max-width: 480px){.hero{width:100% !important;padding:8px !important}}
+      </style></head><body style="background:url(https://tracker.example/b.png)">
+      <div style="display:none;max-height:0">Preheader</div>
+      <table width="600" cellpadding="0"><tr><td class="hero" style="width:600px;padding:24px;\
+      color:#fff;background:#000;font-size:18px;position:fixed;margin-top:-90px">Big sale</td></tr>
+      <tr><td style="background-color:#3a3d44;padding:8px"><a href="https://shop.example/">Shop</a></td></tr></table>
+      <img src="https://images.example/hero.png" alt="Shoes" style="display:block;width:50%">
+      <svg onload="bad()"><script>bad()</script></svg></body></html>
+      """, text: "Plain alternative")
+  let rich = try #require(body.rich)
+  let markup = try #require(rich.document.split(separator: "<body>").last)
+  #expect(markup.contains("font-size: 18px"))
+  #expect(markup.contains(#"style="padding: 8px; background-color: #3a3d44; color: #FFFFFF""#))
+  #expect(markup.contains(#"data-style="display: block; width: 50%">Shoes</span>"#))
+  #expect(rich.document.contains("@media (max-width:480px){.responsive-"))
+  #expect(rich.remoteImages == ["https://images.example/hero.png"])
+  #expect(rich.links.map(\.href) == ["https://shop.example/"])
+  for forbidden in ["Preheader", "tracker", "url(", "bad()", "fixed", "-90px", "#fff;", "<svg"] {
+    #expect(!markup.contains(forbidden), "\(forbidden)")
+  }
+}
+
+/// Recorded Swift output, compared with the maintained sanitizer as described in
+/// docs/research/native-message-processing.md. Compare again before recording new output.
+@Test func sanitizedMarkupStaysAsComparedWithTheMaintainedReader() async throws {
+  struct Case: Decodable {
+    let html, text, markup, media: String
+    let isRich: Bool
+    let links: [[String]]
+    let images: [String]
+  }
+  let file = URL(filePath: #filePath).deletingLastPathComponent()
+    .appending(path: "../Fixtures/reader-parity.json")
+  let cases = try JSONDecoder().decode([Case].self, from: Data(contentsOf: file))
+  #expect(cases.count == 892)
+  for expected in cases {
+    let (content, _) = try await sanitize(expected.html) { _ in [:] }
+    #expect(content.markup == expected.markup, "\(expected.html)")
+    #expect(content.media == expected.media, "\(expected.html)")
+    let body = try await readerBody(html: expected.html, text: nil)
+    #expect((body.rich != nil) == expected.isRich, "\(expected.html)")
+    #expect(body.plainText == expected.text, "\(expected.html)")
+    #expect(content.remoteImages == expected.images, "\(expected.html)")
+    let links = body.rich?.links.map { [$0.text, $0.href] } ?? []
+    #expect(links == expected.links, "\(expected.html)")
+  }
+}
+
+@Test func aRefusedLayoutKeepsItsVisibleText() async throws {
+  let row = "<tr><td colspan=1000>Total<td colspan=1000>42 EUR<td hidden>secret</tr>"
+  let body = try await readerBody(
+    html: "<div style=width:600px><table>" + String(repeating: row, count: 200) + "</table></div>",
+    text: nil)
+  #expect(body.rich == nil)
+  #expect(body.plainText.hasPrefix("Total 42 EUR\nTotal"))
+  #expect(!body.plainText.contains("secret"))
+
+  let collapsed = try await readerBody(
+    html: "<p>Before</p><table><col style=visibility:collapse><tr><td>secret"
+      + String(repeating: "<td colspan=1000>X", count: 40) + "</table><p>After</p>",
+    text: nil)
+  #expect(collapsed.rich == nil)
+  #expect(collapsed.plainText.hasPrefix("Before\nX X") && collapsed.plainText.hasSuffix("After"))
+  #expect(!collapsed.plainText.contains("secret"))
+}
+
+@Test func aTinyFontInANarrowBoxStaysReadable() async throws {
+  let html = "<div style='width:300px'><p style='font-size:1e-300px'>Tiny</p>Text</div>"
+  #expect(try await readerBody(html: html, text: nil).plainText == "Text")
+}
+
+@Test(.hangLimit)
+func rawTextAndEmptyTagsReadInLinearTime() async throws {
+  let title = "<title>" + String(repeating: "a ", count: 60_000) + "</title><p>Text</p>"
+  #expect(try await readerBody(html: title, text: nil).plainText == "Text")
+  let empty = String(repeating: "</>", count: 80_000) + "<p>Text</p>"
+  #expect(try await readerBody(html: empty, text: nil).plainText == "Text")
+}
+
+// Without a doctype a table stays inside its paragraph. WebKit reads the output with one.
+@Test func aTableStaysInsideItsHiddenParagraph() async throws {
+  let html = "Hi<p style='visibility:hidden'><table><tr><td>Secret</td></tr></table>Secret</p>"
+  #expect(
+    try await sanitize(html) { _ in [:] }.0.markup
+      == #"Hi<div class="paragraph" style="visibility: hidden"><table><tbody><tr><td>Secret</td>"#
+      + "</tr></tbody></table>Secret</div>")
+}
+
+@Test(arguments: [("shop", "Book shop .example"), ("&#8205;", "Book.example")])
+func aMissingImagesDescriptionReadsAsItsLinkLabel(alt: String, text: String) async throws {
+  let html = #"<a href="https://shop.example/">Book<img src="cid:a" alt="\#(alt)">.example</a>"#
+  let rich = try #require(await readerBody(html: html, text: nil).rich)
+  #expect(rich.document.contains(">\(text)</a>"))
+  #expect(rich.links.map(\.text) == [text])
+}
+
+@Test func aMissingImageWithoutADescriptionLeavesNoBox() async throws {
+  func markup(_ image: String) async throws -> String {
+    let box = "<span style='display:block;padding:70px'>\(image)</span>"
+    return try await sanitize("<a href='https://shop.example/'>Line\(box)two</a>") { _ in [:] }.0
+      .markup
+  }
+  #expect(try await markup("<img src='cid:a'>") == markup(""))
+}
+
+@Test(arguments: [
+  "<body hidden><p>Secret</p>", "<body style='display:none'><p>Secret</p>",
+  "<html hidden><body><p>Secret</p>", "<body style='visibility:hidden'><p>Secret</p>",
+  "<body style='font-size:0'>Secret<p>Secret</p>", "<html style='font-size:0'><p>Secret</p>",
+  "<div></div><body style='font-size:0'>Secret", "<p></p><html hidden>Secret",
+  "<body style='font:0/0 a'>Secret", "<noframes>Secret</noframes><noembed>Secret</noembed>",
+  "<span style='display:table-column'>Secret</span>",
+  "<div style='font-size:0;font:16px'>Secret</div>",
+  "<div style='font-size:0;font:16px/x Arial'>Secret</div>",
+  "<div style='font:0 Arial;font:16px'>Secret</div>",
+  "<div style='font-size:0;font:16px 123'>Secret</div>",
+  "<div style='font-size:0;font:16px Arial,'>Secret</div>",
+  "<div style='font-size:0;font:16px inherit'>Secret</div>",
+  "<div style='font-size:0;font:16pxArial'>Secret</div>",
+  "<div style='font-size:0;font:italic italic 16px Arial'>Secret</div>",
+  "<div style='font-size:0;font:0x1p8 16px Arial'>Secret</div>",
+  "<div style='font-size:0;font:16px&#11;Arial'>Secret</div>",
+  "<div style='font-size:0;font:16px&nbsp;Arial'>Secret</div>",
+  "<div style='font-size:0;font:bold&nbsp;16px Arial'>Secret</div>",
+  "<div style='font-size:0;font:16px &quot;A\nB&quot;'>Secret</div>",
+])
+func aHiddenMessageStaysHidden(html: String) async throws {
+  let body = try await readerBody(html: html, text: nil)
+  #expect(body.rich == nil)
+  #expect(body.plainText.isEmpty)
+}
+
+@Test(arguments: [
+  ("visibility:hidden", "visibility:visible", "visibility: hidden"),
+  ("font-size:0", "font-size:16px", "font-size: 0px"),
+  ("font:0px Arial", "font-size:0;font:16px Arial", "font-size: 0px"),
+  ("font:0px Arial", "font:bold 16px/1.5 Arial", "font-size: 0px"),
+  ("font:0px Arial", "font:italic 700 16px / 1.5 &quot;A B&quot;,\n serif", "font-size: 0px"),
+  ("font:0px A&nbsp;B", "font:16px A&nbsp;B", "font-size: 0px"),
+  ("font:0px Arial", "font:initial", "font-size: 0px"),
+])
+func aHiddenBodyShowsWhatTheSenderShowsAgain(hiding: String, shown: String, box: String)
+  async throws
+{
+  let html = "<body style='\(hiding)'>Secret<p style='\(shown)'>Shown</p>"
+  let body = try await readerBody(html: html, text: nil)
+  #expect(body.plainText == "Shown")
+  #expect(try #require(body.rich).document.contains(#"<div style="\#(box)">Secret<p"#))
+}
+
+@Test func aBulletAloneGivesWayToThePlainText() async throws {
+  let body = try await readerBody(html: "<ul><li><img src='cid:a'></li></ul>", text: "Plain")
+  #expect(body.rich == nil)
+  #expect(body.plainText == "Plain")
+}
+
+@Test func aClosedMessageStopsBeforeItsImages() async throws {
+  let image = ReaderImage(source: "data:image/png;base64,AA==", width: 9, height: 9, bytes: 1)
+  let resolved = await Task {
+    var resolved = [String]()
+    await #expect(throws: CancellationError.self) {
+      try await readerBody(html: "<img src='cid:a'><img src='cid:b'>", text: "Plain") { id in
+        resolved.append(id)
+        withUnsafeCurrentTask { $0?.cancel() }
+        return image
+      }
+    }
+    return resolved
+  }.value
+  #expect(resolved == ["a"])
+}
+
+@Test func aListOfImagesLeavesNoTextOfItsOwn() async throws {
+  let image = "<ul><li><img src='https://images.example/a'></li></ul>"
+  let body = try await readerBody(html: image, text: nil)
+  #expect(body.rich != nil && body.plainText.isEmpty)
+  #expect(try await readableText(html: image) == nil)
+}
+
+@Test func aSendersBulletIsText() async throws {
+  let html = "<a href='https://example.org/'>•</a>"
+  #expect(try #require(await readerBody(html: html, text: "Plain").rich).links.map(\.text) == ["•"])
+}
+
+@Test(arguments: [
+  ("width='50%'", "width: 50%"), ("width='50%' style='width:80px'", "width: 80px"),
+  ("style='max-width:200px'", "max-width: 200px"),
+  ("width='40' style='max-width:200px'", "max-width: 200px; width: 40px"),
+  ("width='1' height='100' style='max-width:200px'", "max-width: 200px; width: 1px"),
+])
+func aRemoteImageKeepsItsOwnWidth(attributes: String, css: String) async throws {
+  let html = "<img \(attributes) src='https://example.org/a'>"
+  let rich = try #require(await readerBody(html: html, text: nil).rich)
+  #expect(rich.document.contains(#"data-style="\#(css)""#))
+}
+
+@Test(arguments: [
+  ("style='max-width:300px;max-height:1200px'", ""),
+  ("width='600' height='90' style='width:25%;height:auto'", #" data-width="25%""#),
+  ("width='600' style='width:80px'", #" data-width="80""#),
+  ("width='600' style='width:125%'", #" data-width="100%""#),
+  ("width='50%' height='90'", #" data-width="50%" data-height="90""#),
+  ("width='1' height='80'", #" data-width="1" data-height="80""#),
+  ("width='600' style='height:.4px'", #" data-width="600" data-height="1""#),
+])
+func aPlaceholderTakesItsImagesOwnSize(attributes: String, size: String) async throws {
+  let html = "<img \(attributes) src='https://example.org/a'>"
+  let rich = try #require(await readerBody(html: html, text: nil).rich)
+  #expect(rich.document.contains(#"data-remote="0"\#(size) data-style="#))
+}
+
+@Test func aRemoteImagesSpacingFollowsItsOwnFont() async throws {
+  let html = """
+    <img src='https://example.org/a' alt='A' style='display:block;font-size:32px;margin-top:12em'>
+    """
+  let rich = try #require(await readerBody(html: html, text: nil).rich)
+  #expect(rich.document.contains("font-size: 32px; margin-top: 0\""))
+}
+
+@Test func aBlockedImageShowsWhatItsLinkLabelSays() async throws {
+  let body = try await readerBody(
+    html: """
+      <a href="https://bank.example/"><span style="visibility:hidden">\
+      <img src="cid:a" style="visibility:visible" alt="Logo"></span> store.example</a>
+      """, text: nil)
+  let rich = try #require(body.rich)
+  #expect(rich.links.map(\.text) == ["Logo store.example"])
+  #expect(rich.document.contains(#"<span style="visibility: visible"> Logo </span>"#))
+}
+
+@Test func aLaterInlineImageLeavesABlockedImagesLabelReadable() async throws {
+  let html = #"<img src="https://a.example/b.png" style="font-size:0" alt="Sale"><img src="cid:a">"#
+  let image = ReaderImage(source: "data:image/png;base64,AA==", width: 9, height: 9, bytes: 1)
+  let blocked = try await sanitize(html) { _ in [:] }.0.markup
+  let shown = try await sanitize(html) { _ in [0: image] }.0.markup
+  #expect(shown.hasPrefix(blocked))
+}
+
+@Test func inlineImagesKeepTheirStylesUntilTheSharedBudgetEnds() async throws {
+  let image = ReaderImage(source: "data:image/png;base64,AA==", width: 4096, height: 4096, bytes: 1)
+  let body = try await readerBody(
+    html: #"<p><img src="cid:a" alt="A &gt; &quot;B&quot;" width="40" style="margin:4px">End</p>"#,
+    text: nil, inline: { _ in image })
+  let styled =
+    #"alt="A &gt; &quot;B&quot;" width="40" style="margin: 4px">End</p>"#
+  #expect(try #require(body.rich).document.contains(styled))
+  let budget = SharedImageBudget()
+  while budget.reserve(image) {}
+  let admitted = budget.admit(body, holding: [])
+  #expect(try #require(admitted.rich).document.contains("<p> A &gt; &quot;B&quot; End</p>"))
+
+  // The sender's font hides nothing: a withheld image shows its description, and so does the label.
+  let hidden = try await readerBody(
+    html: """
+      <div style="visibility:hidden"><a href="https://bank.example/">\
+      <img src="cid:a" style="font-size:0;visibility:visible" alt="store.example"></a></div>
+      """, text: nil, inline: { _ in image })
+  let withheld = try #require(budget.admit(hidden, holding: []).rich)
+  let shown = #"<span style="visibility: visible"> store.example </span></a>"#
+  #expect(withheld.document.contains(shown))
+  #expect(withheld.links.map(\.text) == ["store.example"])
+
+  // A withheld image without a description leaves the text around it as the label reads it.
+  let bare = try await readerBody(
+    html: #"<a href="https://shop.example/">Book<img src="cid:a" alt="">.example</a>"#,
+    text: nil, inline: { _ in image })
+  let joined = try #require(budget.admit(bare, holding: []).rich)
+  #expect(joined.document.contains(">Book.example</a>"))
+  #expect(joined.links.map(\.text) == ["Book.example"])
+
+  // Without its images nothing of this message shows, so its plain alternative does.
+  let picture = try await readerBody(
+    html: #"<ul><li><img src="cid:a"></li></ul>"#, text: "Plain", inline: { _ in image })
+  #expect(picture.rich != nil)
+  #expect(budget.admit(picture, holding: []).rich == nil)
+
+  // The reader marks a remote image that is not loaded, so the message keeps its document.
+  let banner = try await readerBody(
+    html: #"<img src="https://images.example/a">"#, text: "Sale ends today")
+  #expect(budget.admit(banner, holding: []).rich != nil)
 }
 
 @Test(arguments: [
@@ -85,4 +392,16 @@ func plainMessagesTightenOnlyBlankLines(plain: String, blanks: [String]) {
   #expect(String(text.characters) == plain)
   let tightened = text.runs.filter { $0.lineHeight != nil }
   #expect(tightened.map { String(text.characters[$0.range]) } == blanks)
+}
+
+@Test(arguments: [
+  ("<div style=\"font-family:Arial;line-height:normal\">Order 12<br>34 Main St</div>", 1),
+  ("<div style=\"font-family:Arial;line-height:normal\">Order 12<br><br>34 Main St</div>", 2),
+  ("<div style=\"font-family:Arial;font-size:150px\">Order 12<br>34 Main St</div>", 1),
+  ("<pre style=\"font-family:Arial;line-height:normal\">Order 12\n34 Main St</pre>", 0),
+])
+func aSenderFontKeepsItsLineBreaks(html: String, breaks: Int) async throws {
+  let body = try await readerBody(html: html, text: nil)
+  #expect(body.plainText.split(whereSeparator: \.isNewline) == ["Order 12", "34 Main St"])
+  #expect(try #require(body.rich).document.components(separatedBy: "<br").count == breaks + 1)
 }

@@ -18,10 +18,8 @@
     @AppStorage("UnwiredFitWideMessages") private var fitWide = true
     @Environment(\.documentViewport) private var viewport
     @Environment(\.receivedMessageScale) private var scale
-    #if os(iOS)
-      @Environment(\.remoteImageAccess) private var remoteImages
-      @Environment(\.remoteImageLabel) private var imageLabel
-    #endif
+    @Environment(\.remoteImageAccess) private var remoteImages
+    @Environment(\.remoteImageLabel) private var imageLabel
 
     // A Mac message can take one fresh, fully loaded blank view. Never return a
     // used view to the spare slot, even when two messages open together.
@@ -30,10 +28,9 @@
     #endif
 
     final class Coordinator: NSObject, WKNavigationDelegate {
-      #if os(iOS)
-        let images = RemoteImageHost()
-        var label = ""
-      #else
+      let images = RemoteImageHost()
+      var label = ""
+      #if os(macOS)
         var ready = false
       #endif
       private var loaded = false
@@ -44,11 +41,9 @@
 
       func attach(to view: WKWebView, in viewport: DocumentViewport?) {
         layout.attach(to: view, in: viewport)
-        #if os(iOS)
-          images.attach(to: view)
-          if let viewport { images.move(to: viewport.visible) }
-          viewport?.moved = { [weak images] in images?.move(to: $0) }
-        #endif
+        images.attach(to: view)
+        if let viewport { images.move(to: viewport.visible) }
+        viewport?.moved = { [weak images] in images?.move(to: $0) }
       }
 
       func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {
@@ -67,9 +62,7 @@
         #endif
         loaded = true
         measure(view)
-        #if os(iOS)
-          Task { await images.observe(label: label) }
-        #endif
+        Task { await images.observe(label: label) }
       }
 
       func update(_ view: WKWebView, scale: CGFloat, fitWide: Bool) {
@@ -82,9 +75,7 @@
       func stop() {
         measuring?.cancel()
         layout.stop()
-        #if os(iOS)
-          images.stop()
-        #endif
+        images.stop()
       }
 
       private func measure(_ view: WKWebView) {
@@ -168,13 +159,15 @@
       return view
     }
 
+    private func update(_ view: WKWebView, _ context: Context) {
+      context.coordinator.update(view, scale: scale, fitWide: fitWide)
+      context.coordinator.label = imageLabel
+      context.coordinator.images.update(remoteImages)
+    }
+
     #if os(iOS)
       func makeUIView(context: Context) -> WKWebView { makeView(context) }
-      func updateUIView(_ uiView: WKWebView, context: Context) {
-        context.coordinator.update(uiView, scale: scale, fitWide: fitWide)
-        context.coordinator.label = imageLabel
-        context.coordinator.images.update(remoteImages)
-      }
+      func updateUIView(_ uiView: WKWebView, context: Context) { update(uiView, context) }
       static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
         coordinator.stop()
         view.navigationDelegate = nil
@@ -182,9 +175,7 @@
       }
     #else
       func makeNSView(context: Context) -> WKWebView { makeView(context) }
-      func updateNSView(_ nsView: WKWebView, context: Context) {
-        context.coordinator.update(nsView, scale: scale, fitWide: fitWide)
-      }
+      func updateNSView(_ nsView: WKWebView, context: Context) { update(nsView, context) }
       static func dismantleNSView(_ view: WKWebView, coordinator: Coordinator) {
         coordinator.stop()
         view.navigationDelegate = nil

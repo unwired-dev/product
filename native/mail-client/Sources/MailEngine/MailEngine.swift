@@ -49,11 +49,11 @@ struct CachedBody: Codable {
     return body
   }
 
-  func presentation() -> (body: ReaderBody, complete: Bool) {
+  nonisolated(nonsending) func presentation() async throws -> (body: ReaderBody, complete: Bool) {
     let admitted = images?.admitted ?? []
     var budget = ImageBudget()
     var complete = attachments != nil
-    let body = readerBody(html: html, text: text) { id in
+    let body = try await readerBody(html: html, text: text) { id in
       if images?.refused.contains(id) == true { return nil }
       guard admitted.count <= 20, let candidate = admitted.first(where: { $0.contentId == id }),
         candidate.data.utf8.count <= 4 * ((5 * 1024 * 1024 + 2) / 3),
@@ -117,7 +117,7 @@ extension MailboxWorker {
       let source = try await store.source()
       let body = try await BodyReads.shared.load(scope) {
         let mime = try await MessageReader.read(id, from: source)
-        return try mime.presentation().naming(mime.headers)
+        return try await mime.presentation().naming(mime.headers)
       }
       guard try await !bodyAccess(row, in: inbox).cacheOnly else {
         throw MailboxFailure.invalidated
@@ -144,8 +144,9 @@ extension MailboxWorker {
     let cached = try await cachedBody(id)
     try Task.checkCancellation()
     try validate(row, in: inbox)
-    let saved = cached?.presentation()
+    let saved = try await cached?.presentation()
     try Task.checkCancellation()
+    try validate(row, in: inbox)
     guard let graph else {
       // A missing list means the provider has not finished resolving files.
       // Keep the text readable but prevent Forward from silently dropping them.
@@ -181,10 +182,11 @@ extension MailboxWorker {
             return try await self.gmailBody(message)
           }
           try Task.checkCancellation()
-          guard let body, try await !bodyAccess(row, in: inbox).cacheOnly else {
+          let shown = try await body?.presentation().body
+          guard let body, let shown, try await !bodyAccess(row, in: inbox).cacheOnly else {
             throw MailboxFailure.invalidated
           }
-          return content(body.presentation().body, body)
+          return content(shown, body)
         } catch let failure as MailboxFailure {
           switch failure {
           case .unavailable, .authorizationRequired, .gmailLimit: break
@@ -205,18 +207,18 @@ extension MailboxWorker {
         let mime = try await BodyReads.shared.load(scope) {
           try await MIMEMessage(bytes: source.source(id: id))
         }
-        guard try await !bodyAccess(row, in: inbox).cacheOnly else {
-          throw MailboxFailure.invalidated
-        }
         let files = try mime.attachments(), calendar = try? mime.calendar()
         var images: CachedBody.Images? =
           saved?.complete == false && access.admission != nil ? .init() : nil
-        let body = try mime.presentation { cid, result in
+        let body = try await mime.presentation { cid, result in
           guard let result else { images?.refused.append(cid); return }
           images?.admitted.append(
             .init(
               contentId: cid, mimeType: result.mimeType, data: result.data.base64EncodedString(),
               width: result.image.width, height: result.image.height))
+        }
+        guard try await !bodyAccess(row, in: inbox).cacheOnly else {
+          throw MailboxFailure.invalidated
         }
         if let cached, let admission = access.admission,
           let store = mailbox as? any WritableBodyStore
@@ -272,8 +274,11 @@ extension MailboxWorker {
     }
   }
 
+  /// `actions` also asks the provider for the addressing of a response that an older saved body
+  /// lacks. Without it, a complete saved body opens at once.
   public func presentation(
-    _ row: Row, in inbox: Inbox, transfer: @escaping @Sendable () -> any RemoteImages
+    _ row: Row, in inbox: Inbox, actions: Bool = true,
+    transfer: @escaping @Sendable () -> any RemoteImages
   ) async throws -> MessageReader {
     let context = MessageReader.Context(
       worker: self, row: row, inbox: inbox, profile: owner.profile)
@@ -290,7 +295,8 @@ extension MailboxWorker {
         }
       }
     }
-    let (body, files, failure, calendar, headers) = try await content(row, in: inbox, actions: true)
+    let (body, files, failure, calendar, headers) = try await content(
+      row, in: inbox, actions: actions)
     try validate(row, in: inbox)
     return MessageReader(
       body: body, sender: row.message.address, attachments: files,
