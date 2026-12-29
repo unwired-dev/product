@@ -663,6 +663,23 @@ metadata. Checked and saved body counts describe the messages selected by the
 query's fields. A missing body, a prefetch exclusion and a failed read provide
 no body text. The last also sets `bodyFailure`. Readable metadata still matches.
 
+A Gmail or Microsoft row starts with the provider's own preview, which can include text the
+sender hid, such as a preheader. Opening the message replaces it with the start of the text the
+reader shows when the two differ ([#4853](https://github.com/unwired-dev/product/issues/4853)).
+A rich message's image descriptions are left out, whether an image is shown or not. A message whose
+layout the reader refuses lists the plain text it shows instead.
+The open windows show it at once, also in search results and loaded history. List `Row.preview`:
+the row's message, and every change queued for it, keep the provider's preview. The mailbox document
+keeps it by message ID in `previews` while a cached view lists the message, so a later
+synchronization does not bring the provider's preview back. The next commit saves it, or the
+closing of the last window, unless the mailbox is cache-only. It gets no commit of its own on
+opening, because a new revision withdraws search rows from the reader that just opened. An app that
+quits before either lists the provider's preview again until
+[#4855](https://github.com/unwired-dev/product/issues/4855) recovers it from the saved body. Other
+rows, also those that newer mail moved out of the cached views, keep it in memory while the app
+runs. Mail that was never opened on this device keeps the provider's preview. So does a draft,
+because Microsoft keeps its message ID when it is edited and sent.
+
 [Saved mail](../../native/mail-client/Sources/MailEngine/Queries/SavedMail.swift)
 checks cached views, downloaded segments, the replacement pass and pending
 changes without fetching bodies or changing cache eviction order. It searches

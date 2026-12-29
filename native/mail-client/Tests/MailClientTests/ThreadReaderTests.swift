@@ -1995,10 +1995,12 @@
     @MainActor private func scrollTo(
       _ y: CGFloat, in scroll: NSScrollView, of message: ThreadMessage
     ) async throws {
-      scroll.contentView.scroll(to: CGPoint(x: 0, y: y))
-      scroll.reflectScrolledClipView(scroll.contentView)
-      // The reader hears of it with its next layout. Plain text has no viewport.
+      // The reader hears of it with its next layout, which can first put back the place it held.
+      // Plain text has no viewport.
       try await waitUntil {
+        scroll.contentView.scroll(to: CGPoint(x: 0, y: y))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        await Task.yield()
         let scrolled =
           message.body?.rich == nil
           ? message.textCrossesTop : message.viewport.visible.lowerBound > 0

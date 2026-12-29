@@ -377,6 +377,8 @@ func aPlaceholderTakesItsImagesOwnSize(attributes: String, size: String) async t
   while budget.reserve(image) {}
   let admitted = budget.admit(body, holding: [])
   #expect(try #require(admitted.rich).document.contains("<p> A &gt; &quot;B&quot; End</p>"))
+  // The list shows the text alone, whether the image is shown or not.
+  #expect(body.preview == "End" && admitted.preview == "End")
 
   // The sender's font hides nothing: a withheld image shows its description, and so does the label.
   let hidden = try await readerBody(
@@ -407,6 +409,39 @@ func aPlaceholderTakesItsImagesOwnSize(attributes: String, size: String) async t
   let banner = try await readerBody(
     html: #"<img src="https://images.example/a">"#, text: "Sale ends today")
   #expect(budget.admit(banner, holding: []).rich != nil)
+  // The list does not show text that the reader leaves out.
+  #expect(banner.preview.isEmpty)
+  let promotion = try await readerBody(
+    html: #"Big<img src="https://images.example/a" alt="Promotion">sale"#, text: nil)
+  #expect(promotion.preview == "Big sale")
+}
+
+@Test(arguments: [
+  #"Big<img src="https://images.example/a">sale"#,
+  "<span style='display:block'>Big</span><a style='display:block'>sale</a>",
+  "<b>Bi</b>g <span>sa</span>le",
+  "<div>Big</div>sa<div style='display:inline'>le</div>",
+  "Big<span style='visibility:hidden'>separator</span>sa<span style='display:none'>x</span>le",
+  "<a href='https://shop.example/'><div>Big</div>sa<div><p></p></div>le</a>",
+  "<a href='https://shop.example/'>Big sa<table><tr><td></td></tr></table>le</a>",
+  "Big<br style='visibility:hidden'>sale", "Big<hr style='display:inline'>sale",
+]) func previewPartsWordsWhereTheReaderDoes(html: String) async throws {
+  #expect(try await readerBody(html: html, text: nil).preview == "Big sale")
+}
+
+@Test(arguments: ["", "style='display:block'"])
+func anImageThatShowsNothingPartsNoWords(style: String) async throws {
+  let html = "In<img \(style) src='cid:missing'>voice"
+  #expect(try await readerBody(html: html, text: nil).preview == "Invoice")
+}
+
+@Test func invisiblePaddingLeavesRoomForThePreview() {
+  let padding = String(repeating: "\u{200B} ", count: 300)
+  #expect(ReaderBody(plainText: padding + "Big  sale", rich: nil).preview == "Big sale")
+  let joined = String(repeating: "\u{200B}", count: 300)
+  #expect(ReaderBody(plainText: joined + "Big\(joined) sale", rich: nil).preview == "Big sale")
+  // The joiners inside an emoji stay.
+  #expect(ReaderBody(plainText: "👩‍💻 at work", rich: nil).preview == "👩‍💻 at work")
 }
 
 @Test(arguments: [

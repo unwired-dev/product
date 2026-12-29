@@ -148,6 +148,7 @@ extension MailboxWorker {
       return result
     }
     let (body, files, failure, _, headers) = try await content(row, in: inbox)
+    adoptPreview(body, of: row.message)
     return (body.naming(headers), files == nil ? failure ?? .unavailable : nil)
   }
 
@@ -339,6 +340,7 @@ extension MailboxWorker {
     let (body, files, failure, calendar, headers) = try await content(
       row, in: inbox, actions: actions, calendar: shown)
     try validate(row, in: inbox)
+    adoptPreview(body, of: row.message)
     return MessageReader(
       body: body, sender: row.message.address, attachments: files,
       attachmentFailure: failure, downloads: downloads(for: row, in: inbox), context: context,

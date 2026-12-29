@@ -1074,6 +1074,43 @@ func mailboxChangesDoNotDisturbAnInvitationResponse(query: String) async throws 
   #expect(response.failure == nil && vault.submissions.count == 1)
 }
 
+// A list can publish or follow one of the reader's saves after the reader saved again.
+@Test(.hangLimit, arguments: [false, true]) @MainActor
+func searchedReaderKeepsItsLaterSave(followsEarlier: Bool) async throws {
+  let letters = Letters(calendar: invitation)
+  let worker = MailboxWorker(mailbox: letters, profile: "personal")
+  let inbox = try await worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  var row = try #require(await snapshots.next()?.rows.first)
+  row.searchRevision = await letters.revision
+  let reader = try await worker.presentation(row, in: inbox) { Letters() }
+  let event = try #require(reader.invitation)
+  let answers = ["=_first_a", "=_second_a"].map {
+    var answer = event.answer(.accepted, in: "m1")
+    answer.kind = "unknown"
+    answer.boundary = $0
+    return answer
+  }
+  let (first, second) = (answers[0], answers[1])
+  try await reader.saveResponse(first, replacing: nil, revision: first)
+  _ = try await worker.open(profile: "personal")
+  if followsEarlier {
+    row.searchRevision = await letters.revision
+    try await Letters.$duringRead.withValue({
+      do {
+        try await reader.saveResponse(second, replacing: first, revision: second)
+      } catch { Issue.record(error) }
+    }) { try await reader.follow(row, in: inbox) }
+  } else {
+    try await reader.saveResponse(second, replacing: first, revision: second)
+  }
+  #expect(await letters.revision == 3)
+  try await reader.requireCurrent()
+  // A change by anyone else still withdraws the row.
+  await letters.commitUnrelated()
+  await #expect(throws: MailboxFailure.invalidated) { try await reader.requireCurrent() }
+}
+
 // Another window confirms the response while this one repeats or checks it.
 @Test(.hangLimit, arguments: ["", "pat"], [true, false]) @MainActor
 func unknownDeliveryFollowsAnotherWindow(query: String, checking: Bool) async throws {

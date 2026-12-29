@@ -166,6 +166,53 @@
       #expect(sidebar(in: content) === list)
     }
 
+    // The end of a long message stayed behind the Search bar (#4860).
+    @Test func aLongMessageScrollsAboveTheSearchBar() async throws {
+      let gmail = Gmail(count: 1)
+      let worker = await gmail.worker()
+      try await worker.refresh(allowBackfill: { false })
+      let text = Array(repeating: "Lisbon", count: 200).joined(separator: "\n")
+      let body = CachedBody(
+        version: 2, id: "1", text: text, html: nil, excluded: nil, images: nil, attachments: [])
+      try await gmail.cache(
+        String(decoding: JSONEncoder().encode(body), as: UTF8.self), id: "1", protectedIDs: [],
+        revision: gmail.read().revision)
+      let inbox = try #require(
+        MacInbox(
+          profile: "personal", connections: [InboxConnection(address: "a", worker: worker) {}]))
+      let window = NSWindow(
+        contentRect: NSRect(x: 0, y: 0, width: 1280, height: 600), styleMask: [.titled],
+        backing: .buffered, defer: false)
+      window.isReleasedWhenClosed = false
+      defer { window.close() }
+      let bar: CGFloat = 72
+      let content = NSHostingView(
+        rootView: InboxWindow(inbox: inbox)
+          .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: bar) })
+      content.sizingOptions = []
+      window.contentView = content
+      window.orderFront(nil)
+      try await waitUntil { inbox.model.snapshot?.rows.isEmpty == false }
+      inbox.model.select(inbox.model.snapshot?.rows.first?.id)
+      func reader(in view: NSView) -> NSScrollView? {
+        if let scroll = view as? NSScrollView, scroll.documentView?.frame.height ?? 0 > 2000 {
+          return scroll
+        }
+        return view.subviews.lazy.compactMap { reader(in: $0) }.first
+      }
+      var found: NSView?
+      try await waitUntil {
+        content.layoutSubtreeIfNeeded()
+        found = reader(in: content)?.documentView
+        return found != nil
+      }
+      let message = try #require(found)
+      try await waitUntil {
+        message.scroll(CGPoint(x: 0, y: message.bounds.maxY))
+        return message.convert(message.bounds, to: nil).minY >= bar
+      }
+    }
+
     @Test func relaunchReopensTheLabelAndItsMessage() async throws {
       let store = Gmail(count: 2)
       let workers = [await Gmail(count: 1).worker(), await store.worker()]

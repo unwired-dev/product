@@ -59,6 +59,6 @@ package final class SharedImageBudget: Sendable {
       plainText: body.plainText,
       rich: .init(
         document: document + rest, links: rich.linkRuns, remoteImages: rich.remoteImages,
-        inlineImages: admitted, hasText: rich.hasText))
+        inlineImages: admitted, text: rich.text, hasText: rich.hasText))
   }
 }

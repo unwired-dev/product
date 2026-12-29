@@ -357,6 +357,7 @@ struct MailWindow<Document: View, Settings: View>: View {
   #else
     private var desktop: MacInbox?
     @Environment(\.controlActiveState) private var active
+    @State private var bottomInset: CGFloat = 0
   #endif
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.showsSidebar) private var showsSidebar
@@ -637,6 +638,8 @@ struct MailWindow<Document: View, Settings: View>: View {
             detail().id(ObjectIdentifier(model))
           }
         }
+        // The end of a message scrolls clear of the window's Search bar and its fade.
+        .safeAreaPadding(.bottom, bottomInset)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .anchorPreference(key: MacCommandAnchor.self, value: .bounds) { $0 }
       #else
@@ -661,6 +664,12 @@ struct MailWindow<Document: View, Settings: View>: View {
         visibility = $0 ? .all : .doubleColumn
       }
       .onChange(of: sidebarShown, initial: true) { desktop?.sidebarShown = sidebarShown }
+      // On the Mac the split view keeps its bottom safe area from its columns.
+      .onGeometryChange(for: CGFloat.self) {
+        $0.safeAreaInsets.bottom
+      } action: {
+        bottomInset = $0
+      }
     #endif
   }
 
@@ -1337,7 +1346,7 @@ struct MailWindow<Document: View, Settings: View>: View {
           resultText(message.subject).frame(minHeight: compact ? 20 : nil)
             .lineLimit(dense || type.isAccessibilitySize ? nil : 1)
           let preview = resultText(
-            message.preview, match: selected ? colors.accentOnFill : colors.primary
+            row.preview, match: selected ? colors.accentOnFill : colors.primary
           )
           .foregroundStyle(selected ? colors.accentOnFill : colors.secondary)
           .frame(minHeight: compact ? 20 : nil)

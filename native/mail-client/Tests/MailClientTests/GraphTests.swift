@@ -118,6 +118,10 @@
               graph.deliver({subject:'Transient',folder:'archive'})
             }
             if (command === 'expire') {graph.expireDelta(); graph.deliver({subject:'Arrival'})}
+            if (command === 'unsent') {
+              graph.deliver({subject:'Unsent',preview:'Provider text',isDraft:true,
+                body:{contentType:'text',content:'Unsent text'}})
+            }
             if (command === 'folder') graph.deliver({subject:'New plan', folder:graph.createFolder('Projects')})
             if (command === 'failArchive') failingArchive = true
             if (command === 'resumeArchive') failingArchive = false
@@ -441,6 +445,22 @@
       _ = try await processor.respond(.declined, to: reader)
     }
     #expect(vault.submissions.count == 1)
+  }
+
+  @Test(.hangLimit) func anOpenedDraftKeepsTheProvidersPreview() async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    try await store.command("unsent")
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let draft = try #require(
+      try await snapshot(inbox).rows.first { $0.message.subject == "Unsent" })
+    #expect(try await worker.reader(draft, in: inbox).plainText == "Unsent text")
+    // It can be edited and sent under the same ID, and its text here would then be out of date.
+    let next = try await worker.open(profile: "personal")
+    let listed = try await snapshot(next).rows.first { $0.message.id == draft.message.id }
+    #expect(listed?.preview == "Provider text")
   }
 
   @Test(.hangLimit) func graphBodyCacheAndTransientSearch() async throws {

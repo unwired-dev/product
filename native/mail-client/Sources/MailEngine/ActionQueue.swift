@@ -150,6 +150,8 @@ struct InboxState: Codable, Sendable {
   var graphHistory: GraphHistory?
   var imap: IMAPState?
   var transfers: [Transfer]?
+  /// The preview of each opened message whose provider preview does not match its reader, by ID.
+  var previews: [String: String]?
   var isGraph: Bool { checkpoint.kind.hasPrefix("graph-") }
   // A message moving to another connection has left every view of this one.
   func moving(_ id: String) -> Bool { transfers?.contains { $0.message.id == id } == true }
@@ -185,7 +187,7 @@ struct InboxState: Codable, Sendable {
           [
             "messages", "pending", "version", "checkpoint", "notificationHistoryId",
             "synchronizedAt", "labels", "views", "history", "graphHistory", "labelsLimited",
-            "transfers",
+            "transfers", "previews",
           ].contains($0.key)
         })
     else { throw MailboxFailure.unavailable }
@@ -287,6 +289,12 @@ struct InboxState: Codable, Sendable {
       row.withLabels(
         isGraph ? item.action.graphApplied(to: row.labels) : item.action.applied(to: row.labels))
     }
+  }
+
+  var cachedIDs: Set<String> { Set((messages + (views ?? []).flatMap(\.messages)).map(\.id)) }
+
+  func saves(_ previews: [String: String]) -> Bool {
+    cachedIDs.allSatisfy { previews[$0] == nil || previews[$0] == self.previews?[$0] }
   }
 
   /// The Inbox window with its pending changes, also those that take a message out of the Inbox.

@@ -192,7 +192,15 @@ public actor MessageReader {
     }
     try await next.validate()
     try check()
-    binding.withLock { $0 = next }
+    binding.withLock {
+      var next = next
+      next.next = $0.next
+      // This reader can have saved again while it followed the row of an earlier save.
+      if let saved = $0.acknowledged, let listed = row.searchRevision, listed < saved {
+        next.acknowledged = saved
+      }
+      $0 = next
+    }
   }
 
   public static func open(
