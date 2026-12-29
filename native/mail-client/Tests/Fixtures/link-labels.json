@@ -320,6 +320,26 @@
     "differs": false
   },
   {
+    "href": "https://shop.com/",
+    "label": "https://shop.com\u00ad\ufe0f.au",
+    "differs": true
+  },
+  {
+    "href": "https://bücher.example/",
+    "label": "Visit bü️cher.example",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/❤️bank.example",
+    "label": "https://shop.example/❤️bank.example",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Changed src/1️⃣main.rs",
+    "differs": false
+  },
+  {
     "href": "https://shop.example/",
     "label": "Open \"bank.example\"",
     "differs": true
