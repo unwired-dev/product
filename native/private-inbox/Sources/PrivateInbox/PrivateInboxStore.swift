@@ -855,7 +855,7 @@ public final class PrivateInboxStore: Sendable {
           // A locked iPhone does not read the record, so the next one to read the records removes it.
           // A folder has no contents to protect, so a locked device can create it.
           return try FileManager.default.createDirectory(
-            at: forgottenRecoveries.appending(path: token), withIntermediateDirectories: true,
+            at: forgottenRecovery(url, token), withIntermediateDirectories: true,
             attributes: [.posixPermissions: 0o700])
         }
       }
@@ -863,8 +863,11 @@ public final class PrivateInboxStore: Sendable {
     }
   }
 
-  // An empty folder for each record that an editor forgot while it could not be read, named by token.
+  // An empty folder for each record that an editor forgot while it could not be read.
   private var forgottenRecoveries: URL { directory.appending(path: "composer-forgotten") }
+  private func forgottenRecovery(_ record: URL, _ token: String) -> URL {
+    forgottenRecoveries.appending(path: "\(record.lastPathComponent)-\(token)")
+  }
 
   // Named by a digest, so any Draft identifier is a safe file name.
   private static func recoveryName(_ id: String) -> String {
@@ -899,7 +902,7 @@ public final class PrivateInboxStore: Sendable {
         return nil
       }
       let token = Self.hex(SHA256.hash(data: data))
-      if FileManager.default.fileExists(atPath: forgottenRecoveries.appending(path: token).path) {
+      if FileManager.default.fileExists(atPath: forgottenRecovery(url, token).path) {
         try removeAttachmentItem(url)
         return nil
       }

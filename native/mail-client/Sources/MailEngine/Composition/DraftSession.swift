@@ -127,10 +127,11 @@ public struct UnsavedDraft {
     let task = Task { [base, value] in
       _ = await prior?.result
       try await writeCheckpoint(value, base: base, retrying: retrying)
-      // Typing during the retry can restore the text that it just replaced, so write that at once,
-      // by the rules of a retry. The due autosave stays as a second attempt.
+      // Typing during the retry can restore the text that it just replaced or removed, so write that
+      // at once, by the rules of a retry. The due autosave stays as a second attempt.
       if retrying, timer != nil, changed, self.value.id == value.id,
-        !self.value.sameContent(as: value), checkpoints.last?.version.sameContent(as: value) == true
+        !self.value.sameContent(as: value),
+        value.sameContent(as: base) || checkpoints.last?.version.sameContent(as: value) == true
       {
         try? await writeCheckpoint(self.value, base: self.base, retrying: true)
       }

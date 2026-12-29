@@ -1523,6 +1523,23 @@ private let sender = Draft.Sender(
     #expect(try await recovered(vault) == (shared ? ["Undone"] : []))
   }
 
+  // The person types the undone text again while the retry removes its record.
+  @Test(.hangLimit) @MainActor func aRetryRecordsAnUndoneEditThatReturnsMeanwhile() async throws {
+    let vault = DeliveryFixture()
+    let (repository, window, _) = try await twoWindows(vault)
+    repository.autosaveDelay = .seconds(600)
+    try edit(window, "Returned")
+    try await window.checkpoint()
+    vault.refuseForget = true
+    try edit(window, window.base.subject)
+    await #expect(throws: DraftFailure.unavailable) { try await window.checkpoint() }
+    vault.refuseForget = false
+    vault.beforeForget = { try edit(window, "Returned") }
+    try await retryAutosave(window)
+    #expect(vault.beforeForget == nil)
+    #expect(try await recovered(vault) == ["Returned"])
+  }
+
   // The retry of an undone edit only cleans up. The other window has no record of the copy yet.
   @Test(.hangLimit) @MainActor func aRetryAfterAnUndoKeepsSharedTextFromBeforeAMove() async throws {
     let vault = DeliveryFixture()
