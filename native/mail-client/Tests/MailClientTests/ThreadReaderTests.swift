@@ -1533,10 +1533,63 @@
     }
 
     // The Mac shows another list, or a folder over the reader, before the views of the old one go.
-    enum Departure: CaseIterable { case search, mailbox, folder, closing }
-    @Test(.hangLimit, arguments: Departure.allCases)
-    @MainActor func aLinkIsForgottenOnceItsMacInboxIsLeft(by departure: Departure) async throws {
+    enum MacDeparture: CaseIterable { case search, mailbox, folder, closing, hiding }
+    @Test(.hangLimit, arguments: MacDeparture.allCases)
+    @MainActor func aLinkIsForgottenOnceItsMacInboxIsLeft(by departure: MacDeparture) async throws {
       let gmail = Gmail(count: 1)
+      let worker = try await linkWorker(of: gmail)
+      let mailbox = InboxConnection(address: "pat@example.org", worker: worker) {}
+      let inbox = try #require(MacInbox(profile: "personal", connections: [mailbox]))
+      inbox.transfer = { ImageServer(image: Data()) }
+      let observing = Task { await inbox.observe() }
+      defer { observing.cancel() }
+      let model = inbox.model
+      try await expectForgottenLink(in: model, of: gmail) {
+        switch departure {
+        case .search: inbox.search("another")
+        case .mailbox: inbox.go(.mailbox(worker.scope, folder: nil))
+        case .folder: model.readerCovered = true
+        case .closing: inbox.closeReader()
+        case .hiding: inbox.forgetLinks()
+        }
+      }
+    }
+
+    // iPhone and iPad keep the message open under these, and under a lock.
+    enum MobileCover: CaseIterable { case settings, sendingIdentities, drafts, composer, lock }
+    @Test(.hangLimit, arguments: MobileCover.allCases)
+    @MainActor func aLinkIsForgottenOnceItsMobileReaderIsCovered(by cover: MobileCover) async throws
+    {
+      let gmail = Gmail(count: 1)
+      let worker = try await linkWorker(of: gmail)
+      let vault = DeliveryFixture()
+      vault.generation = gmail.scope.generation
+      vault.epoch = try #require(gmail.scope.connection.epoch)
+      let scene = MobileScene(
+        connections: [InboxConnection(address: "from@example.org", worker: worker) {}],
+        drafts: DraftRepository(vault), outbox: vault.reopen(), catalog: InterfaceCatalog(),
+        transfer: { ImageServer(image: Data()) })
+      let scenes = MobileScenes()
+      scenes.insert(scene)
+      let model = scene.inbox
+      let observing = Task { await model.observe(profile: "personal") }
+      defer { observing.cancel() }
+      try await expectForgottenLink(in: model, of: gmail) {
+        switch cover {
+        case .settings: scene.navigate(.account)
+        case .sendingIdentities: scene.navigate(.sendingIdentities)
+        case .drafts: scene.navigate(.drafts)
+        case .composer:
+          scene.open()
+          try? await waitUntil { scene.composer != nil }
+        case .lock: scenes.hide()
+        }
+      }
+      #expect(model.open != nil)
+      #expect((scene.composer != nil) == (cover == .composer))
+    }
+
+    @MainActor private func linkWorker(of gmail: Gmail) async throws -> MailboxWorker {
       let worker = await gmail.worker()
       try await worker.refresh()
       let body = CachedBody(
@@ -1545,13 +1598,15 @@
       try await gmail.cache(
         String(decoding: JSONEncoder().encode(body), as: UTF8.self), id: "1", protectedIDs: [],
         revision: gmail.read().revision)
-      let mailbox = InboxConnection(address: "pat@example.org", worker: worker) {}
-      let inbox = try #require(MacInbox(profile: "personal", connections: [mailbox]))
-      inbox.transfer = { ImageServer(image: Data()) }
-      let observing = Task { await inbox.observe() }
-      defer { observing.cancel() }
-      try await waitUntil { inbox.model.snapshot != nil }
-      let model = inbox.model
+      return worker
+    }
+
+    /// Leaves while a link is checked. No view takes part, so only the model can end the check.
+    @MainActor private func expectForgottenLink(
+      in model: InboxModel, of gmail: Gmail,
+      by leaving: @escaping @MainActor @Sendable () async -> Void
+    ) async throws {
+      try await waitUntil { model.snapshot != nil }
       model.select(try #require(model.snapshot?.rows.first).id)
       try await waitUntil { model.body?.rich != nil }
       let message = try #require(model.open)
@@ -1567,18 +1622,12 @@
       await message.links.choosing?.value
       #expect(opened.withLock { $0 } == 1)
 
-      // No view takes part here, so only the inbox itself can end the check.
       await gmail.duringLocalReads {
-        await MainActor.run {
-          guard !left.withLock({ $0 }) else { return }
-          left.withLock { $0 = true }
-          switch departure {
-          case .search: inbox.search("another")
-          case .mailbox: inbox.go(.mailbox(worker.scope, folder: nil))
-          case .folder: model.readerCovered = true
-          case .closing: inbox.closeReader()
-          }
+        let first = left.withLock { left in
+          defer { left = true }
+          return !left
         }
+        if first { await leaving() }
       }
       message.links.proceed(to: 0, in: rich, with: open)
       await message.links.choosing?.value

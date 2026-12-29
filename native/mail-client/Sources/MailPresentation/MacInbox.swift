@@ -614,6 +614,8 @@
     /// checked then opens nothing.
     public func closeReader() { model.closeReader() }
 
+    public func forgetLinks() { model.forgetLinks() }
+
     /// Lets the window's notices outlive this inbox with the failures it reports.
     public func keepFailures() { model.keepFailures() }
 

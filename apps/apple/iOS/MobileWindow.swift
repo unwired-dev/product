@@ -13,7 +13,9 @@
   #if REGISTRATION
     /// OS callbacks can precede both the SwiftUI scene and account restoration.
     @Observable final class MobileInstallation {
-      private(set) var access = MobileSession.opening
+      private(set) var access = MobileSession.opening {
+        didSet { if !ready { scenes.hide() } }
+      }
       var state: SessionState? { access.state }
       var ready: Bool { state != nil }
       private(set) var runtime: RefreshCoordinator? {

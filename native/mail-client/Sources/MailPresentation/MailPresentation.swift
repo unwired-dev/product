@@ -232,7 +232,7 @@ import Observation
       if readerCovered {
         opening?.task?.cancel()
         opening?.due = false
-        thread.forEach { $0.links.clear() }
+        forgetLinks()
       } else {
         awaitChoice()
       }
@@ -548,6 +548,10 @@ import Observation
     stepped = []
     leaving?.stepped = false
   }
+
+  /// Ends every link choice in the Thread at once, when something hides or covers the reader. The
+  /// views may go only later, and a sheet leaves them in place.
+  func forgetLinks() { thread.forEach { $0.links.clear() } }
 
   /// Closes the reader for a page that covers the list. A failed save no longer opens its message
   /// again, because commands would then act on mail that nobody sees.

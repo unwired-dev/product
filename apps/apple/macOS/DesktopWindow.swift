@@ -30,7 +30,9 @@ import SwiftUI
   private var preservingPlace = false
   private var pendingMessage = false
   private var printing: MessagePrint?
-  var composer: ComposerModel?
+  var composer: ComposerModel? {
+    didSet { if composer != nil { inbox?.forgetLinks() } }
+  }
   var moveSelection: MailboxProjection.ID?
   /// The message whose Message Zoom panel is open.
   var zooming: MailboxProjection.ID?
