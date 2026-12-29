@@ -782,6 +782,8 @@ text equals the provider's preview, so neither a relaunch nor an evicted body ca
 download. A body that is already saved is used without a request.
 
 A step starts only while nobody waits for a body, and leaves two of the account's four loads free.
+It takes its turn among those loads before it takes the lane, so a synchronization never waits for
+the reads of other connections. A push continues these steps, but not a history pass that stopped.
 Opening the message that is being read waits for that read. The saved body leaves out Inline Images,
 and also the attachment list or invitation when those need a request of their own. Opening the
 message then asks the provider for the message again, to read what is missing.

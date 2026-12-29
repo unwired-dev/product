@@ -307,7 +307,7 @@ import Synchronization
     if case .push(let hint) = wake, result == .synchronized, active, !retired,
       let worker = all.first(where: { $0.scope.connection.id == route(hint) })
     {
-      observe(worker, [.backfill(worker.scope.connection.id)])
+      observe(worker, [.backfill(worker.scope.connection.id)], resuming: false)
     }
     return await finishWake(result)
   }
@@ -458,7 +458,8 @@ import Synchronization
   }
 
   private func observe(
-    _ worker: MailboxWorker, _ wanted: Set<Observer>? = nil, stepped: @escaping () -> Void = {}
+    _ worker: MailboxWorker, _ wanted: Set<Observer>? = nil, resuming: Bool = true,
+    stepped: @escaping () -> Void = {}
   ) {
     let id = worker.scope.connection.id
     if worker.imap != nil, wanted?.contains(.idle(id)) != false {
@@ -475,8 +476,9 @@ import Synchronization
     observe(.backfill(id), priority: .utility) { [weak self, retryDelay] in
       // One history step settles the status of a pass that stopped. Recent bodies then come before
       // the rest of the history, also when that pass stopped again.
-      var conflicts = 0, settled = false, history = true
-      self?.stoppedHistory.remove(.backfill(id))
+      var conflicts = 0, settled = false
+      if resuming { self?.stoppedHistory.remove(.backfill(id)) }
+      var history = self?.stoppedHistory.contains(.backfill(id)) != true
       while !Task.isCancelled {
         // New mail can need more history. It does not resume a pass that stopped.
         if let self, wakened.remove(.backfill(id)) != nil {

@@ -1795,8 +1795,8 @@ actor BodyReads {
   private var interactive = [String: Int]()
   private var waiting = [String: [CheckedContinuation<Void, Never>]]()
 
-  /// A `speculative` load starts only while nobody waits for a body, and leaves two of the
-  /// account's four slots free for an open.
+  /// A `speculative` load starts only while nobody waits for a body and its connection loads
+  /// nothing else, and leaves two of the account's four slots free for an open.
   func load<Value: Sendable>(
     _ scope: MailboxScope, speculative: Bool = false,
     operation: @Sendable () async throws -> Value
@@ -1812,7 +1812,7 @@ actor BodyReads {
     }
     func waits() -> Bool {
       let loads = active[account] ?? [:]
-      return loads[connection, default: 0] >= 2
+      return loads[connection, default: 0] >= (speculative ? 1 : 2)
         || loads.values.reduce(0, +) >= (speculative ? 2 : 4)
         || speculative && interactive[account] != nil
     }
@@ -1951,7 +1951,7 @@ actor ReadScheduler {
   }
 
   // Backfill follows a refresh without keeping it alive. A cancelled refresh did not fail.
-  private func afterRefresh() async throws {
+  func afterRefresh() async throws {
     while let work = current {
       let result = await work.task.result
       if !work.task.isCancelled { try result.get() }

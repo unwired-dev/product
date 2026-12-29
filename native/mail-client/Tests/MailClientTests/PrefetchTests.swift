@@ -504,6 +504,58 @@ import Testing
     #expect(await gmail.pages == pages)
   }
 
+  @Test(.hangLimit) @MainActor func aPushAfterTheLastStepResumesNoStoppedHistory() async throws {
+    let gmail = Gmail(count: 450)
+    // Only the newest message is recent.
+    for id in 1..<450 { await gmail.received(String(id), at: -40 * 86400) }
+    let worker = worker(gmail)
+    try await worker.refresh(allowBackfill: { false })
+    await gmail.failPage(.init(status: 503, body: ""))
+    let runtime = runtime(worker)
+    defer { runtime.retire() }
+    runtime.startDelivery()
+    runtime.observe()
+    try await waitUntil { await gmail.savedBodies["450"] != nil }
+    // Long enough for the steps to end.
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(await worker.reportedFailure == .unavailable)
+    let pages = await gmail.pages
+    await gmail.change(["451"], to: ["INBOX"], event: "messagesAdded")
+    #expect(await runtime.handleWake(.push("hint")) == .synchronized)
+    try await waitUntil { await gmail.savedBodies["451"] != nil }
+    // The fixed sleep only shows that nothing changes.
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(await gmail.pages == pages)
+  }
+
+  @Test(.hangLimit) func aSynchronizationWaitsForNoOtherConnection() async throws {
+    let gmail = Gmail(count: 1, account: "busy")
+    let worker = worker(gmail)
+    try await worker.refresh(allowBackfill: { false })
+    // Two other connections of the account read ahead.
+    let gate = Gate()
+    defer { gate.open() }
+    for _ in 0..<2 {
+      let scope = Gmail(count: 1, account: "busy").scope
+      Task {
+        try? await BodyReads.shared.load(scope, speculative: true) { try await gate.hold() }
+      }
+      await gate.entered()
+    }
+    let step = Task { try await worker.prefetchStep() }
+    defer { step.cancel() }
+    // Long enough for the step to reach the line it waits in.
+    try await Task.sleep(for: .milliseconds(50))
+    let earlier = await gmail.histories
+    let pull = Task { try await worker.refresh(allowBackfill: { false }) }
+    try await waitUntil { await gmail.histories > earlier }
+    try await pull.value
+    #expect(await gmail.bodiesRead.isEmpty)
+    gate.open()
+    #expect(try await step.value)
+    #expect(await gmail.bodiesRead == ["1"])
+  }
+
   @Test(.hangLimit) func mailThatAnotherProcessArchivedIsReadOnce() async throws {
     let gmail = Gmail(count: 1)
     let worker = worker(gmail)

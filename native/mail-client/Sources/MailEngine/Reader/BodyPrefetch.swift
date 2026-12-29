@@ -6,7 +6,12 @@ extension MailboxWorker {
   /// until the next synchronization. Throws when the provider refuses the sign-in.
   package func prefetchStep() async throws -> Bool {
     guard bodiesDue != nil, imap == nil, mailbox is any WritableBodyStore else { return false }
-    return try await reads.background(scope.account.id) { try await self.prefetch() }
+    // A synchronization waits for the lane, so the step takes its turn among the account's body
+    // reads first, and not while a synchronization would make it hold that turn.
+    try await reads.afterRefresh()
+    return try await BodyReads.shared.load(scope, speculative: true) {
+      try await self.reads.background(self.scope.account.id) { try await self.prefetch() }
+    }
   }
 
   // Works from the published mailbox. Reading the store asks Unwired's server about this device,
@@ -30,9 +35,7 @@ extension MailboxWorker {
       return false
     }
     do {
-      try await BodyReads.shared.load(scope, speculative: true) {
-        try await self.prefetch(next, at: instant, in: store)
-      }
+      try await prefetch(next, at: instant, in: store)
       prefetched += 1
       // An open search or folder reads its mail again, and so asks Unwired's server, each time.
       if prefetched.isMultiple(of: 20) { publishPreviews() }
