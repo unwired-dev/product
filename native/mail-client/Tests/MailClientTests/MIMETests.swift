@@ -589,6 +589,41 @@ func gmailOpensFilesBesideAnInvitationThatDoesNotLoad(calendar: String) async th
   #expect(saved.files == nil && saved.unconfirmed?.map(\.name) == ["plan.pdf"])
 }
 
+// #4732: a saved list, also an empty one, stops counting as complete when Gmail cannot list the
+// files, even if the message has no text or its other text does not load.
+@Test(
+  arguments: [("", "[]"), ("", savedNotes), (#""text":"Hi","#, savedNotes)],
+  ["interrupted", "unauthorized"])
+func gmailSaysThatFilesMayBeMissingWhenNothingElseLoads(
+  copy: (text: String, listed: String), failure: String
+) async throws {
+  let (text, listed) = copy
+  let store = Gmail(count: 1)
+  let worker = await store.worker()
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await snapshots.next()?.rows.first)
+  try await store.cache(
+    #"{"version":2,"id":"1",\#(text)"headers":{},"listed":\#(listed)}"#, id: "1",
+    protectedIDs: [], revision: store.read().revision)
+  let html = #"{"mimeType":"text/html","body":{"size":9,"attachmentId":"\#(failure)"}},"#
+  await store.supplyMessage(
+    """
+    {"id":"1","threadId":"1","payload":{"mimeType":"multipart/mixed","parts":[
+      \(text.isEmpty ? "" : html){"mimeType":"application/pdf","filename":"plan.pdf"},
+      {"mimeType":"text/calendar","body":{"size":9,"attachmentId":"\(failure)"}}
+    ]}}
+    """)
+  let reader = try await worker.presentation(row, in: inbox) { Transfer() }
+  #expect(reader.body.plainText == (text.isEmpty ? "" : "Hi") && reader.attachments.isEmpty)
+  #expect(
+    reader.attachmentListFailure
+      == (failure == "interrupted" ? .unavailable : .authorizationRequired))
+  let saved = try #require(CachedBody.decode(await store.savedBodies["1"], id: "1"))
+  #expect(saved.files == nil && saved.unconfirmed != nil)
+}
+
 // #4732: a retry that cannot list the files says nothing about the invitation, so the next open
 // reads the message again.
 @Test func gmailKeepsAnInvitationPendingWhenTheFilesCannotBeListed() async throws {

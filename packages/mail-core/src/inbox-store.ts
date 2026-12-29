@@ -2726,15 +2726,12 @@ export function createInboxStore(
     const payload = yield* boundedMessage(scope, document.id).pipe(
       Effect.flatMap(requireAttachments),
     );
-    // A list that was complete no longer is when the provider now names a file without its body.
-    const refreshes = needsAttachments || missesAttachments(payload);
-    const invitation = refreshes
-      ? yield* withInvitation(
-          scope,
-          { ...document, headers: responseHeadersOf(payload) },
-          payload,
-        )
-      : { document, authentication: false };
+    // Also a read for the images alone can find that the list lacks files.
+    const invitation = yield* withInvitation(
+      scope,
+      { ...document, headers: responseHeadersOf(payload) },
+      payload,
+    );
     const withList = invitation.document;
     if (!needsImages || invitation.authentication) {
       return {
@@ -2747,17 +2744,13 @@ export function createInboxStore(
       path: bodyParts(payload).path,
       references,
     });
-    return resolved.complete
-      ? {
-          document: { ...withList, images: resolved.images },
-          changed: true,
-          authentication: false,
-        }
-      : {
-          document: withList,
-          changed: refreshes,
-          authentication: resolved.authentication,
-        };
+    return {
+      document: resolved.complete
+        ? { ...withList, images: resolved.images }
+        : withList,
+      changed: true,
+      authentication: resolved.authentication,
+    };
   });
 
   const cachedDocument = Effect.fnUntraced(function* (

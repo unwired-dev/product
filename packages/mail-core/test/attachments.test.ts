@@ -252,6 +252,15 @@ describe('received attachments', () => {
       size: notesText.length,
     },
   ];
+  const bothFiles = [
+    ...savedNotes,
+    {
+      locator: '0.2',
+      name: 'attachment',
+      mimeType: 'text/calendar',
+      size: 15,
+    },
+  ];
   // Leaves out the body of the parts with this type.
   const withoutBody =
     (type: string, rest: object = {}) =>
@@ -281,21 +290,17 @@ describe('received attachments', () => {
       lists: { unconfirmed: savedNotes },
     },
     {
+      name: 'adds a file that an earlier list lacks when only images were missing',
+      copy: { html: '<img src="cid:logo">', headers: {}, attachments: [] },
+      reply: (body: string) => body,
+      lists: { listed: bothFiles },
+    },
+    {
       name: 'reads the invitation again when it did not load beside a list without headers',
       copy: { text: 'Hi', attachments: savedNotes },
       reply: (body: string) => body,
       // The earlier list lacks the invitation's own file.
-      lists: {
-        listed: [
-          ...savedNotes,
-          {
-            locator: '0.2',
-            name: 'attachment',
-            mimeType: 'text/calendar',
-            size: 15,
-          },
-        ],
-      },
+      lists: { listed: bothFiles },
     },
   ])('$name', async ({ copy, reply: change, lists }) => {
     expect.hasAssertions();

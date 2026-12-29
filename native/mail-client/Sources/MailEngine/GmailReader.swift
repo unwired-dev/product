@@ -233,14 +233,25 @@ struct GmailReader: Sendable {
       interruption = .unavailable
     } catch is MIMEFailure { interruption = .unavailable }
     let filesPending = interruption != nil
+    // The earlier copy must learn that its files may not be all of them, whatever else fails.
+    let outdatesList = filesPending && (saved?.files ?? saved?.unconfirmed) != nil
+    func alternative(_ type: String) async throws -> String? {
+      if interruption?.stopsOptionalReads == true { return nil }
+      do { return try await payload.text(type, fetch: fetch) } catch let failure as MailboxFailure
+        where outdatesList && (failure == .unavailable || failure.stopsOptionalReads)
+      {
+        interruption = failure
+        return nil
+      }
+    }
     var html = saved?.html, text = saved?.text
-    if html == nil { html = try await payload.text("text/html", fetch: fetch) }
-    if text == nil { text = try await payload.text("text/plain", fetch: fetch) }
+    if html == nil { html = try await alternative("text/html") }
+    if text == nil { text = try await alternative("text/plain") }
     var calendar: String?
-    var calendarPending = false
-    do { calendar = try await payload.text("text/calendar", fetch: fetch) } catch MailboxFailure
-      .unavailable
-    {
+    var calendarPending = interruption?.stopsOptionalReads == true
+    do {
+      if !calendarPending { calendar = try await payload.text("text/calendar", fetch: fetch) }
+    } catch MailboxFailure.unavailable {
       calendarPending = true
       interruption = .unavailable
     } catch let failure as MailboxFailure where failure.stopsOptionalReads {
@@ -277,9 +288,7 @@ struct GmailReader: Sendable {
     guard
       fallback.rich != nil || !fallback.plainText.isEmpty || calendar != nil
         || (!imagesPending && !images.admitted.isEmpty)
-        || (!filesPending && !files.isEmpty)
-        // The earlier copy must learn that its files may not be all of them.
-        || (filesPending && (saved?.files ?? saved?.unconfirmed)?.isEmpty == false)
+        || (!filesPending && !files.isEmpty) || outdatesList
     else { throw interruption ?? MailboxFailure.unavailable }
     // As in inbox-store.ts, missing images or attachment metadata allow a later
     // open to retry optional parts without losing the text on an offline restart.
