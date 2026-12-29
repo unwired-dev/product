@@ -236,7 +236,10 @@ extension EnvironmentValues {
       content
         // A touch also points at a link in the document, but it does not hover.
         .onContinuousHover {
-          if case .active(let point) = $0 { pointer = point } else { pointer = nil }
+          guard case .active(let point) = $0 else { return pointer = nil }
+          // A touch or a click can leave the link pointed at before the pointer comes back to it.
+          if pointer == nil { place = point }
+          pointer = point
         }
         .onChange(of: choice.pointed) { place = pointer }
         .overlay(alignment: .topLeading) {
