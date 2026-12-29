@@ -1,8 +1,11 @@
+import AppleAdapters
 import Foundation
-import MailDomain
+@testable import MailDomain
 @testable import MailEngine
 @testable import MailPresentation
 import MailScenarios
+@testable import PrivateInbox
+import Synchronization
 import Testing
 
 private let sender = Draft.Sender(
@@ -253,7 +256,6 @@ private let sender = Draft.Sender(
 
 #if os(macOS)
   import AppKit
-  @testable import PrivateInbox
   import SwiftUI
 
   @Test func pickedFilesRespectContainerAndReadThroughEOF() throws {
@@ -1443,6 +1445,59 @@ private let sender = Draft.Sender(
     #expect(vault.beforeForget == nil && first.closed)
   }
 
+  // The device locks while the encrypted store writes the first record. The app stops before the
+  // records can be read again.
+  @Test(.hangLimit) @MainActor func anUndoneEditIsNotOfferedAfterALockDuringItsFirstAutosave()
+    async throws
+  {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let device = LockableDevice()
+    let repository = try device.launch(directory)
+    repository.autosaveDelay = .seconds(600)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "default")
+    let window = try await repository.open(id: draft.id, profile: "default")
+
+    device.lock(afterWriting: directory.appending(path: "composer-recovery"))
+    try edit(window, "Undone")
+    try? await window.checkpoint()
+    #expect(device.locked)
+    device.locked = false
+    #expect(
+      try await device.launch(directory).recovered(profile: "default").map(\.subject)
+        == ["Undone"])
+    try edit(window, window.base.subject)
+    device.locked = true
+    await #expect(throws: SessionFailure.locked) { try await repository.vault.recoveries() }
+    try await window.close()
+    #expect(window.closed)
+
+    device.locked = false
+    #expect(try await device.launch(directory).recovered(profile: "default").isEmpty)
+  }
+
+  // Storage refuses to remove the record of an undone edit. The other window types the same text
+  // later, and storage refuses its record.
+  @Test(.hangLimit, arguments: [false, true]) @MainActor
+  func activationRemovesTheRecordOfAnUndoneEdit(shared: Bool) async throws {
+    let vault = DeliveryFixture()
+    let (_, first, second) = try await twoWindows(vault)
+    try edit(first, "Undone")
+    try await first.checkpoint()
+    vault.refuseForget = true
+    try edit(first, first.base.subject)
+    await #expect(throws: DraftFailure.unavailable) { try await first.checkpoint() }
+    vault.refuseForget = false
+    if shared {
+      vault.refusedTexts = ["Undone"]
+      try edit(second, "Undone")
+      try? await second.checkpoint()
+    }
+    try await retryAutosave(first)
+    #expect(try await recovered(vault) == (shared ? ["Undone"] : []))
+  }
+
   // The retry of an undone edit only cleans up. The other window has no record of the copy yet.
   @Test(.hangLimit) @MainActor func aRetryAfterAnUndoKeepsSharedTextFromBeforeAMove() async throws {
     let vault = DeliveryFixture()
@@ -2455,4 +2510,82 @@ private let sender = Draft.Sender(
   InterfaceCatalog(
     directory: URL(filePath: #filePath).deletingLastPathComponent()
       .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL)
+}
+
+/// A signed-in device whose Keychain and encrypted files lock together.
+private final class LockableDevice: DeviceKeychain.Store {
+  private struct State {
+    var items = [String: Data]()
+    var locked = false
+    var folder: URL?
+  }
+
+  private let state = Mutex(State())
+
+  var locked: Bool {
+    get { state.withLock { $0.locked } }
+    set { state.withLock { $0.locked = newValue } }
+  }
+
+  /// Locks once the folder has a file.
+  func lock(afterWriting folder: URL) { state.withLock { $0.folder = folder } }
+
+  private var available: Bool {
+    state.withLock { state in
+      if let folder = state.folder,
+        let files = try? FileManager.default.contentsOfDirectory(atPath: folder.path),
+        !files.isEmpty
+      {
+        state.folder = nil
+        state.locked = true
+      }
+      return !state.locked
+    }
+  }
+
+  @MainActor func launch(_ directory: URL) throws -> DraftRepository {
+    // Without a copy in memory, as on a locked iPhone.
+    let items = DeviceKeychain.Items(self, available: false)
+    let store = RegistrationStore(
+      keys: DeviceKeychain(service: "registration", items: items), deployment: "", clientID: "",
+      provider: NativeGoogleRegistrationProvider(clientID: "", presentation: { nil }),
+      mailCache: PrivateInboxStore(
+        directory: directory, service: "store", items: items,
+        protectedDataAvailable: { self.available }),
+      connect: { _, _, _ in throw RegistrationError.unavailable })
+    try store.save(
+      SavedRegistration(
+        deployment: "", clientID: "", deviceIdentifier: "device", subject: "subject",
+        identityCredential: Data(),
+        product: ProductRegistrationReceipt(
+          productAccountId: "account", trustedDeviceId: "device", trustedDeviceCredential: "")))
+    let account = MailboxScope.Account(id: "account")
+    return DraftRepository(
+      try AppleSession(SessionVault(store)).drafts(account: account), automaticSync: false)
+  }
+
+  private func withItems<T>(_ work: (inout [String: Data]) throws -> T) throws -> T {
+    try state.withLock { state in
+      guard !state.locked else { throw PrivateInboxError.locked }
+      return try work(&state.items)
+    }
+  }
+
+  func read(service: String, account: String) throws -> Data? {
+    try withItems { $0[service + "/" + account] }
+  }
+  func accounts(service: String) throws -> [String] { [] }
+  func insert(_ data: Data, service: String, account: String) throws {
+    try withItems { $0[service + "/" + account] = data }
+  }
+  func update(_ data: Data, service: String, account: String) throws -> Bool {
+    try withItems { items in
+      guard items[service + "/" + account] != nil else { return false }
+      items[service + "/" + account] = data
+      return true
+    }
+  }
+  func remove(service: String, account: String) throws {
+    try withItems { $0[service + "/" + account] = nil }
+  }
 }

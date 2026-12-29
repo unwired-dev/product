@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 // Unlike mailbox access, opening local Drafts does not need a live provider grant.
 // Invalidate the handle on replacement, removal or a change to Profile ownership.
@@ -231,15 +232,27 @@ import Foundation
     try await local { try $0.openCheckpoints(owner: $1) }
   }
 
+  /// Returns the token of a stored record also when the device locked before the reply. Without it,
+  /// the editor could not remove the record while the records cannot be read.
   public func journal(id: String, document: String, assets: [String]) async throws -> String {
-    try await local {
-      try $0.writeCheckpoint(owner: $1, id: id, document: document, assets: assets)
+    let written = Mutex<String?>(nil)
+    do {
+      return try await local { store, owner in
+        let token = try store.writeCheckpoint(
+          owner: owner, id: id, document: document, assets: assets)
+        written.withLock { $0 = token }
+        return token
+      }
+    } catch PrivateInboxError.locked {
+      guard let token = written.withLock({ $0 }) else { throw PrivateInboxError.locked }
+      return token
     }
   }
 
   public func forget(id: String, token: String) async throws {
     try await gate.perform {
-      try validate()
+      // The token names one record of this account, so a locked registration need not confirm it.
+      do { try validate() } catch PrivateInboxError.locked {}
       try await store.removeComposerRecovery(id: id, matching: token)
     }
   }

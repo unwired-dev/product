@@ -452,7 +452,7 @@ struct Recovery: Codable {
     }
   }
 
-  /// Tries again the autosaves that storage refused, in every open composer.
+  /// Tries again the autosaves and cleanups that storage refused, in every open composer.
   func retryAutosaves() {
     Task {
       for editor in await editorsToRetry() {

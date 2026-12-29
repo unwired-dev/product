@@ -102,12 +102,14 @@ public struct UnsavedDraft {
   /// The due autosave of an undone edit. It only cleans up.
   var cleanup: Task<Void, Never>? { closed || busy || changed ? nil : timer }
 
-  /// Takes the text of the editor. Returns whether this window has to retry its autosave.
+  /// Takes the text of the editor. Returns whether this window has to retry its autosave, or the
+  /// cleanup of an undone edit.
   func collectForRetry() -> Bool {
     let due = timer != nil
     hidesText = collectText?() == false
+    let hasRecord = !(checkpoints.isEmpty && found.isEmpty && unconfirmed.isEmpty)
     // A due autosave writes the collected text too.
-    guard !due, changed else { return false }
+    guard !due, changed || hasRecord else { return false }
     // Collected text is not new typing. The retry writes it.
     timer?.cancel()
     timer = nil
@@ -170,7 +172,7 @@ public struct UnsavedDraft {
     if changed {
       try? await clearCheckpoints(keeping: edit.id, retrying: retrying ? edit : nil)
     } else {
-      try await clearCheckpoints()
+      try await clearCheckpoints(retrying: retrying ? edit : nil)
     }
   }
 

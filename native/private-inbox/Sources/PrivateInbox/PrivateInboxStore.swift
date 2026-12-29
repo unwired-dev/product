@@ -241,6 +241,7 @@ public final class PrivateInboxStore: Sendable {
 
   init(
     directory: URL, service: String, attachments: URL? = nil,
+    items: DeviceKeychain.Items = .system,
     protectedDataAvailable: @escaping @Sendable () -> Bool,
     bodyLimit: Int = 500 * 1024 * 1024, attachmentLimit: Int = 250 * 1024 * 1024,
     remoteLimit: Int = 250 * 1024 * 1024, sync: @escaping @Sendable (URL) throws -> Void = fullSync
@@ -250,7 +251,7 @@ public final class PrivateInboxStore: Sendable {
     self.bodyLimit = bodyLimit
     self.attachmentLimit = attachmentLimit
     self.remoteLimit = remoteLimit
-    keychain = DeviceKeychain(service: service + ".database")
+    keychain = DeviceKeychain(service: service + ".database", items: items)
     self.protectedDataAvailable = protectedDataAvailable
     self.sync = sync
   }
