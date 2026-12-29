@@ -1668,19 +1668,49 @@ private let sender = Draft.Sender(
     #expect(vault.recovery.values.contains { $0.document.contains("Kept") })
   }
 
-  // The person typed the recorded text again while the retry read the records.
-  @Test(.hangLimit) @MainActor func aRetryDoesNotWriteTextThatWasReplacedMeanwhile() async throws {
+  enum Move: CaseIterable { case none, before, beforeAndRefused }
+
+  // The person types the recorded text again while the retry reads the records or writes.
+  @Test(.hangLimit, arguments: [false, true], Move.allCases) @MainActor
+  func aRetryKeepsTextThatIsRestoredMeanwhile(writing: Bool, move: Move) async throws {
     let vault = DeliveryFixture()
-    let (_, first, _) = try await twoWindows(vault)
+    let (repository, first, _) = try await twoWindows(vault)
     try edit(first, "Kept")
     try await first.checkpoint()
+    if move != .none { repository.follow(first.base, to: first.base.copyForConflict()) }
     vault.journalFailures = [SessionFailure.locked]
     try edit(first, "Temporary")
     try? await first.checkpoint()
-    vault.afterRecoveries = { try edit(first, "Kept") }
+    let restore = {
+      if move == .beforeAndRefused { vault.refusedTexts = ["Kept"] }
+      try edit(first, "Kept")
+    }
+    if writing { vault.beforeJournal = restore } else { vault.afterRecoveries = restore }
     try await retryAutosave(first)
-    #expect(vault.afterRecoveries == nil)
-    #expect(try await recovered(vault) == ["Kept"])
+    #expect(vault.beforeJournal == nil && vault.afterRecoveries == nil)
+    // Before the autosave of the restored text is due.
+    #expect(vault.recovery.values.contains { $0.document.contains("Kept") })
+  }
+
+  // The editor can report its text only when the retry reads the records. That is no new typing.
+  @Test(.hangLimit) @MainActor func lateEditorTextLeavesTheRecordOfAnotherWindow() async throws {
+    let vault = DeliveryFixture()
+    let (_, first, second) = try await twoWindows(vault)
+    try edit(first, "Unique")
+    try await first.checkpoint()
+    vault.journalFailures = [SessionFailure.locked]
+    try edit(second, "Refused")
+    try? await second.checkpoint()
+    var reports = false
+    second.collectText = {
+      reports && (second.value.subject == "Late" || (try? edit(second, "Late")) != nil)
+    }
+    vault.afterRecoveries = { reports = true }
+    try await retryAutosave(second)
+    #expect(second.value.subject == "Late")
+    // Longer than an autosave takes.
+    try await Task.sleep(for: .seconds(2.5))
+    #expect(try await recovered(vault) == ["Unique"])
   }
 
   // New typing has its own autosave, which may replace the record of another window.

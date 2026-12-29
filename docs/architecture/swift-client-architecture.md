@@ -1600,17 +1600,19 @@ open editor before the first of them writes. Typing after that has its own
 autosave, so the retry of that window gives way. Before a retry replaces or
 removes a record, it asks its own editor and the other editors of the Draft
 again, because the person can type and a window can open meanwhile. An editor
-that cannot report its text then, for example during a Save, keeps the record. A
-retry has no new typing, so it writes only when the Draft has no recovery record
-or that record is the window's own. It leaves its own record alone while another
-open window of the Draft has typed the same text, also after a move to a
-conflict copy. When storage keeps a record but its reply is lost, the window
-looks for that record before its next write, Save or Close. It removes the
-record afterwards, or leaves it to another open window with the same unsaved
-text. Restore keeps the original editing base. Save returns the acknowledged
-file revision and the actual stored Draft, including its new identity on
-conflict. On Undo or Close, only a window holding the same unsaved correction
-keeps its checkpoint. An unchanged window cannot keep an undone edit
+that cannot report its text then, for example during a Save, keeps the record.
+Text that an editor reports only then is not new typing and follows the rules of
+a retry. When the person types while a retry writes, the window writes the new
+text right after it. A retry has no new typing, so it writes only when the Draft
+has no recovery record or that record is the window's own. It leaves its own
+record alone while another open window of the Draft has typed the same text,
+also after a move to a conflict copy. When storage keeps a record but its reply
+is lost, the window looks for that record before its next write, Save or Close.
+It removes the record afterwards, or leaves it to another open window with the
+same unsaved text. Restore keeps the original editing base. Save returns the
+acknowledged file revision and the actual stored Draft, including its new
+identity on conflict. On Undo or Close, only a window holding the same unsaved
+correction keeps its checkpoint. An unchanged window cannot keep an undone edit
 recoverable. A Save records the digest of the encrypted checkpoint it consumed
 in the local file revision. This keeps a committed conflict from resurfacing
 after a crash and leaves another window’s newer checkpoint alone. Retry an
