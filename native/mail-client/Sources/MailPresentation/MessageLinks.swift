@@ -144,12 +144,12 @@ extension EnvironmentValues {
     get { link != nil }
     set { if !newValue { link = nil } }
   }
-  /// Whether the reader still shows the document that the link belongs to, on or near the screen.
+  /// Whether the reader still shows the document that the link belongs to.
   var isCurrent: Bool { link.map { shows($0.rich, of: $0.reader) } ?? false }
 
   // One reader can replace its document, when the images shown together leave more or less room.
   private func shows(_ rich: ReaderBody.Rich, of reader: MessageReader) -> Bool {
-    guard let message, message.near, !message.fallback else { return false }
+    guard let message, message.visible, !message.fallback else { return false }
     return message.presentation === reader && message.body?.rich?.document == rich.document
   }
 
@@ -325,6 +325,8 @@ struct LinkDetails: ViewModifier {
       #else
         .modifier(PointerTag(choice: choice, colors: colors))
       #endif
+      // Another message, Drafts or the Outbox can take the reader's place.
+      .onDisappear(perform: choice.clear)
       // Behind the message, so that the alert's tint does not reach its content.
       .background {
         #if os(macOS)

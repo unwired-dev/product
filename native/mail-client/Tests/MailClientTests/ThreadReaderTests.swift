@@ -1426,16 +1426,38 @@
       message.links.choose(0, in: rich, displaying: images, with: open)
       await message.links.choosing?.value
       #expect(opened.withLock { $0 } == 1)
+      for distance in [ThreadMessage.Distance.near, .away] {
+        await gmail.beforeRead {
+          await MainActor.run {
+            model.approach(message, to: distance)
+            model.approach(message, to: .visible)
+          }
+        }
+        message.links.choose(0, in: rich, displaying: images, with: open)
+        await message.links.choosing?.value
+        #expect(opened.withLock { $0 } == 1)
+        // Copy Link and Proceed check the link again too.
+        #expect(await message.links.inspect(0, in: rich) == nil)
+      }
+
+      // Drafts can take the reader's place, and give it back.
+      let covered = NSHostingView(rootView: AnyView(linked(message)))
+      let window = NSWindow(
+        contentRect: CGRect(x: 0, y: 0, width: 300, height: 200), styleMask: .borderless,
+        backing: .buffered, defer: false)
+      window.isReleasedWhenClosed = false
+      window.contentView = covered
+      window.orderFrontRegardless()
+      defer { window.close() }
+      covered.layoutSubtreeIfNeeded()
       await gmail.beforeRead {
         await MainActor.run {
-          model.approach(message, to: .away)
-          model.approach(message, to: .visible)
+          covered.rootView = AnyView(Text(verbatim: "Drafts"))
+          covered.layoutSubtreeIfNeeded()
+          covered.rootView = AnyView(linked(message))
+          covered.layoutSubtreeIfNeeded()
         }
       }
-      message.links.choose(0, in: rich, displaying: images, with: open)
-      await message.links.choosing?.value
-      #expect(opened.withLock { $0 } == 1)
-      // Copy Link and Proceed check the link again too.
       #expect(await message.links.inspect(0, in: rich) == nil)
 
       // It can also stay away.
@@ -1472,6 +1494,10 @@
       await gmail.failReads(false)
       #expect(await message.links.inspect(0, in: rich) == nil)
       #expect(message.readings == 2 && message.body?.rich != nil)
+    }
+
+    @MainActor private func linked(_ message: ThreadMessage) -> some View {
+      Color.clear.modifier(LinkDetails(choice: message.links, catalog: .init()))
     }
 
     // A message gives up its reader away from the screen, but not what its opening transferred.

@@ -725,10 +725,8 @@ import Observation
   /// Reads a message's body once it comes near the screen, again if it rested meanwhile.
   func approach(_ message: ThreadMessage, to distance: ThreadMessage.Distance) {
     let near = distance != .away
-    if message.near != near {
-      message.near = near
-      if !near { message.links.clear() }
-    }
+    if message.near != near { message.near = near }
+    if message.visible, distance != .visible { message.links.clear() }
     message.visible = distance == .visible
     if message !== open {
       if !near {
@@ -1242,7 +1240,7 @@ import Observation
   nonisolated enum Distance { case visible, near, away }
   /// Whether the message is on the screen or within one screen of it.
   fileprivate(set) var near = false
-  @ObservationIgnored fileprivate var visible = false
+  @ObservationIgnored fileprivate(set) var visible = false
   /// Whether the reader shows the plain text, because the document could not be shown.
   var fallback = false
   let viewport = DocumentViewport()
