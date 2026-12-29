@@ -108,6 +108,8 @@ const folderMessagesPath =
 const graphSize = (attachment: SyntheticGraphAttachment) =>
   attachment.bytes.length + 120;
 
+const skipped = (url: URL) => Number(url.searchParams.get('$skip') ?? 0);
+
 export function createSyntheticGraph({
   address = 'casey@example.invalid',
   messages: count = 0,
@@ -273,6 +275,10 @@ export function createSyntheticGraph({
   // Graph does not count inline attachments.
   const hasAttachments = ({ attachments }: SyntheticGraphMessage) =>
     attachments.some(({ isInline }) => isInline !== true);
+  const draftStatus = (url: URL, message: SyntheticGraphMessage) =>
+    url.searchParams.get('$select')?.split(',').includes('isDraft') === true
+      ? { isDraft: message.isDraft ?? false }
+      : {};
   // A listed message with what else `url` selects; Graph names each only when asked.
   const selected = (url: URL, message: SyntheticGraphMessage) => {
     const fields = url.searchParams.get('$select')?.split(',') ?? [];
@@ -296,9 +302,7 @@ export function createSyntheticGraph({
                 : new Date(message.sentAt).toISOString(),
           }
         : {}),
-      ...(fields.includes('isDraft')
-        ? { isDraft: message.isDraft ?? false }
-        : {}),
+      ...draftStatus(url, message),
       ...(fields.includes('hasAttachments')
         ? { hasAttachments: hasAttachments(message) }
         : {}),
@@ -388,7 +392,7 @@ export function createSyntheticGraph({
     categories,
   });
   const message = (url: URL, id: string, path: readonly string[]) => {
-    const offset = Number(url.searchParams.get('$skip') ?? 0);
+    const offset = skipped(url);
     const found = messages.get(id);
     if (found === undefined) {
       return notFound();
@@ -435,9 +439,7 @@ export function createSyntheticGraph({
         internetMessageId: found.internetMessageId ?? `<${id}@example.invalid>`,
         internetMessageHeaders: found.headers,
         hasAttachments: hasAttachments(found),
-        ...(url.searchParams.get('$select')?.split(',').includes('isDraft')
-          ? { isDraft: found.isDraft ?? false }
-          : {}),
+        ...draftStatus(url, found),
       });
     }
     if (path.length === 1) {

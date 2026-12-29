@@ -102,10 +102,7 @@ extension MailboxWorker {
   ) async throws -> BodyAhead {
     let saved = CachedBody.decode(
       try await (mailbox as? any MailExportSource)?.exportBody(id: message.id), id: message.id
-    ).flatMap {
-      // An older copy does not say whether it was a draft, but only received mail has this header.
-      graph == nil || $0.draft == false || $0.draft == nil && $0.headers?.from != nil ? $0 : nil
-    }
+    ).flatMap { graph == nil || $0.draft == false ? $0 : nil }
     var ahead: BodyAhead
     var whole = true
     if let saved {

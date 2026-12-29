@@ -65,7 +65,7 @@ private struct Manifest: Decodable {
       ("work@example.test", await read())
     }
 
-    func exportBody(id: String) -> String? { body(id: id, readOnly: true) }
+    func exportBody(id: String) async -> String? { await bodyBeforeSave(id) }
   }
 
   extension IMAPFixture: MailExportSource {
