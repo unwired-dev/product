@@ -926,8 +926,15 @@ extension PrivateInboxTests {
   #expect(try saved().access == .verified)
   #expect(restored.access(try saved()) == .authorizationRequired)
 
-  // Signing in again answers the refusal, although the message waits for the person's retry.
+  // A new permission that still cannot send does not answer the refusal.
   _ = try await session.authorize(.microsoft, connection: id)
+  #expect(try saved().access == .verified)
+  #expect(restored.access(try saved()) == .authorizationRequired)
+
+  // One that can does, also when the person chose the account in Add a Mailbox, although the
+  // message waits for the person's retry.
+  microsoft.scopes.insert("https://graph.microsoft.com/Mail.Send")
+  _ = try await session.authorize(.microsoft)
   #expect(restored.access(try saved()) == .verified)
   #expect(try await restored.outbox.list(profile: "default").map(\.problem) == [.authorization])
 
@@ -938,6 +945,31 @@ extension PrivateInboxTests {
   defer { cold.retire() }
   await cold.resumeDelivery(foreground: true)
   #expect(cold.access(try saved()) == .verified)
+
+  // Microsoft refuses what a retried message was sent with after the person signed in again.
+  microsoft.duringGraph = {
+    microsoft.duringGraph = nil
+    await #expect(throws: Never.self) {
+      _ = try await relaunched.authorize(.microsoft, connection: id)
+    }
+  }
+  func retry() async throws {
+    let refused = try #require(try await cold.outbox.list(profile: "default").first)
+    let edited = try await cold.outbox.undo(refused, profile: "default")
+    let resent = try #require(
+      try await cold.drafts.list(profile: "default").first { $0.draft == edited })
+    _ = try await cold.outbox.admit(resent, profile: "default")
+    try await expireUndoDelay(adapter.drafts(account: account))
+    await cold.resumeDelivery(foreground: true)
+  }
+  try await retry()
+  #expect(microsoft.duringGraph == nil)
+  #expect(try await cold.outbox.list(profile: "default").map(\.problem) == [.authorization])
+  #expect(cold.access(try saved()) == .verified)
+
+  // The next retry is sent with the new permission, so its refusal counts.
+  try await retry()
+  #expect(cold.access(try saved()) == .authorizationRequired)
 }
 
 @MainActor private func deliveryRuntime(

@@ -300,9 +300,8 @@ extension IMAPLogin {
     _ provider: ConsentProvider, connection: MailboxScope.Connection.ID? = nil,
     chooseAccount: Bool = false
   ) async throws -> SessionState {
-    if connection != nil, case .account(let current) = try? vault.state() {
-      await readRefusals(current.account)
-    }
+    // Without a connection, the person can still choose a connected mailbox's account.
+    if case .account(let current) = try? vault.state() { await readRefusals(current.account) }
     return try await perform { state in
       guard case .account(let account) = state, !account.pendingDevice else {
         throw SessionFailure.unavailable
@@ -327,7 +326,10 @@ extension IMAPLogin {
     suggest: Bool
   ) async throws -> SessionState {
     do {
-      try await vault.consent(provider, connection: connection, suggest: suggest)
+      // A permission that still cannot send leaves the refusals of messages unanswered.
+      if let sender = try await vault.consent(provider, connection: connection, suggest: suggest) {
+        refusals.answer(sender)
+      }
     } catch let failure as SessionFailure {
       guard
         !account.mailboxes.contains(where: {
@@ -343,7 +345,6 @@ extension IMAPLogin {
       }
       return try vault.state()
     }
-    if let connection { refusals.answer(connection) }
     return try await synchronizeIfAvailable()
   }
 

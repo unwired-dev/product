@@ -545,7 +545,9 @@ adds what synchronization and the Outbox learned since, so Email Accounts reads 
 `SessionCoordinator.refusals` keeps which messages a provider refused for the mailbox's
 permission or password and which of them signing in again answered, because runtimes come and go
 while the account stays. A restoration checks only reading, so a Microsoft 365 permission that can
-read but not send still needs sign-in. The end of the account clears it.
+read but not send still needs sign-in, also when signing in again grants no more than that. A
+message that was being sent meanwhile was sent with the old permission, so its refusal is answered
+too. The end of the account clears it.
 The login is refused unless the saved mailbox still equals the `IMAPRepair` the form showed.
 On Mac, **Sign In…** beside a Gmail or Microsoft 365 mailbox asks its provider for permission
 again. [MailboxSignIn](../../apps/apple/macOS/MailboxSignIn.swift) runs both for every window.

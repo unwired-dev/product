@@ -182,12 +182,12 @@ import PrivateInbox
 
   public func consent(
     _ provider: ConsentProvider, connection: MailboxScope.Connection.ID?, suggest: Bool
-  ) async throws {
+  ) async throws -> MailboxScope.Connection.ID? {
     try await run {
       try await vault.consent(
         provider == .gmail ? .gmail : .microsoftGraph,
         connection: connection?.rawValue, suggest: suggest)
-    }
+    }.flatMap(MailboxScope.Connection.ID.init(rawValue:))
   }
   public func verify(_ mailbox: SessionMailbox) async throws {
     try await run { try await vault.verify(mailbox.id.rawValue) }

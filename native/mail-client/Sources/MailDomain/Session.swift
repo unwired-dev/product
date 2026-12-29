@@ -82,9 +82,10 @@ public enum SessionState: Sendable, Equatable {
   func switchIdentity() async throws
   func requestLink(_ other: ProductProvider) async throws -> Bool
   func completeLink() async throws
+  /// Returns the connection that got the permission, or nil when it can read but not send.
   func consent(
     _ provider: ConsentProvider, connection: MailboxScope.Connection.ID?, suggest: Bool
-  ) async throws
+  ) async throws -> MailboxScope.Connection.ID?
   func verify(_ mailbox: SessionMailbox) async throws
   func mark(_ mailbox: SessionMailbox, offline: Bool) throws
   func pauseSetup(_ reason: String) throws
