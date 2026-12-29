@@ -446,7 +446,7 @@
   },
   {
     "href": "https://shop.example/",
-    "label": "Compare (shop.example/a),(bank.example/b)",
+    "label": "Compare (https://shop.example/a),(https://bank.example/b)",
     "differs": true
   },
   {
@@ -482,6 +482,31 @@
   {
     "href": "https://shop.example/",
     "label": "https://shop.example/a_(b),c/bank.example",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Compare <shop.example/a>,<bank.example/b>",
+    "differs": true
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "bank.zip/files/report(2025)(final).pdf",
+    "differs": true
+  },
+  {
+    "href": "https://api.example/Users?$filter=endswith(mail,'bank.example')",
+    "label": "https://api.example/Users?$filter=endswith(mail,'bank.example')",
+    "differs": false
+  },
+  {
+    "href": "https://api.example/?sites=https://shop.example,https://bank.example",
+    "label": "https://api.example/?sites=https://shop.example,https://bank.example",
+    "differs": false
+  },
+  {
+    "href": "https://api.example/?in=('https://shop.example','https://bank.example')",
+    "label": "https://api.example/?in=('https://shop.example','https://bank.example')",
     "differs": false
   }
 ]

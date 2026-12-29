@@ -85,17 +85,18 @@ const wording = (host: string, tail: string, alone: boolean) =>
         (tail === '' && /^[\d.]+$/u.test(host)) ||
         /\p{Ll}\.(?!X[Nn]--)\p{Lu}[^.]*$/u.test(host))));
 
-const labelAddresses = (text: string) => {
+const labelAddresses = (text: string, href: string) => {
   // Invisible characters, such as soft hyphens and emoji variation selectors, do not divide the
   // address that a person reads. An emoji made from a digit or letter, "1️⃣" or "ℹ️", does. An
   // address with a scheme keeps its emoji, because a "#" in one can start the fragment, and its
   // joiners, which Persian and Indic domains can contain. A closing mark or separator directly
-  // before an opening mark or a scheme ends an address, as in "<https://a.example/b>,<c.example>".
+  // before a scheme or "<" ends an address, as in "<https://a.example/b>,<c.example>", unless the
+  // label is the destination itself, whose query can hold other addresses.
   const label = text
     .replaceAll(/(?![\u200C\u200D])\p{Cf}/gu, '')
     .replaceAll(
-      /(?!\]\[)[)\]}>"'’”»,;|](?=[([{<"'‘“«]|https?:[/\\]{2})/giu,
-      '$& ',
+      /[)\]}>,;|](?=[([{"'‘“«]?https?:[/\\]{2}|<)/giu,
+      text.trim() === href.trim() ? '$&' : '$& ',
     )
     .replaceAll(
       /(?<full>https?:[/\\]{2}\S*)|(?<emoji>[\d#*]\uFE0F?\u20E3|\u2139\uFE0F)|\u200C|\u200D|[\uFE00-\uFE0F]/giu,
@@ -262,7 +263,9 @@ export function inspectLink(
   if (address === undefined) {
     return reasons;
   }
-  if (labelAddresses(text).some((shown) => elsewhere(shown, address.host))) {
+  if (
+    labelAddresses(text, href).some((shown) => elsewhere(shown, address.host))
+  ) {
     reasons.push(linkWarnings.text);
   }
   if (/^\s*https:\/\//iu.test(text) && address.scheme === 'http') {

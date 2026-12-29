@@ -1509,9 +1509,10 @@ Displayed web addresses with an explicit HTTP or HTTPS scheme, bare domains,
 dotted-quad IPv4 addresses and bracketed IPv6 addresses participate in the host
 comparison, including an optional port, path, query or fragment. Each address in
 a longer label participates, so "Open bank.example" on a web link to another site
-is flagged like "bank.example". A closing mark or separator directly before an
-opening mark or a scheme divides two addresses, as in
-"<https://shop.example/a>,<https://bank.example/b>".
+is flagged like "bank.example". A closing mark or separator directly before a
+scheme or "<" divides two addresses, as in
+"<https://shop.example/a>,<https://bank.example/b>", unless the label is the
+destination itself, whose query can hold other addresses.
 A `mailto:` or `tel:` link has no host to compare.
 Without a scheme or `www.`, these are wording rather than addresses:
 
