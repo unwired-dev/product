@@ -653,5 +653,50 @@
     "href": "https://xn--1-rmbm.gr/",
     "label": "ΟΣ1.gr",
     "differs": false
+  },
+  {
+    "href": "https://xn--mgbacg1m8w.example/",
+    "label": "کتاب‌ها.example",
+    "differs": true
+  },
+  {
+    "href": "https://xn--mgbacg1m8wy53l.example/",
+    "label": "Open کتاب‌ها.example",
+    "differs": false
+  },
+  {
+    "href": "https://کتابها.example/",
+    "label": "کتاب‌ها.example",
+    "differs": true
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Open bank.exam‌ple",
+    "differs": true
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Contact first.la‌st@bank.example",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Write to \"first.last name\"@کتاب‌ها.example",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Open bank.x‌n--p1ai",
+    "differs": true
+  },
+  {
+    "href": "https://xn--mgbacg1m8wy53l.example/",
+    "label": "کتابㅤها.example",
+    "differs": true
+  },
+  {
+    "href": "https://xn--mgbacg1m8w.example/",
+    "label": "کتاب️‌ها.example",
+    "differs": true
   }
 ]

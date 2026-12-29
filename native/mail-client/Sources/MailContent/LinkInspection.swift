@@ -51,15 +51,20 @@ private func labelAddresses(_ text: String) -> [String] {
   // Invisible characters, such as soft hyphens and emoji variation selectors, do not divide the
   // address that a person reads. An emoji made from a digit or letter, "1️⃣" or "ℹ️", does. An
   // address with a scheme keeps its emoji, because a "#" in one can start the fragment, and its
-  // joiners, which Persian and Indic domains can contain.
+  // joiners, which Persian and Indic domains can contain. In any other address, a
+  // non-joiner between letters outside a to z makes another domain: U+3164, an invisible
+  // letter that domains ignore, takes its place until the label is divided.
   let visible = text.unicodeScalars.filter {
-    $0.properties.generalCategory != .format || $0.properties.isJoinControl
+    ($0.properties.generalCategory != .format || $0.properties.isJoinControl) && $0 != "\u{3164}"
   }
   let emoji =
-    #/(?i)(https?:[\/\\]{2}\S*)|([0-9\#*]\u{FE0F}?\u{20E3}|\u{2139}\u{FE0F})|[\u{200C}\u{200D}\u{FE00}-\u{FE0F}]/#
+    #/(?i)(https?:[\/\\]{2}\S*)|([0-9\#*]\u{FE0F}?\u{20E3}|\u{2139}\u{FE0F})|((?![a-z])\p{L})[\u{FE00}-\u{FE0F}]*\u{200C}(?=[\u{FE00}-\u{FE0F}]*(?![a-z])\p{L})|[\u{200C}\u{200D}\u{FE00}-\u{FE0F}]/#
     .matchingSemantics(.unicodeScalar)
   let label = String(String.UnicodeScalarView(visible))
-    .replacing(emoji) { $0.output.1 ?? ($0.output.2 == nil ? "" : "•") }
+    .replacing(emoji) { match in
+      match.output.1.map(String.init) ?? match.output.3.map { "\($0)\u{3164}" }
+        ?? (match.output.2 == nil ? "" : "•")
+    }
     .trimmingCharacters(in: .whitespacesAndNewlines)
   // The other alternatives pass over other runs of text, such as an email address or a file path.
   let address =
@@ -97,7 +102,7 @@ private func labelAddresses(_ text: String) -> [String] {
     guard let host = match.host, let tail = match.tail, !isWording(host, tail: tail) else {
       return nil
     }
-    return "https://\(host)\(tail)"
+    return "https://\(host.replacing("\u{3164}", with: "\u{200C}"))\(tail)"
   }
 }
 

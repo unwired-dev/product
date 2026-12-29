@@ -94,13 +94,25 @@ const labelAddresses = (text: string) => {
   // Invisible characters, such as soft hyphens and emoji variation selectors, do not divide the
   // address that a person reads. An emoji made from a digit or letter, "1️⃣" or "ℹ️", does. An
   // address with a scheme keeps its emoji, because a "#" in one can start the fragment, and its
-  // joiners, which Persian and Indic domains can contain.
+  // joiners, which Persian and Indic domains can contain. In any other address, a
+  // non-joiner between letters outside a to z makes another domain: U+3164, an invisible
+  // letter that domains ignore, takes its place until the label is divided.
   const label = text
-    .replaceAll(/(?![\u200C\u200D])\p{Cf}/gu, '')
+    .replaceAll(/(?![\u200C\u200D])\p{Cf}|\u3164/gu, '')
     .replaceAll(
-      /(?<full>https?:[/\\]{2}\S*)|(?<emoji>[\d#*]\uFE0F?\u20E3|\u2139\uFE0F)|\u200C|\u200D|[\uFE00-\uFE0F]/giu,
-      (_, full?: string, emoji?: string) =>
-        full ?? (emoji === undefined ? '' : '•'),
+      /(?<full>https?:[/\\]{2}\S*)|(?<emoji>[\d#*]\uFE0F?\u20E3|\u2139\uFE0F)|(?![a-z])\p{L}[\uFE00-\uFE0F]*\u200C(?=[\uFE00-\uFE0F]*(?![a-z])\p{L})|\u200C|\u200D|[\uFE00-\uFE0F]/giu,
+      (match, full?: string, emoji?: string) => {
+        if (emoji !== undefined) {
+          return '•';
+        }
+        // A non-joiner that makes another domain matches with the letter before it.
+        return (
+          full ??
+          (match.length > 1
+            ? match.replace(/[\uFE00-\uFE0F]*\u200C/u, '\u3164')
+            : '')
+        );
+      },
     )
     .trim();
   // Punctuation around an address, as in "(bank.zip)", is not another word.
@@ -121,7 +133,7 @@ const labelAddresses = (text: string) => {
       }
       return host === '' || wording(host, tail, alone)
         ? []
-        : [`https://${host}${tail}`];
+        : [`https://${host.replaceAll('\u3164', '\u200C')}${tail}`];
     },
   );
 };
