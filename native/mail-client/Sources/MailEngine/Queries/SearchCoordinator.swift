@@ -481,6 +481,15 @@ public actor SearchCoordinator {
     try await read(id) { try await $0.text($1, in: $2, retrying: retrying) }
   }
 
+  /// Whether this window is about to list `row` from a later change. It reads and publishes nothing:
+  /// a snapshot would make a search ask the backend, which must not learn that a link was used.
+  package func follows(_ row: MailboxProjection.Row) async -> Bool {
+    guard let revision = row.readerRevision, let source = sources[row.id.thread.scope] else {
+      return false
+    }
+    return await source.worker.published(after: revision)
+  }
+
   // A local commit can invalidate a reader request before its snapshot reaches the window.
   // An expunged IMAP message also reports invalidation, even with no new local revision.
   package func refreshIfSuperseded(_ row: MailboxProjection.Row) async -> Bool {

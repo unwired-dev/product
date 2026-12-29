@@ -219,6 +219,19 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
     deviceChecks += 1
     try await onRead?()
     if unreadable { throw .unavailable }
+    return try await saved()
+  }
+  /// Still answers while `failReads` holds, as this device's own files do.
+  func readLocally() async throws(MailboxFailure) -> MailboxDocument {
+    try await onRead?()
+    let document = try await saved()
+    await onLocalRead?()
+    return document
+  }
+  // Runs when a local read already holds its document.
+  private var onLocalRead: (@Sendable () async -> Void)?
+  func duringLocalReads(_ action: (@Sendable () async -> Void)?) { onLocalRead = action }
+  private func saved() async throws(MailboxFailure) -> MailboxDocument {
     let document = try stored()
     let action = onceRead
     onceRead = nil
@@ -270,6 +283,7 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   func duringCommit(_ action: @Sendable @escaping () async -> Void) { onCommit = action }
   private var onCommitReply: (@Sendable () async -> Void)?
   func beforeCommitReply(_ action: @Sendable @escaping () async -> Void) { onCommitReply = action }
+  func saveElsewhere() { revision += 1 }
 
   func commit(document: String, expectedRevision: MailboxRevision) async throws(MailboxFailure)
     -> MailboxRevision

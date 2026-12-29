@@ -620,7 +620,12 @@ actor ICloudSource: IMAPTransport, GmailHistoryStore, IMAPBodyStore, MessageSour
     scope = server.scope
   }
 
-  func read() async -> MailboxDocument { await server.read() }
+  private(set) var backendChecks = 0
+  func read() async -> MailboxDocument {
+    backendChecks += 1
+    return await server.read()
+  }
+  func readLocally() async -> MailboxDocument { await server.read() }
   func commit(document: String, expectedRevision: MailboxRevision) async throws(MailboxFailure)
     -> MailboxRevision
   {

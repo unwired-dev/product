@@ -1226,9 +1226,10 @@ private actor Transfer: RemoteImages {
   _ = await requests.next()
   await transport.respond(data)
   #expect(try await retry.value?.width == 2)
-  #expect(try await reader.inspectLink(at: 1).warnings == [.text])
-  await reader.configure(device: .never)
+  // An image that was handed over can still be decoding, with its description on the screen.
   #expect(try await reader.inspectLink(at: 1).warnings.isEmpty)
+  #expect(try await reader.inspectLink(at: 1, displaying: [0]).warnings == [.text])
+  await reader.configure(device: .never)
   await reader.close()
   await #expect(throws: MailboxFailure.invalidated) { _ = try await reader.inspectLink(at: 0) }
 }

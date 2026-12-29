@@ -114,6 +114,7 @@ struct ThreadMessageView<Document: View>: View {
         }
       }
     #endif
+    .modifier(LinkDetails(choice: message.links, catalog: catalog))
   }
 
   private func hold(_ distance: CGFloat) { message.viewport.hold?(distance) }
@@ -294,9 +295,14 @@ struct ThreadMessageView<Document: View>: View {
     return render(rich, $message.fallback)
       .opacity(viewport.height == nil ? 0 : 1)
       .environment(\.documentViewport, viewport)
+      .environment(\.linkChoice, message.links)
       .environment(\.receivedMessageScale, CGFloat(zoom.percent) / 100)
       .environment(\.remoteImageAccess, model.remoteImages(for: message))
       .environment(\.remoteImageLabel, catalog.text("messageBody.imageNotLoaded"))
+      .environment(\.openLinkLabel, catalog.text("messageBody.openLink"))
+      #if os(iOS)
+        .environment(\.copyLinkLabel, catalog.text("messageBody.copyLink"))
+      #endif
       .onGeometryChange(for: ClosedRange<CGFloat>.self) { proxy in
         let screen = proxy.bounds(of: .scrollView(axis: .vertical)) ?? .zero
         return screen.minY...screen.maxY

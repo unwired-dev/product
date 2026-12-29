@@ -8,7 +8,12 @@ import Observation
 @MainActor @Observable final class MacRuntime {
   static let shared = MacRuntime()
   private init() {}
-  private(set) var mail: MacMail?
+  private(set) var mail: MacMail? {
+    // Each window follows only once SwiftUI tells it. Until then its reader must open no link.
+    willSet {
+      if newValue !== mail { UnwiredMac.shared.windows.forEach { $0.inbox?.closeReader() } }
+    }
+  }
 
   #if PILOT_TESTING
     @ObservationIgnored private var bootstrap: Task<Void, Never>?

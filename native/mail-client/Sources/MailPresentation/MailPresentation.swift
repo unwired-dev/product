@@ -40,6 +40,8 @@ import Observation
   private(set) var thread = [ThreadMessage]()
   @ObservationIgnored let images = SharedImageBudget()
   @ObservationIgnored private var following: Task<Void, Never>?
+  /// The link last chosen in this window. A newer choice, in any message, takes its place.
+  @ObservationIgnored var choosingLink: Task<Void, Never>?
   // The mailbox revision that the Thread was last read at.
   @ObservationIgnored private var followed: Int?
   var readings: Int { open?.readings ?? 0 }
@@ -232,6 +234,7 @@ import Observation
       if readerCovered {
         opening?.task?.cancel()
         opening?.due = false
+        forgetLinks()
       } else {
         awaitChoice()
       }
@@ -549,6 +552,10 @@ import Observation
     leaving?.stepped = false
   }
 
+  /// Ends every link choice in the Thread at once, when something hides or covers the reader. The
+  /// views may go only later, and a sheet leaves them in place.
+  func forgetLinks() { thread.forEach { $0.links.clear() } }
+
   /// Closes the reader for a page that covers the list. A failed save no longer opens its message
   /// again, because commands would then act on mail that nobody sees.
   func closeReader() {
@@ -606,7 +613,7 @@ import Observation
     }
     // Trying the reader again keeps its opening, which may have marked the message already.
     if opening?.id != id { open(id) }
-    let message = again ? open! : ThreadMessage(row)
+    let message = again ? open! : ThreadMessage(row, in: self)
     if !again {
       open = message
       thread = [message]
@@ -777,7 +784,15 @@ import Observation
         if !opened, !message.near { self?.rest(message) }
       } catch {
         // Another message's text stays when only its actions could not follow the mailbox.
-        guard !Task.isCancelled, opened || rereads || message.body == nil else { return }
+        guard !Task.isCancelled else { return }
+        guard opened || rereads || message.body == nil else {
+          // A change that overtook this read lists the message again, and then it reads again.
+          let failure = error as? MailboxFailure
+          let overtaken = failure == .invalidated || failure == .conflict
+          let follows = overtaken ? await window.follows(message.row) : false
+          if !Task.isCancelled, !follows { message.lapses += 1 }
+          return
+        }
         if let failure = error as? MailboxFailure, failure == .invalidated || failure == .conflict,
           let row = opened ? self?.selected : message.row, await window.refreshIfSuperseded(row)
         {
@@ -811,7 +826,18 @@ import Observation
       failure == .authorizationRequired ? .authorizationRequired : .unavailable
     if message.reloadsAttachments { return }
     let row = message === open ? selected : message.row
-    if let reader = message.presentation, reader.revision != row?.readerRevision { load(message) }
+    if let reader = message.presentation, reader.revision != row?.readerRevision {
+      load(message)
+    } else {
+      message.lapses += 1
+    }
+  }
+
+  /// Whether the message is about to be read again, because its mailbox changed.
+  func expectsReading(_ message: ThreadMessage) async -> Bool {
+    if message.turn != nil { return true }
+    guard let window, let row = message === open ? selected : message.row else { return false }
+    return await window.follows(row)
   }
 
   /// Try Again also takes its turn, ahead of the bodies away from the screen.
@@ -829,6 +855,7 @@ import Observation
   func approach(_ message: ThreadMessage, to distance: ThreadMessage.Distance) {
     let near = distance != .away
     if message.near != near { message.near = near }
+    if message.visible, distance != .visible { message.links.clear() }
     message.visible = distance == .visible
     if message !== open {
       if !near {
@@ -944,10 +971,19 @@ import Observation
           show(rows, around: open)
         } catch {
           guard !Task.isCancelled else { return }
-          // A commit that overtook the read lists the mailbox again. Mail that cannot be read
-          // leaves the open message alone, rather than a Thread that may be out of date.
-          let overtaken = [.conflict, .cancelled].contains(error as? MailboxFailure)
-          if !overtaken, await !window.refreshIfSuperseded(row), !Task.isCancelled {
+          let failure = error as? MailboxFailure
+          if failure == .conflict {
+            // The mailbox changed meanwhile. One that only went offline or online lists nothing new,
+            // so this reads the Thread again itself.
+            try? await Task.sleep(for: .milliseconds(100))
+            read = nil
+            continue
+          }
+          if failure != .cancelled, await !window.refreshIfSuperseded(row),
+            !Task.isCancelled
+          {
+            // Mail that cannot be read leaves the open message alone, rather than a Thread that may
+            // be out of date.
             show([], around: open)
           }
           guard !Task.isCancelled else { return }
@@ -965,7 +1001,7 @@ import Observation
   private func show(_ rows: [MailboxProjection.Row], around open: ThreadMessage) {
     let known = Dictionary(uniqueKeysWithValues: thread.map { ($0.id, $0) })
     var next = rows.map { row in
-      guard let message = known[row.id] else { return ThreadMessage(row) }
+      guard let message = known[row.id] else { return ThreadMessage(row, in: self) }
       message.row = row
       // A body read already never changes, but its actions belong to one mailbox revision. Away
       // from the screen they wait until the message comes near again.
@@ -1347,6 +1383,8 @@ import Observation
   @ObservationIgnored fileprivate var reloadsAttachments = false
   /// Counts reads of the message, so its views retry what an outdated reader refused.
   fileprivate(set) var readings = 0
+  /// Counts reads that failed and left the text of an earlier one.
+  fileprivate(set) var lapses = 0
   // Permission belongs to this opening of the message and ends when the device chooses Never.
   fileprivate(set) var imageConsent: Int?
   nonisolated enum Distance { case visible, near, away }
@@ -1357,6 +1395,7 @@ import Observation
   var fallback = false
   let viewport = DocumentViewport()
   @ObservationIgnored fileprivate(set) var reading: Task<Void, Never>?
+  let links = LinkChoice()
   /// Whether the body is being read, or waits for the bodies on the screen.
   @ObservationIgnored fileprivate var turn: Turn?
   fileprivate enum Turn { case waiting, reading }
@@ -1382,9 +1421,11 @@ import Observation
   /// Tells documents that show different images apart.
   private(set) var admissions = 0
 
-  fileprivate init(_ row: MailboxProjection.Row) {
+  fileprivate init(_ row: MailboxProjection.Row, in model: InboxModel) {
     id = row.id
     self.row = row
+    links.message = self
+    links.model = model
   }
 
   fileprivate var needsReading: Bool { outdated || loadingAttachments || body == nil && !failed }
@@ -1450,6 +1491,7 @@ import Observation
 
   fileprivate func hide() {
     release()
+    links.clear()
     full = nil
     body = nil
   }

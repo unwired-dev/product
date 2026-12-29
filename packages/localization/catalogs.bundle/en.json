@@ -984,6 +984,7 @@
     "loadImages": "Load Images",
     "confirmLink": "Open this link in your browser?",
     "cautionLink": "Check this link before opening it:",
+    "cautionMessage": "Check this link before opening it:\n{{warnings}}\n\n{{destination}}",
     "cautionTitle": "This link may not be what it seems",
     "openLink": "Open Link",
     "copyLink": "Copy Link",

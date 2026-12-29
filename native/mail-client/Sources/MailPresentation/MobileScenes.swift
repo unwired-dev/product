@@ -13,6 +13,11 @@ public final class MobileScenes {
 
   public func insert(_ scene: MobileScene) { scenes.add(scene) }
 
+  /// Every window hides its mail, but keeps its open message and composer.
+  public func hide() {
+    for scene in scenes.allObjects { scene.inbox.forgetLinks() }
+  }
+
   /// Every window reads the Outbox again.
   public func outgoingChanged() {
     for scene in scenes.allObjects { Task { await scene.outgoing?.reload() } }

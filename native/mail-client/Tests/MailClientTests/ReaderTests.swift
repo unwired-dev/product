@@ -1,10 +1,10 @@
 import Foundation
 import MailDomain
-import MailEngine
 import SwiftUI
 import Testing
 
 @testable import MailContent
+@testable import MailEngine
 @testable import MailPresentation
 
 @Test func cachedReaderKeepsDestinationsOutsideTheDocument() async throws {
@@ -355,6 +355,49 @@ func aPlaceholderTakesItsImagesOwnSize(attributes: String, size: String) async t
   let rich = try #require(body.rich)
   #expect(rich.links.map(\.text) == ["Logo store.example"])
   #expect(rich.document.contains(#"<span style="visibility: visible"> Logo </span>"#))
+}
+
+@Test func linksAreInspectedAndCountedAsTheScreenShowsThem() async throws {
+  let image = ReaderImage(source: "data:image/png;base64,AA==", width: 4096, height: 4096, bytes: 1)
+  let budget = SharedImageBudget()
+  while budget.reserve(image) {}
+  struct NoImages: RemoteImages {
+    func image(_ url: URL) async throws(MailboxFailure) -> Data? { nil }
+  }
+  func reader(_ html: String) async throws -> (MessageReader, withheld: ReaderBody.Rich?) {
+    let body = try await readerBody(html: html, text: nil, inline: { _ in image })
+    let reader = MessageReader(
+      body: body, sender: nil, transfer: { NoImages() }, validate: {})
+    return (reader, budget.admit(body, holding: []).rich)
+  }
+
+  let (shop, shopWithheld) = try await reader(
+    #"<a href="https://shop.example/">Open <img src="cid:a" alt="bank.example"></a>"#
+      + #"<a href="https://shop.example/"><img src="cid:a" alt="bank.example"></a>"#)
+  #expect(shopWithheld?.links.map(\.text) == ["Open bank.example", "bank.example"])
+  #expect(
+    try await shop.inspectLink(at: 0, in: shopWithheld).destination == "https://shop.example/")
+  #expect(try await shop.inspectLink(at: 1, in: shopWithheld).warnings == [.text])
+  // The description that takes the image's place can bring its own reason to ask.
+  let (turned, turnedWithheld) = try await reader(
+    #"<a href="https://shop.example/">Open <img src="cid:a" alt="&#x202E;knab"></a>"#)
+  #expect(try await turned.inspectLink(at: 0).warnings.isEmpty)
+  #expect(try await turned.inspectLink(at: 0, in: turnedWithheld).warnings == [.direction])
+
+  // Only links that show something take one of the 200 places.
+  let (many, manyWithheld) = try await reader(
+    #"<a href="https://a.example/"><img src="cid:a"></a>"#
+      + #"<a href="https://a.example/" style="font-size:0"><img src="cid:a" alt="Hidden"></a>"#
+      + (1...201).map { "<a href='https://a.example/\($0)'>Label \($0)</a>" }.joined())
+  #expect(
+    try await many.inspectLink(at: 201, in: manyWithheld).destination == "https://a.example/200")
+  for index in 0...1 {
+    await #expect(throws: MailboxFailure.unavailable) {
+      _ = try await many.inspectLink(at: index, in: manyWithheld)
+    }
+  }
+  #expect(try await many.inspectLink(at: 0).destination == "https://a.example/")
+  await #expect(throws: MailboxFailure.unavailable) { _ = try await many.inspectLink(at: 200) }
 }
 
 @Test func aLaterInlineImageLeavesABlockedImagesLabelReadable() async throws {

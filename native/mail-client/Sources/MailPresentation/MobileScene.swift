@@ -248,7 +248,10 @@ struct InboxFilter: Equatable {
   }
   public var activeProfile: String { connection.profile }
   var composer: ComposerModel? {
-    didSet { moveRequests += 1 }
+    didSet {
+      moveRequests += 1
+      if composer != nil { inbox.forgetLinks() }
+    }
   }
   var compact = false
   var commandSource: UUID?
@@ -318,9 +321,13 @@ struct InboxFilter: Equatable {
     palette = true
   }
 
-  public var account = false
+  public var account = false {
+    didSet { if account { inbox.forgetLinks() } }
+  }
   public var showSendingIdentities = false
-  var draftList = false
+  var draftList = false {
+    didSet { if draftList { inbox.forgetLinks() } }
+  }
   var readerWidth: CGFloat = 0
   let hasSettings: Bool
   /// Asks the provider for access to one connection's mail again, then synchronizes it.

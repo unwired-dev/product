@@ -395,7 +395,15 @@ extension OutboxProcessor {
         $0.sequence == answer.sequence && $0.sameMeeting(as: answer)
       }
       if previous?.choice != answer.choice || previous?.at == nil {
-        try await store.saveResponse(answer.confirmed(at), replacing: previous, revision: answer)
+        let save = { @Sendable in
+          _ = try await store.saveResponse(
+            answer.confirmed(at), replacing: previous, revision: answer)
+        }
+        if let worker = activeMailbox(store.scope) {
+          try await worker.publishing(save)
+        } else {
+          try await save()
+        }
       }
     }
     _ = try await repository.update { document in
