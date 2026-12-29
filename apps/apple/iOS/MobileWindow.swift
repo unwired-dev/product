@@ -248,7 +248,7 @@
       private static var runtime: RefreshCoordinator?
 
       init(settings: Bool = false) {
-        self.settings = settings || ["settings", "password"].contains(Self.mode)
+        self.settings = settings || ["settings", "password", "alias"].contains(Self.mode)
       }
 
       static func fixtures(mode: String, directory: URL, identifier: String) async throws
@@ -305,7 +305,8 @@
             #if REGISTRATION
               account
             #else
-              MobileAccount.fixture(Self.mode == "password" ? "password" : "settings")
+              MobileAccount.fixture(
+                Self.mode.flatMap { ["password", "alias"].contains($0) ? $0 : nil } ?? "settings")
             #endif
           } render: { rich, fallback in
             IsolatedDocument(rich: rich, fallback: fallback)
