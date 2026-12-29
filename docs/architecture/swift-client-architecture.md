@@ -1203,7 +1203,8 @@ Generate the project with `--testing` alone. On a fresh iPhone simulator the
 test opens the same unread message twice, first with Personal set to Manually
 and then to Immediately. It checks the Inbox row after each opening.
 The [link UI test](../../apps/apple/Tests/PilotLinkTests.swift) runs on iPhone and iPad.
-It opens a link by touch and from its menu, then cancels and proceeds past a suspicious one.
+Uninstall the pilot first, because the app reopens the message from its last run. The test opens
+a link by touch and from its menu, then cancels and proceeds past a suspicious one.
 Safari opens, but the destinations are synthetic.
 The [slash menu UI test](../../apps/apple/Tests/PilotSlashMenuTests.swift) runs
 on iPhone and iPad. It moves through every command with the arrow keys, rotates
