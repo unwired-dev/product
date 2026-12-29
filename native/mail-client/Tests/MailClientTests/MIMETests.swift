@@ -501,9 +501,11 @@ func gmailShowsTheInvitationBesideAnOlderIncompleteCopy(known: Bool) async throw
 }
 
 // #4732: Try Again brings the files, but not the text that only the reader still has. Without a text
-// on the screen, the one that Try Again brings shows, also beside files that are still missing.
-@Test(.hangLimit, arguments: [false, true], [false, true]) @MainActor
-func aRetryNeverShowsLessText(empty: Bool, actions: Bool) async throws {
+// on the screen, the one that Try Again brings shows, also beside files that are still missing. An
+// HTML alternative with only an image, and no plain one, does not replace a text either.
+@Test(.hangLimit, arguments: ["text", "files", "image"], [false, true]) @MainActor
+func aRetryNeverShowsLessText(brings: String, actions: Bool) async throws {
+  let empty = brings == "text"
   let store = Gmail(count: 1)
   let worker = await store.worker()
   try await worker.refresh()
@@ -533,14 +535,24 @@ func aRetryNeverShowsLessText(empty: Bool, actions: Bool) async throws {
   await open.reading?.value
   #expect(model.attachmentFailure(of: open) == .unavailable)
   #expect(open.body?.plainText == (empty ? "" : "Hi"))
+  let html = Data(#"<img src="cid:logo">"#.utf8).base64EncodedString()
+  let size = try #require(Data(base64Encoded: png)).count
+  let image = """
+    },{"mimeType":"text/html","body":{"size":20,"data":"\(html)"}},
+    {"mimeType":"image/png","headers":[{"name":"Content-ID","value":"<logo>"}],
+      "body":{"size":\(size),"data":"\(png)"}
+    """
   await store.evictBody("1")
   await store.supplyMessage(
     empty
       ? message(text: true)
-      : message(text: false, file: #","body":{"size":3,"attachmentId":"plan"}"#))
+      : message(
+        text: false,
+        file: #","body":{"size":3,"attachmentId":"plan"}"#
+          + (brings == "image" ? image : "")))
   model.loadAttachments(of: open)
   try await waitUntil { !open.loadingAttachments }
-  #expect(open.body?.plainText == "Hi")
+  #expect(open.body?.plainText == "Hi" && open.body?.rich == nil)
   #expect(model.attachmentFailure(of: open) == (empty ? .unavailable : nil))
   #expect(await worker.readerPreview("1") == "Hi")
 }

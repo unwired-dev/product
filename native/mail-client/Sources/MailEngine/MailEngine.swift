@@ -129,9 +129,11 @@ struct BodyAdmission: Sendable {
 
 extension ReaderBody {
   /// Whether this text, on the screen while missing files are asked for again, stays instead of
-  /// the one that came: without the files, or when that one is empty.
+  /// the one that came: without the files, or when that one is empty or has only images, which may
+  /// not fit. A plain alternative would show in their place.
   func stays(insteadOf next: ReaderBody, listed: Bool) -> Bool {
     !listed || next.isEmpty
+      || !preview.isEmpty && next.preview.isEmpty && !hasVisibleText(next.plainText)
   }
   package var isEmpty: Bool { rich == nil && plainText.isEmpty }
 
