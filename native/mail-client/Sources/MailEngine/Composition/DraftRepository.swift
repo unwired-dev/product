@@ -84,9 +84,10 @@ struct Recovery: Codable {
     return (opened.revision, try DraftDocument(opened.document))
   }
 
-  // The closure may be replayed once, so it only changes the supplied document.
+  // The closure may be replayed once, so it only changes the supplied document. Each attempt asks
+  // again which record to consume, because another window can save meanwhile.
   func update<T>(
-    consuming: String? = nil, closingEmpty: EmptyDraftClose? = nil,
+    consuming: () -> String? = { nil }, closingEmpty: EmptyDraftClose? = nil,
     validating: (@MainActor () async throws -> Void)? = nil,
     _ change: (inout DraftDocument) throws -> T
   ) async throws -> (Int, T) {
@@ -95,8 +96,9 @@ struct Recovery: Codable {
       try await validating?()
       var document = opened.document
       let result = try change(&document)
+      let consumed = consuming()
       // An identical peer Save can still leave this editor's older checkpoint to consume.
-      if consuming == nil && document.drafts == opened.document.drafts
+      if consumed == nil && document.drafts == opened.document.drafts
         && document.synced == opened.document.synced
         && NSDictionary(dictionary: document.delivery).isEqual(to: opened.document.delivery)
       {
@@ -117,7 +119,7 @@ struct Recovery: Codable {
       do {
         let revision = try await vault.commit(
           encoded.text, expected: opened.revision, keep: encoded.keep + held,
-          consuming: consuming, closingEmpty: closingEmpty)
+          consuming: consumed, closingEmpty: closingEmpty)
         if closingEmpty != nil, revision == opened.revision { return (revision, result) }
         guard revision == opened.revision + 1 else { throw DraftFailure.invalid }
         committed?(revision, document, document.drafts != opened.document.drafts)
@@ -358,7 +360,7 @@ struct Recovery: Codable {
   }
 
   func save(
-    _ edit: Draft, base: Draft, profile: String, consuming: String?,
+    _ edit: Draft, base: Draft, profile: String, consuming: () -> String?,
     policy: DraftSession.SavePolicy
   ) async throws -> DraftRevision {
     try edit.validate()
@@ -493,7 +495,7 @@ struct Recovery: Codable {
       // New Message stores an empty Draft before its first edit, so the recovery held
       // everything. Remove that Draft with the record unless another window still has it.
       if let base = record.base, base.isBlank {
-        _ = try await update(consuming: token, closingEmpty: (id, [token])) { document in
+        _ = try await update(consuming: { token }, closingEmpty: (id, [token])) { document in
           guard readers[id] == nil,
             !editors.lazy.compactMap(\.value).contains(where: { !$0.closed && $0.value.id == id })
           else { return }
