@@ -24,9 +24,10 @@ final class PilotLinkTests: XCTestCase {
 
     func returnFromSafari() {
       XCTAssertTrue(safari.wait(for: .runningForeground, timeout: 10))
-      // Left running, it could still count as in front when the next link opens.
-      safari.terminate()
       app.activate()
+      // Left running, it could still count as in front when the next link opens. Quit first, it would
+      // leave the Home Screen, and a tap while the app opens from there is lost.
+      safari.terminate()
     }
 
     let message = app.buttons.matching(
