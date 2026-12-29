@@ -772,19 +772,12 @@ func readsALongSenderHeaderInOnePass(part: String) async throws {
   _ = await worker.savedInbox()
   #expect(try await older("51", in: inbox).preview == "Invoice 51")
 
-  // The last window closes, and another opens, while a synchronization waits for Gmail.
-  let reopened = Mutex<MailboxWorker.Inbox?>(nil)
-  await gmail.beforeHistory {
-    await worker.close(inbox)
-    // Closing forgets the text in the background.
-    try? await Task.sleep(for: .milliseconds(100))
-    let next = try? await worker.open(profile: "personal")
-    reopened.withLock { $0 = next }
-  }
+  // A search that a person refines closes the only window before the next one opens.
+  await worker.close(inbox)
   try await worker.refresh(allowBackfill: { false })
-  let next = try #require(reopened.withLock { $0 })
+  let next = try await worker.open(profile: "personal")
   for id in ["1", "51"] {
-    #expect(try await older(id, in: next).preview == "Hidden Invoice \(id)")
+    #expect(try await older(id, in: next).preview == "Invoice \(id)")
   }
 }
 
@@ -810,10 +803,6 @@ func readsALongSenderHeaderInOnePass(part: String) async throws {
   // The fixed sleep only shows that nothing is saved.
   try await Task.sleep(for: .milliseconds(100))
   #expect(try await gmail.read().document?.contains(#":"Invoice 2"#) == false)
-  await gmail.change(["2"], to: ["INBOX"], event: "messagesAdded")
-  try await worker.refresh(allowBackfill: { false })
-  let reopened = try await worker.open(profile: "personal")
-  #expect(try await snapshot(reopened).rows.first?.preview == "Hidden Invoice 2")
 }
 
 @Test(.hangLimit) func reopeningDuringTheClosingSaveKeepsLaterText() async throws {
@@ -870,6 +859,34 @@ func readsALongSenderHeaderInOnePass(part: String) async throws {
     ]}}
     """)
   _ = try await worker.reader(snapshot(inbox).rows[0], in: inbox)
+  #expect(try await snapshot(inbox).rows.map(\.preview) == [""])
+}
+
+@Test(.hangLimit) func aCompleteReaderReplacesTheTextOfAnIncompleteOne() async throws {
+  let gmail = Gmail(count: 1)
+  let worker = await gmail.worker()
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  // Gmail sends no preview for a message that shows nothing but an image.
+  func supply(text: String) async {
+    await gmail.supplyMessage(
+      """
+      {"id":"1","threadId":"1","payload":{"mimeType":"multipart/mixed","parts":[
+        {"mimeType":"text/plain","body":{"size":\(text.utf8.count),
+          "data":"\(Data(text.utf8).base64EncodedString())"}},
+        {"mimeType":"text/plain","filename":"attached.txt","body":{"attachmentId":"file","size":20}}
+      ]}}
+      """)
+  }
+  let row = try await snapshot(inbox).rows[0]
+  await supply(text: "Plain alternative")
+  _ = try await worker.reader(row, in: inbox)
+  try await worker.refresh(allowBackfill: { false })
+  #expect(try await snapshot(inbox).rows.map(\.preview) == ["Plain alternative"])
+  await gmail.evictBody("1")
+  await supply(text: "")
+  _ = try await worker.reader(row, in: inbox)
+  try await worker.refresh(allowBackfill: { false })
   #expect(try await snapshot(inbox).rows.map(\.preview) == [""])
 }
 

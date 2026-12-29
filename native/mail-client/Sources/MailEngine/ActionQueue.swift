@@ -293,6 +293,10 @@ struct InboxState: Codable, Sendable {
 
   var cachedIDs: Set<String> { Set((messages + (views ?? []).flatMap(\.messages)).map(\.id)) }
 
+  func saves(_ previews: [String: String]) -> Bool {
+    cachedIDs.allSatisfy { previews[$0] == nil || previews[$0] == self.previews?[$0] }
+  }
+
   /// The Inbox window with its pending changes, also those that take a message out of the Inbox.
   var projectedWindow: [InboxMessage] {
     var rows = Dictionary(uniqueKeysWithValues: messages.map { ($0.id, $0) })

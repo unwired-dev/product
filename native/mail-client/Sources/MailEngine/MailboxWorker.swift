@@ -137,8 +137,8 @@ public actor MailboxWorker {
   // hold it, until another body is saved.
   var awaitingBody = Set<String>()
   private(set) var bodySaves = 0
-  // The previews taken from opened messages, until a commit saved those of cached rows. Those of
-  // other rows, such as search results, last until every window is closed.
+  // The previews taken from opened messages, until a commit saved those of cached rows. Nothing
+  // saves those of other rows, such as search results.
   private var previews = [String: String]()
   var searchedForMoves = Set<String>()
   var categorizing: Task<Void, Never>?
@@ -503,7 +503,7 @@ public actor MailboxWorker {
     // Ending the stream closes the window once more.
     guard let window = windows.removeValue(forKey: id) else { return }
     window.finish()
-    if windows.isEmpty, !previews.isEmpty { Task { await savePreviews() } }
+    if windows.isEmpty, published?.saves(previews) == false { Task { await savePreviews() } }
   }
 
   func forgetUndo(of window: UUID) { undoable[window] = nil }
@@ -681,10 +681,10 @@ public actor MailboxWorker {
   /// Lists an opened message with the text its reader shows. A provider's own preview also has the
   /// text that the sender hid.
   func adoptPreview(_ body: ReaderBody, of message: InboxMessage) {
-    let preview = body.preview
-    guard imap == nil,
-      message.preview.isEmpty ? !preview.isEmpty : !preview.hasPrefix(message.preview),
-      let published, readerPreview(message.id) != preview
+    let shown = body.preview
+    let same = !message.preview.isEmpty && shown.hasPrefix(message.preview)
+    let preview = same ? message.preview : shown
+    guard imap == nil, let published, (readerPreview(message.id) ?? message.preview) != preview
     else { return }
     previews[message.id] = preview
     // No revision of its own: that would withdraw search rows from the reader that just opened.
@@ -697,20 +697,12 @@ public actor MailboxWorker {
 
   /// Saves what no synchronization saved while a window was open.
   private func savePreviews() async {
-    let closing = previews
-    // After a failure, such as a locked store, the provider's preview returns.
+    // After a failure, such as a locked store, the next commit saves them.
     try? await update(checking: { base in
       // A synchronization can have saved them first, also when it could not tell.
       let saved = try InboxState.decode(base.document, owner: owner, graph: graph != nil)
-      guard
-        saved.cachedIDs.contains(where: {
-          previews[$0] != nil && previews[$0] != saved.previews?[$0]
-        })
-      else { throw CancellationError() }
+      if saved.saves(previews) { throw CancellationError() }
     }) { _ in }
-    // A window that opened meanwhile keeps them, and what it opened since.
-    guard windows.isEmpty else { return }
-    previews = previews.filter { closing[$0.key] != $0.value }
   }
 
   /// Nil for a message whose provider preview is right, or that was not opened.
@@ -723,9 +715,9 @@ public actor MailboxWorker {
     guard !base.cacheOnly else { throw MailboxFailure.unavailable }
     var state = state
     let cached = state.cachedIDs
-    // An open window can still list a message that leaves the cached views, such as in older mail.
-    // The commit can succeed without an answer, so its text is kept first.
-    if !windows.isEmpty, let saved = state.previews {
+    // A message that leaves the cached views can still be listed, such as in older mail. The commit
+    // can succeed without an answer, so its text is kept first.
+    if let saved = state.previews {
       previews.merge(saved.filter { !cached.contains($0.key) }) { current, _ in current }
     }
     if !previews.isEmpty { state.previews = (state.previews ?? [:]).merging(previews) { $1 } }
