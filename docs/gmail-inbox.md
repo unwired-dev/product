@@ -1513,8 +1513,11 @@ flagged like "bank.example". Without a scheme or `www.`, these are wording rathe
 than addresses:
 
 - An email address, or a name after a slash, as in "src/main.rs".
-- A name that ends in a common file extension, as in "report.pdf". Some
-  extensions, such as `zip` and `md`, are also domains; the file name wins.
+- A name that ends in a common file extension, as in "report.pdf".
+- Beside other words, a name whose file extension is also a top-level domain
+  (`java`, `md`, `mov`, `py`, `sh` or `zip`), as in "Download photos.zip". On its own,
+  "bank.zip" is an address and is flagged, by the owner's decision of 29 December
+  2026 in [#4866](https://github.com/unwired-dev/product/pull/4866).
 - Beside other words, a dotted number without a path, which can be a version, and
   a capital after the dot of a lowercase word, as in "today.Open" or "Dr.Novak".
 

@@ -68,15 +68,20 @@ const labelAddress =
   /(?<full>https?:[/\\]{2}(?:\[[\da-f:.]+\](?::\d+)?(?:[/\\?#]\S*)?|\S*[\p{L}\p{M}\p{N}/\\]))|(?<host>(?:[\p{L}\p{N}-]+\.)+(?:\p{L}{2,}|xn--[\da-z-]+)|\d{1,3}(?:\.\d{1,3}){3}|\[(?=[\da-f:.]*::|(?:[\da-f]*:){7})[\da-f:.]+\])(?!\.?[\p{L}\p{M}\p{N}@_-]|[+%&'’][^\s@]{0,64}@)(?<tail>(?::\d+)?(?:[/\\]\S*|[?#]\S+)?)|[\p{L}\p{M}\p{N}@_+%-][\p{L}\p{M}\p{N}@._+%&'’-]*(?:[/\\]\S*)?/giu;
 
 const fileName =
-  /\.(?:pdf|docx?|xlsx?|pptx?|odt|ods|odp|rtf|txt|md|csv|pages|numbers|key|epub|ics|vcf|eml|log|zip|rar|tar|gz|tgz|iso|dmg|pkg|exe|msi|apk|ipa|jpe?g|png|gif|svg|webp|heic|tiff?|bmp|psd|dwg|mov|avi|mkv|wav|aac|flac|webm|html?|css|jsx?|tsx?|json|xml|ya?ml|sql|php|py|rb|sh|swift|java)$/iu;
+  /\.(?:pdf|docx?|xlsx?|pptx?|odt|ods|odp|rtf|txt|csv|pages|numbers|key|epub|ics|vcf|eml|log|rar|tar|gz|tgz|iso|dmg|pkg|exe|msi|apk|ipa|jpe?g|png|gif|svg|webp|heic|tiff?|bmp|psd|dwg|avi|mkv|wav|aac|flac|webm|html?|css|jsx?|tsx?|json|xml|ya?ml|sql|php|rb|swift)$/iu;
 
-// Wording rather than an address: a file name anywhere, and beside other words a dotted number,
-// which can be a version, or a capital after the dot of a lowercase word, as in "today.Open".
+// These file extensions are also top-level domains.
+const fileNameOrDomain = /\.(?:java|md|mov|py|sh|zip)$/iu;
+
+// Wording rather than an address: a file name anywhere, and beside other words a file name that
+// could be a domain, a dotted number, which can be a version, or a capital after the dot of a
+// lowercase word, as in "today.Open".
 const wording = (host: string, tail: string, alone: boolean) =>
   !/^www\./iu.test(host) &&
   (fileName.test(host) ||
     (!alone &&
-      ((tail === '' && /^[\d.]+$/u.test(host)) ||
+      (fileNameOrDomain.test(host) ||
+        (tail === '' && /^[\d.]+$/u.test(host)) ||
         /\p{Ll}\.(?!X[Nn]--)\p{Lu}[^.]*$/u.test(host))));
 
 const labelAddresses = (text: string) => {

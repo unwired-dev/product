@@ -200,6 +200,21 @@
     "differs": false
   },
   {
+    "href": "https://shop.example/",
+    "label": "bank.zip",
+    "differs": true
+  },
+  {
+    "href": "https://bank.zip/",
+    "label": "bank.zip",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Download photos.zip",
+    "differs": false
+  },
+  {
     "href": "mailto:help@shop.example",
     "label": "Open bank.example",
     "differs": false

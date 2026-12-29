@@ -60,15 +60,17 @@ private func labelAddresses(_ text: String) -> [String] {
   }
 }
 
-/// A file name anywhere, and beside other words a dotted number, which can be a version, or a
-/// capital after the dot of a lowercase word, as in "today.Open".
+/// A file name anywhere, and beside other words a file name that could be a domain, a dotted number,
+/// which can be a version, or a capital after the dot of a lowercase word, as in "today.Open".
 private func isWording(_ host: Substring, tail: Substring, alone: Bool) -> Bool {
   let fileName =
-    #/(?i).*\.(?:pdf|docx?|xlsx?|pptx?|odt|ods|odp|rtf|txt|md|csv|pages|numbers|key|epub|ics|vcf|eml|log|zip|rar|tar|gz|tgz|iso|dmg|pkg|exe|msi|apk|ipa|jpe?g|png|gif|svg|webp|heic|tiff?|bmp|psd|dwg|mov|avi|mkv|wav|aac|flac|webm|html?|css|jsx?|tsx?|json|xml|ya?ml|sql|php|py|rb|sh|swift|java)/#
+    #/(?i).*\.(?:pdf|docx?|xlsx?|pptx?|odt|ods|odp|rtf|txt|csv|pages|numbers|key|epub|ics|vcf|eml|log|rar|tar|gz|tgz|iso|dmg|pkg|exe|msi|apk|ipa|jpe?g|png|gif|svg|webp|heic|tiff?|bmp|psd|dwg|avi|mkv|wav|aac|flac|webm|html?|css|jsx?|tsx?|json|xml|ya?ml|sql|php|rb|swift)/#
   if host.lowercased().hasPrefix("www.") { return false }
   if host.wholeMatch(of: fileName) != nil { return true }
   guard !alone else { return false }
-  return tail.isEmpty && host.wholeMatch(of: #/[0-9.]+/#) != nil
+  // These file extensions are also top-level domains.
+  return host.wholeMatch(of: #/(?i).*\.(?:java|md|mov|py|sh|zip)/#) != nil
+    || tail.isEmpty && host.wholeMatch(of: #/[0-9.]+/#) != nil
     || host.contains(#/\p{Ll}\.(?!X[Nn]--)\p{Lu}[^.]*$/#)
 }
 
