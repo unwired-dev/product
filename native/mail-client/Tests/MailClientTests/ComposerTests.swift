@@ -1473,8 +1473,16 @@ private let sender = Draft.Sender(
     try await window.close()
     #expect(window.closed)
 
+    // A record that cannot be removed stays hidden and does not stop other Drafts.
     device.locked = false
+    let records = directory.appending(path: "composer-recovery").path
+    try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: records)
+    let relaunched = try device.launch(directory)
+    #expect(try await relaunched.recovered(profile: "default").isEmpty)
+    _ = try await relaunched.create(sender.message(), profile: "default")
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: records)
     #expect(try await device.launch(directory).recovered(profile: "default").isEmpty)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: records).isEmpty)
   }
 
   // The device locks while it replaces the record with the same text from another window.

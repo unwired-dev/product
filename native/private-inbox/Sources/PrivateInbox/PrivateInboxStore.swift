@@ -892,6 +892,7 @@ public final class PrivateInboxStore: Sendable {
     }
     guard !urls.isEmpty else { return [] }
     let key = SymmetricKey(data: try existingKey())
+    var removedForgotten = true
     let records: [(url: URL, record: ComposerRecovery?, token: String)] = try urls.compactMap {
       url in
       let name = url.lastPathComponent
@@ -903,7 +904,8 @@ public final class PrivateInboxStore: Sendable {
       }
       let token = Self.hex(SHA256.hash(data: data))
       if FileManager.default.fileExists(atPath: forgottenRecovery(url, token).path) {
-        try removeAttachmentItem(url)
+        // One record that cannot be removed must not stop the others from opening.
+        do { try removeAttachmentItem(url) } catch { removedForgotten = false }
         return nil
       }
       guard let box = try? AES.GCM.SealedBox(combined: data),
@@ -913,8 +915,8 @@ public final class PrivateInboxStore: Sendable {
       else { return (url, nil, "") }
       return (url, record, token)
     }
-    // Every record it named is gone or replaced.
-    try? removeAttachmentItem(forgottenRecoveries)
+    // Every record it named is gone or replaced. Otherwise the next read tries again.
+    if removedForgotten { try? removeAttachmentItem(forgottenRecoveries) }
     return records
   }
 
