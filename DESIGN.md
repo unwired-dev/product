@@ -711,7 +711,8 @@ form accessories, keyboards, status bar).
   and closes Mailboxes if it is open; closing an empty or cleared search returns to
   the icon. Filter starts 16pt inside the list's leading edge and expands in place into
   Filtered by. Both leave while Mailboxes covers the list, at every window width.
-  The iPad field is 46pt high at every text size, and its symbol and text keep their standard size.
+  In a regular-width iPad window the field is 46pt high at every text size, and its symbol and
+  text keep their standard size.
   In the Swift app the Filtered by capsule keeps its height at every text size. Its two
   lines stop growing where they fill it, at 18pt in compact width and 15pt in regular width,
   and touching and holding them shows them large.

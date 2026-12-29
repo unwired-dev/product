@@ -218,7 +218,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         HStack(spacing: MailSpacing.s) {
           // One view in both states, so the symbol moves with the field that grows around it.
           Image(systemName: "magnifyingglass")
-            .font(resting ? .title3 : .subheadline)
+            .font(resting ? .body : .subheadline)
             .foregroundStyle(resting ? colors.ink : colors.secondary)
             .frame(width: resting ? diameter : nil, height: resting ? diameter : nil)
             .accessibilityHidden(true)
