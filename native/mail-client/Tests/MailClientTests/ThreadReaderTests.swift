@@ -1411,8 +1411,8 @@
         await gmail.whenSaved(choose)
         try await worker.refresh()
       case .goingOffline:
-        // The new list reads the Thread. The second read checks that nothing changed meanwhile, and
-        // finds the mailbox offline.
+        // The new list reads the Thread. Every second read checks that nothing changed meanwhile. The
+        // first five of them find that the mailbox went offline or online.
         await gmail.whenSaved(choose)
         let listed = model.snapshot?.coverage.first?.revision
         let reads = Mutex(0)
@@ -1423,7 +1423,7 @@
             count += 1
             return count
           }
-          if read == 2 { await gmail.useCache(true) }
+          if read <= 10, read.isMultiple(of: 2) { await gmail.useCache(read % 4 == 2) }
         }
         try await worker.update { @Sendable _ in }
       case .failed:

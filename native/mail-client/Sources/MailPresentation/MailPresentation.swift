@@ -845,7 +845,6 @@ import Observation
     guard following == nil else { return }
     following = Task { [weak self] in
       var read: Int?
-      var conflicts = 0
       while !Task.isCancelled, let self, followed != read, let row = selected {
         read = followed
         do {
@@ -856,14 +855,13 @@ import Observation
           guard !Task.isCancelled else { return }
           let failure = error as? MailboxFailure
           if failure == .conflict {
-            // The mailbox changed meanwhile. One that only went offline or online lists nothing new.
-            conflicts += 1
-            if conflicts < 4 {
-              read = nil
-              continue
-            }
-            for message in thread where message !== open { message.lapses += 1 }
-          } else if failure != .cancelled, await !window.refreshIfSuperseded(row),
+            // The mailbox changed meanwhile. One that only went offline or online lists nothing new,
+            // so this reads the Thread again itself.
+            try? await Task.sleep(for: .milliseconds(100))
+            read = nil
+            continue
+          }
+          if failure != .cancelled, await !window.refreshIfSuperseded(row),
             !Task.isCancelled
           {
             // Mail that cannot be read leaves the open message alone, rather than a Thread that may
