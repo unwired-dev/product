@@ -196,7 +196,7 @@ extension MailboxWorker {
         let key = ReadScheduler.BodyKey.gmail(
           id: id, thread: message.thread, receivedAt: message.receivedAt)
         do {
-          let body = try await reads.body(key, scope: scope) {
+          var body = try await reads.body(key, scope: scope) {
             // A read that ended since the check above can have saved the body.
             if cached == nil, await self.reads.endedDownloads != downloads,
               let saved = try await CachedBody.read(self.mailbox, id: id, readOnly: true)
@@ -206,6 +206,8 @@ extension MailboxWorker {
             return try await self.gmailBody(message)
           }
           try Task.checkCancellation()
+          // An invitation that is known stays when this read could not load it.
+          if body?.calendar == nil { body?.calendar = cached?.calendar }
           let shown = try await body?.presentation().body
           guard let body, let shown, try await !bodyAccess(row, in: inbox).cacheOnly else {
             throw MailboxFailure.invalidated
@@ -284,12 +286,14 @@ extension MailboxWorker {
     }
     guard !access.cacheOnly else { throw MailboxFailure.unavailable }
     do {
-      let result = try await BodyReads.shared.load(scope) {
+      var result = try await BodyReads.shared.load(scope) {
         try await graph.body(id, admission: access.admission, preserveCompleteBody: complete)
       }
       guard try await !bodyAccess(row, in: inbox).cacheOnly else {
         throw MailboxFailure.invalidated
       }
+      // An invitation that is known stays when this read could not load it.
+      result.3 = result.3 ?? cached?.calendar
       return result
     } catch let failure as MailboxFailure
       where failure == .unavailable || failure == .authorizationRequired

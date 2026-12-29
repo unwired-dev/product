@@ -30,6 +30,10 @@ public actor MessageReader {
     let downloads: Downloads?
     let validate: @Sendable () async throws -> Void
     var next: MessageReader?
+    /// A Graph search is pinned to one mailbox revision. Advances only through the message's own
+    /// consecutive response writes, never an intervening sync.
+    var acknowledged: Int?
+    var revision: Int? { acknowledged ?? context?.row.searchRevision }
   }
   private nonisolated let binding: Mutex<Binding>
   nonisolated var context: Context? { binding.withLock(\.context) }
@@ -119,7 +123,13 @@ public actor MessageReader {
   /// `next` acts for the message from now on. What this reader still does, such as sending a
   /// response or loading the images of the document on the screen, ends as long as `next` may act.
   package nonisolated func handOver(to next: MessageReader) {
-    binding.withLock { $0.next = next }
+    let current = binding.withLock {
+      $0.next = next
+      return $0
+    }
+    if let base = current.context?.row.searchRevision, let saved = current.acknowledged {
+      next.acknowledge(saved, after: base)
+    }
   }
 
   /// Another reader shows the images from now on.
@@ -174,7 +184,6 @@ public actor MessageReader {
     try await next.validate()
     try check()
     binding.withLock { $0 = next }
-    responseRevision = nil
   }
 
   public static func open(
@@ -230,33 +239,39 @@ public actor MessageReader {
     guard !closed else { throw MailboxFailure.invalidated }
   }
 
-  // A Graph search is pinned to one mailbox revision. Advance only through
-  // this reader's own consecutive response writes, never an intervening sync.
-  private var responseRevision: Int?
+  /// Follows a response write of the message, here and in the reader that acts for it now.
+  private nonisolated func acknowledge(_ saved: Int, after base: Int) {
+    let next = binding.withLock {
+      // The list may already have followed this write, or a later one.
+      if $0.revision == base, let listed = $0.context?.row.searchRevision, listed < saved {
+        $0.acknowledged = saved
+      }
+      return $0.next
+    }
+    next?.acknowledge(saved, after: base)
+  }
 
   func saveResponse(
     _ next: InvitationRecord?, replacing previous: InvitationRecord?, revision: InvitationRecord
   ) async throws {
     guard let context else { throw MailboxFailure.invalidated }
-    let expected = responseRevision ?? context.row.searchRevision
+    let expected = current.binding.withLock(\.revision)
     let write = try await context.worker.mailbox.saveResponse(
       next, replacing: previous, revision: revision,
       expected: next == revision && next?.kind == "unknown" ? expected : nil)
-    // The list may already have followed this write, or a later one.
-    if expected == write.base, let listed = self.context?.row.searchRevision, listed < write.saved {
-      responseRevision = write.saved
-    }
+    acknowledge(write.saved, after: write.base)
   }
 
   package func requireCurrent() async throws {
     try check()
-    if let next = binding.withLock(\.next) {
+    let current = binding.withLock(\.self)
+    if let next = current.next {
       try await next.requireCurrent()
-    } else if let context, let responseRevision {
+    } else if let context = current.context, let acknowledged = current.acknowledged {
       _ = try await context.worker.bodyAccess(
-        context.row, in: context.inbox, acknowledged: responseRevision)
+        context.row, in: context.inbox, acknowledged: acknowledged)
     } else {
-      try await binding.withLock(\.validate)()
+      try await current.validate()
     }
     try check()
   }
@@ -307,7 +322,8 @@ public actor MessageReader {
     guard let context else { throw MailboxFailure.invalidated }
     try await requireCurrent()
     return try await context.worker.organize(
-      action, rows: [context.row], in: context.inbox, acknowledged: responseRevision)
+      action, rows: [context.row], in: context.inbox, acknowledged: binding.withLock(\.acknowledged)
+    )
   }
 
   public func close() {

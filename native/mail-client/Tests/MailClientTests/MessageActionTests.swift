@@ -857,6 +857,38 @@ func aResponseEndsWhenMissingFilesLoadMeanwhile(remote: Bool, sent: Bool) async 
   try await waitUntil { (try? await reader.requireCurrent()) == nil }
 }
 
+// #4732: a search result is pinned to a revision, which the response's own first save advances.
+@Test(.hangLimit) @MainActor func aSearchedResponseIsSentWhenMissingFilesLoadBeforeItsSave()
+  async throws
+{
+  let vault = DeliveryFixture()
+  let letters = Letters(calendar: invitation)
+  try await letters.missFiles(remote: false)
+  let worker = MailboxWorker(mailbox: letters, profile: "personal")
+  let (scene, observing) = try await openFirst(
+    worker, vault: vault, catalog: InterfaceCatalog(), query: "pat")
+  defer { observing.cancel() }
+  let inbox = scene.inbox, open = try #require(inbox.open)
+  let reader = try #require(inbox.presentation)
+  await open.reading?.value
+  let response = InvitationResponse()
+  var loaded = false
+  await Letters.$duringRead.withValue({
+    guard !loaded else { return }
+    loaded = true
+    await letters.findFiles(remote: false)
+    inbox.loadAttachments(of: open)
+    do { try await waitUntil { inbox.attachmentFailure(of: open) == nil } } catch {
+      Issue.record(error)
+    }
+  }) {
+    await response.update(reader: reader, in: scene, choice: .accepted)
+  }
+  #expect(loaded && inbox.presentation !== reader)
+  #expect(response.failure == nil && vault.submissions.count == 1)
+  guard case .sent = response.status else { Issue.record("The confirmation is missing"); return }
+}
+
 @Test(.hangLimit) @MainActor func voiceOverHearsEachInvitationOutcomeOnce() async throws {
   let directory = URL(filePath: #filePath).deletingLastPathComponent()
     .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL

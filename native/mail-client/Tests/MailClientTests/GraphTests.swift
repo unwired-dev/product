@@ -520,6 +520,34 @@
     #expect(await store.bodyReads == 2)
   }
 
+  // #4732: the files load, but the invitation that was already known does not load again.
+  @Test(.hangLimit) func graphKeepsAKnownInvitationBesideFilesThatLoad() async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    try await store.command("bodies")
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let row = try #require(try await snapshot(inbox).rows.first { $0.message.subject == "Meeting" })
+    let id = row.message.id
+    _ = try await worker.presentation(row, in: inbox) { NoImages() }
+    let saved = try #require(await store.body(id: id, readOnly: true))
+    var older = try #require(
+      try JSONSerialization.jsonObject(with: Data(saved.utf8)) as? [String: Any])
+    let files = try #require(older["attachments"] as? [[String: Any]])
+    older["attachments"] = files.map { $0.filter { $0.key != "providerID" } }
+    try await store.cache(
+      String(decoding: JSONSerialization.data(withJSONObject: older), as: UTF8.self), id: id,
+      protectedIDs: [], revision: store.read().revision)
+    await store.raceRead("/attachments?") { throw MailboxFailure.unavailable }
+    let missing = try await worker.presentation(row, in: inbox) { NoImages() }
+    #expect(missing.attachmentListFailure == .unavailable && missing.invitation?.uid == "project")
+    await store.raceRead("/$value") { throw MailboxFailure.unavailable }
+    let listed = try await worker.presentation(row, in: inbox) { NoImages() }
+    #expect(listed.attachmentListFailure == nil && listed.attachments.count == 1)
+    #expect(listed.invitation?.uid == "project")
+  }
+
   @Test(.hangLimit) func graphLatePartialReadPreservesCompleteCopy() async throws {
     let store = try Outlook()
     defer { Task { await store.close() } }
