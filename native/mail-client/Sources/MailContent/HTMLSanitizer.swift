@@ -179,6 +179,8 @@ private struct TextState {
   /// The width a sender box leaves its text, outside any.
   var room: Double?
   var block: Double?
+  /// Whether a stacked cell is open.
+  var isStacked = false
   var indent = 0.0
   var spacing = 0.0
   var columns: Columns?
@@ -1151,8 +1153,20 @@ private struct Walker {
     if isStacked {
       // It fills its line and grows with its content. Like any cell, it has no margins.
       style.override(
-        [("width", "auto"), ("max-width", "none")]
+        [("width", "auto"), ("max-width", "none"), ("min-width", "0")]
           + ["left", "right", "top", "bottom"].map { ("margin-" + $0, "0") })
+      state.isStacked = true
+    }
+    if state.isStacked {
+      // A table that fits its content leaves no room for a percentage, so text would leave the cell.
+      for (name, value) in style.retained.entries
+      where name.hasPrefix("padding") || name.hasPrefix("margin") || name == "text-indent" {
+        style.retained[name] = cssWords(value).map { word in
+          guard word.hasSuffix("%") else { return word }
+          let percent = outer.block ?? ReaderMetrics.narrowest
+          return pixels(word, font: state.font, percent: percent).map { css($0) + "px" } ?? word
+        }.joined(separator: " ")
+      }
     }
     // Inside a sender box only a native table keeps table layout.
     var display = displayOf(name, style)

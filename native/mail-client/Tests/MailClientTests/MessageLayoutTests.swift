@@ -159,27 +159,33 @@
   }
 
   // A stacked cell holds its button's label and a floating table, as an unstacked cell does.
-  @Test(.hangLimit) @MainActor
-  func stackedCellsHoldTheirContent() async throws {
+  @Test(
+    .hangLimit,
+    arguments: [
+      ("margin-right:100%", ""), ("min-width:100%;padding:0 40px;text-align:right", ""),
+      ("padding-left:25%", ""), ("", "padding-left:25%"),
+    ]) @MainActor
+  func stackedCellsHoldTheirContent(cell: String, label: String) async throws {
     let page = try await Page(
       """
       <style>@media(max-width:480px){td.a{display:block!important}}</style>
-      <table width="100"><tr>
-      <td class="a" width="20%" bgcolor="#ffffff" style="margin-right:100%"><a href="https://example.com"
-      style="display:inline-block">Newsletter</a></td>
+      <table><tr><td class="a" width="20%" bgcolor="#ffffff" style="\(cell)"><a
+      href="https://example.com" style="display:inline-block;\(label)">Newsletter</a></td>
       <td class="a"><table align="left" width="60"><tr><td>One<br>two</td></tr></table></td>
-      <td class="a">Three</td></tr></table>
+      <td class="a">Three</td><td>Four</td></tr></table>
       """)
     try await page.apply(scale: 1, fitWide: true)
     let boxes = try #require(
       try await page.run(
         """
-        const [label, inner] = ['a', 'table table'].map(
-          (name) => document.querySelector(name).getBoundingClientRect());
-        const cells = [...document.querySelectorAll('td[class]')].map(
-          (cell) => cell.getBoundingClientRect());
-        return [label.right, cells[0].right, label.bottom, cells[0].bottom, cells[0].bottom,
-          cells[1].top, inner.bottom, cells.at(-1).top];
+        const text = document.createRange();
+        text.selectNodeContents(document.querySelector('a'));
+        const label = text.getBoundingClientRect();
+        const inner = document.querySelector('table table').getBoundingClientRect();
+        const cells = [...document.querySelectorAll('td')].filter(
+          (cell) => !cell.parentElement.closest('td')).map((cell) => cell.getBoundingClientRect());
+        return [label.right, cells[0].right, cells[0].right, cells[3].left, label.bottom,
+          cells[0].bottom, cells[0].bottom, cells[1].top, inner.bottom, cells[2].top];
         """) as? [Double])
     for pair in stride(from: 0, to: boxes.count, by: 2) {
       #expect(boxes[pair] <= boxes[pair + 1], "\(boxes)")
