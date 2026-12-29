@@ -972,7 +972,7 @@ private struct Walker {
       describe(alt, inline: index)
       if let image = images[index] {
         noteContent()
-        if alt.isEmpty { link?.images.append(index) } else { link?.visible = true }
+        if isReadable, !alt.isEmpty { link?.visible = true } else { link?.images.append(index) }
         let shown = finalStyle(id, style)
         write("<img src=\"\(image.source)\" alt=\"\(attributeQuoted(alt))\"")
         // SharedImageBudget.admit shows the description this way when it withholds the image.
@@ -1027,7 +1027,7 @@ private struct Walker {
   private mutating func writeDescription(_ alt: String, _ placeholder: String) {
     guard !alt.isEmpty else { return }
     noteContent()
-    link?.visible = true
+    if isReadable { link?.visible = true }
     if !placeholder.isEmpty { write("<span style=\"\(placeholder)\">", styling: true) }
     // Parted from its neighbors, as `describe` reads it.
     write(" \(escaped(alt)) ")

@@ -368,7 +368,7 @@ import WebKit
       try await view.callAsyncJavaScript(script, contentWorld: .defaultClient) as? Bool == true
     }
     try await waitUntil { try await flag("return globalThis.started === true") }
-    #expect(await host.displayed().isEmpty)
+    #expect(await host.displayed() == [])
     let before =
       try await view.callAsyncJavaScript(
         "return remoteWithdrawals", contentWorld: .defaultClient) as? Int

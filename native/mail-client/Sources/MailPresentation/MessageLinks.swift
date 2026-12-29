@@ -140,7 +140,8 @@ extension EnvironmentValues {
     inspecting = true
     Task {
       defer { inspecting = false }
-      guard let inspection = await inspect(index, in: rich, displaying: images.displayed()),
+      guard let images = await images.displayed(),
+        let inspection = await inspect(index, in: rich, displaying: images),
         shows(rich, of: reader)
       else { return }
       if inspection.warnings.isEmpty {
@@ -155,14 +156,23 @@ extension EnvironmentValues {
   public func inspect(
     _ index: Int, in rich: ReaderBody.Rich, displaying images: Set<Int> = []
   ) async -> LinkInspection? {
-    guard let reader = message?.presentation else { return nil }
-    var inspection = try? await reader.inspectLink(at: index, in: rich, displaying: images)
-    if inspection == nil, let reading = message?.reading {
-      // A mailbox change makes the reader follow the message's new row first.
-      await reading.value
-      inspection = try? await reader.inspectLink(at: index, in: rich, displaying: images)
+    guard let message, let reader = message.presentation else { return nil }
+    while !Task.isCancelled, shows(rich, of: reader) {
+      let readings = message.readings
+      do {
+        let inspection = try await reader.inspectLink(at: index, in: rich, displaying: images)
+        return shows(rich, of: reader) ? inspection : nil
+      } catch MailboxFailure.invalidated, MailboxFailure.conflict {
+        // After a mailbox change, the reader first follows the message to its new row.
+        let followed = Observations { [weak message] in
+          message?.readings != readings || message?.presentation !== reader
+        }
+        for await followed in followed where followed { break }
+      } catch {
+        return nil
+      }
     }
-    return shows(rich, of: reader) ? inspection : nil
+    return nil
   }
 
   public func point(at index: Int?, in rich: ReaderBody.Rich) {

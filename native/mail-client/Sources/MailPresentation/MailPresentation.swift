@@ -1240,7 +1240,7 @@ import Observation
   var fallback = false
   let viewport = DocumentViewport()
   let links = LinkChoice()
-  @ObservationIgnored fileprivate(set) var reading: Task<Void, Never>?
+  @ObservationIgnored fileprivate var reading: Task<Void, Never>?
   /// Whether the body is being read, or waits for the bodies on the screen.
   @ObservationIgnored fileprivate var turn: Turn?
   fileprivate enum Turn { case waiting, reading }

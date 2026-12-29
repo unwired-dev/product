@@ -258,12 +258,13 @@ public final class RemoteImageHost: NSObject, WKScriptMessageHandler {
     }
   }
 
-  /// The images that took their placeholders' places. One can still be decoding, or fail to.
-  public func displayed() async -> Set<Int> {
+  /// The images that took their placeholders' places, or nil when the page cannot say. An image
+  /// can still be decoding, or fail to.
+  func displayed() async -> Set<Int>? {
     let indexes = try? await view?.callAsyncJavaScript(
       "return [...(globalThis.remoteImages ?? new Map()).keys()].map((i) => Number(i.dataset.remote))",
       contentWorld: .defaultClient)
-    return Set(indexes as? [Int] ?? [])
+    return (indexes as? [Int]).map(Set.init)
   }
 
   private func show(_ source: String, at index: Int, for access: RemoteImageAccess) async {

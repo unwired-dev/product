@@ -362,11 +362,14 @@ func aPlaceholderTakesItsImagesOwnSize(attributes: String, size: String) async t
   // Only links that show something take one of the 200 places.
   let (many, manyWithheld) = try await reader(
     #"<a href="https://a.example/"><img src="cid:a"></a>"#
+      + #"<a href="https://a.example/" style="font-size:0"><img src="cid:a" alt="Hidden"></a>"#
       + (1...201).map { "<a href='https://a.example/\($0)'>Label \($0)</a>" }.joined())
   #expect(
-    try await many.inspectLink(at: 200, in: manyWithheld).destination == "https://a.example/200")
-  await #expect(throws: MailboxFailure.unavailable) {
-    _ = try await many.inspectLink(at: 0, in: manyWithheld)
+    try await many.inspectLink(at: 201, in: manyWithheld).destination == "https://a.example/200")
+  for index in 0...1 {
+    await #expect(throws: MailboxFailure.unavailable) {
+      _ = try await many.inspectLink(at: index, in: manyWithheld)
+    }
   }
   #expect(try await many.inspectLink(at: 0).destination == "https://a.example/")
   await #expect(throws: MailboxFailure.unavailable) { _ = try await many.inspectLink(at: 200) }
