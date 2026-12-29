@@ -13,6 +13,8 @@ struct SanitizedHTML {
   var media = ""
   /// The same content as text. Empty when only list bullets would be left.
   var paragraphs: [String] = []
+  /// The sender's text alone, without the images' descriptions.
+  var words = ""
   /// Up to 200 links that show something in any case, with those that only show inline images.
   var links: [Link] = []
   var remoteImages: [String] = []
@@ -236,6 +238,7 @@ extension SanitizedHTML {
     }
     markup = result.pieces.map(\.text).joined()
     paragraphs = result.hasText ? result.paragraphs : []
+    words = result.words
     hasText = result.hasText
     links = result.links
     remoteImages = result.remoteImages
@@ -456,6 +459,7 @@ private struct Walker {
 
   private(set) var pieces: [Piece] = []
   private(set) var paragraphs: [String] = []
+  private(set) var words = ""
   private(set) var links: [SanitizedHTML.Link] = []
   /// The links that show something without their inline images.
   private var lastingLinks = 0
@@ -562,9 +566,10 @@ private struct Walker {
 
   // MARK: Text
 
-  private mutating func read(_ text: String) {
+  private mutating func read(_ text: String, describing: Bool = false) {
     guard !text.isEmpty else { return }
     paragraph += text
+    words += describing ? " " : text
     if !hasText { hasText = hasVisibleText(text) }
   }
 
@@ -641,6 +646,8 @@ private struct Walker {
         // Trailing lines of preformatted text still count.
         if hasLines { (breaks, breakHeight) = run }
       }
+    } else if !isVisible, state.font >= ReaderMetrics.minimumText {
+      words += " "
     }
     if isVisible, hasVisibleText(value) { link?.visible = true }
     let glyphs = min(glyphsPerLine, document.lineGlyphs[id] ?? .max)
@@ -848,7 +855,16 @@ private struct Walker {
       collapsedCells.formUnion(try collapsedCells(of: id, visibility(style, state.visibility)))
     }
     let isParagraph = paragraphTags.contains(name)
+    let display = style.retained["display"]?.lowercased() ?? (isParagraph ? "block" : "inline")
+    // An image parts the words itself, unless it shows nothing. A rule is always a block.
+    let partsWords =
+      name == "hr"
+      || name != "img"
+        && (display == "block" || isParagraph && !["inline", "contents"].contains(display))
     if isParagraph { endParagraph() }
+    let start = words.utf8.count
+    if partsWords { words += "\n" }
+    var isFlattened = false
     let inherited = state
     try enter(id, &style)
     switch name {
@@ -856,10 +872,21 @@ private struct Walker {
     case "a": try anchor(id, style)
     case "br": lineBreak(id, style)
     case "hr": rule(id, style)
-    default: try container(id, style)
+    default: isFlattened = try container(id, style)
     }
     state = inherited
     if isParagraph { endParagraph() }
+    if partsWords {
+      if isFlattened {
+        removeSeparator(at: start)
+      } else {
+        words += "\n"
+      }
+    }
+  }
+
+  private mutating func removeSeparator(at offset: Int) {
+    words.remove(at: words.utf8.index(words.startIndex, offsetBy: offset))
   }
 
   private mutating func nested(_ id: Int, underlined: Bool = false) throws {
@@ -879,12 +906,13 @@ private struct Walker {
     return false
   }
 
-  private mutating func container(_ id: Int, _ style: ReaderStyle) throws {
+  /// Whether the element takes no room of its own.
+  private mutating func container(_ id: Int, _ style: ReaderStyle) throws -> Bool {
     let name = tree[id].name
     let isBlock = structural.contains(name) || name == "p" && document.holdsBlock(id)
     let tag = isBlock ? "div" : admitted.contains(name) ? name : "span"
     let content = visibleContent
-    let start = pieces.count
+    let first = pieces.count
     var style = style
     // A link's underline does not reach into inline blocks, such as newsletter buttons.
     let underlined =
@@ -892,20 +920,23 @@ private struct Walker {
       && fitsUnderline(id, &style)
     open(tag, id, style)
     let end = pieces.count
-    if isReadable {
-      if name == "li" { paragraph += "• " }
-      if name == "td" || name == "th" { read(" ") }
-    }
+    let start = words.utf8.count
+    let isCell = isReadable && (name == "td" || name == "th")
+    if isReadable, name == "li" { paragraph += "• " }
+    if isCell { read(" ") }
     try nested(id, underlined: underlined)
-    if link != nil, visibleContent == content {
+    let isFlattened = link != nil && visibleContent == content
+    if isFlattened {
       // Empty boxes inside a link could push its label apart, so they take no room.
       style.override([("display", "contents")])
       let inside = pieces[end...]
-      pieces.removeSubrange(start...)
+      pieces.removeSubrange(first...)
       open(tag, id, style)
       pieces += inside
+      if isCell { removeSeparator(at: start) }
     }
     write("</\(tag)>")
+    return isFlattened
   }
 
   private mutating func anchor(_ id: Int, _ style: ReaderStyle) throws {
@@ -960,7 +991,8 @@ private struct Walker {
 
   private mutating func lineBreak(_ id: Int, _ style: ReaderStyle) {
     guard takeBreak() else { return }
-    if isReadable { read("\n") }
+    // It breaks the line even when it is hidden.
+    if isReadable { read("\n") } else { words += "\n" }
     open("br", id, style)
   }
 
@@ -986,7 +1018,7 @@ private struct Walker {
     guard isVisible else {
       // A hidden box can still part a link's label. Elsewhere it keeps its room, without a source.
       var style = style
-      if link != nil { style.override([("display", "none")]) }
+      if link != nil { style.override([("display", "none")]) } else { words += " " }
       open("img", id, style)
       return
     }
@@ -1000,6 +1032,7 @@ private struct Walker {
       describe(alt, inline: index)
       if let image = images[index] {
         noteContent()
+        words += " "
         if isReadable, !alt.isEmpty { link?.visible = true } else { link?.images.append(index) }
         let shown = finalStyle(id, style)
         write("<img src=\"\(image.source)\" alt=\"\(attributeQuoted(alt))\"")
@@ -1014,6 +1047,7 @@ private struct Walker {
       }
     } else if let url = remoteImage(source) {
       noteContent()
+      words += " "
       link?.visible = true
       describe(alt, remote: remoteImages.count)
       write("<span data-remote=\"\(remoteImages.count)\"")
@@ -1064,7 +1098,7 @@ private struct Walker {
 
   private mutating func describe(_ alt: String, inline: Int? = nil, remote: Int? = nil) {
     guard isReadable, !alt.isEmpty else { return }
-    read(" \(alt) ")
+    read(" \(alt) ", describing: true)
     link?.runs.append((inline, remote, " \(alt) "))
   }
 

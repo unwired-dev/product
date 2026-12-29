@@ -193,7 +193,7 @@ import WebKit
     #expect(rich.document.contains("text-decoration-line: underline\""))
     let withheld = ReaderBody.Rich(
       document: rich.document, links: rich.linkRuns.map { ($0.runs, $0.href, [0]) },
-      remoteImages: [], inlineImages: [:], hasText: true)
+      remoteImages: [], inlineImages: [:], text: rich.text, hasText: true)
     let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 340, height: 320))
     let links = MessageLinks()
     links.attach(to: view)

@@ -21,6 +21,7 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   private var destination = "Label_1"
   private var head = 1
   private var rejectCommit = false
+  private var unansweredCommit = false
   private var rejectToken = false
   private var failures = 0
   private var requestFailure: MailboxFailure?
@@ -50,6 +51,16 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
     return raw
   }
   func supplyMessage(_ json: String) { fullMessage = json }
+  private var replacedBodies = [String: String]()
+  /// The next read of the message downloads this text.
+  func replaceBody(_ id: String, with text: String) {
+    let text = Data(text.utf8)
+    savedBodies[id] = nil
+    replacedBodies[id] = """
+      {"id":"\(id)","threadId":"\(id)","payload":
+        {"mimeType":"text/plain","body":{"size":\(text.count),"data":"\(text.base64EncodedString())"}}}
+      """
+  }
   // Messages moved in from another connection, by Gmail ID, and each message's Message-ID.
   private(set) var imported = [String: (bytes: Data, labels: [String])]()
   private var messageIDs = [String: String]()
@@ -124,6 +135,9 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   }
 
   private var headers = [String: [String: String]]()
+  private var snippets = [String: String]()
+  /// Gmail's own preview, which also has the text that the sender hid.
+  func preview(_ id: String, as snippet: String) { snippets[id] = snippet }
   private var threads = [String: String]()
   /// Delivers a described message as a new Gmail history event.
   func deliver(
@@ -243,9 +257,8 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
 
   private var onCommit: (@Sendable () async -> Void)?
   func duringCommit(_ action: @Sendable @escaping () async -> Void) { onCommit = action }
-  // Runs once, when a commit is saved and its worker does not know yet.
-  private var onSaved: (@Sendable () async -> Void)?
-  func whenSaved(_ action: @Sendable @escaping () async -> Void) { onSaved = action }
+  private var onCommitReply: (@Sendable () async -> Void)?
+  func beforeCommitReply(_ action: @Sendable @escaping () async -> Void) { onCommitReply = action }
   func saveElsewhere() { revision += 1 }
 
   func commit(document: String, expectedRevision: MailboxRevision) async throws(MailboxFailure)
@@ -266,10 +279,15 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
     }
     self.document = document
     revision += 1
-    let saved = onSaved
-    onSaved = nil
-    await saved?()
-    return try stored().revision
+    if unansweredCommit {
+      unansweredCommit = false
+      throw .unavailable
+    }
+    let saved = try stored().revision
+    let reply = onCommitReply
+    onCommitReply = nil
+    await reply?()
+    return saved
   }
 
   func commit(
@@ -289,6 +307,7 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
 
   func interrupt(at offset: Int) { stopped = offset }
   func failCommit() { rejectCommit = true }
+  func loseCommitReply() { unansweredCommit = true }
   // Fails the first commit that adds this text, after the action.
   private var refused: (text: String, action: @Sendable () async -> Void)?
   func failCommit(adding text: String, after action: @Sendable @escaping () async -> Void) {
@@ -363,6 +382,7 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
         "id": id, "threadId": sharedThread ?? threads[id] ?? id, "labelIds": labels,
         "internalDate": String(1_797_242_400_000 + seconds * 1000),
       ]
+      reply["snippet"] = snippets[id]
       if let headers = headers[id] {
         reply["payload"] = ["headers": headers.map { ["name": $0.key, "value": $0.value] }]
       } else if let messageID = messageIDs[id] {
@@ -421,7 +441,9 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
         guard part == "text" else { throw .invalidated }
         return json(["size": bytes.count, "data": bytes.base64EncodedString()])
       }
-      if let fullMessage { return GmailReply(status: 200, body: fullMessage) }
+      if let body = replacedBodies[message.id] ?? fullMessage {
+        return GmailReply(status: 200, body: body)
+      }
       let payload: [String: Any] = [
         "mimeType": "multipart/mixed",
         "headers": [["name": "Content-Type", "value": "multipart/mixed; boundary=example"]],
@@ -679,6 +701,373 @@ func readsALongSenderHeaderInOnePass(part: String) async throws {
   #expect(try await !worker.backfillStep())
   let last = try await worker.historyPage(4, in: inbox)
   #expect(last.count == 100 && last.allSatisfy { !$0.message.unread })
+}
+
+@Test(.hangLimit) func openedMailListsTheTextItsReaderShows() async throws {
+  let gmail = Gmail(count: 2)
+  await gmail.preview("2", as: "Hidden preheader Collapsed Big sale today")
+  await gmail.preview("1", as: "Invoice")
+  let worker = await gmail.worker()
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  let rows = try await snapshot(inbox).rows
+  #expect(rows.map(\.preview) == ["Hidden preheader Collapsed Big sale today", "Invoice"])
+  let html = Data(
+    """
+    <div style="display:none;max-height:0">Hidden preheader</div><table><col style="visibility:collapse"><col>
+    <tr><td>Collapsed</td><td>Big&nbsp;sale<br>today</td></tr></table>
+    """.utf8)
+  await gmail.supplyMessage(
+    """
+    {"id":"2","threadId":"2","payload":{"mimeType":"multipart/alternative","parts":[
+      {"mimeType":"text/plain","body":{"size":6,"data":"SGlkZGVu"}},
+      {"mimeType":"text/html","body":{"size":\(html.count),"data":"\(html.base64EncodedString())"}}
+    ]}}
+    """)
+  _ = try await worker.reader(rows[0], in: inbox)
+  // The open window lists it at once, without another provider read.
+  let requests = await gmail.histories
+  #expect(
+    try await snapshot(inbox).rows.map(\.preview) == ["Big sale today", "Invoice"])
+  #expect(await gmail.histories == requests)
+
+  // The next launch lists it too, although nothing was synchronized since.
+  let saved = try await gmail.read().revision.number
+  await worker.close(inbox)
+  try await waitUntil { try await gmail.read().document?.contains(#":"Big sale"#) == true }
+  let next = await gmail.worker()
+  let launched = try await snapshot(next.open(profile: "personal")).rows
+  #expect(launched.first?.preview == "Big sale today")
+  #expect(try await gmail.read().revision.number == saved + 1)
+  // Gmail sends its own preview again with every later change of the message.
+  await gmail.change(["2"], to: ["INBOX"], event: "labelsRemoved")
+  try await worker.refresh(allowBackfill: { false })
+  let relaunched = await gmail.worker()
+  let window = try await relaunched.open(profile: "personal")
+  let read = try #require(try await snapshot(window).rows.first)
+  #expect(!read.message.unread && read.preview == "Big sale today")
+
+  // Once it leaves every cached view, its text leaves the document too.
+  await gmail.change(["2"], to: nil, event: "messagesDeleted")
+  try await relaunched.refresh(allowBackfill: { false })
+  #expect(try await gmail.read().document?.contains("Big sale") == false)
+}
+
+@Test(.hangLimit) func mailOpenedDuringASynchronizationKeepsItsReaderText() async throws {
+  let gmail = Gmail(count: 2)
+  await gmail.preview("2", as: "Hidden Invoice 2")
+  let worker = await gmail.worker()
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  let rows = try await snapshot(inbox).rows
+  // The synchronization has already read the mailbox when both messages open.
+  await gmail.beforeHistory {
+    for row in rows { _ = try? await worker.reader(row, in: inbox) }
+  }
+  try await worker.refresh(allowBackfill: { false })
+  // Gmail sent no preview for the older message.
+  #expect(try await snapshot(inbox).rows.map(\.preview) == ["Invoice 2", "Invoice 1"])
+  #expect(try await gmail.read().document?.contains(#":"Invoice 2"#) == true)
+}
+
+@Test(.hangLimit) func readerTextOutsideTheCachedViewsStaysInMemory() async throws {
+  let gmail = Gmail(count: 250)
+  for id in ["1", "51"] { await gmail.preview(id, as: "Hidden Invoice \(id)") }
+  let worker = await gmail.worker()
+  try await worker.refresh(allowBackfill: { false })
+  while try await worker.backfillStep() {}
+  let inbox = try await worker.open(profile: "personal")
+  func older(_ id: String, in inbox: MailboxWorker.Inbox) async throws -> MailboxWorker.Row {
+    let page = try await worker.historyPage(id == "1" ? 2 : 1, in: inbox)
+    return try #require(page.first { $0.message.id == id })
+  }
+  func saves(_ text: String) async throws -> Bool {
+    try await gmail.read().document?.contains(#":"\#(text)"#) == true
+  }
+  _ = try await worker.reader(older("1", in: inbox), in: inbox)
+  var opened = try await older("1", in: inbox)
+  #expect(opened.preview == "Invoice 1")
+  // As the paged list and search list it, a change saves the row's own message, which keeps the
+  // provider's preview.
+  opened.searchRevision = await worker.savedRevision
+  try await worker.organize(.read, opened, in: inbox)
+  #expect(try await saves("Hidden Invoice 1\""))
+  #expect(try await !saves("Invoice 1\""))
+  #expect(try await older("1", in: inbox).preview == "Invoice 1")
+
+  // Newer mail takes a saved one out of the cached views, and the commit gets no answer.
+  _ = try await worker.reader(older("51", in: inbox), in: inbox)
+  try await worker.refresh(allowBackfill: { false })
+  #expect(try await saves("Invoice 51"))
+  await gmail.change(["251"], to: ["INBOX"], event: "messagesAdded")
+  await gmail.loseCommitReply()
+  _ = try? await worker.refresh(allowBackfill: { false })
+  #expect(try await !saves("Invoice 51"))
+  _ = await worker.savedInbox()
+  #expect(try await older("51", in: inbox).preview == "Invoice 51")
+
+  // A search that a person refines closes the only window before the next one opens.
+  await worker.close(inbox)
+  try await worker.refresh(allowBackfill: { false })
+  let next = try await worker.open(profile: "personal")
+  for id in ["1", "51"] {
+    #expect(try await older(id, in: next).preview == "Invoice \(id)")
+  }
+}
+
+@Test(.hangLimit) func aStaleSynchronizationKeepsLaterReaderText() async throws {
+  let gmail = Gmail(count: 250)
+  let worker = await gmail.worker()
+  try await worker.refresh(allowBackfill: { false })
+  while try await worker.backfillStep() {}
+  let inbox = try await worker.open(profile: "personal")
+  let rows = try await snapshot(inbox).rows
+  let row = try #require(rows.first { $0.message.id == "51" })
+  _ = try await worker.reader(row, in: inbox)
+  try await worker.refresh(allowBackfill: { false })
+  // Newer mail takes the message out of the cached views. Another change saves its later text
+  // before that synchronization can.
+  await gmail.change(["251"], to: ["INBOX"], event: "messagesAdded")
+  await gmail.replaceBody("51", with: "Big sale today")
+  await gmail.beforeHistory {
+    _ = try? await worker.reader(row, in: inbox)
+    _ = try? await worker.organize(.read, rows[0], in: inbox)
+  }
+  try await worker.refresh(allowBackfill: { false })
+  let page = try await worker.historyPage(1, in: inbox)
+  #expect(page.first { $0.message.id == "51" }?.preview == "Big sale today")
+}
+
+@Test(.hangLimit, arguments: [false, true])
+func anotherProcessKeepsTheReaderText(savesLaterText: Bool) async throws {
+  let gmail = Gmail(count: 250)
+  await gmail.preview("51", as: "Hidden Invoice 51")
+  let worker = await gmail.worker()
+  try await worker.refresh(allowBackfill: { false })
+  while try await worker.backfillStep() {}
+  let inbox = try await worker.open(profile: "personal")
+  let rows = try await snapshot(inbox).rows
+  let row = try #require(rows.first { $0.message.id == "51" })
+  _ = try await worker.reader(row, in: inbox)
+  try await worker.refresh(allowBackfill: { false })
+  let other = await gmail.worker()
+  let second = try await other.open(profile: "personal")
+  // Newer mail takes the message out of the cached views.
+  await gmail.change(["251"], to: ["INBOX"], event: "messagesAdded")
+  if savesLaterText {
+    // This process cannot save that. The other one then saves later text of the message.
+    await gmail.failCommit()
+    _ = try? await worker.refresh(allowBackfill: { false })
+    await gmail.replaceBody("51", with: "Big sale today")
+    let theirs = try await snapshot(second).rows
+    _ = try await other.reader(try #require(theirs.first { $0.message.id == "51" }), in: second)
+    try await other.organize(.read, theirs[0], in: second)
+    try await worker.organize(.read, try #require(await snapshot(inbox).rows.last), in: inbox)
+    #expect(try await gmail.read().document?.contains(#":"Big sale today"#) == true)
+  }
+  try await other.refresh(allowBackfill: { false })
+  let expected = savesLaterText ? "Big sale today" : "Invoice 51"
+  #expect(try await gmail.read().document?.contains(#":"\#(expected)"#) == false)
+  _ = await worker.savedInbox()
+  let page = try await worker.historyPage(1, in: inbox)
+  #expect(page.first { $0.message.id == "51" }?.preview == expected)
+}
+
+@Test(.hangLimit) func openingMailDuringASynchronizationKeepsLaterReaderText() async throws {
+  let gmail = Gmail(count: 250)
+  let worker = await gmail.worker()
+  try await worker.refresh(allowBackfill: { false })
+  while try await worker.backfillStep() {}
+  let inbox = try await worker.open(profile: "personal")
+  let rows = try await snapshot(inbox).rows
+  let row = try #require(rows.first { $0.message.id == "51" })
+  _ = try await worker.reader(row, in: inbox)
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.replaceBody("51", with: "Big sale today")
+  _ = try await worker.reader(row, in: inbox)
+  await gmail.change(["251"], to: ["INBOX"], event: "messagesAdded")
+  // Another message opens while the synchronization takes this one out of the cached views.
+  await gmail.duringCommit { _ = try? await worker.reader(rows[0], in: inbox) }
+  try await worker.refresh(allowBackfill: { false })
+  let page = try await worker.historyPage(1, in: inbox)
+  #expect(page.first { $0.message.id == "51" }?.preview == "Big sale today")
+}
+
+@Test(.hangLimit) func anEarlierSaveKeepsLaterReaderText() async throws {
+  let gmail = Gmail(count: 250)
+  let worker = await gmail.worker()
+  try await worker.refresh(allowBackfill: { false })
+  while try await worker.backfillStep() {}
+  let inbox = try await worker.open(profile: "personal")
+  let rows = try await snapshot(inbox).rows
+  let row = try #require(rows.first { $0.message.id == "51" })
+  await gmail.replaceBody("51", with: "Small sale")
+  _ = try await worker.reader(row, in: inbox)
+  try await worker.refresh(allowBackfill: { false })
+  try await gmail.cache(
+    #"{"version":2,"id":"51","text":"Big sale today","attachments":[]}"#, id: "51",
+    protectedIDs: [], revision: gmail.read().revision)
+  let earlier = Gate(), later = Gate()
+  defer { earlier.open(); later.open() }
+  await gmail.beforeCommitReply { try? await earlier.hold() }
+  async let change = worker.organize(.read, rows[0], in: inbox)
+  await earlier.entered()
+  // The change is saved, and its worker does not know yet. The message shows later text, and then
+  // a synchronization takes it out of the cached views.
+  _ = try await worker.reader(row, in: inbox)
+  await gmail.change(["251"], to: ["INBOX"], event: "messagesAdded")
+  await gmail.duringCommit { try? await later.hold() }
+  async let synchronization: Void = worker.refresh(allowBackfill: { false })
+  await later.entered()
+  earlier.open()
+  _ = try await change
+  later.open()
+  try await synchronization
+  let page = try await worker.historyPage(1, in: inbox)
+  #expect(page.first { $0.message.id == "51" }?.preview == "Big sale today")
+}
+
+@Test(.hangLimit) func anEarlierSaveKeepsAnotherProcessesLaterText() async throws {
+  let gmail = Gmail(count: 250)
+  let worker = await gmail.worker()
+  try await worker.refresh(allowBackfill: { false })
+  while try await worker.backfillStep() {}
+  let inbox = try await worker.open(profile: "personal")
+  let row = try #require(try await snapshot(inbox).rows.first { $0.message.id == "51" })
+  let other = await gmail.worker()
+  let second = try await other.open(profile: "personal")
+  let theirs = try await snapshot(second).rows
+  await gmail.replaceBody("51", with: "Small sale")
+  _ = try await worker.reader(row, in: inbox)
+  let saved = Gate()
+  defer { saved.open() }
+  await gmail.beforeCommitReply { try? await saved.hold() }
+  async let earlier: Void = worker.refresh(allowBackfill: { false })
+  await saved.entered()
+  // The other process saves later text, which this one publishes before its own save answers.
+  _ = await other.savedInbox()
+  await gmail.replaceBody("51", with: "Big sale today")
+  _ = try await other.reader(try #require(theirs.first { $0.message.id == "51" }), in: second)
+  try await other.organize(.read, theirs[0], in: second)
+  #expect(try await gmail.read().document?.contains(#":"Big sale today"#) == true)
+  _ = await worker.savedInbox()
+  saved.open()
+  try await earlier
+  // Newer mail then takes the message out of the cached views.
+  await gmail.change(["251"], to: ["INBOX"], event: "messagesAdded")
+  try await other.refresh(allowBackfill: { false })
+  _ = await worker.savedInbox()
+  let page = try await worker.historyPage(1, in: inbox)
+  #expect(page.first { $0.message.id == "51" }?.preview == "Big sale today")
+}
+
+@Test(.hangLimit) func mailDeletedWhileItOpensLeavesNoText() async throws {
+  let gmail = Gmail(count: 2)
+  await gmail.preview("2", as: "Hidden Invoice 2")
+  let worker = await gmail.worker()
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  let row = try #require(try await snapshot(inbox).rows.first)
+  await gmail.change(["2"], to: nil, event: "messagesDeleted")
+  // The deletion is being saved when the message opens.
+  await gmail.duringCommit {
+    _ = try? await worker.reader(row, in: inbox)
+    // A window cannot read the mailbox just then, and withdraws its rows.
+    await gmail.lock(true)
+    _ = await worker.savedInbox()
+    await gmail.lock(false)
+  }
+  try await worker.refresh(allowBackfill: { false })
+  #expect(await gmail.bodyRequests > 0)
+  await worker.close(inbox)
+  // The fixed sleep only shows that nothing is saved.
+  try await Task.sleep(for: .milliseconds(100))
+  #expect(try await gmail.read().document?.contains(#":"Invoice 2"#) == false)
+}
+
+@Test(.hangLimit) func reopeningDuringTheClosingSaveKeepsLaterText() async throws {
+  let gmail = Gmail(count: 2)
+  for id in ["1", "2"] { await gmail.preview(id, as: "Hidden Invoice \(id)") }
+  let worker = await gmail.worker()
+  try await worker.refresh(allowBackfill: { false })
+  let first = try await worker.open(profile: "personal")
+  _ = try await worker.reader(snapshot(first).rows[0], in: first)
+  let saving = Gate()
+  defer { saving.open() }
+  await gmail.duringCommit { try? await saving.hold() }
+  await worker.close(first)
+  await saving.entered()
+  let second = try await worker.open(profile: "personal")
+  _ = try await worker.reader(snapshot(second).rows[1], in: second)
+  await worker.close(second)
+  saving.open()
+  try await waitUntil {
+    let document = try await gmail.read().document ?? ""
+    return ["1", "2"].allSatisfy { document.contains(#":"Invoice \#($0)"#) }
+  }
+}
+
+@Test(.hangLimit) func closingSavesNoTextThatAnUnansweredSynchronizationSaved() async throws {
+  let gmail = Gmail(count: 1)
+  await gmail.preview("1", as: "Hidden Invoice 1")
+  let worker = await gmail.worker()
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  _ = try await worker.reader(snapshot(inbox).rows[0], in: inbox)
+  await gmail.loseCommitReply()
+  _ = try? await worker.refresh(allowBackfill: { false })
+  let saved = try await gmail.read()
+  #expect(saved.document?.contains(#":"Invoice 1"#) == true)
+  await worker.close(inbox)
+  // The fixed sleep only shows that nothing changes.
+  try await Task.sleep(for: .milliseconds(100))
+  #expect(try await gmail.read().revision == saved.revision)
+}
+
+@Test(.hangLimit) func mailWithoutVisibleTextListsNone() async throws {
+  let gmail = Gmail(count: 1)
+  await gmail.preview("1", as: "Hidden preheader")
+  let worker = await gmail.worker()
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  let html = Data(#"<div style="display:none">Hidden preheader</div>"#.utf8)
+  await gmail.supplyMessage(
+    """
+    {"id":"1","threadId":"1","payload":{"mimeType":"multipart/mixed","parts":[
+      {"mimeType":"text/html","body":{"size":\(html.count),"data":"\(html.base64EncodedString())"}},
+      {"mimeType":"text/plain","filename":"attached.txt","body":{"attachmentId":"file","size":20}}
+    ]}}
+    """)
+  _ = try await worker.reader(snapshot(inbox).rows[0], in: inbox)
+  #expect(try await snapshot(inbox).rows.map(\.preview) == [""])
+}
+
+@Test(.hangLimit) func aCompleteReaderReplacesTheTextOfAnIncompleteOne() async throws {
+  let gmail = Gmail(count: 1)
+  let worker = await gmail.worker()
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  // Gmail sends no preview for a message that shows nothing but an image.
+  func supply(text: String) async {
+    await gmail.supplyMessage(
+      """
+      {"id":"1","threadId":"1","payload":{"mimeType":"multipart/mixed","parts":[
+        {"mimeType":"text/plain","body":{"size":\(text.utf8.count),
+          "data":"\(Data(text.utf8).base64EncodedString())"}},
+        {"mimeType":"text/plain","filename":"attached.txt","body":{"attachmentId":"file","size":20}}
+      ]}}
+      """)
+  }
+  let row = try await snapshot(inbox).rows[0]
+  await supply(text: "Plain alternative")
+  _ = try await worker.reader(row, in: inbox)
+  try await worker.refresh(allowBackfill: { false })
+  #expect(try await snapshot(inbox).rows.map(\.preview) == ["Plain alternative"])
+  await gmail.evictBody("1")
+  await supply(text: "")
+  _ = try await worker.reader(row, in: inbox)
+  try await worker.refresh(allowBackfill: { false })
+  #expect(try await snapshot(inbox).rows.map(\.preview) == [""])
 }
 
 @Test func lostMoveAndRecreatedLabelKeepLaterActions() async throws {

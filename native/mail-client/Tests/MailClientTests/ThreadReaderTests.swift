@@ -1411,12 +1411,12 @@
       }
       switch commit {
       case .saved, .afterLapse:
-        await gmail.whenSaved(choose)
+        await gmail.beforeCommitReply(choose)
         try await worker.refresh()
       case .goingOffline, .neverSettling:
         // The new list reads the Thread. Every second read checks that nothing changed meanwhile. The
         // first five of them find that the mailbox went offline or online, or all of them do.
-        await gmail.whenSaved(choose)
+        await gmail.beforeCommitReply(choose)
         if commit == .neverSettling { message.links.patience = .milliseconds(300) }
         let listed = model.snapshot?.coverage.first?.revision
         let reads = Mutex(0)
@@ -1456,7 +1456,7 @@
         await #expect(throws: MailboxFailure.unavailable) { try await worker.refresh() }
       case .overtaken:
         // Another commit fails first. The link still waits for this one.
-        await gmail.whenSaved {
+        await gmail.beforeCommitReply {
           await choose()
           await gmail.failCommit()
           await #expect(throws: MailboxFailure.unavailable) { try await worker.update { _ in } }
@@ -1690,7 +1690,7 @@
         from: Data(
           #"{"uid":"u","sequence":0,"choice":"accepted","kind":"unknown","boundary":"b"}"#.utf8))
       let choice = Mutex<Task<LinkInspection?, Never>?>(nil)
-      await gmail.whenSaved {
+      await gmail.beforeCommitReply {
         choice.withLock {
           $0 = Task { @MainActor in await message.links.inspect(0, in: rich) }
         }

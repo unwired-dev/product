@@ -70,7 +70,7 @@ package nonisolated(nonsending) func readerBody(
     plainText: plain ?? content.paragraphs.joined(separator: "\n"),
     rich: .init(
       document: document, links: content.links, remoteImages: content.remoteImages,
-      inlineImages: images, hasText: content.hasText)
+      inlineImages: images, text: content.words, hasText: content.hasText)
   )
 }
 

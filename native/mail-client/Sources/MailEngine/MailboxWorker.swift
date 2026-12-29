@@ -14,6 +14,9 @@ public actor MailboxWorker {
     // The Categories this row shows, which a correction is made against.
     var assignment = CategoryAssignments.Assignment()
     var categories: Set<SystemCategory> { assignment.categories }
+    // The message itself keeps the provider's preview, also in the changes queued for it.
+    var readerPreview: String?
+    public var preview: String { readerPreview ?? message.preview }
 
     func current(in state: InboxState) -> InboxMessage? {
       // A message moving to another connection has left every view of this one.
@@ -134,6 +137,11 @@ public actor MailboxWorker {
   // hold it, until another body is saved.
   var awaitingBody = Set<String>()
   private(set) var bodySaves = 0
+  // The previews taken from opened messages, until a commit had the chance to save them.
+  private var previews = [String: String]()
+  // Previews that the published document lacks. It has none for rows outside the cached views,
+  // such as search results and older mail. A preview in the document is as new or newer.
+  private var unsavedPreviews = [String: String]()
   var searchedForMoves = Set<String>()
   var categorizing: Task<Void, Never>?
   var categorizeAgain = false
@@ -502,9 +510,12 @@ public actor MailboxWorker {
     refusals.remove(id)
     shownViews[id] = nil
     bodyObservers[id] = nil
-    windows.removeValue(forKey: id)?.finish()
     searches[id] = nil
     undoable[id] = nil
+    // Ending the stream closes the window once more.
+    guard let window = windows.removeValue(forKey: id) else { return }
+    window.finish()
+    if windows.isEmpty, published?.saves(previews) == false { Task { await savePreviews() } }
   }
 
   func forgetUndo(of window: UUID) { undoable[window] = nil }
@@ -565,12 +576,17 @@ public actor MailboxWorker {
     status: MailboxProjection.Coverage? = nil
   ) {
     guard revision.number >= latest.revision else { return }
+    let isNewer = revision.number > latest.revision
     latest = (revision.number, cacheOnly, latest.publication + 1)
     let visible = state.projected
     let progress = status ?? coverage(state, cacheOnly: cacheOnly)
     let folderState = state.imap
+    // Another process can have taken the message out of the cached views.
+    unsavedPreviews.merge(published?.previews ?? [:]) { newer, _ in newer }
     if progress.failure == nil {
       published = state
+      // The same document again can still lack what the commit under way takes from it.
+      if isNewer { unsavedPreviews = unsavedPreviews.filter { state.previews?[$0.key] == nil } }
       if !changeOrigins.isEmpty {
         let active = Set(
           folderState?.pending?.compactMap { UUID(uuidString: $0.id) } ?? state.pending?.map(\.id)
@@ -593,7 +609,7 @@ public actor MailboxWorker {
         Snapshot(
           revision: revision,
           rows: visible.map { row in
-            categorized(Row(window: id, message: row, imap: inbox?.first { $0.id == row.id }))
+            listed(Row(window: id, message: row, imap: inbox?.first { $0.id == row.id }))
           },
           pending: progress.pending,
           blocked: progress.changes.first?.token,
@@ -699,6 +715,40 @@ public actor MailboxWorker {
     awaitingCommit = []
   }
 
+  /// Lists an opened message with the text its reader shows. A provider's own preview also has the
+  /// text that the sender hid. A Microsoft draft keeps its ID when it is edited and sent, so it
+  /// keeps the provider's preview.
+  func adoptPreview(_ body: ReaderBody, of message: InboxMessage) {
+    guard !message.isDraft, graph == nil || !message.isLegacySentDraft else { return }
+    let shown = body.preview
+    let same = !message.preview.isEmpty && shown.hasPrefix(message.preview)
+    let preview = same ? message.preview : shown
+    guard imap == nil, let published, (readerPreview(message.id) ?? message.preview) != preview
+    else { return }
+    previews[message.id] = preview
+    // No revision of its own: that would withdraw search rows from the reader that just opened.
+    // Every synchronization commits, and saves it.
+    publish(
+      published, revision: MailboxRevision(scope: scope, number: latest.revision),
+      cacheOnly: latest.cacheOnly)
+    for changed in bodyObservers.values { changed() }
+  }
+
+  /// Saves what no synchronization saved while a window was open.
+  private func savePreviews() async {
+    // After a failure, such as a locked store, the next commit saves them.
+    try? await update(checking: { base in
+      // A synchronization can have saved them first, also when it could not tell.
+      let saved = try InboxState.decode(base.document, owner: owner, graph: graph != nil)
+      if saved.saves(previews) { throw CancellationError() }
+    }) { _ in }
+  }
+
+  /// Nil for a message whose provider preview is right, or that was not opened.
+  func readerPreview(_ id: String) -> String? {
+    previews[id] ?? published?.previews?[id] ?? unsavedPreviews[id]
+  }
+
   private func commit(
     _ state: InboxState, over base: MailboxDocument, files: [String: String]? = nil,
     rejection: UUID? = nil, absent: Bool = false
@@ -706,6 +756,14 @@ public actor MailboxWorker {
     guard !base.cacheOnly else { throw MailboxFailure.unavailable }
     commits += 1
     defer { endCommit() }
+    var state = state
+    let cached = state.cachedIDs
+    let adopted = previews
+    let known = unsavedPreviews.merging(state.previews ?? [:]) { $1 }.merging(adopted) { $1 }
+    // A message that leaves the cached views can still be listed, such as in older mail. When a
+    // newer document is published, this commit conflicts, and what it read can be old.
+    if latest.revision <= base.revision.number { unsavedPreviews = known }
+    if !known.isEmpty { state.previews = known.filter { cached.contains($0.key) } }
     for item in state.pending ?? [] { try state.validate(item.message) }
     // An IMAP connection keeps its moves to other connections in its own document.
     var folderState = state.imap
@@ -724,6 +782,7 @@ public actor MailboxWorker {
       revision = try await mailbox.commit(document: text, expectedRevision: base.revision)
     }
     guard revision.scope == scope else { throw MailboxFailure.invalidated }
+    previews = previews.filter { adopted[$0.key] != $0.value }
     if let rejection {
       // The rest of its Thread keeps its Undo.
       if absent { excludeFromUndo(rejection) }
@@ -731,6 +790,8 @@ public actor MailboxWorker {
     }
     // What was saved: an IMAP state shows its moves to other connections from its own document.
     publish(folderState?.snapshot() ?? state, revision: revision, cacheOnly: false)
+    // A later commit under way can have taken the message of later text out of the cached views.
+    unsavedPreviews.merge(previews) { $1 }
   }
 
   // Reapply just this transition to the winning document. Never replay a provider call.
@@ -738,6 +799,7 @@ public actor MailboxWorker {
   func update<Value>(
     expectedRevision: Int? = nil, settling: IMAPState.Settlement? = nil,
     rejection: @autoclosure () -> UUID? = nil,
+    checking check: (MailboxDocument) throws -> Void = { _ in },
     _ change: (inout InboxState) throws -> Value
   ) async throws -> Value {
     var conflicts = 0
@@ -748,6 +810,7 @@ public actor MailboxWorker {
         guard expectedRevision == nil || base.revision.number == expectedRevision else {
           throw MailboxFailure.invalidated
         }
+        try check(base)
         let result = try change(&state)
         var files: [String: String]?
         if let settling, let store = mailbox as? any GmailHistoryStore {
@@ -763,12 +826,12 @@ public actor MailboxWorker {
     }
   }
 
-  /// `acknowledged` is the revision of the reader's own save, which this worker can publish before
-  /// the search follows it.
+  /// `acknowledged` is the revision of the reader's own last save. Its saves follow the row's
+  /// revision without a gap, and this worker can publish each of them before the search follows it.
   func validate(_ row: Row, in inbox: Inbox, acknowledged: Int? = nil) throws {
+    let listed = row.searchRevision ?? latest.revision
     guard row.window == inbox.id, windows[inbox.id] != nil,
-      row.searchRevision == nil || row.searchRevision == latest.revision
-        || acknowledged == latest.revision,
+      (listed...max(listed, acknowledged ?? listed)).contains(latest.revision),
       let published, row.current(in: published) != nil
     else { throw MailboxFailure.invalidated }
   }
@@ -1713,7 +1776,7 @@ public actor MailboxWorker {
       guard message.inView(graph == nil ? "ALL_MAIL" : folder), !state.moving(row.id) else {
         return nil
       }
-      return categorized(
+      return listed(
         Row(
           window: inbox.id, message: message, folder: graph == nil ? nil : folder,
           source: (segment, row)))
@@ -2024,7 +2087,7 @@ extension MailboxWorker {
       else { throw MailboxFailure.unavailable }
       return view.messages.map(state.project).filter { $0.inView(label) && !state.moving($0.id) }
         .map {
-          categorized(Row(window: inbox.id, message: $0, folder: label))
+          listed(Row(window: inbox.id, message: $0, folder: label))
         }
     }
     guard let graph, windows[inbox.id] != nil, GraphReader.valid(label), label != "INBOX",
@@ -2041,7 +2104,7 @@ extension MailboxWorker {
     guard windows[inbox.id] != nil, let view = state.views?.first(where: { $0.label == label })
     else { throw MailboxFailure.unavailable }
     return view.messages.map(state.project).filter { $0.inView(label) }.map {
-      categorized(Row(window: inbox.id, message: $0, folder: label))
+      listed(Row(window: inbox.id, message: $0, folder: label))
     }
   }
 
@@ -2234,7 +2297,7 @@ extension MailboxWorker {
   }
 
   private func row(for match: Found.Shown, in inbox: Inbox, revision: Int) -> Row {
-    categorized(
+    listed(
       Row(
         window: inbox.id, message: match.message, imap: match.imap, folder: match.imap?.folder,
         searchRevision: revision))
@@ -2317,7 +2380,7 @@ extension MailboxWorker {
   ) -> [Row] {
     rows.compactMap { original in
       guard let message = state.visible([original]).first else { return nil }
-      return categorized(
+      return listed(
         Row(
           window: inbox.id, message: message, imap: original, folder: original.folder,
           searchRevision: revision))
