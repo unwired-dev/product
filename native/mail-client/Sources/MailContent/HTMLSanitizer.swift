@@ -536,7 +536,7 @@ private struct Walker {
   private mutating func read(_ text: String, describing: Bool = false) {
     guard !text.isEmpty else { return }
     paragraph += text
-    if !describing { words += text }
+    words += describing ? " " : text
     if !hasText { hasText = hasVisibleText(text) }
   }
 
@@ -965,14 +965,13 @@ private struct Walker {
     if !hasVisibleText(alt) { alt = "" }
     let source = (node.attribute("src") ?? "").trimmingCharacters(in: cssSpace)
     let placeholder = placeholderStyle(style)
-    // An image parts the words beside it, also without a description.
-    words += " "
     if let reference = contentID(source) {
       let index = inlineImages.count
       inlineImages.append(reference)
       describe(alt, inline: index)
       if let image = images[index] {
         noteContent()
+        words += " "
         link?.visible = true
         let shown = finalStyle(id, style)
         write("<img src=\"\(image.source)\" alt=\"\(attributeQuoted(alt))\"")
@@ -987,6 +986,7 @@ private struct Walker {
       }
     } else if let url = remoteImage(source) {
       noteContent()
+      words += " "
       link?.visible = true
       describe(alt, remote: remoteImages.count)
       write("<span data-remote=\"\(remoteImages.count)\"")

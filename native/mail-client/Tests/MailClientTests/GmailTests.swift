@@ -781,6 +781,35 @@ func readsALongSenderHeaderInOnePass(part: String) async throws {
   }
 }
 
+@Test(.hangLimit) func aStaleSynchronizationKeepsLaterReaderText() async throws {
+  let gmail = Gmail(count: 250)
+  let worker = await gmail.worker()
+  try await worker.refresh(allowBackfill: { false })
+  while try await worker.backfillStep() {}
+  let inbox = try await worker.open(profile: "personal")
+  let rows = try await snapshot(inbox).rows
+  let row = try #require(rows.first { $0.message.id == "51" })
+  _ = try await worker.reader(row, in: inbox)
+  try await worker.refresh(allowBackfill: { false })
+  // Newer mail takes the message out of the cached views. Another change saves its later text
+  // before that synchronization can.
+  await gmail.change(["251"], to: ["INBOX"], event: "messagesAdded")
+  let text = Data("Big sale today".utf8)
+  await gmail.supplyMessage(
+    """
+    {"id":"51","threadId":"51","payload":
+      {"mimeType":"text/plain","body":{"size":\(text.count),"data":"\(text.base64EncodedString())"}}}
+    """)
+  await gmail.evictBody("51")
+  await gmail.beforeHistory {
+    _ = try? await worker.reader(row, in: inbox)
+    _ = try? await worker.organize(.read, rows[0], in: inbox)
+  }
+  try await worker.refresh(allowBackfill: { false })
+  let page = try await worker.historyPage(1, in: inbox)
+  #expect(page.first { $0.message.id == "51" }?.preview == "Big sale today")
+}
+
 @Test(.hangLimit) func mailDeletedWhileItOpensLeavesNoText() async throws {
   let gmail = Gmail(count: 2)
   await gmail.preview("2", as: "Hidden Invoice 2")

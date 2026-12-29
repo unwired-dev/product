@@ -399,6 +399,11 @@ func aPlaceholderTakesItsImagesOwnSize(attributes: String, size: String) async t
   #expect(try await readerBody(html: html, text: nil).preview == "Big sale")
 }
 
+@Test func anImageThatShowsNothingPartsNoWords() async throws {
+  let html = #"In<img src="cid:missing">voice"#
+  #expect(try await readerBody(html: html, text: nil).preview == "Invoice")
+}
+
 @Test func invisiblePaddingLeavesRoomForThePreview() {
   let padding = String(repeating: "\u{200B} ", count: 300)
   #expect(ReaderBody(plainText: padding + "Big  sale", rich: nil).preview == "Big sale")

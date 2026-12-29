@@ -715,11 +715,8 @@ public actor MailboxWorker {
     guard !base.cacheOnly else { throw MailboxFailure.unavailable }
     var state = state
     let cached = state.cachedIDs
-    // A message that leaves the cached views can still be listed, such as in older mail. The commit
-    // can succeed without an answer, so its text is kept first.
-    if let saved = state.previews {
-      previews.merge(saved.filter { !cached.contains($0.key) }) { current, _ in current }
-    }
+    // A message that leaves the cached views can still be listed, such as in older mail.
+    let left = (state.previews ?? [:]).filter { !cached.contains($0.key) }
     if !previews.isEmpty { state.previews = (state.previews ?? [:]).merging(previews) { $1 } }
     state.previews = state.previews?.filter { cached.contains($0.key) }
     for item in state.pending ?? [] { try state.validate(item.message) }
@@ -728,19 +725,30 @@ public actor MailboxWorker {
     folderState?.transfers = state.transfers
     let text = try folderState?.encoded(over: base.document) ?? state.encoded(over: base.document)
     let revision: MailboxRevision
-    if let files {
-      guard let store = mailbox as? any GmailHistoryStore,
-        let names = state.historyNames
-      else {
-        throw MailboxFailure.unavailable
+    do {
+      if let files {
+        guard let store = mailbox as? any GmailHistoryStore,
+          let names = state.historyNames
+        else {
+          throw MailboxFailure.unavailable
+        }
+        revision = try await store.commit(
+          document: text, expectedRevision: base.revision, segments: files, keep: names)
+      } else {
+        revision = try await mailbox.commit(document: text, expectedRevision: base.revision)
       }
-      revision = try await store.commit(
-        document: text, expectedRevision: base.revision, segments: files, keep: names)
-    } else {
-      revision = try await mailbox.commit(document: text, expectedRevision: base.revision)
+    } catch {
+      // The commit can have succeeded without an answer. After another commit, `left` can be old.
+      if error as? MailboxFailure != .conflict, latest.revision <= base.revision.number {
+        previews.merge(left) { current, _ in current }
+      }
+      throw error
     }
     guard revision.scope == scope else { throw MailboxFailure.invalidated }
-    previews = previews.filter { state.previews?[$0.key] != $0.value }
+    if revision.number >= latest.revision {
+      previews = previews.filter { state.previews?[$0.key] != $0.value }
+    }
+    previews.merge(left) { current, _ in current }
     if let rejection {
       // The rest of its Thread keeps its Undo.
       if absent { excludeFromUndo(rejection) }
