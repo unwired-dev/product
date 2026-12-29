@@ -955,40 +955,52 @@ public actor MailboxWorker {
     guard !base.cacheOnly, !latest.cacheOnly, base.revision.number == latest.revision else {
       throw MailboxFailure.invalidated
     }
-    // Another body can have taken the room of the saved copy meanwhile.
+    // Another body can have taken the room of the saved copy meanwhile, or another window can have
+    // saved one that lists fewer files.
     let stored =
       body.interruption == nil
       ? nil : try await CachedBody.read(mailbox, id: message.id, readOnly: true)
-    if let saved = stored ?? saved {
+    var copy = body
+    if let earlier = stored ?? saved {
       // A read with incomplete resources keeps those of an earlier copy.
       if body.interruption != nil {
-        body.images = body.images ?? saved.images
+        body.images = body.images ?? earlier.images
         // The invitation of that copy stays only if this read did not learn about one.
         body.keepsCalendar = body.calendar == nil && body.attachments == nil
-        if body.keepsCalendar { body.calendar = saved.calendar }
+        if body.keepsCalendar { body.calendar = earlier.calendar }
       }
+      // Each client can recognize files that the other one missed.
+      func adding(_ files: [ReceivedAttachment]?) -> [ReceivedAttachment]? {
+        [stored, saved].reduce(files) { files, copy in
+          guard let more = copy?.files ?? copy?.unconfirmed else { return files }
+          let known = Set((files ?? []).map(\.locator))
+          return (files ?? []) + more.filter { !known.contains($0.locator) }
+        }
+      }
+      copy = body
       if let found = body.files {
-        // Each client can recognize files that the other one missed.
-        let files =
-          found
-          + (saved.files ?? saved.unconfirmed ?? []).filter {
-            !found.map(\.locator).contains($0.locator)
-          }
+        let files = adding(found)
         let complete =
-          saved.attachments != nil || body.attachments != nil || body.calendar != nil
+          earlier.attachments != nil || body.attachments != nil || body.calendar != nil
+        // The next open reads an invitation that did not load, as the earlier one can be out of date.
+        if body.attachments == nil { copy.listed = files } else { copy.attachments = files }
         body.attachments = complete ? files : nil
         body.listed = complete ? nil : files
       } else {
         // This message has files that cannot be listed, so the earlier list may lack some.
         // React Native leaves `listed` beside the complete list that replaced it.
-        body.listed = saved.attachments == nil ? saved.listed : nil
-        body.unconfirmed = saved.attachments ?? saved.unconfirmed
+        if earlier.attachments == nil, let listed = earlier.listed {
+          body.listed = adding(listed)
+        } else {
+          body.unconfirmed = adding(nil)
+        }
+        copy = body
       }
     }
     if let store = mailbox as? any WritableBodyStore,
       let current = admission(for: message, in: state, revision: base.revision)
     {
-      try await current.save(body, in: store)
+      try await current.save(copy, in: store)
       guard !latest.cacheOnly else { throw MailboxFailure.invalidated }
     }
     return body

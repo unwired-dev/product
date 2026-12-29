@@ -231,7 +231,9 @@ func gmailKeepsFilesThatOnlyOneCopyLists(calendar: String, known: Bool) async th
     ).last)
   let names = known ? ["plan.pdf", "notes.pdf"] : ["plan.pdf"]
   #expect(reader.attachments.map(\.name) == names && reader.attachmentInventoryComplete)
-  #expect(saved.images == nil && saved.attachments?.map(\.name) == names)
+  // The invitation is still missing, so the next open reads the message again.
+  #expect(saved.images == nil && saved.files?.map(\.name) == names)
+  #expect((saved.attachments == nil) == (calendar == "interrupted"))
 }
 
 // #4732: a saved copy opens again also when both lists together pass the limit of one read.
@@ -263,12 +265,43 @@ func gmailSaysThatFilesMayBeMissingFromAnEarlierList(known: Bool, stale: String)
   }
 }
 
-// #4732: another body can take the room of the saved copy while the message is read.
-@Test func gmailKeepsTheFilesOfACopyEvictedDuringTheRead() async throws {
+// #4732: another body can take the room of the saved copy while the message is read, and another
+// window can save one that lists fewer files.
+@Test(arguments: [nil, "[]", #"null,"listed":[]"#], [false, true])
+func gmailKeepsTheFilesOfACopyEvictedDuringTheRead(
+  replacement: String?, listable: Bool
+) async throws {
   let (reader, saved) = try #require(
-    await interruptedGmailReads(earlier: savedNotes, reads: [[unnamedPDF(2)]], evicts: true).last)
+    await interruptedGmailReads(
+      earlier: savedNotes,
+      reads: (listable ? [] : [(2...502).map(unnamedPDF)]) + [[unnamedPDF(2)]], evicts: true,
+      replacement: replacement
+    ).last)
   #expect(reader.attachments.map(\.name) == ["plan.pdf", "notes.pdf"])
   #expect(saved.attachments?.map(\.name) == ["plan.pdf", "notes.pdf"])
+}
+
+// #4732: an earlier invitation can be out of date, so the next open still reads the one that did
+// not load.
+@Test(arguments: ["null", savedNotes], [false, true])
+func gmailReadsAnInvitationThatDidNotLoadAgain(earlier: String, evicts: Bool) async throws {
+  let current = Data("BEGIN:VCALENDAR\r\nMETHOD:CANCEL".utf8)
+  let reads = try await interruptedGmailReads(
+    earlier: earlier,
+    reads: [
+      [unnamedPDF(2), interruptedInvitation],
+      [
+        unnamedPDF(2),
+        """
+        {"partId":"3","mimeType":"text/calendar",
+          "body":{"size":\(current.count),"data":"\(current.base64EncodedString())"}}
+        """,
+      ],
+    ], completes: true, evicts: evicts)
+  #expect(reads[0].1.attachments == nil && reads[0].1.listed?.isEmpty == false)
+  #expect(reads[0].1.calendar == "BEGIN:VCALENDAR")
+  #expect(reads[1].1.attachments != nil)
+  #expect(reads[1].1.calendar == String(decoding: current, as: UTF8.self))
 }
 
 // #4732: a message outside the cached views keeps its saved copy, which is not saved again.
@@ -313,7 +346,8 @@ private func unnamedPDF(_ part: Int) -> String {
 /// Reads a message again because its image is missing, which fails each time. With `completes`, the
 /// last read has no image, so that nothing is missing.
 private func interruptedGmailReads(
-  earlier: String, reads: [[String]], completes: Bool = false, evicts: Bool = false
+  earlier: String, reads: [[String]], completes: Bool = false, evicts: Bool = false,
+  replacement: String? = nil
 ) async throws -> [(MessageReader, CachedBody)] {
   let store = Gmail(count: 1)
   let worker = await store.worker()
@@ -321,11 +355,15 @@ private func interruptedGmailReads(
   let inbox = try await worker.open(profile: "personal")
   var snapshots = inbox.snapshots.makeAsyncIterator()
   let row = try #require(await snapshots.next()?.rows.first)
-  try await store.cache(
-    """
-    {"version":2,"id":"1","html":"<p>Hi</p><img src='cid:chart'>","attachments":\(earlier),
-      "headers":{},"calendar":"BEGIN:VCALENDAR"}
-    """, id: "1", protectedIDs: [], revision: store.read().revision)
+  let revision = try await store.read().revision
+  @Sendable func save(_ files: String) async throws {
+    try await store.cache(
+      """
+      {"version":2,"id":"1","html":"<p>Hi</p><img src='cid:chart'>","attachments":\(files),
+        "headers":{},"calendar":"BEGIN:VCALENDAR"}
+      """, id: "1", protectedIDs: [], revision: revision)
+  }
+  try await save(earlier)
   var results = [(MessageReader, CachedBody)]()
   for (index, parts) in reads.enumerated() {
     let image = """
@@ -340,7 +378,12 @@ private func interruptedGmailReads(
         \(parts.joined(separator: ","))
       ]}}
       """)
-    if evicts { await store.beforeReply { await store.evictBody("1") } }
+    if evicts, index == 0 {
+      await store.beforeReply {
+        await store.evictBody("1")
+        if let replacement { try? await save(replacement) }
+      }
+    }
     let reader = try await worker.presentation(row, in: inbox) { Transfer() }
     let saved = CachedBody.decode(await store.savedBodies["1"], id: "1")
     results.append((reader, try #require(saved)))
