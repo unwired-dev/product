@@ -45,11 +45,10 @@ public struct ReaderBody: Sendable {
     }
   }
 
-  /// The start of the text the reader shows, on one line, or else of the plain alternative. Empty
-  /// when the body has no text to show.
+  /// The start of the text the reader shows, on one line. Empty when it shows none, as for an
+  /// image alone: the plain alternative can have text the reader does not show.
   package var preview: String {
-    let text = rich.flatMap { hasVisibleText($0.text) ? $0.text : nil } ?? plainText
-    let words = text.split(whereSeparator: \.isWhitespace).lazy
+    let words = (rich?.text ?? plainText).split(whereSeparator: \.isWhitespace).lazy
       .map { String($0.drop { !hasVisibleText(String($0)) }) }.filter { !$0.isEmpty }.prefix(255)
     return String(words.joined(separator: " ").prefix(255))
   }

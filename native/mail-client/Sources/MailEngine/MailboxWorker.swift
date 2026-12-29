@@ -697,9 +697,10 @@ public actor MailboxWorker {
   /// Saves what no synchronization saved while a window was open.
   private func savePreviews() async {
     let closing = previews
-    if let published, !published.cachedIDs.isDisjoint(with: closing.keys) {
-      // After a failure, such as a locked store, the provider's preview returns.
-      try? await update { _ in }
+    // After a failure, such as a locked store, the provider's preview returns.
+    try? await update { state in
+      // A synchronization can have saved them first.
+      guard !state.cachedIDs.isDisjoint(with: previews.keys) else { throw CancellationError() }
     }
     // A window that opened meanwhile keeps them, and what it opened since.
     guard windows.isEmpty else { return }
@@ -743,10 +744,13 @@ public actor MailboxWorker {
       revision = try await mailbox.commit(document: text, expectedRevision: base.revision)
     }
     guard revision.scope == scope else { throw MailboxFailure.invalidated }
-    // Mail that left the cached views takes along what was adopted during the commit.
-    let gone = (published?.cachedIDs ?? []).subtracting(cached)
-    previews = previews.filter {
-      !gone.contains($0.key) && !(cached.contains($0.key) && adopted[$0.key] == $0.value)
+    if !previews.isEmpty {
+      // Mail that left the cached views takes along what was adopted during the commit.
+      let before = try? InboxState.decode(base.document, owner: owner, graph: graph != nil)
+      let gone = (before?.cachedIDs ?? []).subtracting(cached)
+      previews = previews.filter {
+        !gone.contains($0.key) && !(cached.contains($0.key) && adopted[$0.key] == $0.value)
+      }
     }
     if let rejection {
       // The rest of its Thread keeps its Undo.

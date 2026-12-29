@@ -692,11 +692,13 @@ func readsALongSenderHeaderInOnePass(part: String) async throws {
   #expect(await gmail.histories == requests)
 
   // The next launch lists it too, although nothing was synchronized since.
+  let saved = try await gmail.read().revision.number
   await worker.close(inbox)
   try await waitUntil { try await gmail.read().document?.contains(#":"Big sale"#) == true }
   let next = await gmail.worker()
   let launched = try await snapshot(next.open(profile: "personal")).rows
   #expect(launched.first?.message.preview == "Big sale today")
+  #expect(try await gmail.read().revision.number == saved + 1)
   // Gmail sends its own preview again with every later change of the message.
   await gmail.change(["2"], to: ["INBOX"], event: "labelsRemoved")
   try await worker.refresh(allowBackfill: { false })
@@ -745,7 +747,13 @@ func readsALongSenderHeaderInOnePass(part: String) async throws {
   let row = try #require(try await snapshot(inbox).rows.first)
   await gmail.change(["2"], to: nil, event: "messagesDeleted")
   // The deletion is being saved when the message opens.
-  await gmail.duringCommit { _ = try? await worker.reader(row, in: inbox) }
+  await gmail.duringCommit {
+    _ = try? await worker.reader(row, in: inbox)
+    // A window cannot read the mailbox just then, and withdraws its rows.
+    await gmail.lock(true)
+    _ = await worker.savedInbox()
+    await gmail.lock(false)
+  }
   try await worker.refresh(allowBackfill: { false })
   #expect(await gmail.bodyRequests > 0)
   await gmail.change(["2"], to: ["INBOX"], event: "messagesAdded")

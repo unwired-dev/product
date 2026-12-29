@@ -382,8 +382,8 @@ func aPlaceholderTakesItsImagesOwnSize(attributes: String, size: String) async t
   let banner = try await readerBody(
     html: #"<img src="https://images.example/a">"#, text: "Sale ends today")
   #expect(budget.admit(banner, holding: []).rich != nil)
-  // The placeholder has no words for the list.
-  #expect(banner.preview == "Sale ends today")
+  // The list does not show text that the reader leaves out.
+  #expect(banner.preview.isEmpty)
 }
 
 @Test func invisiblePaddingLeavesRoomForThePreview() {
