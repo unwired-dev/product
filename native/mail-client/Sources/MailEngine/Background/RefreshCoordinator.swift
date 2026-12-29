@@ -106,6 +106,8 @@ import Synchronization
     let new = all.filter { worker in previous?.all.contains { $0 === worker } != true }
     continuing = (previous?.continuing ?? []).union(
       new.flatMap { [.idle($0.scope.connection.id), .backfill($0.scope.connection.id)] })
+    // A kept worker's history that stopped still waits, unless a person's attempt was under way.
+    stoppedHistory = (previous?.stoppedHistory ?? []).subtracting(continuing)
     self.previous = previous?.passing()
     outbox.activeMailbox = { [all] scope in all.first { $0.scope == scope } }
     outbox.repository.syncWarningsChanged = { [weak self] in self?.outgoingChanged?() }
@@ -472,12 +474,12 @@ import Synchronization
       }
     }
     guard wanted?.contains(.backfill(id)) != false else { return }
+    if resuming { stoppedHistory.remove(.backfill(id)) }
     if observers[.backfill(id)] != nil { wakened.insert(.backfill(id)) }
     observe(.backfill(id), priority: .utility) { [weak self, retryDelay] in
       // One history step settles the status of a pass that stopped. Recent bodies then come before
       // the rest of the history, also when that pass stopped again.
       var conflicts = 0, settled = false
-      if resuming { self?.stoppedHistory.remove(.backfill(id)) }
       var history = self?.stoppedHistory.contains(.backfill(id)) != true
       while !Task.isCancelled {
         // New mail can need more history. It does not resume a pass that stopped.

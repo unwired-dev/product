@@ -337,10 +337,13 @@ import Testing
     #expect(await gmail.bodiesRead == ["1"])
   }
 
-  @MainActor private func runtime(_ worker: MailboxWorker) -> RefreshCoordinator {
+  @MainActor private func runtime(
+    _ worker: MailboxWorker, replacing previous: RefreshCoordinator? = nil
+  ) -> RefreshCoordinator {
     RefreshCoordinator(
-      outbox: DeliveryFixture().reopen(), workers: [worker], hold: { _ in false }, release: {},
-      route: { _ in worker.scope.connection.id }, reconcile: { _ in })
+      outbox: DeliveryFixture().reopen(), workers: [worker], replacing: previous,
+      hold: { _ in false }, release: {}, route: { _ in worker.scope.connection.id },
+      reconcile: { _ in })
   }
 
   @Test(.hangLimit) @MainActor func aRefusedSignInEndsTheLane() async throws {
@@ -504,21 +507,44 @@ import Testing
     #expect(await gmail.pages == pages)
   }
 
-  @Test(.hangLimit) @MainActor func aPushAfterTheLastStepResumesNoStoppedHistory() async throws {
+  @Test(.hangLimit) @MainActor func aPollResumesHistoryWhileBodiesAreRead() async throws {
+    let gmail = Gmail(count: 450)
+    let worker = worker(gmail)
+    try await worker.refresh(allowBackfill: { false })
+    await gmail.failPage(.init(status: 503, body: ""))
+    let reading = await gmail.holdBody("450")
+    let runtime = runtime(worker)
+    defer {
+      runtime.retire()
+      reading.open()
+    }
+    await runtime.takeOver()
+    await reading.entered()
+    #expect(await worker.reportedFailure == .unavailable)
+    runtime.observe()
+    reading.open()
+    try await waitUntil { await gmail.pages.last == 400 }
+  }
+
+  @Test(.hangLimit, arguments: [false, true])
+  @MainActor func aPushAfterTheLastStepResumesNoStoppedHistory(replaced: Bool) async throws {
     let gmail = Gmail(count: 450)
     // Only the newest message is recent.
     for id in 1..<450 { await gmail.received(String(id), at: -40 * 86400) }
     let worker = worker(gmail)
     try await worker.refresh(allowBackfill: { false })
     await gmail.failPage(.init(status: 503, body: ""))
-    let runtime = runtime(worker)
+    var runtime = runtime(worker)
     defer { runtime.retire() }
-    runtime.startDelivery()
-    runtime.observe()
+    await runtime.takeOver()
     try await waitUntil { await gmail.savedBodies["450"] != nil }
     // Long enough for the steps to end.
     try await Task.sleep(for: .milliseconds(100))
     #expect(await worker.reportedFailure == .unavailable)
+    if replaced {
+      runtime = self.runtime(worker, replacing: runtime)
+      await runtime.takeOver()
+    }
     let pages = await gmail.pages
     await gmail.change(["451"], to: ["INBOX"], event: "messagesAdded")
     #expect(await runtime.handleWake(.push("hint")) == .synchronized)
@@ -538,7 +564,7 @@ import Testing
     for _ in 0..<2 {
       let scope = Gmail(count: 1, account: "busy").scope
       Task {
-        try? await BodyReads.shared.load(scope, speculative: true) { try await gate.hold() }
+        try? await BodyReads.shared.loadAhead(scope) { try await gate.hold() }
       }
       await gate.entered()
     }
@@ -546,12 +572,26 @@ import Testing
     defer { step.cancel() }
     // Long enough for the step to reach the line it waits in.
     try await Task.sleep(for: .milliseconds(50))
-    let earlier = await gmail.histories
+    let answering = Gate(), opening = Gate()
+    defer {
+      answering.open()
+      opening.open()
+    }
+    await gmail.beforeHistory { try? await answering.hold() }
     let pull = Task { try await worker.refresh(allowBackfill: { false }) }
-    try await waitUntil { await gmail.histories > earlier }
+    await answering.entered()
+    // The step now waits for the synchronization, and leaves both of its connection's loads free.
+    gate.open()
+    try await Task.sleep(for: .milliseconds(50))
+    let opens = (0..<2).map { _ in
+      Task { try await BodyReads.shared.load(worker.scope) { try await opening.hold() } }
+    }
+    for _ in opens { await opening.entered() }
+    answering.open()
     try await pull.value
     #expect(await gmail.bodiesRead.isEmpty)
-    gate.open()
+    opening.open()
+    for open in opens { try await open.value }
     #expect(try await step.value)
     #expect(await gmail.bodiesRead == ["1"])
   }

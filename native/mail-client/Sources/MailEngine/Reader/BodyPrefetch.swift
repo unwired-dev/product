@@ -6,13 +6,21 @@ extension MailboxWorker {
   /// until the next synchronization. Throws when the provider refuses the sign-in.
   package func prefetchStep() async throws -> Bool {
     guard bodiesDue != nil, imap == nil, mailbox is any WritableBodyStore else { return false }
-    // A synchronization waits for the lane, so the step takes its turn among the account's body
-    // reads first, and not while a synchronization would make it hold that turn.
-    try await reads.afterRefresh()
-    return try await BodyReads.shared.load(scope, speculative: true) {
-      try await self.reads.background(self.scope.account.id) { try await self.prefetch() }
+    // A synchronization waits for the lane, and an open for the account's body reads. So the step
+    // waits outside both, and again when another read took its turn meanwhile.
+    while true {
+      try await BodyReads.shared.turn(scope)
+      do {
+        return try await reads.background(scope.account.id) {
+          let more = try await BodyReads.shared.loadAhead(self.scope, operation: self.prefetch)
+          guard let more else { throw TurnTaken() }
+          return more
+        }
+      } catch is TurnTaken {}
     }
   }
+
+  private struct TurnTaken: Error {}
 
   // Works from the published mailbox. Reading the store asks Unwired's server about this device,
   // which must not learn of single messages.
@@ -22,7 +30,8 @@ extension MailboxWorker {
     else { return false }
     let unread = bodyAdmission(published, latest.revision, instant).recent.filter {
       // The preview of a message read before is saved with the mailbox.
-      readerPreview($0.id) == nil && opening[$0.id] == nil && failedBodies[$0.id, default: 0] < 3
+      !keepsPreview($0) && readerPreview($0.id) == nil && opening[$0.id] == nil
+        && failedBodies[$0.id, default: 0] < 3
     }
     // One message that cannot be read must not keep holding up the others.
     guard

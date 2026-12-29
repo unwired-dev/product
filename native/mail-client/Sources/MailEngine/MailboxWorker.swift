@@ -1795,32 +1795,56 @@ actor BodyReads {
   private var interactive = [String: Int]()
   private var waiting = [String: [CheckedContinuation<Void, Never>]]()
 
-  /// A `speculative` load starts only while nobody waits for a body and its connection loads
-  /// nothing else, and leaves two of the account's four slots free for an open.
   func load<Value: Sendable>(
-    _ scope: MailboxScope, speculative: Bool = false,
-    operation: @Sendable () async throws -> Value
+    _ scope: MailboxScope, operation: @Sendable () async throws -> Value
   ) async throws -> Value {
-    let account = scope.account.id, connection = scope.connection.id
-    if !speculative { interactive[account, default: 0] += 1 }
+    let account = scope.account.id
+    interactive[account, default: 0] += 1
     defer {
-      if !speculative {
-        interactive[account]? -= 1
-        if interactive[account] == 0 { interactive[account] = nil }
-      }
+      interactive[account]? -= 1
+      if interactive[account] == 0 { interactive[account] = nil }
       wake(account)
     }
-    func waits() -> Bool {
-      let loads = active[account] ?? [:]
-      return loads[connection, default: 0] >= (speculative ? 1 : 2)
-        || loads.values.reduce(0, +) >= (speculative ? 2 : 4)
-        || speculative && interactive[account] != nil
-    }
-    while waits() {
+    while loads(scope) >= 2 || loads(account) >= 4 {
       try Task.checkCancellation()
       await wait(account)
     }
     try Task.checkCancellation()
+    return try await run(scope, operation)
+  }
+
+  /// Nil when it is not the `turn` of a body that nobody waits for.
+  func loadAhead<Value: Sendable>(
+    _ scope: MailboxScope, operation: @Sendable () async throws -> Value
+  ) async throws -> Value? {
+    guard isFree(scope) else { return nil }
+    defer { wake(scope.account.id) }
+    return try await run(scope, operation)
+  }
+
+  func turn(_ scope: MailboxScope) async throws {
+    while !isFree(scope) {
+      try Task.checkCancellation()
+      await wait(scope.account.id)
+    }
+  }
+
+  /// Nobody waits for a body, the connection loads nothing, and two of the account's four slots stay
+  /// free for an open.
+  private func isFree(_ scope: MailboxScope) -> Bool {
+    interactive[scope.account.id] == nil && loads(scope) == 0 && loads(scope.account.id) < 2
+  }
+
+  private func loads(_ scope: MailboxScope) -> Int {
+    active[scope.account.id]?[scope.connection.id] ?? 0
+  }
+
+  private func loads(_ account: String) -> Int { active[account]?.values.reduce(0, +) ?? 0 }
+
+  private func run<Value: Sendable>(
+    _ scope: MailboxScope, _ operation: @Sendable () async throws -> Value
+  ) async throws -> Value {
+    let account = scope.account.id, connection = scope.connection.id
     active[account, default: [:]][connection, default: 0] += 1
     defer {
       active[account]?[connection]? -= 1
