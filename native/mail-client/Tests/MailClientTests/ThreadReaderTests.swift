@@ -1473,23 +1473,30 @@
       await gmail.duringLocalReads(nil)
     }
 
-    @Test(.hangLimit) @MainActor func aNewerChoiceReplacesALinkThatStillWaits() async throws {
+    // The newer choice can be in the same message or in another one on the screen.
+    @Test(.hangLimit, arguments: [0, 2])
+    @MainActor func aNewerChoiceReplacesALinkThatStillWaits(newer: Int) async throws {
       let gmail = Gmail(count: 3)
       let (model, worker, observing) = try await reader(
         of: gmail, opening: "2", transfer: ImageServer(image: Data())
       ) {
-        let body = CachedBody(
-          version: 2, id: "3", text: nil, html: "<a href='https://shop.example/'>Shop</a>",
-          excluded: nil, images: nil, attachments: [], headers: ActionHeaders([:]))
-        try await gmail.cache(
-          String(decoding: JSONEncoder().encode(body), as: UTF8.self), id: "3", protectedIDs: [],
-          revision: gmail.read().revision)
+        for id in ["1", "3"] {
+          let body = CachedBody(
+            version: 2, id: id, text: nil, html: "<a href='https://shop.example/'>Shop</a>",
+            excluded: nil, images: nil, attachments: [], headers: ActionHeaders([:]))
+          try await gmail.cache(
+            String(decoding: JSONEncoder().encode(body), as: UTF8.self), id: id, protectedIDs: [],
+            revision: gmail.read().revision)
+        }
       }
       defer { observing.cancel() }
-      let message = model.thread[0]
-      model.approach(message, to: .visible)
-      try await waitUntil { message.readings == 1 }
+      let (message, other) = (model.thread[0], model.thread[newer])
+      for shown in [message, other] {
+        model.approach(shown, to: .visible)
+        try await waitUntil { shown.readings == 1 }
+      }
       let rich = try #require(message.body?.rich)
+      let otherRich = try #require(other.body?.rich)
       let view = WKWebView()
       let images = RemoteImageHost()
       images.attach(to: view)
@@ -1501,23 +1508,26 @@
           return .handled
         }
       }
-      // A commit overtakes the first check, and then the same link is chosen again.
+      // A commit overtakes the first check, and then a link is chosen again.
       let checks = Mutex(0)
+      let overtaken = Mutex(false)
       await gmail.duringLocalReads {
         let check = checks.withLock { count in
           count += 1
           return count
         }
         guard check == 1 else { return }
-        try? await worker.update { _ in }
+        let updated = (try? await worker.update { _ in }) != nil
+        overtaken.withLock { $0 = updated }
         await MainActor.run {
-          message.links.choose(0, in: rich, displaying: images, with: open("second"))
+          other.links.choose(0, in: otherRich, displaying: images, with: open("second"))
         }
       }
       message.links.proceed(to: 0, in: rich, with: open("first"))
       let first = try #require(message.links.choosing)
       await first.value
-      await message.links.choosing?.value
+      await other.links.choosing?.value
+      #expect(overtaken.withLock { $0 })
       #expect(opened.withLock(\.self) == ["second"])
       await gmail.duringLocalReads(nil)
     }

@@ -165,19 +165,18 @@ extension EnvironmentValues {
     #if os(macOS)
       window = images.window
     #endif
-    choosing?.cancel()
-    choosing = Task {
+    replaceChoice {
       var displayed = await images.displayed()
       while let checked = displayed {
-        guard let inspection = await inspect(index, in: rich, displaying: checked),
-          !Task.isCancelled, shows(rich, of: reader)
+        guard let inspection = await self.inspect(index, in: rich, displaying: checked),
+          !Task.isCancelled, self.shows(rich, of: reader)
         else { return }
         // An image that loads during the check takes its description out of the link's text.
         displayed = await images.displayed()
-        guard !Task.isCancelled, shows(rich, of: reader) else { return }
+        guard !Task.isCancelled, self.shows(rich, of: reader) else { return }
         guard displayed == checked else { continue }
         if !inspection.warnings.isEmpty {
-          link = Link(index: index, rich: rich, reader: reader, inspection: inspection)
+          self.link = Link(index: index, rich: rich, reader: reader, inspection: inspection)
         } else if let url = URL(string: inspection.destination) {
           open(url)
         }
@@ -262,16 +261,21 @@ extension EnvironmentValues {
     act(on: index, in: rich) { if let url = URL(string: $0) { open(url) } }
   }
 
-  /// Checks the link again first. A newer choice takes the place of one that still waits.
+  /// Checks the link again first.
   private func act(
     on index: Int, in rich: ReaderBody.Rich, _ action: @escaping @MainActor (String) -> Void
   ) {
-    choosing?.cancel()
-    choosing = Task {
-      guard let destination = await inspect(index, in: rich)?.destination, !Task.isCancelled
+    replaceChoice {
+      guard let destination = await self.inspect(index, in: rich)?.destination, !Task.isCancelled
       else { return }
       action(destination)
     }
+  }
+
+  private func replaceChoice(with work: @escaping @MainActor () async -> Void) {
+    model?.choosingLink?.cancel()
+    choosing = Task(operation: work)
+    model?.choosingLink = choosing
   }
 }
 

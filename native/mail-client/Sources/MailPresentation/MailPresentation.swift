@@ -38,6 +38,8 @@ import Observation
   private(set) var thread = [ThreadMessage]()
   @ObservationIgnored private let images = SharedImageBudget()
   @ObservationIgnored private var following: Task<Void, Never>?
+  /// The link last chosen in this window. A newer choice, in any message, takes its place.
+  @ObservationIgnored var choosingLink: Task<Void, Never>?
   // The mailbox revision that the Thread was last read at.
   @ObservationIgnored private var followed: Int?
   var readings: Int { open?.readings ?? 0 }
