@@ -363,7 +363,8 @@ import WebKit
       html: """
         <p>Plan</p><img src='https://images.example/near'>
         <img src='https://images.example/near' alt='Map' width='120' height='60'>\(stops)
-        <img src='https://images.example/far' alt='Tram'>
+        <p style='text-align:right;padding-right:20px'>
+        <img src='https://images.example/far' alt='Tram' width='200'></p>
         """, text: nil)
     let images = Images()
     let reader = MessageReader(body: body, sender: nil, transfer: { images }, validate: {})
@@ -434,8 +435,22 @@ import WebKit
     host.move(to: (end - 320)...end)
     try await Task.sleep(for: .milliseconds(200))
     #expect(await images.paths == ["/near"])
-    view.setMagnification(1, centeredAt: .zero)
+    host.move(to: 0...320)
+    try await Task.sleep(for: .milliseconds(200))
+    func scroll(to x: Double, _ y: Double) async throws {
+      _ = try await view.callAsyncJavaScript(
+        "scrollTo(x, y)", arguments: ["x": x, "y": y], contentWorld: .defaultClient)
+    }
+    // Scrolling inside the enlarged page puts its middle where the document starts.
+    try await scroll(to: 0, end / 2)
+    host.move(to: 0...320)
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(await images.paths == ["/near"])
+    try await scroll(to: 170, end / 2)
+    host.move(to: (end - 320)...end)
     try await waitUntil { try await shown() == ["image", "image", "image"] }
+    try await scroll(to: 0, 0)
+    view.setMagnification(1, centeredAt: .zero)
     #expect(await images.paths == ["/near", "/far"])
 
     // The declared size holds the space before, during and after loading.
