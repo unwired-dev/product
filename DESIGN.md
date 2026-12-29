@@ -247,6 +247,20 @@ styles) so the file stays editable.
   In the top row only the Command Input's title grows, and it shrinks before it would end in "…".
   The Command Input is 44pt high, and its symbol, its key cap and the buttons beside it keep their
   standard size.
+- **iPhone at accessibility text sizes:** text grows with the system setting up to a limit
+  ([frames](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=4032-4695)). Senders,
+  messages, Mailbox names and Draft fields stop at 33/40, list subjects at 30/37, previews and
+  supporting labels at 25/31, Large Titles at 40/48 and the Thread subject at 36/44. iPad keeps its
+  own, larger sizes. Symbols, the top and bottom bars and their buttons keep their standard size.
+  - Inbox: one full-width pop-up replaces the Mail View chips, and the bottom bar's Search field
+    becomes a button. A row shows the sender and time, then up to two lines each of subject and
+    preview. The command hint is its one instruction and Dismiss, and scrolls with the list.
+  - Mailboxes: a Mailbox Connection's address takes the line under its provider.
+  - Thread: the subject starts in the content, not on the row beneath the bar, and message headers
+    show no initials.
+  - Composer: each label sits above its field, and the From pop-up shows the address alone. An
+    address too long for one line breaks only before its "@".
+  - Text wraps between words. A word wider than the line shrinks by up to a fifth to stay whole.
 - **Sidebar order:** the Mail Profile switcher (full column width) at the top,
   then the primary Unified Mailboxes (Inbox, Snoozed, Pins and Sent),
   secondary Archive, All Mail, Spam and Trash, one collapsible section per
