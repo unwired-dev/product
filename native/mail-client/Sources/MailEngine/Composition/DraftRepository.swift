@@ -53,6 +53,8 @@ struct Recovery: Codable {
   private var isReplaced = false
   private var editors = [WeakEditor]()
   private var writes = [Draft.ID: (started: Int, running: Int)]()
+  /// The token of the last recovery record that a window wrote for a Draft.
+  private(set) var newest = [Draft.ID: String]()
   private var readers = [Draft.ID: PendingReads]()
   var scheduled: Task<Void, Never>?
   var synchronizing: Task<Void, Error>?
@@ -411,7 +413,9 @@ struct Recovery: Codable {
       try vault.profile(base.connection) == profile,
       recovery(of: edit.id) == nil
     else { throw DraftFailure.stale }
-    return try await record(edit, base: base)
+    let token = try await record(edit, base: base)
+    newest[edit.id] = token
+    return token
   }
 
   /// The token of the recovery record, or an empty one without a record. Nil when a window writes

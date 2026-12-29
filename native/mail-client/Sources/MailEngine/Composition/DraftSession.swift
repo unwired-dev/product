@@ -327,7 +327,10 @@ public struct UnsavedDraft {
     // Undo back to the stored version has no commit that could consume the old checkpoint.
     if !changed { try await clearCheckpoints() }
     // The cleanup after the commit gives a record that another window needs to that window.
-    let consumed = checkpoints.last.flatMap { version, token in
+    // A record that another window gave to this one can be newer than its own last write.
+    let record =
+      checkpoints.last { $0.token == repository.newest[$0.version.id] } ?? checkpoints.last
+    let consumed = record.flatMap { version, token in
       repository.otherEditor(of: version.id, besides: self, holding: version) == nil ? token : nil
     }
     let saved: DraftRevision
