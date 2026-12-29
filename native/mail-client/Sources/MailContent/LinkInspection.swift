@@ -53,12 +53,13 @@ private func labelAddresses(_ text: String) -> [String] {
   // address with a scheme keeps its emoji, because a "#" in one can start the fragment, and its
   // joiners, which Persian and Indic domains can contain. In any other address, a
   // non-joiner between letters outside a to z makes another domain: U+3164, an invisible
-  // letter that domains ignore, takes its place until the label is divided.
+  // letter that domains ignore, takes its place until the label is divided. The letters
+  // "ſ" and "K" (Kelvin), which JavaScript also matches as "s" and "k", count as a to z.
   let visible = text.unicodeScalars.filter {
     ($0.properties.generalCategory != .format || $0.properties.isJoinControl) && $0 != "\u{3164}"
   }
   let emoji =
-    #/(?i)(https?:[\/\\]{2}\S*)|([0-9\#*]\u{FE0F}?\u{20E3}|\u{2139}\u{FE0F})|((?![a-z])\p{L})[\u{FE00}-\u{FE0F}]*\u{200C}(?=[\u{FE00}-\u{FE0F}]*(?![a-z])\p{L})|[\u{200C}\u{200D}\u{FE00}-\u{FE0F}]/#
+    #/(?i)(https?:[\/\\]{2}\S*)|([0-9\#*]\u{FE0F}?\u{20E3}|\u{2139}\u{FE0F})|((?![a-z\u{17F}\u{212A}])\p{L})[\u{FE00}-\u{FE0F}]*\u{200C}(?=[\u{FE00}-\u{FE0F}]*(?![a-z\u{17F}\u{212A}])\p{L})|[\u{200C}\u{200D}\u{FE00}-\u{FE0F}]/#
     .matchingSemantics(.unicodeScalar)
   let label = String(String.UnicodeScalarView(visible))
     .replacing(emoji) { match in
@@ -102,7 +103,7 @@ private func labelAddresses(_ text: String) -> [String] {
     guard let host = match.host, let tail = match.tail, !isWording(host, tail: tail) else {
       return nil
     }
-    return "https://\(host.replacing("\u{3164}", with: "\u{200C}"))\(tail)"
+    return "https://\(String(host).replacing(scalar: "\u{3164}", with: "\u{200C}"))\(tail)"
   }
 }
 

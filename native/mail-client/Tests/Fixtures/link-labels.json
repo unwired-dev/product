@@ -698,5 +698,40 @@
     "href": "https://xn--mgbacg1m8w.example/",
     "label": "کتاب️‌ها.example",
     "differs": true
+  },
+  {
+    "href": "https://büㅤcher.example/",
+    "label": "büㅤcher.example",
+    "differs": false
+  },
+  {
+    "href": "https://%CC%81a.example/",
+    "label": "xn--a-wbb.example",
+    "differs": true
+  },
+  {
+    "href": "https://%EE%80%80.example/",
+    "label": "xn--0y0c.example",
+    "differs": true
+  },
+  {
+    "href": "https://a%E2%80%8Cb.example/",
+    "label": "xn--ab-j1t.example",
+    "differs": true
+  },
+  {
+    "href": "https://kk.example/",
+    "label": "K‌K.example",
+    "differs": false
+  },
+  {
+    "href": "https://ൎക.example/",
+    "label": "ൎ‌ക.example",
+    "differs": true
+  },
+  {
+    "href": "https://xn--ngbaa6jmb9604a.example/",
+    "label": "بهب‌َب.example",
+    "differs": false
   }
 ]

@@ -230,9 +230,11 @@ const ipv6Key = (host: string) => {
     .join(':');
 };
 
-// Characters that browsers map, ignore or refuse in a domain, so a label that encodes one is invalid.
+// What browsers map, ignore or refuse in a domain, so a label that encodes it is invalid: a mark
+// at the start, some characters, and a joiner that is not after a mark, as in Indic scripts, or a
+// non-joiner between Arabic letters.
 const neverEncoded =
-  /(?![ßς\u200C\u200D])[\p{Changes_When_NFKC_Casefolded}\p{Cc}\u3002]/u;
+  /^\p{M}|(?![ßς\u200C\u200D])[\p{Changes_When_NFKC_Casefolded}\p{C}\u3002]|(?<!\p{M}|\p{Script=Arabic}(?=\u200C\p{M}*\p{Script=Arabic}))[\u200C\u200D]/u;
 
 // The readable form of an encoded international label (xn--). A malformed label stays as written,
 // so it equals no other host.
@@ -248,9 +250,9 @@ const readableLabel = (label: string) => {
 };
 
 const comparisonHost = (host: string) => {
-  // Domain names ignore variation selectors, but not every invisible character.
+  // Domain names ignore variation selectors and U+3164, but not every invisible character.
   const normalized = lowercase(
-    decoded(host).replaceAll(/[\uFE00-\uFE0F]/gu, ''),
+    decoded(host).replaceAll(/[\uFE00-\uFE0F\u3164]/gu, ''),
   )
     .normalize('NFC')
     .replace(/\.$/u, '');
