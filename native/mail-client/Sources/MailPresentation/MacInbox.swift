@@ -267,7 +267,7 @@
     public var respond: (Draft.Response.Kind) -> Void = { _ in }
     /// Fetches the images a person allows. Without it, the reader offers none.
     @ObservationIgnored public var transfer: (@Sendable () -> any RemoteImages)? {
-      didSet { model.transfer = transfer }
+      didSet { offerImages() }
     }
     public var collections: MailCollections?
     public var pinsChanged: () -> Void = {}
@@ -613,6 +613,11 @@
     /// Lets the window's notices outlive this inbox with the failures it reports.
     public func keepFailures() { model.keepFailures() }
 
+    private func offerImages() {
+      model.transfer = transfer
+      model.readiesResponses = false
+    }
+
     private func reload(keepingPending: Bool = false) {
       if !keepingPending { pending = nil }
       reopened = false
@@ -623,7 +628,7 @@
       model = InboxModel(
         workers: listed.workers, assistance: listed.assistance, readOnOpen: listed.readOnOpen,
         peers: connections.dropFirst().flatMap(\.workers))
-      model.transfer = transfer
+      offerImages()
       model.notices = notices
       model.readerCovered = outgoing?.folder != nil
     }

@@ -386,6 +386,29 @@ extension Gmail: GmailSource {
       #expect(!inbox.model.asksForImages(open))
     }
   }
+
+  @Test(.hangLimit) @MainActor func macShowsASavedBodyWithoutAskingTheProvider() async throws {
+    let letters = Letters()
+    await letters.oldBody()
+    let worker = MailboxWorker(mailbox: letters, profile: "personal")
+    let home = InboxConnection(address: "home@example.org", worker: worker) {}
+    let inbox = try #require(MacInbox(profile: "personal", connections: [home]))
+    inbox.transfer = { letters }
+    inbox.choose(home.id)
+    let subscription = Task { await inbox.observe() }
+    defer { subscription.cancel() }
+    for await ready in Observations({ inbox.model.snapshot != nil }) where ready { break }
+    let id = try #require(inbox.model.snapshot?.rows.first?.id)
+    inbox.model.select(id)
+    for await ready in Observations({ inbox.model.body != nil }) where ready { break }
+    #expect(inbox.model.body?.plainText == "old")
+    #expect(await letters.rawReads == 0)
+    // Reply and Forward still read the addressing that the saved body lacks.
+    let window = try #require(inbox.model.window)
+    let reader = try await window.presentation(id) { letters }
+    #expect(reader.correspondence?["reply-to"] == "team@example.org")
+    #expect(await letters.rawReads == 1)
+  }
 #endif
 
 @Test func allDayDurationAcceptsLeadingZeros() throws {
