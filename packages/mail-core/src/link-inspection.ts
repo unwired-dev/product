@@ -66,7 +66,7 @@ const site = (host: string) => host.replace(/^www\./u, '');
 // file path, so that no part of one reads as an address, but not over the domain after a "//".
 // LinkInspection.swift has the same rule.
 const labelAddress =
-  /(?<full>https?:[/\\]{2}(?:\[[\da-f:.]+\](?::\d+)?(?:[/\\?#]\S*)?|\S*[\p{L}\p{M}\p{N}/\\]))|(?<host>(?:[\p{L}\p{N}-]+\.)+(?:\p{L}{2,}|xn--[\da-z-]+)|\d{1,3}(?:\.\d{1,3}){3}|\[(?=[\da-f:.]*::|(?:[\da-f]*:){7})[\da-f:.]+\])(?!\.?[\p{L}\p{M}\p{N}@_-]|[!$%&'’*+=^`{|}~][^\s@]{0,64}@)(?<tail>(?::\d+)?(?:[/\\]\S*|[?#]\S+)?)|[/\\]{2,}|\.{0,2}[/\\]\S*|[\p{L}\p{M}\p{N}@_+%-][\p{L}\p{M}\p{N}@._+%&'’-]*(?:[/\\]\S*)?/giu;
+  /(?<full>https?:[/\\]{2}(?:(?:[^\s/\\?#]*@)?\[[\da-f:.]+\](?::\d+)?(?:[/\\?#]\S*)?|\S*[\p{L}\p{M}\p{N}/\\]))|(?<host>(?:[\p{L}\p{N}-]+\.)+(?:\p{L}{2,}|xn--[\da-z-]+)|\d{1,3}(?:\.\d{1,3}){3}|\[(?=[\da-f:.]*::|(?:[\da-f]*:){6})[\da-f:.]+\])(?!\.?[\p{L}\p{M}\p{N}@_-]|[!$%&'’*+=^`{|}~][^\s@]{0,64}@)(?<tail>(?::\d+)?(?:[/\\]\S*|[?#]\S+)?)|[/\\]{2,}|\.{0,2}[/\\]\S*|[\p{L}\p{M}\p{N}@_+%-][\p{L}\p{M}\p{N}@._+%&'’-]*(?:[/\\]\S*)?/giu;
 
 const fileName =
   /\.(?:pdf|docx?|xlsx?|pptx?|odt|ods|odp|rtf|txt|csv|pages|numbers|key|epub|ics|vcf|eml|log|rar|tar|gz|tgz|iso|dmg|pkg|exe|msi|apk|ipa|jpe?g|png|gif|svg|webp|heic|tiff?|bmp|psd|dwg|avi|mkv|wav|aac|flac|webm|html?|css|jsx?|tsx?|json|xml|ya?ml|sql|php|rb|swift)$/iu;

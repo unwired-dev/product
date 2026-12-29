@@ -86,6 +86,21 @@
   },
   {
     "href": "https://shop.example/",
+    "label": "[0:0:0:0:0:ffff:192.0.2.7]",
+    "differs": true
+  },
+  {
+    "href": "https://[::ffff:192.0.2.7]/",
+    "label": "[0:0:0:0:0:ffff:192.0.2.7]",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "https://user@[2001:db8::1]",
+    "differs": true
+  },
+  {
+    "href": "https://shop.example/",
     "label": "Open www.bank.zip",
     "differs": true
   },
