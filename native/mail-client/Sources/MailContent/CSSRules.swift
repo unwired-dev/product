@@ -670,10 +670,12 @@ func containStackedBox(_ style: inout ReaderStyle, isTable: Bool, offsets: [Stri
     }
   }
   guard !isTable, style.retained["width"] ?? style.retained["max-width"] != nil else { return }
-  if style.retained["min-width"].map({ $0.contains("%") || !isDefinite($0) }) ?? true {
+  if let minimum = style.retained["min-width"], isDefinite(minimum), !minimum.hasSuffix("%") {
+    // Beside its own minimum, the box fits its text.
+    style.retained["width"] = nil
+    style.retained["max-width"] = nil
+  } else {
     style.retained["min-width"] = "min-content"
-  } else if style.retained["width"]?.contains("%") == true {
-    style.retained["width"] = "auto"
   }
 }
 

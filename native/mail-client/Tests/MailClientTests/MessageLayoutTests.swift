@@ -168,6 +168,7 @@
       ("text-align:right", "min-width:80%;padding-left:40px;text-align:right"),
       ("text-align:right", "width:80%;padding-left:40px;text-align:right"),
       ("text-align:right", "width:50%;min-width:60px;padding-left:40px"),
+      ("text-align:right", "min-width:0;max-width:5%"),
     ]) @MainActor
   func stackedCellsHoldTheirContent(cell: String, label: String) async throws {
     let page = try await Page(
