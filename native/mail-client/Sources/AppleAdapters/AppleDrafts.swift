@@ -93,7 +93,9 @@ private struct AppleDrafts: DeliveryOperations {
       .conflict
     { throw DraftFailure.stale } catch PrivateInboxError
       .invalidStore
-    { throw DraftFailure.invalid } catch { throw AppleSession.sessionFailure(error) }
+    { throw DraftFailure.invalid } catch let record as DraftAccess.LockedRecord {
+      throw LockedRecord(token: record.token)
+    } catch { throw AppleSession.sessionFailure(error) }
   }
 
   func profile(_ connection: MailboxScope.Connection.ID) throws -> String {

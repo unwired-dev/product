@@ -28,7 +28,7 @@ import Testing
   /// Runs after the records are read and before they are returned.
   var afterRecoveries: (() async throws -> Void)?
   var beforeJournal: (() async throws -> Void)?
-  /// The next recovery record is stored, but the device locks before the reply.
+  /// The next recovery record is stored, but its reply is lost.
   var loseJournalReply = false
   var unreadable: [Draft.ID] = []
   var stored = [String: Data]()

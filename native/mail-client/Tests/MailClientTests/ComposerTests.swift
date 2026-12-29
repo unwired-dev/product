@@ -1,8 +1,11 @@
+import AppleAdapters
 import Foundation
-import MailDomain
+@testable import MailDomain
 @testable import MailEngine
 @testable import MailPresentation
 import MailScenarios
+@testable import PrivateInbox
+import Synchronization
 import Testing
 
 private let sender = Draft.Sender(
@@ -253,7 +256,6 @@ private let sender = Draft.Sender(
 
 #if os(macOS)
   import AppKit
-  @testable import PrivateInbox
   import SwiftUI
 
   @Test func pickedFilesRespectContainerAndReadThroughEOF() throws {
@@ -1443,6 +1445,109 @@ private let sender = Draft.Sender(
     #expect(vault.beforeForget == nil && first.closed)
   }
 
+  // The device locks while the encrypted store writes the first record. The app stops before the
+  // records can be read again.
+  @Test(.hangLimit) @MainActor func anUndoneEditIsNotOfferedAfterALockDuringItsFirstAutosave()
+    async throws
+  {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let device = LockableDevice()
+    let repository = try device.launch(directory)
+    repository.autosaveDelay = .seconds(600)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "default")
+    let window = try await repository.open(id: draft.id, profile: "default")
+
+    device.lockAfterNextRecord(in: directory)
+    try edit(window, "Undone")
+    try? await window.checkpoint()
+    #expect(device.locked)
+    device.locked = false
+    #expect(
+      try await device.launch(directory).recovered(profile: "default").map(\.subject)
+        == ["Undone"])
+    try edit(window, window.base.subject)
+    device.locked = true
+    await #expect(throws: SessionFailure.locked) { try await repository.vault.recoveries() }
+    try await window.close()
+    #expect(window.closed)
+
+    // A record that cannot be removed stays hidden and does not stop other Drafts.
+    device.locked = false
+    let records = directory.appending(path: "composer-recovery").path
+    try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: records)
+    let relaunched = try device.launch(directory)
+    #expect(try await relaunched.recovered(profile: "default").isEmpty)
+    _ = try await relaunched.create(sender.message(), profile: "default")
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: records)
+    #expect(try await device.launch(directory).recovered(profile: "default").isEmpty)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: records).isEmpty)
+  }
+
+  // The device locks while it replaces the record with the same text from another window.
+  @Test(.hangLimit) @MainActor func aSaveKeepsASharedRecordWrittenBeforeALock() async throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let device = LockableDevice()
+    let repository = try device.launch(directory)
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "default")
+    let first = try await repository.open(id: draft.id, profile: "default")
+    let second = try await repository.open(id: draft.id, profile: "default")
+    try edit(second, "Shared")
+    try await second.checkpoint()
+
+    device.lockAfterNextRecord(in: directory)
+    try edit(first, "Shared")
+    await #expect(throws: SessionFailure.locked) { try await first.checkpoint() }
+    device.locked = false
+    try edit(first, "Different")
+    _ = try await first.save()
+    #expect(
+      try await device.launch(directory).recovered(profile: "default").map(\.subject)
+        == ["Shared"])
+    #expect(second.changed)
+  }
+
+  // Storage refuses to remove the record of an undone edit. The other window types the same text
+  // later, and storage refuses its record.
+  @Test(.hangLimit, arguments: [false, true]) @MainActor
+  func activationRemovesTheRecordOfAnUndoneEdit(shared: Bool) async throws {
+    let vault = DeliveryFixture()
+    let (_, first, second) = try await twoWindows(vault)
+    try edit(first, "Undone")
+    try await first.checkpoint()
+    vault.refuseForget = true
+    try edit(first, first.base.subject)
+    await #expect(throws: DraftFailure.unavailable) { try await first.checkpoint() }
+    vault.refuseForget = false
+    if shared {
+      vault.refusedTexts = ["Undone"]
+      try edit(second, "Undone")
+      try? await second.checkpoint()
+    }
+    try await retryAutosave(first)
+    #expect(try await recovered(vault) == (shared ? ["Undone"] : []))
+  }
+
+  // The person types the undone text again while the retry removes its record.
+  @Test(.hangLimit) @MainActor func aRetryRecordsAnUndoneEditThatReturnsMeanwhile() async throws {
+    let vault = DeliveryFixture()
+    let (repository, window, _) = try await twoWindows(vault)
+    repository.autosaveDelay = .seconds(600)
+    try edit(window, "Returned")
+    try await window.checkpoint()
+    vault.refuseForget = true
+    try edit(window, window.base.subject)
+    await #expect(throws: DraftFailure.unavailable) { try await window.checkpoint() }
+    vault.refuseForget = false
+    vault.beforeForget = { try edit(window, "Returned") }
+    try await retryAutosave(window)
+    #expect(vault.beforeForget == nil)
+    #expect(try await recovered(vault) == ["Returned"])
+  }
+
   // The retry of an undone edit only cleans up. The other window has no record of the copy yet.
   @Test(.hangLimit) @MainActor func aRetryAfterAnUndoKeepsSharedTextFromBeforeAMove() async throws {
     let vault = DeliveryFixture()
@@ -2455,4 +2560,107 @@ private let sender = Draft.Sender(
   InterfaceCatalog(
     directory: URL(filePath: #filePath).deletingLastPathComponent()
       .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL)
+}
+
+/// A signed-in device whose Keychain and recovery records lock together. The records keep their
+/// folder entries but cannot be read, as under complete file protection.
+private final class LockableDevice: DeviceKeychain.Store {
+  private struct State {
+    var items = [String: Data]()
+    var locked = false
+    var folder: URL?
+    /// The records before the write that locks the device.
+    var records: [URL: Data]?
+
+    mutating func lock(_ locked: Bool) throws {
+      self.locked = locked
+      for url in try files() {
+        try FileManager.default.setAttributes(
+          [.posixPermissions: locked ? 0 : 0o600], ofItemAtPath: url.path)
+      }
+    }
+
+    func files() throws -> [URL] {
+      guard let folder, FileManager.default.fileExists(atPath: folder.path) else { return [] }
+      return try FileManager.default.contentsOfDirectory(
+        at: folder, includingPropertiesForKeys: nil)
+    }
+
+    func read() throws -> [URL: Data] {
+      try Dictionary(uniqueKeysWithValues: files().map { ($0, try Data(contentsOf: $0)) })
+    }
+  }
+
+  private let state = Mutex(State())
+
+  var locked: Bool {
+    get { state.withLock { $0.locked } }
+    set { #expect(throws: Never.self) { try state.withLock { try $0.lock(newValue) } } }
+  }
+
+  /// Locks once the store in this directory has written a record.
+  func lockAfterNextRecord(in directory: URL) {
+    #expect(throws: Never.self) {
+      try state.withLock {
+        $0.folder = directory.appending(path: "composer-recovery")
+        $0.records = try $0.read()
+      }
+    }
+  }
+
+  private var available: Bool {
+    state.withLock { state in
+      if let records = state.records, (try? state.read()) != records {
+        state.records = nil
+        #expect(throws: Never.self) { try state.lock(true) }
+      }
+      return !state.locked
+    }
+  }
+
+  @MainActor func launch(_ directory: URL) throws -> DraftRepository {
+    // Without a copy in memory, as on a locked iPhone.
+    let items = DeviceKeychain.Items(self, available: false)
+    let store = RegistrationStore(
+      keys: DeviceKeychain(service: "registration", items: items), deployment: "", clientID: "",
+      provider: NativeGoogleRegistrationProvider(clientID: "", presentation: { nil }),
+      mailCache: PrivateInboxStore(
+        directory: directory, service: "store", items: items,
+        protectedDataAvailable: { self.available }),
+      connect: { _, _, _ in throw RegistrationError.unavailable })
+    try store.save(
+      SavedRegistration(
+        deployment: "", clientID: "", deviceIdentifier: "device", subject: "subject",
+        identityCredential: Data(),
+        product: ProductRegistrationReceipt(
+          productAccountId: "account", trustedDeviceId: "device", trustedDeviceCredential: "")))
+    let account = MailboxScope.Account(id: "account")
+    return DraftRepository(
+      try AppleSession(SessionVault(store)).drafts(account: account), automaticSync: false)
+  }
+
+  private func withItems<T>(_ work: (inout [String: Data]) throws -> T) throws -> T {
+    try state.withLock { state in
+      guard !state.locked else { throw PrivateInboxError.locked }
+      return try work(&state.items)
+    }
+  }
+
+  func read(service: String, account: String) throws -> Data? {
+    try withItems { $0[service + "/" + account] }
+  }
+  func accounts(service: String) throws -> [String] { [] }
+  func insert(_ data: Data, service: String, account: String) throws {
+    try withItems { $0[service + "/" + account] = data }
+  }
+  func update(_ data: Data, service: String, account: String) throws -> Bool {
+    try withItems { items in
+      guard items[service + "/" + account] != nil else { return false }
+      items[service + "/" + account] = data
+      return true
+    }
+  }
+  func remove(service: String, account: String) throws {
+    try withItems { $0[service + "/" + account] = nil }
+  }
 }
