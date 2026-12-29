@@ -1359,7 +1359,9 @@ is unavailable or requires renewed authorization, the reader still saves
 readable text for offline use while the vault permits access. A later online
 open retries missing data. A copy whose invitation did not load keeps the list
 of files under `listed` instead of `attachments`, so that a React Native app
-that opens it after a rollback reads the message again. If Gmail lists a file without its body metadata,
+that opens it after a rollback reads the message again. If there are files, it
+also keeps the headers under `listedHeaders`, so that such an app offers no
+response offline: a forward would leave out the files. If Gmail lists a file without its body metadata,
 the reader also keeps the text available and blocks Forward until it can
 verify the full attachment list. Gmail quota responses during an open or
 download pause background work for that connection.

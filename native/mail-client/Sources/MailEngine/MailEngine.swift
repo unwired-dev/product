@@ -27,6 +27,9 @@ struct CachedBody: Codable {
   /// The files, while the invitation did not load. `attachments` is missing then, so that every
   /// client that shares this copy reads the message again.
   var listed: [ReceivedAttachment]?
+  /// The saved `headers` of a copy with files in `listed`. The React Native apps forward a message
+  /// that has headers, and would leave out files that they do not know.
+  var listedHeaders: ActionHeaders?
   var files: [ReceivedAttachment]? { attachments ?? listed }
   /// Why the read that brought this copy stopped. It is not saved.
   var interruption: MailboxFailure?
@@ -35,6 +38,7 @@ struct CachedBody: Codable {
 
   private enum CodingKeys: CodingKey {
     case version, id, text, html, excluded, images, attachments, calendar, headers, listed
+    case listedHeaders
   }
 
   static func read(_ mailbox: any MailboxStore, id: String, readOnly: Bool) async throws
@@ -47,7 +51,7 @@ struct CachedBody: Codable {
   static func decode(_ source: String?, id: String) -> CachedBody? {
     guard let source,
       source.utf8.count <= 40 * 1024 * 1024,
-      let body = try? JSONDecoder().decode(CachedBody.self, from: Data(source.utf8)),
+      var body = try? JSONDecoder().decode(CachedBody.self, from: Data(source.utf8)),
       body.version == 2, body.id == id, body.excluded != true
     else { return nil }
     if let files = body.files {
@@ -58,6 +62,7 @@ struct CachedBody: Codable {
         })
       else { return nil }
     }
+    body.headers = body.headers ?? body.listedHeaders
     return body
   }
 
@@ -94,7 +99,12 @@ struct BodyAdmission: Sendable {
       else { return nil }
       return row.id
     }
-    let data = try JSONEncoder().encode(body)
+    var saved = body
+    if body.listed?.isEmpty == false {
+      saved.listedHeaders = body.headers
+      saved.headers = nil
+    }
+    let data = try JSONEncoder().encode(saved)
     try Task.checkCancellation()
     do {
       try await store.cache(
