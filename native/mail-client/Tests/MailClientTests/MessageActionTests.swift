@@ -2234,6 +2234,69 @@ func aNotifiedMessageLeavesTrashAndSpam(
   #expect(checks == 1 && runtime.access(mailbox) == .authorizationRequired)
 }
 
+// #4732: the notice of missing files offers what can help.
+@Test @MainActor func signingInIsOfferedOnlyWhereItCanHelp() async {
+  let vault = DeliveryFixture()
+  func offers(_ store: any MailboxStore, canSend: Bool, settings: Bool, _ failure: MailboxFailure)
+    -> Bool
+  {
+    let mailbox = InboxConnection(
+      address: "a@example.org", worker: MailboxWorker(mailbox: store, profile: "personal"),
+      canSend: canSend
+    ) {}
+    let scene = MobileScene(
+      connections: [mailbox], drafts: DraftRepository(vault), outbox: nil,
+      catalog: InterfaceCatalog(), settings: settings)
+    #expect(!scene.offersSignIn(after: failure, to: nil))
+    return scene.offersSignIn(after: failure, to: mailbox)
+  }
+  let gmail = Gmail(count: 1), imap = IMAPFixture(account: vault.accountID)
+  #expect(offers(gmail, canSend: false, settings: true, .authorizationRequired))
+  #expect(offers(imap, canSend: true, settings: true, .authorizationRequired))
+  #expect(!offers(imap, canSend: false, settings: true, .authorizationRequired))
+  #expect(!offers(gmail, canSend: true, settings: false, .authorizationRequired))
+  #expect(!offers(gmail, canSend: true, settings: true, .unavailable))
+}
+
+@Test(.hangLimit) @MainActor func refusedFilesLoadOnceSettingsCloses() async throws {
+  let store = Gmail(count: 1)
+  let worker = await store.worker()
+  try await worker.refresh()
+  let body = CachedBody(
+    version: 2, id: "1", text: "hi", html: nil, excluded: nil, images: nil, attachments: nil,
+    headers: ActionHeaders([:]))
+  try await store.cache(
+    String(decoding: JSONEncoder().encode(body), as: UTF8.self), id: "1", protectedIDs: [],
+    revision: store.read().revision)
+  await store.supplyMessage(
+    """
+    {"id":"1","threadId":"1","payload":{"mimeType":"multipart/mixed","parts":[
+      {"mimeType":"text/plain","body":{"size":2,"data":"aGk"}},
+      {"mimeType":"application/pdf","filename":"plan.pdf","body":{"size":3,"attachmentId":"file"}}
+    ]}}
+    """)
+  await store.failRequests(.authorizationRequired)
+  let scene = MobileScene(
+    connections: [InboxConnection(address: "a@example.org", worker: worker) {}],
+    drafts: DraftRepository(DeliveryFixture()), outbox: nil, catalog: InterfaceCatalog(),
+    settings: true, transfer: { Letters() })
+  let inbox = scene.inbox
+  let observing = Task { await inbox.observe(profile: "personal") }
+  defer { observing.cancel() }
+  try await waitUntil { inbox.snapshot?.rows.isEmpty == false }
+  inbox.select(try #require(inbox.snapshot?.rows.first).id)
+  let open = try #require(inbox.open)
+  try await waitUntil { inbox.attachmentFailure(of: open) == .authorizationRequired }
+  await open.reading?.value
+  await store.failRequests(nil)
+  scene.account = true
+  #expect(!open.loadingAttachments)
+  scene.account = false
+  #expect(open.loadingAttachments)
+  try await waitUntil { inbox.attachmentFailure(of: open) == nil }
+  #expect(open.presentation?.attachments.map(\.name) == ["plan.pdf"])
+}
+
 @Test(.hangLimit, arguments: [false, true]) @MainActor
 func heldReaderFollowsMailboxCommits(pageIntoList: Bool) async throws {
   let store = Gmail(count: 310)

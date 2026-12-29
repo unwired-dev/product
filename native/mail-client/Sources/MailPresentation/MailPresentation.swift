@@ -702,6 +702,13 @@ import Observation
     readNext()
   }
 
+  /// Asks again for the files that a mailbox without access refused.
+  func loadRefusedAttachments() {
+    for message in thread where attachmentFailure(of: message) == .authorizationRequired {
+      loadAttachments(of: message)
+    }
+  }
+
   /// Reads a message's body, also when Try Again asks for it. A read can overtake the first body
   /// request. Restart it from the current row. When the message is already visible, only its
   /// revision-bound actions need a new context.

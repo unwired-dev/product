@@ -107,13 +107,6 @@ struct ThreadMessageView<Document: View>: View {
         $1 ? "listLoading" : message.attachmentFailure == nil ? "listLoaded" : "listFailed"
       AccessibilityNotification.Announcement(catalog.text("attachment." + key)).post()
     }
-    #if os(iOS)
-      .onChange(of: mobile?.account) {
-        if $1 == false, model.attachmentFailure(of: message) == .authorizationRequired {
-          model.loadAttachments(of: message)
-        }
-      }
-    #endif
     .modifier(LinkDetails(choice: message.links, catalog: catalog))
   }
 
@@ -451,10 +444,7 @@ private struct AttachmentNotice: View {
 
   @ViewBuilder private var action: some View {
     #if os(iOS)
-      // Settings cannot take a new password for a mailbox saved without a server for sending.
-      if failure == .authorizationRequired, let mobile, mobile.hasSettings, let connection,
-        !imap || connection.canSend
-      {
+      if let mobile, let connection, mobile.offersSignIn(after: failure, to: connection) {
         button(imap ? "mailboxes.enterPasswordAction" : "mailboxes.signIn") {
           mobile.signIn(to: connection)
         }
