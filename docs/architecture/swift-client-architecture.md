@@ -1426,9 +1426,10 @@ that opens it after a rollback reads the message again. Once the invitation
 loads, that app adds the files in `listed` that it does not find itself.
 A [body read ahead](#recent-bodies) that leaves out only the invitation does the same. If Gmail lists a file without its body metadata,
 the reader also keeps the text available and blocks Forward until it can
-verify the full attachment list. A list that an earlier copy had does not count
-as verified then. A read that lists the files but misses another part adds the
-files that only the earlier copy lists. Gmail quota responses during an open or
+verify the full attachment list. A complete list that an earlier copy had does
+not count as verified then, so the reader shows the notice. A read that lists the
+files but misses another part adds the files that only the earlier copy lists;
+over 500 together, it keeps no list and shows the notice too. Gmail quota responses during an open or
 download pause background work for that connection.
 
 For IMAP, obtain an `AppleMessageSource` from the

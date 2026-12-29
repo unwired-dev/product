@@ -241,12 +241,13 @@ func gmailKeepsFilesThatOnlyOneCopyLists(calendar: String, known: Bool) async th
   #expect(saved.images == nil && saved.attachments?.map(\.name) == names)
 }
 
-// #4732: an earlier list is not complete when the message has files that cannot be listed.
-@Test(arguments: [false, true])
-func gmailBlocksForwardWhenAnEarlierListMayLackFiles(known: Bool) async throws {
+// #4732: when no complete list can be kept, the reader says so, Forward waits and the text stays.
+// With 501 files the message has too many; with 500, the one that only the earlier copy lists.
+@Test(arguments: [(500, true), (501, false), (501, true)])
+func gmailSaysThatFilesMayBeMissingFromAnEarlierList(count: Int, known: Bool) async throws {
   let earlier =
-    known ? #"[{"locator":"9","name":"notes.pdf","mimeType":"application/pdf","size":3}]"# : "[]"
-  let files = (2...502).map {
+    known ? #"[{"locator":"999","name":"notes.pdf","mimeType":"application/pdf","size":3}]"# : "[]"
+  let files = (2..<(count + 2)).map {
     """
     {"partId":"\($0)","mimeType":"application/pdf",
       "headers":[{"name":"Content-Type","value":"application/pdf; name=plan.pdf"}],
@@ -255,9 +256,9 @@ func gmailBlocksForwardWhenAnEarlierListMayLackFiles(known: Bool) async throws {
   }
   let (reader, saved) = try await interruptedGmailRead(
     earlier: earlier, parts: files.joined(separator: ","))
-  #expect(!reader.attachmentInventoryComplete)
-  #expect(reader.attachmentListFailure == (known ? nil : .unavailable))
-  #expect(saved.attachments == nil && saved.listed?.count == (known ? 1 : nil))
+  #expect(reader.body.plainText.contains("Hi") && !reader.attachmentInventoryComplete)
+  #expect(reader.attachmentListFailure == .unavailable)
+  #expect(saved.html != nil && saved.files == nil)
 }
 
 /// Reads a message again because its image is missing, which fails once more.
