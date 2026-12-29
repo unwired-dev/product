@@ -671,7 +671,8 @@ extension PrivateInboxTests {
     case "/v1.0/me/messages/Msg-1=":
       bodyReads += 1
       if bodyReads > 1 { return (403, Data()) }
-      body = #"{"id":"Msg-1=","body":{"contentType":"text","content":"Private itinerary"}}"#
+      body =
+        #"{"id":"Msg-1=","isDraft":false,"body":{"contentType":"text","content":"Private itinerary"}}"#
     case "/v1.0/me/sendMail":
       submissions += 1
       #expect(GmailTransport.submissionAllowed?() == true)
