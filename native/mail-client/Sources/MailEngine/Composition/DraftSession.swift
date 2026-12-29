@@ -326,11 +326,14 @@ public struct UnsavedDraft {
     defer { unfreeze() }
     // Undo back to the stored version has no commit that could consume the old checkpoint.
     if !changed { try await clearCheckpoints() }
+    // The cleanup after the commit gives a record that another window needs to that window.
+    let consumed = checkpoints.last.flatMap { version, token in
+      repository.otherEditor(of: version.id, besides: self, holding: version) == nil ? token : nil
+    }
     let saved: DraftRevision
     do {
       saved = try await repository.save(
-        value, base: base, profile: profile,
-        consuming: checkpoints.last?.token, policy: policy)
+        value, base: base, profile: profile, consuming: consumed, policy: policy)
     } catch {
       // freeze cancelled the pending checkpoint, including one that would retire an undone edit.
       try? await writeCheckpoint(value, base: base)

@@ -1323,6 +1323,25 @@ private let sender = Draft.Sender(
     #expect(second.changed)
   }
 
+  // The app stops right after the commit, before the cleanup removes any record.
+  @Test(.hangLimit, arguments: [false, true]) @MainActor
+  func aSaveKeepsOnlyASharedRecord(shared: Bool) async throws {
+    let vault = DeliveryFixture()
+    let (_, first, second) = try await twoWindows(vault)
+    try edit(second, shared ? "Shared" : "Other")
+    try await second.checkpoint()
+    try edit(first, "Shared")
+    try await first.checkpoint()
+    try edit(first, "Different")
+    vault.refuseForget = true
+    _ = try await first.save()
+    #expect(try await recovered(vault) == (shared ? ["Shared"] : []))
+    #expect(second.changed)
+    vault.refuseForget = false
+    try await second.close()
+    #expect(vault.recovery.isEmpty)
+  }
+
   @Test(.hangLimit) @MainActor func aRetryIgnoresTheSameTextInAnotherDraft() async throws {
     let vault = DeliveryFixture()
     let (repository, first, _) = try await twoWindows(vault)
