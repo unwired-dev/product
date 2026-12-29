@@ -65,7 +65,7 @@ const site = (host: string) => host.replace(/^www\./u, '');
 // port and path. The last alternative passes over other runs of text, such as an email address or
 // a file path, so that no part of one reads as an address. LinkInspection.swift has the same rule.
 const labelAddress =
-  /(?<full>https?:[/\\]{2}(?:\[[\da-f:.]+\]\S*|\S*[\p{L}\p{M}\p{N}/\\]))|(?<host>(?:[\p{L}\p{N}-]+\.)+(?:\p{L}{2,}|xn--[\da-z-]+)|\d{1,3}(?:\.\d{1,3}){3}|\[(?=[\da-f:.]*::|(?:[\da-f]*:){7})[\da-f:.]+\])(?!\.?[\p{L}\p{M}\p{N}@_-])(?<tail>(?::\d+)?(?:[/\\]\S*|[?#]\S+)?)|[\p{L}\p{M}\p{N}@_+%-][\p{L}\p{M}\p{N}@._+%&'’-]*(?:[/\\]\S*)?/giu;
+  /(?<full>https?:[/\\]{2}(?:\[[\da-f:.]+\](?::\d+)?(?:[/\\?#]\S*)?|\S*[\p{L}\p{M}\p{N}/\\]))|(?<host>(?:[\p{L}\p{N}-]+\.)+(?:\p{L}{2,}|xn--[\da-z-]+)|\d{1,3}(?:\.\d{1,3}){3}|\[(?=[\da-f:.]*::|(?:[\da-f]*:){7})[\da-f:.]+\])(?!\.?[\p{L}\p{M}\p{N}@_-]|[+%&'’][^\s@]{0,64}@)(?<tail>(?::\d+)?(?:[/\\]\S*|[?#]\S+)?)|[\p{L}\p{M}\p{N}@_+%-][\p{L}\p{M}\p{N}@._+%&'’-]*(?:[/\\]\S*)?/giu;
 
 const fileName =
   /\.(?:pdf|docx?|xlsx?|pptx?|odt|ods|odp|rtf|txt|md|csv|pages|numbers|key|epub|ics|vcf|eml|log|zip|rar|tar|gz|tgz|iso|dmg|pkg|exe|msi|apk|ipa|jpe?g|png|gif|svg|webp|heic|tiff?|bmp|psd|dwg|mov|avi|mkv|wav|aac|flac|webm|html?|css|jsx?|tsx?|json|xml|ya?ml|sql|php|py|rb|sh|swift|java)$/iu;
@@ -77,7 +77,7 @@ const wording = (host: string, tail: string, alone: boolean) =>
   (fileName.test(host) ||
     (!alone &&
       ((tail === '' && /^[\d.]+$/u.test(host)) ||
-        (/\p{Ll}/u.test(host) && /\p{Lu}[^.]*$/u.test(host)))));
+        /\p{Ll}\.(?!X[Nn]--)\p{Lu}[^.]*$/u.test(host))));
 
 const labelAddresses = (text: string) => {
   // Invisible characters, such as soft hyphens, do not divide the address that a person reads.

@@ -175,6 +175,31 @@
     "differs": false
   },
   {
+    "href": "https://shop.example/",
+    "label": "Open bank.cOm",
+    "differs": true
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Open bank.XN--P1AI",
+    "differs": true
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Contact first.last+tag@bank.example",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Open (https://[2001:db8::1])",
+    "differs": true
+  },
+  {
+    "href": "https://[2001:db8::1]/",
+    "label": "Open (https://[2001:db8::1])",
+    "differs": false
+  },
+  {
     "href": "mailto:help@shop.example",
     "label": "Open bank.example",
     "differs": false

@@ -49,7 +49,7 @@ private func labelAddresses(_ text: String) -> [String] {
     .trimmingCharacters(in: .whitespacesAndNewlines)
   // The last alternative passes over other runs of text, such as an email address or a file path.
   let address =
-    #/(?i)(?<full>https?:[\/\\]{2}(?:\[[0-9a-f:.]+\]\S*|\S*[\p{L}\p{M}\p{N}\/\\]))|(?<host>(?:[\p{L}\p{N}\-]+\.)+(?:\p{L}{2,}|xn--[0-9a-z\-]+)|[0-9]{1,3}(?:\.[0-9]{1,3}){3}|\[(?=[0-9a-f:.]*::|(?:[0-9a-f]*:){7})[0-9a-f:.]+\])(?!\.?[\p{L}\p{M}\p{N}@_\-])(?<tail>(?::[0-9]+)?(?:[\/\\]\S*|[?\#]\S+)?)|[\p{L}\p{M}\p{N}@_+%\-][\p{L}\p{M}\p{N}@._+%&'’\-]*(?:[\/\\]\S*)?/#
+    #/(?i)(?<full>https?:[\/\\]{2}(?:\[[0-9a-f:.]+\](?::[0-9]+)?(?:[\/\\?\#]\S*)?|\S*[\p{L}\p{M}\p{N}\/\\]))|(?<host>(?:[\p{L}\p{N}\-]+\.)+(?:\p{L}{2,}|xn--[0-9a-z\-]+)|[0-9]{1,3}(?:\.[0-9]{1,3}){3}|\[(?=[0-9a-f:.]*::|(?:[0-9a-f]*:){7})[0-9a-f:.]+\])(?!\.?[\p{L}\p{M}\p{N}@_\-]|[+%&'’][^\s@]{0,64}@)(?<tail>(?::[0-9]+)?(?:[\/\\]\S*|[?\#]\S+)?)|[\p{L}\p{M}\p{N}@_+%\-][\p{L}\p{M}\p{N}@._+%&'’\-]*(?:[\/\\]\S*)?/#
     .matchingSemantics(.unicodeScalar)
   return label.matches(of: address).compactMap { match in
     if let full = match.full { return String(full) }
@@ -69,7 +69,7 @@ private func isWording(_ host: Substring, tail: Substring, alone: Bool) -> Bool 
   if host.wholeMatch(of: fileName) != nil { return true }
   guard !alone else { return false }
   return tail.isEmpty && host.wholeMatch(of: #/[0-9.]+/#) != nil
-    || host.contains(#/\p{Ll}/#) && host.contains(#/\p{Lu}[^.]*$/#)
+    || host.contains(#/\p{Ll}\.(?!X[Nn]--)\p{Lu}[^.]*$/#)
 }
 
 private func comparisonHost(_ host: String) -> String {
