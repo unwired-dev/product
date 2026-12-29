@@ -1063,7 +1063,9 @@
 
     // Following the mailbox after a failed Try Again can fail too. Its actions go, but the text and
     // Try Again stay, and the next answer brings the actions back even without the files.
-    @Test(.hangLimit) @MainActor func theTextStaysWhenItsReaderCannotFollow() async throws {
+    // A retry without the files does not replace it by another text either.
+    @Test(.hangLimit, arguments: [false, true])
+    @MainActor func theTextStaysWhenItsReaderCannotFollow(differs: Bool) async throws {
       let gmail = Gmail(count: 1)
       let (model, _, observing) = try await reader(
         of: gmail, opening: "1", transfer: ImageServer(image: Data())
@@ -1082,9 +1084,20 @@
       #expect(open.body?.rich != nil && !open.failed)
       #expect(model.attachmentFailure(of: open) == .unavailable)
       await gmail.beforeRead(nil)
+      let text = open.body?.plainText
+      if differs {
+        try await gmail.cache(
+          #"{"version":2,"id":"1","html":"<p>Another text</p>","headers":{}}"#, id: "1",
+          protectedIDs: [], revision: gmail.read().revision)
+      }
       model.loadAttachments(of: open)
       try await waitUntil { !open.loadingAttachments }
-      #expect(open.presentation != nil && model.attachmentFailure(of: open) == .unavailable)
+      #expect((open.presentation == nil) == differs && open.body?.plainText == text)
+      #expect(model.attachmentFailure(of: open) == .unavailable)
+      await gmail.failRequests(nil)
+      model.loadAttachments(of: open)
+      try await waitUntil { !open.loadingAttachments }
+      #expect(open.presentation != nil && model.attachmentFailure(of: open) == nil)
     }
 
     // Settings can close while a message away from the screen still follows the mailbox. That read

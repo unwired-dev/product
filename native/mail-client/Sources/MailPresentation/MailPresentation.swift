@@ -751,7 +751,10 @@ import Observation
             if result !== previous { await result.close() }
             return
           }
-          if rereads, previous != nil, !result.answersRetry(showing: previous?.calendar),
+          // Without its files, another text does not replace the one on the screen, also when that
+          // one no longer has a reader.
+          if rereads, previous != nil || message.shows(anotherTextThan: result.body),
+            !result.answersRetry(showing: previous?.calendar),
             let failure = result.attachmentListFailure
           {
             await result.close()
@@ -1476,6 +1479,12 @@ import Observation
     full = body
     if fallback { self.body = body } else { admit(within: budget, only: shown) }
     waits = shown != nil && heldBack
+  }
+
+  fileprivate func shows(anotherTextThan body: ReaderBody) -> Bool {
+    guard let full else { return false }
+    if let shown = full.rich, let rich = body.rich { return !shown.matches(rich) }
+    return full.plainText != body.plainText
   }
 
   fileprivate func admit(within budget: SharedImageBudget, only shown: [Int: String]? = nil) {
