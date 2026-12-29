@@ -238,6 +238,9 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
 
   private var onCommit: (@Sendable () async -> Void)?
   func duringCommit(_ action: @Sendable @escaping () async -> Void) { onCommit = action }
+  // Runs once, when a commit is saved and its worker does not know yet.
+  private var onSaved: (@Sendable () async -> Void)?
+  func whenSaved(_ action: @Sendable @escaping () async -> Void) { onSaved = action }
 
   func commit(document: String, expectedRevision: MailboxRevision) async throws(MailboxFailure)
     -> MailboxRevision
@@ -257,6 +260,9 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
     }
     self.document = document
     revision += 1
+    let saved = onSaved
+    onSaved = nil
+    await saved?()
     return try stored().revision
   }
 

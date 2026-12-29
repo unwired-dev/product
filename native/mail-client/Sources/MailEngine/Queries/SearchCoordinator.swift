@@ -474,23 +474,27 @@ public actor SearchCoordinator {
     try await read(id) { try await $0.reader($1, in: $2) }
   }
 
-  // A local commit can invalidate a reader request before its snapshot reaches the window.
-  // An expunged IMAP message also reports invalidation, even with no new local revision.
-  package func refreshIfSuperseded(_ row: MailboxProjection.Row, locally: Bool = false) async
-    -> Bool
-  {
-    guard let revision = row.readerRevision else { return false }
-    return await superseded(row.id.thread.scope, since: revision, locally: locally)
+  /// Whether this window is about to list `row` from a later change. It reads and publishes nothing:
+  /// a snapshot would make a search ask the backend, which must not learn that a link was used.
+  package func follows(_ row: MailboxProjection.Row) async -> Bool {
+    guard let revision = row.readerRevision, let source = sources[row.id.thread.scope] else {
+      return false
+    }
+    return await source.worker.publishes(after: revision)
   }
 
-  private func superseded(_ scope: MailboxScope, since revision: Int, locally: Bool = false) async
-    -> Bool
-  {
+  // A local commit can invalidate a reader request before its snapshot reaches the window.
+  // An expunged IMAP message also reports invalidation, even with no new local revision.
+  package func refreshIfSuperseded(_ row: MailboxProjection.Row) async -> Bool {
+    guard let revision = row.readerRevision else { return false }
+    return await superseded(row.id.thread.scope, since: revision)
+  }
+
+  private func superseded(_ scope: MailboxScope, since revision: Int) async -> Bool {
     guard let source = sources[scope] else { return false }
     let token = request
     do {
-      let (saved, _, _) = try await source.worker.savedState(
-        view, in: source.inbox, locally: locally)
+      let (saved, _, _) = try await source.worker.savedState(view, in: source.inbox)
       return saved.revision.number > revision
     } catch MailboxFailure.deviceRevoked {
       _ = await revoke()

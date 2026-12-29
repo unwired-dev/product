@@ -711,12 +711,11 @@ import Observation
     }
   }
 
-  /// Whether the message is about to be read again, because its mailbox changed. A link asks this,
-  /// so the backend must not learn of it.
+  /// Whether the message is about to be read again, because its mailbox changed.
   func expectsReading(_ message: ThreadMessage) async -> Bool {
     if message.turn != nil { return true }
     guard let window, let row = message === open ? selected : message.row else { return false }
-    return await window.refreshIfSuperseded(row, locally: true)
+    return await window.follows(row)
   }
 
   /// Try Again also takes its turn, ahead of the bodies away from the screen.

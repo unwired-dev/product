@@ -163,6 +163,9 @@ public actor MailboxWorker {
   private var latest = (revision: -1, cacheOnly: false, publication: 0)
   /// The last revision this worker published to its windows.
   var savedRevision: Int { latest.revision }
+  private var commits = 0
+  /// Whether this worker published a change after `revision`, or is about to.
+  func publishes(after revision: Int) -> Bool { latest.revision > revision || commits > 0 }
   let reads = ReadScheduler()
   var gmail: GmailReader {
     get throws {
@@ -518,10 +521,10 @@ public actor MailboxWorker {
     }
   }
 
-  func savedState(_ view: MailboxSelection, in inbox: Inbox, locally: Bool = false) async throws
-    -> (MailboxDocument, InboxState, MailboxProjection.Coverage)
-  {
-    let (base, state) = try await read(displayOnly: true, locally: locally)
+  func savedState(_ view: MailboxSelection, in inbox: Inbox) async throws -> (
+    MailboxDocument, InboxState, MailboxProjection.Coverage
+  ) {
+    let (base, state) = try await read(displayOnly: true)
     guard windows[inbox.id] != nil else { throw MailboxFailure.invalidated }
     if latest.revision != base.revision.number || latest.cacheOnly != base.cacheOnly {
       publish(state, revision: base.revision, cacheOnly: base.cacheOnly)
@@ -676,6 +679,8 @@ public actor MailboxWorker {
     rejection: UUID? = nil, absent: Bool = false
   ) async throws {
     guard !base.cacheOnly else { throw MailboxFailure.unavailable }
+    commits += 1
+    defer { commits -= 1 }
     for item in state.pending ?? [] { try state.validate(item.message) }
     // An IMAP connection keeps its moves to other connections in its own document.
     var folderState = state.imap

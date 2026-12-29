@@ -1389,7 +1389,13 @@
       try await waitUntil { message.readings == 1 }
       let rich = try #require(message.body?.rich)
       await gmail.change(["4"], to: ["INBOX"], event: "messagesAdded")
+      let waits = Mutex(false)
+      await gmail.whenSaved {
+        let expected = await model.expectsReading(message)
+        waits.withLock { $0 = expected }
+      }
       try await worker.refresh()
+      #expect(waits.withLock { $0 })
       let link = await message.links.inspect(0, in: rich)
       #expect(link?.destination == "https://shop.example/")
       #expect(message.readings == 2)
@@ -1484,8 +1490,8 @@
       } onChange: {
         following.withLock { $0 = true }
       }
-      await gmail.beforeRead {
-        if following.withLock({ $0 }) { await gmail.failReads(true) }
+      await gmail.beforeRead { [weak gmail] in
+        if following.withLock({ $0 }) { await gmail?.failReads(true) }
       }
       await gmail.change(["5"], to: ["INBOX"], event: "messagesAdded")
       // Its own last read can fail too.
@@ -1615,6 +1621,36 @@
       #expect(await message.links.inspect(0, in: rich) == nil)
       await server.useCache(false)
       #expect(await message.links.inspect(0, in: rich)?.destination == "https://shop.example/")
+    }
+
+    // A published snapshot makes an open search ask the backend, so a link that finds its mailbox
+    // offline must not publish one.
+    @Test(.hangLimit) func aLinkOfAnOfflineMailboxPublishesNothing() async throws {
+      let server = IMAPFixture(account: UUID().uuidString)
+      let source = ICloudSource(
+        server,
+        bytes: Data("Content-Type: text/html\r\n\r\n<a href='https://shop.example/'>Shop</a>".utf8))
+      let worker = MailboxWorker(mailbox: source, profile: "personal")
+      try await worker.refresh()
+      let window = try SearchCoordinator(
+        account: server.scope.account, profile: "personal", workers: [worker])
+      let row = try #require(try await window.project(.inboxes, query: "status").rows.first)
+      let reader = try await window.presentation(
+        row.id, refreshing: nil, actions: false, transfer: { ImageServer(image: Data()) })
+      let inbox = try await worker.open(profile: "personal")
+      var snapshots = inbox.snapshots.makeAsyncIterator()
+      _ = await snapshots.next()
+      let checks = await source.backendChecks
+
+      await server.useCache(true)
+      await #expect(throws: MailboxFailure.invalidated) { try await reader.inspectLink(at: 0) }
+      #expect(await !window.follows(row))
+      await server.useCache(false)
+      #expect(try await reader.inspectLink(at: 0).destination == "https://shop.example/")
+      #expect(await source.backendChecks == checks)
+      await worker.close(inbox)
+      #expect(await snapshots.next() == nil)
+      await window.close()
     }
 
     @MainActor private func linked(_ message: ThreadMessage) -> some View {
