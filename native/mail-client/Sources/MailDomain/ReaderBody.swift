@@ -27,7 +27,7 @@ public struct ReaderBody: Sendable {
     public let remoteImages: [String]
 
     public let inlineImages: [Int: ReaderImage]
-    /// The text the document shows, without what the sender hid.
+    /// The text the document shows, without what the sender hid and the images' descriptions.
     package let text: String
     /// Whether the message shows text, such as an image's description, without its images.
     package let hasText: Bool
@@ -45,8 +45,9 @@ public struct ReaderBody: Sendable {
     }
   }
 
-  /// The start of the text the reader shows, on one line. Empty when it shows none, as for an
-  /// image alone: the plain alternative can have text the reader does not show.
+  /// The start of the text the reader shows, on one line. An image's description is left out, as
+  /// the image takes its place once it loads. Empty when the reader shows no other text: the plain
+  /// alternative can have text the reader does not show.
   package var preview: String {
     let words = (rich?.text ?? plainText).split(whereSeparator: \.isWhitespace).lazy
       .map { String($0.drop { !hasVisibleText(String($0)) }) }.filter { !$0.isEmpty }.prefix(255)

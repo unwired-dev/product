@@ -12,6 +12,8 @@ struct SanitizedHTML {
   var media = ""
   /// The same content as text. Empty when only list bullets would be left.
   var paragraphs: [String] = []
+  /// The sender's text alone, without the images' descriptions.
+  var words = ""
   var links: [(runs: [Run], href: String)] = []
   var remoteImages: [String] = []
   /// Each visible Content-ID image in document order.
@@ -232,6 +234,7 @@ extension SanitizedHTML {
     }
     markup = result.pieces.map(\.text).joined()
     paragraphs = result.hasText ? result.paragraphs : []
+    words = result.words
     hasText = result.hasText
     links = result.links
     remoteImages = result.remoteImages
@@ -426,6 +429,7 @@ private struct Walker {
 
   private(set) var pieces: [Piece] = []
   private(set) var paragraphs: [String] = []
+  private(set) var words = ""
   private(set) var links: [(runs: [SanitizedHTML.Run], href: String)] = []
   private(set) var remoteImages: [String] = []
   private(set) var inlineImages: [String] = []
@@ -529,14 +533,16 @@ private struct Walker {
 
   // MARK: Text
 
-  private mutating func read(_ text: String) {
+  private mutating func read(_ text: String, describing: Bool = false) {
     guard !text.isEmpty else { return }
     paragraph += text
+    words += describing ? " " : text
     if !hasText { hasText = hasVisibleText(text) }
   }
 
   mutating func endParagraph() {
     defer { paragraph = "" }
+    words += "\n"
     var text = String.UnicodeScalarView()
     // Runs of spaces become one, and none stay beside a line break.
     for scalar in paragraph.unicodeScalars {
@@ -1028,7 +1034,7 @@ private struct Walker {
 
   private mutating func describe(_ alt: String, inline: Int? = nil, remote: Int? = nil) {
     guard isReadable, !alt.isEmpty else { return }
-    read(" \(alt) ")
+    read(" \(alt) ", describing: true)
     link?.runs.append((inline, remote, " \(alt) "))
   }
 

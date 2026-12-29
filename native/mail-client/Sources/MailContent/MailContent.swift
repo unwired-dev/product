@@ -66,12 +66,11 @@ package nonisolated(nonsending) func readerBody(
     <style>\(style)</style>
     </head><body>\(content.markup)</body></html>
     """
-  let shown = content.paragraphs.joined(separator: "\n")
   return ReaderBody(
-    plainText: plain ?? shown,
+    plainText: plain ?? content.paragraphs.joined(separator: "\n"),
     rich: .init(
       document: document, links: content.links, remoteImages: content.remoteImages,
-      inlineImages: images, text: shown, hasText: content.hasText)
+      inlineImages: images, text: content.words, hasText: content.hasText)
   )
 }
 

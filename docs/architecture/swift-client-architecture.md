@@ -654,6 +654,7 @@ no body text. The last also sets `bodyFailure`. Readable metadata still matches.
 A Gmail or Microsoft row starts with the provider's own preview, which can include text the
 sender hid, such as a preheader. Opening the message replaces it with the start of the text the
 reader shows when the two differ ([#4853](https://github.com/unwired-dev/product/issues/4853)).
+The descriptions of images are left out, whether an image is shown or not.
 The open windows show it at once, also in search results and loaded history. The mailbox document
 keeps it by message ID in `previews` while a cached view lists the message, so a later
 synchronization does not bring the provider's preview back. The next commit saves it, or the

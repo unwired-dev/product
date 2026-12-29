@@ -352,6 +352,8 @@ func aPlaceholderTakesItsImagesOwnSize(attributes: String, size: String) async t
   while budget.reserve(image) {}
   let admitted = budget.admit(body, holding: [])
   #expect(try #require(admitted.rich).document.contains("<p> A &gt; &quot;B&quot; End</p>"))
+  // The list shows the text alone, whether the image is shown or not.
+  #expect(body.preview == "End" && admitted.preview == "End")
 
   // The sender's font hides nothing: a withheld image shows its description, and so does the label.
   let hidden = try await readerBody(
@@ -384,6 +386,9 @@ func aPlaceholderTakesItsImagesOwnSize(attributes: String, size: String) async t
   #expect(budget.admit(banner, holding: []).rich != nil)
   // The list does not show text that the reader leaves out.
   #expect(banner.preview.isEmpty)
+  let promotion = try await readerBody(
+    html: #"Big<img src="https://images.example/a" alt="Promotion">sale"#, text: nil)
+  #expect(promotion.preview == "Big sale")
 }
 
 @Test func invisiblePaddingLeavesRoomForThePreview() {
