@@ -206,7 +206,7 @@ extension EnvironmentValues {
   // One reader can replace its document, when the images shown together leave more or less room.
   private func shows(_ rich: ReaderBody.Rich, of reader: MessageReader) -> Bool {
     guard let message, message.visible, !message.fallback else { return false }
-    return message.presentation === reader && message.body?.rich?.document == rich.document
+    return message.presentation === reader && message.body?.rich?.matches(rich) == true
   }
 
   /// `images` are the remote images that the document shows.

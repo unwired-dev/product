@@ -1124,6 +1124,41 @@
       #expect(!other.loadingAttachments && !other.failed)
     }
 
+    // The document names no destination, so the same text can lead elsewhere once the files load.
+    @Test(.hangLimit) @MainActor func aLinkChangedWithTheMissingFilesOpensItsNewDestination()
+      async throws
+    {
+      func html(_ path: String) -> String { "<a href='https://shop.example/\(path)'>Shop</a>" }
+      let gmail = Gmail(count: 1)
+      let (model, _, observing) = try await reader(
+        of: gmail, opening: "1", transfer: ImageServer(image: Data())
+      ) {
+        let body = CachedBody(
+          version: 2, id: "1", text: nil, html: html("old"), excluded: nil, images: nil,
+          attachments: nil, headers: ActionHeaders([:]))
+        try await gmail.cache(
+          String(decoding: JSONEncoder().encode(body), as: UTF8.self), id: "1", protectedIDs: [],
+          revision: gmail.read().revision)
+        await gmail.failRequests(.unavailable)
+      }
+      defer { observing.cancel() }
+      let open = try #require(model.open)
+      model.approach(open, to: .visible)
+      try await waitUntil { open.presentation != nil }
+      await open.reading?.value
+      let old = try #require(open.body?.rich), document = open.admissions
+      #expect(await open.links.inspect(0, in: old)?.destination == "https://shop.example/old")
+
+      try await replace("1", html: html("new"), in: gmail)
+      await gmail.failRequests(nil)
+      model.loadAttachments(of: open)
+      try await waitUntil { model.attachmentFailure(of: open) == nil }
+      let new = try #require(open.body?.rich)
+      #expect(new.document == old.document && open.admissions == document + 1)
+      #expect(await open.links.inspect(0, in: old) == nil)
+      #expect(await open.links.inspect(0, in: new)?.destination == "https://shop.example/new")
+    }
+
     // The document stays on the screen while the files load, so its images go on as they were. A
     // changed document needs a new permission.
     enum ImageState: CaseIterable { case shown, loading, changed }
@@ -2068,7 +2103,7 @@
     // published once the link gave up. An unread one never brings the message along.
     enum Commit: CaseIterable {
       case saved, listedFirst, late, failed, overtaken, afterLapse, goingOffline, unread,
-        duringChecks
+        duringChecks, retryFails
       // The check itself does not end in time.
       case stalled, slow, overtakenTooLong
     }
@@ -2081,10 +2116,12 @@
       ) {
         let body = CachedBody(
           version: 2, id: "3", text: nil, html: "<a href='https://shop.example/'>Shop</a>",
-          excluded: nil, images: nil, attachments: [], headers: ActionHeaders([:]))
+          excluded: nil, images: nil, attachments: commit == .retryFails ? nil : [],
+          headers: ActionHeaders([:]))
         try await gmail.cache(
           String(decoding: JSONEncoder().encode(body), as: UTF8.self), id: "3", protectedIDs: [],
           revision: gmail.read().revision)
+        if commit == .retryFails { await gmail.failRequests(.unavailable) }
       }
       defer { observing.cancel() }
       let message = model.thread[0]
@@ -2239,6 +2276,16 @@
           try? await waitUntil { await !worker.awaitingCommit.isEmpty }
         }
         try await worker.refresh()
+      case .retryFails:
+        // Its files fail to load again between the save and its publication.
+        await gmail.beforeCommitReply {
+          await choose()
+          await gmail.failReads(true)
+          await model.loadAttachments(of: message)
+          try? await waitUntil { await !message.loadingAttachments }
+          await gmail.failReads(false)
+        }
+        try await worker.update { @Sendable _ in }
       }
       let choosing = try #require(message.links.choosing)
       try await waitUntilEnd(of: choosing)

@@ -747,7 +747,7 @@ import Observation
           {
             await result.close()
             guard !Task.isCancelled else { return }
-            self?.keepReader(of: message, after: failure)
+            await self?.keepReader(of: message, after: failure)
             return
           }
           if result !== previous, let images = self?.images {
@@ -772,7 +772,7 @@ import Observation
             : try await window.text(message.row, retrying: rereads)
           guard !Task.isCancelled, let images = self?.images else { return }
           if rereads, let failure = result.listFailure {
-            self?.keepReader(of: message, after: failure)
+            await self?.keepReader(of: message, after: failure)
             return
           }
           message.show(result.body, within: images)
@@ -801,7 +801,7 @@ import Observation
         guard !Task.isCancelled else { return }
         // The text also stays when missing files are about to load again.
         if rereads || message.reloadsAttachments && message.attachmentFailure != nil {
-          self?.keepReader(of: message, after: error as? MailboxFailure)
+          await self?.keepReader(of: message, after: error as? MailboxFailure)
           return
         }
         // Keep the selection, but retire actions we could not validate and offer Try Again. The
@@ -820,7 +820,7 @@ import Observation
 
   /// The files are still missing. The reader that shows the text catches up if the mailbox changed
   /// meanwhile.
-  private func keepReader(of message: ThreadMessage, after failure: MailboxFailure?) {
+  private func keepReader(of message: ThreadMessage, after failure: MailboxFailure?) async {
     message.loadingAttachments = false
     message.attachmentFailure =
       failure == .authorizationRequired ? .authorizationRequired : .unavailable
@@ -828,9 +828,11 @@ import Observation
     let row = message === open ? selected : message.row
     if let reader = message.presentation, reader.revision != row?.readerRevision {
       load(message)
-    } else {
-      message.lapses += 1
+      return
     }
+    // A saved change that is not listed yet still brings the message along.
+    let follows = if let row { await window?.follows(row) == true } else { false }
+    if !Task.isCancelled, !follows { message.lapses += 1 }
   }
 
   /// Whether the message is about to be read again, because its mailbox changed.
@@ -1418,7 +1420,7 @@ import Observation
   }
   /// The same for plain text, which has no viewport.
   @ObservationIgnored var textCrossesTop = false
-  /// Tells documents that show different images apart.
+  /// Tells documents apart that show different images or whose links lead elsewhere.
   private(set) var admissions = 0
 
   fileprivate init(_ row: MailboxProjection.Row, in model: InboxModel) {
@@ -1476,7 +1478,7 @@ import Observation
     // A document names its remote images by their place, so the same text can mean others.
     if let previous,
       previous.inlineImages.keys != next.rich?.inlineImages.keys
-        || previous.document != next.rich?.document
+        || next.rich?.matches(previous) != true
         || previous.remoteImages != next.rich?.remoteImages
     {
       admissions += 1

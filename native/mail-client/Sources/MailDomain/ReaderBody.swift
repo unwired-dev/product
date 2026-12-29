@@ -38,6 +38,12 @@ public struct ReaderBody: Sendable {
     /// Whether the message shows text, such as an image's description, without its images.
     package let hasText: Bool
 
+    /// Whether both show the same document with links that lead to the same places. The document
+    /// itself names no destination.
+    package func matches(_ other: Rich) -> Bool {
+      document == other.document && linkRuns.map(\.href) == other.linkRuns.map(\.href)
+    }
+
     package init(
       document: String, links: [Link], remoteImages: [String],
       inlineImages: [Int: ReaderImage], text: String, hasText: Bool
