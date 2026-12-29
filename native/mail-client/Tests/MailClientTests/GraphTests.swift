@@ -1,7 +1,7 @@
 #if os(macOS)
   import Foundation
   import MailDomain
-  import MailEngine
+  @testable import MailEngine
   @testable import MailPresentation
   import Synchronization
   import Testing
@@ -938,17 +938,22 @@
     let store = try Outlook()
     defer { Task { await store.close() } }
     try await store.command("unsent")
-    let worker = try await recentWorker(store)
-    let inbox = try await worker.open(profile: "personal")
-    let draft = try #require(
-      try await snapshot(inbox).rows.first { $0.message.subject == "Unsent" })
-    let id = draft.message.id
     let opener = MailboxWorker(mailbox: store, profile: "personal")
     let window = try await opener.open(profile: "personal")
+    try await opener.refresh(allowBackfill: { false })
+    let draft = try #require(
+      try await snapshot(window).rows.first { $0.message.subject == "Unsent" })
+    let id = draft.message.id
     #expect(try await opener.reader(draft, in: window).plainText == "Unsent text")
+    try await store.command("send")
+    try await store.command("returnSent")
+
+    let worker = try await recentWorker(store)
+    let inbox = try await worker.open(profile: "personal")
+    let sent = try #require(try await snapshot(inbox).rows.first { $0.message.id == id })
     let open = Mutex<Task<String, any Error>?>(nil)
     await store.raceRead("messages/\(id)?$select=id,body") {
-      let joining = Task { try await worker.reader(draft, in: inbox).plainText }
+      let joining = Task { try await worker.reader(sent, in: inbox).plainText }
       open.withLock { $0 = joining }
       try await waitUntil { await worker.opening[id] != nil }
       throw MailboxFailure.authorizationRequired
