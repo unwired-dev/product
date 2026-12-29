@@ -302,9 +302,12 @@ func gmailShowsTheInvitationBesideAnOlderIncompleteCopy(known: Bool) async throw
 }
 
 // #4732: a partial read found a cancellation, but did not replace the incomplete copy. Try Again
-// must not bring back the older invitation of that copy.
-@Test(.hangLimit, arguments: [true, false]) @MainActor
-func aCancellationOnTheScreenOutlivesAnOlderIncompleteCopy(filesLoad: Bool) async throws {
+// must not bring back the older invitation of that copy, or show none: the calendar cannot be
+// fetched, comes without its body, or the whole read fails.
+@Test(
+  .hangLimit,
+  arguments: [#","body":{"size":12,"attachmentId":"interrupted"}"#, "", nil]) @MainActor
+func aCancellationOnTheScreenOutlivesAnOlderIncompleteCopy(calendar: String?) async throws {
   let store = Gmail(count: 1)
   let worker = await store.worker()
   try await worker.refresh()
@@ -325,12 +328,14 @@ func aCancellationOnTheScreenOutlivesAnOlderIncompleteCopy(filesLoad: Bool) asyn
     {"id":"1","threadId":"1","payload":{"mimeType":"multipart/mixed","parts":[
       {"mimeType":"text/plain","body":{"size":2,"data":"SGk"}},
       {"mimeType":"application/pdf","filename":"plan.pdf"\(file)},
-      {"mimeType":"text/calendar","body":{"size":\(cancelled.utf8.count),\(calendar)}}
+      {"mimeType":"text/calendar"\(calendar)}
     ]}}
     """
   }
+  let data = Data(cancelled.utf8).base64EncodedString()
   await store.supplyMessage(
-    message(file: "", calendar: #""data":"\#(Data(cancelled.utf8).base64EncodedString())""#))
+    message(
+      file: "", calendar: #","body":{"size":\#(cancelled.utf8.count),"data":"\#(data)"}"#))
   let model = InboxModel(workers: [worker])
   model.transfer = { Transfer() }
   let observing = Task { await model.observe(profile: "personal", query: "") }
@@ -341,18 +346,16 @@ func aCancellationOnTheScreenOutlivesAnOlderIncompleteCopy(filesLoad: Bool) asyn
   try await waitUntil { open.presentation != nil }
   #expect(model.attachmentFailure(of: open) == .unavailable)
   #expect(open.presentation?.invitation?.cancelled == true)
-  if filesLoad {
+  if let calendar {
     await store.supplyMessage(
-      message(
-        file: #","body":{"size":3,"attachmentId":"plan"}"#,
-        calendar: #""attachmentId":"interrupted""#))
+      message(file: #","body":{"size":3,"attachmentId":"plan"}"#, calendar: calendar))
   } else {
     await store.failRequests(.unavailable)
   }
   model.loadAttachments(of: open)
   try await waitUntil { !open.loadingAttachments }
-  #expect((model.attachmentFailure(of: open) == nil) == filesLoad)
-  #expect(open.presentation?.attachments.count == (filesLoad ? 1 : 0))
+  #expect((model.attachmentFailure(of: open) == nil) == (calendar != nil))
+  #expect(open.presentation?.attachments.count == (calendar == nil ? 0 : 1))
   #expect(open.presentation?.invitation?.cancelled == true)
 }
 

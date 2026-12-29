@@ -124,7 +124,13 @@ package struct GmailPart: Decodable, Sendable {
 
   package func text(_ type: String, fetch: Fetch) async throws -> String? {
     let part = type == "text/calendar" ? message.calendarPart : message.root.readable(type)?.last
-    guard let part, let body = bodies[part.locator], body.size <= 256 * 1024 else { return nil }
+    guard let part else { return nil }
+    guard let body = bodies[part.locator] else {
+      // An invitation that Gmail names without its body is not loaded, rather than absent.
+      if type == "text/calendar" { throw MailboxFailure.unavailable }
+      return nil
+    }
+    guard body.size <= 256 * 1024 else { return nil }
     let bytes = try await body.bytes(limit: 256 * 1024, fetch: fetch)
     return try MIMEPart(fields: part.fields, locator: part.locator, body: bytes, children: [])
       .text()
