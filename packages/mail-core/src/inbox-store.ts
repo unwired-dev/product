@@ -2638,7 +2638,7 @@ export function createInboxStore(
         : {
             attachments: document.attachments ?? [
               ...files,
-              ...(document.listed ?? []).filter(
+              ...(document.listed ?? document.unconfirmed ?? []).filter(
                 ({ locator }) => !locators.has(locator),
               ),
             ],

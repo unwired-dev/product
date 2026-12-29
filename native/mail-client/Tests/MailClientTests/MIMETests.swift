@@ -244,10 +244,11 @@ func gmailKeepsFilesThatOnlyOneCopyLists(calendar: String, known: Bool) async th
 
 // #4732: an earlier list may lack files when the message has some that cannot be listed. The
 // reader says so and Forward waits. A later read that lists them still adds the earlier ones.
-@Test(arguments: [false, true])
-func gmailSaysThatFilesMayBeMissingFromAnEarlierList(known: Bool) async throws {
+// React Native can leave an older `listed` beside its complete list.
+@Test(arguments: [false, true], ["", #","listed":[]"#])
+func gmailSaysThatFilesMayBeMissingFromAnEarlierList(known: Bool, stale: String) async throws {
   let reads = try await interruptedGmailReads(
-    earlier: known ? savedNotes : "[]",
+    earlier: (known ? savedNotes : "[]") + stale,
     reads: [(2...502).map(unnamedPDF), [unnamedPDF(2), interruptedInvitation]])
   let (reader, saved) = reads[0]
   #expect(reader.body.plainText.contains("Hi") && !reader.attachmentInventoryComplete)

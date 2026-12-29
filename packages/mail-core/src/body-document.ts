@@ -44,6 +44,9 @@ const BodyDocumentSchema = Schema.Struct({
   // The files that the Swift apps found while the invitation did not load. They join
   // `attachments` once it does: these apps can miss a file that Swift recognizes.
   listed: Schema.optionalKey(AttachmentsSchema),
+  // The files of an earlier copy, which the Swift apps keep while they cannot list the message's
+  // files. They join `attachments` in the same way.
+  unconfirmed: Schema.optionalKey(AttachmentsSchema),
   // The decoded iCalendar text of a meeting invitation, for showing and responding to it.
   calendar: Schema.optionalKey(Schema.String),
   // The message's own addressing and threading headers, for Reply, Reply All and Forward, and its

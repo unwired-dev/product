@@ -938,7 +938,8 @@ public actor MailboxWorker {
           body.listed = complete ? nil : files
         } else {
           // This message has files that cannot be listed, so the earlier list may lack some.
-          body.listed = saved.listed
+          // React Native leaves `listed` beside the complete list that replaced it.
+          body.listed = saved.attachments == nil ? saved.listed : nil
           body.unconfirmed = saved.attachments ?? saved.unconfirmed
         }
       }

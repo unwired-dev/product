@@ -1427,11 +1427,13 @@ loads, that app adds the files in `listed` that it does not find itself.
 A [body read ahead](#recent-bodies) that leaves out only the invitation does the same. If Gmail lists a file without its body metadata,
 the reader also keeps the text available and blocks Forward until it can
 verify the full attachment list. A complete list that an earlier copy had does
-not count as verified then, so the reader shows the notice and the copy keeps that
-list under `unconfirmed`. A read that lists the files but misses another part adds
-the files that only the earlier copy lists. A saved copy opens with any number of
-files, because a list of either app, or both together, can pass the 500 of one read. Gmail quota responses during an open or
-download pause background work for that connection.
+not count as verified then, so the reader shows the notice and the copy keeps
+that list under `unconfirmed`, which a React Native app also adds to the files
+that it finds itself. A read that lists the files but misses another part adds
+the files that only the earlier copy lists. A saved copy opens with any number
+of files, because a list of either app, or both together, can pass the 500 of
+one read. Gmail quota responses during an open or download pause background work
+for that connection.
 
 For IMAP, obtain an `AppleMessageSource` from the
 session for the assigned Profile. The [vault handle](../../native/private-inbox/Sources/PrivateInbox/IMAPMailboxAccess.swift)

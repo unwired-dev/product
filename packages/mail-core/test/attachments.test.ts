@@ -138,70 +138,75 @@ describe('received attachments', () => {
     closeAgain();
   });
 
-  it('lists the files that either app recognized when the invitation loads after a rollback', async () => {
-    expect.hasAssertions();
-    const gmail = createSyntheticGmail();
-    const id = gmail.deliver({
-      content: {
+  it.each(['listed', 'unconfirmed'])(
+    'adds the files that a Swift app kept as %s when the invitation loads after a rollback',
+    async (key) => {
+      expect.hasAssertions();
+      const gmail = createSyntheticGmail();
+      const id = gmail.deliver({
+        content: {
+          text: 'Join us.',
+          attachments: [
+            {
+              filename: 'invite.ics',
+              mimeType: 'text/calendar',
+              bytes: [...Buffer.from('BEGIN:VCALENDAR')],
+            },
+          ],
+        },
+      });
+      const plan = {
+        locator: '0.9',
+        name: 'plan.pdf',
+        mimeType: 'application/pdf',
+        size: report.length,
+      };
+      const notes = {
+        locator: '0.1',
+        name: 'notes.txt',
+        mimeType: 'text/plain',
+        size: notesText.length,
+      };
+      const opened = gmail.native.openMessageBody;
+      const swift = JSON.stringify({
+        version: 2,
+        id,
         text: 'Join us.',
-        attachments: [
-          {
-            filename: 'invite.ics',
-            mimeType: 'text/calendar',
-            bytes: [...Buffer.from('BEGIN:VCALENDAR')],
-          },
-        ],
-      },
-    });
-    const plan = {
-      locator: '0.9',
-      name: 'plan.pdf',
-      mimeType: 'application/pdf',
-      size: report.length,
-    };
-    const notes = {
-      locator: '0.1',
-      name: 'notes.txt',
-      mimeType: 'text/plain',
-      size: notesText.length,
-    };
-    const opened = gmail.native.openMessageBody;
-    const swift = JSON.stringify({
-      version: 2,
-      id,
-      text: 'Join us.',
-      headers: {},
-      // Swift can read another type for a file, and miss one, here `invite.ics`.
-      listed: [{ ...notes, mimeType: 'application/octet-stream' }, plan],
-    });
-    gmail.native.openMessageBody = async (...args) => {
-      const saved = await opened(...args);
-      // oxlint-disable-next-line vitest/no-conditional-in-test -- The copy stands until this app saves its own.
-      return { ...saved, document: saved.document ?? swift };
-    };
-    const request = gmail.native.gmailRequest;
-    gmail.native.gmailRequest = async (path, ...rest) => {
-      const reply = await request(path, ...rest);
-      // oxlint-disable-next-line vitest/no-conditional-in-test -- Refuses only the invitation.
-      return path.includes('/attachments/') ? { ...reply, status: 503 } : reply;
-    };
-    const inbox = createInboxStore(gmail.native);
-    await inbox.load();
-    const first = inbox.retainMessage(id);
-    await inbox.readMessage(id);
-    expect(inbox.messageAttachments(id)).toBeUndefined();
-    first();
+        headers: {},
+        // Swift can read another type for a file, and miss one, here `invite.ics`.
+        [key]: [{ ...notes, mimeType: 'application/octet-stream' }, plan],
+      });
+      gmail.native.openMessageBody = async (...args) => {
+        const saved = await opened(...args);
+        // oxlint-disable-next-line vitest/no-conditional-in-test -- The copy stands until this app saves its own.
+        return { ...saved, document: saved.document ?? swift };
+      };
+      const request = gmail.native.gmailRequest;
+      gmail.native.gmailRequest = async (path, ...rest) => {
+        const reply = await request(path, ...rest);
+        // oxlint-disable-next-line vitest/no-conditional-in-test -- Refuses only the invitation.
+        return path.includes('/attachments/')
+          ? { ...reply, status: 503 }
+          : reply;
+      };
+      const inbox = createInboxStore(gmail.native);
+      await inbox.load();
+      const first = inbox.retainMessage(id);
+      await inbox.readMessage(id);
+      expect(inbox.messageAttachments(id)).toBeUndefined();
+      first();
 
-    gmail.native.gmailRequest = request;
-    const second = inbox.retainMessage(id);
-    await inbox.readMessage(id);
-    expect(listed(inbox, id)).toStrictEqual([
-      { ...notes, state: available },
-      expect.objectContaining({ name: 'invite.ics' }),
-      { ...plan, state: available },
-    ]);
-    second();
-  });
+      gmail.native.gmailRequest = request;
+      const second = inbox.retainMessage(id);
+      await inbox.readMessage(id);
+      expect(listed(inbox, id)).toStrictEqual([
+        { ...notes, state: available },
+        expect.objectContaining({ name: 'invite.ics' }),
+        { ...plan, state: available },
+      ]);
+      second();
+    },
+  );
 
   it('does not know the files of a message whose named inline image has no body', () => {
     expect.hasAssertions();
