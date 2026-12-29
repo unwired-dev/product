@@ -694,6 +694,9 @@ func readsALongSenderHeaderInOnePass(part: String) async throws {
   // The next launch lists it too, although nothing was synchronized since.
   await worker.close(inbox)
   try await waitUntil { try await gmail.read().document?.contains(#":"Big sale"#) == true }
+  let next = await gmail.worker()
+  let launched = try await snapshot(next.open(profile: "personal")).rows
+  #expect(launched.first?.message.preview == "Big sale today")
   // Gmail sends its own preview again with every later change of the message.
   await gmail.change(["2"], to: ["INBOX"], event: "labelsRemoved")
   try await worker.refresh(allowBackfill: { false })
@@ -731,6 +734,63 @@ func readsALongSenderHeaderInOnePass(part: String) async throws {
   try await worker.refresh(allowBackfill: { false })
   #expect(
     try await snapshot(inbox).rows.map(\.message.preview) == ["Hidden Invoice 2", "Invoice 1"])
+}
+
+@Test(.hangLimit) func mailDeletedWhileItOpensLeavesNoText() async throws {
+  let gmail = Gmail(count: 2)
+  await gmail.preview("2", as: "Hidden Invoice 2")
+  let worker = await gmail.worker()
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  let row = try #require(try await snapshot(inbox).rows.first)
+  await gmail.change(["2"], to: nil, event: "messagesDeleted")
+  // The deletion is being saved when the message opens.
+  await gmail.duringCommit { _ = try? await worker.reader(row, in: inbox) }
+  try await worker.refresh(allowBackfill: { false })
+  #expect(await gmail.bodyRequests > 0)
+  await gmail.change(["2"], to: ["INBOX"], event: "messagesAdded")
+  try await worker.refresh(allowBackfill: { false })
+  #expect(try await snapshot(inbox).rows.first?.message.preview == "Hidden Invoice 2")
+}
+
+@Test(.hangLimit) func reopeningDuringTheClosingSaveKeepsLaterText() async throws {
+  let gmail = Gmail(count: 2)
+  for id in ["1", "2"] { await gmail.preview(id, as: "Hidden Invoice \(id)") }
+  let worker = await gmail.worker()
+  try await worker.refresh(allowBackfill: { false })
+  let first = try await worker.open(profile: "personal")
+  _ = try await worker.reader(snapshot(first).rows[0], in: first)
+  let saving = Gate()
+  defer { saving.open() }
+  await gmail.duringCommit { try? await saving.hold() }
+  await worker.close(first)
+  await saving.entered()
+  let second = try await worker.open(profile: "personal")
+  _ = try await worker.reader(snapshot(second).rows[1], in: second)
+  await worker.close(second)
+  saving.open()
+  try await waitUntil {
+    let document = try await gmail.read().document ?? ""
+    return ["1", "2"].allSatisfy { document.contains(#":"Invoice \#($0)"#) }
+  }
+}
+
+@Test(.hangLimit) func mailWithoutVisibleTextListsNone() async throws {
+  let gmail = Gmail(count: 1)
+  await gmail.preview("1", as: "Hidden preheader")
+  let worker = await gmail.worker()
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  let html = Data(#"<div style="display:none">Hidden preheader</div>"#.utf8)
+  await gmail.supplyMessage(
+    """
+    {"id":"1","threadId":"1","payload":{"mimeType":"multipart/mixed","parts":[
+      {"mimeType":"text/html","body":{"size":\(html.count),"data":"\(html.base64EncodedString())"}},
+      {"mimeType":"text/plain","filename":"attached.txt","body":{"attachmentId":"file","size":20}}
+    ]}}
+    """)
+  _ = try await worker.reader(snapshot(inbox).rows[0], in: inbox)
+  #expect(try await snapshot(inbox).rows.map(\.message.preview) == [""])
 }
 
 @Test func lostMoveAndRecreatedLabelKeepLaterActions() async throws {

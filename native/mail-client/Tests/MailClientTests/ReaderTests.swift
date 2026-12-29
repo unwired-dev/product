@@ -389,6 +389,8 @@ func aPlaceholderTakesItsImagesOwnSize(attributes: String, size: String) async t
 @Test func invisiblePaddingLeavesRoomForThePreview() {
   let padding = String(repeating: "\u{200B} ", count: 300)
   #expect(ReaderBody(plainText: padding + "Big  sale", rich: nil).preview == "Big sale")
+  let joined = String(repeating: "\u{200B}", count: 300)
+  #expect(ReaderBody(plainText: joined + "Big sale", rich: nil).preview == "Big sale")
 }
 
 @Test(arguments: [

@@ -495,9 +495,11 @@ public actor MailboxWorker {
     refusals.remove(id)
     shownViews[id] = nil
     bodyObservers[id] = nil
-    windows.removeValue(forKey: id)?.finish()
     searches[id] = nil
     undoable[id] = nil
+    // Ending the stream closes the window once more.
+    guard let window = windows.removeValue(forKey: id) else { return }
+    window.finish()
     if windows.isEmpty, !previews.isEmpty { Task { await savePreviews() } }
   }
 
@@ -678,7 +680,8 @@ public actor MailboxWorker {
   /// Lists an opened message with the text its reader shows. A provider's own preview also has the
   /// text that the sender hid.
   func adoptPreview(_ body: ReaderBody, of message: InboxMessage) {
-    guard imap == nil, let preview = body.preview,
+    let preview = body.preview
+    guard imap == nil,
       message.preview.isEmpty ? !preview.isEmpty : !preview.hasPrefix(message.preview),
       let published, published.previews?[message.id] != preview
     else { return }
@@ -693,9 +696,18 @@ public actor MailboxWorker {
 
   /// Saves what no synchronization saved while a window was open.
   private func savePreviews() async {
-    // After a failure, such as a locked store, the provider's preview returns.
-    try? await update { _ in }
-    if windows.isEmpty { previews = [:] }
+    let closing = previews
+    if let published, !published.cachedIDs.isDisjoint(with: closing.keys) {
+      // After a failure, such as a locked store, the provider's preview returns.
+      try? await update { _ in }
+    }
+    // A window that opened meanwhile keeps them, and what it opened since.
+    guard windows.isEmpty else { return }
+    previews = previews.filter { closing[$0.key] != $0.value }
+    if let published {
+      let cached = published.cachedIDs
+      self.published?.previews = published.previews?.filter { cached.contains($0.key) }
+    }
   }
 
   private func withPreviews(_ state: InboxState) -> InboxState {
@@ -731,9 +743,10 @@ public actor MailboxWorker {
       revision = try await mailbox.commit(document: text, expectedRevision: base.revision)
     }
     guard revision.scope == scope else { throw MailboxFailure.invalidated }
-    let kept = cached.union(published?.cachedIDs ?? [])
-    for (id, preview) in adopted where previews[id] == preview && kept.contains(id) {
-      previews[id] = nil
+    // Mail that left the cached views takes along what was adopted during the commit.
+    let gone = (published?.cachedIDs ?? []).subtracting(cached)
+    previews = previews.filter {
+      !gone.contains($0.key) && !(cached.contains($0.key) && adopted[$0.key] == $0.value)
     }
     if let rejection {
       // The rest of its Thread keeps its Undo.
