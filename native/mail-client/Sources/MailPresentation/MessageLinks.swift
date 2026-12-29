@@ -12,8 +12,8 @@ public final class MessageLinks: NSObject, WKScriptMessageHandler {
   private static let address = "https://unwired-link.invalid/"
   private weak var view: WKWebView?
   #if os(iOS)
-    /// Lasts while a link has the keyboard focus, until a person scrolls its page.
-    private var following: NSKeyValueObservation?
+    /// Lasts while a link has the keyboard focus, until a person scrolls or its page changes size.
+    private var following: [NSKeyValueObservation] = []
   #endif
   /// Takes the link under the pointer, or nil once it leaves.
   public var pointed: (Int?) -> Void = { _ in }
@@ -34,7 +34,7 @@ public final class MessageLinks: NSObject, WKScriptMessageHandler {
     // A page that goes away cannot say that the pointer left its link.
     pointed(nil)
     #if os(iOS)
-      following = nil
+      following = []
     #endif
     view?.configuration.userContentController.removeScriptMessageHandler(
       forName: Self.handler, contentWorld: .defaultClient)
@@ -108,41 +108,59 @@ public final class MessageLinks: NSObject, WKScriptMessageHandler {
       return pointed(message.body as? Int)
     }
     #if os(iOS)
-      following = nil
+      following = []
     #endif
     guard box.count == 4 else { return }
     let link = CGRect(x: box[0], y: box[1], width: box[2], height: box[3])
     #if os(macOS)
       view.scrollToVisible(link.insetBy(dx: 0, dy: -24))
     #else
-      reveal(link, in: view.scrollView, byScrollingIt: true)
-      // WebKit scrolls an enlarged page to the link by itself, some time after it has the focus.
-      following = view.scrollView.observe(\.contentOffset) { [weak self] page, _ in
-        MainActor.assumeIsolated {
-          if page.isTracking || page.isDecelerating || page.isZooming {
-            self?.following = nil
-          } else {
-            self?.reveal(link, in: page, byScrollingIt: false)
-          }
-        }
-      }
+      follow(link, in: view.scrollView)
     #endif
   }
 
   #if os(iOS)
-    private func reveal(_ link: CGRect, in page: UIScrollView, byScrollingIt scrolls: Bool) {
+    private func follow(_ link: CGRect, in page: UIScrollView) {
       var parent = view?.superview
       while let next = parent, !(next is UIScrollView) { parent = next.superview }
       guard let reader = parent as? UIScrollView else { return }
       let zoomed = link.applying(.init(scaleX: page.zoomScale, y: page.zoomScale))
-      if scrolls { page.scrollRectToVisible(zoomed, animated: false) }
+      page.scrollRectToVisible(zoomed, animated: false)
+      Self.reveal(zoomed, of: page, in: reader)
+      let content = page.contentSize, room = page.bounds.size
+      following = [
+        // WebKit scrolls an enlarged page to the link by itself, some time after it has the focus.
+        page.observe(\.contentOffset) { [weak self, weak reader] page, _ in
+          MainActor.assumeIsolated {
+            guard let reader, !page.isScrolledByHand, page.contentSize == content,
+              page.bounds.size == room
+            else {
+              self?.following = []
+              return
+            }
+            Self.reveal(zoomed, of: page, in: reader)
+          }
+        },
+        reader.observe(\.contentOffset) { [weak self] reader, _ in
+          MainActor.assumeIsolated { if reader.isScrolledByHand { self?.following = [] } }
+        },
+      ]
+    }
+
+    private static func reveal(_ link: CGRect, of page: UIScrollView, in reader: UIScrollView) {
       // Ends a scroll to where the link was.
       reader.setContentOffset(reader.contentOffset, animated: false)
       reader.scrollRectToVisible(
-        reader.convert(zoomed, from: page).insetBy(dx: 0, dy: -24), animated: true)
+        reader.convert(link, from: page).insetBy(dx: 0, dy: -24), animated: true)
     }
   #endif
 }
+
+#if os(iOS)
+  extension UIScrollView {
+    fileprivate var isScrolledByHand: Bool { isDragging || isDecelerating || isZooming }
+  }
+#endif
 
 extension EnvironmentValues {
   /// Takes the link that a person chooses in the message's document.
