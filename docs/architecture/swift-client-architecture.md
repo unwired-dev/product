@@ -1188,8 +1188,8 @@ subscribes per window. It clears the selection when the message leaves the Inbox
 the subscription ends. The worker checks the subscription before and after the
 encrypted body read. Only [MailContent](../../native/mail-client/Sources/MailContent/MailContent.swift)
 output reaches the [nonpersistent reader host](../../apps/apple/Shared/IsolatedDocument.swift).
-External navigation stays disabled. Remote images load only on iPhone and iPad,
-as [below](#remote-images-on-iphone-and-ipad). On Mac, once a document
+External navigation stays disabled. Remote images load as
+[below](#remote-images). On Mac, once a document
 loads, the pilot prepares one blank view with a fresh nonpersistent store.
 The next selection takes it only when ready. A view that displayed mail is
 never reused. The [Mac benchmark](../native-journeys.md#swift-mac-warm-cache-comparison)
@@ -1374,16 +1374,18 @@ view must call `close()` to cancel requests and reject late results.
 No provider credentials, cookies or referrers go to image hosts.
 
 The signed pilot still opens synthetic cached mail. Shared allocation across live
-windows and the Mac controls remain with the corresponding migration steps.
+windows remains with the corresponding migration step.
 Keep the [maintained reader contract](../gmail-inbox.md#mime-inline-images)
 and [IMAP recovery behavior](../imap-mailboxes.md#reading) for qualification.
 
-#### Remote images on iPhone and iPad
+#### Remote images
 
 [RemoteContentSettings](../../native/mail-client/Sources/MailPresentation/RemoteContent.swift)
 reads and writes the device-local value the Expo client saved, including each
 mailbox's own choice. **Ask** is the default, and missing or unreadable settings
-ask. Privacy & Data offers **Ask**, **Never** and **Always Load** for the device.
+ask. On iPhone and iPad, Privacy & Data offers **Ask**, **Never** and **Always Load** for
+the device. The Mac follows the saved choice; its Settings gain Privacy & Data in
+[#4431](https://github.com/unwired-dev/product/issues/4431).
 Under Ask, the reader explains what loading reveals before it offers
 **Load Images**. That permission covers one opening of one message. Choosing
 Never in any window ends it.
@@ -1866,6 +1868,9 @@ leaving both buttons available. Discard persists across relaunches.
 For the larger text pair, `recovery-larger` opens the same blocked transfer
 with SwiftUI’s `dynamicTypeSize` set to `xxxLarge` in the pilot. Mac Text Size
 settings only target supported apps.
+
+Field Notes Weekly's message has the Remote Content frames' image. **Load Images** shows a
+sample picture there, and no pilot build with synthetic mail contacts an image's host.
 
 The Lisbon message below has the Original Message frames' source. With
 `UNWIRED_MAC_DESIGN=original-offline`, Personal's Gmail source downloads for six seconds

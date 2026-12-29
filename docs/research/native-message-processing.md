@@ -157,10 +157,6 @@ Compare again before recording new output. Swift differs in these cases:
 - A blocked remote image keeps room for its declared height, up to 2,000 pixels,
   so the text stays in place when it loads. The maintained reader leaves out a
   height of 320 pixels or more.
-- On the Mac, a message whose only content is remote images without a
-  description shows its plain text, because the Swift Mac reader does not mark
-  or load remote images yet
-  ([#4794](https://github.com/unwired-dev/product/issues/4794)).
 - A missing inline image without a description leaves nothing behind. The
   maintained reader draws a placeholder in its place.
 - Outside a link, line breaks and rules stay when text uses the sender's font at

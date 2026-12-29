@@ -517,7 +517,7 @@ import Observation
     let thread = design == "thread"
     let recovery = MacRecoveryFixture(rawValue: design)
     let cache =
-      recovery.map { $0.rawValue + "-v4" } ?? (empty ? "no-mail-v3" : thread ? "thread" : "v8")
+      recovery.map { $0.rawValue + "-v4" } ?? (empty ? "no-mail-v3" : thread ? "thread" : "v10")
     let name = identifier + ".design-" + cache
     let directory = URL.applicationSupportDirectory.appending(path: name)
     try await createDirectory(directory)
