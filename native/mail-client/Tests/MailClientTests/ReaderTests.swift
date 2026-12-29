@@ -353,6 +353,11 @@ func aPlaceholderTakesItsImagesOwnSize(attributes: String, size: String) async t
   #expect(
     try await shop.inspectLink(at: 0, in: shopWithheld).destination == "https://shop.example/")
   #expect(try await shop.inspectLink(at: 1, in: shopWithheld).warnings == [.text])
+  // The description that takes the image's place can bring its own reason to ask.
+  let (turned, turnedWithheld) = try await reader(
+    #"<a href="https://shop.example/">Open <img src="cid:a" alt="&#x202E;knab"></a>"#)
+  #expect(try await turned.inspectLink(at: 0).warnings.isEmpty)
+  #expect(try await turned.inspectLink(at: 0, in: turnedWithheld).warnings == [.direction])
 
   // Only links that show something take one of the 200 places.
   let (many, manyWithheld) = try await reader(

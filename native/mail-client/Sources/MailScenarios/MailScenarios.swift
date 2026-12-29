@@ -244,7 +244,7 @@ public struct PilotTrace: Decodable, Sendable {
         let issue = "https://fieldnotes.example/issues/112/quiet-tools"
         html +=
           "<p><a href='\(issue)'>Read the full issue on the web</a>.</p>"
-          + "<p><a href='https://docs-example.co/login'>docs.example.com</a></p>"
+          + "<p><a href='https://docs-example.test/login'>docs.example.com</a></p>"
       }
       let body: [String: Any] = [
         "version": 2, "id": id, "html": html, "text": shown.joined(separator: "\n\n"),

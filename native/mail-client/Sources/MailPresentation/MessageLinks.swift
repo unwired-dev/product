@@ -108,45 +108,54 @@ extension EnvironmentValues {
   }
 
   @ObservationIgnored weak var message: ThreadMessage?
-  var asks = false
-  /// It stays while its alert closes, so that the alert keeps its text.
+  @ObservationIgnored private var inspecting = false
+  /// The link that the alert asks about.
   private(set) var link: Link?
+  var asks: Bool {
+    get { link != nil }
+    set { if !newValue { link = nil } }
+  }
   /// Whether the reader still shows the document that the link belongs to.
-  var isCurrent: Bool { link.map { shows($0.reader) } ?? false }
+  var isCurrent: Bool { link.map { shows($0.rich, of: $0.reader) } ?? false }
 
-  private func shows(_ reader: MessageReader) -> Bool {
-    guard let message else { return false }
-    return message.presentation === reader && message.body != nil && !message.fallback
+  // One reader can replace its document, when the images shown together leave more or less room.
+  private func shows(_ rich: ReaderBody.Rich, of reader: MessageReader) -> Bool {
+    guard let message, !message.fallback else { return false }
+    return message.presentation === reader && message.body?.rich?.document == rich.document
   }
 
   public func choose(_ index: Int, in rich: ReaderBody.Rich, with open: OpenURLAction) {
-    guard !asks, let reader = message?.presentation else { return }
+    guard !asks, !inspecting, let reader = message?.presentation else { return }
+    inspecting = true
     Task {
-      guard let inspection = await inspect(index, in: rich), !asks else { return }
+      defer { inspecting = false }
+      guard let inspection = await inspect(index, in: rich), shows(rich, of: reader) else { return }
       if inspection.warnings.isEmpty {
         if let url = URL(string: inspection.destination) { open(url) }
-        return
+      } else {
+        link = Link(index: index, rich: rich, reader: reader, inspection: inspection)
       }
-      link = Link(index: index, rich: rich, reader: reader, inspection: inspection)
-      asks = true
     }
   }
 
   /// What a link leads to, while this device may still show the message.
   public func inspect(_ index: Int, in rich: ReaderBody.Rich) async -> LinkInspection? {
     guard let reader = message?.presentation,
-      let inspection = try? await reader.inspectLink(at: index, in: rich), shows(reader)
+      let inspection = try? await reader.inspectLink(at: index, in: rich), shows(rich, of: reader)
     else { return nil }
     return inspection
   }
 
-  public static func copy(_ destination: String) {
-    #if os(macOS)
-      NSPasteboard.general.clearContents()
-      NSPasteboard.general.setString(destination, forType: .string)
-    #else
-      UIPasteboard.general.string = destination
-    #endif
+  public func copy(_ index: Int, in rich: ReaderBody.Rich) {
+    Task {
+      guard let destination = await inspect(index, in: rich)?.destination else { return }
+      #if os(macOS)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(destination, forType: .string)
+      #else
+        UIPasteboard.general.string = destination
+      #endif
+    }
   }
 }
 
@@ -157,18 +166,26 @@ struct LinkConfirmation: ViewModifier {
   @Environment(\.openURL) private var openURL
 
   func body(content: Content) -> some View {
-    content.alert(catalog.text("messageBody.cautionTitle"), isPresented: $choice.asks) {
+    content.alert(
+      catalog.text("messageBody.cautionTitle"), isPresented: $choice.asks, presenting: choice.link
+    ) { link in
       Button(catalog.text("common.cancel"), role: .cancel) {}
         // iPhone and iPad would fill a default action in system blue.
         #if os(macOS)
           .keyboardShortcut(.defaultAction)
         #endif
-      Button(catalog.text("messageBody.copyLink")) { use(LinkChoice.copy) }
+      Button(catalog.text("messageBody.copyLink")) { choice.copy(link.index, in: link.rich) }
       Button(catalog.text("messageBody.proceed"), role: .destructive) {
-        use { if let url = URL(string: $0) { openURL(url) } }
+        Task {
+          if let destination = await choice.inspect(link.index, in: link.rich)?.destination,
+            let url = URL(string: destination)
+          {
+            openURL(url)
+          }
+        }
       }
     } message: {
-      if let link = choice.link { Text(verbatim: message(link.inspection)) }
+      Text(verbatim: message($0.inspection))
     }
     .dialogIcon(Image(systemName: "exclamationmark.shield"))
     .onChange(of: choice.isCurrent) { if !$1 { choice.asks = false } }
@@ -181,12 +198,5 @@ struct LinkConfirmation: ViewModifier {
     }
     return ([catalog.text("messageBody.cautionLink")] + warnings + ["", link.destination])
       .joined(separator: "\n")
-  }
-
-  private func use(_ action: @escaping (String) -> Void) {
-    guard let link = choice.link else { return }
-    Task {
-      if let link = await choice.inspect(link.index, in: link.rich) { action(link.destination) }
-    }
   }
 }

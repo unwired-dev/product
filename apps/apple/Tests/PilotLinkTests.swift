@@ -43,7 +43,7 @@ final class PilotLinkTests: XCTestCase {
     let alert = app.alerts["This link may not be what it seems"]
     XCTAssertTrue(alert.waitForExistence(timeout: 5))
     let text = alert.staticTexts.matching(
-      NSPredicate(format: "label CONTAINS %@", "https://docs-example.co/login"))
+      NSPredicate(format: "label CONTAINS %@", "https://docs-example.test/login"))
     XCTAssertTrue(text.firstMatch.exists)
     capture("Suspicious link")
     alert.buttons["Cancel"].tap()

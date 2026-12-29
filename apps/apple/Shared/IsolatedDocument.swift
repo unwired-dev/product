@@ -134,7 +134,7 @@
               title: destination,
               children: [
                 UIAction(title: linkLabels.open) { _ in self?.choose(link) },
-                UIAction(title: linkLabels.copy) { _ in LinkChoice.copy(destination) },
+                UIAction(title: linkLabels.copy) { _ in self?.linkChoice?.copy(link, in: rich) },
               ])
           })
         }

@@ -1298,6 +1298,7 @@ import Observation
 
   fileprivate func hide() {
     release()
+    links.asks = false
     full = nil
     body = nil
   }
