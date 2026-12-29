@@ -926,7 +926,8 @@ public actor MailboxWorker {
         body.keepsCalendar = body.calendar == nil && body.attachments == nil
         if body.keepsCalendar { body.calendar = saved.calendar }
         if let attachments = saved.attachments {
-          body.attachments = attachments
+          // The other client can have missed files that this read found.
+          body.attachments = body.files ?? attachments
           body.listed = nil
         } else {
           body.listed = body.files ?? saved.listed

@@ -221,6 +221,34 @@ func gmailStopsOptionalReadsAndKeepsText(failure: String) async throws {
   #expect(saved.attachments == nil && saved.listed?.map(\.name) == ["plan.pdf"])
 }
 
+// #4732: React Native misses a file that only its MIME header names. Forward must not drop it.
+@Test func gmailKeepsAFileThatAnEarlierCopyMissed() async throws {
+  let store = Gmail(count: 1)
+  let worker = await store.worker()
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await snapshots.next()?.rows.first)
+  let earlier =
+    #"{"version":2,"id":"1","html":"<p>Hi</p><img src='cid:chart'>","attachments":[],"headers":{}}"#
+  try await store.cache(earlier, id: "1", protectedIDs: [], revision: store.read().revision)
+  await store.supplyMessage(
+    """
+    {"id":"1","threadId":"1","payload":{"mimeType":"multipart/mixed","parts":[
+      {"partId":"0","mimeType":"text/html","body":{"size":2,"data":"SGk"}},
+      {"partId":"1","mimeType":"image/png","headers":[{"name":"Content-ID","value":"<chart>"}],
+        "body":{"size":12,"attachmentId":"interrupted"}},
+      {"partId":"2","mimeType":"application/pdf",
+        "headers":[{"name":"Content-Type","value":"application/pdf; name=plan.pdf"}],
+        "body":{"size":3,"attachmentId":"file"}}
+    ]}}
+    """)
+  let reader = try await worker.presentation(row, in: inbox) { Transfer() }
+  #expect(reader.attachments.map(\.name) == ["plan.pdf"])
+  let saved = try #require(CachedBody.decode(await store.savedBodies["1"], id: "1"))
+  #expect(saved.images == nil && saved.attachments?.map(\.name) == ["plan.pdf"])
+}
+
 // #4732: a later picture that fails must not lose the invitation that this read did load.
 // The one that the older copy had may be out of date.
 @Test(arguments: [false, true])
