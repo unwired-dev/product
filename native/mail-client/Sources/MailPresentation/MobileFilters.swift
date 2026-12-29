@@ -6,6 +6,8 @@
   struct FilterControl: View {
     @Bindable var scene: MobileScene
     let compact: Bool
+    /// The control starts the bar at the window's edge.
+    let leads: Bool
     @Environment(\.colorScheme) private var scheme
 
     private var summary: String {
@@ -78,10 +80,11 @@
           .glassEffect(.regular.tint(colors.glassTint))
       }
       .background(alignment: .leading) {
-        // The system centers its popover on the source. Align their leading edges beside the sidebar.
+        // The system centers its popover on the source. Align their leading edges beside the sidebar
+        // or the window's edge.
         Color.clear
           .frame(
-            width: wideSummary && scene.sidebarWidth > 0 ? filterPopoverWidth : nil,
+            width: wideSummary && (leads || scene.sidebarWidth > 0) ? filterPopoverWidth : nil,
             height: wideSummary ? 40 : diameter
           )
           .allowsHitTesting(false)

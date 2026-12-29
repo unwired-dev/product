@@ -356,9 +356,9 @@ struct MailWindow<Document: View, Settings: View>: View {
     @AppStorage("dev.unwired.preference.command-palette-hint") private var hint = ""
   #else
     private var desktop: MacInbox?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.controlActiveState) private var active
   #endif
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.showsSidebar) private var showsSidebar
   @State private var attempt = 0
   @State private var visibility = NavigationSplitViewVisibility.automatic
@@ -430,28 +430,36 @@ struct MailWindow<Document: View, Settings: View>: View {
       } else {
         #if os(iOS)
           GeometryReader { bounds in
-            if bounds.size.width < 1100 || type.isAccessibilitySize {
+            if bounds.size.width < threeColumnWidth || type.isAccessibilitySize {
               // A three-column split overlays the reader in portrait. Keep both mail panes visible.
               let listWidth = min(391, bounds.size.width * 0.47)
               HStack(spacing: 0) {
                 NavigationStack {
-                  Group {
+                  ZStack {
                     if let mobile, mobile.showsMailboxes {
                       MobileSidebar(scene: mobile) {
                         withAnimation { mobile.showsMailboxes = false }
                       }
                       .sidebarPanel(scale: scale)
+                      .transition(reduceMotion ? .opacity : .move(edge: .leading))
+                      .zIndex(1)
                     } else {
                       list(narrow: true)
                     }
                   }
+                  .animation(
+                    .search(opening: mobile?.searching == true), value: mobile?.searching
+                  )
                   .toolbarVisibility(.hidden, for: .navigationBar)
                 }
                 .frame(width: listWidth)
                 // The search bar keeps clear of Mailboxes, as beside three columns.
                 .onChange(of: mobile?.showsMailboxes == true ? listWidth + 1 : 0, initial: true) {
                   let width = $1
-                  withAnimation { mobile?.sidebarWidth = width }
+                  // Opening Search closes Mailboxes, and the field grows on one curve.
+                  withAnimation(mobile?.searching == true ? .search(opening: true) : .default) {
+                    mobile?.sidebarWidth = width
+                  }
                 }
                 colors.rule.frame(width: 1).ignoresSafeArea(edges: .bottom)
                 NavigationStack { detail(narrow: true) }
