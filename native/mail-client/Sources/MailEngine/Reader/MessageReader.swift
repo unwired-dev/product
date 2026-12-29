@@ -151,6 +151,8 @@ public actor MessageReader {
     try await next.validate()
     try check()
     binding.withLock { $0 = next }
+    // This reader can have saved again while it followed the row of an earlier save.
+    if let saved = responseRevision, let listed = row.searchRevision, listed < saved { return }
     responseRevision = nil
   }
 

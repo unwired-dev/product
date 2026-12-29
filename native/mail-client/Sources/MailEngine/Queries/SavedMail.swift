@@ -334,7 +334,7 @@ extension MailboxWorker {
         guard query.matches(message, body: body) else { continue }
       }
       result.rows.append(
-        .init(categorized(row), scope: scope, profile: owner.profile, savedBody: available))
+        .init(listed(row), scope: scope, profile: owner.profile, savedBody: available))
     }
     if scan || coverage.revealed > 0 { try await validateScan(base) }
     if !coverage.failedFolders.isEmpty { coverage.complete = false }
