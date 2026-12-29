@@ -168,7 +168,8 @@ describe('received attachments', () => {
     });
     gmail.native.openMessageBody = async (...args) => {
       const saved = await opened(...args);
-      return { document: swift, ...saved };
+      // oxlint-disable-next-line vitest/no-conditional-in-test -- The copy stands until this app saves its own.
+      return { ...saved, document: saved.document ?? swift };
     };
     const request = gmail.native.gmailRequest;
     gmail.native.gmailRequest = async (path, ...rest) => {
