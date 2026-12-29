@@ -9,7 +9,10 @@ package func inspect(_ link: (text: String, href: String)) -> LinkInspection {
   where value.unicodeScalars.contains(where: { $0.properties.isBidiControl }) {
     reasons.insert(.direction)
   }
-  if let address = URLComponents(string: link.href), let host = address.host?.lowercased() {
+  // Foundation gives "tel:///+18005550123" an empty host.
+  if let address = URLComponents(string: link.href), let host = address.host?.lowercased(),
+    !host.isEmpty
+  {
     if address.user != nil || address.password != nil { reasons.insert(.credentials) }
     if !host.utf8.allSatisfy({ $0 < 128 })
       || host.split(separator: ".").contains(where: { $0.hasPrefix("xn--") })
@@ -21,12 +24,14 @@ package func inspect(_ link: (text: String, href: String)) -> LinkInspection {
     {
       reasons.insert(.numeric)
     }
+    // URL parsers disagree on a host with a backslash, but not on a later backslash.
+    let divided = #/https?:\/*[^\/?\#]*\\/#
     func elsewhere(_ value: String) -> Bool {
       let target = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
       guard target.hasPrefix("http:") || target.hasPrefix("https:") else { return false }
-      guard !target.contains("\\"), let other = URLComponents(string: target)?.host else {
-        return true
-      }
+      guard target.prefixMatch(of: divided) == nil,
+        let other = URLComponents(string: target)?.host
+      else { return true }
       return comparisonHost(other) != comparisonHost(host)
     }
     let text = link.text.lowercased()
@@ -55,27 +60,30 @@ private func labelAddresses(_ text: String) -> [String] {
   let matches = label.matches(of: address)
   let word = #/[\p{L}\p{N}]/#.matchingSemantics(.unicodeScalar)
   let alone = matches.count { $0.output.0.contains(word) } == 1
-  return matches.compactMap { match in
-    if let full = match.full { return String(full) }
-    guard let host = match.host, let tail = match.tail,
-      !isWording(host, tail: tail, alone: alone)
-    else { return nil }
-    return "https://\(host)\(tail)"
-  }
-}
-
-/// A file name anywhere, and beside other words a file name that could be a domain, a dotted number,
-/// which can be a version, or a capital after the dot of a lowercase word, as in "today.Open".
-private func isWording(_ host: Substring, tail: Substring, alone: Bool) -> Bool {
+  // Compiling these for each address would hold the reader for seconds on a long label.
   let fileName =
     #/(?i).*\.(?:pdf|docx?|xlsx?|pptx?|odt|ods|odp|rtf|txt|csv|pages|numbers|key|epub|ics|vcf|eml|log|rar|tar|gz|tgz|iso|dmg|pkg|exe|msi|apk|ipa|jpe?g|png|gif|svg|webp|heic|tiff?|bmp|psd|dwg|avi|mkv|wav|aac|flac|webm|html?|css|jsx?|tsx?|json|xml|ya?ml|sql|php|rb|swift)/#
-  if host.lowercased().hasPrefix("www.") { return false }
-  if host.wholeMatch(of: fileName) != nil { return true }
-  guard !alone else { return false }
   // These file extensions are also top-level domains.
-  return host.wholeMatch(of: #/(?i).*\.(?:java|md|mov|py|sh|zip)/#) != nil
-    || tail.isEmpty && host.wholeMatch(of: #/[0-9.]+/#) != nil
-    || host.contains(#/\p{Ll}\.(?!X[Nn]--)\p{Lu}[^.]*$/#)
+  let fileNameOrDomain = #/(?i).*\.(?:java|md|mov|py|sh|zip)/#
+  let dottedNumber = #/[0-9.]+/#
+  let missingSpace = #/\p{Ll}\.(?!X[Nn]--)\p{Lu}[^.]*$/#
+  // A file name anywhere, and beside other words a file name that could be a domain, a dotted
+  // number, which can be a version, or a capital after the dot of a lowercase word ("today.Open").
+  func isWording(_ host: Substring, tail: Substring) -> Bool {
+    if host.lowercased().hasPrefix("www.") { return false }
+    if host.wholeMatch(of: fileName) != nil { return true }
+    guard !alone else { return false }
+    return host.wholeMatch(of: fileNameOrDomain) != nil
+      || tail.isEmpty && host.wholeMatch(of: dottedNumber) != nil
+      || host.contains(missingSpace)
+  }
+  return matches.compactMap { match in
+    if let full = match.full { return String(full) }
+    guard let host = match.host, let tail = match.tail, !isWording(host, tail: tail) else {
+      return nil
+    }
+    return "https://\(host)\(tail)"
+  }
 }
 
 private func comparisonHost(_ host: String) -> String {

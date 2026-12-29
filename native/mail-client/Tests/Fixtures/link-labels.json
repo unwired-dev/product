@@ -290,6 +290,26 @@
     "differs": false
   },
   {
+    "href": "https://bank.zip/download?file=C%3A%5CDocs",
+    "label": "(bank.zip/download?file=C:\\Docs)",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "https://bank.example\\@shop.example/",
+    "differs": true
+  },
+  {
+    "href": "mailto:///help@shop.example",
+    "label": "(bank.zip)",
+    "differs": false
+  },
+  {
+    "href": "tel:///+18005550123",
+    "label": "(bank.zip)",
+    "differs": false
+  },
+  {
     "href": "mailto:help@shop.example",
     "label": "Open bank.example",
     "differs": false
