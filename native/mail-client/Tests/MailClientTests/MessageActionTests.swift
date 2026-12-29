@@ -183,11 +183,13 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages {
       "From: Pat <pat@example.org>\r\nReply-To: team@example.org\r\n\(field)Content-Type: text/plain\r\n\r\nold"
         .utf8)
   }
-  func cache(_ document: String, id: String, protectedIDs: [String], revision: MailboxRevision)
-    throws(MailboxFailure)
-  {
+  @discardableResult func cache(
+    _ document: String, id: String, preflight: Bool = true, protectedIDs: [String],
+    revision: MailboxRevision
+  ) throws(MailboxFailure) -> Bool {
     guard revision == (try current()).revision else { throw .conflict }
     cached = document
+    return true
   }
   func save(name: String, bytes: Data, message: String, protecting: Set<String>)
     throws(MailboxFailure) -> String

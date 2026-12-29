@@ -5,7 +5,7 @@ import Synchronization
 /// How long each connection waits after Gmail's usage limit. The account's runtime keeps it, so a
 /// worker that replaces another still waits until the time Gmail named.
 public final class GmailWaits: Sendable {
-  enum Work { case history, queue }
+  enum Work { case history, queue, bodies }
   struct Wait {
     // Only a time named by Gmail blocks a manual retry. A local delay is
     // private to automatic work and must never be shown as Gmail's deadline.
@@ -71,8 +71,8 @@ public final class GmailWaits: Sendable {
     update(scope) { _ = $0.unfinished.insert(work) }
   }
 
-  /// The next limit starts the sequence of growing delays again, unless history or queued changes
-  /// still need to finish the work that met Gmail's limit.
+  /// The next limit starts the sequence of growing delays again, unless history, queued changes or
+  /// recent bodies still need to finish the work that met Gmail's limit.
   func settle(_ scope: MailboxScope, _ finished: Work? = nil) {
     update(scope) { wait in
       guard wait.pause == nil else { return }

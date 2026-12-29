@@ -116,6 +116,8 @@
                  {name:'List-Unsubscribe',value:'<mailto:unsubscribe@example.org>'}]})
               graph.deliver({subject:'Transient',folder:'archive'})
             }
+            if (command === 'huge') graph.deliver({subject:'Huge',
+              body:{contentType:'text',content:'x'.repeat(256 * 1024 + 1)}})
             if (command === 'expire') {graph.expireDelta(); graph.deliver({subject:'Arrival'})}
             if (command === 'unsent') {
               graph.deliver({subject:'Unsent',preview:'Provider text',isDraft:true,
@@ -137,6 +139,8 @@
               continue
             }
             if (command === 'move') graph.move(item,'archive')
+            if (command === 'junk') graph.move(item,'junkemail')
+            if (command === 'delete') graph.remove(item)
             // Its mail goes with it, and no other folder's delta names that mail.
             if (command === 'purgeArchive') {graph.withoutFolder('archive'); purged = true}
             if (command === 'purgeTravel') {graph.deleteFolder(travel); purged = true}
@@ -221,6 +225,8 @@
     }
     func answerSettings(_ replies: [GmailReply]) { settings = replies }
     func onRead(_ work: @escaping @Sendable () async -> Void) { beforeRead = work }
+    private var throttlesBody = false
+    func throttleBody() { throttlesBody = true }
 
     private func settingsReply() throws(MailboxFailure) -> GmailReply {
       guard !settings.isEmpty else { throw .unavailable }
@@ -231,7 +237,13 @@
       let change: [String: Any]
       switch request {
       case .read(let url):
-        if url.contains("id,body") { bodyReads += 1 }
+        if url.contains("id,body") {
+          bodyReads += 1
+          if throttlesBody {
+            throttlesBody = false
+            return GmailReply(status: 429, body: "")
+          }
+        }
         if url.hasSuffix("/masterCategories") { return try settingsReply() }
         if url.contains("/attachments/") { fileReads += 1 }
         let reply = try send(["url": url])
@@ -271,12 +283,14 @@
     func offline() { cacheOnly = true }
     func body(id: String, readOnly: Bool) -> String? { bodies[id] }
 
-    func cache(_ document: String, id: String, protectedIDs: [String], revision: MailboxRevision)
-      throws(MailboxFailure)
-    {
+    @discardableResult func cache(
+      _ document: String, id: String, preflight: Bool = true, protectedIDs: [String],
+      revision: MailboxRevision
+    ) throws(MailboxFailure) -> Bool {
       guard revision.number == self.revision else { throw .conflict }
       guard try send(["cache": document]).status == 200 else { throw .unavailable }
       bodies[id] = document
+      return true
     }
 
     func commit(document: String, expectedRevision: MailboxRevision) async throws(MailboxFailure)
@@ -322,11 +336,6 @@
       guard let raw = rawSources[id] else { throw MailboxFailure.unavailable }
       return raw
     }
-  }
-
-  private func snapshot(_ inbox: MailboxWorker.Inbox) async throws -> MailboxWorker.Snapshot {
-    var stream = inbox.snapshots.makeAsyncIterator()
-    return try #require(await stream.next())
   }
 
   @Test(.hangLimit) func graphDeltaExpiryAndStalePages() async throws {
@@ -514,6 +523,92 @@
     await store.offline()
     #expect(
       try await worker.reader(photo, in: inbox).rich?.inlineImages[0]?.source == online.source)
+  }
+
+  // Its clock stands at the fixture's newest message.
+  private func recentWorker(_ store: Outlook) async throws -> MailboxWorker {
+    let seeding = MailboxWorker(mailbox: store, profile: "personal")
+    try await seeding.refresh(allowBackfill: { false })
+    let seeded = try await snapshot(seeding.open(profile: "personal")).rows
+    let received = try #require(seeded.first).message.receivedAt
+    let newest = try Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(received)
+    let now = Int64(newest.timeIntervalSince1970 * 1000)
+    let worker = MailboxWorker(mailbox: store, profile: "personal", now: { now })
+    try await worker.refresh(allowBackfill: { false })
+    return worker
+  }
+
+  @Test(.hangLimit, arguments: ["SPAM", "TRASH"])
+  func graphReadsNoTextOfMailThatJustLeftTheInbox(folder: String) async throws {
+    let store = try Outlook(junk: true)
+    defer { Task { await store.close() } }
+    let worker = try await recentWorker(store)
+    let inbox = try await worker.open(profile: "personal")
+    _ = try await worker.folder(folder, in: inbox)
+    // The Inbox is read first, so its saved row stays until the next synchronization.
+    await store.raceRead("delta") { try await store.command(folder == "SPAM" ? "junk" : "delete") }
+    try await worker.refresh(allowBackfill: { false })
+    #expect(try await worker.folder(folder, in: inbox).map(\.message.subject) == ["Itinerary"])
+    let row = try #require(
+      try await snapshot(inbox).rows.first { $0.message.subject == "Itinerary" }
+    ).message
+    while try await worker.prefetchStep() {}
+    #expect(await store.body(id: row.id, readOnly: true) == nil)
+  }
+
+  @Test(.hangLimit) func graphReadsNoTextOfMailThatHistorySawLeave() async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    let worker = try await recentWorker(store)
+    while try await worker.backfillStep() {}
+    try await worker.refresh(allowBackfill: { false })
+    let inbox = try await worker.open(profile: "personal")
+    let row = try #require(
+      try await snapshot(inbox).rows.first { $0.message.subject == "Itinerary" }
+    ).message
+    // The Inbox is synchronized, and its history has yet to ask for changes.
+    try await store.command("junk")
+    while try await worker.backfillStep() {}
+    while try await worker.prefetchStep() {}
+    #expect(await store.body(id: row.id, readOnly: true) == nil)
+  }
+
+  @Test(.hangLimit) func graphReadsRecentTextAheadWithoutFiles() async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    try await store.command("unsent")
+    try await store.command("bodies")
+    let worker = try await recentWorker(store)
+    let inbox = try await worker.open(profile: "personal")
+    while try await worker.prefetchStep() {}
+    let rows = try await snapshot(inbox).rows
+    let styled = try #require(rows.first { $0.message.subject == "Styled" })
+    #expect(styled.preview == "Hello & welcome")
+    // A draft can still change under the same ID.
+    let draft = try #require(rows.first { $0.message.subject == "Unsent" })
+    #expect(draft.preview == "Provider text")
+    #expect(await store.body(id: draft.message.id, readOnly: true) == nil)
+    #expect(await store.fileReads == 0)
+    #expect(await !store.urls.contains { $0.contains("/attachments") })
+    let reads = await store.bodyReads
+    #expect(try await worker.reader(styled, in: inbox).plainText == "Hello & welcome")
+    #expect(await store.bodyReads == reads)
+    // An open reads the image that was left out.
+    let photo = try #require(rows.first { $0.message.subject == "Photo" })
+    #expect(try await worker.reader(photo, in: inbox).rich?.inlineImages[0] != nil)
+    #expect(await store.fileReads == 1)
+  }
+
+  @Test(.hangLimit) func graphTextOverTheLimitKeepsItsPreview() async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    try await store.command("huge")
+    let worker = try await recentWorker(store)
+    #expect(try await !worker.prefetchStep())
+    let huge = try #require(try await snapshot(worker.open(profile: "personal")).rows.first)
+    #expect(huge.message.subject == "Huge")
+    #expect(!huge.preview.isEmpty && huge.preview == huge.message.preview)
+    #expect(await store.body(id: huge.message.id, readOnly: true) == nil)
   }
 
   @Test(.hangLimit) func graphCalendarFailureKeepsInlineImageAndRetries() async throws {

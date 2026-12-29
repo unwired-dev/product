@@ -510,18 +510,23 @@ extension GmailMailboxAccess {
     }
   }
 
-  public func cache(_ document: String, id: String, protectedIDs: [String], revision: Int)
-    async throws
-  {
+  /// False when the body does not fit. Bodies read ahead are saved one after another, so only the
+  /// synchronization before them asks about this device. A recent body keeps the prefetched tier
+  /// when someone opens it.
+  @discardableResult
+  public func cache(
+    _ document: String, id: String, preflight: Bool, protectedIDs: [String], revision: Int
+  ) async throws -> Bool {
     guard isMicrosoft || provider == .gmail else { throw PrivateInboxError.mailboxInvalidated }
-    try await perform(preflight: true) {
-      _ = try await store.commitMessageBody(
+    return try await perform(preflight: preflight) {
+      try await store.commitMessageBody(
         connection: connection, address: owner.address,
         generation: generation, id: id,
         admission: [
-          "document": document, "tier": "opened",
+          "document": document,
+          "tier": protectedIDs.contains(id) ? "prefetched" : "opened",
           "protectedIds": protectedIDs, "expectedRevision": Double(revision),
-        ])
+        ])["admitted"] as? Bool == true
     }
   }
 }

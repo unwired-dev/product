@@ -66,8 +66,12 @@ public protocol CachedBodyStore: MailboxStore {
 }
 
 public protocol WritableBodyStore: CachedBodyStore {
-  func cache(_ document: String, id: String, protectedIDs: [String], revision: MailboxRevision)
-    async throws(MailboxFailure)
+  /// False when the body does not fit beside the protected ones. Without `preflight`, it is saved
+  /// without asking Unwired's server about this device.
+  @discardableResult func cache(
+    _ document: String, id: String, preflight: Bool, protectedIDs: [String],
+    revision: MailboxRevision
+  ) async throws(MailboxFailure) -> Bool
 }
 
 /// Local data for an app-issued placeholder. Never a sender-supplied URL.

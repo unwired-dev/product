@@ -192,7 +192,9 @@ struct GmailReader: Sendable {
     return value
   }
 
-  private func parts(_ message: InboxMessage) async throws -> (GmailPart, GmailPart.Fetch) {
+  typealias Received = (GmailPart, GmailPart.Fetch)
+
+  private func parts(_ message: InboxMessage) async throws -> Received {
     struct Full: Decodable {
       let id: String
       let threadId: ProviderThread.ID
@@ -220,15 +222,19 @@ struct GmailReader: Sendable {
     return try await payload.download(file, fetch: fetch)
   }
 
-  func body(_ message: InboxMessage) async throws -> (CachedBody, interruption: MailboxFailure?) {
-    let (payload, fetch) = try await parts(message)
+  /// Without another request for a message that was just `read`.
+  func body(_ message: InboxMessage, saved: CachedBody?, read: Received?) async throws
+    -> (CachedBody, interruption: MailboxFailure?)
+  {
+    let (payload, fetch) = if let read { read } else { try await parts(message) }
     var interruption: MailboxFailure?
     var files = [ReceivedAttachment]()
     do { files = try payload.attachments() } catch MailboxFailure.unavailable {
       interruption = .unavailable
     }
-    let html = try await payload.text("text/html", fetch: fetch)
-    var text = try await payload.text("text/plain", fetch: fetch)
+    var html = saved?.html, text = saved?.text
+    if html == nil { html = try await payload.text("text/html", fetch: fetch) }
+    if text == nil { text = try await payload.text("text/plain", fetch: fetch) }
     var calendar: String?
     do { calendar = try await payload.text("text/calendar", fetch: fetch) } catch MailboxFailure
       .unavailable
@@ -274,6 +280,27 @@ struct GmailReader: Sendable {
       images: imagesPending || references.isEmpty ? nil : images,
       attachments: filesPending ? nil : files, calendar: calendar, headers: payload.headers)
     return (body, interruption)
+  }
+
+  /// The text of a message nobody opened. Leaves out Inline Images and an invitation that needs a
+  /// request of its own, which an open then reads. Not `whole` if a request for its text failed.
+  func text(_ message: InboxMessage) async throws -> (CachedBody, Received, whole: Bool) {
+    let read = try await parts(message)
+    let (payload, fetch) = read
+    var files = try? payload.attachments()
+    var calendar: String?
+    do {
+      calendar = try await payload.text("text/calendar") { _ in throw MailboxFailure.unavailable }
+    } catch { files = nil }
+    var text: String?, html: String?, whole = true
+    do {
+      text = try await payload.text("text/plain", fetch: fetch)
+      html = try await payload.text("text/html", fetch: fetch)
+    } catch MailboxFailure.unavailable { whole = false }
+    let body = CachedBody(
+      version: 2, id: message.id, text: text, html: html, excluded: nil, images: nil,
+      attachments: files, calendar: calendar, headers: payload.headers)
+    return (body, read, whole)
   }
 
   func profile() async throws -> Profile {

@@ -1715,6 +1715,11 @@ body state rather than an indefinite loader.
 
 ### Recent-body prefetch
 
+The Swift app also reads multipart mail ahead, as
+[ADR 0012](adr/local-mail.md#amendment--2026-12-29) and the
+[Swift client architecture](architecture/swift-client-architecture.md#recent-bodies) describe. The
+single-part limit and the exclusion markers below apply to the maintained clients.
+
 Prefetch begins after **Initial Mailbox Availability**, without delaying the
 first usable newest-50 list. It follows committed synchronized metadata, can
 continue as later Inbox pages commit and recomputes selection at later
@@ -1792,6 +1797,10 @@ candidate may evict eligible bodies outside that set, but admitted candidates
 from one selection never evict each other. If no eligible space suffices, refuse
 admission and leave that body on demand until a later synchronization finds space.
 Do not cycle through selected bodies by repeatedly evicting protected peers.
+A selection names only its own connection's messages. A prefetched body therefore
+never evicts a body that another connection saved or read in the last 31 days.
+That includes all of the connection's recent working set, also when it was
+selected up to a day ago.
 
 Evict eligible opened older non-pinned bodies first, then eligible non-pinned
 prefetched bodies. Within a tier, use least-recently-read order with the current
