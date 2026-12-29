@@ -1798,8 +1798,9 @@ from one selection never evict each other. If no eligible space suffices, refuse
 admission and leave that body on demand until a later synchronization finds space.
 Do not cycle through selected bodies by repeatedly evicting protected peers.
 A selection names only its own connection's messages. A prefetched body therefore
-never evicts a body that another connection saved or read in the last 30 days,
-which includes all of that connection's recent working set.
+never evicts a body that another connection saved or read in the last 31 days.
+That includes all of the connection's recent working set, also when it was
+selected up to a day ago.
 
 Evict eligible opened older non-pinned bodies first, then eligible non-pinned
 prefetched bodies. Within a tier, use least-recently-read order with the current

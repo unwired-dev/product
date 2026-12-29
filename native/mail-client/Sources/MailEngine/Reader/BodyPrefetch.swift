@@ -113,8 +113,8 @@ extension MailboxWorker {
   {
     // Search and Categories hear of all the bodies together, at the end.
     BodyAdmission(
-      revision: .init(scope: scope, number: revision), inbox: state.projected, now: instant,
-      changed: {})
+      revision: .init(scope: scope, number: revision), inbox: state.projected, selected: instant,
+      now: instant, changed: {})
   }
 
   private func endPrefetch() async {

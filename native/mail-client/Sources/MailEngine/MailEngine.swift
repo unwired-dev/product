@@ -20,8 +20,8 @@ struct CachedBody: Codable {
   let id: String
   let text, html: String?
   let excluded: Bool?
-  let images: Images?
-  let attachments: [ReceivedAttachment]?
+  var images: Images?
+  var attachments: [ReceivedAttachment]?
   var calendar: String?
   var headers: ActionHeaders?
 
@@ -70,13 +70,15 @@ struct CachedBody: Codable {
 struct BodyAdmission: Sendable {
   let revision: MailboxRevision
   let inbox: [InboxMessage]
+  /// When the last synchronization ended, from which the 30 days count back.
+  let selected: Int64
   let now: Int64
   let changed: @Sendable () async -> Void
 
   /// Matches message-body.ts recentWorkingSet. The cached Inbox is capped at 200 rows.
   var recent: [InboxMessage] {
-    let end = Date(timeIntervalSince1970: Double(now) / 1000)
-    let days = end.addingTimeInterval(-30 * 86400)...end
+    let start = Date(timeIntervalSince1970: Double(selected) / 1000 - 30 * 86400)
+    let days = start...max(start, Date(timeIntervalSince1970: Double(now) / 1000))
     return inbox.prefix(200).filter { row in
       guard let date = try? Date.ISO8601FormatStyle().parse(row.receivedAt) else { return false }
       return days.contains(date) && !row.labels.contains("SPAM") && !row.labels.contains("TRASH")

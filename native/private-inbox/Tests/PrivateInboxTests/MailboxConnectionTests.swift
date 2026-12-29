@@ -359,9 +359,15 @@ extension PrivateInboxTests {
     let saved = try #require(
       try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).first
     )
-    // Mail last read before the last 30 days makes room.
-    try FileManager.default.setAttributes(
-      [.modificationDate: Date.now.addingTimeInterval(-31 * 86400)], ofItemAtPath: saved.path)
+    func read(daysAgo days: Double) throws {
+      try FileManager.default.setAttributes(
+        [.modificationDate: Date.now.addingTimeInterval(-days * 86400)], ofItemAtPath: saved.path)
+    }
+    // The other connection can have chosen it just before it was 30 days old.
+    try read(daysAgo: 30.01)
+    #expect(try !admit("ahead", of: "second", .prefetched))
+    // Mail last read before that makes room.
+    try read(daysAgo: 32)
     #expect(try admit("ahead", of: "second", .prefetched))
     #expect(!FileManager.default.fileExists(atPath: saved.path))
   }

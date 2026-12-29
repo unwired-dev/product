@@ -140,6 +140,8 @@ public actor MailboxWorker {
   // When the last synchronization ended, whose recent bodies are read until none is left or a read
   // failed.
   var bodiesDue: Int64?
+  // The same instant, for the bodies opened until the next synchronization.
+  private var selected: Int64?
   // The messages being opened, which nothing reads ahead.
   var opening = [String: Int]()
   var prefetching: (id: String, task: Task<(body: CachedBody, saved: Bool), any Error>)?
@@ -846,9 +848,10 @@ public actor MailboxWorker {
     {
       return nil
     }
-    return BodyAdmission(revision: revision, inbox: state.projected, now: now()) { [weak self] in
-      await self?.bodiesChanged()
-    }
+    let instant = now()
+    return BodyAdmission(
+      revision: revision, inbox: state.projected, selected: selected ?? instant, now: instant
+    ) { [weak self] in await self?.bodiesChanged() }
   }
 
   func needsAuthorization() async {
@@ -887,7 +890,7 @@ public actor MailboxWorker {
     guard mailbox is any GmailTransport, !latest.cacheOnly,
       try await !read(displayOnly: true).0.cacheOnly
     else { throw MailboxFailure.unavailable }
-    let (body, interruption) = try await gmailRead { try await $0.body(message) }
+    var (body, interruption) = try await gmailRead { try await $0.body(message) }
     if case .gmailLimit(let until) = interruption { await pauseGmailReads(until: until) }
     try Task.checkCancellation()
     let (base, state) = try await read(displayOnly: true)
@@ -897,11 +900,13 @@ public actor MailboxWorker {
     if let store = mailbox as? any WritableBodyStore,
       let current = admission(for: message, in: state, revision: base.revision)
     {
-      // A retry with incomplete resources must not replace an earlier copy.
+      // A read with incomplete resources keeps those of an earlier copy.
       if interruption != nil,
         let saved = try await CachedBody.read(mailbox, id: message.id, readOnly: true)
       {
-        return saved
+        body.images = body.images ?? saved.images
+        body.attachments = body.attachments ?? saved.attachments
+        body.calendar = body.calendar ?? saved.calendar
       }
       try await current.save(body, in: store)
       guard !latest.cacheOnly else { throw MailboxFailure.invalidated }
@@ -1539,7 +1544,8 @@ public actor MailboxWorker {
     let recovering = previous != nil || syncFailure != nil
     endGmailPause(previous)
     syncFailure = nil
-    bodiesDue = now()
+    selected = now()
+    bodiesDue = selected
     if !scheduled {
       waits.settle(scope)
       if recovering && !windows.isEmpty { _ = await savedInbox() }

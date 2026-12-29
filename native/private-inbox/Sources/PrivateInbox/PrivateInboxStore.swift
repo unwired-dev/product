@@ -1530,14 +1530,15 @@ public final class PrivateInboxStore: Sendable {
   // Deterministic: opened bodies before prefetched ones, each least recently read first, then
   // by name. Nothing is removed unless the reservation then fits. The protected set names only one
   // connection's mail. Every body of the last 30 days' mail was also saved in those days, so a
-  // prefetched body spares what other connections saved or read since.
+  // prefetched body spares what other connections saved or read since. The extra day covers a
+  // connection that chose its recent mail at its last synchronization.
   private func evictBodies(
     reserving bytes: Int, replacing file: URL?, protected: Set<String>,
     within connection: String? = nil
   ) throws -> Bool {
     let entries = try bodies()
     let own = try connection.map { Set(try bodies($0).map(\.file)) }
-    let recent = Date.now.addingTimeInterval(-30 * 86400)
+    let recent = Date.now.addingTimeInterval(-31 * 86400)
     let name = file?.deletingPathExtension().lastPathComponent
     // Conservatively reserve the old tier and its replacement before deleting anything.
     // A refused tier change must preserve the old ciphertext and every protected body.

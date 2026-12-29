@@ -243,6 +243,36 @@ import Testing
     now.withLock { $0 += Self.day }
     #expect(try await worker.prefetchStep())
     #expect(await gmail.prefetched == ["1"])
+    // An open protects the same mail.
+    await gmail.evictBody("1")
+    let inbox = try await worker.open(profile: "personal")
+    _ = try await worker.reader(snapshot(inbox).rows[0], in: inbox)
+    #expect(await gmail.admissions == [["1"], ["1"]])
+  }
+
+  @Test(.hangLimit) func anInterruptedOpenKeepsTheInvitationItRead() async throws {
+    let gmail = Gmail(count: 1)
+    let html = Data(#"<p>Hi</p><img src="cid:logo">"#.utf8)
+    await gmail.supplyMessage(
+      """
+      {"id":"1","threadId":"1","payload":{"mimeType":"multipart/related","parts":[
+        {"mimeType":"text/html","body":{"size":\(html.count),"data":"\(html.base64EncodedString())"}},
+        {"mimeType":"text/calendar","body":{"size":9,"attachmentId":"text"}},
+        {"mimeType":"image/png","headers":[{"name":"Content-ID","value":"<logo>"}],
+         "body":{"size":20,"attachmentId":"interrupted"}}
+      ]}}
+      """)
+    let worker = worker(gmail)
+    try await worker.refresh(allowBackfill: { false })
+    #expect(try await worker.prefetchStep())
+    func saved() async throws -> CachedBody {
+      try #require(CachedBody.decode(await gmail.exportBody(id: "1"), id: "1"))
+    }
+    #expect(try await saved().calendar == nil)
+    let inbox = try await worker.open(profile: "personal")
+    _ = try await worker.reader(snapshot(inbox).rows[0], in: inbox)
+    let body = try await saved()
+    #expect(body.calendar == "Invoice 1" && body.attachments?.count == 1 && body.images == nil)
   }
 
   @MainActor private func runtime(_ worker: MailboxWorker) -> RefreshCoordinator {
