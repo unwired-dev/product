@@ -215,6 +215,21 @@
     "differs": false
   },
   {
+    "href": "https://shop.example/",
+    "label": "Changed ./main.rs and /etc/main.rs",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Open ftp://bank.example",
+    "differs": true
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Contact first.last=tag@shop.example",
+    "differs": false
+  },
+  {
     "href": "mailto:help@shop.example",
     "label": "Open bank.example",
     "differs": false

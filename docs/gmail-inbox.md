@@ -1512,7 +1512,7 @@ a longer label participates, so "Open bank.example" that leads to another site i
 flagged like "bank.example". Without a scheme or `www.`, these are wording rather
 than addresses:
 
-- An email address, or a name after a slash, as in "src/main.rs".
+- An email address, or a file path, as in "src/main.rs" or "./main.rs".
 - A name that ends in a common file extension, as in "report.pdf".
 - Beside other words, a name whose file extension is also a top-level domain
   (`java`, `md`, `mov`, `py`, `sh` or `zip`), as in "Download photos.zip". On its own,
