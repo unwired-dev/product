@@ -390,3 +390,15 @@ func plainMessagesTightenOnlyBlankLines(plain: String, blanks: [String]) {
   let tightened = text.runs.filter { $0.lineHeight != nil }
   #expect(tightened.map { String(text.characters[$0.range]) } == blanks)
 }
+
+@Test(arguments: [
+  ("<div style=\"font-family:Arial;line-height:normal\">Order 12<br>34 Main St</div>", 1),
+  ("<div style=\"font-family:Arial;line-height:normal\">Order 12<br><br>34 Main St</div>", 2),
+  ("<div style=\"font-family:Arial;font-size:150px\">Order 12<br>34 Main St</div>", 1),
+  ("<pre style=\"font-family:Arial;line-height:normal\">Order 12\n34 Main St</pre>", 0),
+])
+func aSenderFontKeepsItsLineBreaks(html: String, breaks: Int) async throws {
+  let body = try await readerBody(html: html, text: nil)
+  #expect(body.plainText.split(whereSeparator: \.isNewline) == ["Order 12", "34 Main St"])
+  #expect(try #require(body.rich).document.components(separatedBy: "<br").count == breaks + 1)
+}

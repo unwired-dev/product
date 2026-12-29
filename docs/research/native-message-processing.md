@@ -161,6 +161,9 @@ Compare again before recording new output. Swift differs in these cases:
   ([#4794](https://github.com/unwired-dev/product/issues/4794)).
 - A missing inline image without a description leaves nothing behind. The
   maintained reader draws a placeholder in its place.
+- Outside a link, line breaks and rules stay when text uses the sender's font at
+  its normal line height, as Outlook mail does. The maintained reader drops them
+  and joins the words around them.
 - The plain text joins repeated spaces and leaves out a paragraph that holds only
   a zero-width space. This applies to two inputs.
 - A message whose `<html>` or `<body>` has the `hidden` attribute, a hiding

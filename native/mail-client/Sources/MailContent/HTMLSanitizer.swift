@@ -563,10 +563,15 @@ private struct Walker {
   }
 
   /// At most four consecutive breaks, and half the narrowest reader's width of them, so text
-  /// cannot move out of view of what it belongs to.
-  private mutating func takeBreak(_ height: Double? = nil) -> Bool {
-    let height = height ?? lineHeight
-    guard breaks < 4, breakHeight + height <= ReaderMetrics.narrowest / 2 else { return false }
+  /// cannot move out of view of what it belongs to. Outside a link the first break always stays,
+  /// or the words around it would join, and a sender font's line counts as two of its sizes.
+  private mutating func takeBreak(adding extra: Double = 0) -> Bool {
+    let line = link == nil && lineHeight.isInfinite ? 2 * state.font : lineHeight
+    let height = line + extra
+    guard
+      link == nil && breaks == 0
+        || breaks < 4 && breakHeight + height <= ReaderMetrics.narrowest / 2
+    else { return false }
     breaks += 1
     breakHeight += height
     return true
@@ -924,7 +929,7 @@ private struct Walker {
   }
 
   private mutating func rule(_ id: Int, _ style: ReaderStyle) {
-    guard takeBreak(lineHeight + state.font + 2) else { return }
+    guard takeBreak(adding: state.font + 2) else { return }
     if isVisible { link?.visible = true }
     var style = style
     // The sender cannot give a rule height, padding or thick borders.
