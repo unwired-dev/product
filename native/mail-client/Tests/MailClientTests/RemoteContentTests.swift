@@ -163,7 +163,7 @@ import WebKit
   }
 
   @Test(.hangLimit) @MainActor
-  func theReaderScrollsToAFocusedLink() async throws {
+  func aFocusedLinkAsksTheReaderToShowIt() async throws {
     let rich = try #require(
       await readerBody(
         html: "<div style='height:300px'>Text</div><a href='https://shop.example/'>Shop</a>",
@@ -184,10 +184,7 @@ import WebKit
       """
       const link = document.querySelector('a');
       link.matches = () => true;
-      Object.defineProperty(document, 'activeElement', { value: link });
       link.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
-      // WebKit can suspend an idle page that is never drawn, so keep it running until the reveal.
-      await new Promise((done) => setTimeout(done, 200));
       return link.getBoundingClientRect().top;
       """, contentWorld: .defaultClient)
     try await waitUntil { view.revealed != nil }
