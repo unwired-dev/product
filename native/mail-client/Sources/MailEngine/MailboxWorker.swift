@@ -698,10 +698,15 @@ public actor MailboxWorker {
   private func savePreviews() async {
     let closing = previews
     // After a failure, such as a locked store, the provider's preview returns.
-    try? await update { state in
-      // A synchronization can have saved them first.
-      guard !state.cachedIDs.isDisjoint(with: previews.keys) else { throw CancellationError() }
-    }
+    try? await update(checking: { base in
+      // A synchronization can have saved them first, also when it could not tell.
+      let saved = try InboxState.decode(base.document, owner: owner, graph: graph != nil)
+      guard
+        saved.cachedIDs.contains(where: {
+          previews[$0] != nil && previews[$0] != saved.previews?[$0]
+        })
+      else { throw CancellationError() }
+    }) { _ in }
     // A window that opened meanwhile keeps them, and what it opened since.
     guard windows.isEmpty else { return }
     previews = previews.filter { closing[$0.key] != $0.value }
@@ -766,6 +771,7 @@ public actor MailboxWorker {
   func update<Value>(
     expectedRevision: Int? = nil, settling: IMAPState.Settlement? = nil,
     rejection: @autoclosure () -> UUID? = nil,
+    checking check: (MailboxDocument) throws -> Void = { _ in },
     _ change: (inout InboxState) throws -> Value
   ) async throws -> Value {
     var conflicts = 0
@@ -776,6 +782,7 @@ public actor MailboxWorker {
         guard expectedRevision == nil || base.revision.number == expectedRevision else {
           throw MailboxFailure.invalidated
         }
+        try check(base)
         let result = try change(&state)
         var files: [String: String]?
         if let settling, let store = mailbox as? any GmailHistoryStore {

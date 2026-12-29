@@ -21,6 +21,7 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   private var destination = "Label_1"
   private var head = 1
   private var rejectCommit = false
+  private var unansweredCommit = false
   private var rejectToken = false
   private var failures = 0
   private var requestFailure: MailboxFailure?
@@ -250,6 +251,10 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
     }
     self.document = document
     revision += 1
+    if unansweredCommit {
+      unansweredCommit = false
+      throw .unavailable
+    }
     return try stored().revision
   }
 
@@ -270,6 +275,7 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
 
   func interrupt(at offset: Int) { stopped = offset }
   func failCommit() { rejectCommit = true }
+  func loseCommitReply() { unansweredCommit = true }
   // Fails the first commit that adds this text, after the action.
   private var refused: (text: String, action: @Sendable () async -> Void)?
   func failCommit(adding text: String, after action: @Sendable @escaping () async -> Void) {
@@ -781,6 +787,23 @@ func readsALongSenderHeaderInOnePass(part: String) async throws {
     let document = try await gmail.read().document ?? ""
     return ["1", "2"].allSatisfy { document.contains(#":"Invoice \#($0)"#) }
   }
+}
+
+@Test(.hangLimit) func closingSavesNoTextThatAnUnansweredSynchronizationSaved() async throws {
+  let gmail = Gmail(count: 1)
+  await gmail.preview("1", as: "Hidden Invoice 1")
+  let worker = await gmail.worker()
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  _ = try await worker.reader(snapshot(inbox).rows[0], in: inbox)
+  await gmail.loseCommitReply()
+  _ = try? await worker.refresh(allowBackfill: { false })
+  let saved = try await gmail.read()
+  #expect(saved.document?.contains(#":"Invoice 1"#) == true)
+  await worker.close(inbox)
+  // The fixed sleep only shows that nothing changes.
+  try await Task.sleep(for: .milliseconds(100))
+  #expect(try await gmail.read().revision == saved.revision)
 }
 
 @Test(.hangLimit) func mailWithoutVisibleTextListsNone() async throws {
