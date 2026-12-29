@@ -2625,6 +2625,10 @@ export function createInboxStore(
       document.calendar === undefined
         ? yield* fetchCalendar(scope, document.id, payload)
         : { calendar: undefined, pending: false, authentication: false };
+    // Either parser can miss a file that the other one recognizes. A file that both know keeps this
+    // one's metadata, which its download compares.
+    const files = attachmentMetadata(payload);
+    const locators = new Set(files.map(({ locator }) => locator));
     const completed: BodyDocument = {
       ...document,
       ...(pending ||
@@ -2632,10 +2636,12 @@ export function createInboxStore(
       missesAttachments(payload)
         ? {}
         : {
-            attachments:
-              document.attachments ??
-              document.listed ??
-              attachmentMetadata(payload),
+            attachments: document.attachments ?? [
+              ...files,
+              ...(document.listed ?? []).filter(
+                ({ locator }) => !locators.has(locator),
+              ),
+            ],
           }),
       ...(calendar === undefined ? {} : { calendar }),
     };

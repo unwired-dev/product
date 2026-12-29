@@ -1360,7 +1360,7 @@ readable text for offline use while the vault permits access. A later online
 open retries missing data. A copy whose invitation did not load keeps the list
 of files under `listed` instead of `attachments`, so that a React Native app
 that opens it after a rollback reads the message again. Once the invitation
-loads, that app takes the files from `listed`. If Gmail lists a file without its body metadata,
+loads, that app adds the files in `listed` that it does not find itself. If Gmail lists a file without its body metadata,
 the reader also keeps the text available and blocks Forward until it can
 verify the full attachment list. Gmail quota responses during an open or
 download pause background work for that connection.

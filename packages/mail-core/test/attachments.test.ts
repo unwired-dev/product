@@ -137,7 +137,7 @@ describe('received attachments', () => {
     closeAgain();
   });
 
-  it('keeps a file that only Swift recognized when the invitation loads after a rollback', async () => {
+  it('lists the files that either app recognized when the invitation loads after a rollback', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail();
     const id = gmail.deliver({
@@ -158,13 +158,20 @@ describe('received attachments', () => {
       mimeType: 'application/pdf',
       size: report.length,
     };
+    const notes = {
+      locator: '0.1',
+      name: 'notes.txt',
+      mimeType: 'text/plain',
+      size: notesText.length,
+    };
     const opened = gmail.native.openMessageBody;
     const swift = JSON.stringify({
       version: 2,
       id,
       text: 'Join us.',
       headers: {},
-      listed: [plan],
+      // Swift can read another type for a file, and miss one, here `invite.ics`.
+      listed: [{ ...notes, mimeType: 'application/octet-stream' }, plan],
     });
     gmail.native.openMessageBody = async (...args) => {
       const saved = await opened(...args);
@@ -187,7 +194,11 @@ describe('received attachments', () => {
     gmail.native.gmailRequest = request;
     const second = inbox.retainMessage(id);
     await inbox.readMessage(id);
-    expect(listed(inbox, id)).toStrictEqual([{ ...plan, state: available }]);
+    expect(listed(inbox, id)).toStrictEqual([
+      { ...notes, state: available },
+      expect.objectContaining({ name: 'invite.ics' }),
+      { ...plan, state: available },
+    ]);
     second();
   });
 
