@@ -225,6 +225,8 @@
     }
     func answerSettings(_ replies: [GmailReply]) { settings = replies }
     func onRead(_ work: @escaping @Sendable () async -> Void) { beforeRead = work }
+    private var throttlesBody = false
+    func throttleBody() { throttlesBody = true }
 
     private func settingsReply() throws(MailboxFailure) -> GmailReply {
       guard !settings.isEmpty else { throw .unavailable }
@@ -235,7 +237,13 @@
       let change: [String: Any]
       switch request {
       case .read(let url):
-        if url.contains("id,body") { bodyReads += 1 }
+        if url.contains("id,body") {
+          bodyReads += 1
+          if throttlesBody {
+            throttlesBody = false
+            return GmailReply(status: 429, body: "")
+          }
+        }
         if url.hasSuffix("/masterCategories") { return try settingsReply() }
         if url.contains("/attachments/") { fileReads += 1 }
         let reply = try send(["url": url])

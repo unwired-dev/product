@@ -861,8 +861,13 @@ public actor MailboxWorker {
     ) { [weak self] in await self?.bodiesChanged() }
   }
 
-  func needsAuthorization() async {
-    syncFailure = .authorizationRequired
+  func needsAuthorization() async { await stop(.authorizationRequired) }
+
+  /// Shows a failure that every other request would meet too, and stops history as well.
+  func stop(_ failure: MailboxFailure) async {
+    syncFailure = failure
+    // Before the wait below, during which another runtime can take over.
+    historyStopped = true
     if !windows.isEmpty { _ = await savedInbox() }
   }
 

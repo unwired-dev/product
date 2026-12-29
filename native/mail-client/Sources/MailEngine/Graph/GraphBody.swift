@@ -81,11 +81,18 @@ extension GraphReader {
 
   typealias Received = (Body, ActionHeaders)
 
-  private func message(_ id: String) async throws -> Received {
+  /// Microsoft asked to wait.
+  struct Throttled: Error {}
+
+  private func message(
+    _ id: String, throttled: any Error = MailboxFailure.unavailable
+  ) async throws -> Received {
     let url =
       Self.root
       + "messages/\(id)?$select=id,body,hasAttachments,internetMessageId,internetMessageHeaders"
-    let message: Body = try decode(await request(.read(url)))
+    let reply = try await request(.read(url))
+    if reply.status == 429 { throw throttled }
+    let message: Body = try decode(reply)
     guard message.id == id, ["html", "text"].contains(message.body.contentType) else {
       throw MailboxFailure.unavailable
     }
@@ -100,7 +107,7 @@ extension GraphReader {
   /// The text of a message nobody opened. An open then reads the attachment list, the invitation
   /// and the Inline Images.
   func text(_ id: String) async throws -> (CachedBody, Received) {
-    let read = try await message(id)
+    let read = try await message(id, throttled: Throttled())
     let (message, headers) = read
     let html = message.body.contentType == "html"
     let partial =

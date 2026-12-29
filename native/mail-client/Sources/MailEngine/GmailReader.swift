@@ -283,8 +283,8 @@ struct GmailReader: Sendable {
   }
 
   /// The text of a message nobody opened. Leaves out Inline Images and an invitation that needs a
-  /// request of its own, which an open then reads.
-  func text(_ message: InboxMessage) async throws -> (CachedBody, Received) {
+  /// request of its own, which an open then reads. Not `whole` if a request for its text failed.
+  func text(_ message: InboxMessage) async throws -> (CachedBody, Received, whole: Bool) {
     let read = try await parts(message)
     let (payload, fetch) = read
     var files = try? payload.attachments()
@@ -292,12 +292,15 @@ struct GmailReader: Sendable {
     do {
       calendar = try await payload.text("text/calendar") { _ in throw MailboxFailure.unavailable }
     } catch { files = nil }
-    let text = try await payload.text("text/plain", fetch: fetch)
-    let html = try await payload.text("text/html", fetch: fetch)
+    var text: String?, html: String?, whole = true
+    do {
+      text = try await payload.text("text/plain", fetch: fetch)
+      html = try await payload.text("text/html", fetch: fetch)
+    } catch MailboxFailure.unavailable { whole = false }
     let body = CachedBody(
       version: 2, id: message.id, text: text, html: html, excluded: nil, images: nil,
       attachments: files, calendar: calendar, headers: payload.headers)
-    return (body, read)
+    return (body, read, whole)
   }
 
   func profile() async throws -> Profile {

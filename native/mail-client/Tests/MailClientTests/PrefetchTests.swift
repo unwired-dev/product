@@ -170,6 +170,26 @@ import Testing
   }
 
   #if os(macOS)
+    @Test(.hangLimit) func microsoftsLimitStopsHistoryToo() async throws {
+      let store = try Outlook()
+      defer { Task { await store.close() } }
+      let worker = MailboxWorker(
+        mailbox: store, profile: "personal", now: { 1_788_220_800_000 + Self.day })
+      try await worker.refresh(allowBackfill: { false })
+      await store.throttleBody()
+      await #expect(throws: MailboxFailure.unavailable) { try await worker.prefetchStep() }
+      #expect(worker.historyStopped)
+      #expect(await worker.reportedFailure == .unavailable)
+      // The message is not to blame, and is read after the next synchronization.
+      #expect(await worker.failedBodies.isEmpty)
+      #expect(try await !worker.prefetchStep())
+      let reads = await store.bodyReads
+      try await worker.refresh(allowBackfill: { false })
+      #expect(await worker.reportedFailure == nil)
+      #expect(try await worker.prefetchStep())
+      #expect(await store.bodyReads == reads + 1)
+    }
+
     @Test(.hangLimit, arguments: ["Itinerary", "Huge"])
     func anOpenAsksMicrosoftOnlyForWhatWasLeftOut(subject: String) async throws {
       let store = try Outlook()
@@ -403,6 +423,49 @@ import Testing
     #expect(try await !step.value)
     #expect(await gmail.bodyRequests == 1)
     #expect(try await previews(worker) == ["Long letter"])
+  }
+
+  @Test(.hangLimit) func anOpenAsksAgainOnlyForGmailTextThatFailed() async throws {
+    let gmail = Gmail(count: 1)
+    await gmail.supplyMessage(
+      """
+      {"id":"1","threadId":"1","payload":{"mimeType":"multipart/alternative","parts":[
+        {"mimeType":"text/plain","body":{"size":9,"attachmentId":"text"}},
+        {"mimeType":"text/html","body":{"size":9,"attachmentId":"interrupted"}}
+      ]}}
+      """)
+    let worker = worker(gmail)
+    try await worker.refresh(allowBackfill: { false })
+    let inbox = try await worker.open(profile: "personal")
+    let row = try #require(try await snapshot(inbox).rows.first)
+    let gate = await gmail.holdBody("1")
+    let step = Task { try await worker.prefetchStep() }
+    await gate.entered()
+    let open = Task { try await worker.reader(row, in: inbox).plainText }
+    try await waitUntil { await worker.opening["1"] != nil }
+    gate.open()
+    // Not the plain alternative, as if it were the message.
+    await #expect(throws: MailboxFailure.unavailable) { try await open.value }
+    #expect(try await !step.value)
+    // The message, its text, and its HTML twice.
+    #expect(await gmail.bodyRequests == 4)
+    #expect(await gmail.savedBodies.isEmpty)
+  }
+
+  @Test(.hangLimit) func gmailTextOverTheLimitIsNotEmptyText() async throws {
+    let gmail = Gmail(count: 1)
+    await gmail.supplyMessage(
+      """
+      {"id":"1","threadId":"1","payload":{"mimeType":"multipart/alternative","parts":[
+        {"mimeType":"text/plain","body":{"size":1,"data":"IA"}},
+        {"mimeType":"text/html","body":{"size":\(256 * 1024 + 1),"attachmentId":"text"}}
+      ]}}
+      """)
+    await gmail.preview("1", as: "Newsletter")
+    let worker = worker(gmail)
+    try await worker.refresh(allowBackfill: { false })
+    #expect(try await !worker.prefetchStep())
+    #expect(try await previews(worker) == ["Newsletter"])
   }
 
   @Test(.hangLimit) func repeatedLimitsWaitLonger() async throws {
@@ -781,6 +844,38 @@ import Testing
     failing.open()
     try await waitUntil { await gmail.savedBodies["450"] != nil }
     // The fixed sleep only shows that nothing changes.
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(await gmail.pages == pages)
+    _ = inbox
+  }
+
+  @Test(.hangLimit) @MainActor func theNextRuntimeResumesNoHistoryAfterARefusedSignIn()
+    async throws
+  {
+    let gmail = Gmail(count: 450)
+    let worker = worker(gmail)
+    try await worker.refresh(allowBackfill: { false })
+    let inbox = try await worker.open(profile: "personal")
+    var runtime = runtime(worker)
+    let body = await gmail.holdBody("450"), failing = Gate()
+    defer {
+      runtime.retire()
+      body.open()
+      failing.open()
+    }
+    await gmail.failBody("450", .init(status: 401, body: ""))
+    await runtime.takeOver()
+    await body.entered()
+    // The open window reads the mailbox again before the refusal reaches the runtime.
+    await gmail.duringRead { try? await failing.hold() }
+    body.open()
+    await failing.entered()
+    let pages = await gmail.pages
+    runtime = self.runtime(worker, replacing: runtime)
+    await runtime.takeOver()
+    // The fixed sleep only shows that nothing changes.
+    try await Task.sleep(for: .milliseconds(100))
+    failing.open()
     try await Task.sleep(for: .milliseconds(100))
     #expect(await gmail.pages == pages)
     _ = inbox

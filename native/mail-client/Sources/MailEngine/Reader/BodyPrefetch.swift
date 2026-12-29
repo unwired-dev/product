@@ -6,14 +6,16 @@ struct BodyAhead {
   var gmail: GmailReader.Received?
   var graph: GraphReader.Received?
   var saved = true
-  /// Without text, an invitation or files, so that a reader has nothing to show yet.
+  /// Whether a reader has nothing to show yet: no text, invitation or files, or only a part of
+  /// the text.
   var blank = false
 }
 
 extension MailboxWorker {
   /// Reads the text of one recent Inbox message, so that its row lists what its reader shows
   /// before anyone opens it. Shares the lane of `backfillStep`. False once no body is left to read
-  /// until the next synchronization. Throws when the provider refuses the sign-in.
+  /// until the next synchronization. Throws when the provider refuses the sign-in, or Microsoft
+  /// asks to wait.
   package func prefetchStep() async throws -> Bool {
     guard bodiesDue != nil, imap == nil, mailbox is any WritableBodyStore else { return false }
     // A synchronization waits for the lane, and an open for the account's body reads. So the step
@@ -64,6 +66,11 @@ extension MailboxWorker {
       let failure = error as? MailboxFailure
       if case .gmailLimit = failure { waits.limited(scope, .bodies) }
       try Task.checkCancellation()
+      if error is GraphReader.Throttled {
+        await stop(.unavailable)
+        await endPrefetch()
+        throw MailboxFailure.unavailable
+      }
       if [.unavailable, .invalidated].contains(failure) {
         failedBodies[next.id, default: 0] += 1
       }
@@ -96,6 +103,7 @@ extension MailboxWorker {
     let saved = CachedBody.decode(
       try await (mailbox as? any MailExportSource)?.exportBody(id: message.id), id: message.id)
     var ahead: BodyAhead
+    var whole = true
     if let saved {
       ahead = BodyAhead(body: saved)
     } else if let graph {
@@ -104,20 +112,20 @@ extension MailboxWorker {
       ahead = BodyAhead(body: body, graph: read)
     } else {
       try checkGmailLimit(automatic: true)
-      let (body, read) = try await gmailRead { try await $0.text(message) }
+      let (body, read, complete) = try await gmailRead { try await $0.text(message) }
       ahead = BodyAhead(body: body, gmail: read)
+      whole = complete && (body.text != nil || body.html != nil || message.preview.isEmpty)
     }
     let body = ahead.body
     var (shown, complete) = try await body.presentation()
     let empty = shown.rich == nil && shown.plainText.isEmpty
-    ahead.blank = empty && body.calendar == nil && body.attachments?.isEmpty != false
-    // Text over the size limit is not shown, and Gmail's not read, but it is not empty text.
-    let missing =
-      ahead.gmail != nil && body.text == nil && body.html == nil && !message.preview.isEmpty
-    if missing
-      || empty
-        && [body.text, body.html].contains(where: { ($0?.utf8.count ?? 0) > 256 * 1024 })
-    {
+    // Text over the size limit is not shown, but is not empty text.
+    let omitted =
+      [body.text, body.html].contains { ($0?.utf8.count ?? 0) > 256 * 1024 }
+      || ["text/plain", "text/html"].contains { ahead.gmail?.0.omitsText($0) == true }
+    whole = whole && !(empty && omitted)
+    ahead.blank = !whole || empty && body.calendar == nil && body.attachments?.isEmpty != false
+    guard whole else {
       ahead.saved = false
       return ahead
     }
