@@ -137,9 +137,11 @@ public actor MailboxWorker {
   // hold it, until another body is saved.
   var awaitingBody = Set<String>()
   private(set) var bodySaves = 0
-  // The previews taken from opened messages, until a commit saved those of cached rows. Nothing
-  // saves those of other rows, such as search results.
+  // The previews taken from opened messages, until a commit had the chance to save them.
   private var previews = [String: String]()
+  // Previews that the published document lacks. It has none for rows outside the cached views,
+  // such as search results and older mail. A preview in the document is as new or newer.
+  private var unsavedPreviews = [String: String]()
   var searchedForMoves = Set<String>()
   var categorizing: Task<Void, Never>?
   var categorizeAgain = false
@@ -568,8 +570,11 @@ public actor MailboxWorker {
     let visible = state.projected
     let progress = status ?? coverage(state, cacheOnly: cacheOnly)
     let folderState = state.imap
+    // Another process can have taken the message out of the cached views.
+    unsavedPreviews.merge(published?.previews ?? [:]) { newer, _ in newer }
     if progress.failure == nil {
       published = state
+      unsavedPreviews = unsavedPreviews.filter { state.previews?[$0.key] == nil }
       if !changeOrigins.isEmpty {
         let active = Set(
           folderState?.pending?.compactMap { UUID(uuidString: $0.id) } ?? state.pending?.map(\.id)
@@ -706,7 +711,9 @@ public actor MailboxWorker {
   }
 
   /// Nil for a message whose provider preview is right, or that was not opened.
-  func readerPreview(_ id: String) -> String? { previews[id] ?? published?.previews?[id] }
+  func readerPreview(_ id: String) -> String? {
+    previews[id] ?? published?.previews?[id] ?? unsavedPreviews[id]
+  }
 
   private func commit(
     _ state: InboxState, over base: MailboxDocument, files: [String: String]? = nil,
@@ -715,40 +722,31 @@ public actor MailboxWorker {
     guard !base.cacheOnly else { throw MailboxFailure.unavailable }
     var state = state
     let cached = state.cachedIDs
-    // A message that leaves the cached views can still be listed, such as in older mail.
-    let left = (state.previews ?? [:]).filter { !cached.contains($0.key) }
-    if !previews.isEmpty { state.previews = (state.previews ?? [:]).merging(previews) { $1 } }
-    state.previews = state.previews?.filter { cached.contains($0.key) }
+    let adopted = previews
+    let known = unsavedPreviews.merging(state.previews ?? [:]) { $1 }.merging(adopted) { $1 }
+    // A message that leaves the cached views can still be listed, such as in older mail. When a
+    // newer document is published, this commit conflicts, and what it read can be old.
+    if latest.revision <= base.revision.number { unsavedPreviews = known }
+    if !known.isEmpty { state.previews = known.filter { cached.contains($0.key) } }
     for item in state.pending ?? [] { try state.validate(item.message) }
     // An IMAP connection keeps its moves to other connections in its own document.
     var folderState = state.imap
     folderState?.transfers = state.transfers
     let text = try folderState?.encoded(over: base.document) ?? state.encoded(over: base.document)
     let revision: MailboxRevision
-    do {
-      if let files {
-        guard let store = mailbox as? any GmailHistoryStore,
-          let names = state.historyNames
-        else {
-          throw MailboxFailure.unavailable
-        }
-        revision = try await store.commit(
-          document: text, expectedRevision: base.revision, segments: files, keep: names)
-      } else {
-        revision = try await mailbox.commit(document: text, expectedRevision: base.revision)
+    if let files {
+      guard let store = mailbox as? any GmailHistoryStore,
+        let names = state.historyNames
+      else {
+        throw MailboxFailure.unavailable
       }
-    } catch {
-      // The commit can have succeeded without an answer. After another commit, `left` can be old.
-      if error as? MailboxFailure != .conflict, latest.revision <= base.revision.number {
-        previews.merge(left) { current, _ in current }
-      }
-      throw error
+      revision = try await store.commit(
+        document: text, expectedRevision: base.revision, segments: files, keep: names)
+    } else {
+      revision = try await mailbox.commit(document: text, expectedRevision: base.revision)
     }
     guard revision.scope == scope else { throw MailboxFailure.invalidated }
-    if revision.number >= latest.revision {
-      previews = previews.filter { state.previews?[$0.key] != $0.value }
-    }
-    previews.merge(left) { current, _ in current }
+    previews = previews.filter { adopted[$0.key] != $0.value }
     if let rejection {
       // The rest of its Thread keeps its Undo.
       if absent { excludeFromUndo(rejection) }

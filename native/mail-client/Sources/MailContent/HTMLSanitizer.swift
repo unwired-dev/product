@@ -821,7 +821,8 @@ private struct Walker {
       collapsedCells.formUnion(try collapsedCells(of: id, visibility(style, state.visibility)))
     }
     let isParagraph = paragraphTags.contains(name)
-    let isBlock = style.retained["display"]?.lowercased() == "block"
+    // An image parts the words itself, unless it shows nothing.
+    let isBlock = name != "img" && style.retained["display"]?.lowercased() == "block"
     if isParagraph { endParagraph() } else if isBlock { words += "\n" }
     let inherited = state
     try enter(id, &style)
@@ -957,7 +958,7 @@ private struct Walker {
     guard isVisible else {
       // A hidden box can still part a link's label. Elsewhere it keeps its room, without a source.
       var style = style
-      if link != nil { style.override([("display", "none")]) }
+      if link != nil { style.override([("display", "none")]) } else { words += " " }
       open("img", id, style)
       return
     }

@@ -810,6 +810,47 @@ func readsALongSenderHeaderInOnePass(part: String) async throws {
   #expect(page.first { $0.message.id == "51" }?.preview == "Big sale today")
 }
 
+@Test(.hangLimit, arguments: [false, true])
+func anotherProcessKeepsTheReaderText(savesLaterText: Bool) async throws {
+  let gmail = Gmail(count: 250)
+  await gmail.preview("51", as: "Hidden Invoice 51")
+  let worker = await gmail.worker()
+  try await worker.refresh(allowBackfill: { false })
+  while try await worker.backfillStep() {}
+  let inbox = try await worker.open(profile: "personal")
+  let rows = try await snapshot(inbox).rows
+  let row = try #require(rows.first { $0.message.id == "51" })
+  _ = try await worker.reader(row, in: inbox)
+  try await worker.refresh(allowBackfill: { false })
+  let other = await gmail.worker()
+  let second = try await other.open(profile: "personal")
+  // Newer mail takes the message out of the cached views.
+  await gmail.change(["251"], to: ["INBOX"], event: "messagesAdded")
+  if savesLaterText {
+    // This process cannot save that. The other one then saves later text of the message.
+    await gmail.failCommit()
+    _ = try? await worker.refresh(allowBackfill: { false })
+    let text = Data("Big sale today".utf8)
+    await gmail.supplyMessage(
+      """
+      {"id":"51","threadId":"51","payload":
+        {"mimeType":"text/plain","body":{"size":\(text.count),"data":"\(text.base64EncodedString())"}}}
+      """)
+    await gmail.evictBody("51")
+    let theirs = try await snapshot(second).rows
+    _ = try await other.reader(try #require(theirs.first { $0.message.id == "51" }), in: second)
+    try await other.organize(.read, theirs[0], in: second)
+    try await worker.organize(.read, try #require(await snapshot(inbox).rows.last), in: inbox)
+    #expect(try await gmail.read().document?.contains(#":"Big sale today"#) == true)
+  }
+  try await other.refresh(allowBackfill: { false })
+  let expected = savesLaterText ? "Big sale today" : "Invoice 51"
+  #expect(try await gmail.read().document?.contains(#":"\#(expected)"#) == false)
+  _ = await worker.savedInbox()
+  let page = try await worker.historyPage(1, in: inbox)
+  #expect(page.first { $0.message.id == "51" }?.preview == expected)
+}
+
 @Test(.hangLimit) func mailDeletedWhileItOpensLeavesNoText() async throws {
   let gmail = Gmail(count: 2)
   await gmail.preview("2", as: "Hidden Invoice 2")

@@ -399,8 +399,9 @@ func aPlaceholderTakesItsImagesOwnSize(attributes: String, size: String) async t
   #expect(try await readerBody(html: html, text: nil).preview == "Big sale")
 }
 
-@Test func anImageThatShowsNothingPartsNoWords() async throws {
-  let html = #"In<img src="cid:missing">voice"#
+@Test(arguments: ["", "style='display:block'"])
+func anImageThatShowsNothingPartsNoWords(style: String) async throws {
+  let html = "In<img \(style) src='cid:missing'>voice"
   #expect(try await readerBody(html: html, text: nil).preview == "Invoice")
 }
 
