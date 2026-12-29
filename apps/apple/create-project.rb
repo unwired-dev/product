@@ -107,12 +107,10 @@ sharing = { 'UIFileSharingEnabled' => true, 'LSSupportsOpeningDocumentsInPlace' 
     end
     Xcodeproj::Plist.write_to_path(rights, entitlements)
     schemes = [client.downcase.split('.').reverse.join('.')]
-    if platform == :ios
-      schemes.concat(%w[mailto unwired-mail])
-      unless microsoft.empty?
-        background['UnwiredMicrosoftClientID'] = microsoft
-        schemes << "msauth.#{identifier}"
-      end
+    schemes.concat(%w[mailto unwired-mail]) if platform == :ios
+    unless microsoft.empty?
+      background['UnwiredMicrosoftClientID'] = microsoft
+      schemes << "msauth.#{identifier}"
     end
     Xcodeproj::Plist.write_to_path({
       'GIDClientID' => client, 'UnwiredConvexURL' => deployment,

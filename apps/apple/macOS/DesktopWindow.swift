@@ -26,7 +26,7 @@ import SwiftUI
     var welcomed: Bool?
   #endif
   private var working = false
-  private var closed = false
+  private(set) var closed = false
   private var preservingPlace = false
   private var pendingMessage = false
   private var printing: MessagePrint?

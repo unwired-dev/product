@@ -47,12 +47,15 @@ import SwiftUI
     }
     #if REGISTRATION
       signingIn = id
+      // Keeps the window open, because the provider asks for permission on it.
+      host.registering = true
       Task {
+        defer { host.registering = false }
         let refused: Bool
         do {
           let state = try await ApplicationSession.shared.perform(in: host.window) {
-            // The window can close while this waits for the session gate.
-            guard host.window.isVisible else { throw SessionFailure.cancelled }
+            // Signing out can close the window while this waits for the session gate.
+            guard !host.closed else { throw SessionFailure.cancelled }
             return try await $0.authorize(provider, connection: id)
           }
           // Without another usable mailbox, a refusal is the setup reason instead of an error.

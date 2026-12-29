@@ -2190,7 +2190,7 @@ routes take precedence over a saved selection. A link to a message outside
 the loaded Inbox cannot reveal it. A thread link selects its matching Inbox
 row. The registration screen supports Gmail consent. To offer Microsoft mail, set
 `UNWIRED_MICROSOFT_CLIENT_ID` to the public application UUID and register
-`msauth.<bundle-id>://auth` for the generated iOS bundle ID, including any
+`msauth.<bundle-id>://auth` for each generated bundle ID, including any
 push override. After the first mailbox connects, accepting the alert enables
 its encrypted switch and requests system authorization. Keep the
 maintained client for first-time IMAP setup.
