@@ -254,13 +254,15 @@ styles) so the file stays editable.
   own, larger sizes. Symbols, the top and bottom bars and their buttons keep their standard size.
   - Inbox: one full-width pop-up replaces the Mail View chips, and the bottom bar's Search field
     becomes a button. A row shows the sender and time, then up to two lines each of subject and
-    preview. The command hint is its one instruction and Dismiss, and scrolls with the list.
+    preview. Senders and subjects wrap between words, and a word wider than the line shrinks by up
+    to a fifth to stay whole. The command hint is its one instruction and Dismiss, and scrolls with
+    the list.
   - Mailboxes: a Mailbox Connection's address takes the line under its provider.
-  - Thread: the subject starts in the content, not on the row beneath the bar, and message headers
-    show no initials.
+  - Thread: the subject scrolls with the messages instead of staying on a fixed row beneath the bar,
+    and message headers show no initials.
   - Composer: each label sits above its field, and the From pop-up shows the address alone. An
-    address too long for one line breaks only before its "@".
-  - Text wraps between words. A word wider than the line shrinks by up to a fifth to stay whole.
+    address too long for one line breaks only before its "@". On iPad an address keeps breaking after
+    "@" and ".", as the Swift app does on both today.
 - **Sidebar order:** the Mail Profile switcher (full column width) at the top,
   then the primary Unified Mailboxes (Inbox, Snoozed, Pins and Sent),
   secondary Archive, All Mail, Spam and Trash, one collapsible section per
@@ -324,7 +326,8 @@ styles) so the file stays editable.
   On iPhone the navigation bar's system Back returns to the list and shows the
   mailbox's unread count on a disk beside its chevron, as Mail does; Previous
   (`chevron.up`) and Next (`chevron.down`) share one glass capsule at the bar's
-  trailing end; the subject sits on a fixed row beneath the bar.
+  trailing end; the subject sits on a fixed row beneath the bar, except at
+  accessibility text sizes, where it scrolls with the messages.
   No message is tinted while the Thread is simply open; the Selected Message
   takes `accent/selection-subtle` and a 4pt bar only while the Command Palette
   targets it.
