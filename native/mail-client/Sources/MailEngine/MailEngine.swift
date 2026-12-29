@@ -30,6 +30,8 @@ struct CachedBody: Codable {
   var files: [ReceivedAttachment]? { attachments ?? listed }
   /// Why the read that brought this copy stopped. It is not saved.
   var interruption: MailboxFailure?
+  /// The read did not learn about an invitation, so `calendar` is an earlier one. It is not saved.
+  var keepsCalendar = false
 
   private enum CodingKeys: CodingKey {
     case version, id, text, html, excluded, images, attachments, calendar, headers, listed
@@ -168,22 +170,26 @@ extension MailboxWorker {
     let saved = try await cached?.presentation()
     try Task.checkCancellation()
     try validate(row, in: inbox)
-    // An invitation that is known stays when this read cannot load it.
     guard let graph else {
-      let known = cached?.calendar ?? shown
+      // An invitation that is known stays when this read cannot load it. The one on the screen can
+      // be newer than an incomplete copy, which a partial read does not replace.
+      let known = shown ?? cached?.calendar
       // A missing list means the provider has not finished resolving files.
       // Keep the text readable but prevent Forward from silently dropping them.
-      func content(_ body: ReaderBody, _ cache: CachedBody) -> ReaderContent {
-        (
+      func content(_ body: ReaderBody, _ cache: CachedBody, keepsCalendar: Bool) -> ReaderContent {
+        let keeps = keepsCalendar || cache.attachments == nil && cache.calendar == nil
+        return (
           body, cache.files, cache.attachments == nil ? .unavailable : nil,
-          cache.calendar ?? (cache.attachments == nil ? known : nil), cache.headers
+          keeps ? known : cache.calendar, cache.headers
         )
       }
       func refused(_ content: ReaderContent, _ failure: MailboxFailure?) -> ReaderContent {
         guard content.1 == nil, failure == .authorizationRequired else { return content }
         return (content.0, nil, failure, content.3, content.4)
       }
-      let fallback = cached.flatMap { cache in saved.map { content($0.body, cache) } }
+      let fallback = cached.flatMap { cache in
+        saved.map { content($0.body, cache, keepsCalendar: !$0.complete) }
+      }
       // Text-only entries can be read offline. Retry missing parts on newer
       // entries, and refresh legacy addressing before enabling responses.
       if let fallback {
@@ -213,7 +219,8 @@ extension MailboxWorker {
           guard let body, let shown, try await !bodyAccess(row, in: inbox).cacheOnly else {
             throw MailboxFailure.invalidated
           }
-          return refused(content(shown, body), body.interruption)
+          return refused(
+            content(shown, body, keepsCalendar: body.keepsCalendar), body.interruption)
         } catch let failure as MailboxFailure {
           switch failure {
           case .unavailable, .authorizationRequired, .gmailLimit: break

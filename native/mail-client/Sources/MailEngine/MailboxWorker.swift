@@ -816,7 +816,8 @@ public actor MailboxWorker {
       {
         // It still shows the files and the invitation that this read could load. The invitation
         // that it had stays only if this read did not learn about one.
-        if body.calendar != nil || body.attachments != nil { saved.calendar = body.calendar }
+        saved.keepsCalendar = body.calendar == nil && body.attachments == nil
+        if !saved.keepsCalendar { saved.calendar = body.calendar }
         if saved.attachments == nil, let files = body.files {
           saved.attachments = saved.calendar == nil ? body.attachments : files
           saved.listed = files

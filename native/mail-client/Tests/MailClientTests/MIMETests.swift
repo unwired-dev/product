@@ -301,6 +301,61 @@ func gmailShowsTheInvitationBesideAnOlderIncompleteCopy(known: Bool) async throw
   #expect(open.presentation === second && second !== first)
 }
 
+// #4732: a partial read found a cancellation, but did not replace the incomplete copy. Try Again
+// must not bring back the older invitation of that copy.
+@Test(.hangLimit, arguments: [true, false]) @MainActor
+func aCancellationOnTheScreenOutlivesAnOlderIncompleteCopy(filesLoad: Bool) async throws {
+  let store = Gmail(count: 1)
+  let worker = await store.worker()
+  try await worker.refresh()
+  let event = [
+    "BEGIN:VCALENDAR", "VERSION:2.0", "METHOD:REQUEST", "BEGIN:VEVENT", "UID:project",
+    "DTSTART:20261103T120000Z", "ORGANIZER:mailto:pat@example.org",
+    "ATTENDEE:mailto:from@example.org", "END:VEVENT", "END:VCALENDAR",
+  ].joined(separator: "\r\n")
+  let cancelled = event.replacing("METHOD:REQUEST", with: "METHOD:CANCEL")
+  let earlier = CachedBody(
+    version: 2, id: "1", text: "Hi", html: nil, excluded: nil, images: nil,
+    calendar: event, headers: ActionHeaders([:]))
+  try await store.cache(
+    String(decoding: JSONEncoder().encode(earlier), as: UTF8.self), id: "1", protectedIDs: [],
+    revision: store.read().revision)
+  func message(file: String, calendar: String) -> String {
+    """
+    {"id":"1","threadId":"1","payload":{"mimeType":"multipart/mixed","parts":[
+      {"mimeType":"text/plain","body":{"size":2,"data":"SGk"}},
+      {"mimeType":"application/pdf","filename":"plan.pdf"\(file)},
+      {"mimeType":"text/calendar","body":{"size":\(cancelled.utf8.count),\(calendar)}}
+    ]}}
+    """
+  }
+  await store.supplyMessage(
+    message(file: "", calendar: #""data":"\#(Data(cancelled.utf8).base64EncodedString())""#))
+  let model = InboxModel(workers: [worker])
+  model.transfer = { Transfer() }
+  let observing = Task { await model.observe(profile: "personal", query: "") }
+  defer { observing.cancel() }
+  try await waitUntil { model.snapshot?.rows.isEmpty == false }
+  model.select(model.snapshot?.rows.first?.id)
+  let open = try #require(model.open)
+  try await waitUntil { open.presentation != nil }
+  #expect(model.attachmentFailure(of: open) == .unavailable)
+  #expect(open.presentation?.invitation?.cancelled == true)
+  if filesLoad {
+    await store.supplyMessage(
+      message(
+        file: #","body":{"size":3,"attachmentId":"plan"}"#,
+        calendar: #""attachmentId":"interrupted""#))
+  } else {
+    await store.failRequests(.unavailable)
+  }
+  model.loadAttachments(of: open)
+  try await waitUntil { !open.loadingAttachments }
+  #expect((model.attachmentFailure(of: open) == nil) == filesLoad)
+  #expect(open.presentation?.attachments.count == (filesLoad ? 1 : 0))
+  #expect(open.presentation?.invitation?.cancelled == true)
+}
+
 // #4732: a retry that cannot list the files says nothing about the invitation.
 @Test func gmailKeepsAnInvitationPendingWhenTheFilesCannotBeListed() async throws {
   let store = Gmail(count: 1)
