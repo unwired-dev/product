@@ -181,8 +181,9 @@ leave its sender's padded box behind. The link label is the same either way.
 Cases that both readers get wrong, such as `content-visibility:hidden`, are in
 [#4832](https://github.com/unwired-dev/product/issues/4832).
 
-A link with unencoded characters after the host, such as a space or `|`, keeps
-working: it opens with those characters encoded.
+A link with unencoded characters after the host, such as a space or `|`, is kept
+with those characters encoded. Links do not open in the Swift reader yet; see
+[#4825](https://github.com/unwired-dev/product/issues/4825).
 
 [licence]: https://github.com/lexbor/lexbor/blob/v3.0.0/LICENSE
 [notice]: https://github.com/lexbor/lexbor/blob/v3.0.0/NOTICE

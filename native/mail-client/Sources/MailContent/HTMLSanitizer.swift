@@ -1379,14 +1379,19 @@ private struct Walker {
     return most
   }
 
-  /// Cells that lie entirely in collapsed columns.
+  /// Cells that lie entirely in collapsed columns. Past the limit, a layout is refused, but
+  /// text keeps the cells not yet placed, so the message can still be read.
   private mutating func collapsedCells(of table: Int, _ visibility: String) throws -> Set<Int> {
     var work = tableWork
     defer { tableWork = work }
-    let collapsed = try tracks(table, visibility, &work).collapsed
     var cells: Set<Int> = []
-    if !collapsed.isEmpty {
-      _ = try place(table, visibility, collapsed: collapsed, cells: &cells, &work)
+    do {
+      let collapsed = try tracks(table, visibility, &work).collapsed
+      if !collapsed.isEmpty {
+        _ = try place(table, visibility, collapsed: collapsed, cells: &cells, &work)
+      }
+    } catch {
+      if document.hasLayout { throw error }
     }
     return cells
   }

@@ -158,6 +158,14 @@ func linksKeepWorkingWithUnencodedCharacters(href: String, opened: String?) asyn
   #expect(body.rich == nil)
   #expect(body.plainText.hasPrefix("Total 42 EUR\nTotal"))
   #expect(!body.plainText.contains("secret"))
+
+  let collapsed = try await readerBody(
+    html: "<p>Before</p><table><col style=visibility:collapse><tr><td>secret"
+      + String(repeating: "<td colspan=1000>X", count: 40) + "</table><p>After</p>",
+    text: nil)
+  #expect(collapsed.rich == nil)
+  #expect(collapsed.plainText.hasPrefix("Before\nX X") && collapsed.plainText.hasSuffix("After"))
+  #expect(!collapsed.plainText.contains("secret"))
 }
 
 @Test func aTinyFontInANarrowBoxStaysReadable() async throws {

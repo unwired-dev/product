@@ -107,7 +107,7 @@ func gmailStopsOptionalReadsAndKeepsText(failure: String) async throws {
   #expect(await store.bodyRequests == 2)
 }
 
-@Test func gmailKeepsTheTextOfARefusedLayout() async throws {
+@Test(.hangLimit) func gmailKeepsTheTextOfARefusedLayout() async throws {
   let store = Gmail(count: 1)
   let worker = await store.worker()
   try await worker.refresh()
