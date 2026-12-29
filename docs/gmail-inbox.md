@@ -215,7 +215,7 @@ windows' lists and the unread counts leave them out, and once the query is clear
 - **The bar.** On iPhone, Filter, the field and New Message sit in the system
   toolbar instead. On iPad in a compact-width window, the floating bar spans the
   bottom of the list. In a regular-width iPad window it floats across the bottom of
-  the whole window instead: the field is 460pt wide and centered, Filter or what the
+  the whole window instead: the field is centered, 460pt wide in the Swift app and 400pt in the Expo app, Filter or what the
   Inbox is filtered by leads it, and New Message or Close Search sits at the
   trailing edge. In portrait on the Swift app, Search rests as a round button beside
   New Message until it opens the field, which also closes Mailboxes, and Filter starts at

@@ -181,7 +181,11 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
     }
 
     /// In iPad portrait, Search rests as an icon beside New Message.
-    private var restsAsIcon: Bool { size != .compact && windowWidth < threeColumnWidth }
+    private var restsAsIcon: Bool { padBar && windowWidth < threeColumnWidth }
+    /// The regular-width bar on iPad. A large iPhone in landscape is regular width too.
+    private var padBar: Bool {
+      size != .compact && UIDevice.current.userInterfaceIdiom == .pad
+    }
 
     @ViewBuilder private func searchControls(
       paused: SyncSummary?, filtered: Bool, diameter: CGFloat, fieldEnd: CGFloat
@@ -236,8 +240,8 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         .frame(
           maxWidth: compact ? .infinity : resting ? diameter : fieldWidth, minHeight: diameter
         )
-        // The regular-width field keeps its height, so its text and symbol keep their size.
-        .dynamicTypeSize(...(compact ? .accessibility5 : .large))
+        // The iPad field keeps its height, so its text and symbol keep their size.
+        .dynamicTypeSize(...(padBar ? .large : .accessibility5))
         .glassEffect(.regular.tint(colors.glassTint).interactive(resting))
         .overlay {
           if resting {
@@ -250,8 +254,9 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
           }
         }
         .padding(.trailing, fieldEnd)
-        // With Reduce Motion the icon and the field cross-fade in place.
-        .id(reduceMotion && restsAsIcon && scene.searching)
+        // With Reduce Motion the icon and the field cross-fade in place. An open field keeps its
+        // identity, and so its focus, when the window turns.
+        .id(reduceMotion && resting)
         .frame(maxWidth: .infinity, alignment: restsAsIcon ? .trailing : .leading)
       }
       // New Message turns into Close in one circle, which the keyboard raises.
