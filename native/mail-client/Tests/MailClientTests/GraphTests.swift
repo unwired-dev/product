@@ -139,6 +139,8 @@
               continue
             }
             if (command === 'move') graph.move(item,'archive')
+            if (command === 'junk') graph.move(item,'junkemail')
+            if (command === 'delete') graph.remove(item)
             // Its mail goes with it, and no other folder's delta names that mail.
             if (command === 'purgeArchive') {graph.withoutFolder('archive'); purged = true}
             if (command === 'purgeTravel') {graph.deleteFolder(travel); purged = true}
@@ -515,10 +517,8 @@
       try await worker.reader(photo, in: inbox).rich?.inlineImages[0]?.source == online.source)
   }
 
-  @Test(.hangLimit) func graphReadsRecentTextAheadWithoutFiles() async throws {
-    let store = try Outlook()
-    defer { Task { await store.close() } }
-    try await store.command("bodies")
+  // Its clock stands at the fixture's newest message.
+  private func recentWorker(_ store: Outlook) async throws -> MailboxWorker {
     let seeding = MailboxWorker(mailbox: store, profile: "personal")
     try await seeding.refresh(allowBackfill: { false })
     let seeded = try await snapshot(seeding.open(profile: "personal")).rows
@@ -527,11 +527,42 @@
     let now = Int64(newest.timeIntervalSince1970 * 1000)
     let worker = MailboxWorker(mailbox: store, profile: "personal", now: { now })
     try await worker.refresh(allowBackfill: { false })
+    return worker
+  }
+
+  @Test(.hangLimit, arguments: ["SPAM", "TRASH"])
+  func graphReadsNoTextOfMailThatJustLeftTheInbox(folder: String) async throws {
+    let store = try Outlook(junk: true)
+    defer { Task { await store.close() } }
+    let worker = try await recentWorker(store)
+    let inbox = try await worker.open(profile: "personal")
+    _ = try await worker.folder(folder, in: inbox)
+    // The Inbox is read first, so its saved row stays until the next synchronization.
+    await store.raceRead("delta") { try await store.command(folder == "SPAM" ? "junk" : "delete") }
+    try await worker.refresh(allowBackfill: { false })
+    #expect(try await worker.folder(folder, in: inbox).map(\.message.subject) == ["Itinerary"])
+    let row = try #require(
+      try await snapshot(inbox).rows.first { $0.message.subject == "Itinerary" }
+    ).message
+    while try await worker.prefetchStep() {}
+    #expect(await store.body(id: row.id, readOnly: true) == nil)
+  }
+
+  @Test(.hangLimit) func graphReadsRecentTextAheadWithoutFiles() async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    try await store.command("unsent")
+    try await store.command("bodies")
+    let worker = try await recentWorker(store)
     let inbox = try await worker.open(profile: "personal")
     while try await worker.prefetchStep() {}
     let rows = try await snapshot(inbox).rows
     let styled = try #require(rows.first { $0.message.subject == "Styled" })
     #expect(styled.preview == "Hello & welcome")
+    // A draft can still change under the same ID.
+    let draft = try #require(rows.first { $0.message.subject == "Unsent" })
+    #expect(draft.preview == "Provider text")
+    #expect(await store.body(id: draft.message.id, readOnly: true) == nil)
     #expect(await store.fileReads == 0)
     #expect(await !store.urls.contains { $0.contains("/attachments") })
     let reads = await store.bodyReads
@@ -547,15 +578,7 @@
     let store = try Outlook()
     defer { Task { await store.close() } }
     try await store.command("huge")
-    let seeding = MailboxWorker(mailbox: store, profile: "personal")
-    try await seeding.refresh(allowBackfill: { false })
-    let received = try #require(
-      try await snapshot(seeding.open(profile: "personal")).rows.first
-    ).message.receivedAt
-    let newest = try Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(received)
-    let now = Int64(newest.timeIntervalSince1970 * 1000)
-    let worker = MailboxWorker(mailbox: store, profile: "personal", now: { now })
-    try await worker.refresh(allowBackfill: { false })
+    let worker = try await recentWorker(store)
     #expect(try await !worker.prefetchStep())
     let huge = try #require(try await snapshot(worker.open(profile: "personal")).rows.first)
     #expect(huge.message.subject == "Huge")

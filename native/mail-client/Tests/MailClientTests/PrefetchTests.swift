@@ -554,6 +554,86 @@ import Testing
     #expect(await gmail.pages == pages)
   }
 
+  @Test(.hangLimit) @MainActor func theNextRuntimeReadsTheOtherBodies() async throws {
+    let gmail = Gmail(count: 450)
+    let worker = worker(gmail)
+    try await worker.refresh(allowBackfill: { false })
+    await gmail.failPage(.init(status: 503, body: ""))
+    let reading = await gmail.holdBody("450")
+    var runtime = runtime(worker)
+    defer {
+      runtime.retire()
+      reading.open()
+    }
+    await runtime.takeOver()
+    await reading.entered()
+    let pages = await gmail.pages
+    runtime = self.runtime(worker, replacing: runtime)
+    await runtime.takeOver()
+    reading.open()
+    try await waitUntil { await gmail.savedBodies["449"] != nil }
+    // History that stopped still waits.
+    #expect(await gmail.pages == pages)
+  }
+
+  @Test(.hangLimit) @MainActor func theNextRuntimeReadsTheMailOfAnEarlierPush() async throws {
+    let gmail = Gmail(count: 450)
+    // Only the newest message is recent.
+    for id in 1..<450 { await gmail.received(String(id), at: -40 * 86400) }
+    let worker = worker(gmail)
+    try await worker.refresh(allowBackfill: { false })
+    await gmail.failPage(.init(status: 503, body: ""))
+    var runtime = runtime(worker)
+    let synchronizing = Gate()
+    defer {
+      runtime.retire()
+      synchronizing.open()
+    }
+    await runtime.takeOver()
+    try await waitUntil { await gmail.savedBodies["450"] != nil }
+    // Long enough for the steps to end.
+    try await Task.sleep(for: .milliseconds(100))
+    let pages = await gmail.pages
+    await gmail.change(["451"], to: ["INBOX"], event: "messagesAdded")
+    await gmail.beforeHistory { try? await synchronizing.hold() }
+    let earlier = runtime
+    let push = Task { await earlier.handleWake(.push("hint")) }
+    await synchronizing.entered()
+    runtime = self.runtime(worker, replacing: runtime)
+    await runtime.takeOver()
+    synchronizing.open()
+    _ = await push.value
+    try await waitUntil { await gmail.savedBodies["451"] != nil }
+    #expect(await gmail.pages == pages)
+  }
+
+  @Test(.hangLimit) @MainActor func theNextRuntimeResumesNoHistoryThatJustFailed() async throws {
+    let gmail = Gmail(count: 450)
+    let worker = worker(gmail)
+    try await worker.refresh(allowBackfill: { false })
+    let inbox = try await worker.open(profile: "personal")
+    var runtime = runtime(worker)
+    let failing = Gate()
+    defer {
+      runtime.retire()
+      failing.open()
+    }
+    await gmail.failPage(.init(status: 503, body: ""))
+    // The open window reads the mailbox again before the failure reaches the runtime.
+    await gmail.beforePage { await gmail.duringRead { try? await failing.hold() } }
+    await runtime.takeOver()
+    await failing.entered()
+    let pages = await gmail.pages
+    runtime = self.runtime(worker, replacing: runtime)
+    await runtime.takeOver()
+    failing.open()
+    try await waitUntil { await gmail.savedBodies["450"] != nil }
+    // The fixed sleep only shows that nothing changes.
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(await gmail.pages == pages)
+    _ = inbox
+  }
+
   @Test(.hangLimit) func aSynchronizationWaitsForNoOtherConnection() async throws {
     let gmail = Gmail(count: 1, account: "busy")
     let worker = worker(gmail)

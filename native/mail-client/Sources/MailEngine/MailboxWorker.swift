@@ -315,6 +315,13 @@ public actor MailboxWorker {
   private(set) var paused = false {
     didSet { if !paused { backfillFailure = nil } }
   }
+  private let stopped = Mutex(false)
+  /// Whether history stopped at a failure or an expired page. It then waits for a person or a poll,
+  /// also in the next account runtime.
+  nonisolated var historyStopped: Bool {
+    get { stopped.withLock { $0 } }
+    set { stopped.withLock { $0 = newValue } }
+  }
   private(set) var refreshing = false
   /// Whether a runtime has asked this mailbox for changes.
   private(set) var asked = false
@@ -1623,15 +1630,23 @@ public actor MailboxWorker {
   /// Throws `.conflict` when other saves kept coming first. That is no failure: wait, then step again.
   @discardableResult
   public func backfillStep() async throws -> Bool {
-    try checkGmailLimit(automatic: true)
+    try checkHistoryLimit()
     return try await reads.background(scope.account.id) { try await self.backfill() }
+  }
+
+  private func checkHistoryLimit() throws {
+    do { try checkGmailLimit(automatic: true) } catch {
+      historyStopped = true
+      throw error
+    }
   }
 
   private func backfill() async throws -> Bool {
     let previous = gmailPause?.id
-    try checkGmailLimit(automatic: true)
+    try checkHistoryLimit()
     do {
       let more = try await download()
+      historyStopped = paused
       endGmailPause(previous)
       if !more && !paused { waits.settle(scope, .history) }
       if !more { categorizeSoon() }
@@ -1641,6 +1656,8 @@ public actor MailboxWorker {
       // Suspension can cancel a wait for the open reader. A real provider
       // response still applies even when the caller has since been cancelled.
       if error is CancellationError || error as? MailboxFailure == .cancelled { throw error }
+      // Before the wait below, during which another runtime can take over.
+      if error as? MailboxFailure != .conflict { historyStopped = true }
       // Keep Gmail's deadline even if protected storage locked during the request.
       if case .gmailLimit(let until) = error as? MailboxFailure {
         waits.limited(scope, .history)

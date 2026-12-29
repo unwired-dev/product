@@ -126,9 +126,16 @@ extension MailboxWorker {
   private func bodyAdmission(_ state: InboxState, _ revision: Int, _ instant: Int64)
     -> BodyAdmission
   {
+    // Microsoft's folders are read one after another, so a message that moves to Junk or Trash
+    // meanwhile is listed there and still in the Inbox.
+    let removed = Set(
+      (state.views ?? []).filter { ["SPAM", "TRASH"].contains($0.label) }.flatMap { view in
+        view.messages.filter { $0.inView(view.label) }.map(\.id)
+      })
     // Search and Categories hear of all the bodies together, at the end.
-    BodyAdmission(
-      revision: .init(scope: scope, number: revision), inbox: state.projected, selected: instant,
+    return BodyAdmission(
+      revision: .init(scope: scope, number: revision),
+      inbox: state.projected.filter { !removed.contains($0.id) }, selected: instant,
       now: instant, changed: {})
   }
 
