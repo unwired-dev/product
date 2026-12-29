@@ -360,7 +360,8 @@ import Testing
     #expect(await gmail.pages == pages)
   }
 
-  @Test(.hangLimit) @MainActor func aPushDuringTheLastStepIsNotMissed() async throws {
+  @Test(.hangLimit, arguments: [false, true])
+  @MainActor func newMailDuringTheLastStepIsNotMissed(asked: Bool) async throws {
     let gmail = Gmail(count: 150)
     // Only the newest message is recent.
     for id in 1..<150 { await gmail.received(String(id), at: -40 * 86400) }
@@ -382,12 +383,60 @@ import Testing
     // The push arrives while the read text is saved. The last page of history waits for it.
     await saving.entered()
     await gmail.change(["151"], to: ["INBOX"], event: "messagesAdded")
-    let push = Task { await runtime.handleWake(.push("hint")) }
+    let id = worker.scope.connection.id
+    let wake = Task {
+      if asked { await runtime.retry(id) } else { _ = await runtime.handleWake(.push("hint")) }
+    }
     try await waitUntil { await worker.refreshing }
     saving.open()
-    #expect(await push.value == .synchronized)
+    await wake.value
     page.open()
     try await waitUntil { await gmail.savedBodies["151"] != nil }
+  }
+
+  @Test(.hangLimit) @MainActor func anEarlierPushResumesNoStoppedHistory() async throws {
+    let gmail = Gmail(count: 450)
+    let worker = worker(gmail)
+    try await worker.refresh(allowBackfill: { false })
+    let runtime = runtime(worker)
+    let reading = await gmail.holdBody("450")
+    defer {
+      runtime.retire()
+      reading.open()
+    }
+    runtime.startDelivery()
+    runtime.observe()
+    await reading.entered()
+    // The push arrives while a body is read, and a later page of history fails.
+    let push = Task { await runtime.handleWake(.push("hint")) }
+    try await waitUntil { await worker.reads.requests != nil }
+    await gmail.failPage(.init(status: 503, body: ""))
+    reading.open()
+    #expect(await push.value == .synchronized)
+    try await waitUntil { await worker.reportedFailure == .unavailable }
+    let pages = await gmail.pages
+    // The fixed sleep only shows that nothing changes.
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(await gmail.pages == pages)
+  }
+
+  @Test(.hangLimit) func mailThatAnotherProcessArchivedIsReadOnce() async throws {
+    let gmail = Gmail(count: 1)
+    let worker = worker(gmail)
+    try await worker.refresh(allowBackfill: { false })
+    let other = self.worker(gmail)
+    let second = try await other.open(profile: "personal")
+    let theirs = try #require(try await snapshot(second).rows.first)
+    let reading = await gmail.holdBody("1")
+    let step = Task { try await worker.prefetchStep() }
+    await reading.entered()
+    // Another process archives it, which this one did not publish.
+    _ = try await other.archive(theirs, in: second)
+    reading.open()
+    #expect(try await step.value)
+    #expect(try await !worker.prefetchStep())
+    #expect(await gmail.bodiesRead == ["1"])
+    #expect(await gmail.savedBodies.isEmpty)
   }
 
   @Test(.hangLimit) @MainActor func theRuntimeReadsNewMailAfterAPush() async throws {

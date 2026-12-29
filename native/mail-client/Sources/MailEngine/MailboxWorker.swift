@@ -571,7 +571,7 @@ public actor MailboxWorker {
     )
   }
 
-  private func publish(
+  func publish(
     _ state: InboxState, revision: MailboxRevision, cacheOnly: Bool,
     status: MailboxProjection.Coverage? = nil
   ) {

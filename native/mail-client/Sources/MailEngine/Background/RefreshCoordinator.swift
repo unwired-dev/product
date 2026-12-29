@@ -331,6 +331,7 @@ import Synchronization
       if observers[.backfill(id)] == nil {
         observe(worker) { step.finish() }
       } else {
+        if result == .synchronized { wakened.insert(.backfill(id)) }
         step.finish()
       }
       for await _ in stepped {}
@@ -476,8 +477,11 @@ import Synchronization
       // the rest of the history, also when that pass stopped again.
       var conflicts = 0, settled = false, history = true
       self?.stoppedHistory.remove(.backfill(id))
-      self?.wakened.remove(.backfill(id))
       while !Task.isCancelled {
+        // New mail can need more history. It does not resume a pass that stopped.
+        if let self, wakened.remove(.backfill(id)) != nil {
+          history = !stoppedHistory.contains(.backfill(id))
+        }
         var more = false, conflicted = false
         do {
           if settled { more = try await worker.prefetchStep() }
@@ -497,17 +501,14 @@ import Synchronization
           more = true
           conflicted = true
           conflicts += 1
-        } catch {}
+        } catch MailboxFailure.authorizationRequired { break } catch {}
         if !settled {
           settled = true
           more = true
         }
         stepped()
-        if !more {
-          // New mail can arrive during the last step.
-          guard self?.wakened.remove(.backfill(id)) != nil else { break }
-          history = true
-        }
+        // New mail can arrive during the last step.
+        if !more, self?.wakened.contains(.backfill(id)) != true { break }
         if conflicted {
           // Other saves keep coming first. Each turn can ask the provider again, so wait longer.
           try? await Task.sleep(for: retryDelay * (1 << min(conflicts - 1, 5)))

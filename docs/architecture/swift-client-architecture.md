@@ -662,9 +662,11 @@ keeps it by message ID in `previews` while a cached view lists the message, so a
 synchronization does not bring the provider's preview back. The next commit saves it, or the
 closing of the last window, unless the mailbox is cache-only. It gets no commit of its own on
 opening, because a new revision withdraws search rows from the reader that just opened. An app that
-quits before either recovers it from the saved body. Other rows, also those that newer mail moved
-out of the cached views, keep it in memory while the app runs. A draft keeps the provider's preview,
-because Microsoft keeps its message ID when it is edited and sent.
+quits before either recovers it from the saved body if the message is among the
+[recent bodies](#recent-bodies), and otherwise lists the provider's preview until the message is
+opened again. Other rows, also those that newer mail moved out of the cached views, keep it in
+memory while the app runs. A draft keeps the provider's preview, because Microsoft keeps its message
+ID when it is edited and sent.
 
 [Saved mail](../../native/mail-client/Sources/MailEngine/Queries/SavedMail.swift)
 checks cached views, downloaded segments, the replacement pass and pending
@@ -782,7 +784,7 @@ download. A body that is already saved is used without a request.
 A step starts only while nobody waits for a body, and leaves two of the account's four loads free.
 Opening the message that is being read waits for that read. The saved body leaves out Inline Images,
 and also the attachment list or invitation when those need a request of their own. Opening the
-message then reads what is missing.
+message then asks the provider for the message again, to read what is missing.
 
 The steps end until the next synchronization when no message is left or a read failed. A refused
 sign-in and Gmail's usage limit are shown and pause the mailbox as for any other request. Any other

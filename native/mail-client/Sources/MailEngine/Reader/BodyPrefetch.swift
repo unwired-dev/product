@@ -88,19 +88,18 @@ extension MailboxWorker {
       throw MailboxFailure.unavailable
     }
     var kept = saved != nil || empty
-    var current = published.map { (state: $0, revision: latest.revision, latest.cacheOnly) }
     while !kept {
       try Task.checkCancellation()
-      guard let (state, revision, cacheOnly) = current, !cacheOnly else { return (body, true) }
-      let admission = bodyAdmission(state, revision, instant)
+      guard let published, !latest.cacheOnly else { return (body, true) }
+      let admission = bodyAdmission(published, latest.revision, instant)
       guard admission.recent.contains(where: message.identifies) else { return (body, true) }
       do {
         kept = try await admission.save(body, ahead: true, in: store)
       } catch MailboxFailure.unavailable { return (body, false) }
       if !kept {
-        // Another save came first, and may not be published yet.
+        // Another save came first. Without an answer or from another process, it is not published.
         let (base, state) = try await read()
-        current = (state, base.revision.number, base.cacheOnly)
+        publish(state, revision: base.revision, cacheOnly: base.cacheOnly)
       }
     }
     try Task.checkCancellation()
