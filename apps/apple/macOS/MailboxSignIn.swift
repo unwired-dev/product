@@ -136,7 +136,7 @@ import SwiftUI
       }
       self.repair = nil
     }
-  #else
+  #elseif PILOT_TESTING
     private func imapRepair(_ mailbox: SessionMailbox) -> IMAPRepair? {
       let icloud = mailbox.id == "icloud"
       return IMAPRepair(
@@ -148,6 +148,8 @@ import SwiftUI
             smtpHost: "smtp.novak.cz", smtpPort: 465, startTLS: false, smtpUsername: "mara"),
         separateSMTPPassword: !icloud)
     }
+  #else
+    private func imapRepair(_ mailbox: SessionMailbox) -> IMAPRepair? { nil }
   #endif
 }
 
