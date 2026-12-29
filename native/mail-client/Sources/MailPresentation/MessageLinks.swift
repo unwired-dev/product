@@ -166,14 +166,14 @@ extension EnvironmentValues {
       window = images.window
     #endif
     replaceChoice { deadline in
-      var displayed = await images.displayed()
+      var displayed = await self.result(by: deadline) { await images.displayed() }
       while let checked = displayed {
         guard
           let inspection = await self.inspect(index, in: rich, displaying: checked, by: deadline),
           !Task.isCancelled, self.shows(rich, of: reader)
         else { return }
         // An image that loads during the check takes its description out of the link's text.
-        displayed = await images.displayed()
+        displayed = await self.result(by: deadline) { await images.displayed() }
         guard !Task.isCancelled, self.shows(rich, of: reader) else { return }
         guard displayed == checked else { continue }
         guard .now < deadline else { return }
@@ -193,19 +193,28 @@ extension EnvironmentValues {
     _ index: Int, in rich: ReaderBody.Rich, displaying images: Set<Int> = [],
     by deadline: ContinuousClock.Instant? = nil
   ) async -> LinkInspection? {
-    let deadline = deadline ?? .now + patience
-    let checking = Task { await check(index, in: rich, displaying: images) }
+    await result(by: deadline ?? .now + patience) {
+      await self.check(index, in: rich, displaying: images)
+    }
+  }
+
+  /// What `work` finds before the deadline. Some of its waits do not end when they are cancelled, so
+  /// this leaves them behind.
+  private func result<Value: Sendable>(
+    by deadline: ContinuousClock.Instant, of work: @escaping @MainActor () async -> Value?
+  ) async -> Value? {
+    let (results, report) = AsyncStream.makeStream(of: Value?.self)
+    let working = Task { report.yield(await work()) }
     let limit = Task {
       try? await Task.sleep(until: deadline)
-      checking.cancel()
+      report.finish()
     }
-    defer { limit.cancel() }
-    let inspection = await withTaskCancellationHandler {
-      await checking.value
-    } onCancel: {
-      checking.cancel()
+    defer {
+      working.cancel()
+      limit.cancel()
     }
-    return .now < deadline ? inspection : nil
+    for await result in results { return .now < deadline ? result : nil }
+    return nil
   }
 
   private func check(

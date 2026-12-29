@@ -1368,7 +1368,9 @@
     // The commit is saved, and then published or not, only after the link started to wait for it.
     // A late one is published once the link gave up. An unread one never brings the message along.
     enum Commit: CaseIterable {
-      case saved, late, stalled, failed, overtaken, afterLapse, goingOffline, unread, duringChecks
+      case saved, late, failed, overtaken, afterLapse, goingOffline, unread, duringChecks
+      // Without a commit, the check itself ends too late.
+      case stalled, slow
     }
     @Test(.hangLimit, arguments: Commit.allCases)
     @MainActor func aLinkChosenDuringACommitWaitsForItsMessageToFollow(commit: Commit) async throws
@@ -1402,8 +1404,8 @@
         await gmail.failReads(false)
       }
       await gmail.change(["4"], to: ["INBOX"], event: "messagesAdded")
-      let opens = ![.late, .stalled, .failed, .unread].contains(commit)
-      let outlasted = [.late, .stalled, .unread].contains(commit)
+      let opens = ![.late, .failed, .unread, .stalled, .slow].contains(commit)
+      let outlasted = [.late, .unread, .stalled, .slow].contains(commit)
       message.links.patience = outlasted ? .seconds(1) : .seconds(120)
       let opened = Mutex([String]())
       let proceed = { @MainActor @Sendable in
@@ -1441,6 +1443,14 @@
             }
           }
         }
+        proceed()
+      case .slow:
+        // As a read that waits for a synchronization, this one does not end when it is cancelled.
+        held.withLock { $0 = true }
+        await gmail.duringLocalReads {
+          await Task { try? await waitUntil { !held.withLock(\.self) } }.value
+        }
+        #expect(await message.links.inspect(0, in: rich) == nil)
         proceed()
       case .goingOffline:
         // The new list reads the Thread. Every second read checks that nothing changed meanwhile. The

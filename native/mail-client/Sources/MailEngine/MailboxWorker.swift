@@ -174,21 +174,12 @@ public actor MailboxWorker {
   private var commits = 0
   private(set) var awaitingCommit = [CheckedContinuation<Void, Never>]()
   /// Whether this worker published a change after `revision`. A commit under way decides first,
-  /// because it is saved before it is published, or fails. A cancelled caller does not wait for it.
+  /// because it is saved before it is published, or fails.
   func published(after revision: Int) async -> Bool {
-    while latest.revision <= revision, commits > 0, !Task.isCancelled {
-      await withTaskCancellationHandler {
-        await withCheckedContinuation { awaitingCommit.append($0) }
-      } onCancel: {
-        Task { await resumeAwaiting() }
-      }
+    while latest.revision <= revision, commits > 0 {
+      await withCheckedContinuation { awaitingCommit.append($0) }
     }
     return latest.revision > revision
-  }
-  /// Each one looks again whether it still has to wait.
-  private func resumeAwaiting() {
-    for waiting in awaitingCommit { waiting.resume() }
-    awaitingCommit = []
   }
   let reads = ReadScheduler()
   var gmail: GmailReader {
@@ -720,7 +711,8 @@ public actor MailboxWorker {
 
   private func endCommit() {
     commits -= 1
-    resumeAwaiting()
+    for waiting in awaitingCommit { waiting.resume() }
+    awaitingCommit = []
   }
 
   /// Lists an opened message with the text its reader shows. A provider's own preview also has the
