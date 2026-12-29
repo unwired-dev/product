@@ -348,6 +348,55 @@ import Testing
     #expect(await gmail.bodyRequests == 4)
   }
 
+  @Test(.hangLimit) func anOpenAsksGmailOnlyForWhatTheReadUnderWayLeftOut() async throws {
+    let gmail = Gmail(count: 1)
+    let html = Data(#"<p>Hi</p><img src="cid:logo">"#.utf8)
+    await gmail.supplyMessage(
+      """
+      {"id":"1","threadId":"1","payload":{"mimeType":"multipart/related","parts":[
+        {"mimeType":"text/html","body":{"size":\(html.count),"data":"\(html.base64EncodedString())"}},
+        {"mimeType":"image/png","headers":[{"name":"Content-ID","value":"<logo>"}],
+         "body":{"size":20,"attachmentId":"interrupted"}}
+      ]}}
+      """)
+    let worker = worker(gmail)
+    try await worker.refresh(allowBackfill: { false })
+    let inbox = try await worker.open(profile: "personal")
+    let row = try #require(try await snapshot(inbox).rows.first)
+    let gate = await gmail.holdBody("1")
+    let step = Task { try await worker.prefetchStep() }
+    await gate.entered()
+    let open = Task { try await worker.reader(row, in: inbox).rich != nil }
+    try await waitUntil { await worker.opening["1"] != nil }
+    gate.open()
+    #expect(try await open.value)
+    #expect(try await step.value)
+    // The message once, and the image.
+    #expect(await gmail.bodyRequests == 2)
+  }
+
+  @Test(
+    .hangLimit,
+    arguments: [
+      #"{"mimeType":"text/calendar","body":{"size":2,"data":"aGk"}}"#,
+      #"{"partId":"1","mimeType":"application/pdf","filename":"a.pdf","body":{"size":2,"attachmentId":"file"}}"#,
+    ])
+  func mailWithoutTextKeepsItsInvitationAndFiles(part: String) async throws {
+    let gmail = Gmail(count: 1)
+    await gmail.supplyMessage(
+      """
+      {"id":"1","threadId":"1","payload":{"mimeType":"multipart/mixed","parts":[
+        {"partId":"0","mimeType":"text/plain","body":{"size":0,"data":""}},\(part)
+      ]}}
+      """)
+    await gmail.preview("1", as: "")
+    let worker = worker(gmail)
+    try await worker.refresh(allowBackfill: { false })
+    while try await worker.prefetchStep() {}
+    let saved = try #require(CachedBody.decode(await gmail.exportBody(id: "1"), id: "1"))
+    #expect(saved.calendar == "hi" || saved.attachments?.map(\.name) == ["a.pdf"])
+  }
+
   @Test(.hangLimit) func anOpenSharesARefusedSignIn() async throws {
     let gmail = Gmail(count: 1)
     let worker = worker(gmail)

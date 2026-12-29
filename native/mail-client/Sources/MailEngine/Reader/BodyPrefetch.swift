@@ -1,9 +1,10 @@
 import MailDomain
 
-/// `message` is what Microsoft sent, unless the body was already saved.
+/// `gmail` or `graph` is what the provider sent, unless the body was already saved.
 struct BodyAhead {
   let body: CachedBody
-  var message: GraphReader.Received?
+  var gmail: GmailReader.Received?
+  var graph: GraphReader.Received?
   var saved = true
 }
 
@@ -90,17 +91,19 @@ extension MailboxWorker {
   ) async throws -> BodyAhead {
     let saved = CachedBody.decode(
       try await (mailbox as? any MailExportSource)?.exportBody(id: message.id), id: message.id)
-    let body: CachedBody
-    var sent: GraphReader.Received?
+    var ahead: BodyAhead
     if let saved {
-      body = saved
+      ahead = BodyAhead(body: saved)
     } else if let graph {
       guard GraphReader.valid(message.id) else { throw MailboxFailure.invalidated }
-      (body, sent) = try await graph.text(message.id)
+      let (body, read) = try await graph.text(message.id)
+      ahead = BodyAhead(body: body, graph: read)
     } else {
       try checkGmailLimit(automatic: true)
-      body = try await gmailRead { try await $0.text(message) }
+      let (body, read) = try await gmailRead { try await $0.text(message) }
+      ahead = BodyAhead(body: body, gmail: read)
     }
+    let body = ahead.body
     var (shown, complete) = try await body.presentation()
     let empty = shown.rich == nil && shown.plainText.isEmpty
     // Text over the size limit is not shown, but is not empty text.
@@ -111,18 +114,19 @@ extension MailboxWorker {
     if shown.rich == nil, !complete {
       shown = try await body.presentation(placeholders: true).body
     }
-    var kept = saved != nil || empty
+    // An invitation or files can be shown without text.
+    let blank = empty && body.calendar == nil && body.attachments?.isEmpty != false
+    var kept = saved != nil || blank
     while !kept {
       try Task.checkCancellation()
-      guard let published, !latest.cacheOnly else { return BodyAhead(body: body, message: sent) }
+      guard let published, !latest.cacheOnly else { return ahead }
       let admission = bodyAdmission(published, latest.revision, instant)
-      guard admission.recent.contains(where: message.identifies) else {
-        return BodyAhead(body: body, message: sent)
-      }
+      guard admission.recent.contains(where: message.identifies) else { return ahead }
       do {
         kept = try await admission.save(body, ahead: true, in: store)
       } catch MailboxFailure.unavailable {
-        return BodyAhead(body: body, message: sent, saved: false)
+        ahead.saved = false
+        return ahead
       }
       if !kept {
         // Another save came first. Without an answer or from another process, it is not published.
@@ -132,7 +136,7 @@ extension MailboxWorker {
     }
     try Task.checkCancellation()
     adoptPreview(shown, of: message, ahead: true)
-    return BodyAhead(body: body, message: sent)
+    return ahead
   }
 
   private func bodyAdmission(_ state: InboxState, _ revision: Int, _ instant: Int64)

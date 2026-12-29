@@ -204,14 +204,14 @@ extension MailboxWorker {
         let key = ReadScheduler.BodyKey.gmail(
           id: id, thread: message.thread, receivedAt: message.receivedAt)
         do {
-          let body = try await reads.body(key, scope: scope) {
+          let body = try await reads.body(key, scope: scope) { [read = ahead?.gmail] in
             // A read that ended since the check above can have saved the body.
             if cached == nil, await self.reads.endedDownloads != downloads,
               let saved = try await CachedBody.read(self.mailbox, id: id, readOnly: true)
             {
               return saved
             }
-            return try await self.gmailBody(message, saved: cached)
+            return try await self.gmailBody(message, saved: cached, read: read)
           }
           try Task.checkCancellation()
           let shown = try await body?.presentation().body
@@ -290,7 +290,7 @@ extension MailboxWorker {
     }
     guard !access.cacheOnly else { throw MailboxFailure.unavailable }
     do {
-      let result = try await BodyReads.shared.load(scope) { [read = ahead?.message] in
+      let result = try await BodyReads.shared.load(scope) { [read = ahead?.graph] in
         try await graph.body(
           id, read: read, admission: access.admission, preserveCompleteBody: complete)
       }

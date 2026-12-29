@@ -192,7 +192,9 @@ struct GmailReader: Sendable {
     return value
   }
 
-  private func parts(_ message: InboxMessage) async throws -> (GmailPart, GmailPart.Fetch) {
+  typealias Received = (GmailPart, GmailPart.Fetch)
+
+  private func parts(_ message: InboxMessage) async throws -> Received {
     struct Full: Decodable {
       let id: String
       let threadId: ProviderThread.ID
@@ -220,10 +222,11 @@ struct GmailReader: Sendable {
     return try await payload.download(file, fetch: fetch)
   }
 
-  func body(_ message: InboxMessage, saved: CachedBody?) async throws
+  /// Without another request for a message that was just `read`.
+  func body(_ message: InboxMessage, saved: CachedBody?, read: Received?) async throws
     -> (CachedBody, interruption: MailboxFailure?)
   {
-    let (payload, fetch) = try await parts(message)
+    let (payload, fetch) = if let read { read } else { try await parts(message) }
     var interruption: MailboxFailure?
     var files = [ReceivedAttachment]()
     do { files = try payload.attachments() } catch MailboxFailure.unavailable {
@@ -281,8 +284,9 @@ struct GmailReader: Sendable {
 
   /// The text of a message nobody opened. Leaves out Inline Images and an invitation that needs a
   /// request of its own, which an open then reads.
-  func text(_ message: InboxMessage) async throws -> CachedBody {
-    let (payload, fetch) = try await parts(message)
+  func text(_ message: InboxMessage) async throws -> (CachedBody, Received) {
+    let read = try await parts(message)
+    let (payload, fetch) = read
     var files = try? payload.attachments()
     var calendar: String?
     do {
@@ -294,9 +298,10 @@ struct GmailReader: Sendable {
     guard text != nil || html != nil || message.preview.isEmpty else {
       throw MailboxFailure.unavailable
     }
-    return CachedBody(
+    let body = CachedBody(
       version: 2, id: message.id, text: text, html: html, excluded: nil, images: nil,
       attachments: files, calendar: calendar, headers: payload.headers)
+    return (body, read)
   }
 
   func profile() async throws -> Profile {
