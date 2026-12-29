@@ -2634,11 +2634,8 @@ export function createInboxStore(
         }
       : yield* fetchCalendar(scope, document.id, payload);
     const unlisted = missesAttachments(payload);
-    const complete = !(
-      pending ||
-      payload.attachmentsPending === true ||
-      unlisted
-    );
+    const listable = payload.attachmentsPending !== true && !unlisted;
+    const complete = listable && !pending;
     const { calendar: earlier, ...rest } = unlisted
       ? withUnconfirmedFiles(document)
       : document;
@@ -2647,18 +2644,17 @@ export function createInboxStore(
     // one's metadata, which its download compares.
     const files = attachmentMetadata(payload);
     const locators = new Set(files.map(({ locator }) => locator));
+    const attachments = document.attachments ?? [
+      ...files,
+      ...(document.listed ?? document.unconfirmed ?? []).filter(
+        ({ locator }) => !locators.has(locator),
+      ),
+    ];
     const completed: BodyDocument = {
       ...rest,
-      ...(complete
-        ? {
-            attachments: document.attachments ?? [
-              ...files,
-              ...(document.listed ?? document.unconfirmed ?? []).filter(
-                ({ locator }) => !locators.has(locator),
-              ),
-            ],
-          }
-        : {}),
+      ...(complete ? { attachments } : {}),
+      // The Swift apps show these files while only the invitation is missing.
+      ...(listable && pending ? { listed: attachments } : {}),
       ...(invitation === undefined ? {} : { calendar: invitation }),
     };
     return { document: completed, authentication };

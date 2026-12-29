@@ -1432,7 +1432,10 @@ open retries missing data. A copy whose invitation did not load keeps the list
 of files under `listed` instead of `attachments`, so that a React Native app
 that opens it after a rollback reads the message again, with its invitation: an
 earlier one beside `listed` can be out of date. Once the invitation loads, that
-app adds the files in `listed` that it does not find itself.
+app adds the files in `listed` that it does not find itself. Until then, it
+keeps the merged list under `listed` too. Outlook files that it lists have no
+provider identifiers, so the Swift reader does not show them before it reads
+the message again.
 A [body read ahead](#recent-bodies) that leaves out only the invitation does the same. If Gmail lists a file without its body metadata,
 the reader also keeps the text available and blocks Forward until it can
 verify the full attachment list. A list that an earlier copy had, complete or

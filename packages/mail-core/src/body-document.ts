@@ -41,7 +41,7 @@ const BodyDocumentSchema = Schema.Struct({
   excluded: Schema.optionalKey(Schema.Literal(true)),
   // Received attachment metadata, without bytes; absent in bodies cached before it was kept.
   attachments: Schema.optionalKey(AttachmentsSchema),
-  // The files that the Swift apps found while the invitation did not load. They join
+  // The files found while the invitation did not load, by these apps or the Swift apps. They join
   // `attachments` once it does: these apps can miss a file that Swift recognizes.
   listed: Schema.optionalKey(AttachmentsSchema),
   // The files of an earlier copy, which the Swift apps keep while they cannot list the message's

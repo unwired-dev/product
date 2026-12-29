@@ -660,6 +660,32 @@
     #expect(reader.attachments.count == 1 && reader.invitation == nil)
   }
 
+  // #4732: another client lists files without the identifiers that their downloads check, so they
+  // do not show. An empty list needs none.
+  @Test(.hangLimit, arguments: [true, false])
+  func graphShowsOnlyIdentifiedFilesBesideAMissingInvitation(files: Bool) async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    try await store.command("bodies")
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let row = try #require(try await snapshot(inbox).rows.first { $0.message.subject == "Meeting" })
+    let id = row.message.id
+    let file = ReceivedAttachment(
+      locator: "0.1", name: "plan.pdf", mimeType: "application/pdf", size: 3)
+    let older = CachedBody(
+      version: 2, id: id, text: "Join us", html: nil, excluded: nil, images: nil, attachments: nil,
+      headers: ActionHeaders([:]), listed: files ? [file] : [])
+    try await store.cache(
+      String(decoding: JSONEncoder().encode(older), as: UTF8.self), id: id, protectedIDs: [],
+      revision: store.read().revision)
+    await store.raceRead("id,body") { throw MailboxFailure.unavailable }
+    let reader = try await worker.presentation(row, in: inbox) { NoImages() }
+    #expect(reader.body.plainText == "Join us" && reader.attachments.isEmpty)
+    #expect(reader.attachmentListFailure == (files ? .unavailable : nil))
+  }
+
   // #4732: other clients can have saved an invitation that is not the message's own. It never
   // shows, in whichever order the requests of the first read and of Try Again fail.
   // The inline calendar without a name is not among the files.

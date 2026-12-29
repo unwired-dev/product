@@ -319,10 +319,12 @@ extension MailboxWorker {
     let access = try await bodyAccess(row, in: inbox)
     // Older v2 descriptors have only the MIME path. Refresh them before
     // offering a download so a replacement at that path cannot be opened.
-    let identified =
-      cached?.attachments?.allSatisfy { GraphReader.valid($0.providerID ?? "") } == true
+    let verified = [cached?.attachments, cached?.listed].map { files in
+      files?.allSatisfy { GraphReader.valid($0.providerID ?? "") } == true ? files : nil
+    }
+    let identified = verified[0] != nil
     // A meeting without files is known to have none, while its invitation is not read yet.
-    let files = identified ? cached?.attachments : cached?.listed
+    let files = verified[0] ?? verified[1]
     // The React Native apps leave out the calendar of a large meeting, and can have saved the one of
     // an attached or inline file in its place. Only the provider tells them apart.
     let calendar = identified ? cached?.calendar : nil

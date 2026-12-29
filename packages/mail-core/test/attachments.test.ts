@@ -202,7 +202,13 @@ describe('received attachments', () => {
       const saved = () =>
         decodeBodyDocument(cachedBody(gmail, id)).pipe(Option.getOrThrow);
       expect(saved().calendar).toContain('REQUEST');
-      expect(saved()).toHaveProperty(key);
+      // The files are known while only the invitation is missing.
+      expect(saved().attachments).toBeUndefined();
+      expect(saved().listed?.map(({ name }) => name)).toStrictEqual([
+        'notes.txt',
+        'invite.ics',
+        'plan.pdf',
+      ]);
       first();
 
       // Gmail names the invitation without its body, so no earlier list counts as complete.
@@ -219,7 +225,7 @@ describe('received attachments', () => {
       const unlisted = inbox.retainMessage(id);
       await inbox.readMessage(id);
       expect(inbox.messageAttachments(id)).toBeUndefined();
-      expect(saved().unconfirmed).toHaveLength(2);
+      expect(saved().unconfirmed).toHaveLength(3);
       expect(saved()).not.toHaveProperty('listed');
       unlisted();
 
