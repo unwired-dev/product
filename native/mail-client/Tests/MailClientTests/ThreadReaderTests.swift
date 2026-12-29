@@ -1147,14 +1147,17 @@
       try await waitUntil { open.presentation != nil }
       await open.reading?.value
       let old = try #require(open.body?.rich), document = open.admissions
-      #expect(await open.links.inspect(0, in: old)?.destination == "https://shop.example/old")
+      open.links.point(at: 0, in: old)
+      try await waitUntil { open.links.pointed == "https://shop.example/old" }
 
       try await replace("1", html: html("new"), in: gmail)
       await gmail.failRequests(nil)
       model.loadAttachments(of: open)
       try await waitUntil { model.attachmentFailure(of: open) == nil }
       let new = try #require(open.body?.rich)
-      #expect(new.document == old.document && open.admissions == document + 1)
+      // The web view stays, with its images and the place being read.
+      #expect(new.document == old.document && open.admissions == document)
+      #expect(open.links.pointed == nil)
       #expect(await open.links.inspect(0, in: old) == nil)
       #expect(await open.links.inspect(0, in: new)?.destination == "https://shop.example/new")
     }

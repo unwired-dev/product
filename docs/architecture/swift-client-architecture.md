@@ -1569,6 +1569,8 @@ images above it load or a newer message arrives. When an image loads, the docume
 how far the text at the top of the screen moved, because an image in a table can take room
 that its row already has. If that message leaves the Thread, the
 next one takes its place.
+When another read changes only where links lead, the web view stays and takes the new
+destinations. A choice that began with the old ones ends.
 
 ### Message actions
 

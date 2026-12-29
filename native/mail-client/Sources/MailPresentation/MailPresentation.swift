@@ -1420,7 +1420,7 @@ import Observation
   }
   /// The same for plain text, which has no viewport.
   @ObservationIgnored var textCrossesTop = false
-  /// Tells documents apart that show different images or whose links lead elsewhere.
+  /// Tells documents that show different images apart.
   private(set) var admissions = 0
 
   fileprivate init(_ row: MailboxProjection.Row, in model: InboxModel) {
@@ -1475,10 +1475,12 @@ import Observation
     reserved = next.rich?.inlineImages ?? [:]
     self.budget = budget
     body = next
+    // The same document stays on the screen when only its links lead elsewhere.
+    if let previous, next.rich?.matches(previous) != true { links.point(at: nil, in: previous) }
     // A document names its remote images by their place, so the same text can mean others.
     if let previous,
       previous.inlineImages.keys != next.rich?.inlineImages.keys
-        || next.rich?.matches(previous) != true
+        || previous.document != next.rich?.document
         || previous.remoteImages != next.rich?.remoteImages
     {
       admissions += 1

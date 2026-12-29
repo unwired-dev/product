@@ -116,13 +116,15 @@
       func webView(_ view: WKWebView, decidePolicyFor action: WKNavigationAction) async
         -> WKNavigationActionPolicy
       {
-        if let link = MessageLinks.index(in: action.request.url) { choose(link) }
+        if let link = MessageLinks.index(in: action.request.url), let rich {
+          choose(link, in: rich)
+        }
         return action.navigationType == .other && action.targetFrame?.isMainFrame == true
           && action.request.url?.absoluteString == "about:blank" ? .allow : .cancel
       }
 
-      private func choose(_ link: Int) {
-        if let rich, let openURL {
+      private func choose(_ link: Int, in rich: ReaderBody.Rich) {
+        if let openURL {
           linkChoice?.choose(link, in: rich, displaying: images, with: openURL)
         }
       }
@@ -139,7 +141,7 @@
             UIMenu(
               title: destination,
               children: [
-                UIAction(title: openLabel) { _ in self?.choose(link) },
+                UIAction(title: openLabel) { _ in self?.choose(link, in: rich) },
                 UIAction(title: copyLabel) { _ in self?.linkChoice?.copy(link, in: rich) },
               ])
           })
@@ -215,6 +217,8 @@
     }
 
     private func update(_ view: WKWebView, _ context: Context) {
+      // The links of the same document can lead elsewhere after another read.
+      context.coordinator.rich = rich
       context.coordinator.update(view, scale: scale, fitWide: fitWide)
       context.coordinator.label = imageLabel
       context.coordinator.openLabel = openLabel
