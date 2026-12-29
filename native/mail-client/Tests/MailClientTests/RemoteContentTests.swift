@@ -108,6 +108,8 @@ import WebKit
       <a href="https://shop.example/">Book shop .example</a>
       """
     let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 640, height: 320))
+    // On the screen the description has a box of its own.
+    view.mediaType = "print"
     let loaded = Loaded()
     view.navigationDelegate = loaded
     view.loadHTMLString(
@@ -151,16 +153,6 @@ import WebKit
     view.loadHTMLString(try #require(body.rich).document, baseURL: nil)
     var finished = loaded.done.stream.makeAsyncIterator()
     _ = await finished.next()
-    // Only iPhone and iPad draw placeholders as boxes with a label.
-    _ = try await view.callAsyncJavaScript(
-      """
-      const sheet = document.styleSheets[0];
-      sheet.insertRule('[data-remote]{display:inline-block;box-sizing:border-box;max-width:100%;' +
-        'padding:2px 6px;vertical-align:top}', sheet.cssRules.length);
-      sheet.insertRule('[data-remote]:empty:not([data-small])::after{content:var(--image-label)}',
-        sheet.cssRules.length);
-      """,
-      contentWorld: .defaultClient)
     await host.observe(label: "Image not loaded")
     func small() async throws -> [Bool]? {
       // An idle page that nothing draws holds back its own resize events.

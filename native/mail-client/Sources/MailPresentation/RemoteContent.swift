@@ -98,7 +98,12 @@ public final class RemoteImageHost: NSObject, WKScriptMessageHandler {
         systemName: "photo", withConfiguration: UIImage.SymbolConfiguration(pointSize: 18))
       let icon = symbol?.pngData()?.base64EncodedString() ?? ""
     #else
-      let icon = ""
+      // The page scales it down, so it stays sharp on a Retina display.
+      let symbol = NSImage(systemSymbolName: "photo", accessibilityDescription: nil)?
+        .withSymbolConfiguration(.init(pointSize: 54, weight: .regular))
+      let icon =
+        symbol?.tiffRepresentation.flatMap(NSBitmapImageRep.init)?
+        .representation(using: .png, properties: [:])?.base64EncodedString() ?? ""
     #endif
     _ = try? await view?.callAsyncJavaScript(
       """

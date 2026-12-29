@@ -265,6 +265,10 @@
     }
     public var compose: () -> Void = {}
     public var respond: (Draft.Response.Kind) -> Void = { _ in }
+    /// Fetches the images a person allows. Without it, the reader offers none.
+    @ObservationIgnored public var transfer: (@Sendable () -> any RemoteImages)? {
+      didSet { model.transfer = transfer }
+    }
     public var collections: MailCollections?
     public var pinsChanged: () -> Void = {}
     private var pins: Set<MailboxProjection.PinID>?
@@ -619,6 +623,7 @@
       model = InboxModel(
         workers: listed.workers, assistance: listed.assistance, readOnOpen: listed.readOnOpen,
         peers: connections.dropFirst().flatMap(\.workers))
+      model.transfer = transfer
       model.notices = notices
       model.readerCovered = outgoing?.folder != nil
     }

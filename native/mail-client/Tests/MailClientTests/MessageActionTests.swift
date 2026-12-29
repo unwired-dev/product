@@ -364,6 +364,27 @@ extension Gmail: GmailSource {
     #expect(source.body.rich?.inlineImages.count == 1 && source.attachments.isEmpty)
     #expect(reply.response?.kind == .reply)
   }
+
+  @Test(.hangLimit) @MainActor func macAsksForImagesAgainInAnotherView() async throws {
+    let letters = Letters()
+    await letters.remoteImageBody()
+    let worker = MailboxWorker(mailbox: letters, profile: "personal")
+    let home = InboxConnection(address: "home@example.org", worker: worker) {}
+    let inbox = try #require(MacInbox(profile: "personal", connections: [home]))
+    inbox.transfer = { letters }
+    for view in [nil, home.id] {
+      inbox.choose(view)
+      let subscription = Task { await inbox.observe() }
+      defer { subscription.cancel() }
+      for await ready in Observations({ inbox.model.snapshot != nil }) where ready { break }
+      inbox.model.select(try #require(inbox.model.snapshot?.rows.first?.id))
+      for await ready in Observations({ inbox.model.body != nil }) where ready { break }
+      let open = try #require(inbox.model.open), reader = try #require(open.presentation)
+      #expect(inbox.model.asksForImages(open))
+      inbox.model.loadImages(for: reader)
+      #expect(!inbox.model.asksForImages(open))
+    }
+  }
 #endif
 
 @Test func allDayDurationAcceptsLeadingZeros() throws {

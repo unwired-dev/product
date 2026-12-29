@@ -139,7 +139,8 @@
     }
   }
 
-  private struct RecoveryButton: ButtonStyle {
+  /// The approved banner capsule on the Mac.
+  struct RecoveryButton: ButtonStyle {
     let colors: MailColors
     @Environment(\.isEnabled) private var enabled
     func makeBody(configuration: Configuration) -> some View {
