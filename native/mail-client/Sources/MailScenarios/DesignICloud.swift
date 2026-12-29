@@ -15,6 +15,7 @@ public actor DesignICloud: IMAPTransport, GmailHistoryStore, IMAPBodyStore, Mess
   private var next: UInt32
   private let start: Double
   private let interrupted: Bool
+  private var refused = false
 
   /// An interrupted Inbox also holds a read message whose move to Family lost its reply.
   public init(trace: PilotTrace, interrupted: Bool = false) {
@@ -97,6 +98,9 @@ public actor DesignICloud: IMAPTransport, GmailHistoryStore, IMAPBodyStore, Mess
     return next
   }
 
+  /// The server no longer accepts the password.
+  public func refuse() { refused = true }
+
   public func closeIMAP(_ session: IMAPSession.ID) {}
 
   public func source() -> any MessageSource { self }
@@ -122,6 +126,7 @@ public actor DesignICloud: IMAPTransport, GmailHistoryStore, IMAPBodyStore, Mess
     func json(_ value: [String: Any]) throws -> Data {
       try JSONSerialization.data(withJSONObject: value)
     }
+    guard !refused else { throw MailboxFailure.authorizationRequired }
     func rows(_ folder: String) -> [[String: Any]] { folder == "INBOX" ? inbox : [] }
     switch request {
     case .open: return try json(["session": UUID().uuidString])

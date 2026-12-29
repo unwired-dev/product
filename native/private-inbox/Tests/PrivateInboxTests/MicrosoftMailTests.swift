@@ -77,6 +77,8 @@ private final class ControlledMicrosoftHTTP: URLProtocol, @unchecked Sendable {
   // Answers every Graph request in place of the replies above when set: method, URL and body.
   var graphReply: ((String, URL, Data?) throws -> (Int, Data))?
   var beforeGraph: (() async -> Void)?
+  // Runs once Microsoft has a request, before its answer.
+  var duringGraph: (() async -> Void)?
   var beforeRefresh: (() async -> Void)?
   // Upload session ranges as Microsoft receives them, and its answer to each.
   var uploads: [(url: URL, range: String, body: Data)] = []
@@ -117,6 +119,7 @@ private final class ControlledMicrosoftHTTP: URLProtocol, @unchecked Sendable {
     await pause?()
     // The real transport checks this as it starts the request.
     if GmailTransport.submissionAllowed?() == false { throw RegistrationError.unavailable }
+    await duringGraph?()
     if let graphReply { return try graphReply(method, url, body) }
     guard let body else {
       graphRequests.append(url)

@@ -161,6 +161,8 @@ export const palette = {
     iphonePaletteShadow: '0px 10px 30px rgba(0, 0, 0, 0.18)',
     // The Swift iPad setup sheet's shade over its glass, which is lighter than the frame's in Light.
     sheetGlassShade: 'rgba(0, 0, 0, 0.055)',
+    // The highlight along the top and bottom edges of the Swift Mac password form, at its strongest.
+    sheetGlassEdge: 'rgba(255, 255, 255, 0.7)',
   },
   dark: {
     accentFill: '#6A6E78',
@@ -244,6 +246,7 @@ export const palette = {
     toastShadow: '0px 18px 48px rgba(0, 0, 0, 0.45)',
     iphonePaletteShadow: '0px 10px 30px rgba(0, 0, 0, 0.18)',
     sheetGlassShade: 'rgba(0, 0, 0, 0)',
+    sheetGlassEdge: 'rgba(255, 255, 255, 0.045)',
   },
 };
 

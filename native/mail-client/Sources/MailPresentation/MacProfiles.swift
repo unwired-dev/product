@@ -5,16 +5,20 @@
 
   /// The account's Profiles. Every Inbox window and Settings share it, so an edit shows in all.
   @MainActor @Observable public final class MacProfiles {
-    public struct Account {
+    /// A connected mailbox, also one that waits for sign-in and so has no worker.
+    public struct Account: Identifiable {
+      public let mailbox: SessionMailbox
+      public let address: String
       let profile: String
       /// The catalog key of the provider's name.
       let provider: String
-      let needsSignIn: Bool
+      public var id: MailboxScope.Connection.ID { mailbox.id }
 
-      public init(profile: String, provider: String, needsSignIn: Bool) {
+      public init(mailbox: SessionMailbox, address: String, profile: String, provider: String) {
+        self.mailbox = mailbox
+        self.address = address
         self.profile = profile
         self.provider = provider
-        self.needsSignIn = needsSignIn
       }
     }
 
@@ -31,6 +35,8 @@
     /// In menu order. The Default Profile, when the account has one, comes first.
     public private(set) var list: [ProfileDetails]
     private var accounts: [Account]
+    /// How a mailbox can be used now. The running mailboxes know more than its saved access.
+    @ObservationIgnored public var access: (SessionMailbox) -> SessionMailbox.Access = \.access
     private let catalog: InterfaceCatalog
     private let save:
       (_ original: ProfileDetails?, _ edited: ProfileDetails, _ settling: Set<String>)
@@ -69,6 +75,25 @@
       accounts.filter { $0.profile == id }.map { catalog.text($0.provider) }
     }
 
+    /// The mailboxes in Settings, in their Profiles' order.
+    public var mailboxes: [Account] {
+      list.flatMap { profile in accounts.filter { $0.profile == profile.id } }
+    }
+
+    public func needsSignIn(_ account: Account) -> Bool {
+      access(account.mailbox) == .authorizationRequired
+    }
+
+    /// The line under a mailbox's address in Settings.
+    public func detail(_ account: Account) -> String {
+      var values = ["provider": catalog.text(account.provider), "profile": name(account.profile)]
+      guard needsSignIn(account) else {
+        return catalog.text("mailboxes.connectedProfile", values: values)
+      }
+      values["updated"] = catalog.text("mailboxes.states.needsSignIn")
+      return catalog.text("mailboxes.connectedProfileUpdated", values: values)
+    }
+
     /// The providers under a Profile in Settings.
     public func connections(_ id: String) -> String {
       let names = providers(id)
@@ -81,7 +106,7 @@
     public func detail(_ id: String, unread: Int) -> String {
       catalog.profileDetail(
         providers: providers(id),
-        signIn: accounts.contains { $0.profile == id && $0.needsSignIn }, unread: unread)
+        signIn: accounts.contains { $0.profile == id && needsSignIn($0) }, unread: unread)
     }
 
     public func create(name: String) async throws {

@@ -1424,6 +1424,16 @@ decides for what cannot be customized in a provided control:
   Generate a Draft popover (297:46968, 297:47139) has the system's edge and shadow, shows
   **Generate** dimmed until the prompt has text and offers no prompt history
   ([#4439](https://github.com/unwired-dev/product/issues/4439)).
+- **Swift Mac password form:** a refused IMAP mailbox's form
+  ([#4824](https://github.com/unwired-dev/product/issues/4824)) is the Other IMAP Account sheet
+  (92:21512, 92:38876) on the Settings window, as the owner approved on 2026-12-29. The address is
+  fixed text, notes name the servers in place of their fields, and there is no Back. A refusal shows
+  above the fields, because the system's password suggestions open below the focused one. The fields
+  dim while the app connects. The system's secure field draws larger dots than the frames, and the
+  system outlines the sheet in 1px over the glass edge. Email Accounts (33:5001, 34:6168) says
+  **Enter the Password…** for an IMAP mailbox, where the frames show **Sign In…** for Microsoft 365.
+  So do the Sync Status details. The capsule says **Sign In…** for every provider (2454:5267,
+  2454:5368).
 - **Swift Mac Settings pop-ups:** the system pop-up draws its value in the regular weight
   directly beside its up-down chevron, where the Settings frames (33:5246, 34:6366) draw
   it in Medium, 12pt before the disc. SwiftUI's pop-up ignores both settings, and the
