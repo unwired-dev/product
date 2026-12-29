@@ -564,7 +564,8 @@
   }
 
   // #4732: other clients can have saved an invitation that is not the message's own.
-  @Test(.hangLimit) func graphDropsAnInvitationThatACompleteReadExcludes() async throws {
+  @Test(.hangLimit, arguments: [true, false])
+  func graphDropsAnInvitationOfAnotherFile(listed: Bool) async throws {
     let store = try Outlook()
     defer { Task { await store.close() } }
     try await store.command("bodies")
@@ -580,13 +581,17 @@
     let older = CachedBody(
       version: 2, id: id, text: "Join us", html: nil, excluded: nil, images: nil,
       attachments: [
-        .init(locator: "0", name: "other.ics", mimeType: "application/ics", size: 200)
+        .init(locator: "0.1", name: "other.ics", mimeType: "application/ics", size: 200),
+        .init(
+          locator: "0.2", name: "large.pdf", mimeType: "application/pdf", size: 5 * 1024 * 1024),
       ], calendar: other, headers: ActionHeaders([:]))
     try await store.cache(
       String(decoding: JSONEncoder().encode(older), as: UTF8.self), id: id, protectedIDs: [],
       revision: store.read().revision)
+    if !listed { await store.raceRead("/attachments?") { throw MailboxFailure.unavailable } }
     let reader = try await worker.presentation(row, in: inbox, calendar: other) { NoImages() }
-    #expect(reader.attachments.count == 2 && reader.invitation == nil)
+    #expect(reader.attachments.count == (listed ? 2 : 0) && reader.invitation == nil)
+    #expect(reader.attachmentListFailure == (listed ? nil : .unavailable))
   }
 
   @Test(.hangLimit) func graphLatePartialReadPreservesCompleteCopy() async throws {

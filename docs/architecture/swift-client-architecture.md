@@ -514,6 +514,7 @@ reads the list while the text and its reader stay. The reader that brings the
 list then takes over: what the first one still does, such as sending a response
 to an invitation, ends as usual. An invitation on the screen stays if that read
 could not load it, but not if the read found that it is not the message's own.
+A read that finds an invitation takes over even while the files are missing.
 When the mailbox needs a
 sign-in or a password, the notice on iPhone and iPad opens it; the Mac app has
 no such route yet and keeps Try Again. The list also loads by itself once the

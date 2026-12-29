@@ -259,6 +259,48 @@ func gmailShowsTheInvitationBesideAnOlderIncompleteCopy(known: Bool) async throw
   #expect(reader.invitation?.uid == "project" && reader.invitation?.cancelled == known)
 }
 
+// #4732: Try Again loads the invitation, but still not the files beside it.
+@Test(.hangLimit) @MainActor func anInvitationComesBesideFilesThatAreStillMissing() async throws {
+  let store = Gmail(count: 1)
+  let worker = await store.worker()
+  try await worker.refresh()
+  let event = [
+    "BEGIN:VCALENDAR", "VERSION:2.0", "METHOD:REQUEST", "BEGIN:VEVENT", "UID:project",
+    "DTSTART:20261103T120000Z", "ORGANIZER:mailto:pat@example.org",
+    "ATTENDEE:mailto:from@example.org", "END:VEVENT", "END:VCALENDAR",
+  ].joined(separator: "\r\n")
+  func message(_ calendar: String) -> String {
+    """
+    {"id":"1","threadId":"1","payload":{"mimeType":"multipart/mixed","parts":[
+      {"mimeType":"text/plain","body":{"size":2,"data":"SGk"}},
+      {"mimeType":"application/pdf","filename":"plan.pdf"},
+      {"mimeType":"text/calendar","body":{"size":\(event.utf8.count),\(calendar)}}
+    ]}}
+    """
+  }
+  await store.supplyMessage(message(#""attachmentId":"interrupted""#))
+  let model = InboxModel(workers: [worker])
+  model.transfer = { Transfer() }
+  let observing = Task { await model.observe(profile: "personal", query: "") }
+  defer { observing.cancel() }
+  try await waitUntil { model.snapshot?.rows.isEmpty == false }
+  model.select(model.snapshot?.rows.first?.id)
+  let open = try #require(model.open)
+  try await waitUntil { open.presentation != nil }
+  let first = open.presentation
+  #expect(model.attachmentFailure(of: open) == .unavailable && first?.invitation == nil)
+  await store.supplyMessage(message(#""data":"\#(Data(event.utf8).base64EncodedString())""#))
+  model.loadAttachments(of: open)
+  try await waitUntil { !open.loadingAttachments }
+  #expect(open.presentation?.invitation?.uid == "project")
+  #expect(model.attachmentFailure(of: open) == .unavailable && open.body?.plainText == "Hi")
+  // Nothing new came, so the reader stays.
+  let second = open.presentation
+  model.loadAttachments(of: open)
+  try await waitUntil { !open.loadingAttachments }
+  #expect(open.presentation === second && second !== first)
+}
+
 // #4732: a retry that cannot list the files says nothing about the invitation.
 @Test func gmailKeepsAnInvitationPendingWhenTheFilesCannotBeListed() async throws {
   let store = Gmail(count: 1)

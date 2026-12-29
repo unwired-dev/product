@@ -28,6 +28,11 @@ struct CachedBody: Codable {
   /// client that shares this copy reads the message again.
   var listed: [ReceivedAttachment]?
   var files: [ReceivedAttachment]? { attachments ?? listed }
+  /// The size of the files and the inline images, as far as this copy knows them.
+  var attachmentBytes: Double {
+    (files ?? []).reduce(0) { $0 + Double($1.size) }
+      + (images?.admitted ?? []).reduce(0) { $0 + Double($1.data.utf8.count) * 3 / 4 }
+  }
   /// Why the read that brought this copy stopped. It is not saved.
   var interruption: MailboxFailure?
 
@@ -289,7 +294,8 @@ extension MailboxWorker {
     do {
       let result = try await BodyReads.shared.load(scope) {
         try await graph.body(
-          id, admission: access.admission, preserveCompleteBody: complete, known: known)
+          id, admission: access.admission, preserveCompleteBody: complete, known: known,
+          saved: cached)
       }
       guard try await !bodyAccess(row, in: inbox).cacheOnly else {
         throw MailboxFailure.invalidated
