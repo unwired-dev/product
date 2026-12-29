@@ -714,7 +714,9 @@ public actor MailboxWorker {
     let final = graph == nil || ahead ? !keepsPreview(message) : body.isDraft == false
     guard imap == nil, final else { return }
     let shown = body.preview
-    let same = !message.preview.isEmpty && shown.hasPrefix(message.preview)
+    // The row can still list the draft, whose preview says nothing about the sent text.
+    let same =
+      !message.isDraft && !message.preview.isEmpty && shown.hasPrefix(message.preview)
     let preview = same ? message.preview : shown
     let earlier = readerPreview(message.id)
     guard earlier != preview else { return }

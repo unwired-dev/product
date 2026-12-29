@@ -117,7 +117,8 @@ struct BodyAdmission: Sendable {
           if saved.text == body.text, saved.html == body.html {
             guard let files, files == saved.attachments?.isEmpty else { return true }
             // Its files changed with the same text, so an offline Forward must not trust its list.
-            saved.attachments = files ? nil : []
+            saved.attachments = body.attachments
+            if body.attachments != nil { saved.calendar = body.calendar }
             saved.headers = body.headers
             saved.draft = draft
             body = saved

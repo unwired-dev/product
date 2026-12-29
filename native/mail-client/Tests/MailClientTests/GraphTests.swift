@@ -122,10 +122,15 @@
               body:{contentType:'text',content:'x'.repeat(256 * 1024 + 1)}})
             if (command === 'expire') {graph.expireDelta(); graph.deliver({subject:'Arrival'})}
             const notes = [{name:'notes.pdf',contentType:'application/pdf',bytes:[1]}]
+            const invitation = [{name:'invite.ics',contentType:'text/calendar',bytes:Buffer.from(
+              'BEGIN:VCALENDAR\\r\\nMETHOD:REQUEST\\r\\nEND:VCALENDAR')}]
+            if (command === 'sendDetached') graph.sendDraft(unsent,{attachments:[]})
+            if (command === 'sendLonger') graph.sendDraft(unsent,{bodyPreview:'Sent preview',
+              body:{contentType:'text',content:'Provider text and more'}})
             if (command === 'sendAttached') graph.sendDraft(unsent,{attachments:notes})
-            if (command === 'unsent' || command === 'unsentPlain') {
+            if (['unsent','unsentPlain','unsentInvitation'].includes(command)) {
               unsent = graph.deliver({subject:'Unsent',preview:'Provider text',isDraft:true,
-                attachments:command === 'unsent' ? notes : [],
+                attachments:{unsent:notes,unsentPlain:[],unsentInvitation:invitation}[command],
                 headers:[{name:'From',value:'Casey <casey@example.invalid>'}],
                 body:{contentType:'text',content:'Unsent text'}})
             }
@@ -622,6 +627,49 @@
     #expect(try await #require(sent.withLock { $0 }).value == "Sent text")
     await store.offline()
     #expect(try await worker.reader(draft, in: inbox).plainText == "Sent text")
+  }
+
+  @Test(.hangLimit) func aSentDraftOpenedFromItsOldRowListsAllItsText() async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    try await store.command("unsent")
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let draft = try #require(
+      try await snapshot(inbox).rows.first { $0.message.subject == "Unsent" })
+    // It starts with what the row of the draft lists.
+    #expect(draft.preview == "Provider text")
+    try await store.command("sendLonger")
+    #expect(try await worker.reader(draft, in: inbox).plainText == "Provider text and more")
+    try await worker.refresh(allowBackfill: { false })
+    let sent = try await worker.folder("SENT", in: inbox).first {
+      $0.message.id == draft.message.id
+    }
+    #expect(sent?.preview == "Provider text and more")
+  }
+
+  @Test(.hangLimit) func anInvitationRemovedFromADraftIsNotReadAhead() async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    try await store.command("unsentInvitation")
+    let opener = MailboxWorker(mailbox: store, profile: "personal")
+    let window = try await opener.open(profile: "personal")
+    try await opener.refresh(allowBackfill: { false })
+    let draft = try #require(
+      try await snapshot(window).rows.first { $0.message.subject == "Unsent" })
+    _ = try await opener.reader(draft, in: window)
+    func saved() async -> CachedBody? {
+      CachedBody.decode(
+        await store.body(id: draft.message.id, readOnly: true), id: draft.message.id)
+    }
+    #expect(await saved()?.calendar != nil)
+    try await store.command("sendDetached")
+    try await store.command("returnSent")
+    let worker = try await recentWorker(store)
+    while try await worker.prefetchStep() {}
+    let sent = await saved()
+    #expect(sent?.draft == false && sent?.attachments?.isEmpty == true && sent?.calendar == nil)
   }
 
   @Test(.hangLimit) func aFileAddedToADraftIsMissedOffline() async throws {
