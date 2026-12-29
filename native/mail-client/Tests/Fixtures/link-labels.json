@@ -1,0 +1,587 @@
+[
+  {
+    "href": "https://shop.example/",
+    "label": "Open bank.example",
+    "differs": true
+  },
+  {
+    "href": "https://bank.example/",
+    "label": "Open bank.example",
+    "differs": false
+  },
+  {
+    "href": "https://www.bank.example/",
+    "label": "Open bank.example",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Open https://bank.example/login, then sign in",
+    "differs": true
+  },
+  {
+    "href": "https://bank.example/",
+    "label": "Open https://bank.example, then sign in",
+    "differs": false
+  },
+  {
+    "href": "https://bank.example/",
+    "label": "Sign in (https://bank.example)",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Sign in (bank.example).",
+    "differs": true
+  },
+  {
+    "href": "https://bank.example/",
+    "label": "Sign in at “bank.example”.",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "BANK.EXAMPLE: sign in",
+    "differs": true
+  },
+  {
+    "href": "https://bank.example/",
+    "label": "bank.example: sign in",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Go to bank.example/login?next=1 now",
+    "differs": true
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "shop.example or bank.example",
+    "differs": true
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Open bank.xn--p1ai",
+    "differs": true
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Open pay­pal.example",
+    "differs": true
+  },
+  {
+    "href": "https://paypal.example/",
+    "label": "Open pay­pal.example",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Open 192.0.2.7/login",
+    "differs": true
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Open [2001:db8::1]",
+    "differs": true
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "[0:0:0:0:0:ffff:192.0.2.7]",
+    "differs": true
+  },
+  {
+    "href": "https://[::ffff:192.0.2.7]/",
+    "label": "[0:0:0:0:0:ffff:192.0.2.7]",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "https://user@[2001:db8::1]",
+    "differs": true
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Open www.bank.zip",
+    "differs": true
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Bank.Example",
+    "differs": true
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Download report.pdf",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "report.pdf",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Archive.tar.gz (2 MB)",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "See README.md",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Node.js/React guide",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Changed src/main.rs",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Report.final.v2",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Meet at 10 a.m., e.g. in the U.S. office",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Dr.Novak, Ph.D., confirmed",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Prices excl.VAT",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "It ends today.Open your account",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Wait...what?",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Update to version 1.2.3.4",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Read more [1] at [12:30]",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Write to jan.novak@bank.example",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "AT&T.com offers",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Open bank.cOm",
+    "differs": true
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Open bank.XN--P1AI",
+    "differs": true
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Contact first.last+tag@bank.example",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Open (https://[2001:db8::1])",
+    "differs": true
+  },
+  {
+    "href": "https://[2001:db8::1]/",
+    "label": "Open (https://[2001:db8::1])",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "bank.zip",
+    "differs": true
+  },
+  {
+    "href": "https://bank.zip/",
+    "label": "bank.zip",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Download photos.zip",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "(bank.zip)",
+    "differs": true
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "bank.zip?",
+    "differs": true
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "“Bank.Example”",
+    "differs": true
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "(Download photos.zip?)",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Write to \"first.last name\"@bank.example",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Write to \"first.last \\\"Nick\\\" name\"@bank.example",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "[::]",
+    "differs": true
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "‼️ (bank.zip)",
+    "differs": true
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Visit ➡️bank.example",
+    "differs": true
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "1️⃣bank.example",
+    "differs": true
+  },
+  {
+    "href": "https://bank.example/",
+    "label": "1️⃣bank.example",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Visit bank.example1️⃣",
+    "differs": true
+  },
+  {
+    "href": "https://bank.example/",
+    "label": "Visit bank.example1️⃣",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Visit ℹ️bank.example",
+    "differs": true
+  },
+  {
+    "href": "https://bank.example/",
+    "label": "Visit ℹ️bank.example",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "❤️‍🔥bank.example❤️",
+    "differs": true
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "1️⃣ bank.zip",
+    "differs": true
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "1️⃣ Download photos.zip",
+    "differs": false
+  },
+  {
+    "href": "https://shop.com/",
+    "label": "https://shop.com­️.au",
+    "differs": true
+  },
+  {
+    "href": "https://bücher.example/",
+    "label": "Visit bü️cher.example",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/❤️bank.example",
+    "label": "https://shop.example/❤️bank.example",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Changed src/1️⃣main.rs",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "https://bank.example#️⃣news@shop.example",
+    "differs": true
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "https://shop.example#️⃣details",
+    "differs": false
+  },
+  {
+    "href": "https://shop.com️.au/",
+    "label": "https://shop.com️.au/",
+    "differs": false
+  },
+  {
+    "href": "https://bank.example/",
+    "label": "Visit https://bank.example️",
+    "differs": false
+  },
+  {
+    "href": "https://shop.com️.au/",
+    "label": "shop.com.au",
+    "differs": false
+  },
+  {
+    "href": "https://کتاب‌ها.example/",
+    "label": "https://کتاب‌ها.example/",
+    "differs": false
+  },
+  {
+    "href": "https://کتاب‌ها.example/",
+    "label": "https://کتابها.example/",
+    "differs": true
+  },
+  {
+    "href": "https://کتابها.example/",
+    "label": "https://کتاب‌ها.example/",
+    "differs": true
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Open \"bank.example\"",
+    "differs": true
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Changed ./main.rs and /etc/main.rs",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Open ftp://bank.example",
+    "differs": true
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Contact first.last=tag@shop.example",
+    "differs": false
+  },
+  {
+    "href": "https://bank.zip/download?file=C%3A%5CDocs",
+    "label": "(bank.zip/download?file=C:\\Docs)",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "https://bank.example\\@shop.example/",
+    "differs": true
+  },
+  {
+    "href": "mailto:///help@shop.example",
+    "label": "(bank.zip)",
+    "differs": false
+  },
+  {
+    "href": "tel:///+18005550123",
+    "label": "(bank.zip)",
+    "differs": false
+  },
+  {
+    "href": "mailto://shop.example/help@shop.example",
+    "label": "Open bank.example",
+    "differs": false
+  },
+  {
+    "href": "tel://+18005550123/123",
+    "label": "Open bank.example",
+    "differs": false
+  },
+  {
+    "href": "mailto:help@shop.example",
+    "label": "Open bank.example",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Compare <https://shop.example/a>,<https://bank.example/b>",
+    "differs": true
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Compare <https://shop.example/a>,<https://shop.example/b>",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Compare (https://shop.example/a),(https://bank.example/b)",
+    "differs": true
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Compare \"https://shop.example/a\";\"https://bank.example/b\"",
+    "differs": true
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Compare https://shop.example/a,https://bank.example/b",
+    "differs": true
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "[https://shop.example/a](https://bank.example/b)",
+    "differs": true
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Compare <https://shop.example/a><https://bank.example/b>",
+    "differs": true
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "https://shop.example/web/https://bank.example/b",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "https://shop.example/?f[a][site]=bank.example",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "https://shop.example/a_(b),c/bank.example",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Compare <shop.example/a>,<bank.example/b>",
+    "differs": true
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "bank.zip/files/report(2025)(final).pdf",
+    "differs": true
+  },
+  {
+    "href": "https://api.example/Users?$filter=endswith(mail,'bank.example')",
+    "label": "https://api.example/Users?$filter=endswith(mail,'bank.example')",
+    "differs": false
+  },
+  {
+    "href": "https://api.example/?sites=https://shop.example,https://bank.example",
+    "label": "https://api.example/?sites=https://shop.example,https://bank.example",
+    "differs": false
+  },
+  {
+    "href": "https://api.example/?in=('https://shop.example','https://bank.example')",
+    "label": "https://api.example/?in=('https://shop.example','https://bank.example')",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "[bank.zip/login](https://shop.example/)",
+    "differs": true
+  },
+  {
+    "href": "https://api.example/Users?$filter=endswith(url,'https://bank.example')",
+    "label": "Open https://api.example/Users?$filter=endswith(url,'https://bank.example')",
+    "differs": false
+  },
+  {
+    "href": "https://api.example/Users?$filter=endswith(url,'https://bank.example')",
+    "label": "<https://api.example/Users?$filter=endswith(url,'https://bank.example')>",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Compare <https://shop.example>,<https://shop.example/b>",
+    "differs": false
+  },
+  {
+    "href": "https://evil.example/?u=https://shop.example/a,https://bank.example/b",
+    "label": "https://shop.example/a,https://bank.example/b",
+    "differs": true
+  },
+  {
+    "href": "https://api.example/Users?$filter=endswith(url,'https://bank.example')",
+    "label": "Open api.example/Users?$filter=endswith(url,'https://bank.example')",
+    "differs": false
+  },
+  {
+    "href": "https://api.example/Users?$filter=endswith(url,'https://bank.example')",
+    "label": "Open api.example/Users?$filter=endswith(url,'https://bank.example').",
+    "differs": false
+  },
+  {
+    "href": "https://api.example/Users?$filter=endswith(url,'https://bank.example')",
+    "label": "Compare <https://api.example/Users?$filter=endswith(url,'https://bank.example')>,<https://api.example/b>",
+    "differs": false
+  },
+  {
+    "href": "https://api.example/Users?$filter=endswith(url,'https://bank.example')",
+    "label": "[https://api.example/Users?$filter=endswith(url,'https://bank.example')](https://api.example/Users?$filter=endswith(url,'https://bank.example'))",
+    "differs": false
+  },
+  {
+    "href": "https://api.example/Users?$filter=endswith(url,'https://bank.example')",
+    "label": "Compare <https://api.example/Users?$filter=endswith(url,'https://bank.example')>,<https://bank.example/b>",
+    "differs": true
+  },
+  {
+    "href": "https://api.example/compare?urls=https://api.example/a|https://bank.example/b",
+    "label": "https://api.example/compare?urls=https://api.example/a|https://bank.example/b",
+    "differs": false
+  },
+  {
+    "href": "https://api.example/compare?urls=https://api.example/a%7Chttps://bank.example/b",
+    "label": "https://api.example/compare?urls=https://api.example/a|https://bank.example/b",
+    "differs": false
+  },
+  {
+    "href": "https://api.example/Users?$filter=endswith(url,'https://bank.example')",
+    "label": "https://API.example/Users?$filter=endswith(url,'https://bank.example')",
+    "differs": false
+  },
+  {
+    "href": "https://api.example/Users?$filter=endswith(url,'https://bank.example')",
+    "label": "Open https://api.example/Users?$filter=endswith(url,'https://bank.exa…",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Compare <https://shop.example/a?b=1>,https://bank.example/b",
+    "differs": true
+  }
+]

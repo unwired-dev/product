@@ -60,10 +60,66 @@ export const vettedHref = (raw: string) => {
 
 const site = (host: string) => host.replace(/^www\./u, '');
 
-// Text that reads as a web address: with a scheme, or a bare domain whose final label is letters
-// or punycode (xn--), an IPv4 address or a bracketed IPv6 address.
-const looksLikeAddress =
-  /^\s*(?:https?:[/\\]{2}\S+|(?:(?:[\p{L}\p{N}-]+\.)+(?:[\p{L}]{2,}|xn--[\da-z-]+)|\d{1,3}(?:\.\d{1,3}){3}|\[[\da-f:.]+\])(?:[/\\:?#]\S*)?)\s*$/iu;
+// The addresses in a link's label. An address has a scheme, or is a bare domain whose final label
+// is letters or punycode (xn--), an IPv4 address or a bracketed IPv6 address, with an optional
+// port and path. The other alternatives pass over other runs of text, such as an email address or a
+// file path, so that no part of one reads as an address, but not over the domain after a "//".
+// LinkInspection.swift has the same rule.
+const labelAddress =
+  /(?<full>https?:[/\\]{2}(?:(?:[^\s/\\?#]*@)?\[[\da-f:.]+\](?::\d+)?(?:[/\\?#]\S*)?|\S*[\p{L}\p{M}\p{N}/\\]))|"(?:[^"\\]|\\.){1,64}"@[\p{L}\p{M}\p{N}.-]+|(?<host>(?:[\p{L}\p{N}-]+\.)+(?:\p{L}{2,}|xn--[\da-z-]+)|\d{1,3}(?:\.\d{1,3}){3}|\[(?=[\da-f:.]*::|(?:[\da-f]*:){6})[\da-f:.]+\])(?!\.?[\p{L}\p{M}\p{N}@_-]|[!$%&'’*+=^`{|}~][^\s@]{0,64}@)(?<tail>(?::\d+)?(?:[/\\]\S*|[?#]\S+)?)|[/\\]{2,}|\.{0,2}[/\\]\S*|[\p{L}\p{M}\p{N}@_+%-][\p{L}\p{M}\p{N}@._+%&'’-]*(?:[/\\]\S*)?/giu;
+
+const fileName =
+  /\.(?:pdf|docx?|xlsx?|pptx?|odt|ods|odp|rtf|txt|csv|pages|numbers|key|epub|ics|vcf|eml|log|rar|tar|gz|tgz|iso|dmg|pkg|exe|msi|apk|ipa|jpe?g|png|gif|svg|webp|heic|tiff?|bmp|psd|dwg|avi|mkv|wav|aac|flac|webm|html?|css|jsx?|tsx?|json|xml|ya?ml|sql|php|rb|swift)$/iu;
+
+// These file extensions are also top-level domains.
+const fileNameOrDomain = /\.(?:java|md|mov|py|sh|zip)$/iu;
+
+// Wording rather than an address: a file name anywhere, and beside other words a file name that
+// could be a domain, a dotted number, which can be a version, or a capital after the dot of a
+// lowercase word, as in "today.Open".
+const wording = (host: string, tail: string, alone: boolean) =>
+  !/^www\./iu.test(host) &&
+  (fileName.test(host) ||
+    (!alone &&
+      (fileNameOrDomain.test(host) ||
+        (tail === '' && /^[\d.]+$/u.test(host)) ||
+        /\p{Ll}\.(?!X[Nn]--)\p{Lu}[^.]*$/u.test(host))));
+
+const labelAddresses = (text: string) => {
+  // Invisible characters, such as soft hyphens and emoji variation selectors, do not divide the
+  // address that a person reads. An emoji made from a digit or letter, "1️⃣" or "ℹ️", does. An
+  // address with a scheme keeps its emoji, because a "#" in one can start the fragment, and its
+  // joiners, which Persian and Indic domains can contain.
+  const label = text
+    .replaceAll(/(?![\u200C\u200D])\p{Cf}/gu, '')
+    .replaceAll(
+      /(?<full>https?:[/\\]{2}\S*)|(?<emoji>[\d#*]\uFE0F?\u20E3|\u2139\uFE0F)|\u200C|\u200D|[\uFE00-\uFE0F]/giu,
+      (_, full?: string, emoji?: string) =>
+        full ?? (emoji === undefined ? '' : '•'),
+    )
+    .trim();
+  // Punctuation around an address, as in "(bank.zip)", is not another word.
+  const alone =
+    (label.match(labelAddress) ?? []).filter((run) => /[\p{L}\p{N}]/u.test(run))
+      .length === 1;
+  // A closing mark or separator directly before a scheme or "<" ends an address, as in
+  // "<https://a.example/b>,<c.example>". An address in a query or fragment is an argument, not
+  // another address, until an angle bracket closes it.
+  const divided = label.replaceAll(
+    /(?<argument>[?#][^\s<>]*)|[)\]}>,;|](?=[([{"'‘“«]?https?:[/\\]{2}|<)/giu,
+    (mark, argument?: string) => argument ?? `${mark} `,
+  );
+  return [...divided.matchAll(labelAddress)].flatMap(
+    ([, full, host = '', tail = '']) => {
+      if (full !== undefined) {
+        return [full];
+      }
+      return host === '' || wording(host, tail, alone)
+        ? []
+        : [`https://${host}${tail}`];
+    },
+  );
+};
 
 const numericHost =
   /^(?:\[[\da-f:.]+\]|(?:0x[\da-f]*|\d+)(?:\.(?:0x[\da-f]*|\d+)){0,3})$/iu;
@@ -158,7 +214,11 @@ const ipv6Key = (host: string) => {
 };
 
 const comparisonHost = (host: string) => {
-  const normalized = decoded(host).toLowerCase().replace(/\.$/u, '');
+  // Domain names ignore variation selectors, but not every invisible character.
+  const normalized = decoded(host)
+    .replaceAll(/[\uFE00-\uFE0F]/gu, '')
+    .toLowerCase()
+    .replace(/\.$/u, '');
   const ip = ipv4Key(normalized) ?? ipv6Key(normalized);
   return ip === undefined ? site(normalized) : `ip:${ip}`;
 };
@@ -206,13 +266,7 @@ export function inspectLink(
   if (address === undefined) {
     return reasons;
   }
-  if (
-    looksLikeAddress.test(text) &&
-    elsewhere(
-      /^\s*https?:/iu.test(text) ? text : `https://${text.trim()}`,
-      address.host,
-    )
-  ) {
+  if (labelAddresses(text).some((shown) => elsewhere(shown, address.host))) {
     reasons.push(linkWarnings.text);
   }
   if (/^\s*https:\/\//iu.test(text) && address.scheme === 'http') {
