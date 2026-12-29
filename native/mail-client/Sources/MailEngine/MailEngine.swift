@@ -49,7 +49,10 @@ struct CachedBody: Codable {
     return body
   }
 
-  nonisolated(nonsending) func presentation() async throws -> (body: ReaderBody, complete: Bool) {
+  /// With `placeholders`, an image that was not read counts as shown, as an open reads it.
+  nonisolated(nonsending) func presentation(placeholders: Bool = false) async throws
+    -> (body: ReaderBody, complete: Bool)
+  {
     let admitted = images?.admitted ?? []
     var budget = ImageBudget()
     var complete = attachments != nil
@@ -60,7 +63,10 @@ struct CachedBody: Codable {
         let bytes = Data(base64Encoded: candidate.data),
         let image = budget.admit(bytes, declared: candidate.mimeType),
         image.width == candidate.width, image.height == candidate.height
-      else { complete = false; return nil }
+      else {
+        complete = false
+        return placeholders ? ReaderImage(source: "", width: 1, height: 1, bytes: 0) : nil
+      }
       return image
     }
     return (body, complete)

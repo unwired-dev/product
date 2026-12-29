@@ -81,11 +81,15 @@ extension MailboxWorker {
       try checkGmailLimit(automatic: true)
       body = try await gmailRead { try await $0.text(message) }
     }
-    let shown = try await body.presentation().body
+    var (shown, complete) = try await body.presentation()
     let empty = shown.rich == nil && shown.plainText.isEmpty
     // Text over the size limit is not shown, but is not empty text.
     if empty, [body.text, body.html].contains(where: { ($0?.utf8.count ?? 0) > 256 * 1024 }) {
       throw MailboxFailure.unavailable
+    }
+    // Without its images, a message that shows nothing else falls back to its plain alternative.
+    if shown.rich == nil, !complete {
+      shown = try await body.presentation(placeholders: true).body
     }
     var kept = saved != nil || empty
     while !kept {

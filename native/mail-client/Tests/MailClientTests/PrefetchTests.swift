@@ -69,6 +69,26 @@ import Testing
     #expect(await gmail.bodiesRead == ["4", "3", "2", "4"])
   }
 
+  @Test(.hangLimit) func mailThatShowsOnlyAnImageListsNoText() async throws {
+    let gmail = Gmail(count: 1)
+    let html = Data(#"<img src="cid:logo">"#.utf8), text = Data("Plain offer".utf8)
+    await gmail.supplyMessage(
+      """
+      {"id":"1","threadId":"1","payload":{"mimeType":"multipart/alternative","parts":[
+        {"mimeType":"text/plain","body":{"size":\(text.count),"data":"\(text.base64EncodedString())"}},
+        {"mimeType":"text/html","body":{"size":\(html.count),"data":"\(html.base64EncodedString())"}}
+      ]}}
+      """)
+    await gmail.preview("1", as: "Plain offer")
+    let worker = worker(gmail)
+    try await worker.refresh(allowBackfill: { false })
+    while try await worker.prefetchStep() {}
+    #expect(try await previews(worker) == [""])
+    // Offline, the saved text can still be read.
+    let saved = try #require(CachedBody.decode(await gmail.exportBody(id: "1"), id: "1"))
+    #expect(try await saved.presentation().body.plainText == "Plain offer")
+  }
+
   @Test(.hangLimit) func mailOpenedBeforeAnUpdateNeedsNoDownload() async throws {
     let gmail = Gmail(count: 1)
     await gmail.preview("1", as: "Hidden Hello")
@@ -295,6 +315,29 @@ import Testing
     try await Task.sleep(for: .milliseconds(100))
     #expect(await gmail.pages == pages)
     #expect(await gmail.bodiesRead == ["450"])
+  }
+
+  @Test(.hangLimit, arguments: [false, true])
+  func aRefusedSignInOutlastsTheQueuedChanges(changeFails: Bool) async throws {
+    let gmail = Gmail(count: 2)
+    let worker = worker(gmail)
+    try await worker.refresh(allowBackfill: { false })
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.organize(.star, try await snapshot(inbox).rows[1], in: inbox)
+    let write = Gate()
+    defer { write.open() }
+    await gmail.duringWrite { try? await write.hold() }
+    if changeFails { await gmail.failWrite(.init(status: 503, body: "")) }
+    await gmail.failBody("2", .init(status: 401, body: ""))
+    // The synchronization has ended, and its queued change is being sent.
+    let pass = Task { try await worker.scheduledRefresh() }
+    await write.entered()
+    await #expect(throws: MailboxFailure.authorizationRequired) {
+      try await worker.prefetchStep()
+    }
+    write.open()
+    _ = await pass.result
+    #expect(await worker.reportedFailure == .authorizationRequired)
   }
 
   @Test(.hangLimit) @MainActor func tryAgainResumesHistoryWhileBodiesAreRead() async throws {

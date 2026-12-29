@@ -785,6 +785,7 @@ A step starts only while nobody waits for a body, and leaves two of the account'
 Opening the message that is being read waits for that read. The saved body leaves out Inline Images,
 and also the attachment list or invitation when those need a request of their own. Opening the
 message then asks the provider for the message again, to read what is missing.
+Until then, a message that shows only Inline Images lists no text, not its plain alternative.
 
 The steps end until the next synchronization when no message is left or a read failed. A refused
 sign-in and Gmail's usage limit are shown and pause the mailbox as for any other request. Any other

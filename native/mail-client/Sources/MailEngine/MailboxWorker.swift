@@ -1487,16 +1487,19 @@ public actor MailboxWorker {
     try checkGmailLimit(automatic: !manual())
     refreshing = true
     if !windows.isEmpty { _ = await savedInbox() }
+    var synchronized = false
     do {
       try await reads.refresh(manual: manual) {
         try await self.synchronize(scheduled: true, manual: $0)
       }
+      synchronized = true
       try Task.checkCancellation()
       try await reconnect()
-      syncFailure = nil
       waits.settle(scope)
     } catch {
-      if case .gmailLimit = error as? MailboxFailure {
+      if synchronized, syncFailure == .authorizationRequired {
+        // The provider refused a body read ahead meanwhile, which still needs a new sign-in.
+      } else if case .gmailLimit = error as? MailboxFailure {
         syncFailure = nil
       } else if !(error is CancellationError) && error as? MailboxFailure != .cancelled {
         syncFailure = error as? MailboxFailure ?? .unavailable
