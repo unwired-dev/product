@@ -2750,9 +2750,10 @@
       #expect(await gmail.deviceChecks == checks)
     }
 
-    // The text without the description can need a warning, or no longer need one.
+    // The text without the description can need a warning, or no longer need one. A capital after
+    // the dot is wording beside other words, but an address on its own.
     @Test(
-      .hangLimit, arguments: [("Visit ", "bank.example", true), ("&#x202E;Visit ", "Shop", false)])
+      .hangLimit, arguments: [("Visit ", "Bank.Example", true), ("&#x202E;Visit ", "Shop", false)])
     @MainActor func anImageThatLoadsWhileItsLinkIsCheckedChangesTheText(
       description: String, label: String, warns: Bool
     ) async throws {

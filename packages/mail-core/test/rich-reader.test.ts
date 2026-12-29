@@ -9,6 +9,7 @@ import * as Schema from 'effect/Schema';
 
 import type { GmailInbox } from '../src/inbox-store.ts';
 
+import linkLabels from '../../../native/mail-client/Tests/Fixtures/link-labels.json' with { type: 'json' };
 import { createInboxStore, threadMessages } from '../src/inbox-store.ts';
 import { inspectImage } from '../src/inline-images.ts';
 import {
@@ -1888,6 +1889,17 @@ describe('link inspection', () => {
     expect.hasAssertions();
     expect(inspectLink(href, text)).toStrictEqual(reasons);
   });
+
+  // The Swift tests read the same cases, so both clients keep one rule.
+  it.each(linkLabels)(
+    'compares the addresses in $label with $href',
+    ({ href, label, differs }) => {
+      expect.hasAssertions();
+      expect(inspectLink(href, label).includes(linkWarnings.text)).toBe(
+        differs,
+      );
+    },
+  );
 
   it.each([
     String.raw`https://192.0.2.7\@bank.invalid/`,

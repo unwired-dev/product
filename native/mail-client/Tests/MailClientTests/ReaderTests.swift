@@ -175,6 +175,22 @@ func aNarrowerReaderOnlyStacksCells(cell: String, rules: String, kept: String) a
   }
 }
 
+/// packages/mail-core/test/rich-reader.test.ts reads the same cases, so both clients keep one rule.
+@Test func linkLabelsAreComparedAsInTheMaintainedReader() throws {
+  struct Case: Decodable {
+    let href, label: String
+    let differs: Bool
+  }
+  let file = URL(filePath: #filePath).deletingLastPathComponent()
+    .appending(path: "../Fixtures/link-labels.json")
+  let cases = try JSONDecoder().decode([Case].self, from: Data(contentsOf: file))
+  #expect(!cases.isEmpty)
+  for link in cases {
+    let flagged = inspect((text: link.label, href: link.href)).warnings.contains(.text)
+    #expect(flagged == link.differs, "\(link.label) → \(link.href)")
+  }
+}
+
 @Test func aRefusedLayoutKeepsItsVisibleText() async throws {
   let row = "<tr><td colspan=1000>Total<td colspan=1000>42 EUR<td hidden>secret</tr>"
   let body = try await readerBody(
