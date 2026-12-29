@@ -1219,6 +1219,7 @@ the same for the bottom bar's round buttons, and on iPad for the two Back button
 It also checks that Verify Alias shows a long address on several lines at the largest text size,
 and on one line at the default size. That check launches with `-MobileFixture alias`, whose
 mailbox can verify one.
+Another check turns on a filter and checks that the two lines of its summary fit in their capsule.
 The [editor accessibility test](../../apps/apple/Tests/PilotEditorAccessibilityTests.swift)
 runs on iPad only. It audits Delete in Signatures and New Template in Templates for touch
 size and contrast, in Light and Dark.
