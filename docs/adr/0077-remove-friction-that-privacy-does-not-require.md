@@ -110,6 +110,14 @@ never admits display, visibility, opacity, color, background or position rules. 
 link-only table cell keeps the sender's background when the app verifies its
 contrast.
 
+> **Amendment — 2026-12-29 ([#4852](https://github.com/unwired-dev/product/issues/4852)):**
+> The owner approved one exception for the Swift reader. A `max-width` rule may set
+> `display: block` on a table cell (`td` or `th`), which stacks it, so a newsletter's
+> columns lie below each other on a phone. No other display value and no other element
+> is admitted. A cell the sender hides inline stays hidden, and every width still has
+> to show and inspect the same content. The maintained TypeScript reader keeps
+> dropping the rule.
+
 **12. Downloaded attachments stay until evicted
 ([#2001](https://github.com/unwired-dev/product/issues/2001)).** The 25 MB limit on
 one attachment download is lifted up to the provider's message-size limit, with

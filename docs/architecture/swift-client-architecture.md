@@ -1223,10 +1223,12 @@ The [launch test](../../apps/apple/Tests/PilotLaunchTests.swift) keeps the CPU b
 The [composer accessibility test](../../apps/apple/Tests/PilotComposerAccessibilityTests.swift)
 audits the composer for controls without a name, before and after it has a recipient.
 The [Settings text size test](../../apps/apple/Tests/PilotSettingsTextSizeTests.swift) checks
-that Settings icons keep their default size at the largest text size, on iPhone and iPad. It
-also checks that Verify Alias shows a long address on several lines there, and on one line at
-the default size. That check launches with `-MobileFixture alias`, whose mailbox can verify one.
-A third check turns on a filter and checks that the two lines of its summary fit in their capsule.
+that Settings icons keep their default size at the largest text size, on iPhone and iPad. It checks
+the same for the bottom bar's round buttons, and on iPad for the two Back buttons in Settings.
+It also checks that Verify Alias shows a long address on several lines at the largest text size,
+and on one line at the default size. That check launches with `-MobileFixture alias`, whose
+mailbox can verify one.
+Another check turns on a filter and checks that the two lines of its summary fit in their capsule.
 The [editor accessibility test](../../apps/apple/Tests/PilotEditorAccessibilityTests.swift)
 runs on iPad only. It audits Delete in Signatures and New Template in Templates for touch
 size and contrast, in Light and Dark.

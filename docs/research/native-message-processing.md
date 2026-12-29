@@ -170,6 +170,11 @@ Compare again before recording new output. Swift differs in these cases:
 - A paragraph that holds a table, which happens without a doctype, becomes a
   `<div>`, so its styles still apply to the table. In the maintained reader the
   table leaves the paragraph, also when the paragraph is hidden.
+- A table cell that a `max-width` rule shows as a block stacks below its
+  neighbour in a reader that narrow. It then fills its line, whatever its declared
+  width, and its declared height is a minimum. The app writes it as `flow-root`, so
+  it holds floating tables as a cell does. The maintained reader keeps the cells
+  side by side ([#4852](https://github.com/unwired-dev/product/issues/4852)).
 - Text in a column box, `<noframes>` or `<noembed>`, or hidden by the size in a
   `font` shorthand, stays hidden. The maintained reader shows it.
 

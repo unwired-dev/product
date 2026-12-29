@@ -212,7 +212,9 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
             .labelStyle(.iconOnly)
             .foregroundStyle(colors.primary)
             .frame(width: diameter, height: diameter).glassEffect(
-              .regular.tint(colors.glassTint), in: Circle())
+              .regular.tint(colors.glassTint), in: Circle()
+            )
+            .dynamicTypeSize(.large)
         }
       } else {
         HStack(spacing: MailSpacing.s) {
@@ -271,6 +273,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
               .foregroundStyle(compact ? colors.primary : colors.ink)
               .frame(width: diameter, height: diameter)
               .contentShape(Circle())
+              .dynamicTypeSize(.large)
           }
           .accessibilityLabel(scene.catalog.text("search.close"))
         } else {
@@ -511,7 +514,9 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         if let diameter {
           label.frame(width: diameter, height: diameter).contentShape(Circle())
             .glassEffect(
-              glass ? .regular.tint(MailColors(scheme: scheme).glassTint) : .identity, in: Circle())
+              glass ? .regular.tint(MailColors(scheme: scheme).glassTint) : .identity, in: Circle()
+            )
+            .dynamicTypeSize(.large)
         } else {
           label
         }
