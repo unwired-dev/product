@@ -217,8 +217,8 @@ extension SanitizedHTML {
       return
     }
     var result = base
-    // Up to three widths restate the layout, when each shows the same content.
-    let breakpoints = Set(document.rules.map(\.breakpoint)).sorted(by: >).prefix(3)
+    // The narrower widths restate the layout, when each shows the same content.
+    let breakpoints = document.breakpoints
     let narrow = try breakpoints.map { try walk($0) }
     if !narrow.isEmpty, narrow.allSatisfy({ $0.hasContent(of: base) }) {
       let (classes, media) = document.restate(
@@ -243,6 +243,8 @@ extension SanitizedHTML {
 private final class SourceDocument {
   let tree: HTMLTree
   let rules: [ResponsiveRule]
+  /// The narrower widths laid out, widest first.
+  let breakpoints: ArraySlice<Double>
   /// Whether the output is laid out, rather than only read as text.
   let hasLayout: Bool
   private var styles: [String: ReaderStyle] = [:]
@@ -259,6 +261,7 @@ private final class SourceDocument {
     self.hasLayout = hasLayout
     guard hasLayout else {
       rules = []
+      breakpoints = []
       return
     }
     var sheets: [String] = []
@@ -278,6 +281,7 @@ private final class SourceDocument {
       }
     }
     rules = responsiveRules(sheets)
+    breakpoints = Set(rules.map(\.breakpoint)).sorted(by: >).prefix(3)
   }
 
   func elements(of parent: Int, _ names: String...) -> [Int] {
@@ -324,14 +328,22 @@ private final class SourceDocument {
     {
       source.declared.append(name, value)
     }
-    let display = source.declared["display"]?.lowercased()
     // The width only stacks a cell. Every other display is the inline one.
-    source.declared["display"] = inline.first { $0.name == "display" }?.value
+    let ownDisplay = inline.first { $0.name == "display" }?.value
+    let display =
+      source.important.contains("display")
+      ? nil
+      : important.last { $0.name == "display" }?.value
+        ?? (ownDisplay == nil
+          ? matched.flatMap(\.normal).last { $0.name == "display" }?.value : nil)
+    source.declared["display"] = ownDisplay
     for (name, _) in important where isRestated(name) && !source.important.contains(name) {
       source.unsafe.remove(name)
     }
     var result = ReaderStyle(source, tag: node.name)
-    if display == "block", isCell(id), !result.hidden { result.override([("display", "block")]) }
+    if display?.lowercased() == "block", isCell(id), !result.hidden {
+      result.override([("display", "block")])
+    }
     styles[key] = result
     return result
   }
@@ -1136,15 +1148,15 @@ private struct Walker {
     }
 
     let isStacked = document.isStacked(id, at: breakpoint)
-    if isStacked {
-      // Attributes size a block as a style does, so they get a style's bounds.
+    if breakpoint != nil, document.breakpoints.contains(where: { document.isStacked(id, at: $0) }) {
+      // Stacking restates the size, which drops these attributes at every narrower width.
       for size in ["width", "height"] where style.retained[size] == nil {
         if let value = node.attribute(size).flatMap({ attribute(size, $0, on: name) }) {
           style.override([(size, pixelLength(value))])
         }
       }
-      // A block fills its line by itself, with its padding inside.
-      if style.retained["width"] == "100%" { style.override([("width", "auto")]) }
+      // A stacked cell fills its line and grows with its content.
+      if isStacked { style.override([("width", "auto"), ("max-width", "none")]) }
     }
     // Inside a sender box only a native table keeps table layout.
     var display = displayOf(name, style)
@@ -1221,8 +1233,8 @@ private struct Walker {
       }
     }
     if !isImage, !isTableBox(display) { containBox(&style, display: display, offsets: offsets) }
-    // Its height attribute would stay in force without this.
-    if isStacked { style.override([("height", "auto")]) }
+    // Its height is a minimum, and it holds its floats as a cell does.
+    if isStacked { style.override([("height", "auto"), ("display", "flow-root")]) }
     // Glyphs would overflow a line shorter than their font onto the next box.
     if state.font >= ReaderMetrics.minimumText, ownText,
       LineHeight(style.retained["line-height"], parent: outer.lineHeight, font: state.font)

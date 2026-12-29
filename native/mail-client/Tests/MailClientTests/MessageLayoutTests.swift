@@ -158,6 +158,60 @@
     }
   }
 
+  // A stacked cell holds its button's label and a floating table, as an unstacked cell does.
+  @Test(.hangLimit) @MainActor
+  func stackedCellsHoldTheirContent() async throws {
+    let page = try await Page(
+      """
+      <style>@media(max-width:480px){td.a{display:block!important}}</style>
+      <table width="100"><tr>
+      <td class="a" width="20%" bgcolor="#ffffff"><a href="https://example.com"
+      style="display:inline-block">Newsletter</a></td>
+      <td class="a"><table align="left" width="60"><tr><td>One<br>two</td></tr></table></td>
+      <td class="a">Three</td></tr></table>
+      """)
+    try await page.apply(scale: 1, fitWide: true)
+    let boxes = try #require(
+      try await page.run(
+        """
+        const [label, inner] = ['a', 'table table'].map(
+          (name) => document.querySelector(name).getBoundingClientRect());
+        const cells = [...document.querySelectorAll('td[class]')].map(
+          (cell) => cell.getBoundingClientRect());
+        return [label.right, cells[0].right, label.bottom, cells[0].bottom, cells[0].bottom,
+          cells[1].top, inner.bottom, cells.at(-1).top];
+        """) as? [Double])
+    for pair in stride(from: 0, to: boxes.count, by: 2) {
+      #expect(boxes[pair] <= boxes[pair + 1], "\(boxes)")
+    }
+  }
+
+  // Columns keep the sizes their attributes give where another width stacks them.
+  @Test(
+    .hangLimit,
+    arguments: [
+      "@media(max-width:800px){.b{color:red}}@media(max-width:320px){.a{display:block}}",
+      "@media(max-width:800px){.a{display:block}}@media(max-width:480px){.a{display:table-cell}}",
+    ]) @MainActor
+  func columnsKeepTheirSizesBesideAStackingWidth(rules: String) async throws {
+    let page = try await Page(
+      """
+      <style>\(rules)</style><table width="340" cellpadding="0" cellspacing="0"><tr>
+      <td class="a" width="250" height="60"><p class="b">One</p></td>
+      <td class="a" width="90">Two</td></tr></table>
+      """)
+    try await page.apply(scale: 1, fitWide: true)
+    let sizes = try #require(
+      try await page.run(
+        """
+        return [...document.querySelectorAll('td')].flatMap((cell) => {
+          const box = cell.getBoundingClientRect();
+          return [box.width, box.height];
+        });
+        """) as? [Double])
+    #expect(sizes == [250, 60, 90, 60])
+  }
+
   @Test(.hangLimit, arguments: [1, 2]) @MainActor
   func messageFitsWideRightToLeftContent(scale: Double) async throws {
     let page = try await Page(

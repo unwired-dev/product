@@ -126,12 +126,19 @@ func linksKeepWorkingWithUnencodedCharacters(href: String, opened: String?) asyn
 
 // Only a table cell takes its display from a narrower reader, and only to stack.
 @Test(arguments: [
-  ("<td class=a>Text</td>", ".a{display:block}", "display:block"),
+  ("<td class=a>Text</td>", ".a{display:block}", "display:flow-root"),
   ("<td class=a>Text</td>", ".a{display:none!important}", ""),
   ("<td class=a>Text</td>", ".a{display:block}td.a{display:table-cell}", ""),
   ("<td class=a style='display:none'>Secret</td><td>Text</td>", ".a{display:block!important}", ""),
   ("<td class=a style='opacity:0'>Secret</td><td>Text</td>", ".a{display:block!important}", ""),
   ("<td><span class=a>Text</span></td>", ".a{display:block}", ""),
+  // The rule has to win over the inline style, and an inline block never stacks.
+  ("<td class=a style='display:inline-block'>Text</td>", ".a{display:block}", ""),
+  (
+    "<td class=a style='display:inline-block'>Text</td>", ".a{display:block!important}",
+    "display:flow-root"
+  ),
+  ("<td class=a style='display:block'>Text</td>", ".a{display:none}", ""),
 ])
 func aNarrowerReaderOnlyStacksCells(cell: String, rules: String, kept: String) async throws {
   let html = "<style>@media(max-width:480px){\(rules)}</style><table><tr>\(cell)</tr></table>"
