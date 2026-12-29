@@ -595,6 +595,11 @@ export async function startResponse(
   ) {
     return undefined;
   }
+  // The files are unknown, for example after an invitation did not load: a forward would leave them
+  // out without saying so.
+  if (kind === 'forward' && document.attachments === undefined) {
+    throw new Error('The attachments of the message are not known.');
+  }
   let response: ReturnType<typeof respond> | undefined = undefined;
   // Forwarded files stay on the device until the Draft took them, even if the reader closes.
   const held: { release?: () => void } = {};

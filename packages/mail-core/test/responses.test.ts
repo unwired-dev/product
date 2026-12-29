@@ -104,8 +104,16 @@ async function reader(
     ReturnType<typeof createSyntheticGmail>['deliver']
   >[0] = {},
   snapshot = connected(),
+  refuseAttachments = false,
 ) {
   const gmail = createSyntheticGmail({ address: work.address });
+  if (refuseAttachments) {
+    const request = gmail.native.gmailRequest;
+    gmail.native.gmailRequest = (path, ...rest) =>
+      path.includes('/attachments/')
+        ? Promise.resolve({ status: 503, body: '{}' })
+        : request(path, ...rest);
+  }
   const id = gmail.deliver({
     subject: 'Plans',
     content: { text: 'First line\nSecond line\n\nNext paragraph' },
@@ -530,6 +538,37 @@ describe('replying to and forwarding a received message', () => {
         uri: `data:${complete.type};base64,${Buffer.from(bytes).toString('base64')}`,
       });
     }
+  });
+
+  it('forwards no message whose files are unknown because its invitation did not load, but replies to it', async () => {
+    expect.hasAssertions();
+    const { id, inbox, start, draft, drafts } = await reader(
+      {
+        content: {
+          text: 'Join us.',
+          attachments: [
+            {
+              filename: 'plan.pdf',
+              mimeType: 'application/pdf',
+              bytes: report,
+            },
+            {
+              filename: 'invite.ics',
+              mimeType: 'text/calendar',
+              bytes: [...Buffer.from('BEGIN:VCALENDAR')],
+            },
+          ],
+        },
+      },
+      connected(),
+      true,
+    );
+    expect(inbox.responseSource(id)).toBeDefined();
+    expect(inbox.messageAttachments(id)).toBeUndefined();
+
+    await expect(start('forward')).rejects.toThrow('not known');
+    expect(drafts.getSnapshot()).toMatchObject({ drafts: [] });
+    expect(draft(await start('reply')).subject).toBe('Re: Plans');
   });
 
   it('forwards an attachment already downloading by awaiting that download', async () => {

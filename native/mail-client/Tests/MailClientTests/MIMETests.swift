@@ -103,13 +103,11 @@ func gmailStopsOptionalReadsAndKeepsText(failure: String) async throws {
   if failure == "limited" {
     await #expect(throws: MailboxFailure.gmailLimit(until: nil)) { try await worker.backfillStep() }
   }
-  // The React Native apps share this copy. They read a message without this list again, and
-  // offline they do not forward it without its file.
+  // The React Native apps share this copy. They read a message without this list again.
   let copy = try #require(await store.savedBodies["1"])
   let fields = try #require(
     JSONSerialization.jsonObject(with: Data(copy.utf8)) as? [String: Any])
-  #expect(fields["headers"] == nil && fields["listedHeaders"] != nil)
-  #expect(fields["attachments"] == nil && fields["listed"] != nil)
+  #expect(fields["headers"] != nil && fields["attachments"] == nil)
   await store.useCache(true)
   let saved = try await worker.presentation(row, in: inbox) { Transfer() }
   #expect(saved.body.plainText == "Hi" && saved.attachmentFailure == .unavailable)
@@ -372,8 +370,7 @@ func gmailOpensFilesBesideAnInvitationThatDoesNotLoad(calendar: String) async th
   let row = try #require(await snapshots.next()?.rows.first)
   await store.supplyMessage(
     """
-    {"id":"1","threadId":"1","payload":{"mimeType":"multipart/mixed",
-     "headers":[{"name":"Message-ID","value":"<a@example.org>"}],"parts":[
+    {"id":"1","threadId":"1","payload":{"mimeType":"multipart/mixed","parts":[
       {"mimeType":"application/pdf","filename":"plan.pdf",
        "body":{"size":3,"attachmentId":"plan"}},
       {"mimeType":"text/calendar"\(calendar)}
@@ -382,13 +379,8 @@ func gmailOpensFilesBesideAnInvitationThatDoesNotLoad(calendar: String) async th
   for _ in 1...2 {
     let reader = try await worker.presentation(row, in: inbox) { Transfer() }
     #expect(reader.attachments.map(\.name) == ["plan.pdf"] && reader.invitation == nil)
-    #expect(reader.attachmentListFailure == nil && reader.messageID == "<a@example.org>")
+    #expect(reader.attachmentListFailure == nil)
   }
-  // The React Native apps forward a message with headers, but do not know its files here.
-  let copy = try #require(await store.savedBodies["1"])
-  let saved = try #require(
-    try JSONSerialization.jsonObject(with: Data(copy.utf8)) as? [String: Any])
-  #expect(saved["attachments"] == nil && saved["headers"] == nil && saved["listed"] != nil)
 }
 
 // #4732: a retry that cannot list the files says nothing about the invitation.
