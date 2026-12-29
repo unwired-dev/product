@@ -137,6 +137,59 @@ describe('received attachments', () => {
     closeAgain();
   });
 
+  it('keeps a file that only Swift recognized when the invitation loads after a rollback', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const id = gmail.deliver({
+      content: {
+        text: 'Join us.',
+        attachments: [
+          {
+            filename: 'invite.ics',
+            mimeType: 'text/calendar',
+            bytes: [...Buffer.from('BEGIN:VCALENDAR')],
+          },
+        ],
+      },
+    });
+    const plan = {
+      locator: '0.9',
+      name: 'plan.pdf',
+      mimeType: 'application/pdf',
+      size: report.length,
+    };
+    const opened = gmail.native.openMessageBody;
+    const swift = JSON.stringify({
+      version: 2,
+      id,
+      text: 'Join us.',
+      headers: {},
+      listed: [plan],
+    });
+    gmail.native.openMessageBody = async (...args) => {
+      const saved = await opened(...args);
+      return { document: swift, ...saved };
+    };
+    const request = gmail.native.gmailRequest;
+    gmail.native.gmailRequest = async (path, ...rest) => {
+      const reply = await request(path, ...rest);
+      // oxlint-disable-next-line vitest/no-conditional-in-test -- Refuses only the invitation.
+      return path.includes('/attachments/') ? { ...reply, status: 503 } : reply;
+    };
+    const inbox = createInboxStore(gmail.native);
+    await inbox.load();
+    const first = inbox.retainMessage(id);
+    await inbox.readMessage(id);
+    expect(inbox.messageAttachments(id)).toBeUndefined();
+    first();
+
+    gmail.native.gmailRequest = request;
+    const second = inbox.retainMessage(id);
+    await inbox.readMessage(id);
+    expect(listed(inbox, id)).toStrictEqual([{ ...plan, state: available }]);
+    second();
+  });
+
   it('lists names, sizes and availability without downloading, then downloads, opens, shares and cleans up', async () => {
     expect.hasAssertions();
     const { gmail, id, inbox, close } = await opened({

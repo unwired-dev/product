@@ -13,6 +13,15 @@ const InlineImageSchema = Schema.Struct({
   height: Schema.Int,
 });
 
+const AttachmentsSchema = Schema.Array(
+  Schema.Struct({
+    locator: Schema.String.check(Schema.isPattern(/^\d+(?:\.\d+)*$/u)),
+    name: Schema.String,
+    mimeType: Schema.String,
+    size: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  }),
+);
+
 // The decoded body kept in the Bounded Encrypted Body Cache. It names its message, so a cached
 // entry is never shown for another one. `html` is the original decoded alternative; sanitizing
 // changes only its presentation. `images` records MIME Inline Image resolution for an explicit
@@ -31,16 +40,10 @@ const BodyDocumentSchema = Schema.Struct({
   ),
   excluded: Schema.optionalKey(Schema.Literal(true)),
   // Received attachment metadata, without bytes; absent in bodies cached before it was kept.
-  attachments: Schema.optionalKey(
-    Schema.Array(
-      Schema.Struct({
-        locator: Schema.String.check(Schema.isPattern(/^\d+(?:\.\d+)*$/u)),
-        name: Schema.String,
-        mimeType: Schema.String,
-        size: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-      }),
-    ),
-  ),
+  attachments: Schema.optionalKey(AttachmentsSchema),
+  // The files that the Swift apps found while the invitation did not load. They become
+  // `attachments` once it does: these apps can miss a file that Swift recognizes.
+  listed: Schema.optionalKey(AttachmentsSchema),
   // The decoded iCalendar text of a meeting invitation, for showing and responding to it.
   calendar: Schema.optionalKey(Schema.String),
   // The message's own addressing and threading headers, for Reply, Reply All and Forward, and its

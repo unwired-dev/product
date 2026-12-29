@@ -2632,7 +2632,10 @@ export function createInboxStore(
       missesAttachments(payload)
         ? {}
         : {
-            attachments: document.attachments ?? attachmentMetadata(payload),
+            attachments:
+              document.attachments ??
+              document.listed ??
+              attachmentMetadata(payload),
           }),
       ...(calendar === undefined ? {} : { calendar }),
     };
