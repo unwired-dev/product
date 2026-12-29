@@ -1060,6 +1060,43 @@
       #expect(!away.loadingAttachments)
     }
 
+    // Settings can close while a message away from the screen still follows the mailbox. That read
+    // brings no files, so another one does once the message is back.
+    @Test(.hangLimit) @MainActor func missingFilesLoadAfterAReadThatWasOnItsWay() async throws {
+      let gmail = Gmail(count: 2), follow = Gate()
+      defer { follow.open() }
+      let (model, _, observing) = try await reader(
+        of: gmail, opening: "2", transfer: ImageServer(image: Data())
+      ) {
+        try await save("1", images: 0, listed: false, of: Data(), in: gmail)
+        try await save("2", images: 0, of: Data(), in: gmail)
+        await gmail.failRequests(.unavailable)
+      }
+      defer { observing.cancel() }
+      let other = model.thread[1]
+      model.approach(other, to: .near)
+      try await waitUntil { other.presentation != nil }
+      await other.reading?.value
+      #expect(model.attachmentFailure(of: other) == .unavailable)
+      await gmail.failRequests(nil)
+      let held = Mutex(false)
+      await gmail.beforeRead { () async throws(MailboxFailure) in
+        let first = held.withLock { held in
+          defer { held = true }
+          return !held
+        }
+        if first { try? await follow.hold() }
+      }
+      model.load(other)
+      await follow.entered()
+      model.approach(other, to: .away)
+      model.loadAttachments(of: other)
+      model.approach(other, to: .visible)
+      follow.open()
+      try await waitUntil { model.attachmentFailure(of: other) == nil }
+      #expect(!other.loadingAttachments && !other.failed)
+    }
+
     // The document stays on the screen while the files load, so its images go on as they were. A
     // changed document needs a new permission.
     enum ImageState: CaseIterable { case shown, loading, changed }

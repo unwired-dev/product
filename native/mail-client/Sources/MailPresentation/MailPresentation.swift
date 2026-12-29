@@ -682,9 +682,9 @@ import Observation
       load(message)
     } else {
       message.loadingAttachments = true
-      guard message.near else { return }
+      // A read on its way may only follow the mailbox, which brings no files.
       message.reading?.cancel()
-      message.turn = .waiting
+      message.turn = message.near ? .waiting : nil
     }
   }
 
