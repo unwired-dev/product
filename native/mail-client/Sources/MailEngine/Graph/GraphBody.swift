@@ -79,11 +79,9 @@ extension GraphReader {
     return try await bytes(message, file: file, limit: 25 * 1024 * 1024)
   }
 
-  /// `known` is an earlier calendar of the message, for a read that cannot load it, and `saved` the
-  /// earlier copy.
+  /// `known` is an earlier calendar of the message, for a read that cannot load it.
   func body(
-    _ id: String, admission: BodyAdmission?, preserveCompleteBody: Bool, known: String?,
-    saved: CachedBody?
+    _ id: String, admission: BodyAdmission?, preserveCompleteBody: Bool, known: String?
   ) async throws -> ReaderContent {
     let url =
       Self.root
@@ -115,11 +113,6 @@ extension GraphReader {
     let limit = 4 * 1024 * 1024
     let meeting = ["#microsoft.graph.eventMessageRequest", "#microsoft.graph.eventMessage"]
       .contains(message.type)
-    // The React Native apps leave out the calendar of a meeting this large, and can have saved the
-    // one of an attached file in its place.
-    if calendarFailed, meeting, let saved, saved.attachmentBytes > Double(limit) {
-      calendarFailed = false
-    }
     if failure == nil {
       do {
         if meeting {

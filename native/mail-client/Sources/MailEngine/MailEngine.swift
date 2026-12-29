@@ -28,11 +28,6 @@ struct CachedBody: Codable {
   /// client that shares this copy reads the message again.
   var listed: [ReceivedAttachment]?
   var files: [ReceivedAttachment]? { attachments ?? listed }
-  /// The size of the files and the inline images, as far as this copy knows them.
-  var attachmentBytes: Double {
-    (files ?? []).reduce(0) { $0 + Double($1.size) }
-      + (images?.admitted ?? []).reduce(0) { $0 + Double($1.data.utf8.count) * 3 / 4 }
-  }
   /// Why the read that brought this copy stopped. It is not saved.
   var interruption: MailboxFailure?
 
@@ -170,12 +165,12 @@ extension MailboxWorker {
     let cached = try await cachedBody(id)
     try Task.checkCancellation()
     try validate(row, in: inbox)
-    // An invitation that is known stays when this read cannot load it.
-    let known = cached?.calendar ?? shown
     let saved = try await cached?.presentation()
     try Task.checkCancellation()
     try validate(row, in: inbox)
+    // An invitation that is known stays when this read cannot load it.
     guard let graph else {
+      let known = cached?.calendar ?? shown
       // A missing list means the provider has not finished resolving files.
       // Keep the text readable but prevent Forward from silently dropping them.
       func content(_ body: ReaderBody, _ cache: CachedBody) -> ReaderContent {
@@ -281,6 +276,14 @@ extension MailboxWorker {
     let identified =
       cached?.attachments?.allSatisfy { GraphReader.valid($0.providerID ?? "") } == true
     let files = identified ? cached?.attachments : nil
+    // The React Native apps leave out the calendar of a large meeting, and can have saved the one of
+    // an attached file in its place. Only the provider tells them apart.
+    let certain =
+      identified
+      || cached?.attachments?.contains {
+        ["text/calendar", "application/ics"].contains($0.mimeType.lowercased())
+      } == false
+    let calendar = certain ? cached?.calendar : nil
     let fallback = saved?.body
     let readable =
       fallback?.rich != nil || fallback?.plainText.isEmpty == false || files?.isEmpty == false
@@ -288,14 +291,14 @@ extension MailboxWorker {
     if let fallback, readable,
       access.cacheOnly || complete && (!actions || cached?.headers?.correspondence != nil)
     {
-      return (fallback, files, nil, cached?.calendar, cached?.headers)
+      return (fallback, files, nil, calendar, cached?.headers)
     }
     guard !access.cacheOnly else { throw MailboxFailure.unavailable }
     do {
       let result = try await BodyReads.shared.load(scope) {
         try await graph.body(
-          id, admission: access.admission, preserveCompleteBody: complete, known: known,
-          saved: cached)
+          id, admission: access.admission, preserveCompleteBody: complete,
+          known: calendar ?? shown)
       }
       guard try await !bodyAccess(row, in: inbox).cacheOnly else {
         throw MailboxFailure.invalidated
@@ -306,7 +309,7 @@ extension MailboxWorker {
     {
       guard let fallback, readable else { throw failure }
       _ = try await bodyAccess(row, in: inbox)
-      return (fallback, files, failure, cached?.calendar, cached?.headers)
+      return (fallback, files, failure, calendar, cached?.headers)
     }
   }
 
