@@ -161,10 +161,10 @@ extension MailboxWorker {
     guard graph == nil || GraphReader.valid(id) else { throw MailboxFailure.invalidated }
     opening[id, default: 0] += 1
     defer { opening[id] = opening[id].flatMap { $0 > 1 ? $0 - 1 : nil } }
-    var ahead: CachedBody?
+    var ahead: BodyAhead?
     if let prefetching, prefetching.id == id {
       // Its text needs no second download, even if it was not saved. What it left out is read below.
-      do { ahead = try await prefetching.task.value.body } catch {
+      do { ahead = try await prefetching.task.value } catch {
         try Task.checkCancellation()
         // Asking again would only meet the same refusal.
         if error as? MailboxFailure == .authorizationRequired { throw error }
@@ -173,7 +173,7 @@ extension MailboxWorker {
       try validate(row, in: inbox)
     }
     let downloads = await reads.endedDownloads
-    let cached = try await cachedBody(id) ?? ahead
+    let cached = try await cachedBody(id) ?? ahead?.body
     try Task.checkCancellation()
     try validate(row, in: inbox)
     let saved = try await cached?.presentation()
@@ -290,8 +290,9 @@ extension MailboxWorker {
     }
     guard !access.cacheOnly else { throw MailboxFailure.unavailable }
     do {
-      let result = try await BodyReads.shared.load(scope) {
-        try await graph.body(id, admission: access.admission, preserveCompleteBody: complete)
+      let result = try await BodyReads.shared.load(scope) { [read = ahead?.message] in
+        try await graph.body(
+          id, read: read, admission: access.admission, preserveCompleteBody: complete)
       }
       guard try await !bodyAccess(row, in: inbox).cacheOnly else {
         throw MailboxFailure.invalidated

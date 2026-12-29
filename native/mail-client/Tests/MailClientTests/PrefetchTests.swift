@@ -169,6 +169,35 @@ import Testing
     #expect(await gmail.bodiesRead == ["3", "1", "2", "4"])
   }
 
+  #if os(macOS)
+    @Test(.hangLimit) func anOpenAsksMicrosoftOnlyForWhatWasLeftOut() async throws {
+      let store = try Outlook()
+      defer { Task { await store.close() } }
+      // The fixture's mail arrives early on this day, 1 September 2026.
+      let worker = MailboxWorker(
+        mailbox: store, profile: "personal", now: { 1_788_220_800_000 + Self.day })
+      try await worker.refresh(allowBackfill: { false })
+      let inbox = try await worker.open(profile: "personal")
+      let row = try #require(
+        try await snapshot(inbox).rows.first { $0.message.subject == "Itinerary" })
+      let gate = Gate()
+      defer { gate.open() }
+      await store.raceRead("messages/\(row.message.id)?") { try await gate.hold() }
+      let steps = Task { while try await worker.prefetchStep() {} }
+      await gate.entered()
+      let open = Task { try await worker.reader(row, in: inbox).plainText }
+      try await waitUntil { await worker.opening[row.message.id] != nil }
+      gate.open()
+      #expect(try await open.value == "Synthetic body.")
+      let saved = CachedBody.decode(
+        await store.body(id: row.message.id, readOnly: true), id: row.message.id)
+      #expect(saved?.attachments?.isEmpty == false)
+      try await steps.value
+      let reads = await store.urls.filter { $0.contains("messages/\(row.message.id)?") }
+      #expect(reads.count == 1)
+    }
+  #endif
+
   enum Ending: CaseIterable { case cancelled, archived, deviceRemoved }
 
   @Test(.hangLimit, arguments: Ending.allCases)

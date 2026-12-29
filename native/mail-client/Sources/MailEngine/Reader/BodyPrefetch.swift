@@ -1,5 +1,12 @@
 import MailDomain
 
+/// `message` is what Microsoft sent, unless the body was already saved.
+struct BodyAhead {
+  let body: CachedBody
+  var message: GraphReader.Received?
+  var saved = true
+}
+
 extension MailboxWorker {
   /// Reads the text of one recent Inbox message, so that its row lists what its reader shows
   /// before anyone opens it. Shares the lane of `backfillStep`. False once no body is left to read
@@ -80,15 +87,16 @@ extension MailboxWorker {
 
   private func readAhead(
     _ message: InboxMessage, at instant: Int64, in store: any WritableBodyStore
-  ) async throws -> (body: CachedBody, saved: Bool) {
+  ) async throws -> BodyAhead {
     let saved = CachedBody.decode(
       try await (mailbox as? any MailExportSource)?.exportBody(id: message.id), id: message.id)
     let body: CachedBody
+    var sent: GraphReader.Received?
     if let saved {
       body = saved
     } else if let graph {
       guard GraphReader.valid(message.id) else { throw MailboxFailure.invalidated }
-      body = try await graph.text(message.id)
+      (body, sent) = try await graph.text(message.id)
     } else {
       try checkGmailLimit(automatic: true)
       body = try await gmailRead { try await $0.text(message) }
@@ -106,12 +114,16 @@ extension MailboxWorker {
     var kept = saved != nil || empty
     while !kept {
       try Task.checkCancellation()
-      guard let published, !latest.cacheOnly else { return (body, true) }
+      guard let published, !latest.cacheOnly else { return BodyAhead(body: body, message: sent) }
       let admission = bodyAdmission(published, latest.revision, instant)
-      guard admission.recent.contains(where: message.identifies) else { return (body, true) }
+      guard admission.recent.contains(where: message.identifies) else {
+        return BodyAhead(body: body, message: sent)
+      }
       do {
         kept = try await admission.save(body, ahead: true, in: store)
-      } catch MailboxFailure.unavailable { return (body, false) }
+      } catch MailboxFailure.unavailable {
+        return BodyAhead(body: body, message: sent, saved: false)
+      }
       if !kept {
         // Another save came first. Without an answer or from another process, it is not published.
         let (base, state) = try await read()
@@ -120,7 +132,7 @@ extension MailboxWorker {
     }
     try Task.checkCancellation()
     adoptPreview(shown, of: message, ahead: true)
-    return (body, true)
+    return BodyAhead(body: body, message: sent)
   }
 
   private func bodyAdmission(_ state: InboxState, _ revision: Int, _ instant: Int64)

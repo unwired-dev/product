@@ -79,7 +79,9 @@ extension GraphReader {
     return try await bytes(message, file: file, limit: 25 * 1024 * 1024)
   }
 
-  private func message(_ id: String) async throws -> (Body, ActionHeaders) {
+  typealias Received = (Body, ActionHeaders)
+
+  private func message(_ id: String) async throws -> Received {
     let url =
       Self.root
       + "messages/\(id)?$select=id,body,hasAttachments,internetMessageId,internetMessageHeaders"
@@ -97,22 +99,25 @@ extension GraphReader {
 
   /// The text of a message nobody opened. An open then reads the attachment list, the invitation
   /// and the Inline Images.
-  func text(_ id: String) async throws -> CachedBody {
-    let (message, headers) = try await message(id)
+  func text(_ id: String) async throws -> (CachedBody, Received) {
+    let read = try await message(id)
+    let (message, headers) = read
     let html = message.body.contentType == "html"
     let partial =
       message.hasAttachments == true
       || message.type?.hasPrefix("#microsoft.graph.eventMessage") == true
-    return CachedBody(
+    let body = CachedBody(
       version: 2, id: id, text: html ? nil : message.body.content,
       html: html ? message.body.content : nil, excluded: nil, images: nil,
       attachments: partial ? nil : [], calendar: nil, headers: headers)
+    return (body, read)
   }
 
-  func body(_ id: String, admission: BodyAdmission?, preserveCompleteBody: Bool) async throws
-    -> ReaderContent
-  {
-    let (message, headers) = try await message(id)
+  /// Without another request for a message that was just `read`.
+  func body(
+    _ id: String, read: Received?, admission: BodyAdmission?, preserveCompleteBody: Bool
+  ) async throws -> ReaderContent {
+    let (message, headers) = if let read { read } else { try await message(id) }
     let html = message.body.contentType == "html" ? message.body.content : nil
     let text = html == nil ? message.body.content : nil
     var references = [String]()

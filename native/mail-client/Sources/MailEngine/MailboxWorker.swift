@@ -144,7 +144,7 @@ public actor MailboxWorker {
   private var selected: Int64?
   // The messages being opened, which nothing reads ahead.
   var opening = [String: Int]()
-  var prefetching: (id: String, task: Task<(body: CachedBody, saved: Bool), any Error>)?
+  var prefetching: (id: String, task: Task<BodyAhead, any Error>)?
   // The bodies read since the last commit that `endPrefetch` made.
   var prefetched = 0
   var failedBodies = [String: Int]()

@@ -789,9 +789,9 @@ open waits for a step that has not started. A push continues these steps, but no
 stopped. The worker keeps that state, so the next account runtime continues the steps alone, also
 after a synchronization that the replaced one started. A poll continues both.
 Inbox mail that opening another Gmail folder finds is read after the next push or poll.
-Opening the message that is being read waits for that read. The saved body leaves out Inline Images,
-and also the attachment list or invitation when those need a request of their own. Opening the
-message then asks the provider for the message again, to read what is missing.
+The saved body leaves out Inline Images, and also the attachment list or invitation when those need
+a request of their own. Opening the message that is being read waits for that read, and then asks
+only for what is missing. Opening it later asks the provider for the message again.
 Until then, a message that shows only Inline Images lists no text, not its plain alternative.
 
 The steps end until the next synchronization when no message is left or a read failed. A refused
