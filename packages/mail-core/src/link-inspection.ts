@@ -89,15 +89,9 @@ const labelAddresses = (text: string, href: string) => {
   // Invisible characters, such as soft hyphens and emoji variation selectors, do not divide the
   // address that a person reads. An emoji made from a digit or letter, "1️⃣" or "ℹ️", does. An
   // address with a scheme keeps its emoji, because a "#" in one can start the fragment, and its
-  // joiners, which Persian and Indic domains can contain. A closing mark or separator directly
-  // before a scheme or "<" ends an address, as in "<https://a.example/b>,<c.example>", unless the
-  // label is the destination itself, whose query can hold other addresses.
+  // joiners, which Persian and Indic domains can contain.
   const label = text
     .replaceAll(/(?![\u200C\u200D])\p{Cf}/gu, '')
-    .replaceAll(
-      /[)\]}>,;|](?=[([{"'‘“«]?https?:[/\\]{2}|<)/giu,
-      text.trim() === href.trim() ? '$&' : '$& ',
-    )
     .replaceAll(
       /(?<full>https?:[/\\]{2}\S*)|(?<emoji>[\d#*]\uFE0F?\u20E3|\u2139\uFE0F)|\u200C|\u200D|[\uFE00-\uFE0F]/giu,
       (_, full?: string, emoji?: string) =>
@@ -105,17 +99,29 @@ const labelAddresses = (text: string, href: string) => {
     )
     .trim();
   // Punctuation around an address, as in "(bank.zip)", is not another word.
-  const matches = [...label.matchAll(labelAddress)];
   const alone =
-    matches.filter(([match]) => /[\p{L}\p{N}]/u.test(match)).length === 1;
-  return matches.flatMap(([, full, host = '', tail = '']) => {
-    if (full !== undefined) {
-      return [full];
-    }
-    return host === '' || wording(host, tail, alone)
-      ? []
-      : [`https://${host}${tail}`];
-  });
+    (label.match(labelAddress) ?? []).filter((run) => /[\p{L}\p{N}]/u.test(run))
+      .length === 1;
+  // A closing mark or separator directly before a scheme or "<" ends an address, as in
+  // "<https://a.example/b>,<c.example>", but not in a run that starts the destination, whose query
+  // can hold other addresses.
+  const scheme = /^https?:\/\//iu;
+  const destination = href.replace(scheme, '');
+  const divided = label.replaceAll(labelAddress, (run) =>
+    destination.startsWith(run.replace(scheme, ''))
+      ? run
+      : run.replaceAll(/[)\]}>,;|](?=[([{"'‘“«]?https?:[/\\]{2}|<)/giu, '$& '),
+  );
+  return [...divided.matchAll(labelAddress)].flatMap(
+    ([, full, host = '', tail = '']) => {
+      if (full !== undefined) {
+        return [full];
+      }
+      return host === '' || wording(host, tail, alone)
+        ? []
+        : [`https://${host}${tail}`];
+    },
+  );
 };
 
 const numericHost =

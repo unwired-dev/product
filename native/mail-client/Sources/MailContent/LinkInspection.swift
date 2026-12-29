@@ -53,23 +53,14 @@ private func labelAddresses(_ text: String, href: String) -> [String] {
   // Invisible characters, such as soft hyphens and emoji variation selectors, do not divide the
   // address that a person reads. An emoji made from a digit or letter, "1️⃣" or "ℹ️", does. An
   // address with a scheme keeps its emoji, because a "#" in one can start the fragment, and its
-  // joiners, which Persian and Indic domains can contain. A closing mark or separator directly
-  // before a scheme or "<" ends an address, as in "<https://a.example/b>,<c.example>", unless the
-  // label is the destination itself, whose query can hold other addresses.
+  // joiners, which Persian and Indic domains can contain.
   let visible = text.unicodeScalars.filter {
     $0.properties.generalCategory != .format || $0.properties.isJoinControl
   }
-  let isDestination =
-    text.trimmingCharacters(in: .whitespacesAndNewlines)
-    == href.trimmingCharacters(in: .whitespacesAndNewlines)
-  let boundary =
-    #/(?i)[)\]}>,;|](?=[(\[{"'‘“«]?https?:[\/\\]{2}|<)/#
-    .matchingSemantics(.unicodeScalar)
   let emoji =
     #/(?i)(https?:[\/\\]{2}\S*)|([0-9\#*]\u{FE0F}?\u{20E3}|\u{2139}\u{FE0F})|[\u{200C}\u{200D}\u{FE00}-\u{FE0F}]/#
     .matchingSemantics(.unicodeScalar)
   let label = String(String.UnicodeScalarView(visible))
-    .replacing(boundary) { isDestination ? "\($0.output)" : "\($0.output) " }
     .replacing(emoji) { $0.output.1 ?? ($0.output.2 == nil ? "" : "•") }
     .trimmingCharacters(in: .whitespacesAndNewlines)
   // The other alternatives pass over other runs of text, such as an email address or a file path.
@@ -77,9 +68,21 @@ private func labelAddresses(_ text: String, href: String) -> [String] {
     #/(?i)(?<full>https?:[\/\\]{2}(?:(?:[^\s\/\\?\#]*@)?\[[0-9a-f:.]+\](?::[0-9]+)?(?:[\/\\?\#]\S*)?|\S*[\p{L}\p{M}\p{N}\/\\]))|"(?:[^"\\]|\\.){1,64}"@[\p{L}\p{M}\p{N}.\-]+|(?<host>(?:[\p{L}\p{N}\-]+\.)+(?:\p{L}{2,}|xn--[0-9a-z\-]+)|[0-9]{1,3}(?:\.[0-9]{1,3}){3}|\[(?=[0-9a-f:.]*::|(?:[0-9a-f]*:){6})[0-9a-f:.]+\])(?!\.?[\p{L}\p{M}\p{N}@_\-]|[!$%&'’*+=\^`{|}~][^\s@]{0,64}@)(?<tail>(?::[0-9]+)?(?:[\/\\]\S*|[?\#]\S+)?)|[\/\\]{2,}|\.{0,2}[\/\\]\S*|[\p{L}\p{M}\p{N}@_+%\-][\p{L}\p{M}\p{N}@._+%&'’\-]*(?:[\/\\]\S*)?/#
     .matchingSemantics(.unicodeScalar)
   // Punctuation around an address, as in "(bank.zip)", is not another word.
-  let matches = label.matches(of: address)
   let word = #/[\p{L}\p{N}]/#.matchingSemantics(.unicodeScalar)
-  let alone = matches.count { $0.output.0.contains(word) } == 1
+  let alone = label.matches(of: address).count { $0.output.0.contains(word) } == 1
+  // A closing mark or separator directly before a scheme or "<" ends an address, as in
+  // "<https://a.example/b>,<c.example>", but not in a run that starts the destination, whose query
+  // can hold other addresses.
+  let scheme = #/(?i)https?:\/\//#
+  let destination = href.trimmingPrefix(scheme)
+  let boundary =
+    #/(?i)[)\]}>,;|](?=[(\[{"'‘“«]?https?:[\/\\]{2}|<)/#
+    .matchingSemantics(.unicodeScalar)
+  let divided = label.replacing(address) { match in
+    let run = match.output.0
+    return destination.hasPrefix(run.trimmingPrefix(scheme))
+      ? run : run.replacing(boundary) { "\($0.output) " }
+  }
   // Compiling these for each address would hold the reader for seconds on a long label.
   let fileName =
     #/(?i).*\.(?:pdf|docx?|xlsx?|pptx?|odt|ods|odp|rtf|txt|csv|pages|numbers|key|epub|ics|vcf|eml|log|rar|tar|gz|tgz|iso|dmg|pkg|exe|msi|apk|ipa|jpe?g|png|gif|svg|webp|heic|tiff?|bmp|psd|dwg|avi|mkv|wav|aac|flac|webm|html?|css|jsx?|tsx?|json|xml|ya?ml|sql|php|rb|swift)/#
@@ -97,7 +100,7 @@ private func labelAddresses(_ text: String, href: String) -> [String] {
       || tail.isEmpty && host.wholeMatch(of: dottedNumber) != nil
       || host.contains(missingSpace)
   }
-  return matches.compactMap { match in
+  return divided.matches(of: address).compactMap { match in
     if let full = match.full { return String(full) }
     guard let host = match.host, let tail = match.tail, !isWording(host, tail: tail) else {
       return nil

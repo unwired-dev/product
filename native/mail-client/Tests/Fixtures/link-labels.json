@@ -508,5 +508,40 @@
     "href": "https://api.example/?in=('https://shop.example','https://bank.example')",
     "label": "https://api.example/?in=('https://shop.example','https://bank.example')",
     "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "[bank.zip/login](https://shop.example/)",
+    "differs": true
+  },
+  {
+    "href": "https://api.example/Users?$filter=endswith(url,'https://bank.example')",
+    "label": "Open https://api.example/Users?$filter=endswith(url,'https://bank.example')",
+    "differs": false
+  },
+  {
+    "href": "https://api.example/Users?$filter=endswith(url,'https://bank.example')",
+    "label": "<https://api.example/Users?$filter=endswith(url,'https://bank.example')>",
+    "differs": false
+  },
+  {
+    "href": "https://api.example/Users?$filter=endswith(url,'https://bank.example')",
+    "label": "Open https://api.example/Users?$filter=endswith(url,'https://bank.example'),https://bank.example/b",
+    "differs": true
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Compare <https://shop.example>,<https://shop.example/b>",
+    "differs": false
+  },
+  {
+    "href": "https://evil.example/?u=https://shop.example/a,https://bank.example/b",
+    "label": "https://shop.example/a,https://bank.example/b",
+    "differs": true
+  },
+  {
+    "href": "https://api.example/Users?$filter=endswith(url,'https://bank.example')",
+    "label": "Open api.example/Users?$filter=endswith(url,'https://bank.example')",
+    "differs": false
   }
 ]
