@@ -198,6 +198,41 @@ import Testing
     #expect(try await previews(worker) == ["Hidden 2", "Hidden 1"])
   }
 
+  @Test(.hangLimit) func anOpenUsesTextThatCouldNotBeKept() async throws {
+    let gmail = Gmail(count: 1)
+    let worker = worker(gmail)
+    await gmail.fillCache(true)
+    try await worker.refresh(allowBackfill: { false })
+    let inbox = try await worker.open(profile: "personal")
+    let row = try #require(try await snapshot(inbox).rows.first)
+    let gate = await gmail.holdBody("1")
+    let step = Task { try await worker.prefetchStep() }
+    await gate.entered()
+    let open = Task { try await worker.reader(row, in: inbox).plainText }
+    try await waitUntil { await worker.opening["1"] != nil }
+    gate.open()
+    #expect(try await open.value == "Invoice 1")
+    #expect(try await !step.value)
+    #expect(await gmail.bodiesRead == ["1"])
+  }
+
+  @Test(.hangLimit) func textsReadAheadAreListedTogether() async throws {
+    let gmail = Gmail(count: 45)
+    for id in 1...45 { await gmail.preview("\(id)", as: "Hidden") }
+    // Equally new messages go by their ID.
+    await gmail.received("44", at: 60)
+    await gmail.received("45", at: 60)
+    let worker = worker(gmail)
+    try await worker.refresh(allowBackfill: { false })
+    _ = try await worker.open(profile: "personal")
+    let before = await worker.latest.publication
+    while try await worker.prefetchStep() {}
+    // Twice on the way, and once at the end.
+    #expect(await worker.latest.publication == before + 3)
+    #expect(await gmail.bodiesRead.count == 45)
+    #expect(await gmail.bodiesRead.prefix(2) == ["44", "45"])
+  }
+
   @Test(.hangLimit) func theSelectionKeepsTheTimeOfItsSynchronization() async throws {
     let gmail = Gmail(count: 1)
     // The message is one second from being 30 days old.
@@ -252,6 +287,46 @@ import Testing
     await retry.value
     try await waitUntil { await gmail.pages.last == 400 }
     #expect(await worker.reportedFailure == nil)
+  }
+
+  @Test(.hangLimit) @MainActor func tryAgainRestartsAnExpiredHistoryWhileBodiesAreRead()
+    async throws
+  {
+    let gmail = Gmail(count: 450)
+    let worker = worker(gmail)
+    try await worker.refresh(allowBackfill: { false })
+    try await worker.backfillStep()
+    await gmail.expireToken()
+    let gate = await gmail.holdBody("450")
+    let runtime = runtime(worker)
+    defer {
+      runtime.retire()
+      gate.open()
+    }
+    await runtime.takeOver()
+    await gate.entered()
+    #expect(await worker.paused)
+    let retry = Task { await runtime.retry(worker.scope.connection.id) }
+    try await waitUntil { await worker.reads.requests != nil }
+    gate.open()
+    await retry.value
+    try await waitUntil { await gmail.pages.last == 400 }
+    #expect(await !worker.paused)
+  }
+
+  @Test(.hangLimit) @MainActor func aRefusedPushStartsNoHistory() async throws {
+    let gmail = Gmail(count: 450)
+    let worker = worker(gmail)
+    try await worker.refresh(allowBackfill: { false })
+    let pages = await gmail.pages
+    let runtime = runtime(worker)
+    defer { runtime.retire() }
+    runtime.startDelivery()
+    await gmail.failLabels(.init(status: 401, body: ""))
+    #expect(await runtime.handleWake(.push("hint")) != .synchronized)
+    // The fixed sleep only shows that nothing changes.
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(await gmail.pages == pages)
   }
 
   @Test(.hangLimit) @MainActor func theRuntimeReadsNewMailAfterAPush() async throws {

@@ -788,7 +788,9 @@ The steps end until the next synchronization when no message is left or a read f
 sign-in and Gmail's usage limit are shown and pause the mailbox as for any other request. Any other
 failure is not shown, and the row keeps the provider's preview. A message that failed goes after the
 others and is given up after three failures until the app restarts. Text read this way is saved with
-the mailbox once, when the steps end, or with an earlier commit.
+the mailbox once, when the steps end, or with an earlier commit. The open lists show it after every
+20 messages and at the end, because a search or folder window asks Unwired's server about this
+device each time it reads its mail again.
 
 #### Saved history and sync status
 

@@ -142,9 +142,9 @@ public actor MailboxWorker {
   var bodiesDue: Int64?
   // The messages being opened, which nothing reads ahead.
   var opening = [String: Int]()
-  var prefetching: (id: String, task: Task<Void, any Error>)?
-  // Whether bodies were read since the last commit that `endPrefetch` made.
-  var prefetched = false
+  var prefetching: (id: String, task: Task<(body: CachedBody, saved: Bool), any Error>)?
+  // The bodies read since the last commit that `endPrefetch` made.
+  var prefetched = 0
   var failedBodies = [String: Int]()
   // The previews taken from read messages, until a commit had the chance to save them.
   private var previews = [String: String]()
@@ -310,7 +310,7 @@ public actor MailboxWorker {
       }
     }
   }
-  private var paused = false {
+  private(set) var paused = false {
     didSet { if !paused { backfillFailure = nil } }
   }
   private var refreshing = false
@@ -708,14 +708,19 @@ public actor MailboxWorker {
     let earlier = readerPreview(message.id)
     guard earlier != preview else { return }
     previews[message.id] = preview
-    guard preview != earlier ?? message.preview, let published else { return }
-    // No revision of its own: that would withdraw search rows from the reader that just opened.
-    // Every synchronization commits, and saves it.
+    // Texts read ahead are listed several at a time.
+    guard !ahead, preview != earlier ?? message.preview else { return }
+    publishPreviews()
+    for changed in bodyObservers.values { changed() }
+  }
+
+  /// No revision of its own: that would withdraw search rows from the reader that just opened.
+  /// Every synchronization commits, and saves the previews.
+  func publishPreviews() {
+    guard let published else { return }
     publish(
       published, revision: MailboxRevision(scope: scope, number: latest.revision),
       cacheOnly: latest.cacheOnly)
-    // Searches hear of all the bodies read ahead together, at the end.
-    if !ahead { for changed in bodyObservers.values { changed() } }
   }
 
   /// Saves what no synchronization saved while a window was open.

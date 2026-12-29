@@ -116,6 +116,8 @@
                  {name:'List-Unsubscribe',value:'<mailto:unsubscribe@example.org>'}]})
               graph.deliver({subject:'Transient',folder:'archive'})
             }
+            if (command === 'huge') graph.deliver({subject:'Huge',
+              body:{contentType:'text',content:'x'.repeat(256 * 1024 + 1)}})
             if (command === 'expire') {graph.expireDelta(); graph.deliver({subject:'Arrival'})}
             if (command === 'unsent') {
               graph.deliver({subject:'Unsent',preview:'Provider text',isDraft:true,
@@ -272,7 +274,7 @@
     func body(id: String, readOnly: Bool) -> String? { bodies[id] }
 
     @discardableResult func cache(
-      _ document: String, id: String, prefetched: Bool = false, protectedIDs: [String],
+      _ document: String, id: String, preflight: Bool = true, protectedIDs: [String],
       revision: MailboxRevision
     ) throws(MailboxFailure) -> Bool {
       guard revision.number == self.revision else { throw .conflict }
@@ -539,6 +541,26 @@
     let photo = try #require(rows.first { $0.message.subject == "Photo" })
     #expect(try await worker.reader(photo, in: inbox).rich?.inlineImages[0] != nil)
     #expect(await store.fileReads == 1)
+  }
+
+  @Test(.hangLimit) func graphTextOverTheLimitKeepsItsPreview() async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    try await store.command("huge")
+    let seeding = MailboxWorker(mailbox: store, profile: "personal")
+    try await seeding.refresh(allowBackfill: { false })
+    let received = try #require(
+      try await snapshot(seeding.open(profile: "personal")).rows.first
+    ).message.receivedAt
+    let newest = try Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(received)
+    let now = Int64(newest.timeIntervalSince1970 * 1000)
+    let worker = MailboxWorker(mailbox: store, profile: "personal", now: { now })
+    try await worker.refresh(allowBackfill: { false })
+    #expect(try await !worker.prefetchStep())
+    let huge = try #require(try await snapshot(worker.open(profile: "personal")).rows.first)
+    #expect(huge.message.subject == "Huge")
+    #expect(!huge.preview.isEmpty && huge.preview == huge.message.preview)
+    #expect(await store.body(id: huge.message.id, readOnly: true) == nil)
   }
 
   @Test(.hangLimit) func graphCalendarFailureKeepsInlineImageAndRetries() async throws {

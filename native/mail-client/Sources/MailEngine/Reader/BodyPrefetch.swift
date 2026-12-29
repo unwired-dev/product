@@ -22,7 +22,8 @@ extension MailboxWorker {
     // One message that cannot be read must not keep holding up the others.
     guard
       let next = unread.min(by: {
-        failedBodies[$0.id, default: 0] < failedBodies[$1.id, default: 0]
+        (failedBodies[$0.id, default: 0], $1.receivedAt, $0.id)
+          < (failedBodies[$1.id, default: 0], $0.receivedAt, $1.id)
       })
     else {
       await endPrefetch()
@@ -32,7 +33,9 @@ extension MailboxWorker {
       try await BodyReads.shared.load(scope, speculative: true) {
         try await self.prefetch(next, at: instant, in: store)
       }
-      prefetched = true
+      prefetched += 1
+      // An open search or folder reads its mail again, and so asks Unwired's server, each time.
+      if prefetched.isMultiple(of: 20) { publishPreviews() }
       return true
     } catch {
       try Task.checkCancellation()
@@ -55,16 +58,17 @@ extension MailboxWorker {
     let task = Task { try await readAhead(message, at: instant, in: store) }
     prefetching = (message.id, task)
     defer { prefetching = nil }
-    try await withTaskCancellationHandler {
+    let read = try await withTaskCancellationHandler {
       try await task.value
     } onCancel: {
       task.cancel()
     }
+    guard read.saved else { throw MailboxFailure.unavailable }
   }
 
   private func readAhead(
     _ message: InboxMessage, at instant: Int64, in store: any WritableBodyStore
-  ) async throws {
+  ) async throws -> (body: CachedBody, saved: Bool) {
     let saved = CachedBody.decode(
       try await (mailbox as? any MailExportSource)?.exportBody(id: message.id), id: message.id)
     let body: CachedBody
@@ -78,14 +82,21 @@ extension MailboxWorker {
       body = try await gmailRead { try await $0.text(message) }
     }
     let shown = try await body.presentation().body
-    var kept = saved != nil || (shown.rich == nil && shown.plainText.isEmpty)
+    let empty = shown.rich == nil && shown.plainText.isEmpty
+    // Text over the size limit is not shown, but is not empty text.
+    if empty, [body.text, body.html].contains(where: { ($0?.utf8.count ?? 0) > 256 * 1024 }) {
+      throw MailboxFailure.unavailable
+    }
+    var kept = saved != nil || empty
     var current = published.map { (state: $0, revision: latest.revision, latest.cacheOnly) }
     while !kept {
       try Task.checkCancellation()
-      guard let (state, revision, cacheOnly) = current, !cacheOnly else { return }
+      guard let (state, revision, cacheOnly) = current, !cacheOnly else { return (body, true) }
       let admission = bodyAdmission(state, revision, instant)
-      guard admission.recent.contains(where: message.identifies) else { return }
-      kept = try await admission.save(body, prefetched: true, in: store)
+      guard admission.recent.contains(where: message.identifies) else { return (body, true) }
+      do {
+        kept = try await admission.save(body, ahead: true, in: store)
+      } catch MailboxFailure.unavailable { return (body, false) }
       if !kept {
         // Another save came first, and may not be published yet.
         let (base, state) = try await read()
@@ -94,6 +105,7 @@ extension MailboxWorker {
     }
     try Task.checkCancellation()
     adoptPreview(shown, of: message, ahead: true)
+    return (body, true)
   }
 
   private func bodyAdmission(_ state: InboxState, _ revision: Int, _ instant: Int64)
@@ -107,8 +119,8 @@ extension MailboxWorker {
 
   private func endPrefetch() async {
     bodiesDue = nil
-    guard prefetched else { return }
-    prefetched = false
+    guard prefetched > 0 else { return }
+    prefetched = 0
     // A failed save is made up for by the next commit, or from the saved bodies after a relaunch.
     try? await update { _ in }
     bodiesChanged()

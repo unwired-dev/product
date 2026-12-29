@@ -66,10 +66,10 @@ public protocol CachedBodyStore: MailboxStore {
 }
 
 public protocol WritableBodyStore: CachedBodyStore {
-  /// False when the body does not fit beside the protected ones. A `prefetched` body outlasts
-  /// opened ones once neither is protected, and is saved without asking Unwired's server.
+  /// False when the body does not fit beside the protected ones. Without `preflight`, it is saved
+  /// without asking Unwired's server about this device.
   @discardableResult func cache(
-    _ document: String, id: String, prefetched: Bool, protectedIDs: [String],
+    _ document: String, id: String, preflight: Bool, protectedIDs: [String],
     revision: MailboxRevision
   ) async throws(MailboxFailure) -> Bool
 }

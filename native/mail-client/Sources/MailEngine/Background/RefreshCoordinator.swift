@@ -302,7 +302,7 @@ import Synchronization
       if outcome != .synchronized { result = outcome }
     }
     // A poll restarts this after the other wakes.
-    if case .push(let hint) = wake, active, !retired,
+    if case .push(let hint) = wake, result == .synchronized, active, !retired,
       let worker = all.first(where: { $0.scope.connection.id == route(hint) })
     {
       observe(worker, [.backfill(worker.scope.connection.id)])
@@ -481,6 +481,8 @@ import Synchronization
             do {
               history = try await worker.backfillStep()
               conflicts = 0
+              // An expired page also waits for Try Again.
+              if !history, await worker.paused { self?.stoppedHistory.insert(.backfill(id)) }
             } catch MailboxFailure.conflict { throw MailboxFailure.conflict } catch {
               history = false
               if !Task.isCancelled { self?.stoppedHistory.insert(.backfill(id)) }

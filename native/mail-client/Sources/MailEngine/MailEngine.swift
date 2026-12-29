@@ -83,18 +83,18 @@ struct BodyAdmission: Sendable {
     }
   }
 
-  /// False when another commit came first. A `prefetched` body that does not fit is a failure.
+  /// False when another commit came first. A body read `ahead` that does not fit is a failure.
   @discardableResult
-  func save(_ body: CachedBody, prefetched: Bool = false, in store: any WritableBodyStore)
+  func save(_ body: CachedBody, ahead: Bool = false, in store: any WritableBodyStore)
     async throws -> Bool
   {
     let data = try JSONEncoder().encode(body)
     try Task.checkCancellation()
     do {
       let fits = try await store.cache(
-        String(decoding: data, as: UTF8.self), id: body.id, prefetched: prefetched,
+        String(decoding: data, as: UTF8.self), id: body.id, preflight: !ahead,
         protectedIDs: recent.map(\.id), revision: revision)
-      guard fits || !prefetched else { throw MailboxFailure.unavailable }
+      guard fits || !ahead else { throw MailboxFailure.unavailable }
       await changed()
       return true
     } catch MailboxFailure.conflict {
@@ -153,14 +153,15 @@ extension MailboxWorker {
     guard graph == nil || GraphReader.valid(id) else { throw MailboxFailure.invalidated }
     opening[id, default: 0] += 1
     defer { opening[id] = opening[id].flatMap { $0 > 1 ? $0 - 1 : nil } }
+    var ahead: CachedBody?
     if let prefetching, prefetching.id == id {
-      // Its text is saved then. What it left out is read below.
-      _ = await prefetching.task.result
+      // Its text needs no second download, even if it was not saved. What it left out is read below.
+      ahead = try? await prefetching.task.value.body
       try Task.checkCancellation()
       try validate(row, in: inbox)
     }
     let downloads = await reads.endedDownloads
-    let cached = try await cachedBody(id)
+    let cached = try await cachedBody(id) ?? ahead
     try Task.checkCancellation()
     try validate(row, in: inbox)
     let saved = try await cached?.presentation()
