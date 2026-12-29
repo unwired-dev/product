@@ -217,6 +217,7 @@ import UniformTypeIdentifiers
     #else
       opening = compact ? .sheet : (session.value.response == nil ? .card : .dock)
     #endif
+    session.collectText = { [weak self] in self?.collectText() ?? true }
     if let assistance {
       session.connect(assistance) { [weak self] in self?.currentEditor == true }
     }
@@ -324,6 +325,14 @@ import UniformTypeIdentifiers
     var next = value
     next.updatedAt = Date.now.timeIntervalSince1970 * 1000
     try session.edit(next)
+  }
+
+  /// Takes the input that the Draft does not have yet. Returns whether the Draft has all of it now.
+  @discardableResult func collectText() -> Bool {
+    // Text that the Draft already has must not clear the composer's notice.
+    guard !editor.text.utf8.elementsEqual(draft.body.text.utf8) else { return true }
+    guard let text = editor.finalText else { return false }
+    return edit { $0.body = try $0.body.editing(text) }
   }
 
   @discardableResult
