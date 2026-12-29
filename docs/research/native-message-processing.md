@@ -146,6 +146,8 @@ Compare again before recording new output. Swift differs in these cases:
   text instead of a page of empty boxes. This applies to 23 inputs.
 - A layout over the work limits, such as a table with a million columns in a
   fixed-width box, shows as the message's visible text, without links.
+  When the limit is reached while finding collapsed columns, text in the
+  collapsed columns not yet checked shows too, so the message is not lost.
 - A `mailto:` link without a recipient, such as `mailto:?subject=News`, shows as
   plain text, as it did before #4749.
 - A link or image whose host is invalid, such as `:443:443`, is dropped, and so
