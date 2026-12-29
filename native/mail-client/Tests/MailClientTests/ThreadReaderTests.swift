@@ -1496,6 +1496,32 @@
       #expect(message.readings == 2 && message.body?.rich != nil)
     }
 
+    // The mailbox goes offline and comes back without a change, so nothing reads the message again.
+    @Test(.hangLimit) @MainActor func aLinkIsForgottenWhileItsMailboxIsOffline() async throws {
+      let server = IMAPFixture(account: UUID().uuidString)
+      let html = "<a href='https://shop.example/'>Shop</a>"
+      let source = ICloudSource(
+        server, bytes: Data("Content-Type: text/html\r\n\r\n\(html)".utf8))
+      let worker = MailboxWorker(mailbox: source, profile: "personal")
+      try await worker.refresh()
+      let model = InboxModel(workers: [worker])
+      model.transfer = { ImageServer(image: Data()) }
+      let observing = Task { await model.observe(profile: "personal", query: "status") }
+      defer { observing.cancel() }
+      try await waitUntil { model.snapshot?.rows.isEmpty == false }
+      model.select(try #require(model.snapshot?.rows.first).id)
+      let message = model.thread[0]
+      model.approach(message, to: .visible)
+      try await waitUntil { message.presentation != nil }
+      let rich = try #require(message.body?.rich)
+      #expect(await message.links.inspect(0, in: rich) != nil)
+
+      await server.useCache(true)
+      #expect(await message.links.inspect(0, in: rich) == nil)
+      await server.useCache(false)
+      #expect(await message.links.inspect(0, in: rich)?.destination == "https://shop.example/")
+    }
+
     @MainActor private func linked(_ message: ThreadMessage) -> some View {
       Color.clear.modifier(LinkDetails(choice: message.links, catalog: .init()))
     }

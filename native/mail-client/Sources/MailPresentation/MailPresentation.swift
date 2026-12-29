@@ -603,7 +603,7 @@ import Observation
     }
     // Trying the reader again keeps its opening, which may have marked the message already.
     if opening?.id != id { open(id) }
-    let message = again ? open! : ThreadMessage(row)
+    let message = again ? open! : ThreadMessage(row, in: self)
     if !again {
       open = message
       thread = [message]
@@ -709,6 +709,13 @@ import Observation
       readOpened()
       followThread()
     }
+  }
+
+  /// Whether the message is about to be read again, because its mailbox changed.
+  func expectsReading(_ message: ThreadMessage) async -> Bool {
+    if message.turn != nil { return true }
+    guard let window, let row = message === open ? selected : message.row else { return false }
+    return await window.refreshIfSuperseded(row)
   }
 
   /// Try Again also takes its turn, ahead of the bodies away from the screen.
@@ -861,7 +868,7 @@ import Observation
   private func show(_ rows: [MailboxProjection.Row], around open: ThreadMessage) {
     let known = Dictionary(uniqueKeysWithValues: thread.map { ($0.id, $0) })
     var next = rows.map { row in
-      guard let message = known[row.id] else { return ThreadMessage(row) }
+      guard let message = known[row.id] else { return ThreadMessage(row, in: self) }
       message.row = row
       // A body read already never changes, but its actions belong to one mailbox revision. Away
       // from the screen they wait until the message comes near again.
@@ -1266,10 +1273,11 @@ import Observation
   /// Tells documents that show different images apart.
   private(set) var admissions = 0
 
-  fileprivate init(_ row: MailboxProjection.Row) {
+  fileprivate init(_ row: MailboxProjection.Row, in model: InboxModel) {
     id = row.id
     self.row = row
     links.message = self
+    links.model = model
   }
 
   fileprivate var needsReading: Bool { outdated || body == nil && !failed }

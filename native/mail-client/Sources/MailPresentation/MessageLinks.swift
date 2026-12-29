@@ -128,6 +128,7 @@ extension EnvironmentValues {
   }
 
   @ObservationIgnored weak var message: ThreadMessage?
+  @ObservationIgnored weak var model: InboxModel?
   #if os(macOS)
     /// The window that the alert belongs to.
     @ObservationIgnored fileprivate weak var window: NSWindow?
@@ -191,8 +192,11 @@ extension EnvironmentValues {
       } catch MailboxFailure.conflict where conflicts < 3 {
         // A commit overtook the check.
         conflicts += 1
-      } catch MailboxFailure.invalidated where message.row.readerRevision != nil {
-        // After a mailbox change, the reader first follows the message to its new row.
+      } catch MailboxFailure.invalidated {
+        // After a mailbox change, the reader first follows the message to its new row. A mailbox
+        // that went offline without a change brings no new reading to wait for.
+        guard await model?.expectsReading(message) == true || message.readings != readings
+        else { return nil }
         let followed = Observations { [weak self, weak message] in
           message?.readings != readings || message?.presentation !== reader
             || message?.stale == true || self?.departures != departure
