@@ -230,6 +230,8 @@
     public var showProfiles: (CGRect) -> Void = { _ in }
     public var settings: () -> Void = {}
     public var manageProfiles: () -> Void = {}
+    /// Asks a refused mailbox's provider for its permission, or the person for its password.
+    public var signIn: ((MailboxScope.Connection.ID) -> Void)?
     public var moveTo: () -> Void = {}
     public var zoom: Int? {
       get { model.messageZoom?.percent }

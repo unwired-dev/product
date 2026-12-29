@@ -132,6 +132,12 @@ extension [SyncRow] {
 
   /// Those that the capsule's Try Again asks: not one that waits for a time that Gmail named.
   var retryable: [SyncRow] { filter { $0.coverage.failing && !$0.coverage.waitsForGmail } }
+
+  /// The accounts that need attention, if all of them wait for sign-in or a new password.
+  var refused: [SyncRow]? {
+    let failing = filter(\.coverage.failing)
+    return !failing.isEmpty && failing.allSatisfy { $0.sync == .refused } ? failing : nil
+  }
 }
 
 extension InboxModel {
@@ -150,18 +156,25 @@ extension InboxModel {
   }
 }
 
-/// Side by side, or stacked at the accessibility text sizes.
+/// Side by side, or stacked at the accessibility text sizes and, with `fits`, when the content is
+/// too wide for one line.
 private struct SyncBeside<Content: View>: View {
   let spacing: CGFloat
+  var fits = false
   @ViewBuilder let content: Content
   @Environment(\.dynamicTypeSize) private var type
 
   var body: some View {
-    let layout =
-      type.isAccessibilitySize
-      ? AnyLayout(VStackLayout(alignment: .leading, spacing: MailSpacing.xs))
-      : AnyLayout(HStackLayout(spacing: spacing))
-    layout { content }
+    let beside = AnyLayout(HStackLayout(spacing: spacing))
+    let stacked = AnyLayout(VStackLayout(alignment: .leading, spacing: MailSpacing.xs))
+    if fits, !type.isAccessibilitySize {
+      ViewThatFits(in: .horizontal) {
+        beside { content }
+        stacked { content }
+      }
+    } else {
+      (type.isAccessibilitySize ? stacked : beside) { content }
+    }
   }
 }
 
@@ -204,11 +217,13 @@ private struct SyncWarning: View {
   }
 }
 
-/// The capsule's content: progress, a failure with Try Again, or Gmail's pause.
+/// The capsule's content: progress, a failure with its action, or Gmail's pause.
 struct SyncCapsuleContent: View {
   let said: SyncSummary
   let catalog: InterfaceCatalog
   let tryAgain: (() -> Void)?
+  /// Takes the place of Try Again, which cannot help while every failure is a refusal.
+  var signIn: (() -> Void)?
   let showDetails: () -> Void
   @Environment(\.colorScheme) private var scheme
   @Environment(\.dynamicTypeSize) private var type
@@ -248,9 +263,10 @@ struct SyncCapsuleContent: View {
       }
       .accessibilityLabel(said.label)
       .accessibilityHint(catalog.text("syncStatus.showDetails"))
-      if said.kind == .attention, let tryAgain {
-        Button(action: tryAgain) {
-          Text(catalog.text("syncStatus.tryAgain")).fontWeight(.semibold)
+      if said.kind == .attention, let action = signIn ?? tryAgain {
+        Button(action: action) {
+          Text(catalog.text(signIn == nil ? "syncStatus.tryAgain" : "mailboxes.signIn"))
+            .fontWeight(.semibold)
             .foregroundStyle(colors.ink).frame(minHeight: SyncTarget.height).contentShape(.rect)
         }
         .padding(.vertical, type.isAccessibilitySize ? MailSpacing.xs : -SyncTarget.height / 2)
@@ -279,6 +295,14 @@ struct SyncDetails: View {
   static func paused(_ rows: [SyncRow]) -> Bool { rows.contains(where: \.paused) }
 
   private var sheet: Bool { done != nil }
+  /// The Mac's narrow popover would break an address beside the long sign-in actions.
+  private var fits: Bool {
+    #if os(macOS)
+      true
+    #else
+      false
+    #endif
+  }
   private var paused: Bool { Self.paused(rows) }
   private var colors: MailColors { MailColors(scheme: scheme) }
 
@@ -366,7 +390,7 @@ struct SyncDetails: View {
       paused ? catalog.clock($0) : catalog.updated($0, now: now)
     }
     return VStack(alignment: .leading, spacing: MailSpacing.xs) {
-      SyncBeside(spacing: 6) {
+      SyncBeside(spacing: 6, fits: fits && row.sync == .refused) {
         HStack(spacing: 6) {
           symbol(row.sync).font(rowFont.weight(.semibold))
           Text(title).font(rowFont.weight(paused ? .semibold : .regular)).syncLine(rowLine)

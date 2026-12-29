@@ -2471,32 +2471,16 @@
     ) {
       imapFailure = nil
       perform(operation) { result in
-        // The first connection reports a refusal as its setup reason instead of throwing.
-        var reason = "failed"
-        var options = [String: String]()
-        var key = "imap.failure."
-        switch result {
-        case .success(.account(let after)) where after.setupReason != nil:
-          reason = after.setupReason ?? reason
-          // Product Sign-In could not be confirmed, so no mail server was contacted.
-          if reason == "unavailable" || reason == "interrupted" {
-            key = "registration.mailboxNeeded."
-            options["provider"] = text("providers." + before.provider.rawValue)
-          }
-        case .success:
+        switch IMAPSignInOutcome(result, provider: before.provider, catalog: catalog) {
+        case .connected:
           addingIMAP = nil
           repairingIMAP = nil
           return true
-        case .failure(SessionFailure.invalidIdentity), .failure(SessionFailure.busy),
-          .failure(SessionFailure.locked):
-          imapFailure = text("registration.setupFailed")
+        case .cancelled: return false
+        case .failed(let message):
+          imapFailure = message
           return false
-        case .failure(let failure): reason = (failure as? SessionFailure)?.rawValue ?? reason
         }
-        if reason == SessionFailure.cancelled.rawValue { return false }
-        let message = text(key + reason, options)
-        imapFailure = message == key + reason ? text("imap.failure.failed") : message
-        return false
       }
     }
 
@@ -2839,27 +2823,9 @@
     @State private var smtpPassword = ""
     private let colors = AccountColors()
 
-    // The app-specific password of these providers signs in to both of their servers.
-    private var onePassword: Bool {
-      switch (repair.setup.host, repair.setup.smtpHost) {
-      case ("imap.mail.me.com", "smtp.mail.me.com"), ("imap.fastmail.com", "smtp.fastmail.com"):
-        true
-      default: false
-      }
-    }
-
-    // Only these providers have a name here, and both require an app-specific password.
-    private var provider: String? {
-      switch repair.setup.host {
-      case "imap.mail.me.com": text("imap.providers.icloud")
-      case "imap.fastmail.com": text("imap.providers.fastmail")
-      default: nil
-      }
-    }
-
     var body: some View {
       let setup = repair.setup
-      FormSheet(title: provider ?? text("imap.providers.other"), regular: regular, busy: busy) {
+      FormSheet(title: repair.title(catalog), regular: regular, busy: busy) {
         Text(text("imap.description")).font(.subheadline).foregroundStyle(colors.secondary)
           .lineHeight(regular ? .multiple(factor: 18.0 / 15) : nil)
           .padding(.horizontal, regular ? 0 : 8).offset(y: regular ? 0 : -2)
@@ -2882,7 +2848,7 @@
               .accessibilityLabel(text("imap.password"))
           }
         }
-        if repair.separateSMTPPassword || !onePassword {
+        if repair.asksForSMTPPassword {
           IMAPGroup(title: "imap.outgoing", regular: regular) {
             FormRow(title: text("imap.password"), regular: regular) {
               SecureField("", text: $smtpPassword, prompt: Text(text("imap.sameAsIncoming")))
@@ -2892,12 +2858,7 @@
         }
         if let failure { IMAPFailure(message: failure, regular: regular) }
         VStack(alignment: .leading, spacing: regular ? 14 : 8) {
-          if let provider { Text(text("imap.appPassword", ["provider": provider])) }
-          Text(text("imap.review", ["host": setup.host, "port": String(setup.port)]))
-          Text(
-            text(
-              "imap.sendingReview." + (setup.startTLS ? "starttls" : "tls"),
-              ["host": setup.smtpHost, "port": String(setup.smtpPort)]))
+          ForEach(repair.notes(catalog), id: \.self) { Text($0) }
         }
         .font(.footnote).lineHeight(.multiple(factor: (regular ? 16 : 18) / 13))
         .foregroundStyle(colors.secondary).padding(.horizontal, regular ? 0 : 16)

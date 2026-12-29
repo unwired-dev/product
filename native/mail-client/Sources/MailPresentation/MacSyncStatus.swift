@@ -21,6 +21,14 @@
     @State private var details = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    private var signIn: (() -> Void)? {
+      guard let signIn = inbox.signIn, let refused = inbox.syncRows.refused else { return nil }
+      return {
+        // Several accounts each have their own action in the details.
+        if refused.count == 1 { signIn(refused[0].id.connection.id) } else { details = true }
+      }
+    }
+
     var body: some View {
       let status = inbox.outgoing?.folder == nil ? inbox.syncSummary : nil
       // The shown sidebar reports Gmail's pause in the capsule's place.
@@ -43,6 +51,7 @@
                 said: said, catalog: inbox.catalog,
                 tryAgain: failing.isEmpty
                   ? nil : { Task { await inbox.model.tryAgain(failing) } },
+                signIn: signIn,
                 showDetails: { details = true })
             }
           }
@@ -121,9 +130,16 @@
     fileprivate func syncDetails(_ inbox: MacInbox, shown: Binding<Bool>, edge: Edge) -> some View {
       popover(isPresented: shown, arrowEdge: edge) {
         let rows = inbox.syncRows
-        SyncDetails(rows: rows, catalog: inbox.catalog) { row in
-          Task { await inbox.model.tryAgain([row]) }
-        }
+        SyncDetails(
+          rows: rows, catalog: inbox.catalog,
+          tryAgain: { row in Task { await inbox.model.tryAgain([row]) } },
+          allowAccess: inbox.signIn.map { signIn in
+            { row in
+              shown.wrappedValue = false
+              signIn(row.id.connection.id)
+            }
+          }
+        )
         .frame(width: SyncDetails.paused(rows) ? 320 : 340)
         .presentationBackground { SyncPanel() }
       }

@@ -113,15 +113,15 @@ import Synchronization
     }
   }
 
-  /// How a saved mailbox can be used now. Synchronizing or sending can find that a mail server no
-  /// longer accepts the password, which the saved access shows only after the next restoration.
+  /// How a saved mailbox can be used now. Synchronizing can find that its provider no longer accepts
+  /// it, and sending that a mail server refuses the password, which the saved access shows only
+  /// after the next restoration.
   public func access(_ mailbox: SessionMailbox) -> SessionMailbox.Access {
-    guard mailbox.consent == nil,
-      let worker = all.first(where: { $0.scope.connection.id == mailbox.id })
+    guard let worker = all.first(where: { $0.scope.connection.id == mailbox.id })
     else { return mailbox.access }
     let refused =
       progress[mailbox.id]?.syncFailure == .authorizationRequired
-      || refusals.needsPassword(worker.scope.connection)
+      || mailbox.consent == nil && refusals.needsPassword(worker.scope.connection)
     return refused ? .authorizationRequired : mailbox.access
   }
 

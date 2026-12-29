@@ -39,7 +39,8 @@ form in a sheet, and **Sign In** connects. **Username** under **Outgoing (SMTP)*
 and password. A mailbox that is already connected is refused before any server is
 contacted, and its saved password stays as it was. When the server refuses the saved
 password, at a start or while the mailbox synchronizes, **Email Accounts** says so on the
-mailbox's row, and **Enter the Password…** opens a form for the new one. The row does the
+mailbox's row, also in the Swift Mac client, and **Enter the Password…** opens a form for the
+new one. The row does the
 same while the Outbox holds a message that the SMTP server refused for its password. A
 message refused before its mailbox got the new password does not count, until the app
 starts again.
