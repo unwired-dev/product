@@ -677,17 +677,19 @@
     let draft = try #require(
       try await snapshot(window).rows.first { $0.message.subject == "Unsent" })
     _ = try await opener.reader(draft, in: window)
-    func saved() async -> CachedBody? {
-      CachedBody.decode(
-        await store.body(id: draft.message.id, readOnly: true), id: draft.message.id)
+    func saved() async throws -> [String: Any] {
+      let body = try #require(await store.body(id: draft.message.id, readOnly: true))
+      return try #require(
+        try JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any])
     }
-    #expect(await saved()?.calendar != nil)
+    #expect(try await saved()["calendar"] != nil)
     try await store.command("sendDetached")
     try await store.command("returnSent")
     let worker = try await recentWorker(store)
     while try await worker.prefetchStep() {}
-    let sent = await saved()
-    #expect(sent?.draft == false && sent?.attachments?.isEmpty == true && sent?.calendar == nil)
+    let sent = try await saved()
+    #expect(sent["draft"] as? Bool == false && sent["calendar"] == nil)
+    #expect((sent["attachments"] as? [Any])?.isEmpty == true)
   }
 
   @Test(.hangLimit) func aFileAddedToADraftIsMissedOffline() async throws {
