@@ -645,6 +645,14 @@ export function receivedAttachments(payload: GmailPart) {
   );
 }
 
+// Whether the provider listed a file or an invitation without its body, so that the received
+// attachments are not all known.
+export const missesAttachments = (payload: GmailPart) =>
+  attachmentLeaves(payload, [0]).some(
+    ({ part }) =>
+      part.body === undefined && (namedOrAttached(part) || calendarType(part)),
+  );
+
 const mimeToken = "[!#$%&'*+.^_`|~0-9A-Za-z-]+";
 
 // A header split at each `;` outside its quoted strings and comments.

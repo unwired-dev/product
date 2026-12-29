@@ -264,7 +264,7 @@ func gmailShowsTheInvitationBesideAnOlderIncompleteCopy(known: Bool) async throw
   let store = Gmail(count: 1)
   let worker = await store.worker()
   try await worker.refresh()
-  let event = [
+  var event = [
     "BEGIN:VCALENDAR", "VERSION:2.0", "METHOD:REQUEST", "BEGIN:VEVENT", "UID:project",
     "DTSTART:20261103T120000Z", "ORGANIZER:mailto:pat@example.org",
     "ATTENDEE:mailto:from@example.org", "END:VEVENT", "END:VCALENDAR",
@@ -299,6 +299,13 @@ func gmailShowsTheInvitationBesideAnOlderIncompleteCopy(known: Bool) async throw
   model.loadAttachments(of: open)
   try await waitUntil { !open.loadingAttachments }
   #expect(open.presentation === second && second !== first)
+  // A calendar that loads but is no valid invitation leaves nothing to answer.
+  event = event.replacing("END:VEVENT", with: "STATUS:CANCELLED\r\nEND:VEVENT")
+  await store.supplyMessage(message(#""data":"\#(Data(event.utf8).base64EncodedString())""#))
+  model.loadAttachments(of: open)
+  try await waitUntil { !open.loadingAttachments }
+  #expect(open.presentation !== second && open.presentation?.invitation == nil)
+  #expect(open.presentation?.unreadableInvitation == true && open.body?.plainText == "Hi")
 }
 
 // #4732: a partial read found a cancellation, but did not replace the incomplete copy. Try Again

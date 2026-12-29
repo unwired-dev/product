@@ -151,6 +151,7 @@ import {
   responseHeadersOf,
   singleReadablePart,
   withinMetadataBudgets,
+  missesAttachments,
 } from './message-body.ts';
 import { readableOnly } from './message-presentation.ts';
 import { messageIdOf } from './outgoing-message.ts';
@@ -2626,7 +2627,9 @@ export function createInboxStore(
         : { calendar: undefined, pending: false, authentication: false };
     const completed: BodyDocument = {
       ...document,
-      ...(pending || payload.attachmentsPending === true
+      ...(pending ||
+      payload.attachmentsPending === true ||
+      missesAttachments(payload)
         ? {}
         : {
             attachments: document.attachments ?? attachmentMetadata(payload),

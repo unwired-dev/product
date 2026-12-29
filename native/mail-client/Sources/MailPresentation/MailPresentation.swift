@@ -718,8 +718,9 @@ import Observation
             if result !== previous { await result.close() }
             return
           }
-          // An invitation that loaded beside files that are still missing comes with its reader.
-          let found = result.invitation != nil && result.invitation != previous?.invitation
+          // An invitation that loaded beside files that are still missing comes with its reader. One
+          // that nobody can answer also retires the card before it.
+          let found = result.calendar != nil && result.calendar != previous?.calendar
           if rereads, !found, let failure = result.attachmentListFailure {
             await result.close()
             guard !Task.isCancelled else { return }

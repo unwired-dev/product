@@ -1,6 +1,8 @@
 import { deflateSync } from 'node:zlib';
 
 import { english } from '@private-email/localization';
+import * as Predicate from 'effect/Predicate';
+import * as Schema from 'effect/Schema';
 
 import type { RegistrationSnapshot } from '../src/registration.ts';
 import type { ResponseKind } from '../src/responses.ts';
@@ -104,15 +106,16 @@ async function reader(
     ReturnType<typeof createSyntheticGmail>['deliver']
   >[0] = {},
   snapshot = connected(),
-  refuseAttachments = false,
+  // Changes what Gmail answers.
+  answered?: (path: string, body: string) => { status: number; body: string },
 ) {
   const gmail = createSyntheticGmail({ address: work.address });
-  if (refuseAttachments) {
+  if (answered !== undefined) {
     const request = gmail.native.gmailRequest;
-    gmail.native.gmailRequest = (path, ...rest) =>
-      path.includes('/attachments/')
-        ? Promise.resolve({ status: 503, body: '{}' })
-        : request(path, ...rest);
+    gmail.native.gmailRequest = async (path, ...rest) => {
+      const { body } = await request(path, ...rest);
+      return answered(path, body);
+    };
   }
   const id = gmail.deliver({
     subject: 'Plans',
@@ -540,36 +543,66 @@ describe('replying to and forwarding a received message', () => {
     }
   });
 
-  it('forwards no message whose files are unknown because its invitation did not load, but replies to it', async () => {
-    expect.hasAssertions();
-    const { id, inbox, start, draft, drafts } = await reader(
-      {
-        content: {
-          text: 'Join us.',
-          attachments: [
-            {
-              filename: 'plan.pdf',
-              mimeType: 'application/pdf',
-              bytes: report,
-            },
-            {
-              filename: 'invite.ics',
-              mimeType: 'text/calendar',
-              bytes: [...Buffer.from('BEGIN:VCALENDAR')],
-            },
-          ],
+  // Leaves out the body of the part with this type, and with `rest` changes it further.
+  const withoutBody =
+    (type: string, rest: Readonly<{ filename?: string }> = {}) =>
+    (_path: string, body: string) => ({
+      status: 200,
+      body: JSON.stringify(
+        Schema.decodeSync(Schema.fromJsonString(Schema.Unknown))(body),
+        (_key, value: unknown) =>
+          Predicate.hasProperty(value, 'mimeType') && value.mimeType === type
+            ? { ...value, ...rest, body: undefined }
+            : value,
+      ),
+    });
+  it.each([
+    [
+      'the invitation is refused',
+      (path: string, body: string) => ({
+        // oxlint-disable-next-line vitest/no-conditional-in-test -- Refuses only the attachments.
+        status: path.includes('/attachments/') ? 503 : 200,
+        body,
+      }),
+    ],
+    [
+      'the invitation has no body',
+      withoutBody('text/calendar', { filename: '' }),
+    ],
+    ['a file has no body', withoutBody('application/pdf')],
+  ])(
+    'replies to a message but does not forward it while %s, so its files are unknown',
+    async (_case, answered) => {
+      expect.hasAssertions();
+      const { id, inbox, start, draft, drafts } = await reader(
+        {
+          content: {
+            text: 'Join us.',
+            attachments: [
+              {
+                filename: 'plan.pdf',
+                mimeType: 'application/pdf',
+                bytes: report,
+              },
+              {
+                filename: 'invite.ics',
+                mimeType: 'text/calendar',
+                bytes: [...Buffer.from('BEGIN:VCALENDAR')],
+              },
+            ],
+          },
         },
-      },
-      connected(),
-      true,
-    );
-    expect(inbox.responseSource(id)).toBeDefined();
-    expect(inbox.messageAttachments(id)).toBeUndefined();
+        connected(),
+        answered,
+      );
+      expect(inbox.responseSource(id)).toBeDefined();
+      expect(inbox.messageAttachments(id)).toBeUndefined();
 
-    await expect(start('forward')).rejects.toThrow('not known');
-    expect(drafts.getSnapshot()).toMatchObject({ drafts: [] });
-    expect(draft(await start('reply')).subject).toBe('Re: Plans');
-  });
+      await expect(start('forward')).rejects.toThrow('not known');
+      expect(drafts.getSnapshot()).toMatchObject({ drafts: [] });
+      expect(draft(await start('reply')).subject).toBe('Re: Plans');
+    },
+  );
 
   it('forwards an attachment already downloading by awaiting that download', async () => {
     expect.hasAssertions();
