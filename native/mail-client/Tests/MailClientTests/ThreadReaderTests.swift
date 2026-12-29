@@ -7,6 +7,7 @@
   import SwiftUI
   import Synchronization
   import Testing
+  import WebKit
 
   // #4680: opening a message also shows the rest of its saved Thread.
   struct ThreadReaderTests {
@@ -1412,7 +1413,30 @@
       try await waitUntil { message.readings == 1 }
       let rich = try #require(message.body?.rich)
 
-      // The message can leave the screen while the link is checked.
+      // The message can leave the screen and come back while the link is checked.
+      let view = WKWebView()
+      let images = RemoteImageHost()
+      images.attach(to: view)
+      defer { images.stop() }
+      let opened = Mutex(0)
+      let open = OpenURLAction { _ in
+        opened.withLock { $0 += 1 }
+        return .handled
+      }
+      message.links.choose(0, in: rich, displaying: images, with: open)
+      await message.links.choosing?.value
+      #expect(opened.withLock { $0 } == 1)
+      await gmail.beforeRead {
+        await MainActor.run {
+          model.approach(message, to: .away)
+          model.approach(message, to: .visible)
+        }
+      }
+      message.links.choose(0, in: rich, displaying: images, with: open)
+      await message.links.choosing?.value
+      #expect(opened.withLock { $0 } == 1)
+
+      // It can also stay away.
       await gmail.beforeRead { await MainActor.run { model.approach(message, to: .away) } }
       #expect(await message.links.inspect(0, in: rich) == nil)
       #expect(!message.near && message.presentation != nil)

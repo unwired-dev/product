@@ -1525,10 +1525,11 @@ In the Swift clients only a flagged link asks, by decision 8 of
 [ADR 0077](adr/0077-remove-friction-that-privacy-does-not-require.md); any other
 link opens directly. The Mac shows the exact destination in a help tag, and iPad
 in the same tag under a pointer. Touching and holding a link on iPhone and iPad
-shows it above **Open Link** and **Copy Link**. The check reads the label as the screen shows it, so the description
-that stands in for an inline image withheld by the shared image limit counts as
-link text. A link whose only content is such an image without a description shows
-nothing, so it takes none of the 200 places.
+shows it above **Open Link** and **Copy Link**. The check reads the label as the
+screen shows it, so the description that stands in for an inline image withheld
+by the shared image limit counts as link text. A link whose only content is such
+an image without a description shows nothing, so it takes none of the 200 places.
+VoiceOver reads a link of shown images without a description as **Open Link**.
 
 **Remote Message Content** stays blocked without authorized retrieval. Preserve
 image descriptions and non-loading placeholders and visibly explain that images

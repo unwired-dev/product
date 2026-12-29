@@ -139,13 +139,39 @@ import WebKit
     view.loadHTMLString(rich.document, baseURL: nil)
     var finished = loaded.done.stream.makeAsyncIterator()
     _ = await finished.next()
-    await links.offer(rich)
+    await links.offer(rich, naming: "Open Link")
     let page = try await view.callAsyncJavaScript(
       "return [document.querySelector('a').href, document.documentElement.outerHTML]",
       contentWorld: .defaultClient)
     let found = try #require(page as? [String])
     #expect(MessageLinks.index(in: URL(string: found[0])) == 0)
     #expect(!found[1].contains("shop.example") && !found[1].contains("title="))
+  }
+
+  @Test(.hangLimit) @MainActor
+  func aLinkOfImagesWithoutADescriptionHasAName() async throws {
+    let link = "<a href='https://shop.example/'>"
+    let image = ReaderImage(
+      source: "data:image/png;base64,AA==", width: 8, height: 8, bytes: 1)
+    let rich = try #require(
+      await readerBody(
+        html: "\(link)<img src='cid:a'></a>\(link)<img src='cid:a' alt='Shop'></a>\(link)Shop</a>",
+        text: nil, inline: { _ in image }
+      ).rich)
+    let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 340, height: 320))
+    let links = MessageLinks()
+    links.attach(to: view)
+    defer { links.stop() }
+    let loaded = Loaded()
+    view.navigationDelegate = loaded
+    view.loadHTMLString(rich.document, baseURL: nil)
+    var finished = loaded.done.stream.makeAsyncIterator()
+    _ = await finished.next()
+    await links.offer(rich, naming: "Open Link")
+    let names = try await view.callAsyncJavaScript(
+      "return [...document.querySelectorAll('a')].map((link) => link.ariaLabel ?? '')",
+      contentWorld: .defaultClient)
+    #expect(names as? [String] == ["Open Link", "", ""])
   }
 
   @Test(.hangLimit) @MainActor
@@ -168,7 +194,7 @@ import WebKit
     view.loadHTMLString(withheld.document, baseURL: nil)
     var finished = loaded.done.stream.makeAsyncIterator()
     _ = await finished.next()
-    await links.offer(withheld)
+    await links.offer(withheld, naming: "Open Link")
     let underlined = try await view.callAsyncJavaScript(
       """
       return [...document.body.querySelectorAll('*')].filter((element) =>

@@ -31,8 +31,9 @@ public final class MessageLinks: NSObject, WKScriptMessageHandler {
       forName: Self.handler, contentWorld: .defaultClient)
   }
 
-  /// Call once the document has loaded.
-  public func offer(_ rich: ReaderBody.Rich) async {
+  /// Call once the document has loaded. The name is for a link that shows only images without a
+  /// description. VoiceOver would read the app's own address instead.
+  public func offer(_ rich: ReaderBody.Rich, naming unnamed: String) async {
     guard !rich.linkRuns.isEmpty else { return }
     _ = try? await view?.callAsyncJavaScript(
       """
@@ -41,6 +42,11 @@ public final class MessageLinks: NSObject, WKScriptMessageHandler {
           link.href = address + link.dataset.link;
           // Dragging would hand out the app's own address.
           link.draggable = false;
+          // A small placeholder hides its description, which then names the loaded image.
+          const images = [...link.querySelectorAll('img, [data-remote]')];
+          if (!link.innerText.trim() && !images.some((image) => image.alt || image.textContent)) {
+            link.ariaLabel = unnamed;
+          }
           // The app's help tag names the destination. The sender's own must not stand in for it.
           for (const inner of link.querySelectorAll('[title]')) inner.removeAttribute('title');
           for (let box = link; box; box = box.parentElement) box.removeAttribute('title');
@@ -77,6 +83,7 @@ public final class MessageLinks: NSObject, WKScriptMessageHandler {
       """,
       arguments: [
         "offered": rich.offeredLinks.sorted(), "address": Self.address, "name": Self.handler,
+        "unnamed": unnamed,
       ], contentWorld: .defaultClient)
   }
 
@@ -102,8 +109,8 @@ public final class MessageLinks: NSObject, WKScriptMessageHandler {
 extension EnvironmentValues {
   /// Takes the link that a person chooses in the message's document.
   @Entry public var linkChoice: LinkChoice?
+  @Entry public var openLinkLabel = ""
   #if os(iOS)
-    @Entry public var openLinkLabel = ""
     @Entry public var copyLinkLabel = ""
   #endif
 }
@@ -122,7 +129,7 @@ extension EnvironmentValues {
     /// The window that the alert belongs to.
     @ObservationIgnored fileprivate weak var window: NSWindow?
   #endif
-  @ObservationIgnored private var choosing: Task<Void, Never>?
+  @ObservationIgnored private(set) var choosing: Task<Void, Never>?
   @ObservationIgnored private var pointing: Task<Void, Never>?
   /// Where the link under the pointer leads.
   private(set) var pointed: String?
@@ -246,10 +253,13 @@ extension EnvironmentValues {
           GeometryReader { space in
             if let destination = choice.pointed, pointer != nil, let place {
               let width = space.size.width
-              // In the lower half it goes above, clear of the bars at the bottom.
-              let middle = space.bounds(of: .scrollView(axis: .vertical))?.midY ?? .infinity
+              let screen =
+                space.bounds(of: .scrollView(axis: .vertical))
+                ?? CGRect(origin: .zero, size: space.size)
               Text(verbatim: destination)
                 .font(.caption2).foregroundStyle(colors.primary)
+                // A short message must not cut a long destination.
+                .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 9).padding(.vertical, 5)
                 .background(
                   colors.panel.shadow(.drop(color: colors.helpTagShadow, radius: 3, y: 2)),
@@ -257,9 +267,12 @@ extension EnvironmentValues {
                 )
                 .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(colors.separator) }
                 .visualEffect { tag, proxy in
-                  tag.offset(
-                    x: max(0, min(place.x, width - proxy.size.width)),
-                    y: place.y > middle ? place.y - proxy.size.height - 8 : place.y + 18)
+                  let size = proxy.size
+                  // In the lower half it goes above, clear of the bars at the bottom.
+                  let y = place.y > screen.midY ? place.y - size.height - 8 : place.y + 18
+                  return tag.offset(
+                    x: max(0, min(place.x, width - size.width)),
+                    y: max(screen.minY, min(y, screen.maxY - size.height)))
                 }
                 .frame(maxWidth: 400, alignment: .leading)
                 .transition(.opacity.animation(.easeOut(duration: 0.15)))

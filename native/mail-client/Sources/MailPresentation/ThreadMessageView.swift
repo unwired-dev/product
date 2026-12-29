@@ -248,8 +248,8 @@ struct ThreadMessageView<Document: View>: View {
       .environment(\.receivedMessageScale, CGFloat(zoom.percent) / 100)
       .environment(\.remoteImageAccess, model.remoteImages(for: message))
       .environment(\.remoteImageLabel, catalog.text("messageBody.imageNotLoaded"))
+      .environment(\.openLinkLabel, catalog.text("messageBody.openLink"))
       #if os(iOS)
-        .environment(\.openLinkLabel, catalog.text("messageBody.openLink"))
         .environment(\.copyLinkLabel, catalog.text("messageBody.copyLink"))
       #endif
       .onGeometryChange(for: ClosedRange<CGFloat>.self) { proxy in

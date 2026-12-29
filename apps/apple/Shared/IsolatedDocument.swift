@@ -22,8 +22,8 @@
     @Environment(\.openURL) private var openURL
     @Environment(\.remoteImageAccess) private var remoteImages
     @Environment(\.remoteImageLabel) private var imageLabel
+    @Environment(\.openLinkLabel) private var openLabel
     #if os(iOS)
-      @Environment(\.openLinkLabel) private var openLabel
       @Environment(\.copyLinkLabel) private var copyLabel
     #endif
 
@@ -43,8 +43,9 @@
       var rich: ReaderBody.Rich?
       weak var linkChoice: LinkChoice?
       var openURL: OpenURLAction?
+      var openLabel = ""
       #if os(iOS)
-        var linkLabels = (open: "", copy: "")
+        var copyLabel = ""
       #endif
       private var loaded = false
       private var scale: CGFloat = 1
@@ -79,7 +80,7 @@
         #endif
         loaded = true
         measure(view)
-        if let rich { Task { await links.offer(rich) } }
+        if let rich { Task { await links.offer(rich, naming: openLabel) } }
         Task { await images.observe(label: label) }
       }
 
@@ -134,12 +135,12 @@
           guard let link = MessageLinks.index(in: element.linkURL), let rich,
             let destination = await linkChoice?.inspect(link, in: rich)?.destination
           else { return nil }
-          return UIContextMenuConfiguration(actionProvider: { [weak self, linkLabels] _ in
+          return UIContextMenuConfiguration(actionProvider: { [weak self, openLabel, copyLabel] _ in
             UIMenu(
               title: destination,
               children: [
-                UIAction(title: linkLabels.open) { _ in self?.choose(link) },
-                UIAction(title: linkLabels.copy) { _ in self?.linkChoice?.copy(link, in: rich) },
+                UIAction(title: openLabel) { _ in self?.choose(link) },
+                UIAction(title: copyLabel) { _ in self?.linkChoice?.copy(link, in: rich) },
               ])
           })
         }
@@ -216,6 +217,7 @@
     private func update(_ view: WKWebView, _ context: Context) {
       context.coordinator.update(view, scale: scale, fitWide: fitWide)
       context.coordinator.label = imageLabel
+      context.coordinator.openLabel = openLabel
       context.coordinator.images.update(remoteImages)
     }
 
@@ -223,7 +225,7 @@
       func makeUIView(context: Context) -> WKWebView { makeView(context) }
       func updateUIView(_ uiView: WKWebView, context: Context) {
         update(uiView, context)
-        context.coordinator.linkLabels = (openLabel, copyLabel)
+        context.coordinator.copyLabel = copyLabel
       }
       static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
         coordinator.stop()

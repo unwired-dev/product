@@ -725,7 +725,11 @@ import Observation
   /// Reads a message's body once it comes near the screen, again if it rested meanwhile.
   func approach(_ message: ThreadMessage, to distance: ThreadMessage.Distance) {
     let near = distance != .away
-    if message.near != near { message.near = near }
+    if message.near != near {
+      message.near = near
+      // A link chosen before must not open once the message comes back.
+      if !near { message.links.clear() }
+    }
     message.visible = distance == .visible
     if message !== open {
       if !near {
