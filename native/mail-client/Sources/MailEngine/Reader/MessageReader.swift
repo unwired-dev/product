@@ -29,6 +29,7 @@ public actor MessageReader {
     let context: Context?
     let downloads: Downloads?
     let validate: @Sendable () async throws -> Void
+    var next: MessageReader?
   }
   private nonisolated let binding: Mutex<Binding>
   nonisolated var context: Context? { binding.withLock(\.context) }
@@ -53,6 +54,7 @@ public actor MessageReader {
   }
   private let sender: String?
   private var closed = false
+  private var showsImages = true
   private var downloading: [String: Task<Data, any Error>] = [:]
 
   public enum Policy: String, Codable, Sendable { case never, ask, always }
@@ -111,11 +113,19 @@ public actor MessageReader {
     self.lost = lost
   }
 
-  /// Keeps loading the images of the document on the screen while `next` acts for the message.
-  package nonisolated func continueImages(for next: MessageReader) {
-    binding.withLock {
-      $0 = Binding(context: nil, downloads: nil, validate: { try await next.requireCurrent() })
-    }
+  /// The reader that acts for the message now: this one, or the one that brought missing files.
+  package nonisolated var current: MessageReader { binding.withLock(\.next)?.current ?? self }
+
+  /// `next` acts for the message from now on. What this reader still does, such as sending a
+  /// response or loading the images of the document on the screen, ends as long as `next` may act.
+  package nonisolated func handOver(to next: MessageReader) {
+    binding.withLock { $0.next = next }
+  }
+
+  /// Another reader shows the images from now on.
+  package func stopImages() {
+    showsImages = false
+    release()
   }
 
   private func reserve(_ image: ReaderImage) -> Bool {
@@ -240,7 +250,9 @@ public actor MessageReader {
 
   package func requireCurrent() async throws {
     try check()
-    if let context, let responseRevision {
+    if let next = binding.withLock(\.next) {
+      try await next.requireCurrent()
+    } else if let context, let responseRevision {
       _ = try await context.worker.bodyAccess(
         context.row, in: context.inbox, acknowledged: responseRevision)
     } else {
@@ -388,7 +400,9 @@ public actor MessageReader {
     if !closed, policy == .ask { consent = true }
   }
 
-  private var authorized: Bool { !closed && (policy == .always || (policy == .ask && consent)) }
+  private var authorized: Bool {
+    !closed && showsImages && (policy == .always || (policy == .ask && consent))
+  }
 
   /// Returns the room of the remote images shown, as when their document goes away.
   package func release() {

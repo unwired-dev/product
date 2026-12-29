@@ -140,7 +140,7 @@ struct ThreadMessageView<Document: View>: View {
                 let mailbox = mobile.readerMailbox
               {
                 MobileInvitation(reader: reader, scene: mobile, mailbox: mailbox, compact: compact)
-                  .id(ObjectIdentifier(reader))
+                  .id(message.id)
               }
               if !promptLeads { imagePrompt }
             }
@@ -153,7 +153,7 @@ struct ThreadMessageView<Document: View>: View {
           if opened {
             MessageSummary(model: model, id: content.id, colors: colors, catalog: catalog)
           }
-          imagePrompt.padding(.bottom, 16)
+          RowsAboveText(apart: false, hold: hold) { imagePrompt.padding(.bottom, 16) }
           text(body)
         #endif
       } else if message.failed {
@@ -272,6 +272,13 @@ struct ThreadMessageView<Document: View>: View {
           .lineHeight(.multiple(factor: compact ? 22 / 17 : 25 / 17))
         #endif
         .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
+        .onGeometryChange(for: Bool.self) {
+          let top = $0.bounds(of: .scrollView(axis: .vertical))?.minY ?? 0
+          return top > 0 && top < $0.size.height
+        } action: {
+          message.textCrossesTop = $0
+          model.scrolled(message)
+        }
     }
   }
 
@@ -344,6 +351,12 @@ struct ThreadMessageView<Document: View>: View {
   }
 }
 
+/// How tall the rows above a text are, and whether the screen starts below their top.
+private nonisolated struct RowsPlace: Equatable {
+  let height: CGFloat
+  let above: Bool
+}
+
 /// Rows that come and go above a message's text. They move it only while they are on the screen
 /// themselves. The body's place already follows those `apart` from it, above the header.
 struct RowsAboveText<Rows: View>: View {
@@ -351,17 +364,11 @@ struct RowsAboveText<Rows: View>: View {
   let hold: (CGFloat) -> Void
   @ViewBuilder let rows: Rows
 
-  /// How tall the rows are, and whether the screen starts below their top.
-  private nonisolated struct Place: Equatable {
-    let height: CGFloat
-    let above: Bool
-  }
-
   var body: some View {
     VStack(spacing: 0) { rows }
-      .onGeometryChange(for: Place.self) {
+      .onGeometryChange(for: RowsPlace.self) {
         let screen = $0.bounds(of: .scrollView(axis: .vertical)) ?? .zero
-        return Place(height: $0.size.height, above: screen.minY > 0)
+        return RowsPlace(height: $0.size.height, above: screen.minY > 0)
       } action: { old, new in
         let change = new.height - old.height
         if old.above != apart { hold(apart ? -change : change) }

@@ -1347,9 +1347,12 @@ import Observation
   /// Whether the mailbox changed since the message was read.
   @ObservationIgnored fileprivate var outdated = false
   fileprivate var crossesTop: Bool {
+    if fallback || body?.rich == nil { return textCrossesTop }
     let top = viewport.visible.lowerBound
     return top > 0 && top < viewport.height ?? 0
   }
+  /// The same for plain text, which has no viewport.
+  @ObservationIgnored var textCrossesTop = false
   /// Tells documents that show different images apart.
   private(set) var admissions = 0
 
@@ -1364,20 +1367,21 @@ import Observation
     full?.rich?.inlineImages.count != body?.rich?.inlineImages.count
   }
 
-  /// Replaces the reader and closes the one it had, unless that one still loads the images.
+  /// Replaces the reader. The one it had finishes what it does for the message, and still loads the
+  /// images if its document stays. Without another reader, both close.
   fileprivate func present(_ reader: MessageReader?) {
     guard reader !== presentation else { return }
     let replaced = [presentation, imageReader]
     presentation = reader
-    if let reader, let imageReader, let images = reader.body.rich?.remoteImages, !images.isEmpty,
-      images == imageReader.body.rich?.remoteImages
-    {
-      imageReader.continueImages(for: reader)
-    } else {
-      imageReader = reader
-    }
-    for old in replaced where old !== presentation && old !== imageReader {
-      if let old { Task { await old.close() } }
+    let images = reader?.body.rich?.remoteImages ?? []
+    if images.isEmpty || images != imageReader?.body.rich?.remoteImages { imageReader = reader }
+    for case let old? in replaced where old !== reader {
+      if let reader {
+        if old.current !== reader { old.current.handOver(to: reader) }
+        if old !== imageReader { Task { await old.stopImages() } }
+      } else {
+        Task { await old.close() }
+      }
     }
   }
 

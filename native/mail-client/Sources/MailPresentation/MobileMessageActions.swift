@@ -226,7 +226,7 @@ extension InterfaceCatalog {
           }
           if scene.inbox.canSpam(row) {
             Button(scene.catalog.text("contextMenu.spam"), systemImage: "xmark.bin") {
-              guard scene.composer == nil, scene.inbox.presentation === reader,
+              guard scene.composer == nil, scene.inbox.presentation === reader.current,
                 scene.inbox.selection == row.id
               else { return }
               scene.inbox.change(.spam, row.id)
@@ -297,7 +297,7 @@ extension InterfaceCatalog {
             guard let outbox = scene.outbox else { return }
             let result = try await outbox.unsubscribe(reader) { offer, recipient in
               reader.unsubscribe == offer && recipient == address
-                && scene.inbox.presentation === reader
+                && scene.inbox.presentation === reader.current
             }
             switch result {
             case .sent: show(scene.catalog.text("unsubscribe.requestSent"))
@@ -363,7 +363,7 @@ extension InterfaceCatalog {
         _ = try await MessageOutput.shared.present(
           destination, reader: reader, plainTextOnly: plainTextOnly
         ) {
-          scene.inbox.presentation === reader && fallback == plainTextOnly
+          scene.inbox.presentation === reader.current && fallback == plainTextOnly
         }
       }
     }
@@ -383,14 +383,14 @@ extension InterfaceCatalog {
     private func perform(
       failure: String? = nil, _ action: @escaping () async throws -> Void
     ) {
-      guard !busy, scene.inbox.presentation === reader else { return }
+      guard !busy, scene.inbox.presentation === reader.current else { return }
       busy = true
       // Only the notice of a waiting request offers its Undo.
       request = nil
       Task {
         defer { busy = false }
         do { try await action() } catch {
-          if scene.inbox.presentation === reader {
+          if scene.inbox.presentation === reader.current {
             show(failure ?? scene.catalog.text("message.actionFailed"))
           }
         }
@@ -398,7 +398,8 @@ extension InterfaceCatalog {
     }
 
     private func share(_ url: URL) async throws -> Bool {
-      guard scene.inbox.presentation === reader, let controller = anchor.window?.rootViewController,
+      guard scene.inbox.presentation === reader.current,
+        let controller = anchor.window?.rootViewController,
         controller.presentedViewController == nil
       else { throw CancellationError() }
       let panel = UIActivityViewController(activityItems: [url], applicationActivities: nil)
@@ -417,12 +418,12 @@ extension InterfaceCatalog {
     }
 
     private func saveCopy(_ file: URL) async throws -> Bool {
-      guard scene.inbox.presentation === reader else { throw CancellationError() }
+      guard scene.inbox.presentation === reader.current else { throw CancellationError() }
       return try await saveToFiles(file, from: anchor.window?.rootViewController)
     }
 
     private func printPage(_ page: String) async throws -> Bool {
-      guard scene.inbox.presentation === reader, anchor.window != nil,
+      guard scene.inbox.presentation === reader.current, anchor.window != nil,
         UIPrintInteractionController.isPrintingAvailable
       else { throw CancellationError() }
       let panel = UIPrintInteractionController.shared

@@ -155,6 +155,43 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages {
     rawSource = Data("Content-Type: text/plain\r\nContent-Type: text/html\r\n\r\nbody".utf8)
   }
   private var rawSource: Data?
+  private static func letter(remote: Bool) -> String {
+    "<p>Join us</p>" + (remote ? "<img src='https://images.example/map' alt='map'>" : "")
+  }
+  /// The text and the invitation are known, but the files cannot be listed until `findFiles`.
+  func missFiles(remote: Bool) throws {
+    malformedBody()
+    let fields: [String: Any?] = [
+      "version": 2, "id": "m1", "html": Self.letter(remote: remote), "calendar": calendar,
+      "headers": ["messageId": "<meeting@example.org>", "from": "Pat <pat@example.org>"],
+    ]
+    cached = String(
+      decoding: try JSONSerialization.data(withJSONObject: fields.compactMapValues(\.self)),
+      as: UTF8.self)
+  }
+  func findFiles(remote: Bool) {
+    rawSource = Data(
+      """
+      Message-ID: <meeting@example.org>
+      From: Pat <pat@example.org>
+      Content-Type: multipart/mixed; boundary=r
+
+      --r
+      Content-Type: text/html
+
+      \(Self.letter(remote: remote))
+      --r
+      Content-Type: text/calendar; method=REQUEST
+
+      \(calendar ?? "")
+      --r
+      Content-Type: application/pdf; name=plan.pdf
+      Content-Disposition: attachment; filename=plan.pdf
+
+      pdf
+      --r--
+      """.utf8)
+  }
   func oldImageBody() {
     cached =
       #"{"version":2,"id":"m1","html":"<img src=\"cid:picture\"><img src=\"cid:missing\">","attachments":[]}"#
@@ -777,6 +814,47 @@ func respondingAgainAfterUnknownDeliveryNeedsConsent(provider: DeliveryProvider)
   // Consent to an alert that is out of date repeats nothing.
   await response.update(reader: reader, in: scene, choice: .accepted, again: first)
   #expect(vault.submissions.count == 3)
+}
+
+// #4732: the reader that sends a response gives way to the one that brings the missing files.
+@Test(.hangLimit, arguments: [true, false], [true, false]) @MainActor
+func aResponseEndsWhenMissingFilesLoadMeanwhile(remote: Bool, sent: Bool) async throws {
+  let vault = DeliveryFixture()
+  if !sent { vault.answer = .response(GmailReply(status: 400, body: "")) }
+  let letters = Letters(calendar: invitation)
+  try await letters.missFiles(remote: remote)
+  let worker = MailboxWorker(mailbox: letters, profile: "personal")
+  let (scene, observing) = try await openFirst(worker, vault: vault, catalog: InterfaceCatalog())
+  defer { observing.cancel() }
+  let inbox = scene.inbox, open = try #require(inbox.open)
+  let reader = try #require(inbox.presentation)
+  await open.reading?.value
+  #expect(inbox.attachmentFailure(of: open) != nil && reader.invitation != nil)
+  vault.duringSubmit = {
+    await letters.findFiles(remote: remote)
+    inbox.loadAttachments(of: open)
+    do { try await waitUntil { inbox.attachmentFailure(of: open) == nil } } catch {
+      Issue.record(error)
+    }
+  }
+  let response = InvitationResponse()
+  await response.update(reader: reader, in: scene, choice: .accepted)
+  let next = try #require(inbox.presentation)
+  #expect(next !== reader && next.attachments.map(\.name) == ["plan.pdf"])
+  #expect(vault.submissions.count == 1)
+  // The card stays and reads the record through the new reader.
+  let refreshing = Task { await response.refresh(reader: next, in: scene) }
+  defer { refreshing.cancel() }
+  try await Task.sleep(for: .milliseconds(100))
+  let status = try await scene.outbox?.invitationStatus(next)
+  if sent {
+    guard case .sent = status else { Issue.record("The confirmation is missing"); return }
+    #expect(response.status == status && response.failure == nil)
+  } else {
+    #expect(status == .unanswered && response.failure == .refused && response.choice == .accepted)
+  }
+  inbox.select(nil)
+  try await waitUntil { (try? await reader.requireCurrent()) == nil }
 }
 
 @Test(.hangLimit) @MainActor func voiceOverHearsEachInvitationOutcomeOnce() async throws {

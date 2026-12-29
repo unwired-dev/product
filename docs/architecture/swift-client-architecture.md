@@ -510,7 +510,9 @@ An offline copy without an attachment list, or with one saved before Graph
 attachment IDs, does not say which files the message has. The same holds when
 the provider refuses or throttles the list. The text stays readable, and a
 notice in the reader says that the attachments could not be loaded. Try Again
-reads the list while the text and its reader stay. When the mailbox needs a
+reads the list while the text and its reader stay. The reader that brings the
+list then takes over: what the first one still does, such as sending a response
+to an invitation, ends as usual. When the mailbox needs a
 sign-in or a password, the notice on iPhone and iPad opens it; the Mac app has
 no such route yet and keeps Try Again. The list also loads by itself once the
 mailbox can be read again. Forward refuses the message meanwhile; on iPhone and
@@ -1467,7 +1469,8 @@ transfers at a time, and each checks the permission and the mailbox again when i
 turn comes. Under **Ask**, an image that arrives without room to show it is kept, so that
 one permission asks its sender once. An inline image that finds room, or that comes with files that loaded later, waits while
 its message crosses the top of the screen, because it would move the text being read. For the
-same reason a notice moves the text only while the notice itself is on the screen.
+same reason a notice, an invitation or an image prompt that comes or goes above the text moves
+it only while it is on the screen itself.
 
 Each formatted body has its own isolated web view, which exists only within that
 one-screen margin and takes its document's whole height, so only the reader scrolls
