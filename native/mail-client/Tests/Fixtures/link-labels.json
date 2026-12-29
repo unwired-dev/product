@@ -256,6 +256,21 @@
   },
   {
     "href": "https://shop.example/",
+    "label": "Write to \"first.last \\\"Nick\\\" name\"@bank.example",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "[::]",
+    "differs": true
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "‼️ (bank.zip)",
+    "differs": true
+  },
+  {
+    "href": "https://shop.example/",
     "label": "Open \"bank.example\"",
     "differs": true
   },

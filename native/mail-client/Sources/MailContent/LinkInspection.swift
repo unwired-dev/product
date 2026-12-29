@@ -49,16 +49,16 @@ private func labelAddresses(_ text: String) -> [String] {
     .trimmingCharacters(in: .whitespacesAndNewlines)
   // The other alternatives pass over other runs of text, such as an email address or a file path.
   let address =
-    #/(?i)(?<full>https?:[\/\\]{2}(?:(?:[^\s\/\\?\#]*@)?\[[0-9a-f:.]+\](?::[0-9]+)?(?:[\/\\?\#]\S*)?|\S*[\p{L}\p{M}\p{N}\/\\]))|"[^"]{1,64}"@[\p{L}\p{M}\p{N}.\-]+|(?<host>(?:[\p{L}\p{N}\-]+\.)+(?:\p{L}{2,}|xn--[0-9a-z\-]+)|[0-9]{1,3}(?:\.[0-9]{1,3}){3}|\[(?=[0-9a-f:.]*::|(?:[0-9a-f]*:){6})[0-9a-f:.]+\])(?!\.?[\p{L}\p{M}\p{N}@_\-]|[!$%&'’*+=\^`{|}~][^\s@]{0,64}@)(?<tail>(?::[0-9]+)?(?:[\/\\]\S*|[?\#]\S+)?)|[\/\\]{2,}|\.{0,2}[\/\\]\S*|[\p{L}\p{M}\p{N}@_+%\-][\p{L}\p{M}\p{N}@._+%&'’\-]*(?:[\/\\]\S*)?/#
+    #/(?i)(?<full>https?:[\/\\]{2}(?:(?:[^\s\/\\?\#]*@)?\[[0-9a-f:.]+\](?::[0-9]+)?(?:[\/\\?\#]\S*)?|\S*[\p{L}\p{M}\p{N}\/\\]))|"(?:[^"\\]|\\.){1,64}"@[\p{L}\p{M}\p{N}.\-]+|(?<host>(?:[\p{L}\p{N}\-]+\.)+(?:\p{L}{2,}|xn--[0-9a-z\-]+)|[0-9]{1,3}(?:\.[0-9]{1,3}){3}|\[(?=[0-9a-f:.]*::|(?:[0-9a-f]*:){6})[0-9a-f:.]+\])(?!\.?[\p{L}\p{M}\p{N}@_\-]|[!$%&'’*+=\^`{|}~][^\s@]{0,64}@)(?<tail>(?::[0-9]+)?(?:[\/\\]\S*|[?\#]\S+)?)|[\/\\]{2,}|\.{0,2}[\/\\]\S*|[\p{L}\p{M}\p{N}@_+%\-][\p{L}\p{M}\p{N}@._+%&'’\-]*(?:[\/\\]\S*)?/#
     .matchingSemantics(.unicodeScalar)
   // Punctuation around an address, as in "(bank.zip)", is not another word.
-  let words = label.matches(of: address).filter {
-    $0.output.0.unicodeScalars.contains(where: CharacterSet.alphanumerics.contains)
-  }
-  return words.compactMap { match in
+  let matches = label.matches(of: address)
+  let word = #/[\p{L}\p{N}]/#.matchingSemantics(.unicodeScalar)
+  let alone = matches.count { $0.output.0.contains(word) } == 1
+  return matches.compactMap { match in
     if let full = match.full { return String(full) }
     guard let host = match.host, let tail = match.tail,
-      !isWording(host, tail: tail, alone: words.count == 1)
+      !isWording(host, tail: tail, alone: alone)
     else { return nil }
     return "https://\(host)\(tail)"
   }
