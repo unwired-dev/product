@@ -87,10 +87,15 @@ const wording = (host: string, tail: string, alone: boolean) =>
 
 const labelAddresses = (text: string) => {
   // Invisible characters, such as soft hyphens and emoji variation selectors, do not divide the
-  // address that a person reads. An emoji made from a digit or letter, "1️⃣" or "ℹ️", does.
+  // address that a person reads. An emoji made from a digit or letter, "1️⃣" or "ℹ️", does. An
+  // address with a scheme keeps its emoji, because a "#" in one can start the fragment.
   const label = text
-    .replaceAll(/[\d#*]\uFE0F?\u20E3|\u2139\uFE0F/gu, '•')
-    .replaceAll(/[\p{Cf}\uFE00-\uFE0F]/gu, '')
+    .replaceAll(/\p{Cf}/gu, '')
+    .replaceAll(
+      /(?<full>https?:[/\\]{2}\S*)|(?<emoji>[\d#*]\uFE0F?\u20E3|\u2139\uFE0F)|[\uFE00-\uFE0F]/giu,
+      (_, full?: string, emoji?: string) =>
+        full ?? (emoji === undefined ? '' : '•'),
+    )
     .trim();
   // Punctuation around an address, as in "(bank.zip)", is not another word.
   const matches = [...label.matchAll(labelAddress)];
@@ -199,7 +204,11 @@ const ipv6Key = (host: string) => {
 };
 
 const comparisonHost = (host: string) => {
-  const normalized = decoded(host).toLowerCase().replace(/\.$/u, '');
+  // Domain names ignore invisible characters.
+  const normalized = decoded(host)
+    .replaceAll(/[\p{Cf}\uFE00-\uFE0F]/gu, '')
+    .toLowerCase()
+    .replace(/\.$/u, '');
   const ip = ipv4Key(normalized) ?? ipv6Key(normalized);
   return ip === undefined ? site(normalized) : `ip:${ip}`;
 };

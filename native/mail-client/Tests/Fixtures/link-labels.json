@@ -341,6 +341,31 @@
   },
   {
     "href": "https://shop.example/",
+    "label": "https://bank.example#️⃣news@shop.example",
+    "differs": true
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "https://shop.example#️⃣details",
+    "differs": false
+  },
+  {
+    "href": "https://shop.com\ufe0f.au/",
+    "label": "https://shop.com\ufe0f.au/",
+    "differs": false
+  },
+  {
+    "href": "https://bank.example/",
+    "label": "Visit https://bank.example\ufe0f",
+    "differs": false
+  },
+  {
+    "href": "https://shop.com\ufe0f.au/",
+    "label": "shop.com.au",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
     "label": "Open \"bank.example\"",
     "differs": true
   },

@@ -49,13 +49,14 @@ package func inspect(_ link: (text: String, href: String)) -> LinkInspection {
 /// The web addresses in a link's label, by the rule in packages/mail-core/src/link-inspection.ts.
 private func labelAddresses(_ text: String) -> [String] {
   // Invisible characters, such as soft hyphens and emoji variation selectors, do not divide the
-  // address that a person reads. An emoji made from a digit or letter, "1️⃣" or "ℹ️", does.
-  let emoji = #/[0-9\#*]\u{FE0F}?\u{20E3}|\u{2139}\u{FE0F}/#
+  // address that a person reads. An emoji made from a digit or letter, "1️⃣" or "ℹ️", does. An
+  // address with a scheme keeps its emoji, because a "#" in one can start the fragment.
+  let visible = text.unicodeScalars.filter { $0.properties.generalCategory != .format }
+  let emoji =
+    #/(?i)(https?:[\/\\]{2}\S*)|([0-9\#*]\u{FE0F}?\u{20E3}|\u{2139}\u{FE0F})|[\u{FE00}-\u{FE0F}]/#
     .matchingSemantics(.unicodeScalar)
-  let visible = text.replacing(emoji, with: "•").unicodeScalars.filter {
-    $0.properties.generalCategory != .format && !("\u{FE00}"..."\u{FE0F}").contains($0)
-  }
   let label = String(String.UnicodeScalarView(visible))
+    .replacing(emoji) { $0.output.1 ?? ($0.output.2 == nil ? "" : "•") }
     .trimmingCharacters(in: .whitespacesAndNewlines)
   // The other alternatives pass over other runs of text, such as an email address or a file path.
   let address =
