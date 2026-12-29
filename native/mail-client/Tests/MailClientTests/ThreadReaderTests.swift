@@ -1532,6 +1532,61 @@
       await gmail.duringLocalReads(nil)
     }
 
+    // The Mac shows another list, or a folder over the reader, before the views of the old one go.
+    enum Departure: CaseIterable { case search, mailbox, folder, closing }
+    @Test(.hangLimit, arguments: Departure.allCases)
+    @MainActor func aLinkIsForgottenOnceItsMacInboxIsLeft(by departure: Departure) async throws {
+      let gmail = Gmail(count: 1)
+      let worker = await gmail.worker()
+      try await worker.refresh()
+      let body = CachedBody(
+        version: 2, id: "1", text: nil, html: "<a href='https://shop.example/'>Shop</a>",
+        excluded: nil, images: nil, attachments: [], headers: ActionHeaders([:]))
+      try await gmail.cache(
+        String(decoding: JSONEncoder().encode(body), as: UTF8.self), id: "1", protectedIDs: [],
+        revision: gmail.read().revision)
+      let mailbox = InboxConnection(address: "pat@example.org", worker: worker) {}
+      let inbox = try #require(MacInbox(profile: "personal", connections: [mailbox]))
+      inbox.transfer = { ImageServer(image: Data()) }
+      let observing = Task { await inbox.observe() }
+      defer { observing.cancel() }
+      try await waitUntil { inbox.model.snapshot != nil }
+      let model = inbox.model
+      model.select(try #require(model.snapshot?.rows.first).id)
+      try await waitUntil { model.body?.rich != nil }
+      let message = try #require(model.open)
+      model.approach(message, to: .visible)
+      let rich = try #require(message.body?.rich)
+      let opened = Mutex(0)
+      let left = Mutex(false)
+      let open = OpenURLAction { _ in
+        opened.withLock { $0 += 1 }
+        return .handled
+      }
+      message.links.proceed(to: 0, in: rich, with: open)
+      await message.links.choosing?.value
+      #expect(opened.withLock { $0 } == 1)
+
+      // No view takes part here, so only the inbox itself can end the check.
+      await gmail.duringLocalReads {
+        await MainActor.run {
+          guard !left.withLock({ $0 }) else { return }
+          left.withLock { $0 = true }
+          switch departure {
+          case .search: inbox.search("another")
+          case .mailbox: inbox.go(.mailbox(worker.scope, folder: nil))
+          case .folder: model.readerCovered = true
+          case .closing: inbox.closeReader()
+          }
+        }
+      }
+      message.links.proceed(to: 0, in: rich, with: open)
+      await message.links.choosing?.value
+      #expect(left.withLock { $0 })
+      #expect(opened.withLock { $0 } == 1)
+      await gmail.duringLocalReads(nil)
+    }
+
     // The answer to an invitation is saved without the worker's own commit.
     @Test(.hangLimit) @MainActor func anAnsweredInvitationLeavesTheThreadsLinksWorking()
       async throws

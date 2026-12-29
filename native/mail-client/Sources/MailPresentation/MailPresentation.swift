@@ -232,6 +232,7 @@ import Observation
       if readerCovered {
         opening?.task?.cancel()
         opening?.due = false
+        thread.forEach { $0.links.clear() }
       } else {
         awaitChoice()
       }

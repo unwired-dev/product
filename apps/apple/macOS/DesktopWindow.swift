@@ -142,6 +142,7 @@ import SwiftUI
       pendingMessage = false
       composer?.tearDown()
       composer = nil
+      inbox?.closeReader()
       inbox = nil
       printing?.cancel()
       printing = nil
@@ -233,6 +234,7 @@ import SwiftUI
     if profile != nil { pendingMessage = false }
     preservingPlace = false
     zooming = nil
+    inbox?.closeReader()
     inbox = next
     profile = id
     recover()
@@ -442,6 +444,7 @@ import SwiftUI
 
   func windowWillClose(_ notification: Notification) {
     closed = true
+    inbox?.closeReader()
     composer?.tearDown()
     printing?.cancel()
     app.remove(self)
