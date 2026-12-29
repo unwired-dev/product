@@ -844,11 +844,15 @@ private struct Walker {
     if isParagraph { endParagraph() }
     if partsWords {
       if isFlattened {
-        words.remove(at: words.utf8.index(words.startIndex, offsetBy: start))
+        removeSeparator(at: start)
       } else {
         words += "\n"
       }
     }
+  }
+
+  private mutating func removeSeparator(at offset: Int) {
+    words.remove(at: words.utf8.index(words.startIndex, offsetBy: offset))
   }
 
   private mutating func nested(_ id: Int, underlined: Bool = false) throws {
@@ -874,7 +878,7 @@ private struct Walker {
     let isBlock = structural.contains(name) || name == "p" && document.holdsBlock(id)
     let tag = isBlock ? "div" : admitted.contains(name) ? name : "span"
     let content = visibleContent
-    let start = pieces.count
+    let first = pieces.count
     var style = style
     // A link's underline does not reach into inline blocks, such as newsletter buttons.
     let underlined =
@@ -882,19 +886,20 @@ private struct Walker {
       && fitsUnderline(id, &style)
     open(tag, id, style)
     let end = pieces.count
-    if isReadable {
-      if name == "li" { paragraph += "• " }
-      if name == "td" || name == "th" { read(" ") }
-    }
+    let start = words.utf8.count
+    let isCell = isReadable && (name == "td" || name == "th")
+    if isReadable, name == "li" { paragraph += "• " }
+    if isCell { read(" ") }
     try nested(id, underlined: underlined)
     let isFlattened = link != nil && visibleContent == content
     if isFlattened {
       // Empty boxes inside a link could push its label apart, so they take no room.
       style.override([("display", "contents")])
       let inside = pieces[end...]
-      pieces.removeSubrange(start...)
+      pieces.removeSubrange(first...)
       open(tag, id, style)
       pieces += inside
+      if isCell { removeSeparator(at: start) }
     }
     write("</\(tag)>")
     return isFlattened
@@ -949,7 +954,8 @@ private struct Walker {
 
   private mutating func lineBreak(_ id: Int, _ style: ReaderStyle) {
     guard takeBreak() else { return }
-    if isReadable { read("\n") }
+    // It breaks the line even when it is hidden.
+    if isReadable { read("\n") } else { words += "\n" }
     open("br", id, style)
   }
 

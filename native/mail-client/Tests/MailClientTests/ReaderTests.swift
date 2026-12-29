@@ -398,6 +398,8 @@ func aPlaceholderTakesItsImagesOwnSize(attributes: String, size: String) async t
   "<div>Big</div>sa<div style='display:inline'>le</div>",
   "Big<span style='visibility:hidden'>separator</span>sa<span style='display:none'>x</span>le",
   "<a href='https://shop.example/'><div>Big</div>sa<div><p></p></div>le</a>",
+  "<a href='https://shop.example/'>Big sa<table><tr><td></td></tr></table>le</a>",
+  "Big<br style='visibility:hidden'>sale", "Big<hr>sale",
 ]) func previewPartsWordsWhereTheReaderDoes(html: String) async throws {
   #expect(try await readerBody(html: html, text: nil).preview == "Big sale")
 }

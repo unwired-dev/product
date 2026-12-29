@@ -576,12 +576,7 @@ public actor MailboxWorker {
     if progress.failure == nil {
       published = state
       // The same document again can still lack what the commit under way takes from it.
-      // So can a commit from before the reader showed later text.
-      if isNewer {
-        unsavedPreviews = unsavedPreviews.filter {
-          state.previews?[$0.key] == nil || previews[$0.key] != nil
-        }
-      }
+      if isNewer { unsavedPreviews = unsavedPreviews.filter { state.previews?[$0.key] == nil } }
       if !changeOrigins.isEmpty {
         let active = Set(
           folderState?.pending?.compactMap { UUID(uuidString: $0.id) } ?? state.pending?.map(\.id)
@@ -763,6 +758,8 @@ public actor MailboxWorker {
     }
     // What was saved: an IMAP state shows its moves to other connections from its own document.
     publish(folderState?.snapshot() ?? state, revision: revision, cacheOnly: false)
+    // A later commit under way can have taken the message of later text out of the cached views.
+    unsavedPreviews.merge(previews) { $1 }
   }
 
   // Reapply just this transition to the winning document. Never replay a provider call.

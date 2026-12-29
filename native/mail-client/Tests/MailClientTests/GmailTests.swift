@@ -911,6 +911,40 @@ func anotherProcessKeepsTheReaderText(savesLaterText: Bool) async throws {
   #expect(page.first { $0.message.id == "51" }?.preview == "Big sale today")
 }
 
+@Test(.hangLimit) func anEarlierSaveKeepsAnotherProcessesLaterText() async throws {
+  let gmail = Gmail(count: 250)
+  let worker = await gmail.worker()
+  try await worker.refresh(allowBackfill: { false })
+  while try await worker.backfillStep() {}
+  let inbox = try await worker.open(profile: "personal")
+  let row = try #require(try await snapshot(inbox).rows.first { $0.message.id == "51" })
+  let other = await gmail.worker()
+  let second = try await other.open(profile: "personal")
+  let theirs = try await snapshot(second).rows
+  await gmail.replaceBody("51", with: "Small sale")
+  _ = try await worker.reader(row, in: inbox)
+  let saved = Gate()
+  defer { saved.open() }
+  await gmail.beforeCommitReply { try? await saved.hold() }
+  async let earlier: Void = worker.refresh(allowBackfill: { false })
+  await saved.entered()
+  // The other process saves later text, which this one publishes before its own save answers.
+  _ = await other.savedInbox()
+  await gmail.replaceBody("51", with: "Big sale today")
+  _ = try await other.reader(try #require(theirs.first { $0.message.id == "51" }), in: second)
+  try await other.organize(.read, theirs[0], in: second)
+  #expect(try await gmail.read().document?.contains(#":"Big sale today"#) == true)
+  _ = await worker.savedInbox()
+  saved.open()
+  try await earlier
+  // Newer mail then takes the message out of the cached views.
+  await gmail.change(["251"], to: ["INBOX"], event: "messagesAdded")
+  try await other.refresh(allowBackfill: { false })
+  _ = await worker.savedInbox()
+  let page = try await worker.historyPage(1, in: inbox)
+  #expect(page.first { $0.message.id == "51" }?.preview == "Big sale today")
+}
+
 @Test(.hangLimit) func mailDeletedWhileItOpensLeavesNoText() async throws {
   let gmail = Gmail(count: 2)
   await gmail.preview("2", as: "Hidden Invoice 2")
