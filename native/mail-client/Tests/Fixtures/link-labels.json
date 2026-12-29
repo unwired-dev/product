@@ -643,5 +643,15 @@
     "href": "https://💩.example/",
     "label": "xn--8c9by4f.example",
     "differs": true
+  },
+  {
+    "href": "https://xn--1-rmbj.gr/",
+    "label": "ΟΣ1.gr",
+    "differs": true
+  },
+  {
+    "href": "https://xn--1-rmbm.gr/",
+    "label": "ΟΣ1.gr",
+    "differs": false
   }
 ]
