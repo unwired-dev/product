@@ -242,6 +242,8 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
 
   private var onCommit: (@Sendable () async -> Void)?
   func duringCommit(_ action: @Sendable @escaping () async -> Void) { onCommit = action }
+  private var onCommitReply: (@Sendable () async -> Void)?
+  func beforeCommitReply(_ action: @Sendable @escaping () async -> Void) { onCommitReply = action }
 
   func commit(document: String, expectedRevision: MailboxRevision) async throws(MailboxFailure)
     -> MailboxRevision
@@ -265,7 +267,11 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
       unansweredCommit = false
       throw .unavailable
     }
-    return try stored().revision
+    let saved = try stored().revision
+    let reply = onCommitReply
+    onCommitReply = nil
+    await reply?()
+    return saved
   }
 
   func commit(
@@ -867,6 +873,40 @@ func anotherProcessKeepsTheReaderText(savesLaterText: Bool) async throws {
   // Another message opens while the synchronization takes this one out of the cached views.
   await gmail.duringCommit { _ = try? await worker.reader(rows[0], in: inbox) }
   try await worker.refresh(allowBackfill: { false })
+  let page = try await worker.historyPage(1, in: inbox)
+  #expect(page.first { $0.message.id == "51" }?.preview == "Big sale today")
+}
+
+@Test(.hangLimit) func anEarlierSaveKeepsLaterReaderText() async throws {
+  let gmail = Gmail(count: 250)
+  let worker = await gmail.worker()
+  try await worker.refresh(allowBackfill: { false })
+  while try await worker.backfillStep() {}
+  let inbox = try await worker.open(profile: "personal")
+  let rows = try await snapshot(inbox).rows
+  let row = try #require(rows.first { $0.message.id == "51" })
+  await gmail.replaceBody("51", with: "Small sale")
+  _ = try await worker.reader(row, in: inbox)
+  try await worker.refresh(allowBackfill: { false })
+  try await gmail.cache(
+    #"{"version":2,"id":"51","text":"Big sale today","attachments":[]}"#, id: "51",
+    protectedIDs: [], revision: gmail.read().revision)
+  let earlier = Gate(), later = Gate()
+  defer { earlier.open(); later.open() }
+  await gmail.beforeCommitReply { try? await earlier.hold() }
+  async let change = worker.organize(.read, rows[0], in: inbox)
+  await earlier.entered()
+  // The change is saved, and its worker does not know yet. The message shows later text, and then
+  // a synchronization takes it out of the cached views.
+  _ = try await worker.reader(row, in: inbox)
+  await gmail.change(["251"], to: ["INBOX"], event: "messagesAdded")
+  await gmail.duringCommit { try? await later.hold() }
+  async let synchronization: Void = worker.refresh(allowBackfill: { false })
+  await later.entered()
+  earlier.open()
+  _ = try await change
+  later.open()
+  try await synchronization
   let page = try await worker.historyPage(1, in: inbox)
   #expect(page.first { $0.message.id == "51" }?.preview == "Big sale today")
 }

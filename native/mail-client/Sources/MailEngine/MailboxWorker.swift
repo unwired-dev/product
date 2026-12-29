@@ -576,7 +576,12 @@ public actor MailboxWorker {
     if progress.failure == nil {
       published = state
       // The same document again can still lack what the commit under way takes from it.
-      if isNewer { unsavedPreviews = unsavedPreviews.filter { state.previews?[$0.key] == nil } }
+      // So can a commit from before the reader showed later text.
+      if isNewer {
+        unsavedPreviews = unsavedPreviews.filter {
+          state.previews?[$0.key] == nil || previews[$0.key] != nil
+        }
+      }
       if !changeOrigins.isEmpty {
         let active = Set(
           folderState?.pending?.compactMap { UUID(uuidString: $0.id) } ?? state.pending?.map(\.id)
@@ -686,8 +691,10 @@ public actor MailboxWorker {
   }
 
   /// Lists an opened message with the text its reader shows. A provider's own preview also has the
-  /// text that the sender hid.
+  /// text that the sender hid. A Microsoft draft keeps its ID when it is edited and sent, so it
+  /// keeps the provider's preview.
   func adoptPreview(_ body: ReaderBody, of message: InboxMessage) {
+    guard !message.isDraft, graph == nil || !message.isLegacySentDraft else { return }
     let shown = body.preview
     let same = !message.preview.isEmpty && shown.hasPrefix(message.preview)
     let preview = same ? message.preview : shown

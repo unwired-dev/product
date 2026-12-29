@@ -613,6 +613,8 @@ private struct Walker {
         // Trailing lines of preformatted text still count.
         if hasLines { (breaks, breakHeight) = run }
       }
+    } else if !isVisible, state.font >= ReaderMetrics.minimumText {
+      words += " "
     }
     if isVisible, hasVisibleText(value) { link?.visible = true }
     let glyphs = min(glyphsPerLine, document.lineGlyphs[id] ?? .max)
@@ -826,7 +828,9 @@ private struct Walker {
       name != "img"
       && (display == "block" || isParagraph && !["inline", "contents"].contains(display))
     if isParagraph { endParagraph() }
+    let start = words.utf8.count
     if partsWords { words += "\n" }
+    var isFlattened = false
     let inherited = state
     try enter(id, &style)
     switch name {
@@ -834,11 +838,17 @@ private struct Walker {
     case "a": try anchor(id, style)
     case "br": lineBreak(id, style)
     case "hr": rule(id, style)
-    default: try container(id, style)
+    default: isFlattened = try container(id, style)
     }
     state = inherited
     if isParagraph { endParagraph() }
-    if partsWords { words += "\n" }
+    if partsWords {
+      if isFlattened {
+        words.remove(at: words.utf8.index(words.startIndex, offsetBy: start))
+      } else {
+        words += "\n"
+      }
+    }
   }
 
   private mutating func nested(_ id: Int, underlined: Bool = false) throws {
@@ -858,7 +868,8 @@ private struct Walker {
     return false
   }
 
-  private mutating func container(_ id: Int, _ style: ReaderStyle) throws {
+  /// Whether the element takes no room of its own.
+  private mutating func container(_ id: Int, _ style: ReaderStyle) throws -> Bool {
     let name = tree[id].name
     let isBlock = structural.contains(name) || name == "p" && document.holdsBlock(id)
     let tag = isBlock ? "div" : admitted.contains(name) ? name : "span"
@@ -876,7 +887,8 @@ private struct Walker {
       if name == "td" || name == "th" { read(" ") }
     }
     try nested(id, underlined: underlined)
-    if link != nil, visibleContent == content {
+    let isFlattened = link != nil && visibleContent == content
+    if isFlattened {
       // Empty boxes inside a link could push its label apart, so they take no room.
       style.override([("display", "contents")])
       let inside = pieces[end...]
@@ -885,6 +897,7 @@ private struct Walker {
       pieces += inside
     }
     write("</\(tag)>")
+    return isFlattened
   }
 
   private mutating func anchor(_ id: Int, _ style: ReaderStyle) throws {
