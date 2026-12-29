@@ -107,6 +107,27 @@ func gmailStopsOptionalReadsAndKeepsText(failure: String) async throws {
   #expect(await store.bodyRequests == 2)
 }
 
+@Test(.hangLimit) func gmailKeepsTheTextOfARefusedLayout() async throws {
+  let store = Gmail(count: 1)
+  let worker = await store.worker()
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await snapshots.next()?.rows.first)
+  let cells = String(repeating: "<tr><td colspan=1000>Total</tr>", count: 600)
+  let html = Data("<div style=width:600px><table>\(cells)</table></div>".utf8)
+  await store.supplyMessage(
+    """
+    {"id":"1","threadId":"1","payload":
+      {"mimeType":"text/html","body":{"size":\(html.count),"data":"\(html.base64EncodedString())"}}}
+    """)
+  for offline in [false, true] {
+    await store.useCache(offline)
+    let body = try await worker.reader(row, in: inbox)
+    #expect(body.rich == nil && body.plainText.hasPrefix("Total\nTotal"))
+  }
+}
+
 @Test func gmailMissingAttachmentBodyKeepsTextAndBlocksForwardUntilRetry() async throws {
   let store = Gmail(count: 1)
   let worker = await store.worker()
@@ -192,7 +213,7 @@ func gmailRequiredReadsPauseBackfillOnQuota(download: Bool) async throws {
   await #expect(throws: limit) { try await worker.backfillStep() }
 }
 
-@Test func gmailFallbackLeavesImagesUnresolvedForRollback() async throws {
+@Test func gmailStyledMessageResolvesItsImages() async throws {
   let store = Gmail(count: 1)
   let worker = await store.worker()
   try await worker.refresh()
@@ -207,9 +228,11 @@ func gmailRequiredReadsPauseBackfillOnQuota(download: Bool) async throws {
       {"mimeType":"text/html","body":{"size":\(html.count),"data":"\(html.base64EncodedString())"}}
     ]}}
     """)
-  #expect(try await worker.reader(row, in: inbox).plainText == "Readable")
+  let body = try await worker.reader(row, in: inbox)
+  #expect(body.plainText == "Readable")
+  #expect(body.rich != nil)
   let cached = try #require(await store.savedBodies["1"])
-  #expect(!cached.contains(#""images":"#))
+  #expect(cached.contains(#""refused":["local"]"#))
 }
 
 @Test func gmailConflictingTypesKeepOuterMailAndNeutralFiles() async throws {
@@ -332,7 +355,7 @@ func gmailFilesBeforeTheBodyStayFiles(
   #expect(await store.savedBodies.isEmpty)
 }
 
-@Test func originalBytesAndMIMELimits() throws {
+@Test func originalBytesAndMIMELimits() async throws {
   let cap = 40 * 1024 * 1024
   var bytes = Data(repeating: 0, count: cap)
   _ = try MIMEInput(message: id, bytes: bytes)
@@ -352,7 +375,7 @@ func gmailFilesBeforeTheBodyStayFiles(
     "Content-Transfer-Encoding: base64\n\nYWJj!=",
     "Content-Transfer-Encoding: quoted-printable\n\n=x",
   ] {
-    #expect(throws: (any Error).self) { _ = try mime(bad).presentation() }
+    await #expect(throws: (any Error).self) { _ = try await mime(bad).presentation() }
   }
   let binary = Data((0...255).map(UInt8.init))
   var source = Data(
@@ -382,7 +405,9 @@ func gmailFilesBeforeTheBodyStayFiles(
   ),
   ("text/plain; charset=windows-1250; flowed", "attachment; filename=", "attachment"),
 ])
-func malformedParametersKeepTheBodyAndFile(type: String, disposition: String, name: String) throws {
+func malformedParametersKeepTheBodyAndFile(type: String, disposition: String, name: String)
+  async throws
+{
   let parsed = try mime(
     """
     Content-Type: multipart/mixed; charset=; boundary="b"; boundary=other;
@@ -403,14 +428,14 @@ func malformedParametersKeepTheBodyAndFile(type: String, disposition: String, na
     Never the body
     --b--
     """)
-  #expect(try parsed.presentation().plainText == "Přehled")
+  #expect(try await parsed.presentation().plainText == "Přehled")
   #expect(try parsed.attachments().map(\.name) == [name, "Meeting notes (final).txt"])
 }
 
 @Test(arguments: unreadableNames, ["text/html", "text/plain"])
 func filesBeforeTheBodyStayFiles(
   file: (type: String, disposition: String, name: String), type: String
-) throws {
+) async throws {
   let parsed = try mime(
     """
     Content-Type: multipart/mixed; boundary=b
@@ -426,7 +451,7 @@ func filesBeforeTheBodyStayFiles(
     BODY
     --b--
     """)
-  #expect(try parsed.presentation().plainText == "BODY")
+  #expect(try await parsed.presentation().plainText == "BODY")
   #expect(try parsed.attachments().map(\.name) == [file.name])
 }
 
@@ -435,15 +460,15 @@ func filesBeforeTheBodyStayFiles(
   "inline; name=body", "inline; name=body;; size=3;", "inline; name=body; x-{id}=1",
   "inline; name=body; size=1; size=1",
 ])
-func readableHeadersIgnoreANameOnTheWrongOne(disposition: String) throws {
+func readableHeadersIgnoreANameOnTheWrongOne(disposition: String) async throws {
   let parsed = try mime("Content-Disposition: \(disposition)\n\nBODY")
-  #expect(try parsed.presentation().plainText == "BODY")
+  #expect(try await parsed.presentation().plainText == "BODY")
   #expect(try parsed.attachments().isEmpty)
 }
 
-@Test func charsetAfterAMalformedParameterIsNotRead() throws {
+@Test func charsetAfterAMalformedParameterIsNotRead() async throws {
   let parsed = try mime("Content-Type: text/plain; format=; charset=windows-1250\n\nPřehled")
-  #expect(try parsed.presentation().plainText == "Přehled")
+  #expect(try await parsed.presentation().plainText == "Přehled")
 }
 
 @Test func responsesUseOnlyVisibleCorrespondenceFromTheBodyCache() throws {
@@ -475,7 +500,7 @@ func readableHeadersIgnoreANameOnTheWrongOne(disposition: String) throws {
   #expect(forward.quoted?.text.contains("secret") == false)
 }
 
-@Test func repeatedHeadersLegacyTextAndSelectiveCalendar() throws {
+@Test func repeatedHeadersLegacyTextAndSelectiveCalendar() async throws {
   for (charset, text) in [
     ("windows-1250", "P=F8=EDli=9A =9Elu=9Dou=E8k=FD"),
     ("iso-8859-2", "P=F8=EDli=B9 =BElu=BBou=E8k=FD"),
@@ -509,13 +534,13 @@ func readableHeadersIgnoreANameOnTheWrongOne(disposition: String) throws {
       --b--
       """
     let parsed = try mime(source)
-    #expect(try parsed.presentation().plainText == "Příliš žluťoučký!")
+    #expect(try await parsed.presentation().plainText == "Příliš žluťoučký!")
     #expect(try parsed.calendar() == "BEGIN:VCALENDAR")
     #expect(throws: (any Error).self) { _ = try parsed.attachments() }
   }
 }
 
-@Test func inlineImagesFollowOnlyTheSelectedBranch() throws {
+@Test func inlineImagesFollowOnlyTheSelectedBranch() async throws {
   let message = """
     Content-Type: multipart/alternative; boundary=a
 
@@ -550,7 +575,7 @@ func readableHeadersIgnoreANameOnTheWrongOne(disposition: String) throws {
     --a--
     """
   let parsed = try mime(message)
-  let rich = try #require(try parsed.presentation().rich)
+  let rich = try #require(try await parsed.presentation().rich)
   #expect(rich.links.first?.text == "bank.example")
   #expect(rich.inlineImages.count == 1)
   #expect(rich.inlineImages[0]?.source == "data:image/png;base64," + png)
@@ -841,7 +866,7 @@ private actor Transfer: RemoteImages {
   #expect(await transport.count == 4)
 }
 
-@Test func rejectedAlternativesPreserveReadableText() throws {
+@Test func rejectedAlternativesPreserveReadableText() async throws {
   for html in ["<img src='cid:missing'>", String(repeating: "x", count: 256 * 1024 + 1)] {
     let source = """
       Content-Type: multipart/alternative; boundary=a
@@ -856,7 +881,7 @@ private actor Transfer: RemoteImages {
       \(html)
       --a--
       """
-    let body = try mime(source).presentation()
+    let body = try await mime(source).presentation()
     #expect(body.plainText == "Fallback" && body.rich == nil)
   }
 }

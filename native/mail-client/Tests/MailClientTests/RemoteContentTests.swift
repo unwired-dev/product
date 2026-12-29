@@ -53,7 +53,7 @@ import WebKit
   @Test(.hangLimit) @MainActor
   func imagesBesideTheScreenLoadOnceScrolledTo() async throws {
     let cells = (1...80).map { "<td>\($0)</td>" }.joined()
-    let body = readerBody(
+    let body = try await readerBody(
       html: """
         <p>Plan</p><img src='https://images.example/near' alt='Map'>
         <table><tr>\(cells)<td><img src='https://images.example/beside' alt='Tram'></td></tr></table>
@@ -102,10 +102,145 @@ import WebKit
   }
 
   @Test(.hangLimit) @MainActor
+  func aBlockedImagesDescriptionStaysApartFromTheTextAroundIt() async throws {
+    let html = """
+      <a href="https://shop.example/">Book<img src="https://images.example/a" alt="shop">.example</a>
+      <a href="https://shop.example/">Book shop .example</a>
+      """
+    let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 640, height: 320))
+    let loaded = Loaded()
+    view.navigationDelegate = loaded
+    view.loadHTMLString(
+      try #require(await readerBody(html: html, text: nil).rich).document, baseURL: nil)
+    var finished = loaded.done.stream.makeAsyncIterator()
+    _ = await finished.next()
+    let widths = try await view.callAsyncJavaScript(
+      "return [...document.querySelectorAll('a')].map((link) => Math.round(link.getBoundingClientRect().width))",
+      contentWorld: .defaultClient)
+    let both = try #require(widths as? [Int])
+    #expect(both.count == 2 && both.first == both.last)
+  }
+
+  @Test(.hangLimit) @MainActor
+  func aPlaceholderIsSmallWhenItsShareOfTheLineIs() async throws {
+    let body = try await readerBody(
+      html: """
+        <div><img src="https://images.example/a" style="width:25%" height="80">
+        <img src="https://images.example/b" style="width:50%" height="80"></div>
+        <img src="https://images.example/c" width="1" height="80">
+        <img src="https://images.example/d" width="1%" height="80">
+        <div style="width:116px"><img src="https://images.example/e" width="10%" height="80">\
+        <img src="https://images.example/f" width="90%" height="80"></div>
+        <div style="width:32px"><img src="https://images.example/g" width="128" height="80"></div>
+        <table><tr><td><img src="https://images.example/h" width="128" height="80"></td></tr></table>
+        <table><tr><td><img src="https://images.example/i" style="width:100%"></td></tr></table>
+        <div style="width:24px"><img src="https://images.example/j" style="height:64px"></div>
+        <img src="https://images.example/k" height="80">
+        """, text: nil)
+    let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 340, height: 320))
+    let host = RemoteImageHost()
+    let layout = MessageLayout()
+    defer {
+      host.stop()
+      layout.stop()
+    }
+    host.attach(to: view)
+    layout.attach(to: view, in: nil)
+    let loaded = Loaded()
+    view.navigationDelegate = loaded
+    view.loadHTMLString(try #require(body.rich).document, baseURL: nil)
+    var finished = loaded.done.stream.makeAsyncIterator()
+    _ = await finished.next()
+    // Only iPhone and iPad draw placeholders as boxes with a label.
+    _ = try await view.callAsyncJavaScript(
+      """
+      const sheet = document.styleSheets[0];
+      sheet.insertRule('[data-remote]{display:inline-block;box-sizing:border-box;max-width:100%;' +
+        'padding:2px 6px;vertical-align:top}', sheet.cssRules.length);
+      sheet.insertRule('[data-remote]:empty:not([data-small])::after{content:var(--image-label)}',
+        sheet.cssRules.length);
+      """,
+      contentWorld: .defaultClient)
+    await host.observe(label: "Image not loaded")
+    func small() async throws -> [Bool]? {
+      // An idle page that nothing draws holds back its own resize events.
+      try await view.callAsyncJavaScript(
+        """
+        dispatchEvent(new Event('resize'));
+        return [...document.querySelectorAll('[data-remote]')]
+          .map((slot) => slot.hasAttribute('data-small') && !slot.hasAttribute('data-large'));
+        """, contentWorld: .defaultClient) as? [Bool]
+    }
+    #expect(
+      try await small() == [true, false, true, true, true, true, true, false, false, true, false])
+    let dividers = try await view.callAsyncJavaScript(
+      "return [...document.querySelectorAll('[data-remote]')].slice(2, 4).map((slot) => slot.offsetWidth)",
+      contentWorld: .defaultClient)
+    #expect(dividers as? [Int] == [1, 3])
+    // The first is 11.6 pixels wide, so padding would push the second below it.
+    let line = try await view.callAsyncJavaScript(
+      "return [...document.querySelectorAll('[data-remote]')].slice(4, 6).map((slot) => slot.offsetTop)",
+      contentWorld: .defaultClient)
+    let tops = try #require(line as? [Int])
+    #expect(tops.count == 2 && tops.first == tops.last)
+    try await layout.apply(scale: 1.5, fitWide: true)
+    #expect(
+      try await small() == [true, true, true, true, true, true, true, false, false, true, false])
+    try await layout.apply(scale: 1, fitWide: true)
+    #expect(
+      try await small() == [true, false, true, true, true, true, true, false, false, true, false])
+    view.frame.size.width = 200
+    try await waitUntil {
+      try await small() == [true, true, true, true, true, true, true, false, false, true, false]
+    }
+  }
+
+  @Test(.hangLimit) @MainActor
+  func aLoadedImageInheritsFromItsSendersBox() async throws {
+    let body = try await readerBody(
+      html: """
+        <div style="width:200px;margin-top:40px">Title
+        <img src="https://images.example/a" style="display:block;width:inherit;margin-top:inherit">
+        </div>
+        """, text: nil)
+    let images = Images()
+    let reader = MessageReader(body: body, sender: nil, transfer: { images }, validate: {})
+    let configuration = WKWebViewConfiguration()
+    configuration.websiteDataStore = .nonPersistent()
+    configuration.defaultWebpagePreferences.allowsContentJavaScript = false
+    let view = WKWebView(
+      frame: CGRect(x: 0, y: 0, width: 340, height: 320), configuration: configuration)
+    let host = RemoteImageHost()
+    defer { host.stop() }
+    host.attach(to: view)
+    host.move(to: 0...320)
+    let loaded = Loaded()
+    view.navigationDelegate = loaded
+    view.loadHTMLString(try #require(body.rich).document, baseURL: nil)
+    var finished = loaded.done.stream.makeAsyncIterator()
+    _ = await finished.next()
+    host.update(RemoteImageAccess(reader: reader, policy: .always, consent: false, withdrawals: 0))
+    await host.observe(label: "Image not loaded")
+    var box: [String]?
+    try await waitUntil {
+      box =
+        try await view.callAsyncJavaScript(
+          """
+          const image = document.querySelector('img');
+          if (!image) return null;
+          const { width, marginTop } = getComputedStyle(image);
+          return [width, marginTop];
+          """, contentWorld: .defaultClient) as? [String]
+      return box != nil
+    }
+    #expect(box == ["200px", "40px"])
+  }
+
+  @Test(.hangLimit) @MainActor
   func authorizedImagesLoadOnlyNearTheVisibleText() async throws {
     let stops = (1...200).map { "<p>Lisbon stop \($0)</p>" }.joined()
     // Newsletters often leave images without a description.
-    let body = readerBody(
+    let body = try await readerBody(
       html: """
         <p>Plan</p><img src='https://images.example/near'>
         <img src='https://images.example/near' alt='Map' width='120' height='60'>\(stops)
@@ -138,7 +273,7 @@ import WebKit
       try await view.callAsyncJavaScript(
         """
         return [...document.querySelectorAll('[data-remote]')]
-          .map((slot) => slot.querySelector('img')?.complete ? 'image' : slot.textContent);
+          .map((slot) => slot.localName === 'img' ? 'image' : slot.textContent);
         """, contentWorld: .defaultClient) as? [String] ?? []
     }
 
@@ -189,7 +324,7 @@ import WebKit
         "return document.querySelector(selector)?.getBoundingClientRect().width",
         arguments: ["selector": selector], contentWorld: .defaultClient) as? Double
     }
-    #expect(try await width("[data-remote='1'] img") == 120)
+    #expect(try await width("img[data-remote='1']") == 120)
 
     // Never restores every description. Asking again needs consent again.
     host.update(RemoteImageAccess(reader: reader, policy: .never, consent: false, withdrawals: 0))

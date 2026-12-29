@@ -235,7 +235,7 @@ extension CachedMailExport {
           #expect(!raw.contains("\r\nTo:") && !raw.contains("\r\nCc:"))
         }
         #expect(raw.contains("X-Unwired-Preview-Only: yes") == mailbox.previewsOnly.contains(index))
-        let body = try MIMEMessage(bytes: bytes).presentation()
+        let body = try await MIMEMessage(bytes: bytes).presentation()
         #expect(!body.plainText.isEmpty)
         if !mailbox.previewsOnly.contains(index) {
           complete += 1
@@ -273,7 +273,7 @@ extension CachedMailExport {
       #expect(messages.count - 1 == mailbox.messages)
       for message in messages.dropFirst() {
         #expect(message.hasSuffix("\n\n"))
-        let body = try MIMEMessage(bytes: Data(message.utf8)).presentation()
+        let body = try await MIMEMessage(bytes: Data(message.utf8)).presentation()
         #expect(!body.plainText.isEmpty)
         found = found || body.plainText.contains("Jonas, bring the good camera.")
       }

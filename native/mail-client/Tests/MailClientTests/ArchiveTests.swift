@@ -263,13 +263,14 @@
     #expect(reading.unread.count == 3 && !reading.unread.contains("invoice"))
     let cached = try #require(reading.bodies["invoice"])
     let invoice = try JSONDecoder().decode(CachedBody.self, from: Data(cached.utf8))
-    #expect(invoice.presentation().body.rich?.document.contains("48 000 CZK") == true)
+    #expect(try await invoice.presentation().body.rich?.document.contains("48 000 CZK") == true)
     let thread = try MobileMailbox.gmail.seed(tablet: tablet, sample: .thread)
     #expect(thread.unread == inbox.unread && thread.bodies.count == inbox.bodies.count + 5)
     for seed in [inbox, search, other, reading, thread] {
       for (id, value) in seed.bodies {
         let body = try JSONDecoder().decode(CachedBody.self, from: Data(value.utf8))
-        #expect(body.id == id && body.presentation().complete)
+        let complete = try await body.presentation().complete
+        #expect(body.id == id && complete)
         #expect(body.headers?.correspondence?["from"] != nil)
       }
     }

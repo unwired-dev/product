@@ -167,7 +167,7 @@ public actor MessageReader {
     validate: @escaping @Sendable () async throws -> Void
   ) async throws -> MessageReader {
     let mime = try await read(message, from: source)
-    let reader = try MessageReader(
+    let reader = try await MessageReader(
       body: mime.presentation(), sender: mime.sender, attachments: mime.attachments(),
       downloads: Downloads(store: source) { descriptor in
         let mime = try await Self.read(message, from: source)

@@ -114,7 +114,7 @@ public final class RemoteImageHost: NSObject, WKScriptMessageHandler {
         const { scale, offsetTop, offsetLeft, width } = visualViewport;
         const [top, bottom] = visibleRange.map((edge) => edge / scale + offsetTop);
         const margin = (bottom - top) * 3 / 4;
-        const near = slots.filter((slot) => {
+        const near = [...document.querySelectorAll('[data-remote]')].filter((slot) => {
           const box = slot.getBoundingClientRect();
           return margin > 0 && box.bottom > top - margin && box.top < bottom + margin &&
             box.right >= offsetLeft && box.left <= offsetLeft + width;
@@ -128,16 +128,49 @@ public final class RemoteImageHost: NSObject, WKScriptMessageHandler {
       const root = document.documentElement.style;
       root.setProperty('--image-label', JSON.stringify(label));
       root.setProperty('--image-icon', 'url(data:image/png;base64,' + icon + ')');
-      slots.forEach((slot) => {
+      let sized;
+      globalThis.sizeSlots = () => slots.forEach((slot) => {
+        if (!slot.isConnected) return;
         // The declared size is a minimum, so a long description or larger text still fits.
         const { width, height } = slot.dataset;
-        if (width) slot.style.minWidth = 'min(100%, ' + width + 'px)';
+        const isShare = width?.endsWith('%');
+        const least = width ? 'min(100%, ' + width + (isShare ? ')' : 'px)') : '';
+        // The width of the sender's box around the slot, with or without the slot's label.
+        const box = (labelled) => {
+          slot.toggleAttribute('data-small', !labelled);
+          slot.style.minWidth = '100%';
+          const width = slot.offsetWidth;
+          slot.style.minWidth = least;
+          return width;
+        };
         if (height) slot.style.minHeight = Math.min(height, 2000) + 'px';
-        const small = width < 120 || height < 48;
+        // Without its label and padding, a slot shows how much room its image has.
+        slot.style.paddingInline = '0';
+        slot.toggleAttribute('data-large', false);
+        const around = box(false);
+        let room = width ? slot.offsetWidth : around;
+        if (width < 120) {
+          room = width;
+        } else if (room < 120 && (!isShare || around < 12) && box(true) > around) {
+          // A table cell can still grow with the label. Any other box is as narrow as it looks. A
+          // share of the cell stays a share, unless the cell holds nothing else.
+          room = 120;
+        }
+        const small = room < 120 || height < 48;
+        // A divider stays as thin as its image. A share is measured in whole pixels.
+        slot.style.paddingInline = room <= 12 ? '0' : '';
+        slot.style.paddingBlock = height < 4 ? '0' : '';
         slot.toggleAttribute('data-small', small);
         slot.toggleAttribute('data-large', Boolean(height) && !small);
       });
-      globalThis.arrange?.();
+      const resized = () => {
+        if (sized === innerWidth) return;
+        sized = innerWidth;
+        sizeSlots();
+        globalThis.arrange?.();
+      };
+      addEventListener('resize', resized);
+      resized();
       """, arguments: ["name": Self.handler, "label": label, "icon": icon],
       contentWorld: .defaultClient)
     await reportNear()
@@ -226,18 +259,22 @@ public final class RemoteImageHost: NSObject, WKScriptMessageHandler {
     _ = try? await view?.callAsyncJavaScript(
       """
       const slot = document.querySelector('[data-remote="' + index + '"]');
-      if (!slot || remoteImages.has(slot)) return;
+      if (!slot || slot.localName === 'img') return;
       const withdrawals = remoteWithdrawals;
       const image = document.createElement('img');
       image.alt = slot.textContent;
-      image.style.maxWidth = '100%';
-      if (slot.dataset.width) image.style.width = slot.dataset.width + 'px';
+      image.dataset.remote = index;
+      image.className = slot.dataset.class ?? '';
+      image.style.cssText = slot.dataset.style ?? '';
+      image.style.maxWidth ||= '100%';
       image.src = source;
       await image.decode();
+      // The image takes the placeholder's place, so it inherits what its sender's boxes set.
       const replace = () => {
-        if (withdrawals !== remoteWithdrawals || remoteImages.has(slot)) return;
-        remoteImages.set(slot, [...slot.childNodes]);
-        slot.replaceChildren(image);
+        if (withdrawals !== remoteWithdrawals || !slot.isConnected) return;
+        remoteImages.set(image, slot);
+        slot.replaceWith(image);
+        return image;
       };
       if (globalThis.arrange) await arrange(slot, replace); else replace();
       reportNear();
@@ -250,8 +287,11 @@ public final class RemoteImageHost: NSObject, WKScriptMessageHandler {
     _ = try? await view?.callAsyncJavaScript(
       """
       globalThis.remoteWithdrawals += 1;
-      for (const [slot, children] of globalThis.remoteImages ?? []) slot.replaceChildren(...children);
-      globalThis.remoteImages?.clear();
+      for (const [image, slot] of globalThis.remoteImages ?? []) image.replaceWith(slot);
+      if (globalThis.remoteImages?.size) {
+        remoteImages.clear();
+        sizeSlots();
+      }
       globalThis.arrange?.();
       """, contentWorld: .defaultClient)
   }

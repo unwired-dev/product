@@ -502,8 +502,7 @@ intent pending. The separate Outlook category list requires mailbox settings
 permission. Its edits run in order and return Graph's saved value or deletion.
 Online search is transient. File downloads recheck the descriptor before saving through
 the same protected file boundary as IMAP. The [reader](#bounded-message-reads)
-sanitizes HTML before resolving inline images. For HTML-only messages with
-unsupported styling it can recover plain text without loading resources.
+sanitizes HTML before resolving inline images.
 Complete encrypted bodies reopen locally with admitted inline images and file
 descriptors. An incomplete read retries on the next online open. A search
 result outside the saved views cannot authorize a body write.
@@ -2392,8 +2391,9 @@ and produces values or a specific refusal; it never fetches a missing resource.
 
 The engine decides whether an external resource may be fetched. The vault
 supplies verified asset bytes at handoff. Keep syntax libraries behind this
-target; the [parser assessment](../research/native-message-processing.md)
-defines the selection tests. No parser candidate is approved by this design.
+target. The reader parses HTML and CSS with its own Swift code; the
+[parser assessment](../research/native-message-processing.md#styled-mail-4749)
+records why and how it matches the maintained reader.
 
 ### MailEngine
 
