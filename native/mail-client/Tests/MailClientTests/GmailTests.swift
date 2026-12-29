@@ -447,6 +447,10 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
         if part == "interrupted" { return GmailReply(status: 503, body: "") }
         if part == "limited" { return GmailReply(status: 429, body: "") }
         if part == "unauthorized" { return GmailReply(status: 401, body: "") }
+        if part == "photo" {
+          let html = Data(#"<img src="cid:logo">"#.utf8)
+          return json(["size": html.count, "data": html.base64EncodedString()])
+        }
         guard part == "text" else { throw .invalidated }
         return json(["size": bytes.count, "data": bytes.base64EncodedString()])
       }

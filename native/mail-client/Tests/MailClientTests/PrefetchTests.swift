@@ -377,7 +377,14 @@ import Testing
 
   @Test(.hangLimit) func anOpenFailsWhenTheOnlyImageCannotBeRead() async throws {
     let gmail = Gmail(count: 1)
-    await gmail.supplyHTML("1", #"<img src="cid:logo">"#)
+    await gmail.supplyMessage(
+      """
+      {"id":"1","threadId":"1","payload":{"mimeType":"multipart/related","parts":[
+        {"mimeType":"text/html","body":{"size":20,"attachmentId":"photo"}},
+        {"mimeType":"image/png","headers":[{"name":"Content-ID","value":"<logo>"}],
+         "body":{"size":20,"attachmentId":"interrupted"}}
+      ]}}
+      """)
     let worker = worker(gmail)
     try await worker.refresh(allowBackfill: { false })
     let inbox = try await worker.open(profile: "personal")
@@ -390,7 +397,8 @@ import Testing
     gate.open()
     await #expect(throws: MailboxFailure.unavailable) { try await open.value }
     _ = try await step.value
-    #expect(await gmail.bodiesRead == ["1"])
+    // The message, its HTML and the image, once each.
+    #expect(await gmail.bodyRequests == 3)
   }
 
   @Test(
