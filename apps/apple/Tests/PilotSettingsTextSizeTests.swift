@@ -15,18 +15,64 @@ final class PilotSettingsTextSizeTests: XCTestCase {
     }
   }
 
+  /// Verify Alias asks for the code beside the address it went to, which must stay readable.
+  @MainActor func testVerifyAliasShowsTheWholeAddress() {
+    continueAfterFailure = false
+    let standard = measureAlias(at: "UICTContentSizeCategoryL")
+    XCTAssertLessThan(standard.address, 1.5 * standard.line, "The address has one line")
+    let largest = measureAlias(at: "UICTContentSizeCategoryAccessibilityXXXL")
+    XCTAssertGreaterThan(largest.address, 1.5 * largest.line, "The address is cut short")
+  }
+
+  /// The heights of a long address and of the empty code field, which has one line, in points.
+  @MainActor private func measureAlias(at textSize: String) -> (address: CGFloat, line: CGFloat) {
+    let app = launch("alias", at: textSize)
+    defer { app.terminate() }
+    app.buttons["Email Accounts"].tap()
+    let open = app.buttons["Verify…"]
+    XCTAssertTrue(open.waitForExistence(timeout: 10))
+    open.tap()
+    let field = app.textFields["Address"]
+    XCTAssertTrue(field.waitForExistence(timeout: 10))
+    field.tap()
+    field.typeText("mara.novak.newsletters@studio.example\n")
+    let code = app.textFields["Code"]
+    XCTAssertTrue(code.waitForExistence(timeout: 15))
+    let capture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    capture.name = "alias-" + textSize
+    capture.lifetime = .keepAlways
+    add(capture)
+    return (app.staticTexts["Address"].frame.height, code.frame.height)
+  }
+
+  /// The bottom bar's capsule keeps its height, so the filter summary may not outgrow it.
+  @MainActor func testFilterSummaryStaysInsideItsCapsule() {
+    let app = XCUIApplication()
+    app.launchArguments = [
+      "-AppleLanguages", "(en)", "-interfaceLanguage", "en",
+      "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
+    ]
+    app.launch()
+    defer { app.terminate() }
+    let filter = app.buttons["Filter"].firstMatch
+    XCTAssertTrue(filter.waitForExistence(timeout: 20))
+    filter.tap()
+    let summary = app.buttons["Filtered by Unread"].firstMatch
+    XCTAssertTrue(summary.waitForExistence(timeout: 10))
+    let title = summary.staticTexts["Filtered by"].frame
+    let value = summary.staticTexts["Unread"].frame
+    XCTAssertGreaterThan(value.minY, title.minY, "The summary has two lines")
+    // The button is taller than its capsule on iPad, so this measures the text.
+    let capsule: CGFloat = UIDevice.current.userInterfaceIdiom == .pad ? 40 : 48
+    XCTAssertLessThanOrEqual(title.union(value).height, capsule + 0.5)
+  }
+
   /// The size of each icon and the height of the element that names it, in points.
   @MainActor private func measure(at textSize: String) throws
     -> [String: (icon: CGSize, row: CGFloat)]
   {
-    let app = XCUIApplication()
-    app.launchArguments = [
-      "-AppleLanguages", "(en)", "-interfaceLanguage", "en", "-MobileFixture", "settings",
-      "-UIPreferredContentSizeCategoryName", textSize,
-    ]
-    app.launch()
+    let app = launch("settings", at: textSize)
     defer { app.terminate() }
-    XCTAssertTrue(app.buttons["Email Accounts"].waitForExistence(timeout: 20))
     let regular = app.frame.width > 500
     var sizes: [String: (icon: CGSize, row: CGFloat)] = [:]
 
@@ -81,11 +127,9 @@ final class PilotSettingsTextSizeTests: XCTestCase {
     if !regular {
       // The iPad shows no symbol beside this status.
       app.terminate()
-      app.launch()
-      XCTAssertTrue(app.buttons["Email Accounts"].waitForExistence(timeout: 20))
+      let app = launch("alias", at: textSize)
       app.buttons["Email Accounts"].tap()
       let verify = app.buttons["Verify…"].firstMatch
-      if !verify.waitForExistence(timeout: 5) { app.buttons["Email Accounts"].tap() }
       XCTAssertTrue(verify.waitForExistence(timeout: 10))
       scrollToTop(verify, in: app)
       verify.tap()
@@ -121,6 +165,26 @@ final class PilotSettingsTextSizeTests: XCTestCase {
       conflict.frame.height
     )
     return sizes
+  }
+
+  @MainActor private func launch(_ fixture: String, at textSize: String) -> XCUIApplication {
+    let app = XCUIApplication()
+    app.launchArguments = [
+      "-AppleLanguages", "(en)", "-interfaceLanguage", "en", "-MobileFixture", fixture,
+      "-UIPreferredContentSizeCategoryName", textSize,
+    ]
+    app.launch()
+    XCTAssertTrue(app.buttons["Email Accounts"].waitForExistence(timeout: 20))
+    // Settings slides in. A tap or a measurement misses its target until the screen is still.
+    var last = Data()
+    for _ in 0..<20 {
+      let screen = XCUIScreen.main.screenshot().pngRepresentation
+      if screen == last { return app }
+      last = screen
+      Thread.sleep(forTimeInterval: 0.5)
+    }
+    XCTFail("Settings did not stop moving")
+    return app
   }
 
   /// Scrolls until `element` starts near the top of the screen, without momentum.

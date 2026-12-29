@@ -726,6 +726,13 @@
     scene.compact.toggle()
     scene.checkpoint()
     #expect(editor.draft.body.text == "Last input")
+    // Returning to the app without new text keeps the notice of a failed Save.
+    await editor.session.settle()
+    vault.beforeCommit = { throw DraftFailure.unavailable }
+    await editor.perform(.save)
+    #expect(editor.problem == .save(.save))
+    scene.checkpoint()
+    #expect(editor.problem == .save(.save))
     editor.editor.unmount()
     #expect(editor.editor.finalText == nil)
     editor.editor.mount()

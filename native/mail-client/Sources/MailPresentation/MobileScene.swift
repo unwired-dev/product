@@ -695,9 +695,7 @@ struct InboxFilter: Equatable {
 
   public func checkpoint() {
     guard let composer, !composer.closed, !composer.busy else { return }
-    if let body = composer.editor.finalText {
-      composer.edit { $0.body = try $0.body.editing(body) }
-    }
+    composer.collectText()
     Task { try? await composer.session.checkpoint() }
   }
 

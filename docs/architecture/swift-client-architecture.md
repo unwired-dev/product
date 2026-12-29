@@ -1213,7 +1213,10 @@ The [launch test](../../apps/apple/Tests/PilotLaunchTests.swift) keeps the CPU b
 The [composer accessibility test](../../apps/apple/Tests/PilotComposerAccessibilityTests.swift)
 audits the composer for controls without a name, before and after it has a recipient.
 The [Settings text size test](../../apps/apple/Tests/PilotSettingsTextSizeTests.swift) checks
-that Settings icons keep their default size at the largest text size, on iPhone and iPad.
+that Settings icons keep their default size at the largest text size, on iPhone and iPad. It
+also checks that Verify Alias shows a long address on several lines there, and on one line at
+the default size. That check launches with `-MobileFixture alias`, whose mailbox can verify one.
+A third check turns on a filter and checks that the two lines of its summary fit in their capsule.
 The [editor accessibility test](../../apps/apple/Tests/PilotEditorAccessibilityTests.swift)
 runs on iPad only. It audits Delete in Signatures and New Template in Templates for touch
 size and contrast, in Light and Dark.
@@ -1587,23 +1590,41 @@ quarantined connection's messages, and fails when an owner cannot be read, so an
 empty list means that the Profile has no messages to show. Local reads work
 without a live provider or Private Sync session.
 
-Each [DraftSession](../../native/mail-client/Sources/MailEngine/Composition/DraftSession.swift)
+Each
+[DraftSession](../../native/mail-client/Sources/MailEngine/Composition/DraftSession.swift)
 keeps its starting version. Continuous typing checkpoints the latest unsaved
 edit every two seconds in the encrypted local recovery journal. Call
-`checkpoint()` on foreground return to retry a refused write. Restore keeps the
-original editing base. Save returns the acknowledged file revision and the
-actual stored Draft, including its new identity on conflict. On Undo or Close,
-only a window holding the same unsaved correction keeps its checkpoint.
-An unchanged window cannot keep an undone edit recoverable. A Save records the
-digest of the encrypted checkpoint it consumed in the local file revision.
-This keeps a committed conflict from resurfacing after a crash and leaves
-another window’s newer checkpoint alone. Retry an interrupted attachment
-completion with the same descriptor and bytes. Explicit discard
-removes only the unchanged stored version. A repository that replaces
-another waits for an editor’s Discard still in progress before it offers unsaved
-edits. Repositories share the tokens of checkpoints that the recovery question
-discards, so none of them offers one back. A failed Discard still offers its
-last checkpoint.
+`checkpoint()` on foreground return to retry a refused write. On the Mac,
+`RefreshCoordinator.becomeActive()` retries every open composer and includes
+text that only its editor holds. An autosave that is still due for an unsaved
+edit writes that text itself, as after typing. After an undo, the due autosave
+only cleans up, so all retries wait for it. They then collect the text of every
+open editor before the first of them writes. Typing after that has its own
+autosave, so the retry of that window gives way. Before a retry replaces or
+removes a record, it asks its own editor and the other editors of the Draft
+again, because the person can type and a window can open meanwhile. An editor
+that cannot report its text then, for example during a Save, keeps the record.
+Text that an editor reports only then is not new typing and follows the rules of
+a retry. When the person types while a retry writes, the window writes the new
+text right after it, by the same rules. A retry has no new typing, so it writes
+only when the Draft has no recovery record or that record is the window's own.
+It leaves its own record alone while another open window of the Draft has typed
+the same text, also after a move to a conflict copy. When storage keeps a record
+but its reply is lost, the window looks for that record before its next write,
+Save or Close. It removes the record afterwards, or leaves it to another open
+window with the same unsaved text. Restore keeps the original editing base. Save
+returns the acknowledged file revision and the actual stored Draft, including
+its new identity on conflict. On Undo or Close, only a window holding the same
+unsaved correction keeps its checkpoint. An unchanged window cannot keep an
+undone edit recoverable. A Save records the digest of the encrypted checkpoint
+it consumed in the local file revision. This keeps a committed conflict from
+resurfacing after a crash and leaves another window’s newer checkpoint alone.
+Retry an interrupted attachment completion with the same descriptor and bytes.
+Explicit discard removes only the unchanged stored version. A repository that
+replaces another waits for an editor’s Discard still in progress before it
+offers unsaved edits. Repositories share the tokens of checkpoints that the
+recovery question discards, so none of them offers one back. A failed Discard
+still offers its last checkpoint.
 
 The repository reads the [maintained v1 document](../../packages/mail-core/src/drafts.ts)
 on every transaction. Delivery transitions use the same revision check and

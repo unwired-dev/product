@@ -50,6 +50,7 @@ struct Recovery: Codable {
   // The replacement journals `refused` instead. Two writers would replace each other's tokens.
   private var isReplaced = false
   private var editors = [WeakEditor]()
+  private var writes = [Draft.ID: (started: Int, running: Int)]()
   private var readers = [Draft.ID: PendingReads]()
   var scheduled: Task<Void, Never>?
   var synchronizing: Task<Void, Error>?
@@ -401,11 +402,69 @@ struct Recovery: Codable {
   }
 
   func journal(_ edit: Draft, base: Draft, profile: String) async throws -> String {
+    writes[edit.id, default: (0, 0)].started += 1
+    writes[edit.id]?.running += 1
+    defer { writes[edit.id]?.running -= 1 }
     guard try vault.profile(edit.connection) == profile,
       try vault.profile(base.connection) == profile,
       recovery(of: edit.id) == nil
     else { throw DraftFailure.stale }
     return try await record(edit, base: base)
+  }
+
+  /// The token of the recovery record, or an empty one without a record. Nil when a window writes
+  /// it meanwhile.
+  func idleRecord(of id: Draft.ID) async throws -> String? {
+    let before = writes[id, default: (0, 0)]
+    let token = try await vault.recoveries().first { $0.id == id }?.token ?? ""
+    guard before.running == 0, before.started == writes[id, default: (0, 0)].started else {
+      return nil
+    }
+    return token
+  }
+
+  /// The recovery records of a Draft and of the Drafts it moved from.
+  func recorded(_ ids: Set<Draft.ID>) async throws -> [(version: Draft, token: String)] {
+    try await records().values.compactMap { record in
+      guard ids.contains(record.version.id), let token = record.token else { return nil }
+      return (record.version, token)
+    }
+  }
+
+  /// This window writes the text now, so a record with it is no longer the write of another one.
+  func claim(_ edit: Draft, for editor: DraftSession) {
+    for other in editors.compactMap(\.value) where other !== editor { other.disclaim(edit) }
+  }
+
+  /// Another open window with the unsaved text of this version, also after a move.
+  func sharingEditor(of version: Draft, besides editor: DraftSession) -> DraftSession? {
+    editors.lazy.compactMap(\.value).first {
+      $0 !== editor && !$0.closed && $0.shares(version)
+    }
+  }
+
+  /// Whether another open window may need the record of this version.
+  func mayBeShared(_ version: Draft, besides editor: DraftSession) -> Bool {
+    editors.compactMap(\.value).contains {
+      $0 !== editor && !$0.closed && $0.mayShare(version)
+    }
+  }
+
+  /// Tries again the autosaves that storage refused, in every open composer.
+  func retryAutosaves() {
+    Task {
+      for editor in await editorsToRetry() {
+        Task { try? await editor.checkpoint(retrying: true) }
+      }
+    }
+  }
+
+  /// Collects the text of every editor before the first retry, because a retry must know what the
+  /// other windows have. A cleanup that is still due must not write that text, so wait for it. A
+  /// window can open meanwhile.
+  func editorsToRetry() async -> [DraftSession] {
+    while let cleanup = editors.lazy.compactMap(\.value?.cleanup).first { await cleanup.value }
+    return editors.compactMap(\.value).filter { !$0.closed && $0.collectForRetry() }
   }
 
   func otherEditor(of id: Draft.ID, besides editor: DraftSession, holding correction: Draft? = nil)
