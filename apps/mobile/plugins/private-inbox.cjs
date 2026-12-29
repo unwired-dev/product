@@ -39,6 +39,8 @@ function retireCategorizationSpike(project, target, root) {
 }
 
 // Links the Swift packages Private Inbox's manifest pins by revision to the app target.
+// References carry the comments Xcode writes: when Expo rewrites the project, `xcode` reads an
+// all-digit ID without one as a number and writes it back in scientific notation (#4867).
 function addSwiftPackages(project, target, manifest) {
   const { objects } = project.hash.project;
   objects.XCRemoteSwiftPackageReference ??= {};
@@ -94,6 +96,7 @@ function addSwiftPackages(project, target, manifest) {
         objects.XCSwiftPackageProductDependency[product] = {
           isa: 'XCSwiftPackageProductDependency',
           package: reference,
+          package_comment: `XCRemoteSwiftPackageReference "${name}"`,
           productName,
         };
       }
@@ -115,6 +118,7 @@ function addSwiftPackages(project, target, manifest) {
         objects.PBXBuildFile[file] = {
           isa: 'PBXBuildFile',
           productRef: product,
+          productRef_comment: productName,
         };
         objects.PBXBuildFile[`${file}_comment`] =
           `${productName} in Frameworks`;
