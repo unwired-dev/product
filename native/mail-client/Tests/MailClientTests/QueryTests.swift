@@ -191,6 +191,32 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   #expect(await gmail.searches == ["invoice"])
 }
 
+@Test(.hangLimit) @MainActor func aMatchKeepsItsReaderTextWhenNewerMailReplacesItsRow() async throws
+{
+  let gmail = Gmail(count: 200)
+  await gmail.preview("1", as: "Hidden Invoice 1")
+  let worker = await gmail.worker()
+  // No older mail is downloaded.
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.find(["1"])
+  let search = InboxModel(workers: [worker])
+  let searching = Task { await search.observe(profile: "personal", query: "invoice 1") }
+  defer { searching.cancel() }
+  func match() -> MailboxProjection.Row? {
+    ((search.snapshot?.rows ?? []) + (search.snapshot?.online ?? [])).first {
+      $0.id.message == "1"
+    }
+  }
+  try await waitUntil { match() != nil }
+  search.select(try #require(match()).id)
+  try await waitUntil { match()?.message.preview == "Invoice 1" }
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.change(["201"], to: ["INBOX"], event: "messagesAdded")
+  try await worker.refresh(allowBackfill: { false })
+  try await waitUntil { search.snapshot?.online.contains { $0.id.message == "1" } == true }
+  #expect(match()?.message.preview == "Invoice 1")
+}
+
 @Test(.hangLimit) @MainActor func pagedInboxAndLiveSearchAgreeAcrossMailboxHistory()
   async throws
 {

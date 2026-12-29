@@ -734,14 +734,6 @@ func readsALongSenderHeaderInOnePass(part: String) async throws {
   // Gmail sent no preview for the older message.
   #expect(try await snapshot(inbox).rows.map(\.message.preview) == ["Invoice 2", "Invoice 1"])
   #expect(try await gmail.read().document?.contains(#":"Invoice 2"#) == true)
-
-  // The worker that opened it forgets the text of deleted mail as well.
-  await gmail.change(["2"], to: nil, event: "messagesDeleted")
-  try await worker.refresh(allowBackfill: { false })
-  await gmail.change(["2"], to: ["INBOX"], event: "messagesAdded")
-  try await worker.refresh(allowBackfill: { false })
-  #expect(
-    try await snapshot(inbox).rows.map(\.message.preview) == ["Hidden Invoice 2", "Invoice 1"])
 }
 
 @Test(.hangLimit) func mailDeletedWhileItOpensLeavesNoText() async throws {
@@ -762,9 +754,14 @@ func readsALongSenderHeaderInOnePass(part: String) async throws {
   }
   try await worker.refresh(allowBackfill: { false })
   #expect(await gmail.bodyRequests > 0)
+  await worker.close(inbox)
+  // The fixed sleep only shows that nothing is saved.
+  try await Task.sleep(for: .milliseconds(100))
+  #expect(try await gmail.read().document?.contains(#":"Invoice 2"#) == false)
   await gmail.change(["2"], to: ["INBOX"], event: "messagesAdded")
   try await worker.refresh(allowBackfill: { false })
-  #expect(try await snapshot(inbox).rows.first?.message.preview == "Hidden Invoice 2")
+  let reopened = try await worker.open(profile: "personal")
+  #expect(try await snapshot(reopened).rows.first?.message.preview == "Hidden Invoice 2")
 }
 
 @Test(.hangLimit) func reopeningDuringTheClosingSaveKeepsLaterText() async throws {

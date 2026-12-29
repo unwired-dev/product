@@ -729,7 +729,7 @@ public actor MailboxWorker {
   ) async throws {
     guard !base.cacheOnly else { throw MailboxFailure.unavailable }
     var state = withPreviews(state)
-    let adopted = previews, cached = state.cachedIDs
+    let cached = state.cachedIDs
     let uncached = state.previews?.filter { !cached.contains($0.key) } ?? [:]
     state.previews = state.previews?.filter { cached.contains($0.key) }
     for item in state.pending ?? [] { try state.validate(item.message) }
@@ -750,22 +750,9 @@ public actor MailboxWorker {
       revision = try await mailbox.commit(document: text, expectedRevision: base.revision)
     }
     guard revision.scope == scope else { throw MailboxFailure.invalidated }
-    // A message can leave the cached views for the older mail that a window still lists.
+    // An open window can still list a message that left the cached views, such as in older mail.
     if !windows.isEmpty { previews.merge(uncached) { current, _ in current } }
-    if !previews.isEmpty {
-      // Deleted mail takes along what was adopted during the commit.
-      let deleted = state.deletedIDs.map { $0.subtracting(cached) }
-      let gone: Set<String>
-      if let deleted {
-        gone = deleted
-      } else {
-        let before = try? InboxState.decode(base.document, owner: owner, graph: graph != nil)
-        gone = (before?.cachedIDs ?? []).subtracting(cached)
-      }
-      previews = previews.filter {
-        !gone.contains($0.key) && !(cached.contains($0.key) && adopted[$0.key] == $0.value)
-      }
-    }
+    previews = previews.filter { state.previews?[$0.key] != $0.value }
     if let rejection {
       // The rest of its Thread keeps its Undo.
       if absent { excludeFromUndo(rejection) }
