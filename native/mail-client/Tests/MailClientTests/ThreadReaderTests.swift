@@ -1430,7 +1430,8 @@
         await gmail.beforeCommitReply {
           await proceed()
           await message.links.choosing?.value
-          // A cancelled check also stops waiting for the save.
+          // A cancelled check also stops waiting for the save, as this one's did.
+          try? await waitUntil { await worker.awaitingCommit.isEmpty }
           let waiting = Task { await worker.published(after: .max) }
           try? await waitUntil { await !worker.awaitingCommit.isEmpty }
           waiting.cancel()
@@ -1490,17 +1491,24 @@
         // The menu of a long press checks the link without a choice.
         #expect(await message.links.inspect(0, in: rich) == nil)
         proceed()
-      case .duringChecks, .overtakenTooLong:
-        // Each of the first five checks is overtaken by another commit, or every one.
+      case .overtakenTooLong:
+        await gmail.duringLocalReads {
+          if (try? await worker.update { _ in }) != nil { overtaken.withLock { $0 += 1 } }
+        }
+        // On a busy machine the limit can pass before the first check.
+        while overtaken.withLock({ $0 == 0 }) {
+          proceed()
+          await message.links.choosing?.value
+        }
+      case .duringChecks:
+        // Each of the first five checks is overtaken by another commit.
         let checks = Mutex(0)
         await gmail.duringLocalReads {
           let check = checks.withLock { count in
             count += 1
             return count
           }
-          if check <= 5 || commit == .overtakenTooLong,
-            (try? await worker.update { _ in }) != nil
-          {
+          if check <= 5, (try? await worker.update { _ in }) != nil {
             overtaken.withLock { $0 += 1 }
           }
         }
@@ -1523,11 +1531,8 @@
         try await worker.refresh()
       }
       await (try #require(message.links.choosing)).value
-      let conflicts = overtaken.withLock(\.self)
-      if commit == .overtakenTooLong {
-        #expect(conflicts > 0)
-      } else {
-        #expect(conflicts == (commit == .duringChecks ? 5 : 0))
+      if commit != .overtakenTooLong {
+        #expect(overtaken.withLock { $0 } == (commit == .duringChecks ? 5 : 0))
       }
       #expect(opened.withLock(\.self) == (opens ? ["https://shop.example/"] : []))
       if ![.duringChecks, .overtakenTooLong].contains(commit) {
