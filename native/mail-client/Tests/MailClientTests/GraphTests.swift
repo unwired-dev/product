@@ -660,6 +660,28 @@
     #expect(try await worker.reader(draft, in: inbox).plainText == "Sent text")
   }
 
+  @Test(.hangLimit, arguments: Outlook.Refusal.allCases)
+  func anUnansweredOpenDoesNotShowTheDraftsTextDroppedMeanwhile(refusal: Outlook.Refusal)
+    async throws
+  {
+    let store = try ownAccount()
+    defer { Task { await store.close() } }
+    try await store.command("unsent")
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let draft = try #require(
+      try await snapshot(inbox).rows.first { $0.message.subject == "Unsent" })
+    #expect(try await worker.reader(draft, in: inbox).plainText == "Unsent text")
+    await store.raceRead("id,body") {
+      try await store.command("send")
+      await store.refuseNextCache(refusal)
+      #expect(try await worker.reader(draft, in: inbox).plainText == "Sent text")
+      throw MailboxFailure.unavailable
+    }
+    await #expect(throws: MailboxFailure.unavailable) { try await worker.reader(draft, in: inbox) }
+  }
+
   @Test(.hangLimit) func theDraftsTextNeverOverwritesASentCopySavedMeanwhile() async throws {
     let store = try ownAccount()
     defer { Task { await store.close() } }
@@ -954,6 +976,27 @@
     let sent = try #require(
       try await snapshot(inbox).rows.first { $0.message.id == draft.message.id })
     await #expect(throws: MailboxFailure.unavailable) { try await worker.reader(sent, in: inbox) }
+  }
+
+  @Test(.hangLimit) func searchesLearnThatReadingAheadDroppedTheDraftsText() async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    try await store.command("unsent")
+    let opener = MailboxWorker(mailbox: store, profile: "personal")
+    let window = try await opener.open(profile: "personal")
+    try await opener.refresh(allowBackfill: { false })
+    let draft = try #require(
+      try await snapshot(window).rows.first { $0.message.subject == "Unsent" })
+    #expect(try await opener.reader(draft, in: window).plainText == "Unsent text")
+    try await store.command("send")
+    try await store.command("returnSent")
+
+    let worker = try await recentWorker(store)
+    let saves = await worker.bodySaves
+    await store.refuseNextCache(.full)
+    #expect(try await !worker.prefetchStep())
+    #expect(await store.body(id: draft.message.id, readOnly: true)?.contains("excluded") == true)
+    #expect(await worker.bodySaves == saves + 1)
   }
 
   @Test(.hangLimit) func anOpenThatJoinsARefusedReadShowsTheSavedText() async throws {
