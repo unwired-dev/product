@@ -750,6 +750,8 @@ import Observation
           message.attachmentFailure = result.listFailure
           message.loadingAttachments = false
         }
+        // The body with the files can hold fewer images than the one it replaces.
+        if rereads { self?.offerImages() }
         if !opened, !message.near { self?.rest(message) }
       } catch {
         // Another message's text stays when only its actions could not follow the mailbox.
@@ -1335,6 +1337,8 @@ import Observation
   // The body with every inline image, and what the images shown reserved.
   @ObservationIgnored private var full: ReaderBody?
   @ObservationIgnored private var reserved = [Int: ReaderImage]()
+  // The addresses that the permission is for. They stay while the body is away.
+  @ObservationIgnored private var remoteImages = [String]()
   @ObservationIgnored private var budget: SharedImageBudget?
   /// The remote images of this opening of the message.
   @ObservationIgnored fileprivate let remote = RemoteImageAllowance()
@@ -1379,13 +1383,10 @@ import Observation
 
   fileprivate func show(_ body: ReaderBody, within budget: SharedImageBudget) {
     release()
-    if let full {
-      // A document names its remote images by their place, so the same one can mean others. The
-      // permission was for those it had.
-      let sameImages = full.rich?.remoteImages == body.rich?.remoteImages
-      if !sameImages { imageConsent = nil }
-      if !sameImages || full.rich?.document != body.rich?.document { admissions += 1 }
-    }
+    // The permission was for the images it had, also when it comes back to the screen with others.
+    let images = body.rich?.remoteImages ?? []
+    if remoteImages != images { imageConsent = nil }
+    remoteImages = images
     recipients = body.recipients
     full = body
     if fallback { self.body = body } else { admit(within: budget) }
@@ -1393,12 +1394,18 @@ import Observation
 
   fileprivate func admit(within budget: SharedImageBudget) {
     guard let full else { return }
-    let shown = body?.rich?.inlineImages.keys
+    let shown = body?.rich
     let next = budget.admit(full, holding: Set(reserved.keys))
     reserved = next.rich?.inlineImages ?? [:]
     self.budget = budget
     body = next
-    if let shown, shown != next.rich?.inlineImages.keys { admissions += 1 }
+    // A document names its remote images by their place, so the same text can mean others.
+    if let shown,
+      shown.inlineImages.keys != next.rich?.inlineImages.keys
+        || shown.document != next.rich?.document || shown.remoteImages != next.rich?.remoteImages
+    {
+      admissions += 1
+    }
   }
 
   /// Returns the room of the inline images.

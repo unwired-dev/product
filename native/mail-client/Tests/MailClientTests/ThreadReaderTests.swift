@@ -1049,6 +1049,65 @@
       }
     }
 
+    // A message that left the screen reads its body again, which can name other images by then.
+    @Test(.hangLimit) @MainActor func otherImagesNeedANewPermissionBackOnTheScreen() async throws {
+      let gmail = Gmail(count: 2)
+      let (model, _, observing) = try await reader(
+        of: gmail, opening: "2", transfer: ImageServer(image: Data())
+      ) {
+        try await save("1", images: 0, remote: 1, listed: false, of: Data(), in: gmail)
+        try await save("2", images: 0, of: Data(), in: gmail)
+        await gmail.failRequests(.unavailable)
+      }
+      defer { observing.cancel() }
+      let other = model.thread[1]
+      model.approach(other, to: .near)
+      try await waitUntil { other.presentation != nil }
+      model.loadImages(for: try #require(other.presentation))
+      #expect(model.remoteImages(for: other)?.consent == true)
+      model.approach(other, to: .away)
+      #expect(other.body == nil)
+
+      let html = "<p>Lisbon</p><img src='https://images.example/other' alt='remote'>"
+      await gmail.supplyMessage(
+        """
+        {"id":"1","threadId":"conversation","payload":{"mimeType":"text/html",
+          "body":{"size":\(html.utf8.count),"data":"\(Data(html.utf8).base64EncodedString())"}}}
+        """)
+      await gmail.failRequests(nil)
+      model.approach(other, to: .near)
+      try await waitUntil { other.presentation != nil }
+      #expect(other.body?.rich?.remoteImages == ["https://images.example/other"])
+      #expect(model.remoteImages(for: other)?.consent == false)
+    }
+
+    // The body that comes with the files no longer has its image, so one that waited gets the room.
+    @Test(.hangLimit) @MainActor func filesThatLoadReturnTheRoomOfAnImage() async throws {
+      let gmail = Gmail(count: 2), png = try largeImage()
+      let (model, _, observing) = try await reader(
+        of: gmail, opening: "2", transfer: ImageServer(image: Data())
+      ) {
+        try await save("1", images: 2, of: png, in: gmail)
+        try await save("2", images: 1, listed: false, of: png, in: gmail)
+        await gmail.failRequests(.unavailable)
+      }
+      defer { observing.cancel() }
+      let open = try #require(model.open), other = model.thread[1]
+      try await waitUntil { open.presentation != nil }
+      await open.reading?.value
+      model.approach(other, to: .near)
+      try await waitUntil { other.body?.rich?.inlineImages.count == 1 }
+      await gmail.supplyMessage(
+        """
+        {"id":"2","threadId":"conversation","payload":{"mimeType":"text/plain",
+          "body":{"size":2,"data":"SGk"}}}
+        """)
+      await gmail.failRequests(nil)
+      model.loadAttachments(of: open)
+      try await waitUntil { model.attachmentFailure(of: open) == nil }
+      try await waitUntil { other.body?.rich?.inlineImages.count == 2 }
+    }
+
     // The mailbox comes back while the first read, or Try Again, waits for a request that then fails.
     @Test(.hangLimit, arguments: [true, false]) @MainActor
     func aReconnectDuringAFailingReadLoadsMissingFiles(first: Bool) async throws {
@@ -1726,7 +1785,8 @@
     }
 
     private func save(
-      _ id: String, images: Int, remote: Int = 0, of png: Data, in gmail: Gmail
+      _ id: String, images: Int, remote: Int = 0, listed: Bool = true, of png: Data,
+      in gmail: Gmail
     ) async throws {
       let names = (0..<images).map { "image\($0)" }
       let sources =
@@ -1739,7 +1799,7 @@
             .init(
               contentId: $0, mimeType: "image/png", data: png.base64EncodedString(), width: 4096,
               height: 4096)
-          }), attachments: [], headers: ActionHeaders([:]))
+          }), attachments: listed ? [] : nil, headers: ActionHeaders([:]))
       try await gmail.cache(
         String(decoding: JSONEncoder().encode(body), as: UTF8.self), id: id, protectedIDs: [],
         revision: gmail.read().revision)
