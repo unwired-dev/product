@@ -111,7 +111,15 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages {
   // Runs while a read of the same task is under way, which then returns the document it started
   // with. The worker reads in tasks of its own.
   @TaskLocal static var duringRead: (@MainActor @Sendable () async -> Void)?
+  // The first read after the next commit still returns the document before it.
+  private var lags = false
+  private var older: MailboxDocument?
+  func lag() { lags = true }
   func read() async throws(MailboxFailure) -> MailboxDocument {
+    if let older {
+      self.older = nil
+      return older
+    }
     let document = try current()
     if let hook = Self.duringRead { await Self.$duringRead.withValue(nil) { await hook() } }
     return document
@@ -127,6 +135,7 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages {
     guard expectedRevision == (try current()).revision else { throw .conflict }
     guard writes > 0 else { throw .unavailable }
     writes -= 1
+    if lags { (lags, older) = (false, try current()) }
     text = document
     revision += 1
     return try current().revision
@@ -939,6 +948,8 @@ func searchedReaderKeepsItsLaterSave(followsEarlier: Bool) async throws {
   let (first, second) = (answers[0], answers[1])
   try await reader.saveResponse(first, replacing: nil, revision: first)
   _ = try await worker.open(profile: "personal")
+  // The worker has not seen the second save when the list follows the first one.
+  await letters.lag()
   if followsEarlier {
     row.searchRevision = await letters.revision
     try await Letters.$duringRead.withValue({
@@ -950,6 +961,7 @@ func searchedReaderKeepsItsLaterSave(followsEarlier: Bool) async throws {
     try await reader.saveResponse(second, replacing: first, revision: second)
   }
   #expect(await letters.revision == 3)
+  #expect(await worker.savedRevision == 2)
   try await reader.requireCurrent()
   // A change by anyone else still withdraws the row.
   await letters.commitUnrelated()
