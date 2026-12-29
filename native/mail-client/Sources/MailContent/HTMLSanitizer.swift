@@ -542,7 +542,6 @@ private struct Walker {
 
   mutating func endParagraph() {
     defer { paragraph = "" }
-    words += "\n"
     var text = String.UnicodeScalarView()
     // Runs of spaces become one, and none stay beside a line break.
     for scalar in paragraph.unicodeScalars {
@@ -821,9 +820,13 @@ private struct Walker {
       collapsedCells.formUnion(try collapsedCells(of: id, visibility(style, state.visibility)))
     }
     let isParagraph = paragraphTags.contains(name)
+    let display = style.retained["display"]?.lowercased() ?? (isParagraph ? "block" : "inline")
     // An image parts the words itself, unless it shows nothing.
-    let isBlock = name != "img" && style.retained["display"]?.lowercased() == "block"
-    if isParagraph { endParagraph() } else if isBlock { words += "\n" }
+    let partsWords =
+      name != "img"
+      && (display == "block" || isParagraph && !["inline", "contents"].contains(display))
+    if isParagraph { endParagraph() }
+    if partsWords { words += "\n" }
     let inherited = state
     try enter(id, &style)
     switch name {
@@ -834,7 +837,8 @@ private struct Walker {
     default: try container(id, style)
     }
     state = inherited
-    if isParagraph { endParagraph() } else if isBlock { words += "\n" }
+    if isParagraph { endParagraph() }
+    if partsWords { words += "\n" }
   }
 
   private mutating func nested(_ id: Int, underlined: Bool = false) throws {

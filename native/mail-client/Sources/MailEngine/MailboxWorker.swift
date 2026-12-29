@@ -566,6 +566,7 @@ public actor MailboxWorker {
     status: MailboxProjection.Coverage? = nil
   ) {
     guard revision.number >= latest.revision else { return }
+    let isNewer = revision.number > latest.revision
     latest = (revision.number, cacheOnly, latest.publication + 1)
     let visible = state.projected
     let progress = status ?? coverage(state, cacheOnly: cacheOnly)
@@ -574,7 +575,8 @@ public actor MailboxWorker {
     unsavedPreviews.merge(published?.previews ?? [:]) { newer, _ in newer }
     if progress.failure == nil {
       published = state
-      unsavedPreviews = unsavedPreviews.filter { state.previews?[$0.key] == nil }
+      // The same document again can still lack what the commit under way takes from it.
+      if isNewer { unsavedPreviews = unsavedPreviews.filter { state.previews?[$0.key] == nil } }
       if !changeOrigins.isEmpty {
         let active = Set(
           folderState?.pending?.compactMap { UUID(uuidString: $0.id) } ?? state.pending?.map(\.id)

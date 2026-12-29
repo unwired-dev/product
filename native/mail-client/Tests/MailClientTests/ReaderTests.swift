@@ -395,6 +395,7 @@ func aPlaceholderTakesItsImagesOwnSize(attributes: String, size: String) async t
   #"Big<img src="https://images.example/a">sale"#,
   "<span style='display:block'>Big</span><a style='display:block'>sale</a>",
   "<b>Bi</b>g <span>sa</span>le",
+  "<div>Big</div>sa<div style='display:inline'>le</div>",
 ]) func previewPartsWordsWhereTheReaderDoes(html: String) async throws {
   #expect(try await readerBody(html: html, text: nil).preview == "Big sale")
 }
