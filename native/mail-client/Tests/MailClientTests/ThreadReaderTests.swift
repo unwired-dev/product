@@ -1496,6 +1496,56 @@
       #expect(message.readings == 2 && message.body?.rich != nil)
     }
 
+    @Test(.hangLimit) @MainActor func anImageThatLoadsWhileItsLinkIsCheckedChangesTheText()
+      async throws
+    {
+      let gmail = Gmail(count: 3)
+      let html = """
+        <a href='https://other.example'>\
+        <img src='https://images.example/photo' alt='Visit '>bank.example</a>
+        """
+      let (model, _, observing) = try await reader(
+        of: gmail, opening: "2", transfer: ImageServer(image: Data())
+      ) {
+        let body = CachedBody(
+          version: 2, id: "3", text: nil, html: html, excluded: nil, images: nil, attachments: [],
+          headers: ActionHeaders([:]))
+        try await gmail.cache(
+          String(decoding: JSONEncoder().encode(body), as: UTF8.self), id: "3", protectedIDs: [],
+          revision: gmail.read().revision)
+      }
+      defer { observing.cancel() }
+      let message = model.thread[0]
+      model.approach(message, to: .visible)
+      try await waitUntil { message.readings == 1 }
+      let rich = try #require(message.body?.rich)
+      let view = WKWebView()
+      let images = RemoteImageHost()
+      images.attach(to: view)
+      defer { images.stop() }
+      let opened = Mutex(0)
+      let open = OpenURLAction { _ in
+        opened.withLock { $0 += 1 }
+        return .handled
+      }
+      message.links.choose(0, in: rich, displaying: images, with: open)
+      await message.links.choosing?.value
+      #expect(opened.withLock { $0 } == 1 && !message.links.asks)
+
+      // The page records an image like this once it takes its description's place.
+      await gmail.beforeRead {
+        await Task { @MainActor in
+          _ = try? await view.callAsyncJavaScript(
+            "globalThis.remoteImages = new Map([[{ dataset: { remote: 0 } }, null]])",
+            contentWorld: .defaultClient)
+        }.value
+      }
+      message.links.choose(0, in: rich, displaying: images, with: open)
+      await message.links.choosing?.value
+      #expect(message.links.link?.inspection.warnings == [.text])
+      #expect(opened.withLock { $0 } == 1)
+    }
+
     // The mailbox goes offline and comes back without a change, so nothing reads the message again.
     @Test(.hangLimit) @MainActor func aLinkIsForgottenWhileItsMailboxIsOffline() async throws {
       let server = IMAPFixture(account: UUID().uuidString)

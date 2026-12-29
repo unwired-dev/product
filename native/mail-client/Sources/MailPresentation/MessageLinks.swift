@@ -165,14 +165,22 @@ extension EnvironmentValues {
     #endif
     choosing?.cancel()
     choosing = Task {
-      guard let images = await images.displayed(),
-        let inspection = await inspect(index, in: rich, displaying: images),
-        !Task.isCancelled, shows(rich, of: reader)
-      else { return }
-      if inspection.warnings.isEmpty {
-        if let url = URL(string: inspection.destination) { open(url) }
-      } else {
-        link = Link(index: index, rich: rich, reader: reader, inspection: inspection)
+      var displayed = await images.displayed()
+      while let checked = displayed {
+        guard let inspection = await inspect(index, in: rich, displaying: checked),
+          !Task.isCancelled, shows(rich, of: reader)
+        else { return }
+        guard inspection.warnings.isEmpty else {
+          link = Link(index: index, rich: rich, reader: reader, inspection: inspection)
+          return
+        }
+        // An image that loads during the check takes its description out of the link's text.
+        displayed = await images.displayed()
+        guard !Task.isCancelled, shows(rich, of: reader) else { return }
+        if displayed == checked {
+          if let url = URL(string: inspection.destination) { open(url) }
+          return
+        }
       }
     }
   }
