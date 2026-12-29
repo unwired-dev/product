@@ -1430,6 +1430,11 @@
         await gmail.beforeCommitReply {
           await proceed()
           await message.links.choosing?.value
+          // A cancelled check also stops waiting for the save.
+          let waiting = Task { await worker.published(after: .max) }
+          try? await waitUntil { await !worker.awaitingCommit.isEmpty }
+          waiting.cancel()
+          _ = await waiting.value
         }
         try await worker.refresh()
         try await waitUntil { message.readings == 2 }
