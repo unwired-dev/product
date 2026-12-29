@@ -79,9 +79,10 @@ extension GraphReader {
     return try await bytes(message, file: file, limit: 25 * 1024 * 1024)
   }
 
-  func body(_ id: String, admission: BodyAdmission?, preserveCompleteBody: Bool) async throws
-    -> ReaderContent
-  {
+  /// `known` is an earlier calendar of the message, for a read that cannot load it.
+  func body(
+    _ id: String, admission: BodyAdmission?, preserveCompleteBody: Bool, known: String?
+  ) async throws -> ReaderContent {
     let url =
       Self.root
       + "messages/\(id)?$select=id,body,hasAttachments,internetMessageId,internetMessageHeaders"
@@ -108,7 +109,7 @@ extension GraphReader {
       }.mapValues { $0.map(\.value) })
     if let id = message.internetMessageId, id.utf8.count <= 998 { headers.messageId = id }
     var calendar: String?
-    var calendarFailed = false
+    var calendarFailed = failure != nil
     if failure == nil {
       do {
         let limit = 4 * 1024 * 1024
@@ -183,6 +184,8 @@ extension GraphReader {
         images: resolved, attachments: attachments, calendar: calendar, headers: headers)
       try await admission.save(cached, in: store)
     }
-    return (rendered, listed ? attachments : nil, failure, calendar, headers)
+    return (
+      rendered, listed ? attachments : nil, failure, calendarFailed ? known : calendar, headers
+    )
   }
 }

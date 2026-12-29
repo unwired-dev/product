@@ -709,9 +709,11 @@ import Observation
           let result =
             opened
             ? try await window.presentation(
-              message.id, refreshing: followed, actions: actions, transfer: transfer)
+              message.id, refreshing: followed, actions: actions, calendar: previous?.calendar,
+              transfer: transfer)
             : try await window.presentation(
-              message.row, refreshing: followed, actions: actions, transfer: transfer)
+              message.row, refreshing: followed, actions: actions, calendar: previous?.calendar,
+              transfer: transfer)
           guard !Task.isCancelled else {
             if result !== previous { await result.close() }
             return

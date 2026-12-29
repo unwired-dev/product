@@ -3,6 +3,7 @@ import MailContent
 import MailDomain
 @testable import MailEngine
 @testable import MailPresentation
+import Synchronization
 import Testing
 #if os(macOS)
   import Observation
@@ -855,6 +856,26 @@ func aResponseEndsWhenMissingFilesLoadMeanwhile(remote: Bool, sent: Bool) async 
   }
   inbox.select(nil)
   try await waitUntil { (try? await reader.requireCurrent()) == nil }
+}
+
+// #4732: the reader hands over while its own check is under way. Only the next one decides then.
+@Test(arguments: [true, false]) func aCheckFollowsTheReaderThatTakesOver(closed: Bool) async throws
+{
+  let body = ReaderBody(plainText: "Join us", rich: nil)
+  let next = MessageReader(body: body, sender: nil, transfer: { Letters() }, validate: {})
+  let checked = Mutex<MessageReader?>(nil)
+  let reader = MessageReader(
+    body: body, sender: nil, transfer: { Letters() },
+    validate: {
+      checked.withLock(\.self)?.handOver(to: next)
+      if closed { await next.close() } else { throw MailboxFailure.invalidated }
+    })
+  checked.withLock { $0 = reader }
+  if closed {
+    await #expect(throws: MailboxFailure.invalidated) { try await reader.requireCurrent() }
+  } else {
+    try await reader.requireCurrent()
+  }
 }
 
 // #4732: a search result is pinned to a revision, which the response's own first save advances.

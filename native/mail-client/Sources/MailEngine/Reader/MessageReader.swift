@@ -47,6 +47,8 @@ public actor MessageReader {
   package nonisolated let attachmentListFailure: MailboxFailure?
   nonisolated let messageID: String?
   public nonisolated let invitation: Invitation?
+  /// The source of the invitation, for a reader that takes over but could not load it.
+  package nonisolated let calendar: String?
   // Presentation reads the parsed event without depending on MailContent.
   public typealias Event = Invitation
   public nonisolated let unreadableInvitation: Bool
@@ -86,6 +88,7 @@ public actor MessageReader {
   ) {
     binding = Mutex(Binding(context: context, downloads: downloads, validate: validate))
     messageID = headers?.messageId.flatMap { isMessageID($0) ? $0 : nil }
+    self.calendar = calendar
     let invitation = try? calendar.map(Invitation.init)
     self.invitation = invitation
     unreadableInvitation = calendar != nil && invitation == nil
@@ -265,14 +268,18 @@ public actor MessageReader {
   package func requireCurrent() async throws {
     try check()
     let current = binding.withLock(\.self)
-    if let next = current.next {
-      try await next.requireCurrent()
-    } else if let context = current.context, let acknowledged = current.acknowledged {
-      _ = try await context.worker.bodyAccess(
-        context.row, in: context.inbox, acknowledged: acknowledged)
-    } else {
-      try await current.validate()
+    if current.next == nil {
+      do {
+        if let context = current.context, let acknowledged = current.acknowledged {
+          _ = try await context.worker.bodyAccess(
+            context.row, in: context.inbox, acknowledged: acknowledged)
+        } else {
+          try await current.validate()
+        }
+      } catch  where binding.withLock(\.next) != nil {}
     }
+    // Another reader can take over during the check above, and then only that one closes.
+    if let next = binding.withLock(\.next) { try await next.requireCurrent() }
     try check()
   }
 

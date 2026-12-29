@@ -153,9 +153,9 @@ extension MailboxWorker {
     }
   }
 
-  private func content(_ row: Row, in inbox: Inbox, actions: Bool = false) async throws
-    -> ReaderContent
-  {
+  private func content(
+    _ row: Row, in inbox: Inbox, actions: Bool = false, calendar shown: String? = nil
+  ) async throws -> ReaderContent {
     try validate(row, in: inbox)
     let id = row.message.id
     guard graph == nil || GraphReader.valid(id) else { throw MailboxFailure.invalidated }
@@ -163,6 +163,8 @@ extension MailboxWorker {
     let cached = try await cachedBody(id)
     try Task.checkCancellation()
     try validate(row, in: inbox)
+    // An invitation that is known stays when this read cannot load it.
+    let known = cached?.calendar ?? shown
     let saved = try await cached?.presentation()
     try Task.checkCancellation()
     try validate(row, in: inbox)
@@ -173,7 +175,7 @@ extension MailboxWorker {
         (
           body, cache.attachments,
           cache.attachments == nil || cache.calendarPending == true ? .unavailable : nil,
-          cache.calendar, cache.headers
+          cache.calendar ?? (cache.calendarPending == true ? known : nil), cache.headers
         )
       }
       func refused(_ content: ReaderContent, _ failure: MailboxFailure?) -> ReaderContent {
@@ -196,7 +198,7 @@ extension MailboxWorker {
         let key = ReadScheduler.BodyKey.gmail(
           id: id, thread: message.thread, receivedAt: message.receivedAt)
         do {
-          var body = try await reads.body(key, scope: scope) {
+          let body = try await reads.body(key, scope: scope) {
             // A read that ended since the check above can have saved the body.
             if cached == nil, await self.reads.endedDownloads != downloads,
               let saved = try await CachedBody.read(self.mailbox, id: id, readOnly: true)
@@ -206,8 +208,6 @@ extension MailboxWorker {
             return try await self.gmailBody(message)
           }
           try Task.checkCancellation()
-          // An invitation that is known stays when this read could not load it.
-          if body?.calendar == nil { body?.calendar = cached?.calendar }
           let shown = try await body?.presentation().body
           guard let body, let shown, try await !bodyAccess(row, in: inbox).cacheOnly else {
             throw MailboxFailure.invalidated
@@ -286,14 +286,13 @@ extension MailboxWorker {
     }
     guard !access.cacheOnly else { throw MailboxFailure.unavailable }
     do {
-      var result = try await BodyReads.shared.load(scope) {
-        try await graph.body(id, admission: access.admission, preserveCompleteBody: complete)
+      let result = try await BodyReads.shared.load(scope) {
+        try await graph.body(
+          id, admission: access.admission, preserveCompleteBody: complete, known: known)
       }
       guard try await !bodyAccess(row, in: inbox).cacheOnly else {
         throw MailboxFailure.invalidated
       }
-      // An invitation that is known stays when this read could not load it.
-      result.3 = result.3 ?? cached?.calendar
       return result
     } catch let failure as MailboxFailure
       where failure == .unavailable || failure == .authorizationRequired
@@ -305,9 +304,10 @@ extension MailboxWorker {
   }
 
   /// `actions` also asks the provider for the addressing of a response that an older saved body
-  /// lacks. Without it, a complete saved body opens at once.
+  /// lacks. Without it, a complete saved body opens at once. `shown` is the calendar of the
+  /// invitation on the screen, which stays if this read cannot load it.
   public func presentation(
-    _ row: Row, in inbox: Inbox, actions: Bool = true,
+    _ row: Row, in inbox: Inbox, actions: Bool = true, calendar shown: String? = nil,
     transfer: @escaping @Sendable () -> any RemoteImages
   ) async throws -> MessageReader {
     let context = MessageReader.Context(
@@ -326,7 +326,7 @@ extension MailboxWorker {
       }
     }
     let (body, files, failure, calendar, headers) = try await content(
-      row, in: inbox, actions: actions)
+      row, in: inbox, actions: actions, calendar: shown)
     try validate(row, in: inbox)
     return MessageReader(
       body: body, sender: row.message.address, attachments: files,

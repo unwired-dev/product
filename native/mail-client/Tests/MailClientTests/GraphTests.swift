@@ -1,7 +1,8 @@
 #if os(macOS)
   import Foundation
+  import MailContent
   import MailDomain
-  import MailEngine
+  @testable import MailEngine
   @testable import MailPresentation
   import Synchronization
   import Testing
@@ -266,6 +267,7 @@
 
     func offline() { cacheOnly = true }
     func body(id: String, readOnly: Bool) -> String? { bodies[id] }
+    func evictBodies() { bodies = [:] }
 
     func cache(_ document: String, id: String, protectedIDs: [String], revision: MailboxRevision)
       throws(MailboxFailure)
@@ -520,8 +522,9 @@
     #expect(await store.bodyReads == 2)
   }
 
-  // #4732: the files load, but the invitation that was already known does not load again.
-  @Test(.hangLimit) func graphKeepsAKnownInvitationBesideFilesThatLoad() async throws {
+  // #4732: the files load, but the invitation on the screen does not load again.
+  @Test(.hangLimit, arguments: [false, true]) @MainActor
+  func graphKeepsAKnownInvitationBesideFilesThatLoad(evicted: Bool) async throws {
     let store = try Outlook()
     defer { Task { await store.close() } }
     try await store.command("bodies")
@@ -539,13 +542,51 @@
     try await store.cache(
       String(decoding: JSONSerialization.data(withJSONObject: older), as: UTF8.self), id: id,
       protectedIDs: [], revision: store.read().revision)
+
+    let model = InboxModel(workers: [worker])
+    model.transfer = { NoImages() }
+    let observing = Task { await model.observe(profile: "personal", query: "") }
+    defer { observing.cancel() }
+    try await waitUntil { model.snapshot?.rows.isEmpty == false }
     await store.raceRead("/attachments?") { throw MailboxFailure.unavailable }
-    let missing = try await worker.presentation(row, in: inbox) { NoImages() }
-    #expect(missing.attachmentListFailure == .unavailable && missing.invitation?.uid == "project")
+    model.select(try #require(model.snapshot?.rows.first { $0.id.message == id }).id)
+    let open = try #require(model.open)
+    try await waitUntil { open.presentation != nil }
+    #expect(model.attachmentFailure(of: open) == .unavailable)
+    #expect(open.presentation?.invitation?.uid == "project")
+    if evicted { await store.evictBodies() }
     await store.raceRead("/$value") { throw MailboxFailure.unavailable }
-    let listed = try await worker.presentation(row, in: inbox) { NoImages() }
-    #expect(listed.attachmentListFailure == nil && listed.attachments.count == 1)
-    #expect(listed.invitation?.uid == "project")
+    model.loadAttachments(of: open)
+    try await waitUntil { !open.loadingAttachments }
+    #expect(model.attachmentFailure(of: open) == nil)
+    #expect(open.presentation?.attachments.count == 1)
+    #expect(open.presentation?.invitation?.uid == "project")
+  }
+
+  // #4732: other clients can have saved an invitation that is not the message's own.
+  @Test(.hangLimit) func graphDropsAnInvitationThatACompleteReadExcludes() async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    try await store.command("bodies")
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let rows = try await snapshot(inbox).rows
+    let row = try #require(rows.first { $0.message.subject == "Oversized" })
+    let meeting = try #require(rows.first { $0.message.subject == "Meeting" })
+    let other = try #require(
+      try await worker.presentation(meeting, in: inbox) { NoImages() }.calendar)
+    let id = row.message.id
+    let older = CachedBody(
+      version: 2, id: id, text: "Join us", html: nil, excluded: nil, images: nil,
+      attachments: [
+        .init(locator: "0", name: "other.ics", mimeType: "application/ics", size: 200)
+      ], calendar: other, headers: ActionHeaders([:]))
+    try await store.cache(
+      String(decoding: JSONEncoder().encode(older), as: UTF8.self), id: id, protectedIDs: [],
+      revision: store.read().revision)
+    let reader = try await worker.presentation(row, in: inbox, calendar: other) { NoImages() }
+    #expect(reader.attachments.count == 2 && reader.invitation == nil)
   }
 
   @Test(.hangLimit) func graphLatePartialReadPreservesCompleteCopy() async throws {
