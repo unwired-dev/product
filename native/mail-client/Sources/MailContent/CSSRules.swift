@@ -736,8 +736,9 @@ func responsiveRules(_ sheets: [String]) -> [ResponsiveRule] {
         guard !selectors.isEmpty else { continue }
         let source = CSSDeclarations(cssSource(block, comment: " "))
         let kept = source.declared.entries.filter {
-          (isRestated($0.name) || $0.name == "display") && !source.unsafe.contains($0.name)
-            && keeps($0.name, $0.value)
+          // Any display takes part in the cascade, and none is written.
+          $0.name == "display"
+            || isRestated($0.name) && !source.unsafe.contains($0.name) && keeps($0.name, $0.value)
         }
         rules.append(
           ResponsiveRule(

@@ -211,7 +211,8 @@
       <style>\(rules)</style><table width="100%" cellpadding="0" cellspacing="0"><tr>
       <td class="a" width="400" height="60" style="height:100%"><p class="b">One</p></td>
       <td class="a" width="200"><table
-      width="100%" cellpadding="0" cellspacing="0"><tr><td height="22">Two</td></tr></table></td>
+      width="50%" align="center" cellpadding="0" cellspacing="0"><tr><td
+      height="22">Two</td></tr></table></td>
       </tr></table>
       """, width: 660)
     try await page.apply(scale: 1, fitWide: true)
@@ -220,10 +221,10 @@
         """
         return [...document.querySelectorAll('td')].flatMap((cell) => {
           const box = cell.getBoundingClientRect();
-          return [box.width, box.height];
+          return [box.left, box.width, box.height];
         });
         """) as? [Double])
-    #expect(sizes == [440, 60, 220, 60, 220, 22])
+    #expect(sizes == [0, 440, 60, 440, 220, 60, 495, 110, 22])
   }
 
   @Test(.hangLimit, arguments: [1, 2]) @MainActor

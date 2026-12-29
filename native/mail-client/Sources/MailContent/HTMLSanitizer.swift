@@ -1258,8 +1258,12 @@ private struct Walker {
     if state.isStacked, !isStacked, !isImage, display != "inline", !display.hasPrefix("table-") {
       let isTable = isTableBox(display)
       if isTable, style.retained["width"] == nil, node.attribute("width")?.contains("%") == true {
-        // A width in CSS would drop the attribute at every narrower width, so the margins go.
-        style.override([("margin-left", "0"), ("margin-right", "0")])
+        // A width in CSS would drop the attribute at every narrower width, so the margins go. An
+        // automatic margin takes no room.
+        for edge in ["left", "right"]
+        where !["auto", "0"].contains(margins[edge]?.lowercased() ?? "0") {
+          style.override([("margin-" + edge, "0")])
+        }
       }
       containStackedBox(
         &style, isTable: isTable,

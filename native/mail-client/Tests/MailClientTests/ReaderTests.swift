@@ -129,6 +129,7 @@ func linksKeepWorkingWithUnencodedCharacters(href: String, opened: String?) asyn
   ("<td class=a>Text</td>", ".a{display:block}", "display:flow-root"),
   ("<td class=a>Text</td>", ".a{display:none!important}", ""),
   ("<td class=a>Text</td>", ".a{display:block}td.a{display:table-cell}", ""),
+  ("<td class=a>Text</td>", ".a{display:block}.a{display:flex}", ""),
   ("<td class=a style='display:none'>Secret</td><td>Text</td>", ".a{display:block!important}", ""),
   ("<td class=a style='opacity:0'>Secret</td><td>Text</td>", ".a{display:block!important}", ""),
   ("<td><span class=a>Text</span></td>", ".a{display:block}", ""),
