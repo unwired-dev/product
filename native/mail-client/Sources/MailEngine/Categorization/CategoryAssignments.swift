@@ -163,8 +163,10 @@ extension [InboxMessage] {
 }
 
 extension MailboxWorker {
-  func categorized(_ row: Row) -> Row {
+  /// A row with what this device knows of its message beside the provider's own data.
+  func listed(_ row: Row) -> Row {
     var row = row
+    row.readerPreview = readerPreview(row.message.id)
     shown[row.message.id] = row.message.receivedAt
     row.assignment = assignments?.value.messages[row.message.id] ?? .init()
     return row

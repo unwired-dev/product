@@ -154,10 +154,10 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
     try await waitUntil { list.snapshot?.nextPage != page }
   }
   func preview(_ rows: [MailboxProjection.Row]?, _ id: String) -> String? {
-    rows?.first { $0.id.message == id }?.message.preview
+    rows?.first { $0.id.message == id }?.preview
   }
   let older = try #require(list.snapshot?.rows.first { $0.id.message == "1" })
-  #expect(older.message.preview == "Hidden Invoice 1")
+  #expect(older.preview == "Hidden Invoice 1")
   list.select(older.id)
   try await waitUntil { preview(list.snapshot?.rows, "1") == "Invoice 1" }
 
@@ -184,11 +184,39 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   defer { searching.cancel() }
   try await waitUntil { search.snapshot?.online.isEmpty == false }
   let match = try #require(search.snapshot?.online.first)
-  #expect(match.message.preview == "Hidden Invoice 900")
+  #expect(match.preview == "Hidden Invoice 900")
   search.select(match.id)
   try await waitUntil { preview(search.snapshot?.online, "900") == "Invoice 900" }
   #expect(await gmail.savedBodies["900"] == nil)
   #expect(await gmail.searches == ["invoice"])
+}
+
+@Test(.hangLimit) @MainActor func aMovedConnectionListsItsReaderText() async throws {
+  let gmail = Gmail(count: 2, profile: "personal")
+  await gmail.preview("1", as: "Hidden Invoice 1")
+  let first = await gmail.worker()
+  try await first.refresh(allowBackfill: { false })
+  let inbox = try await first.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  let rows = try #require(await snapshots.next()).rows
+  try await first.organize(.read, rows[0], in: inbox)
+  let queued = try #require(try await gmail.read().document)
+  _ = try await first.reader(rows[1], in: inbox)
+  await first.close(inbox)
+  try await waitUntil { try await gmail.read().document?.contains(#":"Invoice 1"#) == true }
+  // The change that another Profile queued leaves its mailbox read-only here.
+  let moved = queued.replacing(#""personal""#, with: #""work""#)
+  _ = try await gmail.commit(document: moved, expectedRevision: gmail.read().revision)
+
+  let list = InboxModel(workers: [await gmail.worker()])
+  let browsing = Task { await list.observe(profile: "personal", query: "invoice 1") }
+  defer { browsing.cancel() }
+  func match() -> MailboxProjection.Row? { list.snapshot?.rows.first { $0.id.message == "1" } }
+  try await waitUntil { match() != nil }
+  #expect(list.snapshot?.coverage.first?.cacheOnly == true)
+  #expect(match()?.preview == "Hidden Invoice 1")
+  list.select(try #require(match()).id)
+  try await waitUntil { match()?.preview == "Invoice 1" }
 }
 
 @Test(.hangLimit) @MainActor func aMatchKeepsItsReaderTextWhenNewerMailReplacesItsRow() async throws
@@ -209,12 +237,12 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   }
   try await waitUntil { match() != nil }
   search.select(try #require(match()).id)
-  try await waitUntil { match()?.message.preview == "Invoice 1" }
+  try await waitUntil { match()?.preview == "Invoice 1" }
   try await worker.refresh(allowBackfill: { false })
   await gmail.change(["201"], to: ["INBOX"], event: "messagesAdded")
   try await worker.refresh(allowBackfill: { false })
   try await waitUntil { search.snapshot?.online.contains { $0.id.message == "1" } == true }
-  #expect(match()?.message.preview == "Invoice 1")
+  #expect(match()?.preview == "Invoice 1")
 }
 
 @Test(.hangLimit) @MainActor func pagedInboxAndLiveSearchAgreeAcrossMailboxHistory()

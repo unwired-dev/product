@@ -334,7 +334,7 @@ extension MailboxWorker {
         guard query.matches(message, body: body) else { continue }
       }
       result.rows.append(
-        .init(categorized(row), scope: scope, profile: owner.profile, savedBody: available))
+        .init(listed(row), scope: scope, profile: owner.profile, savedBody: available))
     }
     if scan || coverage.revealed > 0 { try await validateScan(base) }
     if !coverage.failedFolders.isEmpty { coverage.complete = false }
@@ -398,12 +398,7 @@ extension MailboxWorker {
       prior.failedFolders.isEmpty
     {
       start = min(prior.revealed, coverage.revealed)
-      for row in previous.rows {
-        var source = row.source
-        // Opening a message corrects its preview without a new revision.
-        if let preview = state.previews?[source.message.id] { source.message.preview = preview }
-        candidates[row.message.id] = source
-      }
+      for row in previous.rows { candidates[row.message.id] = row.source }
     }
     let store = mailbox as? any GmailHistoryStore
     if let current = state.imap {

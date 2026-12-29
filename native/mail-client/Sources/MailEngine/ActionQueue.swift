@@ -285,17 +285,10 @@ struct InboxState: Codable, Sendable {
   }
 
   func project(_ row: InboxMessage) -> InboxMessage {
-    (pending ?? []).filter { $0.message.id == row.id }.reduce(previewed(row)) { row, item in
+    (pending ?? []).filter { $0.message.id == row.id }.reduce(row) { row, item in
       row.withLabels(
         isGraph ? item.action.graphApplied(to: row.labels) : item.action.applied(to: row.labels))
     }
-  }
-
-  private func previewed(_ row: InboxMessage) -> InboxMessage {
-    guard let preview = previews?[row.id] else { return row }
-    var row = row
-    row.preview = preview
-    return row
   }
 
   var cachedIDs: Set<String> { Set((messages + (views ?? []).flatMap(\.messages)).map(\.id)) }
@@ -314,7 +307,7 @@ struct InboxState: Codable, Sendable {
     }
     // A message moving to another connection leaves at once, as a same-connection move does.
     for item in transfers ?? [] { rows[item.message.id] = nil }
-    return rows.values.map(previewed)
+    return Array(rows.values)
   }
 
   var projected: [InboxMessage] {
