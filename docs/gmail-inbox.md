@@ -1507,7 +1507,19 @@ signals. A flagged link shows concise reasons and offers Cancel, Copy Link and
 Proceed. Copy and Proceed recheck current access before revealing the destination.
 Displayed web addresses with an explicit HTTP or HTTPS scheme, bare domains,
 dotted-quad IPv4 addresses and bracketed IPv6 addresses participate in the host
-comparison, including an optional port, path, query or fragment.
+comparison, including an optional port, path, query or fragment. Each address in
+a longer label participates, so "Open bank.example" that leads to another site is
+flagged like "bank.example". Without a scheme or `www.`, these are wording rather
+than addresses:
+
+- An email address, or a name after a slash, as in "src/main.rs".
+- A name that ends in a common file extension, as in "report.pdf". Some
+  extensions, such as `zip` and `md`, are also domains; the file name wins.
+- Beside other words, a dotted number without a path, which can be a version, and
+  a capital after the dot of a lowercase word, as in "today.Open" or "Dr.Novak".
+
+Both clients follow this rule and test it with the same
+[labels](../native/mail-client/Tests/Fixtures/link-labels.json).
 Bare domains with a punycode (`xn--`) final label also participate, including
 uppercase labels and the same port, path, query or fragment suffixes.
 Equivalent percent-encoded host spellings and IPv4/IPv6 spellings compare as the same host,

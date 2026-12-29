@@ -60,10 +60,39 @@ export const vettedHref = (raw: string) => {
 
 const site = (host: string) => host.replace(/^www\./u, '');
 
-// Text that reads as a web address: with a scheme, or a bare domain whose final label is letters
-// or punycode (xn--), an IPv4 address or a bracketed IPv6 address.
-const looksLikeAddress =
-  /^\s*(?:https?:[/\\]{2}\S+|(?:(?:[\p{L}\p{N}-]+\.)+(?:[\p{L}]{2,}|xn--[\da-z-]+)|\d{1,3}(?:\.\d{1,3}){3}|\[[\da-f:.]+\])(?:[/\\:?#]\S*)?)\s*$/iu;
+// The addresses in a link's label. An address has a scheme, or is a bare domain whose final label
+// is letters or punycode (xn--), an IPv4 address or a bracketed IPv6 address, with an optional
+// port and path. The last alternative passes over other runs of text, such as an email address or
+// a file path, so that no part of one reads as an address. LinkInspection.swift has the same rule.
+const labelAddress =
+  /(?<full>https?:[/\\]{2}(?:\[[\da-f:.]+\]\S*|\S*[\p{L}\p{M}\p{N}/\\]))|(?<host>(?:[\p{L}\p{N}-]+\.)+(?:\p{L}{2,}|xn--[\da-z-]+)|\d{1,3}(?:\.\d{1,3}){3}|\[(?=[\da-f:.]*::|(?:[\da-f]*:){7})[\da-f:.]+\])(?!\.?[\p{L}\p{M}\p{N}@_-])(?<tail>(?::\d+)?(?:[/\\]\S*|[?#]\S+)?)|[\p{L}\p{M}\p{N}@_+%-][\p{L}\p{M}\p{N}@._+%&'’-]*(?:[/\\]\S*)?/giu;
+
+const fileName =
+  /\.(?:pdf|docx?|xlsx?|pptx?|odt|ods|odp|rtf|txt|md|csv|pages|numbers|key|epub|ics|vcf|eml|log|zip|rar|tar|gz|tgz|iso|dmg|pkg|exe|msi|apk|ipa|jpe?g|png|gif|svg|webp|heic|tiff?|bmp|psd|dwg|mov|avi|mkv|wav|aac|flac|webm|html?|css|jsx?|tsx?|json|xml|ya?ml|sql|php|py|rb|sh|swift|java)$/iu;
+
+// Wording rather than an address: a file name anywhere, and beside other words a dotted number,
+// which can be a version, or a capital after the dot of a lowercase word, as in "today.Open".
+const wording = (host: string, tail: string, alone: boolean) =>
+  !/^www\./iu.test(host) &&
+  (fileName.test(host) ||
+    (!alone &&
+      ((tail === '' && /^[\d.]+$/u.test(host)) ||
+        (/\p{Ll}/u.test(host) && /\p{Lu}[^.]*$/u.test(host)))));
+
+const labelAddresses = (text: string) => {
+  // Invisible characters, such as soft hyphens, do not divide the address that a person reads.
+  const label = text.replaceAll(/\p{Cf}/gu, '').trim();
+  return [...label.matchAll(labelAddress)].flatMap(
+    ([match, full, host = '', tail = '']) => {
+      if (full !== undefined) {
+        return [full];
+      }
+      return host === '' || wording(host, tail, match === label)
+        ? []
+        : [`https://${host}${tail}`];
+    },
+  );
+};
 
 const numericHost =
   /^(?:\[[\da-f:.]+\]|(?:0x[\da-f]*|\d+)(?:\.(?:0x[\da-f]*|\d+)){0,3})$/iu;
@@ -206,13 +235,7 @@ export function inspectLink(
   if (address === undefined) {
     return reasons;
   }
-  if (
-    looksLikeAddress.test(text) &&
-    elsewhere(
-      /^\s*https?:/iu.test(text) ? text : `https://${text.trim()}`,
-      address.host,
-    )
-  ) {
+  if (labelAddresses(text).some((shown) => elsewhere(shown, address.host))) {
     reasons.push(linkWarnings.text);
   }
   if (/^\s*https:\/\//iu.test(text) && address.scheme === 'http') {

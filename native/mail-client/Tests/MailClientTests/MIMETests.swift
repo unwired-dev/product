@@ -610,7 +610,7 @@ private let sourceText = """
 
   <a href="http://user@192.0.2.3/?url=https%3A%2F%2Fother.example">https://bank.example</a>
   <img src="https://tracker.example/" height="1" width="1">
-  <a href="https://other.example"><img src="https://images.example/photo" alt="Visit ">bank.example</a>
+  <a href="https://other.example"><img src="https://images.example/photo" alt="bank.example"> Visit</a>
   --b
   Content-Type: application/octet-stream
   Content-Disposition: attachment; filename="../bad:na\u{202e}me.bin"
@@ -840,8 +840,8 @@ private actor Transfer: RemoteImages {
   await transport.respond(data)
   #expect(try await retry.value?.width == 2)
   // An image that was handed over can still be decoding, with its description on the screen.
-  #expect(try await reader.inspectLink(at: 1).warnings.isEmpty)
-  #expect(try await reader.inspectLink(at: 1, displaying: [0]).warnings == [.text])
+  #expect(try await reader.inspectLink(at: 1).warnings == [.text])
+  #expect(try await reader.inspectLink(at: 1, displaying: [0]).warnings.isEmpty)
   await reader.configure(device: .never)
   await reader.close()
   await #expect(throws: MailboxFailure.invalidated) { _ = try await reader.inspectLink(at: 0) }

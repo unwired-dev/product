@@ -33,19 +33,43 @@ package func inspect(_ link: (text: String, href: String)) -> LinkInspection {
     if text.hasPrefix("https://") && address.scheme?.lowercased() == "http" {
       reasons.insert(.insecure)
     }
-    if text.wholeMatch(
-      of:
-        #/https?:[\/\\]{2}\S+|(?:(?:[\p{L}\p{N}-]+\.)+(?:\p{L}{2,}|xn--[a-z0-9-]+)|(?:[0-9]{1,3}\.){3}[0-9]{1,3}|\[[a-f0-9:.]+\])(?:[\/\\:?#]\S*)?/#
-    ) != nil,
-      elsewhere(text.hasPrefix("https:") || text.hasPrefix("http:") ? text : "https://" + text)
-    {
-      reasons.insert(.text)
-    }
+    if labelAddresses(link.text).contains(where: elsewhere) { reasons.insert(.text) }
     if address.queryItems?.contains(where: { elsewhere($0.value ?? $0.name) }) == true {
       reasons.insert(.forwards)
     }
   }
   return LinkInspection(destination: link.href, warnings: reasons)
+}
+
+/// The web addresses in a link's label, by the rule in packages/mail-core/src/link-inspection.ts.
+private func labelAddresses(_ text: String) -> [String] {
+  // Invisible characters, such as soft hyphens, do not divide the address that a person reads.
+  let visible = text.unicodeScalars.filter { $0.properties.generalCategory != .format }
+  let label = String(String.UnicodeScalarView(visible))
+    .trimmingCharacters(in: .whitespacesAndNewlines)
+  // The last alternative passes over other runs of text, such as an email address or a file path.
+  let address =
+    #/(?i)(?<full>https?:[\/\\]{2}(?:\[[0-9a-f:.]+\]\S*|\S*[\p{L}\p{M}\p{N}\/\\]))|(?<host>(?:[\p{L}\p{N}\-]+\.)+(?:\p{L}{2,}|xn--[0-9a-z\-]+)|[0-9]{1,3}(?:\.[0-9]{1,3}){3}|\[(?=[0-9a-f:.]*::|(?:[0-9a-f]*:){7})[0-9a-f:.]+\])(?!\.?[\p{L}\p{M}\p{N}@_\-])(?<tail>(?::[0-9]+)?(?:[\/\\]\S*|[?\#]\S+)?)|[\p{L}\p{M}\p{N}@_+%\-][\p{L}\p{M}\p{N}@._+%&'’\-]*(?:[\/\\]\S*)?/#
+    .matchingSemantics(.unicodeScalar)
+  return label.matches(of: address).compactMap { match in
+    if let full = match.full { return String(full) }
+    guard let host = match.host, let tail = match.tail,
+      !isWording(host, tail: tail, alone: match.range == label.startIndex..<label.endIndex)
+    else { return nil }
+    return "https://\(host)\(tail)"
+  }
+}
+
+/// A file name anywhere, and beside other words a dotted number, which can be a version, or a
+/// capital after the dot of a lowercase word, as in "today.Open".
+private func isWording(_ host: Substring, tail: Substring, alone: Bool) -> Bool {
+  let fileName =
+    #/(?i).*\.(?:pdf|docx?|xlsx?|pptx?|odt|ods|odp|rtf|txt|md|csv|pages|numbers|key|epub|ics|vcf|eml|log|zip|rar|tar|gz|tgz|iso|dmg|pkg|exe|msi|apk|ipa|jpe?g|png|gif|svg|webp|heic|tiff?|bmp|psd|dwg|mov|avi|mkv|wav|aac|flac|webm|html?|css|jsx?|tsx?|json|xml|ya?ml|sql|php|py|rb|sh|swift|java)/#
+  if host.lowercased().hasPrefix("www.") { return false }
+  if host.wholeMatch(of: fileName) != nil { return true }
+  guard !alone else { return false }
+  return tail.isEmpty && host.wholeMatch(of: #/[0-9.]+/#) != nil
+    || host.contains(#/\p{Ll}/#) && host.contains(#/\p{Lu}[^.]*$/#)
 }
 
 private func comparisonHost(_ host: String) -> String {

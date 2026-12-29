@@ -1,0 +1,182 @@
+[
+  {
+    "href": "https://shop.example/",
+    "label": "Open bank.example",
+    "differs": true
+  },
+  {
+    "href": "https://bank.example/",
+    "label": "Open bank.example",
+    "differs": false
+  },
+  {
+    "href": "https://www.bank.example/",
+    "label": "Open bank.example",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Open https://bank.example/login, then sign in",
+    "differs": true
+  },
+  {
+    "href": "https://bank.example/",
+    "label": "Open https://bank.example, then sign in",
+    "differs": false
+  },
+  {
+    "href": "https://bank.example/",
+    "label": "Sign in (https://bank.example)",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Sign in (bank.example).",
+    "differs": true
+  },
+  {
+    "href": "https://bank.example/",
+    "label": "Sign in at “bank.example”.",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "BANK.EXAMPLE: sign in",
+    "differs": true
+  },
+  {
+    "href": "https://bank.example/",
+    "label": "bank.example: sign in",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Go to bank.example/login?next=1 now",
+    "differs": true
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "shop.example or bank.example",
+    "differs": true
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Open bank.xn--p1ai",
+    "differs": true
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Open pay­pal.example",
+    "differs": true
+  },
+  {
+    "href": "https://paypal.example/",
+    "label": "Open pay­pal.example",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Open 192.0.2.7/login",
+    "differs": true
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Open [2001:db8::1]",
+    "differs": true
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Open www.bank.zip",
+    "differs": true
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Bank.Example",
+    "differs": true
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Download report.pdf",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "report.pdf",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Archive.tar.gz (2 MB)",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "See README.md",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Node.js/React guide",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Changed src/main.rs",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Report.final.v2",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Meet at 10 a.m., e.g. in the U.S. office",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Dr.Novak, Ph.D., confirmed",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Prices excl.VAT",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "It ends today.Open your account",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Wait...what?",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Update to version 1.2.3.4",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Read more [1] at [12:30]",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Write to jan.novak@bank.example",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "AT&T.com offers",
+    "differs": false
+  },
+  {
+    "href": "mailto:help@shop.example",
+    "label": "Open bank.example",
+    "differs": false
+  }
+]

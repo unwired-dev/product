@@ -844,7 +844,11 @@ describe('sender HTML sanitizing', () => {
     ]);
     expect(
       result.links.map(({ href, text }) => inspectLink(href, text)),
-    ).toStrictEqual([[linkWarnings.text], [linkWarnings.text], []]);
+    ).toStrictEqual([
+      [linkWarnings.text],
+      [linkWarnings.text],
+      [linkWarnings.text],
+    ]);
     // The readable fallback still reads every description.
     expect(textOf(result.readable)).toMatch(
       /^\s*Brand\s+https:\/\/bank.invalid/u,
