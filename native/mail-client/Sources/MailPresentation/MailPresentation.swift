@@ -649,6 +649,7 @@ import Observation
     let previous = message.presentation
     message.failed = false
     message.outdated = false
+    message.stale = false
     message.reading?.cancel()
     message.turn = .reading
     message.reading = Task { [weak self] in
@@ -690,7 +691,8 @@ import Observation
         if !opened, !message.near { self?.rest(message) }
       } catch {
         // Another message's text stays when only its actions could not follow the mailbox.
-        guard !Task.isCancelled, opened || message.body == nil else { return }
+        guard !Task.isCancelled else { return }
+        guard opened || message.body == nil else { message.stale = true; return }
         if let failure = error as? MailboxFailure, failure == .invalidated || failure == .conflict,
           let row = opened ? self?.selected : message.row, await window.refreshIfSuperseded(row)
         {
@@ -1230,6 +1232,8 @@ import Observation
   fileprivate(set) var failed = false
   /// Counts reads of the message, so its views retry what an outdated reader refused.
   fileprivate(set) var readings = 0
+  /// Whether the last read failed and left the text of an earlier one.
+  fileprivate(set) var stale = false
   // Permission belongs to this opening of the message and ends when the device chooses Never.
   fileprivate(set) var imageConsent: Int?
   nonisolated enum Distance { case visible, near, away }

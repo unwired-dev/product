@@ -1394,6 +1394,42 @@
       #expect(message.readings == 2)
     }
 
+    @Test(.hangLimit) @MainActor func aLinkIsForgottenWhenItsMessageCannotFollow() async throws {
+      let gmail = Gmail(count: 3)
+      let (model, worker, observing) = try await reader(
+        of: gmail, opening: "2", transfer: ImageServer(image: Data())
+      ) {
+        let body = CachedBody(
+          version: 2, id: "3", text: nil, html: "<a href='https://shop.example/'>Shop</a>",
+          excluded: nil, images: nil, attachments: [], headers: ActionHeaders([:]))
+        try await gmail.cache(
+          String(decoding: JSONEncoder().encode(body), as: UTF8.self), id: "3", protectedIDs: [],
+          revision: gmail.read().revision)
+      }
+      defer { observing.cancel() }
+      let message = model.thread[0]
+      model.approach(message, to: .visible)
+      try await waitUntil { message.readings == 1 }
+      let rich = try #require(message.body?.rich)
+      // Its next read of the mailbox fails, once the list has followed the change.
+      let following = Mutex(false)
+      withObservationTracking {
+        _ = message.row
+      } onChange: {
+        following.withLock { $0 = true }
+      }
+      await gmail.beforeRead {
+        if following.withLock({ $0 }) { await gmail.failReads(true) }
+      }
+      await gmail.change(["4"], to: ["INBOX"], event: "messagesAdded")
+      try await worker.refresh()
+      try await waitUntil { message.stale }
+      await gmail.beforeRead(nil)
+      await gmail.failReads(false)
+      #expect(await message.links.inspect(0, in: rich) == nil)
+      #expect(message.readings == 1 && message.body?.rich != nil)
+    }
+
     // A message gives up its reader away from the screen, but not what its opening transferred.
     @Test(.hangLimit) @MainActor func scrollingBackTransfersNoImageAgain() async throws {
       let gmail = Gmail(count: 2)

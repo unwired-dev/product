@@ -1157,7 +1157,10 @@ decides for what cannot be customized in a provided control:
   names **Cancel** and **Proceed** until
   [#2868](https://github.com/unwired-dev/product/issues/2868) adopts the frames' **Go Back** and
   **Open Anyway**. The system draws the heading of the iPhone and iPad link menu (2551:20992,
-  2551:21281) without the frames' divider, and lifts the held link. The Mac's help tag is the
+  2551:21281) without the frames' divider, and lifts the held link. The menu's text starts 28pt
+  from its edge and its rows are 42pt apart, against 16pt and 56pt. The heading is `#868686` in
+  Light and `#7A7A7A` in Dark, against `#4F4F54` and `#B0B0B5`, and the items are `#090909` and
+  `#F7F7F7`, against `#242424` and `#DDDDDD`. The Mac's help tag is the
   system's, `#E3E3E3` in Light and `#282828` in Dark, where the frames (2550:268432, 2550:268817)
   show `#F8F8F8` and `#1A1A1A` ([#4825](https://github.com/unwired-dev/product/issues/4825)).
 - **Error Reporting switches and alert:** the system draws a switch's off track; `tint` colors

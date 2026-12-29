@@ -182,8 +182,10 @@ extension EnvironmentValues {
         // After a mailbox change, the reader first follows the message to its new row.
         let followed = Observations { [weak message] in
           message?.readings != readings || message?.presentation !== reader
+            || message?.stale == true
         }
         for await followed in followed where followed { break }
+        if message.stale { return nil }
       } catch {
         return nil
       }
