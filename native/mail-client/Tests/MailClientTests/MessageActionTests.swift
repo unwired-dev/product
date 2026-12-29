@@ -1739,6 +1739,32 @@ extension IMAPFixture: CachedBodyStore {
   #expect(vault.submissions.count == 2 && vault.appended.count == 1)
 }
 
+// The windows follow the saved answer without a refresh, so links in the Thread keep working.
+@Test(.hangLimit) @MainActor func aSentIMAPAnswerIsPublished() async throws {
+  let vault = DeliveryFixture()
+  vault.provider = .imap
+  let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await snapshots.next()?.rows.first)
+  let reader = try await worker.presentation(row, in: inbox) { Letters() }
+  let outbox = vault.reopen()
+  outbox.activeMailbox = { _ in worker }
+  _ = try await outbox.respond(.accepted, to: reader)
+  vault.answer = .response(.init(status: 200, body: ""))
+  vault.time += 10_000
+  // The first pass sends the answer and the second files its copy.
+  for _ in 0..<2 {
+    await outbox.resume()
+    outbox.pause()
+  }
+  #expect(try await outbox.list(profile: "personal").isEmpty)
+  #expect(try await vault.server.invitationHistory().1.first?.choice == .accepted)
+  #expect(await worker.savedRevision == vault.server.read().revision.number)
+  await worker.close(inbox)
+}
+
 @Test @MainActor func refusedIMAPResponseStaysVisibleInAStaleReader() async throws {
   let vault = DeliveryFixture()
   vault.provider = .imap

@@ -681,17 +681,31 @@ public actor MailboxWorker {
     throw MailboxFailure.conflict
   }
 
+  /// Publishes what `save` changes in the mailbox document itself, as the answer to an invitation
+  /// does. Until then the other messages shown would belong to an older revision.
+  func publishing<Value: Sendable>(
+    _ save: @Sendable () async throws -> Value
+  ) async throws -> Value {
+    commits += 1
+    defer { endCommit() }
+    let value = try await save()
+    _ = await savedInbox()
+    return value
+  }
+
+  private func endCommit() {
+    commits -= 1
+    for waiting in awaitingCommit { waiting.resume() }
+    awaitingCommit = []
+  }
+
   private func commit(
     _ state: InboxState, over base: MailboxDocument, files: [String: String]? = nil,
     rejection: UUID? = nil, absent: Bool = false
   ) async throws {
     guard !base.cacheOnly else { throw MailboxFailure.unavailable }
     commits += 1
-    defer {
-      commits -= 1
-      for waiting in awaitingCommit { waiting.resume() }
-      awaitingCommit = []
-    }
+    defer { endCommit() }
     for item in state.pending ?? [] { try state.validate(item.message) }
     // An IMAP connection keeps its moves to other connections in its own document.
     var folderState = state.imap

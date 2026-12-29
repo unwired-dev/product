@@ -215,9 +215,12 @@ public actor MessageReader {
   ) async throws {
     guard let context else { throw MailboxFailure.invalidated }
     let expected = responseRevision ?? context.row.searchRevision
-    let write = try await context.worker.mailbox.saveResponse(
-      next, replacing: previous, revision: revision,
-      expected: next == revision && next?.kind == "unknown" ? expected : nil)
+    let mailbox = context.worker.mailbox
+    let write = try await context.worker.publishing {
+      try await mailbox.saveResponse(
+        next, replacing: previous, revision: revision,
+        expected: next == revision && next?.kind == "unknown" ? expected : nil)
+    }
     // The list may already have followed this write, or a later one.
     if expected == write.base, let listed = self.context?.row.searchRevision, listed < write.saved {
       responseRevision = write.saved
