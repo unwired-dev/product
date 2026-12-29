@@ -26,7 +26,7 @@ import SwiftUI
     var welcomed: Bool?
   #endif
   private var working = false
-  private var closed = false
+  private(set) var closed = false
   private var preservingPlace = false
   private var pendingMessage = false
   private var printing: MessagePrint?
@@ -84,13 +84,14 @@ import SwiftUI
   @ObservationIgnored var templateExit: (() -> TemplateExit?)?
   var leaveTemplate: TemplateExit? { templateExit?() }
 
-  func showSettingsSection(_ section: String) {
-    guard section != settingsSection else { return }
-    if let leaveTemplate {
-      leaveTemplate { [weak self] in self?.settingsSection = section }
-    } else {
-      settingsSection = section
+  /// Runs `then` once the section shows, which an edited Template can delay or prevent.
+  func showSettingsSection(_ section: String, then: @escaping () -> Void = {}) {
+    guard section != settingsSection else { return then() }
+    let show = { [weak self] in
+      self?.settingsSection = section
+      then()
     }
+    if let leaveTemplate { leaveTemplate(show) } else { show() }
   }
 
   init(_ kind: Kind, title: String, token: UUID) {
@@ -220,6 +221,10 @@ import SwiftUI
     next.compose = { [weak self] in self?.newMessage() }
     next.settings = { UnwiredMac.shared.showSettings() }
     next.manageProfiles = { UnwiredMac.shared.showProfiles() }
+    let signIn = MailboxSignIn.shared
+    next.signIn = MacSignIn(offers: signIn.offers, running: { signIn.signingIn }) { [weak self] in
+      if let self { signIn.start($0, in: self) }
+    }
     next.showProfiles = { [weak self] frame in
       guard let self, !blocked else { return }
       UnwiredMac.shared.showProfileMenu(in: self, below: frame)
@@ -387,7 +392,7 @@ import SwiftUI
         await editor.importForwardedFiles(draft.attachments ?? [], from: reader)
       } catch {
         working = false
-        if self.inbox === inbox { showFailure("commands.unavailable") }
+        if self.inbox === inbox { explain("commands.unavailable") }
       }
     }
   }
@@ -586,7 +591,9 @@ import SwiftUI
     return true
   }
 
-  private func showFailure(_ key: String = "drafts.saveBlocked") {
+  private func showFailure() { explain("drafts.saveBlocked") }
+
+  func explain(_ key: String) {
     guard !closed, window.attachedSheet == nil else { return }
     let alert = NSAlert()
     alert.messageText = catalog.text(key)

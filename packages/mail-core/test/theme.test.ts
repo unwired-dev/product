@@ -87,6 +87,7 @@ const codeOnly = new Set([
   'toastShadow',
   'iphonePaletteShadow',
   'sheetGlassShade',
+  'sheetGlassEdge',
   // Graphite is `brand/monogram`.
   'profileGraphite',
   // Single values with no variable yet.

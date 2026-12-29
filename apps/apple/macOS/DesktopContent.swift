@@ -475,6 +475,7 @@ private struct DesktopSettings: View {
       false
     #endif
   }
+  private var signIn: MailboxSignIn { .shared }
   private var destination: String { settingUp ? "privacy" : selection }
   private var colors: MailColors { MailColors(scheme: scheme) }
 
@@ -750,26 +751,43 @@ private struct DesktopSettings: View {
       } else if selection == "reading" {
         readingGroups(mail)
       } else {
-        let connections = mail.profiles.list.flatMap { profile in
-          mail.connections.filter { mail.profile($0) == profile.id }
-        }
-        if !connections.isEmpty {
+        let accounts = mail.profiles.mailboxes
+        if !accounts.isEmpty {
           group(catalog.text("settings.sections.accounts")) {
-            ForEach(connections.indices, id: \.self) { index in
+            ForEach(accounts) { account in
+              let refused = mail.profiles.needsSignIn(account)
               HStack(spacing: 10) {
-                Image(systemName: "at").frame(width: 16).foregroundStyle(colors.ink)
-                  .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
-                  Text(connections[index].address)
-                  Text(mail.profiles.name(mail.profile(connections[index])))
-                    .font(.subheadline).foregroundStyle(colors.secondary)
-                }
-              }.frame(minHeight: 52).accessibilityElement(children: .combine)
+                HStack(spacing: 10) {
+                  Image(systemName: "at").frame(width: 16).foregroundStyle(colors.ink)
+                    .accessibilityHidden(true)
+                  VStack(alignment: .leading, spacing: 2) {
+                    Text(account.address)
+                    Text(mail.profiles.detail(account)).font(.subheadline)
+                      .foregroundStyle(refused ? colors.warning : colors.secondary)
+                  }
+                }.accessibilityElement(children: .combine)
+                Spacer(minLength: 0)
+                if refused, signIn.offers(account.id) { signInButton(account) }
+              }.frame(minHeight: 52)
             }
           }
         }
       }
     }
+  }
+
+  private func signInButton(_ account: MacProfiles.Account) -> some View {
+    let imap = account.mailbox.consent == nil
+    return Button(catalog.text(imap ? "mailboxes.enterPasswordAction" : "mailboxes.signIn")) {
+      signIn.start(account.id, in: host)
+    }
+    .buttonStyle(SetupButton(inSheet: true)).disabled(signIn.signingIn != nil)
+    .accessibilityLabel(
+      catalog.text(
+        imap ? "mailboxes.enterPasswordFor" : "mailboxes.signInFor",
+        values: ["address": account.address])
+    )
+    .pending(signIn.signingIn == account.id, label: catalog.text("registration.connecting"))
   }
 
   private var leaveSetup: some View {
@@ -839,6 +857,9 @@ private struct DesktopSettings: View {
             .padding(.leading, closeToSidebar ? 8 : 16).padding(.top, 12)
         }.sharedBackgroundVisibility(.hidden)
       }
+    }
+    .sheet(item: Bindable(signIn).repair) {
+      MailboxPasswordSheet(repair: $0, host: host, catalog: catalog)
     }
     .windowButtons(at: CGPoint(x: 24, y: 22))
     .foregroundStyle(colors.primary)

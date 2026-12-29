@@ -1159,6 +1159,11 @@ func tryAgainSharesTheResultOfAPassUnderWay(automatic: Bool) async throws {
   #expect(refused.sync == .failed)
   refused.syncFailure = .authorizationRequired
   #expect(refused.sync == .refused)
+  // The Mac's capsule offers sign-in only when Try Again could not repair any of the accounts.
+  let denied = row { $0.syncFailure = .authorizationRequired }
+  #expect([late, denied].refused?.count == 1)
+  #expect([denied, past].refused == nil)
+  #expect([late].refused == nil)
 }
 
 // Reconnecting can also replace the worker between two limits.

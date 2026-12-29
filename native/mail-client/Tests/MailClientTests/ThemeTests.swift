@@ -74,6 +74,7 @@ func mailColorsMatchTheSharedTheme(scheme: ColorScheme) throws {
     "dockShadow": colors.dockShadow, "largeGlassShadow": colors.largeGlassShadow,
     "smallGlassShadow": colors.smallGlassShadow, "macMenuGlassShadow": colors.macMenuGlassShadow,
     "iphonePaletteShadow": colors.iphonePaletteShadow, "sheetGlassShade": colors.sheetGlassShade,
+    "sheetGlassEdge": colors.sheetGlassEdge,
     "brandDeep": MailColors.brandDeep, "brandOnDeep": MailColors.brandOnDeep,
     "brandSeal": MailColors.brandSeal, "brandWell": MailColors.brandWell,
     "brandWellBorder": MailColors.brandWellBorder, "brandAction": MailColors.brandAction,

@@ -103,4 +103,6 @@ public nonisolated struct MailColors {
   var helpTagShadow: Color { .black.opacity(0.18) }
   /// Over an iPad setup sheet's glass, which is lighter than the frame's in Light.
   public var sheetGlassShade: Color { .black.opacity(scheme == .light ? 0.055 : 0) }
+  /// The highlight along the top and bottom edges of the Mac password form, at its strongest.
+  public var sheetGlassEdge: Color { .white.opacity(scheme == .light ? 0.7 : 0.045) }
 }

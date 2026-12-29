@@ -230,6 +230,7 @@
     public var showProfiles: (CGRect) -> Void = { _ in }
     public var settings: () -> Void = {}
     public var manageProfiles: () -> Void = {}
+    public var signIn: MacSignIn?
     public var moveTo: () -> Void = {}
     public var zoom: Int? {
       get { model.messageZoom?.percent }

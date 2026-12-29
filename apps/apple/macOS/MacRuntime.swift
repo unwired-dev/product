@@ -78,18 +78,14 @@ import Observation
               profiles,
               // The frames' Work account waits for sign-in, which the synthetic Gmail cannot.
               accounts: MacInboxFixture.seedsDrafts(for: scopes)
-                ? [
-                  .init(profile: "personal", provider: "mailProviders.gmail", needsSignIn: false),
+                ? designAccounts
+                : zip(workers, connections).map { worker, connection in
                   .init(
-                    profile: "personal", provider: "imap.providers.icloud", needsSignIn: false),
-                  .init(
-                    profile: "work", provider: "mailProviders.microsoft-graph", needsSignIn: true),
-                ]
-                : workers.map {
-                  .init(
-                    profile: $0.scope.profile ?? "personal",
-                    provider: "mailProviders." + $0.provider,
-                    needsSignIn: false)
+                    mailbox: .init(
+                      id: worker.scope.connection.id,
+                      consent: worker.provider == "imap" ? nil : .gmail, access: .verified),
+                    address: connection.address, profile: worker.scope.profile ?? "personal",
+                    provider: "mailProviders." + worker.provider)
                 }),
             startupProfile: "personal", places: storage.places, reading: sampleReading,
             writing: sampleWriting,
@@ -142,6 +138,31 @@ import Observation
   }
 
   #if PILOT_TESTING
+    private var designAccounts: [MacProfiles.Account] {
+      let refused = ProcessInfo.processInfo.environment["UNWIRED_MAC_DESIGN"] == "sign-in"
+      let imap = refused ? SessionMailbox.Access.authorizationRequired : .verified
+      return [
+        .init(
+          mailbox: .init(id: "personal", consent: .gmail, access: .verified),
+          address: MacInboxFixture.personal.address, profile: "personal",
+          provider: "mailProviders.gmail"),
+        .init(
+          mailbox: .init(id: "icloud", consent: nil, access: imap),
+          address: "mara.novak@icloud.com", profile: "personal", provider: "imap.providers.icloud"),
+      ]
+        + (refused
+          ? [
+            .init(
+              mailbox: .init(id: "imap", consent: nil, access: imap), address: "mara@novak.cz",
+              profile: "personal", provider: "mailProviders.imap")
+          ] : []) + [
+          .init(
+            mailbox: .init(id: "work", consent: .microsoft, access: .authorizationRequired),
+            address: "mara.novak@northwind.cz", profile: "work",
+            provider: "mailProviders.microsoft-graph")
+        ]
+    }
+
     private func samples(_ ids: Set<String>, accounts: [MacProfiles.Account]) -> MacProfiles {
       let all: [ProfileDetails] = [
         ("personal", "Personal", nil, "person", false, nil),
@@ -191,6 +212,7 @@ import Observation
       startupFailure = session.startupFailure
       canSeparate = startupFailure != nil && AppleSession.canSeparate
       registration = MacRegistration { try session.adapter?.state() }
+      MailboxSignIn.shared.closeReplacedRepair()
       switch registration {
       case .inbox, .setup(.account), .setup(.removing):
         // The next sign-out starts at Welcome.
@@ -226,7 +248,11 @@ import Observation
             account: current.account, scopes: try session.stores(current, adapter).map(\.scope))
         else {
           // A grant publishes the new account before activation creates its workers.
-          if UnwiredMac.shared.inboxes.first?.registering == true { registration = .opening }
+          if UnwiredMac.shared.inboxes.first?.registering == true
+            || MailboxSignIn.shared.signingIn != nil
+          {
+            registration = .opening
+          }
           replaceMail(nil)
           return
         }
@@ -238,11 +264,13 @@ import Observation
         // Accounts that wait for sign-in have no worker. No Profile lists a quarantined one.
         let accounts = try current.mailboxes.compactMap { mailbox -> MacProfiles.Account? in
           guard let profile = try adapter.assignedProfile(mailbox.id) else { return nil }
-          let address = identities?.first { $0.id == mailbox.id }?.address
+          let address =
+            identities?.first { $0.id == mailbox.id }?.address
+            ?? (try? adapter.mailboxAddress(mailbox.id)) ?? ""
+          let provider = ApplicationSession.providerKey(mailbox, address: address)
           return MacProfiles.Account(
-            profile: profile,
-            provider: ApplicationSession.providerKey(mailbox, address: address ?? ""),
-            needsSignIn: mailbox.access == .authorizationRequired)
+            mailbox: mailbox, address: address.isEmpty ? session.catalog.text(provider) : address,
+            profile: profile, provider: provider)
         }
         if let mail, mail.refresh === refresh, mail.assistance === session.assistance {
           // A new Default Sending Identity keeps the workers, windows and Drafts.
@@ -374,6 +402,7 @@ import Observation
     senders = MacSenders(
       connections: connections, identities: identities, outbox: refresh.outbox)
     self.profiles = profiles
+    profiles.access = refresh.access
     self.reading = reading
     self.writing = writing
     fallback = startupProfile
@@ -541,7 +570,9 @@ import Observation
       try await store.prepare(seed: seed.document, bodies: seed.bodies)
       await store.reconnect()
       let offline = design == "original-offline"
-      let movable = fixture == .personal && (design == "1" || thread || offline || recovery != nil)
+      let movable =
+        fixture == .personal
+        && (["1", "sign-in"].contains(design) || thread || offline || recovery != nil)
       let worker =
         movable
         ? MailboxWorker(
@@ -568,6 +599,10 @@ import Observation
         }
         let worker = MailboxWorker(mailbox: mailbox, profile: fixture.rawValue)
         try await worker.refresh()
+        if design == "sign-in" {
+          await icloud.refuse()
+          try? await worker.refresh()
+        }
         connections.append(
           InboxConnection(address: icloud.address, worker: worker, assistance: sampleAssistance) {
             try? await worker.refresh()

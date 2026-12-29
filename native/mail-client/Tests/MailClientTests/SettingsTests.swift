@@ -489,9 +489,15 @@ func quietChoicesRequireTheDisplayedEditsAndConfirmSeparately()
     }
     let saved = Saved()
     let accounts: [MacProfiles.Account] = [
-      .init(profile: "default", provider: "mailProviders.gmail", needsSignIn: false),
-      .init(profile: "default", provider: "imap.providers.icloud", needsSignIn: false),
-      .init(profile: "work", provider: "mailProviders.microsoft-graph", needsSignIn: true),
+      .init(
+        mailbox: .init(id: "work", consent: .microsoft, access: .authorizationRequired),
+        address: "mara@example.com", profile: "work", provider: "mailProviders.microsoft-graph"),
+      .init(
+        mailbox: .init(id: "gmail", consent: .gmail, access: .verified),
+        address: "mara@example.org", profile: "default", provider: "mailProviders.gmail"),
+      .init(
+        mailbox: .init(id: "icloud", consent: nil, access: .verified),
+        address: "mara@icloud.com", profile: "default", provider: "imap.providers.icloud"),
     ]
     let profiles = MacProfiles(saved.list, accounts: accounts, catalog: catalog) {
       original, edited, settling in
@@ -519,6 +525,15 @@ func quietChoicesRequireTheDisplayedEditsAndConfirmSeparately()
     #expect(profiles.detail("default", unread: 12) == "\(gmail) · \(imap) · 12 unread")
     #expect(profiles.detail("default", unread: 0) == "\(gmail) · \(imap)")
     #expect(profiles.detail("work", unread: 3) == "Needs sign-in · \(microsoft) · 3 unread")
+
+    // Settings lists them in the Profiles' order, also one without a worker.
+    #expect(profiles.mailboxes.map(\.id) == ["gmail", "icloud", "work"])
+    #expect(profiles.detail(profiles.mailboxes[1]) == "\(imap) · Primary Profile")
+    #expect(profiles.detail(profiles.mailboxes[2]) == "\(microsoft) · Work · Needs sign-in")
+    // The running mailbox can learn of a refusal after its access was saved.
+    profiles.access = { $0.id == "icloud" ? .authorizationRequired : $0.access }
+    #expect(profiles.detail(profiles.mailboxes[1]) == "\(imap) · Primary Profile · Needs sign-in")
+    profiles.access = \.access
 
     // Both edits start before either is saved. The second keeps what the first changed.
     async let renamed: Void = profiles.rename("work", from: "Work", to: "Office")
