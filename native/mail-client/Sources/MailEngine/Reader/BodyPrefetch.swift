@@ -1,0 +1,117 @@
+import MailDomain
+
+extension MailboxWorker {
+  /// Reads the text of one recent Inbox message, so that its row lists what its reader shows
+  /// before anyone opens it. Shares the lane of `backfillStep`. False once no body is left to read
+  /// until the next synchronization. Throws when the provider refuses the sign-in.
+  package func prefetchStep() async throws -> Bool {
+    guard bodiesDue != nil, imap == nil, mailbox is any WritableBodyStore else { return false }
+    return try await reads.background(scope.account.id) { try await self.prefetch() }
+  }
+
+  // Works from the published mailbox. Reading the store asks Unwired's server about this device,
+  // which must not learn of single messages.
+  private func prefetch() async throws -> Bool {
+    guard let instant = bodiesDue, reportedFailure != .authorizationRequired,
+      let store = mailbox as? any WritableBodyStore, let published, !latest.cacheOnly
+    else { return false }
+    let unread = bodyAdmission(published, latest.revision, instant).recent.filter {
+      // The preview of a message read before is saved with the mailbox.
+      readerPreview($0.id) == nil && opening[$0.id] == nil && failedBodies[$0.id, default: 0] < 3
+    }
+    // One message that cannot be read must not keep holding up the others.
+    guard
+      let next = unread.min(by: {
+        failedBodies[$0.id, default: 0] < failedBodies[$1.id, default: 0]
+      })
+    else {
+      await endPrefetch()
+      return false
+    }
+    do {
+      try await BodyReads.shared.load(scope, speculative: true) {
+        try await self.prefetch(next, at: instant, in: store)
+      }
+      prefetched = true
+      return true
+    } catch {
+      try Task.checkCancellation()
+      let failure = error as? MailboxFailure
+      if [.unavailable, .invalidated].contains(failure) {
+        failedBodies[next.id, default: 0] += 1
+      }
+      if failure == .authorizationRequired { await needsAuthorization() }
+      await endPrefetch()
+      if failure == .authorizationRequired { throw error }
+      return false
+    }
+  }
+
+  private func prefetch(
+    _ message: InboxMessage, at instant: Int64, in store: any WritableBodyStore
+  ) async throws {
+    // Whoever opened it meanwhile reads all of it.
+    guard opening[message.id] == nil else { return }
+    let task = Task { try await readAhead(message, at: instant, in: store) }
+    prefetching = (message.id, task)
+    defer { prefetching = nil }
+    try await withTaskCancellationHandler {
+      try await task.value
+    } onCancel: {
+      task.cancel()
+    }
+  }
+
+  private func readAhead(
+    _ message: InboxMessage, at instant: Int64, in store: any WritableBodyStore
+  ) async throws {
+    let saved = CachedBody.decode(
+      try await (mailbox as? any MailExportSource)?.exportBody(id: message.id), id: message.id)
+    let body: CachedBody
+    if let saved {
+      body = saved
+    } else if let graph {
+      guard GraphReader.valid(message.id) else { throw MailboxFailure.invalidated }
+      body = try await graph.text(message.id)
+    } else {
+      try checkGmailLimit(automatic: true)
+      body = try await gmailRead { try await $0.text(message) }
+    }
+    let shown = try await body.presentation().body
+    var kept = saved != nil || (shown.rich == nil && shown.plainText.isEmpty)
+    var current = published.map { (state: $0, revision: latest.revision, latest.cacheOnly) }
+    while !kept {
+      try Task.checkCancellation()
+      guard let (state, revision, cacheOnly) = current, !cacheOnly else { return }
+      let admission = bodyAdmission(state, revision, instant)
+      guard admission.recent.contains(where: message.identifies) else { return }
+      kept = try await admission.save(body, prefetched: true, in: store)
+      if !kept {
+        // Another save came first, and may not be published yet.
+        let (base, state) = try await read()
+        current = (state, base.revision.number, base.cacheOnly)
+      }
+    }
+    try Task.checkCancellation()
+    adoptPreview(shown, of: message, ahead: true)
+  }
+
+  private func bodyAdmission(_ state: InboxState, _ revision: Int, _ instant: Int64)
+    -> BodyAdmission
+  {
+    // Search and Categories hear of all the bodies together, at the end.
+    BodyAdmission(
+      revision: .init(scope: scope, number: revision), inbox: state.projected, now: instant,
+      changed: {})
+  }
+
+  private func endPrefetch() async {
+    bodiesDue = nil
+    guard prefetched else { return }
+    prefetched = false
+    // A failed save is made up for by the next commit, or from the saved bodies after a relaunch.
+    try? await update { _ in }
+    bodiesChanged()
+    categorizeSoon()
+  }
+}

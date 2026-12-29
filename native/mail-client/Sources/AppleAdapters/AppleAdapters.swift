@@ -208,12 +208,14 @@ extension AppleMailbox: WritableBodyStore {
   }
 
   public func cache(
-    _ document: String, id: String, protectedIDs: [String], revision: MailboxRevision
-  ) async throws(MailboxFailure) {
+    _ document: String, id: String, prefetched: Bool, protectedIDs: [String],
+    revision: MailboxRevision
+  ) async throws(MailboxFailure) -> Bool {
     guard revision.scope == scope else { throw .invalidated }
     do {
-      try await access.cache(
-        document, id: id, protectedIDs: protectedIDs, revision: revision.number)
+      return try await access.cache(
+        document, id: id, prefetched: prefetched, protectedIDs: protectedIDs,
+        revision: revision.number)
     } catch { throw failure(error) }
   }
 }

@@ -276,6 +276,26 @@ struct GmailReader: Sendable {
     return (body, interruption)
   }
 
+  /// The text of a message nobody opened. Leaves out Inline Images and an invitation that needs a
+  /// request of its own, which an open then reads.
+  func text(_ message: InboxMessage) async throws -> CachedBody {
+    let (payload, fetch) = try await parts(message)
+    var files = try? payload.attachments()
+    var calendar: String?
+    do {
+      calendar = try await payload.text("text/calendar") { _ in throw MailboxFailure.unavailable }
+    } catch { files = nil }
+    let text = try await payload.text("text/plain", fetch: fetch)
+    let html = try await payload.text("text/html", fetch: fetch)
+    // Text that cannot be read, such as text over the size limit, is not empty text.
+    guard text != nil || html != nil || message.preview.isEmpty else {
+      throw MailboxFailure.unavailable
+    }
+    return CachedBody(
+      version: 2, id: message.id, text: text, html: html, excluded: nil, images: nil,
+      attachments: files, calendar: calendar, headers: payload.headers)
+  }
+
   func profile() async throws -> Profile {
     let profile: Profile = try decode(await transport.request(.profile))
     guard UInt64(profile.historyId) != nil, (profile.messagesTotal ?? 0) >= 0 else {

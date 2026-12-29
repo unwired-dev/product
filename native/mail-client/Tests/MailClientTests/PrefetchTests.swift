@@ -1,0 +1,269 @@
+import Foundation
+import MailDomain
+import Synchronization
+import Testing
+
+@testable import MailEngine
+
+@Suite struct PrefetchTests {
+  // The fixture's mail arrives one second apart from here.
+  private static let first: Int64 = 1_797_242_400_000
+  private static let day: Int64 = 86_400_000
+
+  private func worker(_ gmail: Gmail, days: Int64 = 1) -> MailboxWorker {
+    MailboxWorker(
+      mailbox: gmail, profile: "personal", now: { Self.first + days * Self.day })
+  }
+
+  // A new window lists the mailbox as it is now.
+  private func previews(_ worker: MailboxWorker) async throws -> [String] {
+    try await snapshot(worker.open(profile: "personal")).rows.map(\.preview)
+  }
+
+  @Test(.hangLimit) func unopenedMailListsTheTextItsReaderShows() async throws {
+    let gmail = Gmail(count: 4)
+    await gmail.supplyHTML(
+      "4", #"<div style="display:none">Hidden</div><img src="cid:logo"><p>Big sale today</p>"#)
+    await gmail.preview("4", as: "Hidden Big sale today")
+    await gmail.preview("3", as: "Invoice")
+    // The oldest message arrived before the last 30 days.
+    await gmail.received("1", at: -40 * 86400)
+    await gmail.preview("1", as: "Hidden offer")
+    let worker = worker(gmail)
+    // Nothing is read before the first synchronization.
+    #expect(try await !worker.prefetchStep())
+    try await worker.refresh(allowBackfill: { false })
+    let inbox = try await worker.open(profile: "personal")
+    #expect(
+      try await previews(worker) == ["Hidden Big sale today", "Invoice", "", "Hidden offer"])
+    let checks = await gmail.deviceChecks
+    while try await worker.prefetchStep() {}
+
+    // Unwired's server hears of no single message, only of the read and the save at the end.
+    #expect(await gmail.deviceChecks == checks + 2)
+    #expect(await gmail.bodiesRead == ["4", "3", "2"])
+    let shown = ["Big sale today", "Invoice", "Invoice 2", "Hidden offer"]
+    #expect(try await snapshot(inbox).rows.map(\.preview) == shown)
+    #expect(await gmail.prefetched == ["4", "3", "2"])
+    // Reading ahead does not open the message.
+    let read = try await snapshot(worker.open(profile: "personal")).rows
+    #expect(read.allSatisfy { $0.message.unread })
+    #expect(await gmail.requests == 0)
+
+    // Neither a later synchronization nor a relaunch reads it again, also without its saved body.
+    await gmail.evictBody("3")
+    try await worker.refresh(allowBackfill: { false })
+    #expect(try await !worker.prefetchStep())
+    let relaunched = self.worker(gmail)
+    let window = try await relaunched.open(profile: "personal")
+    #expect(try await previews(relaunched) == shown)
+    try await relaunched.refresh(allowBackfill: { false })
+    #expect(try await !relaunched.prefetchStep())
+    #expect(await gmail.bodiesRead == ["4", "3", "2"])
+
+    // An open shows the saved text at once, and asks only for an image that was left out.
+    let rows = try await snapshot(window).rows
+    #expect(try await relaunched.reader(rows[2], in: window).plainText == "Invoice 2")
+    #expect(await gmail.bodiesRead == ["4", "3", "2"])
+    #expect(try await relaunched.reader(rows[0], in: window).rich != nil)
+    #expect(await gmail.bodiesRead == ["4", "3", "2", "4"])
+  }
+
+  @Test(.hangLimit) func mailOpenedBeforeAnUpdateNeedsNoDownload() async throws {
+    let gmail = Gmail(count: 1)
+    await gmail.preview("1", as: "Hidden Hello")
+    let worker = worker(gmail)
+    try await worker.refresh(allowBackfill: { false })
+    try await gmail.cache(
+      #"{"version":2,"id":"1","text":"Hello","attachments":[]}"#, id: "1", protectedIDs: [],
+      revision: gmail.read().revision)
+    while try await worker.prefetchStep() {}
+    #expect(try await previews(worker) == ["Hello"])
+    #expect(await gmail.bodyRequests == 0)
+  }
+
+  @Test(.hangLimit, arguments: [503, 401, 429])
+  func aFailureWaitsForTheNextSynchronization(status: Int) async throws {
+    let gmail = Gmail(count: 3)
+    await gmail.preview("3", as: "Hidden")
+    await gmail.failBody("3", .init(status: status, body: ""))
+    let worker = worker(gmail)
+    try await worker.refresh(allowBackfill: { false })
+    if status == 401 {
+      // The rest of the lane would meet it too.
+      await #expect(throws: MailboxFailure.authorizationRequired) {
+        try await worker.prefetchStep()
+      }
+    } else {
+      #expect(try await !worker.prefetchStep())
+    }
+    #expect(try await !worker.prefetchStep())
+    #expect(await gmail.bodiesRead == ["3"])
+    let window = try await snapshot(worker.open(profile: "personal"))
+    #expect(window.rows.first?.preview == "Hidden" && window.coverage.failure == nil)
+    // Every other request would meet these two as well.
+    let refusals: [Int: MailboxFailure] = [
+      401: .authorizationRequired, 429: .gmailLimit(until: nil),
+    ]
+    #expect(window.coverage.syncFailure == refusals[status])
+
+    try await worker.refresh(allowBackfill: { false })
+    #expect(await worker.reportedFailure == nil)
+    while try await worker.prefetchStep() {}
+    // A message that cannot be read lets the others go first.
+    #expect(
+      await gmail.bodiesRead == (status == 503 ? ["3", "2", "1", "3"] : ["3", "3", "2", "1"]))
+    #expect(try await previews(worker) == ["Invoice 3", "Invoice 2", "Invoice 1"])
+  }
+
+  @Test(.hangLimit) func anOpenGoesFirstAndSharesTheReadUnderWay() async throws {
+    let gmail = Gmail(count: 3)
+    let worker = worker(gmail)
+    try await worker.refresh(allowBackfill: { false })
+    let inbox = try await worker.open(profile: "personal")
+    let rows = try await snapshot(inbox).rows
+    let gate = await gmail.holdBody("3")
+    let step = Task { try await worker.prefetchStep() }
+    await gate.entered()
+    // Another message does not wait for it.
+    #expect(try await worker.reader(rows[2], in: inbox).plainText == "Invoice 1")
+    let open = Task { try await worker.reader(rows[0], in: inbox).plainText }
+    let other = await gmail.holdBody("2")
+    gate.open()
+    #expect(try await open.value == "Invoice 3")
+    #expect(try await step.value)
+    #expect(await gmail.bodiesRead == ["3", "1"])
+
+    // While somebody waits for a body, no other one is read ahead.
+    let waiting = Task { try await worker.reader(rows[1], in: inbox).plainText }
+    await other.entered()
+    await gmail.change(["4"], to: ["INBOX"], event: "messagesAdded")
+    try await worker.refresh(allowBackfill: { false })
+    let ahead = Task { while try await worker.prefetchStep() {} }
+    // The fixed sleep only shows that nothing changes.
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(await gmail.bodiesRead == ["3", "1", "2"])
+    other.open()
+    _ = await waiting.result
+    try await ahead.value
+    #expect(await gmail.bodiesRead == ["3", "1", "2", "4"])
+  }
+
+  enum Ending: CaseIterable { case cancelled, archived, deviceRemoved }
+
+  @Test(.hangLimit, arguments: Ending.allCases)
+  func aLateReplyIsNotSaved(after ending: Ending) async throws {
+    let gmail = Gmail(count: 1)
+    await gmail.preview("1", as: "Hidden")
+    let worker = worker(gmail)
+    try await worker.refresh(allowBackfill: { false })
+    let inbox = try await worker.open(profile: "personal")
+    let row = try #require(try await snapshot(inbox).rows.first)
+    let gate = Gate()
+    // The reply still arrives after a cancellation.
+    await gmail.beforeReply { await Task { try? await gate.hold() }.value }
+    let step = Task { try await worker.prefetchStep() }
+    await gate.entered()
+    switch ending {
+    // Sign-out, a Profile change and suspension all end the lane this way.
+    case .cancelled: step.cancel()
+    case .archived: _ = try await worker.archive(row, in: inbox)
+    case .deviceRemoved: await gmail.removeDevice()
+    }
+    gate.open()
+    _ = await step.result
+    #expect(await gmail.savedBodies.isEmpty)
+    #expect(await worker.readerPreview("1") == nil)
+  }
+
+  @Test(.hangLimit) func aBodyThatCannotBeKeptLeavesTheProvidersPreview() async throws {
+    let gmail = Gmail(count: 2)
+    for id in ["1", "2"] { await gmail.preview(id, as: "Hidden \(id)") }
+    let worker = worker(gmail)
+    // The protected bodies fill the cache.
+    await gmail.fillCache(true)
+    try await worker.refresh(allowBackfill: { false })
+    #expect(try await !worker.prefetchStep())
+    await gmail.fillCache(false)
+    // Gmail holds text over the size limit back.
+    await gmail.supplyMessage(
+      """
+      {"id":"1","threadId":"1","payload":{"mimeType":"text/plain","body":{"attachmentId":"text",
+        "size":300000}}}
+      """)
+    try await worker.refresh(allowBackfill: { false })
+    #expect(try await !worker.prefetchStep())
+    #expect(await gmail.bodiesRead == ["2", "1"])
+    #expect(await gmail.savedBodies.isEmpty)
+    #expect(try await previews(worker) == ["Hidden 2", "Hidden 1"])
+  }
+
+  @Test(.hangLimit) func theSelectionKeepsTheTimeOfItsSynchronization() async throws {
+    let gmail = Gmail(count: 1)
+    // The message is one second from being 30 days old.
+    let now = Mutex(Self.first + 30 * Self.day)
+    let worker = MailboxWorker(
+      mailbox: gmail, profile: "personal", now: { now.withLock { $0 } })
+    try await worker.refresh(allowBackfill: { false })
+    now.withLock { $0 += Self.day }
+    #expect(try await worker.prefetchStep())
+    #expect(await gmail.prefetched == ["1"])
+  }
+
+  @MainActor private func runtime(_ worker: MailboxWorker) -> RefreshCoordinator {
+    RefreshCoordinator(
+      outbox: DeliveryFixture().reopen(), workers: [worker], hold: { _ in false }, release: {},
+      route: { _ in worker.scope.connection.id }, reconcile: { _ in })
+  }
+
+  @Test(.hangLimit) @MainActor func aRefusedSignInEndsTheLane() async throws {
+    let gmail = Gmail(count: 450)
+    await gmail.failBody("450", .init(status: 401, body: ""))
+    let worker = worker(gmail)
+    let runtime = runtime(worker)
+    defer { runtime.retire() }
+    await runtime.takeOver()
+    try await waitUntil { await worker.reportedFailure == .authorizationRequired }
+    let pages = await gmail.pages
+    // The fixed sleep only shows that nothing changes.
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(await gmail.pages == pages)
+    #expect(await gmail.bodiesRead == ["450"])
+  }
+
+  @Test(.hangLimit) @MainActor func tryAgainResumesHistoryWhileBodiesAreRead() async throws {
+    let gmail = Gmail(count: 450)
+    let worker = worker(gmail)
+    try await worker.refresh(allowBackfill: { false })
+    await gmail.failPage(.init(status: 503, body: ""))
+    let gate = await gmail.holdBody("450")
+    let runtime = runtime(worker)
+    defer {
+      runtime.retire()
+      gate.open()
+    }
+    await runtime.takeOver()
+    await gate.entered()
+    #expect(await worker.reportedFailure == .unavailable)
+    // The synchronization waits for the body under way, and the other bodies for it.
+    let retry = Task { await runtime.retry(worker.scope.connection.id) }
+    try await waitUntil { await worker.reads.requests != nil }
+    gate.open()
+    await retry.value
+    try await waitUntil { await gmail.pages.last == 400 }
+    #expect(await worker.reportedFailure == nil)
+  }
+
+  @Test(.hangLimit) @MainActor func theRuntimeReadsNewMailAfterAPush() async throws {
+    let gmail = Gmail(count: 150)
+    let worker = worker(gmail)
+    let runtime = runtime(worker)
+    defer { runtime.retire() }
+    await runtime.takeOver()
+    try await waitUntil { await gmail.savedBodies.count == 150 }
+    try await waitUntil { await gmail.pages.last == 100 }
+    await gmail.change(["151"], to: ["INBOX"], event: "messagesAdded")
+    #expect(await runtime.handleWake(.push("hint")) == .synchronized)
+    try await waitUntil { await gmail.savedBodies["151"] != nil }
+  }
+}

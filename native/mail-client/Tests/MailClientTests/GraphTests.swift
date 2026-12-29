@@ -271,12 +271,14 @@
     func offline() { cacheOnly = true }
     func body(id: String, readOnly: Bool) -> String? { bodies[id] }
 
-    func cache(_ document: String, id: String, protectedIDs: [String], revision: MailboxRevision)
-      throws(MailboxFailure)
-    {
+    @discardableResult func cache(
+      _ document: String, id: String, prefetched: Bool = false, protectedIDs: [String],
+      revision: MailboxRevision
+    ) throws(MailboxFailure) -> Bool {
       guard revision.number == self.revision else { throw .conflict }
       guard try send(["cache": document]).status == 200 else { throw .unavailable }
       bodies[id] = document
+      return true
     }
 
     func commit(document: String, expectedRevision: MailboxRevision) async throws(MailboxFailure)
@@ -322,11 +324,6 @@
       guard let raw = rawSources[id] else { throw MailboxFailure.unavailable }
       return raw
     }
-  }
-
-  private func snapshot(_ inbox: MailboxWorker.Inbox) async throws -> MailboxWorker.Snapshot {
-    var stream = inbox.snapshots.makeAsyncIterator()
-    return try #require(await stream.next())
   }
 
   @Test(.hangLimit) func graphDeltaExpiryAndStalePages() async throws {
@@ -514,6 +511,34 @@
     await store.offline()
     #expect(
       try await worker.reader(photo, in: inbox).rich?.inlineImages[0]?.source == online.source)
+  }
+
+  @Test(.hangLimit) func graphReadsRecentTextAheadWithoutFiles() async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    try await store.command("bodies")
+    let seeding = MailboxWorker(mailbox: store, profile: "personal")
+    try await seeding.refresh(allowBackfill: { false })
+    let seeded = try await snapshot(seeding.open(profile: "personal")).rows
+    let received = try #require(seeded.first).message.receivedAt
+    let newest = try Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(received)
+    let now = Int64(newest.timeIntervalSince1970 * 1000)
+    let worker = MailboxWorker(mailbox: store, profile: "personal", now: { now })
+    try await worker.refresh(allowBackfill: { false })
+    let inbox = try await worker.open(profile: "personal")
+    while try await worker.prefetchStep() {}
+    let rows = try await snapshot(inbox).rows
+    let styled = try #require(rows.first { $0.message.subject == "Styled" })
+    #expect(styled.preview == "Hello & welcome")
+    #expect(await store.fileReads == 0)
+    #expect(await !store.urls.contains { $0.contains("/attachments") })
+    let reads = await store.bodyReads
+    #expect(try await worker.reader(styled, in: inbox).plainText == "Hello & welcome")
+    #expect(await store.bodyReads == reads)
+    // An open reads the image that was left out.
+    let photo = try #require(rows.first { $0.message.subject == "Photo" })
+    #expect(try await worker.reader(photo, in: inbox).rich?.inlineImages[0] != nil)
+    #expect(await store.fileReads == 1)
   }
 
   @Test(.hangLimit) func graphCalendarFailureKeepsInlineImageAndRetries() async throws {

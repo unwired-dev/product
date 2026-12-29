@@ -662,10 +662,8 @@ keeps it by message ID in `previews` while a cached view lists the message, so a
 synchronization does not bring the provider's preview back. The next commit saves it, or the
 closing of the last window, unless the mailbox is cache-only. It gets no commit of its own on
 opening, because a new revision withdraws search rows from the reader that just opened. An app that
-quits before either lists the provider's preview again until
-[#4855](https://github.com/unwired-dev/product/issues/4855) recovers it from the saved body. Other
-rows, also those that newer mail moved out of the cached views, keep it in memory while the app
-runs. Mail that was never opened on this device keeps the provider's preview. So does a draft,
+quits before either recovers it from the saved body. Other rows, also those that newer mail moved
+out of the cached views, keep it in memory while the app runs. A draft keeps the provider's preview,
 because Microsoft keeps its message ID when it is edited and sent.
 
 [Saved mail](../../native/mail-client/Sources/MailEngine/Queries/SavedMail.swift)
@@ -768,6 +766,29 @@ A change has two waits, and only the first holds back the next command:
    Spam change also leave mail that another client has moved.
    A move to another connection is the exception: it cannot queue behind the message's
    own unsent change, so its first wait also covers sending that change.
+
+#### Recent bodies
+
+[`prefetchStep`](../../native/mail-client/Sources/MailEngine/Reader/BodyPrefetch.swift) reads recent
+Inbox mail before anyone opens it, so that its row lists the same text
+([#4855](https://github.com/unwired-dev/product/issues/4855),
+[ADR 0012](../adr/local-mail.md#amendment--2026-12-29)). After every synchronization, the account
+runtime reads one message per step, in the lane that also downloads history and before the rest of
+that history. It selects the messages of the last 30 days among the newest 200 cached Inbox rows of a
+Gmail or Microsoft connection. An entry in `previews` says that a message was read, also when its
+text equals the provider's preview, so neither a relaunch nor an evicted body causes another
+download. A body that is already saved is used without a request.
+
+A step starts only while nobody waits for a body, and leaves two of the account's four loads free.
+Opening the message that is being read waits for that read. The saved body leaves out Inline Images,
+and also the attachment list or invitation when those need a request of their own. Opening the
+message then reads what is missing.
+
+The steps end until the next synchronization when no message is left or a read failed. A refused
+sign-in and Gmail's usage limit are shown and pause the mailbox as for any other request. Any other
+failure is not shown, and the row keeps the provider's preview. A message that failed goes after the
+others and is given up after three failures until the app restarts. Text read this way is saved with
+the mailbox once, when the steps end, or with an earlier commit.
 
 #### Saved history and sync status
 

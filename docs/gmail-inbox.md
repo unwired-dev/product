@@ -1715,6 +1715,11 @@ body state rather than an indefinite loader.
 
 ### Recent-body prefetch
 
+The Swift app also reads multipart mail ahead, as
+[ADR 0012](adr/local-mail.md#amendment--2026-12-29) and the
+[Swift client architecture](architecture/swift-client-architecture.md#recent-bodies) describe. The
+single-part limit and the exclusion markers below apply to the maintained clients.
+
 Prefetch begins after **Initial Mailbox Availability**, without delaying the
 first usable newest-50 list. It follows committed synchronized metadata, can
 continue as later Inbox pages commit and recomputes selection at later

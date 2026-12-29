@@ -137,7 +137,16 @@ public actor MailboxWorker {
   // hold it, until another body is saved.
   var awaitingBody = Set<String>()
   private(set) var bodySaves = 0
-  // The previews taken from opened messages, until a commit had the chance to save them.
+  // When the last synchronization ended, whose recent bodies are read until none is left or a read
+  // failed.
+  var bodiesDue: Int64?
+  // The messages being opened, which nothing reads ahead.
+  var opening = [String: Int]()
+  var prefetching: (id: String, task: Task<Void, any Error>)?
+  // Whether bodies were read since the last commit that `endPrefetch` made.
+  var prefetched = false
+  var failedBodies = [String: Int]()
+  // The previews taken from read messages, until a commit had the chance to save them.
   private var previews = [String: String]()
   // Previews that the published document lacks. It has none for rows outside the cached views,
   // such as search results and older mail. A preview in the document is as new or newer.
@@ -154,7 +163,7 @@ public actor MailboxWorker {
   // A Microsoft folder is gone, but no commit has said so yet.
   private var lostFolder = false
   let owner: MailboxOwner
-  private let now: @Sendable () -> Int64
+  let now: @Sendable () -> Int64
   private var windows: [UUID: AsyncStream<Snapshot>.Continuation] = [:]
   private var shownViews = [UUID: MailboxSelection]()
   private let viewOpenings = WaitLine()
@@ -168,7 +177,7 @@ public actor MailboxWorker {
   // Who hears of a second refusal, by the ID of the automatic read.
   private var claimedReads = [String: RefusalOrigin]()
   private(set) var published: InboxState?
-  private var latest = (revision: -1, cacheOnly: false, publication: 0)
+  private(set) var latest = (revision: -1, cacheOnly: false, publication: 0)
   /// The last revision this worker published to its windows.
   var savedRevision: Int { latest.revision }
   let reads = ReadScheduler()
@@ -227,8 +236,7 @@ public actor MailboxWorker {
       return value
     } catch MailboxFailure.authorizationRequired {
       endGmailPause(previous)
-      syncFailure = .authorizationRequired
-      if !windows.isEmpty { _ = await savedInbox() }
+      await needsAuthorization()
       throw MailboxFailure.authorizationRequired
     } catch MailboxFailure.gmailLimit(let until) {
       waits.limited(scope, .queue)
@@ -514,7 +522,7 @@ public actor MailboxWorker {
     if windows[inbox.id] != nil { bodyObservers[inbox.id] = changed }
   }
 
-  private func bodiesChanged() {
+  func bodiesChanged() {
     awaitingBody = []
     bodySaves += 1
     // Admission may evict other bodies without changing the mailbox revision.
@@ -685,23 +693,29 @@ public actor MailboxWorker {
     throw MailboxFailure.conflict
   }
 
-  /// Lists an opened message with the text its reader shows. A provider's own preview also has the
-  /// text that the sender hid. A Microsoft draft keeps its ID when it is edited and sent, so it
-  /// keeps the provider's preview.
-  func adoptPreview(_ body: ReaderBody, of message: InboxMessage) {
-    guard !message.isDraft, graph == nil || !message.isLegacySentDraft else { return }
+  /// A Microsoft draft keeps its ID when it is edited and sent, so its text here could be out of date.
+  func keepsPreview(_ message: InboxMessage) -> Bool {
+    message.isDraft || graph != nil && message.isLegacySentDraft
+  }
+
+  /// Lists a read message with the text its reader shows. A provider's own preview also has the
+  /// text that the sender hid. An entry that repeats the listed preview says the body was read.
+  func adoptPreview(_ body: ReaderBody, of message: InboxMessage, ahead: Bool = false) {
+    guard imap == nil, !keepsPreview(message) else { return }
     let shown = body.preview
     let same = !message.preview.isEmpty && shown.hasPrefix(message.preview)
     let preview = same ? message.preview : shown
-    guard imap == nil, let published, (readerPreview(message.id) ?? message.preview) != preview
-    else { return }
+    let earlier = readerPreview(message.id)
+    guard earlier != preview else { return }
     previews[message.id] = preview
+    guard preview != earlier ?? message.preview, let published else { return }
     // No revision of its own: that would withdraw search rows from the reader that just opened.
     // Every synchronization commits, and saves it.
     publish(
       published, revision: MailboxRevision(scope: scope, number: latest.revision),
       cacheOnly: latest.cacheOnly)
-    for changed in bodyObservers.values { changed() }
+    // Searches hear of all the bodies read ahead together, at the end.
+    if !ahead { for changed in bodyObservers.values { changed() } }
   }
 
   /// Saves what no synchronization saved while a window was open.
@@ -714,7 +728,7 @@ public actor MailboxWorker {
     }) { _ in }
   }
 
-  /// Nil for a message whose provider preview is right, or that was not opened.
+  /// Nil for a message whose provider preview is right, or whose body was not read.
   func readerPreview(_ id: String) -> String? {
     previews[id] ?? published?.previews?[id] ?? unsavedPreviews[id]
   }
@@ -830,6 +844,11 @@ public actor MailboxWorker {
     return BodyAdmission(revision: revision, inbox: state.projected, now: now()) { [weak self] in
       await self?.bodiesChanged()
     }
+  }
+
+  func needsAuthorization() async {
+    syncFailure = .authorizationRequired
+    if !windows.isEmpty { _ = await savedInbox() }
   }
 
   private func pauseGmailReads(until: Int64?) async {
@@ -1515,6 +1534,7 @@ public actor MailboxWorker {
     let recovering = previous != nil || syncFailure != nil
     endGmailPause(previous)
     syncFailure = nil
+    bodiesDue = now()
     if !scheduled {
       waits.settle(scope)
       if recovering && !windows.isEmpty { _ = await savedInbox() }
@@ -1760,19 +1780,28 @@ actor BodyReads {
   private var interactive = [String: Int]()
   private var waiting = [String: [CheckedContinuation<Void, Never>]]()
 
-  func load<Value: Sendable>(_ scope: MailboxScope, operation: @Sendable () async throws -> Value)
-    async throws -> Value
-  {
+  /// A `speculative` load starts only while nobody waits for a body, and leaves two of the
+  /// account's four slots free for an open.
+  func load<Value: Sendable>(
+    _ scope: MailboxScope, speculative: Bool = false,
+    operation: @Sendable () async throws -> Value
+  ) async throws -> Value {
     let account = scope.account.id, connection = scope.connection.id
-    interactive[account, default: 0] += 1
+    if !speculative { interactive[account, default: 0] += 1 }
     defer {
-      interactive[account]? -= 1
-      if interactive[account] == 0 { interactive[account] = nil }
+      if !speculative {
+        interactive[account]? -= 1
+        if interactive[account] == 0 { interactive[account] = nil }
+      }
       wake(account)
     }
-    while let loads = active[account],
-      loads[connection, default: 0] >= 2 || loads.values.reduce(0, +) >= 4
-    {
+    func waits() -> Bool {
+      let loads = active[account] ?? [:]
+      return loads[connection, default: 0] >= 2
+        || loads.values.reduce(0, +) >= (speculative ? 2 : 4)
+        || speculative && interactive[account] != nil
+    }
+    while waits() {
       try Task.checkCancellation()
       await wait(account)
     }

@@ -51,6 +51,8 @@ import Synchronization
   private var observers = [Observer: Task<Void, Never>]()
   // Work that the next runtime continues. History that stopped at a failure waits for a person.
   private var continuing = Set<Observer>()
+  // Its observer can still read recent bodies.
+  private var stoppedHistory = Set<Observer>()
   private var retired = false
   public private(set) var active = false
   private var held = false
@@ -131,7 +133,7 @@ import Synchronization
   private func retire(keeping kept: [MailboxWorker]) {
     retired = true
     refusals.followed = false
-    continuing.formUnion(observers.keys)
+    continuing.formUnion(Set(observers.keys).subtracting(stoppedHistory))
     suspend()
     finishHold()
     cancelPasses(keeping: kept)
@@ -299,6 +301,12 @@ import Synchronization
       let outcome = await task.value
       if outcome != .synchronized { result = outcome }
     }
+    // A poll restarts this after the other wakes.
+    if case .push(let hint) = wake, active, !retired,
+      let worker = all.first(where: { $0.scope.connection.id == route(hint) })
+    {
+      observe(worker, [.backfill(worker.scope.connection.id)])
+    }
     return await finishWake(result)
   }
 
@@ -315,6 +323,9 @@ import Synchronization
       continuing.subtract([.idle(id), .backfill(id)])
       // The first step settles the status of a history pass that stopped.
       let (stepped, step) = AsyncStream.makeStream(of: Void.self)
+      if stoppedHistory.contains(.backfill(id)) {
+        observers.removeValue(forKey: .backfill(id))?.cancel()
+      }
       if observers[.backfill(id)] == nil {
         observe(worker) { step.finish() }
       } else {
@@ -458,19 +469,36 @@ import Synchronization
     }
     guard wanted?.contains(.backfill(id)) != false else { return }
     observe(.backfill(id), priority: .utility) { [weak self, retryDelay] in
-      var conflicts = 0
+      // One history step settles the status of a pass that stopped. Recent bodies then come before
+      // the rest of the history, also when that pass stopped again.
+      var conflicts = 0, settled = false, history = true
+      self?.stoppedHistory.remove(.backfill(id))
       while !Task.isCancelled {
-        var more = false
+        var more = false, conflicted = false
         do {
-          more = try await worker.backfillStep()
-          conflicts = 0
+          if settled { more = try await worker.prefetchStep() }
+          if !more, history {
+            do {
+              history = try await worker.backfillStep()
+              conflicts = 0
+            } catch MailboxFailure.conflict { throw MailboxFailure.conflict } catch {
+              history = false
+              if !Task.isCancelled { self?.stoppedHistory.insert(.backfill(id)) }
+            }
+            more = history
+          }
         } catch MailboxFailure.conflict {
           more = true
+          conflicted = true
           conflicts += 1
         } catch {}
+        if !settled {
+          settled = true
+          more = true
+        }
         stepped()
         guard more else { break }
-        if conflicts > 0 {
+        if conflicted {
           // Other saves keep coming first. Each turn can ask the provider again, so wait longer.
           try? await Task.sleep(for: retryDelay * (1 << min(conflicts - 1, 5)))
         } else {

@@ -73,23 +73,33 @@ struct BodyAdmission: Sendable {
   let now: Int64
   let changed: @Sendable () async -> Void
 
-  func save(_ body: CachedBody, in store: any WritableBodyStore) async throws {
-    // Match message-body.ts recentWorkingSet. The cached Inbox is capped at 200 rows.
+  /// Matches message-body.ts recentWorkingSet. The cached Inbox is capped at 200 rows.
+  var recent: [InboxMessage] {
     let end = Date(timeIntervalSince1970: Double(now) / 1000)
-    let recent = end.addingTimeInterval(-30 * 86400)...end
-    let protectedIDs = inbox.prefix(200).compactMap { row -> String? in
-      guard let date = try? Date.ISO8601FormatStyle().parse(row.receivedAt), recent.contains(date)
-      else { return nil }
-      return row.id
+    let days = end.addingTimeInterval(-30 * 86400)...end
+    return inbox.prefix(200).filter { row in
+      guard let date = try? Date.ISO8601FormatStyle().parse(row.receivedAt) else { return false }
+      return days.contains(date) && !row.labels.contains("SPAM") && !row.labels.contains("TRASH")
     }
+  }
+
+  /// False when another commit came first. A `prefetched` body that does not fit is a failure.
+  @discardableResult
+  func save(_ body: CachedBody, prefetched: Bool = false, in store: any WritableBodyStore)
+    async throws -> Bool
+  {
     let data = try JSONEncoder().encode(body)
     try Task.checkCancellation()
     do {
-      try await store.cache(
-        String(decoding: data, as: UTF8.self), id: body.id,
-        protectedIDs: protectedIDs, revision: revision)
+      let fits = try await store.cache(
+        String(decoding: data, as: UTF8.self), id: body.id, prefetched: prefetched,
+        protectedIDs: recent.map(\.id), revision: revision)
+      guard fits || !prefetched else { throw MailboxFailure.unavailable }
       await changed()
-    } catch MailboxFailure.conflict {}  // Each window revalidates the row before presentation.
+      return true
+    } catch MailboxFailure.conflict {
+      return false  // Each window revalidates the row before presentation.
+    }
   }
 }
 
@@ -141,6 +151,14 @@ extension MailboxWorker {
     try validate(row, in: inbox)
     let id = row.message.id
     guard graph == nil || GraphReader.valid(id) else { throw MailboxFailure.invalidated }
+    opening[id, default: 0] += 1
+    defer { opening[id] = opening[id].flatMap { $0 > 1 ? $0 - 1 : nil } }
+    if let prefetching, prefetching.id == id {
+      // Its text is saved then. What it left out is read below.
+      _ = await prefetching.task.result
+      try Task.checkCancellation()
+      try validate(row, in: inbox)
+    }
     let downloads = await reads.endedDownloads
     let cached = try await cachedBody(id)
     try Task.checkCancellation()
