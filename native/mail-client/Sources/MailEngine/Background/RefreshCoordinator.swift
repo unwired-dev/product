@@ -53,6 +53,8 @@ import Synchronization
   private var continuing = Set<Observer>()
   // Its observer can still read recent bodies.
   private var stoppedHistory = Set<Observer>()
+  /// The observers asked to start while they were running, which go round once more.
+  private var wakened = Set<Observer>()
   private var retired = false
   public private(set) var active = false
   private var held = false
@@ -468,11 +470,13 @@ import Synchronization
       }
     }
     guard wanted?.contains(.backfill(id)) != false else { return }
+    if observers[.backfill(id)] != nil { wakened.insert(.backfill(id)) }
     observe(.backfill(id), priority: .utility) { [weak self, retryDelay] in
       // One history step settles the status of a pass that stopped. Recent bodies then come before
       // the rest of the history, also when that pass stopped again.
       var conflicts = 0, settled = false, history = true
       self?.stoppedHistory.remove(.backfill(id))
+      self?.wakened.remove(.backfill(id))
       while !Task.isCancelled {
         var more = false, conflicted = false
         do {
@@ -499,7 +503,11 @@ import Synchronization
           more = true
         }
         stepped()
-        guard more else { break }
+        if !more {
+          // New mail can arrive during the last step.
+          guard self?.wakened.remove(.backfill(id)) != nil else { break }
+          history = true
+        }
         if conflicted {
           // Other saves keep coming first. Each turn can ask the provider again, so wait longer.
           try? await Task.sleep(for: retryDelay * (1 << min(conflicts - 1, 5)))

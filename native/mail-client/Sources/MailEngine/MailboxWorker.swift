@@ -315,7 +315,7 @@ public actor MailboxWorker {
   private(set) var paused = false {
     didSet { if !paused { backfillFailure = nil } }
   }
-  private var refreshing = false
+  private(set) var refreshing = false
   /// Whether a runtime has asked this mailbox for changes.
   private(set) var asked = false
   private var syncFailure: MailboxFailure?
