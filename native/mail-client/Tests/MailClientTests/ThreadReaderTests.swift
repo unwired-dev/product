@@ -1148,9 +1148,57 @@
       #expect(open.body?.rich?.inlineImages.count == 1 && open.admissions == document + 1)
     }
 
+    // A picture used twice can show in only one of its places. Files that load keep it to that one.
+    @Test(.hangLimit) @MainActor func aRepeatedImageWaitsForTheText() async throws {
+      let gmail = Gmail(count: 2), png = try largeImage()
+      let html = "<p>Lisbon</p><img src='cid:image0' alt='1'><img src='cid:image0' alt='2'>"
+      let (model, _, observing) = try await reader(
+        of: gmail, opening: "2", transfer: ImageServer(image: Data())
+      ) {
+        try await save("2", images: 1, of: png, in: gmail)
+        let image = CachedBody.Image(
+          contentId: "image0", mimeType: "image/png", data: png.base64EncodedString(), width: 4096,
+          height: 4096)
+        let body = CachedBody(
+          version: 2, id: "1", text: nil, html: html, excluded: nil,
+          images: .init(admitted: [image]), attachments: nil, headers: ActionHeaders([:]))
+        try await gmail.cache(
+          String(decoding: JSONEncoder().encode(body), as: UTF8.self), id: "1", protectedIDs: [],
+          revision: gmail.read().revision)
+        await gmail.failRequests(.unavailable)
+      }
+      defer { observing.cancel() }
+      let open = try #require(model.open), other = model.thread[1]
+      try await waitUntil { open.presentation != nil }
+      model.approach(other, to: .near)
+      try await waitUntil { other.presentation != nil }
+      #expect(other.body?.rich?.inlineImages.keys.sorted() == [0])
+      other.viewport.resize(to: 700, moving: 0)
+      other.viewport.visible = 100...600
+      open.fallback = true
+      model.followFallback(of: open)
+      await gmail.supplyMessage(
+        """
+        {"id":"1","threadId":"conversation","payload":{"mimeType":"multipart/related","parts":[
+          {"mimeType":"text/html","body":{"size":\(html.utf8.count),
+            "data":"\(Data(html.utf8).base64EncodedString())"}},
+          {"mimeType":"image/png","headers":[{"name":"Content-ID","value":"<image0>"}],
+            "body":{"size":\(png.count),"data":"\(png.base64EncodedString())"}}
+        ]}}
+        """)
+      await gmail.failRequests(nil)
+      model.loadAttachments(of: other)
+      try await waitUntil { model.attachmentFailure(of: other) == nil }
+      #expect(other.body?.rich?.inlineImages.keys.sorted() == [0])
+      other.viewport.visible = 0...500
+      model.scrolled(other)
+      #expect(other.body?.rich?.inlineImages.count == 2)
+    }
+
     // The notice shows when the text arrives. Once it goes away, text below the screen's top stays.
-    @Test(.hangLimit, arguments: [true, false]) @MainActor
-    func theNoticeLeavesTheTextInPlace(reading: Bool) async throws {
+    // At the top, the count that comes back in the compact reader shows too.
+    @Test(.hangLimit, arguments: [true, false], [true, false]) @MainActor
+    func theNoticeLeavesTheTextInPlace(reading: Bool, compact: Bool) async throws {
       let gmail = Gmail(count: 1), read = Gate()
       defer { read.open() }
       let (model, _, observing) = try await reader(
@@ -1162,7 +1210,7 @@
       }
       defer { observing.cancel() }
       let open = try #require(model.open), probes = Probes()
-      let window = try show(model, in: probes)
+      let window = try show(model, in: probes, compact: compact)
       defer { window.close() }
       func scrollView(in view: NSView?) -> NSScrollView? {
         view as? NSScrollView ?? view?.subviews.lazy.compactMap { scrollView(in: $0) }.first
@@ -1179,10 +1227,10 @@
 
       let probe = try #require(probes.views.last)
       func top() -> CGFloat { probe.convert(probe.bounds, to: nil).maxY }
-      if reading {
-        scroll.contentView.scroll(to: CGPoint(x: 0, y: 250))
+      for y in reading ? [250.0] : [250, 0] {
+        scroll.contentView.scroll(to: CGPoint(x: 0, y: y))
         scroll.reflectScrolledClipView(scroll.contentView)
-        try await waitUntil { open.viewport.visible.lowerBound > 0 }
+        try await waitUntil { (open.viewport.visible.lowerBound > 0) == (y > 0) }
       }
       let before = top(), height = try #require(scroll.documentView).frame.height
       await gmail.supplyMessage(
@@ -1852,7 +1900,9 @@
       #expect(place.anchor == ids[0])
     }
 
-    @MainActor private func show(_ model: InboxModel, in probes: Probes) throws -> NSWindow {
+    @MainActor private func show(
+      _ model: InboxModel, in probes: Probes, compact: Bool = false
+    ) throws -> NSWindow {
       let window = NSWindow(
         contentRect: CGRect(x: 0, y: 0, width: 600, height: 500), styleMask: .borderless,
         backing: .buffered, defer: false)
@@ -1862,7 +1912,7 @@
           render: { rich, _ in ProbeDocument(name: rich.document, probes: probes) }, model: model,
           connections: [], message: try #require(model.selected?.message),
           open: try #require(model.open),
-          compact: false, narrow: false, catalog: .init()))
+          compact: compact, narrow: false, catalog: .init()))
       window.orderFrontRegardless()
       return window
     }

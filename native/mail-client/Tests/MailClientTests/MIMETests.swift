@@ -166,6 +166,31 @@ func gmailStopsOptionalReadsAndKeepsText(failure: String) async throws {
   #expect(await store.bodyRequests == 2)
 }
 
+// #4732: only a sign-in helps, before the mailbox itself finds out.
+@Test(arguments: [true, false]) func gmailSaysThatMissingFilesNeedASignIn(saved: Bool) async throws
+{
+  let store = Gmail(count: 1)
+  let worker = await store.worker()
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await snapshots.next()?.rows.first)
+  if saved {
+    let earlier = #"{"version":2,"id":"1","text":"Hi","headers":{}}"#
+    try await store.cache(earlier, id: "1", protectedIDs: [], revision: store.read().revision)
+  }
+  await store.supplyMessage(
+    """
+    {"id":"1","threadId":"1","payload":{"mimeType":"multipart/mixed","parts":[
+      {"mimeType":"text/plain","body":{"size":2,"data":"SGk"}},
+      {"mimeType":"application/pdf","filename":"plan.pdf"},
+      {"mimeType":"text/calendar","body":{"size":12,"attachmentId":"unauthorized"}}
+    ]}}
+    """)
+  let reader = try await worker.presentation(row, in: inbox) { Transfer() }
+  #expect(reader.body.plainText == "Hi" && reader.attachmentListFailure == .authorizationRequired)
+}
+
 @Test func gmailListsFilesBesideAnOlderIncompleteCopy() async throws {
   let store = Gmail(count: 1)
   let worker = await store.worker()

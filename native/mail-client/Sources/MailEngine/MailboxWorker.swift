@@ -800,8 +800,8 @@ public actor MailboxWorker {
     guard mailbox is any GmailTransport, !latest.cacheOnly,
       try await !read(displayOnly: true).0.cacheOnly
     else { throw MailboxFailure.unavailable }
-    let (body, interruption) = try await gmailRead { try await $0.body(message) }
-    if case .gmailLimit(let until) = interruption { await pauseGmailReads(until: until) }
+    let body = try await gmailRead { try await $0.body(message) }
+    if case .gmailLimit(let until) = body.interruption { await pauseGmailReads(until: until) }
     try Task.checkCancellation()
     let (base, state) = try await read(displayOnly: true)
     guard !base.cacheOnly, !latest.cacheOnly, base.revision.number == latest.revision else {
@@ -811,7 +811,7 @@ public actor MailboxWorker {
       let current = admission(for: message, in: state, revision: base.revision)
     {
       // A retry with incomplete resources must not replace an earlier copy.
-      if interruption != nil,
+      if body.interruption != nil,
         var saved = try await CachedBody.read(mailbox, id: message.id, readOnly: true)
       {
         // It still shows the files and the invitation that only this read could load.
@@ -820,6 +820,7 @@ public actor MailboxWorker {
           saved.calendar = saved.calendar ?? body.calendar
           saved.calendarPending = saved.calendar == nil ? body.calendarPending : nil
         }
+        saved.interruption = body.interruption
         return saved
       }
       try await current.save(body, in: store)

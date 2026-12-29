@@ -16,15 +16,17 @@ package final class SharedImageBudget: Sendable {
   }
 
   /// The body with the inline images it holds and those that still fit, which it reserves. Each of
-  /// the others gives way to its description. `only` names the sources that may show now.
+  /// the others gives way to its description. `only` holds those that may show now, by their place.
   package func admit(
-    _ body: ReaderBody, holding held: Set<Int>, only sources: Set<String>? = nil
+    _ body: ReaderBody, holding held: Set<Int>, only shown: [Int: String]? = nil
   ) -> ReaderBody {
     guard let rich = body.rich else { return body }
     var admitted = [Int: ReaderImage]()
     let images = rich.inlineImages.sorted { $0.key < $1.key }
     for (index, image) in images
-    where held.contains(index) || sources?.contains(image.source) != false && reserve(image) {
+    where held.contains(index)
+      || (shown.map { $0[index] == image.source } ?? true) && reserve(image)
+    {
       admitted[index] = image
     }
     // Without its images nothing of the message shows, so its plain alternative does.

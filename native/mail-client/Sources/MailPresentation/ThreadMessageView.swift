@@ -61,19 +61,17 @@ struct ThreadMessageView<Document: View>: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
-      #if os(iOS)
-        if compact {
-          notices(apart: true) {
-            if message.attachmentFailure != nil || promptLeads {
-              VStack(spacing: MailSpacing.s) {
-                attachmentNotice
-                if promptLeads { imagePrompt }
-              }
-              .padding(.horizontal, -16).padding(.top, 12).padding(.bottom, 22)
+      if compact {
+        RowsAboveText(apart: true, hold: hold) {
+          if message.attachmentFailure != nil || promptLeads {
+            VStack(spacing: MailSpacing.s) {
+              attachmentNotice
+              if promptLeads { imagePrompt }
             }
+            .padding(.horizontal, -16).padding(.top, 12).padding(.bottom, 22)
           }
         }
-      #endif
+      }
       header
       if !compact && leads {
         colors.rule.frame(height: 1).padding(.bottom, bodyInset)
@@ -118,18 +116,7 @@ struct ThreadMessageView<Document: View>: View {
     #endif
   }
 
-  /// Notices move the text below them only while they are on the screen themselves. The body's
-  /// place already follows those `apart` from it, above the header.
-  private func notices(apart: Bool, @ViewBuilder _ notices: () -> some View) -> some View {
-    VStack(spacing: 0, content: notices)
-      .onGeometryChange(for: NoticePlace.self) {
-        let screen = $0.bounds(of: .scrollView(axis: .vertical)) ?? .zero
-        return NoticePlace(height: $0.size.height, above: screen.minY > 0)
-      } action: { old, new in
-        let change = new.height - old.height
-        if old.above != apart { message.viewport.hold?(apart ? -change : change) }
-      }
-  }
+  private func hold(_ distance: CGFloat) { message.viewport.hold?(distance) }
 
   @ViewBuilder private var attachmentNotice: some View {
     if let failure = model.attachmentFailure(of: message) {
@@ -142,23 +129,26 @@ struct ThreadMessageView<Document: View>: View {
   private func content(of message: ThreadMessage) -> some View {
     VStack(alignment: .leading, spacing: 0) {
       if let body = message.body {
-        if !compact {
-          notices(apart: false) {
+        RowsAboveText(apart: false, hold: hold) {
+          if !compact {
             attachmentNotice
               .padding(.top, leads ? noticeInset - bodyInset : 0).padding(.bottom, noticeGap)
           }
+          #if os(iOS)
+            Group {
+              if opened, let reader = message.presentation, reader.invitation != nil, let mobile,
+                let mailbox = mobile.readerMailbox
+              {
+                MobileInvitation(reader: reader, scene: mobile, mailbox: mailbox, compact: compact)
+                  .id(ObjectIdentifier(reader))
+              }
+              if !promptLeads { imagePrompt }
+            }
+            .padding(.bottom, compact ? 10 : 20)
+          #endif
         }
         #if os(iOS)
-          VStack(alignment: .leading, spacing: compact ? 10 : 20) {
-            if opened, let reader = message.presentation, reader.invitation != nil, let mobile,
-              let mailbox = mobile.readerMailbox
-            {
-              MobileInvitation(reader: reader, scene: mobile, mailbox: mailbox, compact: compact)
-                .id(ObjectIdentifier(reader))
-            }
-            if !promptLeads { imagePrompt }
-            text(body)
-          }
+          text(body)
         #else
           if opened {
             MessageSummary(model: model, id: content.id, colors: colors, catalog: catalog)
@@ -309,10 +299,8 @@ struct ThreadMessageView<Document: View>: View {
       }
   }
 
-  #if os(iOS)
-    // On iPhone the open message asks above its header.
-    private var promptLeads: Bool { compact && opened && model.asksForImages(message) }
-  #endif
+  // On iPhone the open message asks above its header.
+  private var promptLeads: Bool { compact && opened && model.asksForImages(message) }
 
   // Ask explains what loading reveals before it offers to load.
   @ViewBuilder private var imagePrompt: some View {
@@ -356,10 +344,29 @@ struct ThreadMessageView<Document: View>: View {
   }
 }
 
-/// How tall the notices are, and whether the screen starts below their top.
-private nonisolated struct NoticePlace: Equatable {
-  let height: CGFloat
-  let above: Bool
+/// Rows that come and go above a message's text. They move it only while they are on the screen
+/// themselves. The body's place already follows those `apart` from it, above the header.
+struct RowsAboveText<Rows: View>: View {
+  let apart: Bool
+  let hold: (CGFloat) -> Void
+  @ViewBuilder let rows: Rows
+
+  /// How tall the rows are, and whether the screen starts below their top.
+  private nonisolated struct Place: Equatable {
+    let height: CGFloat
+    let above: Bool
+  }
+
+  var body: some View {
+    VStack(spacing: 0) { rows }
+      .onGeometryChange(for: Place.self) {
+        let screen = $0.bounds(of: .scrollView(axis: .vertical)) ?? .zero
+        return Place(height: $0.size.height, above: screen.minY > 0)
+      } action: { old, new in
+        let change = new.height - old.height
+        if old.above != apart { hold(apart ? -change : change) }
+      }
+  }
 }
 
 /// Says that a message's files could not be listed, and offers what can load them.

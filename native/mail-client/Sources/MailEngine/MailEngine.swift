@@ -26,6 +26,12 @@ struct CachedBody: Codable {
   var headers: ActionHeaders?
   /// The invitation did not load, which a later read tries again. The files are known.
   var calendarPending: Bool?
+  /// Why the read that brought this copy stopped. It is not saved.
+  var interruption: MailboxFailure?
+
+  private enum CodingKeys: CodingKey {
+    case version, id, text, html, excluded, images, attachments, calendar, headers, calendarPending
+  }
 
   static func read(_ mailbox: any MailboxStore, id: String, readOnly: Bool) async throws
     -> CachedBody?
@@ -204,7 +210,7 @@ extension MailboxWorker {
           guard let body, let shown, try await !bodyAccess(row, in: inbox).cacheOnly else {
             throw MailboxFailure.invalidated
           }
-          return content(shown, body)
+          return refused(content(shown, body), body.interruption)
         } catch let failure as MailboxFailure {
           switch failure {
           case .unavailable, .authorizationRequired, .gmailLimit: break

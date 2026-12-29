@@ -220,7 +220,7 @@ struct GmailReader: Sendable {
     return try await payload.download(file, fetch: fetch)
   }
 
-  func body(_ message: InboxMessage) async throws -> (CachedBody, interruption: MailboxFailure?) {
+  func body(_ message: InboxMessage) async throws -> CachedBody {
     let (payload, fetch) = try await parts(message)
     var interruption: MailboxFailure?
     var files = [ReceivedAttachment]()
@@ -275,12 +275,11 @@ struct GmailReader: Sendable {
     else { throw interruption ?? MailboxFailure.unavailable }
     // As in inbox-store.ts, missing images or attachment metadata allow a later
     // open to retry optional parts without losing the text on an offline restart.
-    let body = CachedBody(
+    return CachedBody(
       version: 2, id: message.id, text: text, html: html, excluded: nil,
       images: imagesPending || references.isEmpty ? nil : images,
       attachments: filesPending ? nil : files, calendar: calendar, headers: payload.headers,
-      calendarPending: calendarPending ? true : nil)
-    return (body, interruption)
+      calendarPending: calendarPending ? true : nil, interruption: interruption)
   }
 
   func profile() async throws -> Profile {

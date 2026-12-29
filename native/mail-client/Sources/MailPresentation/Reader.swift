@@ -77,7 +77,15 @@ struct Reader<Document: View>: View {
       if compact { subject.padding(.horizontal, inset).padding(.top, topInset) }
       ScrollView {
         VStack(alignment: .leading, spacing: 0) {
-          if compact { count } else { subject.padding(.top, topInset) }
+          if compact {
+            RowsAboveText(apart: true) { distance in
+              if let anchor = place.anchor { place.hold(distance, in: anchor) }
+            } rows: {
+              count
+            }
+          } else {
+            subject.padding(.top, topInset)
+          }
           ForEach(shown) { thread in
             let leads = thread === shown.first
             if !leads {
