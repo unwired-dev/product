@@ -15,6 +15,8 @@ import Testing
   var refuseForget = false
   var refuseJournal = false
   var journalFailures = [(any Error)?]()
+  /// Text whose recovery records are refused.
+  var refusedTexts = Set<String>()
   var loseReply = false
   var stale = false
   var retained: [String] = []
@@ -23,6 +25,11 @@ import Testing
   var beforePull: (() async throws -> Void)?
   var beforeCommit: (() async throws -> Void)?
   var beforeForget: (() async throws -> Void)?
+  /// Runs after the records are read and before they are returned.
+  var afterRecoveries: (() async throws -> Void)?
+  var beforeJournal: (() async throws -> Void)?
+  /// The next recovery record is stored, but the device locks before the reply.
+  var loseJournalReply = false
   var unreadable: [Draft.ID] = []
   var stored = [String: Data]()
   var beforeStore: (() async throws -> Void)?
@@ -70,9 +77,19 @@ import Testing
     return revision
   }
 
-  func recoveries() async throws -> [DraftJournal] { Array(recovery.values) }
+  func recoveries() async throws -> [DraftJournal] {
+    let records = Array(recovery.values)
+    let hook = afterRecoveries
+    afterRecoveries = nil
+    try await hook?()
+    return records
+  }
   func journal(id: Draft.ID, document: String, assets: [String]) async throws -> String {
+    let hook = beforeJournal
+    beforeJournal = nil
+    try await hook?()
     if invalidated || refuseJournal { throw DraftFailure.stale }
+    if refusedTexts.contains(where: document.contains) { throw SessionFailure.locked }
     if !journalFailures.isEmpty, let failure = journalFailures.removeFirst() { throw failure }
     if failAfterImport && !stored.isEmpty {
       failAfterImport = false
@@ -80,6 +97,10 @@ import Testing
     }
     let token = UUID().uuidString
     recovery[id] = (id, document, token)
+    if loseJournalReply {
+      loseJournalReply = false
+      throw SessionFailure.locked
+    }
     return token
   }
   func forget(id: Draft.ID, token: String) async throws {

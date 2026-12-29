@@ -24,25 +24,36 @@ package final class SharedImageBudget: Sendable {
     for (index, image) in images where held.contains(index) || reserve(image) {
       admitted[index] = image
     }
+    // Without its images nothing of the message shows, so its plain alternative does.
+    if admitted.isEmpty, rich.remoteImages.isEmpty, !rich.hasText, hasVisibleText(body.plainText) {
+      return ReaderBody(plainText: body.plainText, rich: nil)
+    }
     guard admitted.count < images.count else { return body }
     var document = ""
     var rest = rich.document[...]
-    // The sanitizer wrote each image this way, in this order.
+    // The sanitizer wrote each image this way, in this order, and escaped every quote and `>`.
     for (index, image) in images {
       guard
         let start = rest.range(of: "<img src=\"\(image.source)\" alt=\"", options: .literal),
-        let end = rest.range(of: "\">", options: .literal, range: start.upperBound..<rest.endIndex)
+        let quote = rest[start.upperBound...].unicodeScalars.firstIndex(of: "\""),
+        let end = rest[quote...].unicodeScalars.firstIndex(of: ">")
       else { continue }
+      let next = rest.unicodeScalars.index(after: end)
       document += rest[..<start.lowerBound]
-      document +=
-        admitted[index] == nil
-        ? rest[start.upperBound..<end.lowerBound] : rest[start.lowerBound..<end.upperBound]
-      rest = rest[end.upperBound...]
+      if admitted[index] != nil {
+        document += rest[start.lowerBound..<next]
+      } else {
+        let alt = rest[start.upperBound..<quote]
+        let description = alt.isEmpty ? "" : " \(alt) "
+        let style = rest[quote..<end].prefixMatch(of: #/" data-placeholder="([^"]*)"/#)?.1
+        document += style.map { "<span style=\"\($0)\">\(description)</span>" } ?? description
+      }
+      rest = rest[next...]
     }
     return ReaderBody(
       plainText: body.plainText,
       rich: .init(
         document: document + rest, links: rich.linkRuns, remoteImages: rich.remoteImages,
-        inlineImages: admitted))
+        inlineImages: admitted, hasText: rich.hasText))
   }
 }

@@ -757,8 +757,7 @@
           test: Reference(reader, "@Test func cachedReaderKeepsDestinationsOutsideTheDocument("),
           covers: [.passiveDocument]),
         Scenario(
-          test: Reference(
-            reader, "@Test func unsupportedOrExcessiveHTMLDiscardsTheWholePresentation("),
+          test: Reference(reader, "@Test func excessiveHTMLDiscardsTheWholePresentation("),
           covers: [.plainFallback]),
         Scenario(
           test: maintained(

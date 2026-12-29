@@ -504,7 +504,7 @@ extension MailboxWorker {
     var decision = engine.classify(input)
     if decision == .needsBody {
       // The export read checks this device's own records only. Opening a body also asks the server.
-      guard let body = try await savedBody(message.id)?.searchable else { return nil }
+      guard let body = try await savedBody(message.id)?.searchable() else { return nil }
       input.body = body
       decision = engine.classify(input)
     }

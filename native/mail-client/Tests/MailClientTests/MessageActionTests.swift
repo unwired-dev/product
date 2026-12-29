@@ -146,7 +146,7 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages {
   }
   func remoteImageBody() {
     cached = #"""
-      {"version":2,"id":"m1","html":"<img src=\"https://images.example/map\">",
+      {"version":2,"id":"m1","text":"Sale ends today","html":"<img src=\"https://images.example/map\">",
       "attachments":[],"headers":{"from":"pat@example.org","to":"from@example.org"}}
       """#
   }
@@ -363,6 +363,51 @@ extension Gmail: GmailSource {
     await source.close()
     #expect(source.body.rich?.inlineImages.count == 1 && source.attachments.isEmpty)
     #expect(reply.response?.kind == .reply)
+  }
+
+  @Test(.hangLimit) @MainActor func macAsksForImagesAgainInAnotherView() async throws {
+    let letters = Letters()
+    await letters.remoteImageBody()
+    let worker = MailboxWorker(mailbox: letters, profile: "personal")
+    let home = InboxConnection(address: "home@example.org", worker: worker) {}
+    let inbox = try #require(MacInbox(profile: "personal", connections: [home]))
+    inbox.transfer = { letters }
+    for view in [nil, home.id] {
+      inbox.choose(view)
+      let subscription = Task { await inbox.observe() }
+      defer { subscription.cancel() }
+      for await ready in Observations({ inbox.model.snapshot != nil }) where ready { break }
+      inbox.model.select(try #require(inbox.model.snapshot?.rows.first?.id))
+      for await ready in Observations({ inbox.model.body != nil }) where ready { break }
+      let open = try #require(inbox.model.open), reader = try #require(open.presentation)
+      #expect(inbox.model.asksForImages(open))
+      #expect(inbox.printPage?.1.contains("Sale ends today") == true)
+      inbox.model.loadImages(for: reader)
+      #expect(!inbox.model.asksForImages(open))
+    }
+  }
+
+  @Test(.hangLimit) @MainActor func macShowsASavedBodyWithoutAskingTheProvider() async throws {
+    let letters = Letters()
+    await letters.oldBody()
+    let worker = MailboxWorker(mailbox: letters, profile: "personal")
+    let home = InboxConnection(address: "home@example.org", worker: worker) {}
+    let inbox = try #require(MacInbox(profile: "personal", connections: [home]))
+    inbox.transfer = { letters }
+    inbox.choose(home.id)
+    let subscription = Task { await inbox.observe() }
+    defer { subscription.cancel() }
+    for await ready in Observations({ inbox.model.snapshot != nil }) where ready { break }
+    let id = try #require(inbox.model.snapshot?.rows.first?.id)
+    inbox.model.select(id)
+    for await ready in Observations({ inbox.model.body != nil }) where ready { break }
+    #expect(inbox.model.body?.plainText == "old")
+    #expect(await letters.rawReads == 0)
+    // Reply and Forward still read the addressing that the saved body lacks.
+    let window = try #require(inbox.model.window)
+    let reader = try await window.presentation(id) { letters }
+    #expect(reader.correspondence?["reply-to"] == "team@example.org")
+    #expect(await letters.rawReads == 1)
   }
 #endif
 

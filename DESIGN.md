@@ -108,7 +108,7 @@ Graphite neutrals with a single warm seal.
 | Quiet fill             | `fill/quiet`                    | Secondary buttons, search field, banners, chips and hovered sidebar items       |
 | Control fill           | `fill/control`                  | Pop-up button disc within a grouped row                                         |
 | Disabled fill          | `fill/disabled`                 | Disabled button and control fill, paired with `text/disabled`                   |
-| Banner fill            | `fillBanner` (no variable)      | Mac reader's Unsubscribe banner (`#F2F2F5` Light, `#2B2B2E` Dark)               |
+| Banner fill            | `fillBanner` (no variable)      | Mac Unsubscribe and remote images banners (`#F2F2F5` Light, `#2B2B2E` Dark)     |
 | Track                  | `fill/track`                    | Off switch track                                                                |
 | Row hover              | `hover/row`                     | Subtle pointer hover wash on an unselected message row                          |
 | Subtle hover           | `hover/subtle`                  | Pointer hover wash on borderless toolbar/format buttons and disclosure chevrons |
@@ -247,6 +247,22 @@ styles) so the file stays editable.
   In the top row only the Command Input's title grows, and it shrinks before it would end in "…".
   The Command Input is 44pt high, and its symbol, its key cap and the buttons beside it keep their
   standard size.
+- **iPhone at accessibility text sizes:** text grows with the system setting up to a limit
+  ([frames](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=4032-4695)). Senders,
+  messages, Mailbox names and Draft fields stop at 33/40, list subjects at 30/37, previews and
+  supporting labels at 25/31, Large Titles at 40/48 and the Thread subject at 36/44. iPad keeps its
+  own, larger sizes. Symbols, the top and bottom bars and their buttons keep their standard size.
+  - Inbox: one full-width pop-up replaces the Mail View chips, and the bottom bar's Search field
+    becomes a button. A row shows the sender and time, then up to two lines each of subject and
+    preview. Senders and subjects wrap between words, and a word wider than the line shrinks by up
+    to a fifth to stay whole. The command hint is its one instruction and Dismiss, and scrolls with
+    the list.
+  - Mailboxes: a Mailbox Connection's address takes the line under its provider.
+  - Thread: the subject scrolls with the messages instead of staying on a fixed row beneath the bar,
+    and message headers show no initials.
+  - Composer: each label sits above its field, and the From pop-up shows the address alone. An
+    address too long for one line breaks only before its "@". On iPad an address keeps breaking after
+    "@" and ".", as the Swift app does on both today.
 - **Sidebar order:** the Mail Profile switcher (full column width) at the top,
   then the primary Unified Mailboxes (Inbox, Snoozed, Pins and Sent),
   secondary Archive, All Mail, Spam and Trash, one collapsible section per
@@ -310,7 +326,8 @@ styles) so the file stays editable.
   On iPhone the navigation bar's system Back returns to the list and shows the
   mailbox's unread count on a disk beside its chevron, as Mail does; Previous
   (`chevron.up`) and Next (`chevron.down`) share one glass capsule at the bar's
-  trailing end; the subject sits on a fixed row beneath the bar.
+  trailing end; the subject sits on a fixed row beneath the bar, except at
+  accessibility text sizes, where it scrolls with the messages.
   No message is tinted while the Thread is simply open; the Selected Message
   takes `accent/selection-subtle` and a 4pt bar only while the Command Palette
   targets it.
@@ -712,7 +729,13 @@ form accessories, keyboards, status bar).
   [rests as a glass circle](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3684-28574)
   the size of New Message, 8pt before it. Tapping it opens the centered field
   and closes Mailboxes if it is open; closing an empty or cleared search returns to
-  the icon. Filtered by starts at the list's leading edge.
+  the icon. Filter starts 16pt inside the list's leading edge and expands in place into
+  Filtered by. Both leave while Mailboxes covers the list, at every window width.
+  In a regular-width iPad window the field is 46pt high at every text size, and its symbol and
+  text keep their standard size.
+  In the Swift app the Filtered by capsule keeps its height at every text size. Its two
+  lines stop growing where they fill it, at 18pt in compact width and 15pt in regular width,
+  and touching and holding them shows them large.
   A focused empty search field shows Recent Searches in the list, or Search Mail when
   there are none to show, on
   [iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3711-3933),
@@ -977,9 +1000,12 @@ form accessories, keyboards, status bar).
   ([iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3308-16411),
   [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3308-29813),
   [#4658](https://github.com/unwired-dev/product/issues/4658)).
-- **Settings icons on iPhone and iPad:** leading icons in fixed-width slots and the
-  account's monogram keep their default size as the text grows, as in Mailboxes, so
-  names stay clear of them ([#4770](https://github.com/unwired-dev/product/issues/4770)).
+- **Settings icons on iPhone and iPad:** leading icons in fixed-width slots, the
+  account's monogram and the symbol in a device page's circle keep their default size
+  as the text grows, as in Mailboxes. So do the symbols beside a Quiet Schedule
+  conflict and an alias verification status, and the chevron in a pop-up's disc
+  ([#4770](https://github.com/unwired-dev/product/issues/4770),
+  [#4776](https://github.com/unwired-dev/product/issues/4776)).
 - **Settings rows without a page or a choice:** a connected mailbox in Email
   Accounts has no chevron, because it opens no page. In Privacy & Data,
   Attachment Downloads shows When Opened as plain text, because
@@ -1070,6 +1096,11 @@ decides for what cannot be customized in a provided control:
   [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3939-13389)
   and [Mac](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3939-20520)):
   the mini progress indicator keeps its system size, gray spokes and motion.
+- **Filter in iPad portrait:** the frames of
+  [Search in iPad portrait](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3684-28574)
+  show no Filter while the Inbox is not filtered, which would leave no way to turn a filter on.
+  The app keeps the 46pt Filter circle where Filtered by starts, 16pt from the leading edge
+  (owner decision, 2026-12-29, [#4836](https://github.com/unwired-dev/product/issues/4836)).
 - **iPad Move picker:** by the owner's decision of 2026-12-19
   ([#4391](https://github.com/unwired-dev/product/issues/4391)), the iPad
   Command Palette's Move picker is the Mac's, at the
@@ -1247,7 +1278,9 @@ decides for what cannot be customized in a provided control:
   y62 for y58, Back, the title and Sign In are centred at y100 for y107, Sign In ends at x386 for
   x373, and the grabber is 60 × 4pt and fainter for 36 × 5pt in `text/secondary`. Add a Mailbox
   from Settings fills the window, where the frames draw the same sheet. The IMAP form adds an incoming Username row, and its iPad
-  fields are 36pt high in 44pt rows, so that each is a 44pt target. The footers of the
+  fields are 36pt high in 44pt rows, so that each is a 44pt target. In Dark the quiet buttons of
+  the iPad mail server forms draw #282828 for the frames' #272727, because the system rounds the 6%
+  white over the sheet up ([#4812](https://github.com/unwired-dev/product/issues/4812)). The footers of the
   page that waits for approval use `text/secondary`, which has more contrast than the
   frames' grey.
 - **Swift Sync Status:** the capsule, its details and Gmail's pause

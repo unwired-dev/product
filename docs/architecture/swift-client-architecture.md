@@ -502,8 +502,7 @@ intent pending. The separate Outlook category list requires mailbox settings
 permission. Its edits run in order and return Graph's saved value or deletion.
 Online search is transient. File downloads recheck the descriptor before saving through
 the same protected file boundary as IMAP. The [reader](#bounded-message-reads)
-sanitizes HTML before resolving inline images. For HTML-only messages with
-unsupported styling it can recover plain text without loading resources.
+sanitizes HTML before resolving inline images.
 Complete encrypted bodies reopen locally with admitted inline images and file
 descriptors. An incomplete read retries on the next online open. A search
 result outside the saved views cannot authorize a body write.
@@ -1194,8 +1193,8 @@ subscribes per window. It clears the selection when the message leaves the Inbox
 the subscription ends. The worker checks the subscription before and after the
 encrypted body read. Only [MailContent](../../native/mail-client/Sources/MailContent/MailContent.swift)
 output reaches the [nonpersistent reader host](../../apps/apple/Shared/IsolatedDocument.swift).
-External navigation stays disabled. Remote images load only on iPhone and iPad,
-as [below](#remote-images-on-iphone-and-ipad). On Mac, once a document
+External navigation stays disabled. Remote images load as
+[below](#remote-images). On Mac, once a document
 loads, the pilot prepares one blank view with a fresh nonpersistent store.
 The next selection takes it only when ready. A view that displayed mail is
 never reused. The [Mac benchmark](../native-journeys.md#swift-mac-warm-cache-comparison)
@@ -1219,13 +1218,20 @@ The [launch test](../../apps/apple/Tests/PilotLaunchTests.swift) keeps the CPU b
 The [composer accessibility test](../../apps/apple/Tests/PilotComposerAccessibilityTests.swift)
 audits the composer for controls without a name, before and after it has a recipient.
 The [Settings text size test](../../apps/apple/Tests/PilotSettingsTextSizeTests.swift) checks
-that Settings icons keep their default size at the largest text size, on iPhone and iPad.
+that Settings icons keep their default size at the largest text size, on iPhone and iPad. It
+also checks that Verify Alias shows a long address on several lines there, and on one line at
+the default size. That check launches with `-MobileFixture alias`, whose mailbox can verify one.
+A third check turns on a filter and checks that the two lines of its summary fit in their capsule.
 The [editor accessibility test](../../apps/apple/Tests/PilotEditorAccessibilityTests.swift)
 runs on iPad only. It audits Delete in Signatures and New Template in Templates for touch
 size and contrast, in Light and Dark.
 The [form keyboard test](../../apps/apple/Tests/PilotFormKeyboardTests.swift) runs on iPad
-only, in landscape. It checks that every text field and button of Other IMAP Account and the
+only. In landscape it checks that every text field and button of Other IMAP Account and the
 new password form can be reached above the on-screen keyboard while it stays open.
+It also rotates the iPad with Other IMAP Account open and checks the 28pt below the buttons.
+The [search test](../../apps/apple/Tests/PilotSearchTests.swift) runs on iPad only. In portrait
+it checks the place of the Search button, that it closes Mailboxes and that the field takes typing at
+once. In landscape it checks the field's height at the largest text size.
 The [unsubscribe test](../../apps/apple/Tests/PilotUnsubscribeTests.swift) runs on iPhone
 and iPad. It chooses Undo eleven seconds after an unsubscribe request and checks that an alert
 reports the failure, in portrait and on iPad also in landscape. It launches with `-MobileFixture unsubscribe`,
@@ -1376,16 +1382,18 @@ view must call `close()` to cancel requests and reject late results.
 No provider credentials, cookies or referrers go to image hosts.
 
 The signed pilot still opens synthetic cached mail. Shared allocation across live
-windows and the Mac controls remain with the corresponding migration steps.
+windows remains with the corresponding migration step.
 Keep the [maintained reader contract](../gmail-inbox.md#mime-inline-images)
 and [IMAP recovery behavior](../imap-mailboxes.md#reading) for qualification.
 
-#### Remote images on iPhone and iPad
+#### Remote images
 
 [RemoteContentSettings](../../native/mail-client/Sources/MailPresentation/RemoteContent.swift)
 reads and writes the device-local value the Expo client saved, including each
 mailbox's own choice. **Ask** is the default, and missing or unreadable settings
-ask. Privacy & Data offers **Ask**, **Never** and **Always Load** for the device.
+ask. On iPhone and iPad, Privacy & Data offers **Ask**, **Never** and **Always Load** for
+the device. The Mac follows the saved choice; its Settings gain Privacy & Data in
+[#4431](https://github.com/unwired-dev/product/issues/4431).
 Under Ask, the reader explains what loading reveals before it offers
 **Load Images**. That permission covers one opening of one message. Choosing
 Never in any window ends it.
@@ -1592,23 +1600,41 @@ quarantined connection's messages, and fails when an owner cannot be read, so an
 empty list means that the Profile has no messages to show. Local reads work
 without a live provider or Private Sync session.
 
-Each [DraftSession](../../native/mail-client/Sources/MailEngine/Composition/DraftSession.swift)
+Each
+[DraftSession](../../native/mail-client/Sources/MailEngine/Composition/DraftSession.swift)
 keeps its starting version. Continuous typing checkpoints the latest unsaved
 edit every two seconds in the encrypted local recovery journal. Call
-`checkpoint()` on foreground return to retry a refused write. Restore keeps the
-original editing base. Save returns the acknowledged file revision and the
-actual stored Draft, including its new identity on conflict. On Undo or Close,
-only a window holding the same unsaved correction keeps its checkpoint.
-An unchanged window cannot keep an undone edit recoverable. A Save records the
-digest of the encrypted checkpoint it consumed in the local file revision.
-This keeps a committed conflict from resurfacing after a crash and leaves
-another window’s newer checkpoint alone. Retry an interrupted attachment
-completion with the same descriptor and bytes. Explicit discard
-removes only the unchanged stored version. A repository that replaces
-another waits for an editor’s Discard still in progress before it offers unsaved
-edits. Repositories share the tokens of checkpoints that the recovery question
-discards, so none of them offers one back. A failed Discard still offers its
-last checkpoint.
+`checkpoint()` on foreground return to retry a refused write. On the Mac,
+`RefreshCoordinator.becomeActive()` retries every open composer and includes
+text that only its editor holds. An autosave that is still due for an unsaved
+edit writes that text itself, as after typing. After an undo, the due autosave
+only cleans up, so all retries wait for it. They then collect the text of every
+open editor before the first of them writes. Typing after that has its own
+autosave, so the retry of that window gives way. Before a retry replaces or
+removes a record, it asks its own editor and the other editors of the Draft
+again, because the person can type and a window can open meanwhile. An editor
+that cannot report its text then, for example during a Save, keeps the record.
+Text that an editor reports only then is not new typing and follows the rules of
+a retry. When the person types while a retry writes, the window writes the new
+text right after it, by the same rules. A retry has no new typing, so it writes
+only when the Draft has no recovery record or that record is the window's own.
+It leaves its own record alone while another open window of the Draft has typed
+the same text, also after a move to a conflict copy. When storage keeps a record
+but its reply is lost, the window looks for that record before its next write,
+Save or Close. It removes the record afterwards, or leaves it to another open
+window with the same unsaved text. Restore keeps the original editing base. Save
+returns the acknowledged file revision and the actual stored Draft, including
+its new identity on conflict. On Undo or Close, only a window holding the same
+unsaved correction keeps its checkpoint. An unchanged window cannot keep an
+undone edit recoverable. A Save records the digest of the encrypted checkpoint
+it consumed in the local file revision. This keeps a committed conflict from
+resurfacing after a crash and leaves another window’s newer checkpoint alone.
+Retry an interrupted attachment completion with the same descriptor and bytes.
+Explicit discard removes only the unchanged stored version. A repository that
+replaces another waits for an editor’s Discard still in progress before it
+offers unsaved edits. Repositories share the tokens of checkpoints that the
+recovery question discards, so none of them offers one back. A failed Discard
+still offers its last checkpoint.
 
 The repository reads the [maintained v1 document](../../packages/mail-core/src/drafts.ts)
 on every transaction. Delivery transitions use the same revision check and
@@ -1850,6 +1876,9 @@ leaving both buttons available. Discard persists across relaunches.
 For the larger text pair, `recovery-larger` opens the same blocked transfer
 with SwiftUI’s `dynamicTypeSize` set to `xxxLarge` in the pilot. Mac Text Size
 settings only target supported apps.
+
+Field Notes Weekly's message has the Remote Content frames' image. **Load Images** shows a
+sample picture there, and no pilot build with synthetic mail contacts an image's host.
 
 The Lisbon message below has the Original Message frames' source. With
 `UNWIRED_MAC_DESIGN=original-offline`, Personal's Gmail source downloads for six seconds
@@ -2375,8 +2404,9 @@ and produces values or a specific refusal; it never fetches a missing resource.
 
 The engine decides whether an external resource may be fetched. The vault
 supplies verified asset bytes at handoff. Keep syntax libraries behind this
-target; the [parser assessment](../research/native-message-processing.md)
-defines the selection tests. No parser candidate is approved by this design.
+target. The reader parses HTML and CSS with its own Swift code; the
+[parser assessment](../research/native-message-processing.md#styled-mail-4749)
+records why and how it matches the maintained reader.
 
 ### MailEngine
 

@@ -263,13 +263,14 @@
     #expect(reading.unread.count == 3 && !reading.unread.contains("invoice"))
     let cached = try #require(reading.bodies["invoice"])
     let invoice = try JSONDecoder().decode(CachedBody.self, from: Data(cached.utf8))
-    #expect(invoice.presentation().body.rich?.document.contains("48 000 CZK") == true)
+    #expect(try await invoice.presentation().body.rich?.document.contains("48 000 CZK") == true)
     let thread = try MobileMailbox.gmail.seed(tablet: tablet, sample: .thread)
     #expect(thread.unread == inbox.unread && thread.bodies.count == inbox.bodies.count + 5)
     for seed in [inbox, search, other, reading, thread] {
       for (id, value) in seed.bodies {
         let body = try JSONDecoder().decode(CachedBody.self, from: Data(value.utf8))
-        #expect(body.id == id && body.presentation().complete)
+        let complete = try await body.presentation().complete
+        #expect(body.id == id && complete)
         #expect(body.headers?.correspondence?["from"] != nil)
       }
     }
@@ -725,6 +726,13 @@
     scene.compact.toggle()
     scene.checkpoint()
     #expect(editor.draft.body.text == "Last input")
+    // Returning to the app without new text keeps the notice of a failed Save.
+    await editor.session.settle()
+    vault.beforeCommit = { throw DraftFailure.unavailable }
+    await editor.perform(.save)
+    #expect(editor.problem == .save(.save))
+    scene.checkpoint()
+    #expect(editor.problem == .save(.save))
     editor.editor.unmount()
     #expect(editor.editor.finalText == nil)
     editor.editor.mount()

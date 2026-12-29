@@ -242,13 +242,10 @@ struct GmailReader: Sendable {
       interruption = failure
     }
     var references = [String]()
-    let fallback = readerBody(html: html, text: text) { cid in
+    let fallback = try await readerBody(html: html, text: text) { cid in
       references.append(cid); return nil
     }
-    if fallback.rich == nil, fallback.plainText.isEmpty {
-      text = html.flatMap(plainHTMLText)
-      if let value = text, value.utf8.count > 256 * 1024 { text = nil }
-    }
+    if fallback.rich == nil, fallback.plainText.isEmpty { text = nil }
     var imagesPending = false
     var images = CachedBody.Images()
     var budget = ImageBudget(), remaining = 20 * 1024 * 1024
@@ -272,7 +269,7 @@ struct GmailReader: Sendable {
       }
     }
     guard
-      fallback.rich != nil || text != nil || calendar != nil
+      fallback.rich != nil || !fallback.plainText.isEmpty || calendar != nil
         || (!imagesPending && !images.admitted.isEmpty)
         || (!filesPending && !calendarPending && !files.isEmpty)
     else { throw interruption ?? MailboxFailure.unavailable }

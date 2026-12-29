@@ -6,6 +6,8 @@
   struct FilterControl: View {
     @Bindable var scene: MobileScene
     let compact: Bool
+    /// The control starts the bar at the window's edge.
+    let leads: Bool
     @Environment(\.colorScheme) private var scheme
 
     private var summary: String {
@@ -55,6 +57,9 @@
               }
             }
             .font(compact ? .caption : .footnote)
+            .lineLimit(1).minimumScaleFactor(0.65)
+            // The capsule cannot grow, so its text stops where two lines fill it.
+            .dynamicTypeSize(...(compact ? DynamicTypeSize.xxxLarge : .xLarge))
             .padding(.leading, compact ? 2 : 0).padding(.trailing, compact ? 16 : 12)
             .frame(minHeight: diameter)
             .contentShape(Rectangle())
@@ -63,6 +68,10 @@
             scene.catalog.text("filters.filteredByLabel", values: ["label": summary])
           )
           .accessibilityHint(scene.catalog.text("filters.openHint"))
+          // Touching and holding the summary shows it large.
+          .accessibilityShowsLargeContentViewer {
+            Text(scene.catalog.text("filters.filteredByLabel", values: ["label": summary]))
+          }
         }
       }
       .frame(minWidth: wideSummary ? 126 : nil, alignment: .leading)
@@ -71,10 +80,11 @@
           .glassEffect(.regular.tint(colors.glassTint))
       }
       .background(alignment: .leading) {
-        // The system centers its popover on the source. Align their leading edges beside the sidebar.
+        // The system centers its popover on the source. Align their leading edges beside the sidebar
+        // or the window's edge.
         Color.clear
           .frame(
-            width: wideSummary && scene.sidebarWidth > 0 ? filterPopoverWidth : nil,
+            width: wideSummary && (leads || scene.sidebarWidth > 0) ? filterPopoverWidth : nil,
             height: wideSummary ? 40 : diameter
           )
           .allowsHitTesting(false)

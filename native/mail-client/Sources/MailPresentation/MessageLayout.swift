@@ -98,25 +98,43 @@ public final class MessageLayout: NSObject, WKScriptMessageHandlerWithReply {
         }
         return { image, element };
       };
+      // Right-to-left content reaches out on the left, where nothing scrolls.
+      const reach = () => {
+        let left = 0;
+        for (const element of body.querySelectorAll('*')) {
+          left = Math.min(left, element.getBoundingClientRect().left + scrollX);
+        }
+        if (left > -1) left = 0;
+        return { left, width: root.scrollWidth - left };
+      };
+      const fill = () => {
+        body.style.transform = '';
+        body.style.width = '';
+        body.style.minWidth = '';
+        if (!fit || reach().width <= root.clientWidth) return;
+        body.style.width = 'fit-content';
+        body.style.minWidth = '100%';
+        const { left, width } = reach();
+        body.style.transformOrigin = 'top left';
+        body.style.transform =
+          'scale(' + root.clientWidth / width + ') translateX(' + -left / scale + 'px)';
+      };
       const layout = (top) => {
         const { mark, image, element } = top > 0 ? find(top + 1, 1) : {};
         // A wrapping container can grow below its image when the text reflows.
         const anchor = mark ?? image ?? element;
         const before = anchor?.getBoundingClientRect();
+        const zoomed = body.style.zoom !== String(scale);
         body.style.zoom = String(scale);
-        body.style.transform = '';
-        body.style.width = '';
-        body.style.minWidth = '';
         root.style.overflowX = fit ? 'hidden' : '';
         root.style.overflowY = 'hidden';
         root.style.height = '0';
         body.style.display = 'flow-root';
-        if (fit && root.scrollWidth > root.clientWidth) {
-          body.style.width = 'fit-content';
-          body.style.minWidth = '100%';
-          const ratio = root.clientWidth / root.scrollWidth;
-          body.style.transformOrigin = 'top left';
-          body.style.transform = 'scale(' + ratio + ')';
+        fill();
+        // Larger text leaves a placeholder's share of the line less room for its label.
+        if (zoomed && globalThis.sizeSlots) {
+          sizeSlots();
+          fill();
         }
         if (!before) return 0;
         const after = anchor.getBoundingClientRect();
@@ -124,20 +142,30 @@ public final class MessageLayout: NSObject, WKScriptMessageHandlerWithReply {
         return after.top - before.top + fraction * (after.height - before.height);
       };
       // The last paragraph's margin belongs to the reader's own spacing.
+      // Only layout knows which margins take room, so measure without them.
       const height = () => {
-        let last = body, margin = 0, beside = 0;
-        // A cell or another element beside the last one can reach further down.
+        const margins = [];
+        let last = body;
         while ((last = last.lastElementChild) && !last.nextSibling?.textContent.trim()) {
-          margin = Math.max(margin, parseFloat(getComputedStyle(last).marginBottom) || 0);
+          margins.push([last, last.getAttribute('style')]);
+          last.style.setProperty('margin-bottom', '0', 'important');
           if (last.tagName === 'TABLE') break;
-          for (const other of last.parentElement.children) {
-            if (other !== last) beside = Math.max(beside, other.getBoundingClientRect().bottom);
+        }
+        let end = body.getBoundingClientRect().bottom;
+        for (const [element, style] of margins) {
+          if (style === null) element.removeAttribute('style');
+          else element.setAttribute('style', style);
+        }
+        // Content that inherited one of these margins lies lower with it back.
+        const range = document.createRange(), deepest = margins.at(-1)?.[0];
+        for (const [element] of margins) {
+          for (const node of element.parentNode.childNodes) {
+            if (node === element && node !== deepest) continue;
+            range.selectNode(node);
+            end = Math.max(end, range.getBoundingClientRect().bottom);
           }
         }
-        const box = body.getBoundingClientRect();
-        const bar = window.innerHeight - root.clientHeight;
-        const end = box.bottom - margin * (box.width / body.offsetWidth || 1);
-        return Math.max(1, end, beside) + bar;
+        return Math.max(1, end) + window.innerHeight - root.clientHeight;
       };
       const report = (moved) => {
         const size = height();
@@ -147,7 +175,8 @@ public final class MessageLayout: NSObject, WKScriptMessageHandlerWithReply {
         return true;
       };
       // Changes an element and keeps the text at the top of the screen in place. Between two lines
-      // that is the next one, unless the element is on the screen itself.
+      // that is the next one, unless the element is on the screen itself. The change can return the
+      // element that takes its place.
       const arrange = async (element, change) => {
         const [top, end] = await webkit.messageHandlers[name].postMessage([]);
         const place = (box) => box.getBoundingClientRect();
@@ -155,10 +184,10 @@ public final class MessageLayout: NSObject, WKScriptMessageHandlerWithReply {
         let mark = top > 0 ? find(top + 1, 1).mark : undefined;
         for (let y = top + 9; above && !mark && y < end; y += 8) mark = find(y, 8).mark;
         const before = mark && place(mark).top;
-        change();
+        const changed = change() ?? element;
         if (!root.clientWidth) return;
         layout(0);
-        report(mark ? place(mark).top - before : above ? place(element).bottom - bottom : 0);
+        report(mark ? place(mark).top - before : above ? place(changed).bottom - bottom : 0);
       };
       // Each change starts from where the one before it left the text.
       let turn = Promise.resolve();

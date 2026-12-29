@@ -4,6 +4,9 @@ import MailDomain
 import MailEngine
 import MailPresentation
 import SwiftUI
+#if PILOT_TESTING
+  import MailScenarios
+#endif
 
 @Observable final class DesktopWindow: NSObject, NSWindowDelegate {
   enum Kind { case inbox, settings, composer }
@@ -203,6 +206,9 @@ import SwiftUI
     next.profiles = mail.profiles
     #if PILOT_TESTING
       next.updatedAt = mail.loadedAt
+      next.transfer = { SampleImages() }
+    #else
+      next.transfer = { AppleRemoteImages() }
     #endif
     next.collections = mail.collections[id]
     next.pinsChanged = { [weak mail] in mail?.pinsChanged() }

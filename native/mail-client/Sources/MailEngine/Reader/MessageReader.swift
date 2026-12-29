@@ -173,9 +173,12 @@ public actor MessageReader {
     validate: @escaping @Sendable () async throws -> Void
   ) async throws -> MessageReader {
     let mime = try await read(message, from: source)
-    let reader = try MessageReader(
-      // A file that cannot be decoded leaves the list missing beside the text.
-      body: mime.presentation(), sender: mime.sender, attachments: try? mime.attachments(),
+    // A file that cannot be decoded leaves the list missing beside the text.
+    let files: [ReceivedAttachment]?
+    do { files = try mime.attachments() } catch is MIMEFailure { files = nil }
+    let reader = try await MessageReader(
+      body: mime.presentation(), sender: mime.sender, attachments: files,
+      attachmentFailure: files == nil ? .unavailable : nil,
       downloads: Downloads(store: source) { descriptor in
         let mime = try await Self.read(message, from: source)
         return try mime.download(descriptor)
