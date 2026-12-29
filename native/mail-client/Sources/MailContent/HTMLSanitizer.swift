@@ -823,10 +823,11 @@ private struct Walker {
     }
     let isParagraph = paragraphTags.contains(name)
     let display = style.retained["display"]?.lowercased() ?? (isParagraph ? "block" : "inline")
-    // An image parts the words itself, unless it shows nothing.
+    // An image parts the words itself, unless it shows nothing. A rule is always a block.
     let partsWords =
-      name != "img"
-      && (display == "block" || isParagraph && !["inline", "contents"].contains(display))
+      name == "hr"
+      || name != "img"
+        && (display == "block" || isParagraph && !["inline", "contents"].contains(display))
     if isParagraph { endParagraph() }
     let start = words.utf8.count
     if partsWords { words += "\n" }
