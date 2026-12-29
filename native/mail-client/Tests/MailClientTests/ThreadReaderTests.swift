@@ -1449,6 +1449,54 @@
       #expect(link?.destination == "https://shop.example/")
     }
 
+    // Sending an answer saves it twice. The second time overtakes the message that follows the first.
+    @Test(.hangLimit) @MainActor func aLinkWaitsWhileItsMessageIsOvertakenAgain() async throws {
+      let gmail = Gmail(count: 3)
+      let (model, worker, observing) = try await reader(
+        of: gmail, opening: "2", transfer: ImageServer(image: Data())
+      ) {
+        let body = CachedBody(
+          version: 2, id: "3", text: nil, html: "<a href='https://shop.example/'>Shop</a>",
+          excluded: nil, images: nil, attachments: [], headers: ActionHeaders([:]))
+        try await gmail.cache(
+          String(decoding: JSONEncoder().encode(body), as: UTF8.self), id: "3", protectedIDs: [],
+          revision: gmail.read().revision)
+      }
+      defer { observing.cancel() }
+      let message = model.thread[0]
+      model.approach(message, to: .visible)
+      try await waitUntil { message.presentation != nil && model.open?.presentation != nil }
+      let rich = try #require(message.body?.rich)
+      let opened = try #require(model.open?.presentation)
+      let revision = message.row.readerRevision
+      let answer = try JSONDecoder().decode(
+        InvitationRecord.self,
+        from: Data(
+          #"{"uid":"u","sequence":0,"choice":"accepted","kind":"unknown","boundary":"b"}"#.utf8))
+      let choice = Mutex<Task<LinkInspection?, Never>?>(nil)
+      await gmail.whenSaved {
+        choice.withLock {
+          $0 = Task { @MainActor in await message.links.inspect(0, in: rich) }
+        }
+        try? await waitUntil { await !worker.awaitingCommit.isEmpty }
+      }
+      let confirmed = Mutex(false)
+      await gmail.beforeRead {
+        guard await MainActor.run(body: { message.row.readerRevision != revision }),
+          confirmed.withLock({ done in
+            defer { done = true }
+            return !done
+          })
+        else { return }
+        try? await opened.saveResponse(answer.confirmed(1), replacing: answer, revision: answer)
+      }
+      try await opened.saveResponse(answer, replacing: nil, revision: answer)
+      let link = await choice.withLock { $0 }?.value
+      await gmail.beforeRead(nil)
+      #expect(confirmed.withLock { $0 })
+      #expect(link?.destination == "https://shop.example/")
+    }
+
     @Test(.hangLimit) @MainActor func aLinkIsForgottenWhenItsMessageCannotFollow() async throws {
       let gmail = Gmail(count: 3)
       let (model, worker, observing) = try await reader(

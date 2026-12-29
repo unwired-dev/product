@@ -692,7 +692,14 @@ import Observation
       } catch {
         // Another message's text stays when only its actions could not follow the mailbox.
         guard !Task.isCancelled else { return }
-        guard opened || message.body == nil else { message.stale = true; return }
+        guard opened || message.body == nil else {
+          // A change that overtook this read lists the message again, and then it reads again.
+          let failure = error as? MailboxFailure
+          let overtaken = failure == .invalidated || failure == .conflict
+          let follows = overtaken ? await window.follows(message.row) : false
+          if !Task.isCancelled { message.stale = !follows }
+          return
+        }
         if let failure = error as? MailboxFailure, failure == .invalidated || failure == .conflict,
           let row = opened ? self?.selected : message.row, await window.refreshIfSuperseded(row)
         {
