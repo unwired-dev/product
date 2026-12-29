@@ -59,8 +59,12 @@ final class PilotSettingsTextSizeTests: XCTestCase {
     filter.tap()
     let summary = app.buttons["Filtered by Unread"].firstMatch
     XCTAssertTrue(summary.waitForExistence(timeout: 10))
-    let bar = app.buttons["New Message"].firstMatch.frame.height
-    XCTAssertEqual(summary.frame.height, bar, accuracy: 1)
+    let title = summary.staticTexts["Filtered by"].frame
+    let value = summary.staticTexts["Unread"].frame
+    XCTAssertGreaterThan(value.minY, title.minY, "The summary has two lines")
+    // The button is taller than its capsule on iPad, so this measures the text.
+    let capsule: CGFloat = UIDevice.current.userInterfaceIdiom == .pad ? 40 : 48
+    XCTAssertLessThanOrEqual(title.union(value).height, capsule + 0.5)
   }
 
   /// The size of each icon and the height of the element that names it, in points.

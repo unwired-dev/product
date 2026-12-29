@@ -1217,7 +1217,7 @@ The [Settings text size test](../../apps/apple/Tests/PilotSettingsTextSizeTests.
 that Settings icons keep their default size at the largest text size, on iPhone and iPad. It
 also checks that Verify Alias shows a long address on several lines there, and on one line at
 the default size. That check launches with `-MobileFixture alias`, whose mailbox can verify one.
-A third check turns on a filter and compares the height of its summary with the bottom bar's.
+A third check turns on a filter and checks that the two lines of its summary fit in their capsule.
 The [editor accessibility test](../../apps/apple/Tests/PilotEditorAccessibilityTests.swift)
 runs on iPad only. It audits Delete in Signatures and New Template in Templates for touch
 size and contrast, in Light and Dark.
