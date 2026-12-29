@@ -1430,13 +1430,14 @@ is unavailable or requires renewed authorization, the reader still saves
 readable text for offline use while the vault permits access. A later online
 open retries missing data. A copy whose invitation did not load keeps the list
 of files under `listed` instead of `attachments`, so that a React Native app
-that opens it after a rollback reads the message again. Once the invitation
-loads, that app adds the files in `listed` that it does not find itself.
+that opens it after a rollback reads the message again, with its invitation: an
+earlier one beside `listed` can be out of date. Once the invitation loads, that
+app adds the files in `listed` that it does not find itself.
 A [body read ahead](#recent-bodies) that leaves out only the invitation does the same. If Gmail lists a file without its body metadata,
 the reader also keeps the text available and blocks Forward until it can
-verify the full attachment list. A complete list that an earlier copy had does
-not count as verified then, so the reader shows the notice and the copy keeps
-that list under `unconfirmed`, which a React Native app also adds to the files
+verify the full attachment list. A list that an earlier copy had, complete or
+under `listed`, does not count as verified then, so the reader shows the
+notice and the copy keeps that list under `unconfirmed`, which a React Native app also adds to the files
 that it finds itself. Every read that lists the files adds those that only the
 earlier copy lists. A saved copy opens with any number
 of files, because a list of either app, or both together, can pass the 500 of

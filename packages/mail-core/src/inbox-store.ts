@@ -2621,29 +2621,41 @@ export function createInboxStore(
     document: BodyDocument,
     payload: GmailPart & Readonly<{ attachmentsPending?: boolean }>,
   ) {
-    const { calendar, pending, authentication } =
-      document.calendar === undefined
-        ? yield* fetchCalendar(scope, document.id, payload)
-        : { calendar: undefined, pending: false, authentication: false };
+    // The Swift apps keep an earlier invitation beside an incomplete list. It can be out of date,
+    // so only a complete list settles it.
+    const known =
+      document.calendar !== undefined && document.attachments !== undefined;
+    const { calendar, pending, authentication } = known
+      ? {
+          calendar: document.calendar,
+          pending: false,
+          authentication: false,
+        }
+      : yield* fetchCalendar(scope, document.id, payload);
+    const complete = !(
+      pending ||
+      payload.attachmentsPending === true ||
+      missesAttachments(payload)
+    );
+    const { calendar: earlier, ...rest } = document;
+    const invitation = calendar ?? (complete ? undefined : earlier);
     // Either parser can miss a file that the other one recognizes. A file that both know keeps this
     // one's metadata, which its download compares.
     const files = attachmentMetadata(payload);
     const locators = new Set(files.map(({ locator }) => locator));
     const completed: BodyDocument = {
-      ...document,
-      ...(pending ||
-      payload.attachmentsPending === true ||
-      missesAttachments(payload)
-        ? {}
-        : {
+      ...rest,
+      ...(complete
+        ? {
             attachments: document.attachments ?? [
               ...files,
               ...(document.listed ?? document.unconfirmed ?? []).filter(
                 ({ locator }) => !locators.has(locator),
               ),
             ],
-          }),
-      ...(calendar === undefined ? {} : { calendar }),
+          }
+        : {}),
+      ...(invitation === undefined ? {} : { calendar: invitation }),
     };
     return { document: completed, authentication };
   });

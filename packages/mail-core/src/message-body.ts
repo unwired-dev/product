@@ -645,14 +645,6 @@ export function receivedAttachments(payload: GmailPart) {
   );
 }
 
-// Whether the provider listed a file or an invitation without its body, so that the received
-// attachments are not all known. A named inline image counts too: a forward could not copy it.
-export const missesAttachments = (payload: GmailPart) =>
-  attachmentLeaves(payload, [0]).some(
-    ({ part }) =>
-      part.body === undefined && (namedOrAttached(part) || calendarType(part)),
-  );
-
 const mimeToken = "[!#$%&'*+.^_`|~0-9A-Za-z-]+";
 
 // A header split at each `;` outside its quoted strings and comments.
@@ -691,6 +683,25 @@ export const looseParameters = (value: string) => {
   }
   return parameters;
 };
+
+// Whether a MIME header names a part, also with an encoded or continued name such as `name*0`.
+const namedByHeader = (part: GmailPart) =>
+  ['content-type', 'content-disposition'].some((field) =>
+    headerValues(part, field).some((value) =>
+      [...looseParameters(value).keys()].some((key) =>
+        /^(?:file)?name(?:\*|$)/u.test(key),
+      ),
+    ),
+  );
+
+// Whether the provider listed a file or an invitation without its body, so that the received
+// attachments are not all known. A named inline image counts too: a forward could not copy it.
+export const missesAttachments = (payload: GmailPart) =>
+  attachmentLeaves(payload, [0]).some(
+    ({ part }) =>
+      part.body === undefined &&
+      (namedOrAttached(part) || namedByHeader(part) || calendarType(part)),
+  );
 
 // A header's parameters by lower-cased name, read structurally after its leading token: comments
 // are removed and quoted values are consumed whole, so a name inside another parameter's value or

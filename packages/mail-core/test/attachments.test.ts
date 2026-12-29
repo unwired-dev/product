@@ -1,5 +1,8 @@
+import * as Option from 'effect/Option';
+
 import type { GmailInbox } from '../src/inbox-store.ts';
 
+import { decodeBodyDocument } from '../src/body-document.ts';
 import { gmailAction } from '../src/gmail-actions.ts';
 import { createInboxStore } from '../src/inbox-store.ts';
 import {
@@ -173,6 +176,8 @@ describe('received attachments', () => {
         id,
         text: 'Join us.',
         headers: {},
+        // An earlier invitation, which can be out of date.
+        calendar: 'BEGIN:VCALENDAR\r\nMETHOD:REQUEST',
         // Swift can read another type for a file, and miss one, here `invite.ics`.
         [key]: [{ ...notes, mimeType: 'application/octet-stream' }, plan],
       });
@@ -194,6 +199,9 @@ describe('received attachments', () => {
       const first = inbox.retainMessage(id);
       await inbox.readMessage(id);
       expect(inbox.messageAttachments(id)).toBeUndefined();
+      const saved = () =>
+        decodeBodyDocument(cachedBody(gmail, id)).pipe(Option.getOrThrow);
+      expect(saved().calendar).toContain('REQUEST');
       first();
 
       gmail.native.gmailRequest = request;
@@ -204,6 +212,7 @@ describe('received attachments', () => {
         expect.objectContaining({ name: 'invite.ics' }),
         { ...plan, state: available },
       ]);
+      expect(saved().calendar).toBe('BEGIN:VCALENDAR');
       second();
     },
   );
@@ -232,6 +241,15 @@ describe('received attachments', () => {
     expect(missesAttachments(payload('image/png'))).toBe(true);
     // The Swift apps take an image with contradictory types for a file.
     expect(missesAttachments(payload('application/octet-stream'))).toBe(true);
+    // Swift also finds a file that only its MIME header names.
+    const unnamed = (value: string) => ({
+      mimeType: 'application/pdf',
+      headers: [{ name: 'Content-Type', value }],
+    });
+    expect(missesAttachments(unnamed('application/pdf; name=plan.pdf'))).toBe(
+      true,
+    );
+    expect(missesAttachments(unnamed('application/pdf'))).toBe(false);
   });
 
   it('lists names, sizes and availability without downloading, then downloads, opens, shares and cleans up', async () => {

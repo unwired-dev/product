@@ -304,6 +304,19 @@ func gmailReadsAnInvitationThatDidNotLoadAgain(earlier: String, evicts: Bool) as
   #expect(reads[1].1.calendar == String(decoding: current, as: UTF8.self))
 }
 
+// #4732: files that an earlier copy kept while its invitation did not load do not count as all of
+// them either, when a later read cannot list the message's files.
+@Test func gmailSaysThatFilesMayBeMissingBesideAMissingInvitation() async throws {
+  let reads = try await interruptedGmailReads(
+    earlier: savedNotes,
+    reads: [
+      [unnamedPDF(2), interruptedInvitation], (2...502).map(unnamedPDF), [unnamedPDF(2)],
+    ])
+  #expect(reads[0].1.listed?.count == 2)
+  #expect(reads[1].0.attachmentListFailure == .unavailable && reads[1].1.files == nil)
+  #expect(reads[2].0.attachments.map(\.name) == ["plan.pdf", "notes.pdf"])
+}
+
 // #4732: a message outside the cached views keeps its saved copy, which is not saved again.
 @Test func gmailKeepsTheFilesOfAnEarlierListInOlderMail() async throws {
   let store = Gmail(count: 1)
@@ -561,7 +574,8 @@ func gmailOpensFilesBesideAnInvitationThatDoesNotLoad(calendar: String) async th
   }
 }
 
-// #4732: a retry that cannot list the files says nothing about the invitation.
+// #4732: a retry that cannot list the files says nothing about the invitation, so the next open
+// reads the message again.
 @Test func gmailKeepsAnInvitationPendingWhenTheFilesCannotBeListed() async throws {
   let store = Gmail(count: 1)
   let worker = await store.worker()
@@ -584,9 +598,11 @@ func gmailOpensFilesBesideAnInvitationThatDoesNotLoad(calendar: String) async th
     ]}}
     """)
   let reader = try await worker.presentation(row, in: inbox) { Transfer() }
-  #expect(reader.attachments.map(\.name) == ["invite.ics"])
-  #expect(reader.attachmentListFailure == nil && !reader.attachmentInventoryComplete)
-  #expect(await store.bodyRequests == 1)
+  #expect(reader.attachments.isEmpty && reader.attachmentListFailure == .unavailable)
+  let saved = try #require(CachedBody.decode(await store.savedBodies["1"], id: "1"))
+  #expect(saved.files == nil && saved.unconfirmed?.map(\.name) == ["invite.ics"])
+  _ = try await worker.presentation(row, in: inbox) { Transfer() }
+  #expect(await store.bodyRequests == 2)
 }
 
 @Test func gmailKeepsTextBesideTooManyFiles() async throws {
