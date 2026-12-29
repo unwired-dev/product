@@ -118,14 +118,15 @@ public final class RemoteImageHost: NSObject, WKScriptMessageHandler {
       globalThis.reportNear = () => {
         if (!globalThis.visibleRange) return;
         // The reader reports each quarter of a page, so the margin stays within one screen meanwhile.
-        // A pinch enlarges the page inside the web view.
-        const { scale, offsetTop, offsetLeft, width } = visualViewport;
-        const [top, bottom] = visibleRange.map((edge) => edge / scale + offsetTop);
+        // A pinch enlarges the page inside the web view. Each box already leaves out how far that
+        // page has scrolled.
+        const { scale, width } = visualViewport;
+        const [top, bottom] = visibleRange.map((edge) => edge / scale);
         const margin = (bottom - top) * 3 / 4;
         const near = [...document.querySelectorAll('[data-remote]')].filter((slot) => {
           const box = slot.getBoundingClientRect();
           return margin > 0 && box.bottom > top - margin && box.top < bottom + margin &&
-            box.right >= offsetLeft && box.left <= offsetLeft + width;
+            box.right >= 0 && box.left <= width;
         }).map((slot) => Number(slot.dataset.remote));
         if (near.join() === reported) return;
         reported = near.join();
