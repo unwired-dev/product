@@ -433,5 +433,55 @@
     "href": "mailto:help@shop.example",
     "label": "Open bank.example",
     "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Compare <https://shop.example/a>,<https://bank.example/b>",
+    "differs": true
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Compare <https://shop.example/a>,<https://shop.example/b>",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Compare (shop.example/a),(bank.example/b)",
+    "differs": true
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Compare \"https://shop.example/a\";\"https://bank.example/b\"",
+    "differs": true
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Compare https://shop.example/a,https://bank.example/b",
+    "differs": true
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "[https://shop.example/a](https://bank.example/b)",
+    "differs": true
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Compare <https://shop.example/a><https://bank.example/b>",
+    "differs": true
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "https://shop.example/web/https://bank.example/b",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "https://shop.example/?f[a][site]=bank.example",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "https://shop.example/a_(b),c/bank.example",
+    "differs": false
   }
 ]

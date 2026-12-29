@@ -51,14 +51,19 @@ private func labelAddresses(_ text: String) -> [String] {
   // Invisible characters, such as soft hyphens and emoji variation selectors, do not divide the
   // address that a person reads. An emoji made from a digit or letter, "1️⃣" or "ℹ️", does. An
   // address with a scheme keeps its emoji, because a "#" in one can start the fragment, and its
-  // joiners, which Persian and Indic domains can contain.
+  // joiners, which Persian and Indic domains can contain. A closing mark or separator directly
+  // before an opening mark or a scheme ends an address, as in "<https://a.example/b>,<c.example>".
   let visible = text.unicodeScalars.filter {
     $0.properties.generalCategory != .format || $0.properties.isJoinControl
   }
+  let boundary =
+    #/(?i)(?!\]\[)[)\]}>"'’”»,;|](?=[(\[{<"'‘“«]|https?:[\/\\]{2})/#
+    .matchingSemantics(.unicodeScalar)
   let emoji =
     #/(?i)(https?:[\/\\]{2}\S*)|([0-9\#*]\u{FE0F}?\u{20E3}|\u{2139}\u{FE0F})|[\u{200C}\u{200D}\u{FE00}-\u{FE0F}]/#
     .matchingSemantics(.unicodeScalar)
   let label = String(String.UnicodeScalarView(visible))
+    .replacing(boundary) { "\($0.output) " }
     .replacing(emoji) { $0.output.1 ?? ($0.output.2 == nil ? "" : "•") }
     .trimmingCharacters(in: .whitespacesAndNewlines)
   // The other alternatives pass over other runs of text, such as an email address or a file path.
