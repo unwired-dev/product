@@ -86,11 +86,11 @@ const wording = (host: string, tail: string, alone: boolean) =>
         /\p{Ll}\.(?!X[Nn]--)\p{Lu}[^.]*$/u.test(host))));
 
 const labelAddresses = (text: string) => {
-  // Invisible characters, such as soft hyphens and emoji variation selectors, do not divide the
-  // address that a person reads. The keycap of an emoji such as "1️⃣" ends a word.
+  // An emoji divides words, also one made from a digit or letter, such as "1️⃣" or "ℹ️". Invisible
+  // characters, such as soft hyphens, do not divide the address that a person reads.
   const label = text
+    .replaceAll(/[\d#*]\uFE0F?\u20E3|[^ -~]\uFE0F/gu, ' ')
     .replaceAll(/[\p{Cf}\uFE00-\uFE0F]/gu, '')
-    .replaceAll('\u20E3', ' ')
     .trim();
   // Punctuation around an address, as in "(bank.zip)", is not another word.
   const matches = [...label.matchAll(labelAddress)];

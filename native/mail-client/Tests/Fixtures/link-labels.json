@@ -286,6 +286,41 @@
   },
   {
     "href": "https://shop.example/",
+    "label": "Visit bank.example1️⃣",
+    "differs": true
+  },
+  {
+    "href": "https://bank.example/",
+    "label": "Visit bank.example1️⃣",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Visit ℹ️bank.example",
+    "differs": true
+  },
+  {
+    "href": "https://bank.example/",
+    "label": "Visit ℹ️bank.example",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "❤️‍🔥bank.example❤️",
+    "differs": true
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "1️⃣ bank.zip",
+    "differs": true
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "1️⃣ Download photos.zip",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
     "label": "Open \"bank.example\"",
     "differs": true
   },

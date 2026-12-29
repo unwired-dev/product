@@ -48,11 +48,13 @@ package func inspect(_ link: (text: String, href: String)) -> LinkInspection {
 
 /// The web addresses in a link's label, by the rule in packages/mail-core/src/link-inspection.ts.
 private func labelAddresses(_ text: String) -> [String] {
-  // Invisible characters, such as soft hyphens and emoji variation selectors, do not divide the
-  // address that a person reads. The keycap of an emoji such as "1️⃣" ends a word.
-  let visible = text.unicodeScalars.filter {
+  // An emoji divides words, also one made from a digit or letter, such as "1️⃣" or "ℹ️". Invisible
+  // characters, such as soft hyphens, do not divide the address that a person reads.
+  let emoji = #/[0-9\#*]\u{FE0F}?\u{20E3}|[^ -~]\u{FE0F}/#
+    .matchingSemantics(.unicodeScalar)
+  let visible = text.replacing(emoji, with: " ").unicodeScalars.filter {
     $0.properties.generalCategory != .format && !("\u{FE00}"..."\u{FE0F}").contains($0)
-  }.map { $0 == "\u{20E3}" ? " " : $0 }
+  }
   let label = String(String.UnicodeScalarView(visible))
     .trimmingCharacters(in: .whitespacesAndNewlines)
   // The other alternatives pass over other runs of text, such as an email address or a file path.
