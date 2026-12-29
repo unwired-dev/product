@@ -522,8 +522,8 @@
     #expect(await store.bodyReads == 2)
   }
 
-  // #4732: the files load, but the invitation on the screen does not load again.
-  @Test(.hangLimit, arguments: [false, true]) @MainActor
+  // #4732: the files load, but the invitation that is known does not load again.
+  @Test(.hangLimit, arguments: [false, true])
   func graphKeepsAKnownInvitationBesideFilesThatLoad(evicted: Bool) async throws {
     let store = try Outlook()
     defer { Task { await store.close() } }
@@ -533,44 +533,34 @@
     try await worker.refresh(allowBackfill: { false })
     let row = try #require(try await snapshot(inbox).rows.first { $0.message.subject == "Meeting" })
     let id = row.message.id
-    _ = try await worker.presentation(row, in: inbox) { NoImages() }
-    let saved = try #require(await store.body(id: id, readOnly: true))
-    var older = try #require(
-      try JSONSerialization.jsonObject(with: Data(saved.utf8)) as? [String: Any])
-    let files = try #require(older["attachments"] as? [[String: Any]])
-    // No file has a calendar, so the one that was saved is the message's own.
-    older["attachments"] = files.map {
-      $0.filter { $0.key != "providerID" }.merging(["mimeType": "application/pdf"]) { $1 }
+    let known = try await worker.presentation(row, in: inbox) { NoImages() }.calendar
+    if evicted {
+      await store.evictBodies()
+    } else {
+      let saved = try #require(await store.body(id: id, readOnly: true))
+      var older = try #require(
+        try JSONSerialization.jsonObject(with: Data(saved.utf8)) as? [String: Any])
+      older.removeValue(forKey: "headers")
+      try await store.cache(
+        String(decoding: JSONSerialization.data(withJSONObject: older), as: UTF8.self), id: id,
+        protectedIDs: [], revision: store.read().revision)
     }
-    try await store.cache(
-      String(decoding: JSONSerialization.data(withJSONObject: older), as: UTF8.self), id: id,
-      protectedIDs: [], revision: store.read().revision)
-
-    let model = InboxModel(workers: [worker])
-    model.transfer = { NoImages() }
-    let observing = Task { await model.observe(profile: "personal", query: "") }
-    defer { observing.cancel() }
-    try await waitUntil { model.snapshot?.rows.isEmpty == false }
-    await store.raceRead("/attachments?") { throw MailboxFailure.unavailable }
-    model.select(try #require(model.snapshot?.rows.first { $0.id.message == id }).id)
-    let open = try #require(model.open)
-    try await waitUntil { open.presentation != nil }
-    #expect(model.attachmentFailure(of: open) == .unavailable)
-    #expect(open.presentation?.invitation?.uid == "project")
-    if evicted { await store.evictBodies() }
     await store.raceRead("/$value") { throw MailboxFailure.unavailable }
-    model.loadAttachments(of: open)
-    try await waitUntil { !open.loadingAttachments }
-    #expect(model.attachmentFailure(of: open) == nil)
-    #expect(open.presentation?.attachments.count == 1)
-    #expect(open.presentation?.invitation?.uid == "project")
+    let reader = try await worker.presentation(
+      row, in: inbox, calendar: evicted ? known : nil
+    ) { NoImages() }
+    #expect(reader.attachments.count == 1 && reader.attachmentListFailure == nil)
+    #expect(reader.invitation?.uid == "project")
   }
 
   // #4732: other clients can have saved an invitation that is not the message's own. It never
   // shows, in whichever order the requests of the first read and of Try Again fail.
-  @Test(.hangLimit, arguments: [["/attachments?", "id,body"], ["id,body", "/attachments?"]])
+  // The inline calendar without a name is not among the files.
+  @Test(
+    .hangLimit, arguments: ["application/ics", "application/pdf"],
+    [["/attachments?", "id,body"], ["id,body", "/attachments?"]])
   @MainActor
-  func graphDropsAnInvitationOfAnotherFile(failing: [String]) async throws {
+  func graphDropsAnInvitationOfAnotherFile(listed: String, failing: [String]) async throws {
     let store = try Outlook()
     defer { Task { await store.close() } }
     try await store.command("bodies")
@@ -586,7 +576,7 @@
     let older = CachedBody(
       version: 2, id: id, text: "Join us", html: nil, excluded: nil, images: nil,
       attachments: [
-        .init(locator: "0.1", name: "other.ics", mimeType: "application/ics", size: 200)
+        .init(locator: "0.1", name: "other", mimeType: listed, size: 200)
       ], calendar: other, headers: ActionHeaders([:]))
     try await store.cache(
       String(decoding: JSONEncoder().encode(older), as: UTF8.self), id: id, protectedIDs: [],

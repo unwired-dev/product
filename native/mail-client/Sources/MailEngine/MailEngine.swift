@@ -277,13 +277,8 @@ extension MailboxWorker {
       cached?.attachments?.allSatisfy { GraphReader.valid($0.providerID ?? "") } == true
     let files = identified ? cached?.attachments : nil
     // The React Native apps leave out the calendar of a large meeting, and can have saved the one of
-    // an attached file in its place. Only the provider tells them apart.
-    let certain =
-      identified
-      || cached?.attachments?.contains {
-        ["text/calendar", "application/ics"].contains($0.mimeType.lowercased())
-      } == false
-    let calendar = certain ? cached?.calendar : nil
+    // an attached or inline file in its place. Only the provider tells them apart.
+    let calendar = identified ? cached?.calendar : nil
     let fallback = saved?.body
     let readable =
       fallback?.rich != nil || fallback?.plainText.isEmpty == false || files?.isEmpty == false

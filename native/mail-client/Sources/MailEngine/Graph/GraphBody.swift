@@ -109,10 +109,11 @@ extension GraphReader {
       }.mapValues { $0.map(\.value) })
     if let id = message.internetMessageId, id.utf8.count <= 998 { headers.messageId = id }
     var calendar: String?
-    var calendarFailed = failure != nil
     let limit = 4 * 1024 * 1024
     let meeting = ["#microsoft.graph.eventMessageRequest", "#microsoft.graph.eventMessage"]
       .contains(message.type)
+    // Without its files, a meeting can be too large for `known` to be its own.
+    var calendarFailed = failure != nil && !meeting
     if failure == nil {
       do {
         if meeting {
