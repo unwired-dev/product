@@ -691,6 +691,9 @@ func readsALongSenderHeaderInOnePass(part: String) async throws {
     try await snapshot(inbox).rows.map(\.message.preview) == ["Big sale today", "Invoice"])
   #expect(await gmail.histories == requests)
 
+  // The next launch lists it too, although nothing was synchronized since.
+  await worker.close(inbox)
+  try await waitUntil { try await gmail.read().document?.contains(#":"Big sale"#) == true }
   // Gmail sends its own preview again with every later change of the message.
   await gmail.change(["2"], to: ["INBOX"], event: "labelsRemoved")
   try await worker.refresh(allowBackfill: { false })
@@ -703,6 +706,31 @@ func readsALongSenderHeaderInOnePass(part: String) async throws {
   await gmail.change(["2"], to: nil, event: "messagesDeleted")
   try await relaunched.refresh(allowBackfill: { false })
   #expect(try await gmail.read().document?.contains("Big sale") == false)
+}
+
+@Test(.hangLimit) func mailOpenedDuringASynchronizationKeepsItsReaderText() async throws {
+  let gmail = Gmail(count: 2)
+  await gmail.preview("2", as: "Hidden Invoice 2")
+  let worker = await gmail.worker()
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  let rows = try await snapshot(inbox).rows
+  // The synchronization has already read the mailbox when both messages open.
+  await gmail.beforeHistory {
+    for row in rows { _ = try? await worker.reader(row, in: inbox) }
+  }
+  try await worker.refresh(allowBackfill: { false })
+  // Gmail sent no preview for the older message.
+  #expect(try await snapshot(inbox).rows.map(\.message.preview) == ["Invoice 2", "Invoice 1"])
+  #expect(try await gmail.read().document?.contains(#":"Invoice 2"#) == true)
+
+  // The worker that opened it forgets the text of deleted mail as well.
+  await gmail.change(["2"], to: nil, event: "messagesDeleted")
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.change(["2"], to: ["INBOX"], event: "messagesAdded")
+  try await worker.refresh(allowBackfill: { false })
+  #expect(
+    try await snapshot(inbox).rows.map(\.message.preview) == ["Hidden Invoice 2", "Invoice 1"])
 }
 
 @Test func lostMoveAndRecreatedLabelKeepLaterActions() async throws {

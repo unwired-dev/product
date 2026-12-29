@@ -298,11 +298,7 @@ struct InboxState: Codable, Sendable {
     return row
   }
 
-  mutating func prunePreviews() {
-    guard previews != nil else { return }
-    let cached = Set((messages + (views ?? []).flatMap(\.messages)).map(\.id))
-    previews = previews?.filter { cached.contains($0.key) }
-  }
+  var cachedIDs: Set<String> { Set((messages + (views ?? []).flatMap(\.messages)).map(\.id)) }
 
   /// The Inbox window with its pending changes, also those that take a message out of the Inbox.
   var projectedWindow: [InboxMessage] {

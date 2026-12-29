@@ -139,6 +139,43 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   #expect(list.snapshot?.coverage.first?.failedFolders == ["ALL_MAIL"])
 }
 
+@Test(.hangLimit) @MainActor func loadedHistoryAndServerMatchesListTheirReaderText() async throws {
+  let gmail = Gmail(count: 250)
+  for id in ["1", "900"] { await gmail.preview(id, as: "Hidden Invoice \(id)") }
+  let worker = await gmail.worker()
+  try await worker.refresh(allowBackfill: { false })
+  while try await worker.backfillStep() {}
+  let list = InboxModel(workers: [worker])
+  let browsing = Task { await list.observe(profile: "personal") }
+  defer { browsing.cancel() }
+  try await waitUntil { list.snapshot != nil }
+  while let page = list.snapshot?.nextPage {
+    await list.showOlder(page)
+    try await waitUntil { list.snapshot?.nextPage != page }
+  }
+  func preview(_ rows: [MailboxProjection.Row]?, _ id: String) -> String? {
+    rows?.first { $0.id.message == id }?.message.preview
+  }
+  let older = try #require(list.snapshot?.rows.first { $0.id.message == "1" })
+  #expect(older.message.preview == "Hidden Invoice 1")
+  list.select(older.id)
+  try await waitUntil { preview(list.snapshot?.rows, "1") == "Invoice 1" }
+
+  // This device does not list the match, so opening it saves nothing.
+  await gmail.change(["900"], to: ["Label_2"], event: "messagesAdded")
+  await gmail.find(["900"])
+  let search = InboxModel(workers: [worker])
+  let searching = Task { await search.observe(profile: "personal", query: "invoice") }
+  defer { searching.cancel() }
+  try await waitUntil { search.snapshot?.online.isEmpty == false }
+  let match = try #require(search.snapshot?.online.first)
+  #expect(match.message.preview == "Hidden Invoice 900")
+  search.select(match.id)
+  try await waitUntil { preview(search.snapshot?.online, "900") == "Invoice 900" }
+  #expect(await gmail.savedBodies["900"] == nil)
+  #expect(await gmail.searches == ["invoice"])
+}
+
 @Test(.hangLimit) @MainActor func pagedInboxAndLiveSearchAgreeAcrossMailboxHistory()
   async throws
 {

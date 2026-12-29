@@ -45,11 +45,14 @@ public struct ReaderBody: Sendable {
     }
   }
 
-  /// The start of the text the reader shows, on one line. Nil when the body has nothing to show.
+  /// The start of the text the reader shows, on one line, or else of the plain alternative. Nil
+  /// when the body has nothing to show.
   package var preview: String? {
     guard rich != nil || !plainText.isEmpty else { return nil }
-    let words = (rich?.text ?? plainText).split(whereSeparator: \.isWhitespace).prefix(255)
-    return String(words.filter { hasVisibleText(String($0)) }.joined(separator: " ").prefix(255))
+    let text = rich.flatMap { hasVisibleText($0.text) ? $0.text : nil } ?? plainText
+    let words = text.split(whereSeparator: \.isWhitespace).lazy.map(String.init)
+      .filter(hasVisibleText).prefix(255)
+    return String(words.joined(separator: " ").prefix(255))
   }
 
   package init(plainText: String, rich: Rich?) {

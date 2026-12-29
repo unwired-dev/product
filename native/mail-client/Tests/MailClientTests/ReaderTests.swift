@@ -382,11 +382,17 @@ func aPlaceholderTakesItsImagesOwnSize(attributes: String, size: String) async t
   let banner = try await readerBody(
     html: #"<img src="https://images.example/a">"#, text: "Sale ends today")
   #expect(banner.rich != nil)
+  #expect(banner.preview == "Sale ends today")
   #if os(macOS)
     #expect(budget.admit(banner, holding: []).rich == nil)
   #else
     #expect(budget.admit(banner, holding: []).rich != nil)
   #endif
+}
+
+@Test func invisiblePaddingLeavesRoomForThePreview() {
+  let padding = String(repeating: "\u{200B} ", count: 300)
+  #expect(ReaderBody(plainText: padding + "Big  sale", rich: nil).preview == "Big sale")
 }
 
 @Test(arguments: [
