@@ -1382,6 +1382,8 @@ import Observation
   }
 
   fileprivate func show(_ body: ReaderBody, within budget: SharedImageBudget) {
+    // Images that this body adds would move the text being read, so they wait.
+    let shown = self.body != nil && crossesTop ? Set(reserved.values.map(\.source)) : nil
     release()
     // The permission was for the images it had, also when it comes back to the screen with others.
     let images = body.rich?.remoteImages ?? []
@@ -1389,13 +1391,14 @@ import Observation
     remoteImages = images
     recipients = body.recipients
     full = body
-    if fallback { self.body = body } else { admit(within: budget) }
+    if fallback { self.body = body } else { admit(within: budget, only: shown) }
+    waits = shown != nil && heldBack
   }
 
-  fileprivate func admit(within budget: SharedImageBudget) {
+  fileprivate func admit(within budget: SharedImageBudget, only sources: Set<String>? = nil) {
     guard let full else { return }
     let shown = body?.rich
-    let next = budget.admit(full, holding: Set(reserved.keys))
+    let next = budget.admit(full, holding: Set(reserved.keys), only: sources)
     reserved = next.rich?.inlineImages ?? [:]
     self.budget = budget
     body = next

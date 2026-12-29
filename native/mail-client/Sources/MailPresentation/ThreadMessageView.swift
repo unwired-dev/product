@@ -62,18 +62,21 @@ struct ThreadMessageView<Document: View>: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
       #if os(iOS)
-        if compact && message.attachmentFailure != nil || promptLeads {
-          VStack(spacing: MailSpacing.s) {
-            attachmentNotice
-            if promptLeads { imagePrompt }
+        if compact {
+          notices(apart: true) {
+            if message.attachmentFailure != nil || promptLeads {
+              VStack(spacing: MailSpacing.s) {
+                attachmentNotice
+                if promptLeads { imagePrompt }
+              }
+              .padding(.horizontal, -16).padding(.top, 12).padding(.bottom, 22)
+            }
           }
-          .padding(.horizontal, -16).padding(.top, 12).padding(.bottom, 22)
         }
       #endif
       header
       if !compact && leads {
-        colors.rule.frame(height: 1)
-          .padding(.bottom, message.attachmentFailure == nil ? bodyInset : noticeInset)
+        colors.rule.frame(height: 1).padding(.bottom, bodyInset)
       }
       content(of: message)
         .onGeometryChange(for: CGRect.self) {
@@ -115,6 +118,19 @@ struct ThreadMessageView<Document: View>: View {
     #endif
   }
 
+  /// Notices move the text below them only while they are on the screen themselves. The body's
+  /// place already follows those `apart` from it, above the header.
+  private func notices(apart: Bool, @ViewBuilder _ notices: () -> some View) -> some View {
+    VStack(spacing: 0, content: notices)
+      .onGeometryChange(for: NoticePlace.self) {
+        let screen = $0.bounds(of: .scrollView(axis: .vertical)) ?? .zero
+        return NoticePlace(height: $0.size.height, above: screen.minY > 0)
+      } action: { old, new in
+        let change = new.height - old.height
+        if old.above != apart { message.viewport.hold?(apart ? -change : change) }
+      }
+  }
+
   @ViewBuilder private var attachmentNotice: some View {
     if let failure = model.attachmentFailure(of: message) {
       AttachmentNotice(
@@ -126,7 +142,12 @@ struct ThreadMessageView<Document: View>: View {
   private func content(of message: ThreadMessage) -> some View {
     VStack(alignment: .leading, spacing: 0) {
       if let body = message.body {
-        if !compact { attachmentNotice.padding(.bottom, noticeGap) }
+        if !compact {
+          notices(apart: false) {
+            attachmentNotice
+              .padding(.top, leads ? noticeInset - bodyInset : 0).padding(.bottom, noticeGap)
+          }
+        }
         #if os(iOS)
           VStack(alignment: .leading, spacing: compact ? 10 : 20) {
             if opened, let reader = message.presentation, reader.invitation != nil, let mobile,
@@ -333,6 +354,12 @@ struct ThreadMessageView<Document: View>: View {
       .lineHeight(.multiple(factor: 16 / 13))
       .fixedSize(horizontal: false, vertical: true)
   }
+}
+
+/// How tall the notices are, and whether the screen starts below their top.
+private nonisolated struct NoticePlace: Equatable {
+  let height: CGFloat
+  let above: Bool
 }
 
 /// Says that a message's files could not be listed, and offers what can load them.

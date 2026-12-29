@@ -1465,8 +1465,9 @@ screen, nearest first, are kept so that scrolling back transfers nothing again. 
 whose images are given up asks again before it loads them. All messages share twelve
 transfers at a time, and each checks the permission and the mailbox again when its
 turn comes. Under **Ask**, an image that arrives without room to show it is kept, so that
-one permission asks its sender once. An inline image that finds room waits while its message crosses the top
-of the screen, because it would move the text being read.
+one permission asks its sender once. An inline image that finds room, or that comes with files that loaded later, waits while
+its message crosses the top of the screen, because it would move the text being read. For the
+same reason a notice moves the text only while the notice itself is on the screen.
 
 Each formatted body has its own isolated web view, which exists only within that
 one-screen margin and takes its document's whole height, so only the reader scrolls
