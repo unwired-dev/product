@@ -45,6 +45,28 @@ final class PilotSettingsTextSizeTests: XCTestCase {
     return (app.staticTexts["Address"].frame.height, code.frame.height)
   }
 
+  /// The bottom bar's capsule keeps its height, so the filter summary may not outgrow it.
+  @MainActor func testFilterSummaryStaysInsideItsCapsule() {
+    let app = XCUIApplication()
+    app.launchArguments = [
+      "-AppleLanguages", "(en)", "-interfaceLanguage", "en",
+      "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
+    ]
+    app.launch()
+    defer { app.terminate() }
+    let filter = app.buttons["Filter"].firstMatch
+    XCTAssertTrue(filter.waitForExistence(timeout: 20))
+    filter.tap()
+    let summary = app.buttons["Filtered by Unread"].firstMatch
+    XCTAssertTrue(summary.waitForExistence(timeout: 10))
+    let title = summary.staticTexts["Filtered by"].frame
+    let value = summary.staticTexts["Unread"].frame
+    XCTAssertGreaterThan(value.minY, title.minY, "The summary has two lines")
+    // The button is taller than its capsule on iPad, so this measures the text.
+    let capsule: CGFloat = UIDevice.current.userInterfaceIdiom == .pad ? 40 : 48
+    XCTAssertLessThanOrEqual(title.union(value).height, capsule + 0.5)
+  }
+
   /// The size of each icon and the height of the element that names it, in points.
   @MainActor private func measure(at textSize: String) throws
     -> [String: (icon: CGSize, row: CGFloat)]
