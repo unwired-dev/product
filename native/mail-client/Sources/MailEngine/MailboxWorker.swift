@@ -928,16 +928,18 @@ public actor MailboxWorker {
         if let found = body.files {
           // Each client can recognize files that the other one missed.
           let files =
-            found + (saved.files ?? []).filter { !found.map(\.locator).contains($0.locator) }
+            found
+            + (saved.files ?? saved.unconfirmed ?? []).filter {
+              !found.map(\.locator).contains($0.locator)
+            }
           let complete =
             saved.attachments != nil || body.attachments != nil || body.calendar != nil
-          // A copy with more files cannot be opened again.
-          let fits = files.count <= CachedBody.fileLimit
-          body.attachments = complete && fits ? files : nil
-          body.listed = !complete && fits ? files : nil
-        } else if saved.attachments == nil {
-          // Otherwise this message has files that cannot be listed, and the saved list may lack some.
+          body.attachments = complete ? files : nil
+          body.listed = complete ? nil : files
+        } else {
+          // This message has files that cannot be listed, so the earlier list may lack some.
           body.listed = saved.listed
+          body.unconfirmed = saved.attachments ?? saved.unconfirmed
         }
       }
       try await current.save(body, in: store)

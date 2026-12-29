@@ -28,16 +28,18 @@ struct CachedBody: Codable {
   /// client that shares this copy reads the message again.
   var listed: [ReceivedAttachment]?
   var files: [ReceivedAttachment]? { attachments ?? listed }
+  /// The files of an earlier copy, while the message has files that cannot be listed. No reader
+  /// shows them. A later read that lists its files adds those that it missed.
+  var unconfirmed: [ReceivedAttachment]?
   /// Why the read that brought this copy stopped. It is not saved.
   var interruption: MailboxFailure?
   /// The read did not learn about an invitation, so `calendar` is an earlier one. It is not saved.
   var keepsCalendar = false
 
   private enum CodingKeys: CodingKey {
-    case version, id, text, html, excluded, images, attachments, calendar, headers, listed
+    case version, id, text, html, excluded, images, attachments, calendar, headers, listed,
+      unconfirmed
   }
-
-  static let fileLimit = 500
 
   static func read(_ mailbox: any MailboxStore, id: String, readOnly: Bool) async throws
     -> CachedBody?
@@ -52,8 +54,8 @@ struct CachedBody: Codable {
       let body = try? JSONDecoder().decode(CachedBody.self, from: Data(source.utf8)),
       body.version == 2, body.id == id, body.excluded != true
     else { return nil }
-    if let files = body.files {
-      guard files.count <= fileLimit, Set(files.map(\.locator)).count == files.count,
+    if let files = body.files ?? body.unconfirmed {
+      guard Set(files.map(\.locator)).count == files.count,
         files.allSatisfy({
           $0.size >= 0 && $0.name == safeFilename($0.name)
             && $0.locator.wholeMatch(of: #/[0-9]+(\.[0-9]+)*/#) != nil

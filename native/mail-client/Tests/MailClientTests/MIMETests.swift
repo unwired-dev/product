@@ -224,46 +224,55 @@ func gmailStopsOptionalReadsAndKeepsText(failure: String) async throws {
 // #4732: each client can miss files that the other one recognizes. Forward must not drop them.
 @Test(arguments: ["interrupted", "missing"], [false, true])
 func gmailKeepsFilesThatOnlyOneCopyLists(calendar: String, known: Bool) async throws {
-  let earlier =
-    known ? #"[{"locator":"9","name":"notes.pdf","mimeType":"application/pdf","size":3}]"# : "[]"
-  let invitation =
-    calendar == "missing"
-    ? ""
-    : #",{"partId":"3","mimeType":"text/calendar","body":{"size":9,"attachmentId":"interrupted"}}"#
-  let file = """
-    {"partId":"2","mimeType":"application/pdf",
-      "headers":[{"name":"Content-Type","value":"application/pdf; name=plan.pdf"}],
-      "body":{"size":3,"attachmentId":"file"}}
-    """
-  let (reader, saved) = try await interruptedGmailRead(earlier: earlier, parts: file + invitation)
+  let invitation = calendar == "missing" ? [] : [interruptedInvitation]
+  let (reader, saved) = try #require(
+    await interruptedGmailReads(
+      earlier: known ? savedNotes : "[]", reads: [[unnamedPDF(2)] + invitation]
+    ).last)
   let names = known ? ["plan.pdf", "notes.pdf"] : ["plan.pdf"]
   #expect(reader.attachments.map(\.name) == names && reader.attachmentInventoryComplete)
   #expect(saved.images == nil && saved.attachments?.map(\.name) == names)
 }
 
-// #4732: when no complete list can be kept, the reader says so, Forward waits and the text stays.
-// With 501 files the message has too many; with 500, the one that only the earlier copy lists.
-@Test(arguments: [(500, true), (501, false), (501, true)])
-func gmailSaysThatFilesMayBeMissingFromAnEarlierList(count: Int, known: Bool) async throws {
-  let earlier =
-    known ? #"[{"locator":"999","name":"notes.pdf","mimeType":"application/pdf","size":3}]"# : "[]"
-  let files = (2..<(count + 2)).map {
-    """
-    {"partId":"\($0)","mimeType":"application/pdf",
-      "headers":[{"name":"Content-Type","value":"application/pdf; name=plan.pdf"}],
-      "body":{"size":3,"attachmentId":"file"}}
-    """
-  }
-  let (reader, saved) = try await interruptedGmailRead(
-    earlier: earlier, parts: files.joined(separator: ","))
-  #expect(reader.body.plainText.contains("Hi") && !reader.attachmentInventoryComplete)
-  #expect(reader.attachmentListFailure == .unavailable)
-  #expect(saved.html != nil && saved.files == nil)
+// #4732: a saved copy opens again also when both lists together pass the limit of one read.
+@Test func gmailKeepsTheTextBesideTheFilesOfTwoFullLists() async throws {
+  let (reader, saved) = try #require(
+    await interruptedGmailReads(earlier: savedNotes, reads: [(2...501).map(unnamedPDF)]).last)
+  #expect(reader.attachments.count == 501 && reader.attachmentInventoryComplete)
+  #expect(saved.html != nil && saved.attachments?.count == 501)
 }
 
-/// Reads a message again because its image is missing, which fails once more.
-private func interruptedGmailRead(earlier: String, parts: String) async throws
-  -> (MessageReader, CachedBody)
+// #4732: an earlier list may lack files when the message has some that cannot be listed. The
+// reader says so and Forward waits. A later read that lists them still adds the earlier ones.
+@Test(arguments: [false, true])
+func gmailSaysThatFilesMayBeMissingFromAnEarlierList(known: Bool) async throws {
+  let reads = try await interruptedGmailReads(
+    earlier: known ? savedNotes : "[]",
+    reads: [(2...502).map(unnamedPDF), [unnamedPDF(2), interruptedInvitation]])
+  let (reader, saved) = reads[0]
+  #expect(reader.body.plainText.contains("Hi") && !reader.attachmentInventoryComplete)
+  #expect(reader.attachments.isEmpty && reader.attachmentListFailure == .unavailable)
+  #expect(saved.html != nil && saved.files == nil)
+  #expect(reads[1].0.attachments.map(\.name) == (known ? ["plan.pdf", "notes.pdf"] : ["plan.pdf"]))
+}
+
+private let savedNotes =
+  #"[{"locator":"999","name":"notes.pdf","mimeType":"application/pdf","size":3}]"#
+private let interruptedInvitation =
+  #"{"partId":"3","mimeType":"text/calendar","body":{"size":9,"attachmentId":"interrupted"}}"#
+
+/// A file that only its MIME header names, which React Native misses.
+private func unnamedPDF(_ part: Int) -> String {
+  """
+  {"partId":"\(part)","mimeType":"application/pdf",
+    "headers":[{"name":"Content-Type","value":"application/pdf; name=plan.pdf"}],
+    "body":{"size":3,"attachmentId":"file"}}
+  """
+}
+
+/// Reads a message again because its image is missing, which fails each time.
+private func interruptedGmailReads(earlier: String, reads: [[String]]) async throws
+  -> [(MessageReader, CachedBody)]
 {
   let store = Gmail(count: 1)
   let worker = await store.worker()
@@ -274,19 +283,24 @@ private func interruptedGmailRead(earlier: String, parts: String) async throws
   try await store.cache(
     """
     {"version":2,"id":"1","html":"<p>Hi</p><img src='cid:chart'>","attachments":\(earlier),
-      "headers":{}}
+      "headers":{},"calendar":"BEGIN:VCALENDAR"}
     """, id: "1", protectedIDs: [], revision: store.read().revision)
-  await store.supplyMessage(
-    """
-    {"id":"1","threadId":"1","payload":{"mimeType":"multipart/mixed","parts":[
-      {"partId":"0","mimeType":"text/html","body":{"size":2,"data":"SGk"}},
-      {"partId":"1","mimeType":"image/png","headers":[{"name":"Content-ID","value":"<chart>"}],
-        "body":{"size":12,"attachmentId":"interrupted"}},
-      \(parts)
-    ]}}
-    """)
-  let reader = try await worker.presentation(row, in: inbox) { Transfer() }
-  return (reader, try #require(CachedBody.decode(await store.savedBodies["1"], id: "1")))
+  var results = [(MessageReader, CachedBody)]()
+  for parts in reads {
+    await store.supplyMessage(
+      """
+      {"id":"1","threadId":"1","payload":{"mimeType":"multipart/mixed","parts":[
+        {"partId":"0","mimeType":"text/html","body":{"size":2,"data":"SGk"}},
+        {"partId":"1","mimeType":"image/png","headers":[{"name":"Content-ID","value":"<chart>"}],
+          "body":{"size":12,"attachmentId":"interrupted"}},
+        \(parts.joined(separator: ","))
+      ]}}
+      """)
+    let reader = try await worker.presentation(row, in: inbox) { Transfer() }
+    let saved = CachedBody.decode(await store.savedBodies["1"], id: "1")
+    results.append((reader, try #require(saved)))
+  }
+  return results
 }
 
 // #4732: a later picture that fails must not lose the invitation that this read did load.
