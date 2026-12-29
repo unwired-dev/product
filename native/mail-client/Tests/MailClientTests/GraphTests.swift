@@ -548,6 +548,23 @@
     #expect(await store.body(id: row.id, readOnly: true) == nil)
   }
 
+  @Test(.hangLimit) func graphReadsNoTextOfMailThatHistorySawLeave() async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    let worker = try await recentWorker(store)
+    while try await worker.backfillStep() {}
+    try await worker.refresh(allowBackfill: { false })
+    let inbox = try await worker.open(profile: "personal")
+    let row = try #require(
+      try await snapshot(inbox).rows.first { $0.message.subject == "Itinerary" }
+    ).message
+    // The Inbox is synchronized, and its history has yet to ask for changes.
+    try await store.command("junk")
+    while try await worker.backfillStep() {}
+    while try await worker.prefetchStep() {}
+    #expect(await store.body(id: row.id, readOnly: true) == nil)
+  }
+
   @Test(.hangLimit) func graphReadsRecentTextAheadWithoutFiles() async throws {
     let store = try Outlook()
     defer { Task { await store.close() } }

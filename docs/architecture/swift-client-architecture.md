@@ -777,9 +777,9 @@ Inbox mail before anyone opens it, so that its row lists the same text
 [ADR 0012](../adr/local-mail.md#amendment--2026-12-29)). After every synchronization, the account
 runtime reads one message per step, in the lane that also downloads history and before the rest of
 that history. It selects the messages of the last 30 days among the newest 200 cached Inbox rows of a
-Gmail or Microsoft connection. It skips a message that a cached Junk or Trash view also lists:
-Microsoft's folders are read one after another, so a message that moves meanwhile keeps its Inbox
-row until the next synchronization. An entry in `previews` says that a message was read, also when its
+Gmail or Microsoft connection. It skips a message that a cached Junk or Trash view also lists, or
+that the Inbox history has seen leave: Microsoft's folders are read one after another, so a message
+that moves meanwhile keeps its Inbox row until the next synchronization. An entry in `previews` says that a message was read, also when its
 text equals the provider's preview, so neither a relaunch nor an evicted body causes another
 download. A body that is already saved is used without a request.
 

@@ -375,6 +375,24 @@ import Testing
     #expect(await gmail.bodyRequests == 2)
   }
 
+  @Test(.hangLimit) func anOpenFailsWhenTheOnlyImageCannotBeRead() async throws {
+    let gmail = Gmail(count: 1)
+    await gmail.supplyHTML("1", #"<img src="cid:logo">"#)
+    let worker = worker(gmail)
+    try await worker.refresh(allowBackfill: { false })
+    let inbox = try await worker.open(profile: "personal")
+    let row = try #require(try await snapshot(inbox).rows.first)
+    let gate = await gmail.holdBody("1")
+    let step = Task { try await worker.prefetchStep() }
+    await gate.entered()
+    let open = Task { try await worker.reader(row, in: inbox).plainText }
+    try await waitUntil { await worker.opening["1"] != nil }
+    gate.open()
+    await #expect(throws: MailboxFailure.unavailable) { try await open.value }
+    _ = try await step.value
+    #expect(await gmail.bodiesRead == ["1"])
+  }
+
   @Test(
     .hangLimit,
     arguments: [

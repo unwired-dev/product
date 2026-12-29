@@ -173,7 +173,8 @@ extension MailboxWorker {
       try validate(row, in: inbox)
     }
     let downloads = await reads.endedDownloads
-    let cached = try await cachedBody(id) ?? ahead?.body
+    // An open that reads nothing more must fail, not show an empty message.
+    let cached = try await cachedBody(id) ?? (ahead?.blank == true ? nil : ahead?.body)
     try Task.checkCancellation()
     try validate(row, in: inbox)
     let saved = try await cached?.presentation()

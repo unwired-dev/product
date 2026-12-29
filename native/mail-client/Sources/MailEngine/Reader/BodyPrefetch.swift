@@ -6,6 +6,8 @@ struct BodyAhead {
   var gmail: GmailReader.Received?
   var graph: GraphReader.Received?
   var saved = true
+  /// Without text, an invitation or files, so that a reader has nothing to show yet.
+  var blank = false
 }
 
 extension MailboxWorker {
@@ -114,9 +116,8 @@ extension MailboxWorker {
     if shown.rich == nil, !complete {
       shown = try await body.presentation(placeholders: true).body
     }
-    // An invitation or files can be shown without text.
-    let blank = empty && body.calendar == nil && body.attachments?.isEmpty != false
-    var kept = saved != nil || blank
+    ahead.blank = empty && body.calendar == nil && body.attachments?.isEmpty != false
+    var kept = saved != nil || ahead.blank
     while !kept {
       try Task.checkCancellation()
       guard let published, !latest.cacheOnly else { return ahead }
@@ -148,10 +149,17 @@ extension MailboxWorker {
       (state.views ?? []).filter { ["SPAM", "TRASH"].contains($0.label) }.flatMap { view in
         view.messages.filter { $0.inView(view.label) }.map(\.id)
       })
+    // History can also learn that a message left the Inbox before its cached row goes.
+    let inbox = state.graphHistory?.folders.first { $0.folder == "INBOX" }
+    let changes = Dictionary(
+      (inbox?.history.changes ?? []).map { ($0.id, $0) }, uniquingKeysWith: { $1 })
+    func left(_ row: InboxMessage) -> Bool {
+      changes[row.id].map { $0.message == nil } ?? (row.left == true)
+    }
     // Search and Categories hear of all the bodies together, at the end.
     return BodyAdmission(
       revision: .init(scope: scope, number: revision),
-      inbox: state.projected.filter { !removed.contains($0.id) }, selected: instant,
+      inbox: state.projected.filter { !removed.contains($0.id) && !left($0) }, selected: instant,
       now: instant, changed: {})
   }
 
