@@ -213,14 +213,75 @@ const ipv6Key = (host: string) => {
     .join(':');
 };
 
+// Characters that browsers map, ignore or refuse in a domain, so a label that encodes one is invalid.
+const neverEncoded =
+  /(?![ßς\u200C\u200D])[\p{Changes_When_NFKC_Casefolded}\p{Cs}\u3002]/u;
+
+// The readable form of an encoded international label (xn--), by the Punycode decoding procedure of
+// RFC 3492, section 6.2. A malformed label stays as written, so it equals no other host.
+const readableLabel = (label: string) => {
+  const [, basic = '', digits = ''] =
+    /^xn--(?:(?<basic>[\da-z-]+)-)?(?<digits>[\da-z]+)$/u.exec(label) ?? [];
+  if (digits === '' || label.length > 63) {
+    return label;
+  }
+  const characters = [...basic];
+  let codePoint = 128;
+  let index = 0;
+  let bias = 72;
+  let read = 0;
+  while (read < digits.length) {
+    const start = index;
+    let weight = 1;
+    for (let base = 36; ; base += 36) {
+      if (read === digits.length) {
+        return label;
+      }
+      // The digits are a to z, then 0 to 9.
+      const digit = (Number.parseInt(digits.charAt(read), 36) + 26) % 36;
+      read += 1;
+      index += digit * weight;
+      const threshold = Math.min(Math.max(base - bias, 1), 26);
+      if (digit < threshold) {
+        break;
+      }
+      weight *= 36 - threshold;
+    }
+    const length = characters.length + 1;
+    let delta = Math.floor((index - start) / (start === 0 ? 700 : 2));
+    delta += Math.floor(delta / length);
+    bias = 0;
+    while (delta > 455) {
+      delta = Math.floor(delta / 35);
+      bias += 36;
+    }
+    bias += Math.floor((36 * delta) / (delta + 38));
+    codePoint += Math.floor(index / length);
+    index %= length;
+    if (codePoint > 0x10_ff_ff) {
+      return label;
+    }
+    const character = String.fromCodePoint(codePoint);
+    if (neverEncoded.test(character)) {
+      return label;
+    }
+    characters.splice(index, 0, character);
+    index += 1;
+  }
+  return characters.join('');
+};
+
 const comparisonHost = (host: string) => {
   // Domain names ignore variation selectors, but not every invisible character.
   const normalized = decoded(host)
     .replaceAll(/[\uFE00-\uFE0F]/gu, '')
+    .normalize('NFC')
     .toLowerCase()
     .replace(/\.$/u, '');
   const ip = ipv4Key(normalized) ?? ipv6Key(normalized);
-  return ip === undefined ? site(normalized) : `ip:${ip}`;
+  return ip === undefined
+    ? site(normalized.split('.').map(readableLabel).join('.'))
+    : `ip:${ip}`;
 };
 
 // Another host than the expected one, or a web address that parsers could read as another host,

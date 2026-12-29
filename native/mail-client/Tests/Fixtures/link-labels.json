@@ -583,5 +583,65 @@
     "href": "https://shop.example/",
     "label": "Compare <https://shop.example/a?b=1>,https://bank.example/b",
     "differs": true
+  },
+  {
+    "href": "https://xn--bcher-kva.example/",
+    "label": "bücher.example",
+    "differs": false
+  },
+  {
+    "href": "https://xn--bcher-kva.example/",
+    "label": "https://bücher.example/",
+    "differs": false
+  },
+  {
+    "href": "https://bücher.example/",
+    "label": "xn--bcher-kva.example",
+    "differs": false
+  },
+  {
+    "href": "https://xn--bcher-kva.example/",
+    "label": "Open BÜCHER.example",
+    "differs": false
+  },
+  {
+    "href": "https://xn--bcher-kva.example/",
+    "label": "https://bücher.example/",
+    "differs": false
+  },
+  {
+    "href": "https://www.xn--e1afmkfd.xn--p1ai/",
+    "label": "пример.рф",
+    "differs": false
+  },
+  {
+    "href": "https://xn--bcher-1ua.example/",
+    "label": "bücher.example",
+    "differs": true
+  },
+  {
+    "href": "https://bücher.example/",
+    "label": "xn--99999999.example",
+    "differs": true
+  },
+  {
+    "href": "https://bücher.example/",
+    "label": "xn--bcher-kv9.example",
+    "differs": true
+  },
+  {
+    "href": "https://bank.example/",
+    "label": "xn--bank-.example",
+    "differs": true
+  },
+  {
+    "href": "https://ｂank.example/",
+    "label": "xn--ank-r76s.example",
+    "differs": true
+  },
+  {
+    "href": "https://💩.example/",
+    "label": "xn--8c9by4f.example",
+    "differs": true
   }
 ]
