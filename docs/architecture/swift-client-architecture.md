@@ -651,6 +651,13 @@ metadata. Checked and saved body counts describe the messages selected by the
 query's fields. A missing body, a prefetch exclusion and a failed read provide
 no body text. The last also sets `bodyFailure`. Readable metadata still matches.
 
+A Gmail or Microsoft row starts with the provider's own preview, which can include text the
+sender hid, such as a preheader. Opening the message replaces it with the start of the text the
+reader shows when the two differ ([#4853](https://github.com/unwired-dev/product/issues/4853)).
+The mailbox document keeps that preview by message ID in `previews` while a cached view lists the
+message, so a later synchronization does not bring the provider's preview back. Mail that was
+never opened on this device keeps the provider's preview.
+
 [Saved mail](../../native/mail-client/Sources/MailEngine/Queries/SavedMail.swift)
 checks cached views, downloaded segments, the replacement pass and pending
 changes without fetching bodies or changing cache eviction order. It searches

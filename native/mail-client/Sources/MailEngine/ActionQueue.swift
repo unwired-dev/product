@@ -150,6 +150,8 @@ struct InboxState: Codable, Sendable {
   var graphHistory: GraphHistory?
   var imap: IMAPState?
   var transfers: [Transfer]?
+  /// The preview of each opened message whose provider preview does not match its reader, by ID.
+  var previews: [String: String]?
   var isGraph: Bool { checkpoint.kind.hasPrefix("graph-") }
   // A message moving to another connection has left every view of this one.
   func moving(_ id: String) -> Bool { transfers?.contains { $0.message.id == id } == true }
@@ -185,7 +187,7 @@ struct InboxState: Codable, Sendable {
           [
             "messages", "pending", "version", "checkpoint", "notificationHistoryId",
             "synchronizedAt", "labels", "views", "history", "graphHistory", "labelsLimited",
-            "transfers",
+            "transfers", "previews",
           ].contains($0.key)
         })
     else { throw MailboxFailure.unavailable }
@@ -283,10 +285,23 @@ struct InboxState: Codable, Sendable {
   }
 
   func project(_ row: InboxMessage) -> InboxMessage {
-    (pending ?? []).filter { $0.message.id == row.id }.reduce(row) { row, item in
+    (pending ?? []).filter { $0.message.id == row.id }.reduce(previewed(row)) { row, item in
       row.withLabels(
         isGraph ? item.action.graphApplied(to: row.labels) : item.action.applied(to: row.labels))
     }
+  }
+
+  private func previewed(_ row: InboxMessage) -> InboxMessage {
+    guard let preview = previews?[row.id] else { return row }
+    var row = row
+    row.preview = preview
+    return row
+  }
+
+  mutating func prunePreviews() {
+    guard previews != nil else { return }
+    let cached = Set((messages + (views ?? []).flatMap(\.messages)).map(\.id))
+    previews = previews?.filter { cached.contains($0.key) }
   }
 
   /// The Inbox window with its pending changes, also those that take a message out of the Inbox.
@@ -303,7 +318,7 @@ struct InboxState: Codable, Sendable {
     }
     // A message moving to another connection leaves at once, as a same-connection move does.
     for item in transfers ?? [] { rows[item.message.id] = nil }
-    return Array(rows.values)
+    return rows.values.map(previewed)
   }
 
   var projected: [InboxMessage] {

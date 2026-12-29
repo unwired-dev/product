@@ -134,6 +134,8 @@ public actor MailboxWorker {
   // hold it, until another body is saved.
   var awaitingBody = Set<String>()
   private(set) var bodySaves = 0
+  // The previews taken from opened messages. The next commit saves those of cached rows.
+  private var previews = [String: String]()
   var searchedForMoves = Set<String>()
   var categorizing: Task<Void, Never>?
   var categorizeAgain = false
@@ -664,9 +666,23 @@ public actor MailboxWorker {
         state.transfers = nil
         return (MailboxDocument(revision: document.revision, document: nil, cacheOnly: true), state)
       }
+      if !previews.isEmpty { state.previews = (state.previews ?? [:]).merging(previews) { $1 } }
       return (document, state)
     }
     throw MailboxFailure.conflict
+  }
+
+  /// Lists an opened message with the text its reader shows. A provider's own preview also has the
+  /// text that the sender hid.
+  func adoptPreview(_ body: ReaderBody, of message: InboxMessage) {
+    guard imap == nil, let preview = body.preview, !preview.hasPrefix(message.preview),
+      previews[message.id] != preview, var state = published
+    else { return }
+    previews[message.id] = preview
+    state.previews = (state.previews ?? [:]).merging(previews) { $1 }
+    publish(
+      state, revision: MailboxRevision(scope: scope, number: latest.revision),
+      cacheOnly: latest.cacheOnly)
   }
 
   private func commit(
@@ -674,6 +690,8 @@ public actor MailboxWorker {
     rejection: UUID? = nil, absent: Bool = false
   ) async throws {
     guard !base.cacheOnly else { throw MailboxFailure.unavailable }
+    var state = state
+    state.prunePreviews()
     for item in state.pending ?? [] { try state.validate(item.message) }
     // An IMAP connection keeps its moves to other connections in its own document.
     var folderState = state.imap

@@ -27,19 +27,29 @@ public struct ReaderBody: Sendable {
     public let remoteImages: [String]
 
     public let inlineImages: [Int: ReaderImage]
+    /// The text the document shows, without what the sender hid.
+    package let text: String
     /// Whether the message shows text, such as an image's description, without its images.
     package let hasText: Bool
 
     package init(
       document: String, links: [(runs: [Run], href: String)], remoteImages: [String],
-      inlineImages: [Int: ReaderImage], hasText: Bool
+      inlineImages: [Int: ReaderImage], text: String, hasText: Bool
     ) {
+      self.text = text
       self.hasText = hasText
       self.inlineImages = inlineImages
       self.document = document
       self.linkRuns = links
       self.remoteImages = remoteImages
     }
+  }
+
+  /// The start of the text the reader shows, on one line. Nil when the body has nothing to show.
+  package var preview: String? {
+    guard rich != nil || !plainText.isEmpty else { return nil }
+    let words = (rich?.text ?? plainText).split(whereSeparator: \.isWhitespace).prefix(255)
+    return String(words.filter { hasVisibleText(String($0)) }.joined(separator: " ").prefix(255))
   }
 
   package init(plainText: String, rich: Rich?) {

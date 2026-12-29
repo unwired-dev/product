@@ -124,6 +124,9 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   }
 
   private var headers = [String: [String: String]]()
+  private var snippets = [String: String]()
+  /// Gmail's own preview, which also has the text that the sender hid.
+  func preview(_ id: String, as snippet: String) { snippets[id] = snippet }
   private var threads = [String: String]()
   /// Delivers a described message as a new Gmail history event.
   func deliver(
@@ -341,6 +344,7 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
         "id": id, "threadId": sharedThread ?? threads[id] ?? id, "labelIds": labels,
         "internalDate": String(1_797_242_400_000 + seconds * 1000),
       ]
+      reply["snippet"] = snippets[id]
       if let headers = headers[id] {
         reply["payload"] = ["headers": headers.map { ["name": $0.key, "value": $0.value] }]
       } else if let messageID = messageIDs[id] {
@@ -657,6 +661,48 @@ func readsALongSenderHeaderInOnePass(part: String) async throws {
   #expect(try await !worker.backfillStep())
   let last = try await worker.historyPage(4, in: inbox)
   #expect(last.count == 100 && last.allSatisfy { !$0.message.unread })
+}
+
+@Test(.hangLimit) func openedMailListsTheTextItsReaderShows() async throws {
+  let gmail = Gmail(count: 2)
+  await gmail.preview("2", as: "Hidden preheader Collapsed Big sale today")
+  await gmail.preview("1", as: "Invoice")
+  let worker = await gmail.worker()
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  let rows = try await snapshot(inbox).rows
+  #expect(rows.map(\.message.preview) == ["Hidden preheader Collapsed Big sale today", "Invoice"])
+  let html = Data(
+    """
+    <div style="display:none;max-height:0">Hidden preheader</div><table><col style="visibility:collapse"><col>
+    <tr><td>Collapsed</td><td>Big&nbsp;sale<br>today</td></tr></table>
+    """.utf8)
+  await gmail.supplyMessage(
+    """
+    {"id":"2","threadId":"2","payload":{"mimeType":"multipart/alternative","parts":[
+      {"mimeType":"text/plain","body":{"size":6,"data":"SGlkZGVu"}},
+      {"mimeType":"text/html","body":{"size":\(html.count),"data":"\(html.base64EncodedString())"}}
+    ]}}
+    """)
+  _ = try await worker.reader(rows[0], in: inbox)
+  // The open window lists it at once, without another provider read.
+  let requests = await gmail.histories
+  #expect(
+    try await snapshot(inbox).rows.map(\.message.preview) == ["Big sale today", "Invoice"])
+  #expect(await gmail.histories == requests)
+
+  // Gmail sends its own preview again with every later change of the message.
+  await gmail.change(["2"], to: ["INBOX"], event: "labelsRemoved")
+  try await worker.refresh(allowBackfill: { false })
+  let relaunched = await gmail.worker()
+  let window = try await relaunched.open(profile: "personal")
+  let read = try #require(try await snapshot(window).rows.first)
+  #expect(!read.message.unread && read.message.preview == "Big sale today")
+
+  // Once it leaves every cached view, its text leaves the document too.
+  await gmail.change(["2"], to: nil, event: "messagesDeleted")
+  try await relaunched.refresh(allowBackfill: { false })
+  #expect(try await gmail.read().document?.contains("Big sale") == false)
 }
 
 @Test func lostMoveAndRecreatedLabelKeepLaterActions() async throws {
