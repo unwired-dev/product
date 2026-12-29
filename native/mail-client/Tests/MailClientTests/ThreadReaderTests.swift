@@ -1366,8 +1366,9 @@
     }
 
     // The commit is saved, and then published or not, only after the link started to wait for it.
+    // A late one is published once the link gave up.
     enum Commit: CaseIterable {
-      case saved, failed, overtaken, afterLapse, goingOffline, neverSettling, duringChecks
+      case saved, late, failed, overtaken, afterLapse, goingOffline, neverSettling, duringChecks
     }
     @Test(.hangLimit, arguments: Commit.allCases)
     @MainActor func aLinkChosenDuringACommitWaitsForItsMessageToFollow(commit: Commit) async throws
@@ -1401,23 +1402,37 @@
         await gmail.failReads(false)
       }
       await gmail.change(["4"], to: ["INBOX"], event: "messagesAdded")
-      let choice = Mutex<Task<LinkInspection?, Never>?>(nil)
+      let opens = ![.late, .failed, .neverSettling].contains(commit)
+      message.links.patience = opens ? .seconds(120) : .seconds(1)
+      let opened = Mutex([String]())
+      let proceed = { @MainActor @Sendable in
+        message.links.proceed(
+          to: 0, in: rich,
+          with: OpenURLAction { url in
+            opened.withLock { $0.append(url.absoluteString) }
+            return .handled
+          })
+      }
       let overtaken = Mutex(0)
       let choose = { @Sendable in
-        choice.withLock {
-          $0 = Task { @MainActor in await message.links.inspect(0, in: rich) }
-        }
+        await proceed()
         try? await waitUntil { await !worker.awaitingCommit.isEmpty }
       }
       switch commit {
       case .saved, .afterLapse:
         await gmail.beforeCommitReply(choose)
         try await worker.refresh()
+      case .late:
+        await gmail.beforeCommitReply {
+          await choose()
+          try? await waitUntil { await message.links.choosing?.isCancelled == true }
+        }
+        try await worker.refresh()
+        try await waitUntil { message.readings == 2 }
       case .goingOffline, .neverSettling:
         // The new list reads the Thread. Every second read checks that nothing changed meanwhile. The
         // first five of them find that the mailbox went offline or online, or all of them do.
         await gmail.beforeCommitReply(choose)
-        if commit == .neverSettling { message.links.patience = .milliseconds(300) }
         let listed = model.snapshot?.coverage.first?.revision
         let reads = Mutex(0)
         await gmail.beforeRead {
@@ -1444,9 +1459,7 @@
             overtaken.withLock { $0 += 1 }
           }
         }
-        choice.withLock {
-          $0 = Task { @MainActor in await message.links.inspect(0, in: rich) }
-        }
+        proceed()
       case .failed:
         await gmail.duringCommit {
           await gmail.saveElsewhere()
@@ -1464,11 +1477,12 @@
         }
         try await worker.refresh()
       }
-      let link = await (try #require(choice.withLock { $0 })).value
+      await (try #require(message.links.choosing)).value
       #expect(overtaken.withLock { $0 } == (commit == .duringChecks ? 5 : 0))
-      let follows = ![.failed, .neverSettling].contains(commit)
-      #expect(link?.destination == (follows ? "https://shop.example/" : nil))
-      if commit != .duringChecks { #expect(message.readings == (follows ? 2 : 1)) }
+      #expect(opened.withLock(\.self) == (opens ? ["https://shop.example/"] : []))
+      if commit != .duringChecks {
+        #expect(message.readings == (opens || commit == .late ? 2 : 1))
+      }
       await gmail.beforeRead(nil)
       await gmail.duringLocalReads(nil)
     }

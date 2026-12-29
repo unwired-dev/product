@@ -137,7 +137,7 @@ extension EnvironmentValues {
   @ObservationIgnored private var pointing: Task<Void, Never>?
   /// How often the message left the screen. A link chosen before must not open once it is back.
   private var departures = 0
-  /// How long a link waits for its message to follow the mailbox. It must not open much later.
+  /// How long a chosen link may take, with every wait and check. It must not open much later.
   @ObservationIgnored var patience = Duration.seconds(10)
   /// Where the link under the pointer leads.
   private(set) var pointed: String?
@@ -209,16 +209,11 @@ extension EnvironmentValues {
             || message?.lapses != lapses || self?.departures != departure
         }
         let waiting = Task { for await followed in followed where followed { break } }
-        let limit = Task { [patience] in
-          try? await Task.sleep(for: patience)
-          waiting.cancel()
-        }
         await withTaskCancellationHandler {
           await waiting.value
         } onCancel: {
           waiting.cancel()
         }
-        limit.cancel()
         // One that cannot follow gives up the choice.
         guard message.readings != readings else { return nil }
       } catch {
@@ -274,8 +269,13 @@ extension EnvironmentValues {
 
   private func replaceChoice(with work: @escaping @MainActor () async -> Void) {
     model?.choosingLink?.cancel()
-    choosing = Task(operation: work)
-    model?.choosingLink = choosing
+    let choice = Task(operation: work)
+    choosing = choice
+    model?.choosingLink = choice
+    Task { [patience] in
+      try? await Task.sleep(for: patience)
+      choice.cancel()
+    }
   }
 }
 
