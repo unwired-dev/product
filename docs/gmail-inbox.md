@@ -1017,8 +1017,8 @@ open message's header lists Reply, Reply All and Forward, its read state,
 **Pin** or **Unpin**, **Move to Inbox** in Trash and Spam, **Move to…** with the same destinations as
 the reader's Move to, and **Delete** outside Trash and Spam; its sender offers **Copy Address** and, for one plain address, **Block Sender…** ([#2166](https://github.com/unwired-dev/product/issues/2166)) and **Block Domain…**, which offers that address's exact domain ([#2816](https://github.com/unwired-dev/product/issues/2816)). VoiceOver reads the header's
 sender details as one element that offers the same actions
-([#2484](https://github.com/unwired-dev/product/issues/2484)). A link in the reader's link list
-offers **Open Link**, which asks for the same confirmation, and **Copy Link**. A
+([#2484](https://github.com/unwired-dev/product/issues/2484)). In the Expo and React
+Native Mac apps, a link in the reader's link list offers **Open Link**, which asks for the same confirmation, and **Copy Link**. A
 downloaded attachment's menu is titled with its file name and offers **Quick Look**, then
 **Save to Files…** (iPhone and iPad) or **Save As…** (Mac) and **Share…**. Links inside a rich
 message body and plain-text link spans have no app context menu yet.
@@ -1477,23 +1477,23 @@ parentheses or brackets in URL paths. Sentence punctuation and unmatched trailin
 closing brackets remain readable text outside the link.
 Other sender schemes and automatic opening remain blocked. Sanitized anchors use
 app-owned opaque navigation markers; their exact vetted destinations and visible
-text remain outside the document for confirmation. Choosing a link shows its
-exact full destination with **Open Link** and **Cancel**; system handoff occurs
-only after **Open Link**. A queued link choice rechecks its body and reader owner
-before showing any destination. A pending confirmation hides immediately when its message or mailbox changes,
+text remain outside the document for confirmation. In the Expo and React Native Mac
+apps, choosing any link shows its exact full destination with **Open Link** and
+**Cancel**; system handoff occurs only after **Open Link**. A queued link choice
+rechecks its body and reader owner before showing any destination. A pending confirmation hides immediately when its message or mailbox changes,
 even before the previous reader finishes closing. Confirmation is discarded when the body presentation
 or Inbox owner changes, and the current ownership boundary is checked again
 immediately before handoff. No link inspection needs a network lookup, backend,
 persistence or URL logging.
 
-On Mac, confirmation is a system alert sheet on the reader's window. The window's
-selected mailbox and message gate the presentation, and the sheet closes without
-acting when either changes. The full destination scrolls within the sheet when it
+In the React Native Mac app, confirmation is a system alert sheet on the reader's
+window. The window's selected mailbox and message gate the presentation, and the
+sheet closes without acting when either changes. The full destination scrolls within the sheet when it
 is long and can be selected. Escape answers Cancel. A flagged link makes Cancel the
 default button too, and its Proceed reads as destructive.
 Other windows retain their independent selections and confirmations.
 
-On iPhone and iPad, confirmation is the system alert (`Alert` from `@expo/ui`),
+In the Expo app, confirmation is the system alert (`Alert` from `@expo/ui`),
 whose message ends with the full destination. Cancel has the cancel role, so the
 alert's dismissal answers it, and a flagged link's Proceed reads as destructive.
 The alert closes without acting when its body or reader changes. When the system

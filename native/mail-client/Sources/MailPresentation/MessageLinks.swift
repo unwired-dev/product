@@ -416,7 +416,8 @@ struct LinkDetails: ViewModifier {
       catalog.text(
         "messageBody.warning", values: ["warning": catalog.text("linkWarnings.\($0.rawValue)")])
     }
-    return ([catalog.text("messageBody.cautionLink")] + warnings + ["", link.destination])
-      .joined(separator: "\n")
+    return catalog.text(
+      "messageBody.cautionMessage",
+      values: ["warnings": warnings.joined(separator: "\n"), "destination": link.destination])
   }
 }
