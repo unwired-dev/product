@@ -751,9 +751,11 @@ func readsALongSenderHeaderInOnePass(part: String) async throws {
     try await gmail.read().document?.contains(#":"\#(text)"#) == true
   }
   _ = try await worker.reader(older("1", in: inbox), in: inbox)
-  let opened = try await older("1", in: inbox)
+  var opened = try await older("1", in: inbox)
   #expect(opened.preview == "Invoice 1")
-  // A change queued for it saves the message with the provider's preview.
+  // As the paged list and search list it, a change saves the row's own message, which keeps the
+  // provider's preview.
+  opened.searchRevision = await worker.savedRevision
   try await worker.organize(.read, opened, in: inbox)
   #expect(try await saves("Hidden Invoice 1\""))
   #expect(try await !saves("Invoice 1\""))
