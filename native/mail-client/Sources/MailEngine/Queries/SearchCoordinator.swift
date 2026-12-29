@@ -476,16 +476,21 @@ public actor SearchCoordinator {
 
   // A local commit can invalidate a reader request before its snapshot reaches the window.
   // An expunged IMAP message also reports invalidation, even with no new local revision.
-  package func refreshIfSuperseded(_ row: MailboxProjection.Row) async -> Bool {
+  package func refreshIfSuperseded(_ row: MailboxProjection.Row, locally: Bool = false) async
+    -> Bool
+  {
     guard let revision = row.readerRevision else { return false }
-    return await superseded(row.id.thread.scope, since: revision)
+    return await superseded(row.id.thread.scope, since: revision, locally: locally)
   }
 
-  private func superseded(_ scope: MailboxScope, since revision: Int) async -> Bool {
+  private func superseded(_ scope: MailboxScope, since revision: Int, locally: Bool = false) async
+    -> Bool
+  {
     guard let source = sources[scope] else { return false }
     let token = request
     do {
-      let (saved, _, _) = try await source.worker.savedState(view, in: source.inbox)
+      let (saved, _, _) = try await source.worker.savedState(
+        view, in: source.inbox, locally: locally)
       return saved.revision.number > revision
     } catch MailboxFailure.deviceRevoked {
       _ = await revoke()

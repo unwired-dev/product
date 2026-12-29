@@ -1474,9 +1474,10 @@
       #expect(await message.links.inspect(0, in: rich) == nil)
       #expect(message.readings == 1 && message.presentation != nil)
       model.approach(message, to: .visible)
-      try await waitUntil { message.readings == 2 }
+      try await waitUntil { message.readings > 1 }
 
-      // Its next read of the mailbox fails, once the list has followed the change.
+      // Its next reads of the mailbox fail, once the list has followed the change. They keep failing,
+      // so that no later try lets the message follow after all.
       let following = Mutex(false)
       withObservationTracking {
         _ = message.row
@@ -1490,10 +1491,54 @@
       // Its own last read can fail too.
       try? await worker.refresh()
       try await waitUntil { message.stale }
-      await gmail.beforeRead(nil)
-      await gmail.failReads(false)
       #expect(await message.links.inspect(0, in: rich) == nil)
-      #expect(message.readings == 2 && message.body?.rich != nil)
+      #expect(message.body?.rich != nil)
+    }
+
+    @Test(.hangLimit) @MainActor func theBackendLearnsOfNoLink() async throws {
+      // Removing the device closes every window of its account, so no other test may share it.
+      let gmail = Gmail(count: 3, account: UUID().uuidString)
+      let (model, _, observing) = try await reader(
+        of: gmail, opening: "2", transfer: ImageServer(image: Data())
+      ) {
+        let body = CachedBody(
+          version: 2, id: "3", text: nil, html: "<a href='https://shop.example/'>Shop</a>",
+          excluded: nil, images: nil, attachments: [], headers: ActionHeaders([:]))
+        try await gmail.cache(
+          String(decoding: JSONEncoder().encode(body), as: UTF8.self), id: "3", protectedIDs: [],
+          revision: gmail.read().revision)
+      }
+      defer { observing.cancel() }
+      let message = model.thread[0]
+      model.approach(message, to: .visible)
+      try await waitUntil { message.readings == 1 }
+      try await waitUntil { await !model.expectsReading(message) }
+      let rich = try #require(message.body?.rich)
+      let view = WKWebView()
+      let images = RemoteImageHost()
+      images.attach(to: view)
+      defer { images.stop() }
+      let opened = Mutex(0)
+
+      let (checks, reads) = await (gmail.backendChecks, gmail.mailboxReads)
+      message.links.point(at: 0, in: rich)
+      try await waitUntil { message.links.pointed == "https://shop.example/" }
+      message.links.choose(
+        0, in: rich, displaying: images,
+        with: OpenURLAction { _ in
+          opened.withLock { $0 += 1 }
+          return .handled
+        })
+      await message.links.choosing?.value
+      #expect(opened.withLock { $0 } == 1)
+      #expect(await !model.expectsReading(message))
+      #expect(await gmail.mailboxReads > reads)
+      #expect(await gmail.backendChecks == checks)
+
+      // What this device already knows still ends the access.
+      await gmail.removeDevice()
+      #expect(await message.links.inspect(0, in: rich) == nil)
+      #expect(await gmail.backendChecks == checks)
     }
 
     @Test(.hangLimit) @MainActor func anImageThatLoadsWhileItsLinkIsCheckedChangesTheText()

@@ -518,10 +518,10 @@ public actor MailboxWorker {
     }
   }
 
-  func savedState(_ view: MailboxSelection, in inbox: Inbox) async throws -> (
-    MailboxDocument, InboxState, MailboxProjection.Coverage
-  ) {
-    let (base, state) = try await read(displayOnly: true)
+  func savedState(_ view: MailboxSelection, in inbox: Inbox, locally: Bool = false) async throws
+    -> (MailboxDocument, InboxState, MailboxProjection.Coverage)
+  {
+    let (base, state) = try await read(displayOnly: true, locally: locally)
     guard windows[inbox.id] != nil else { throw MailboxFailure.invalidated }
     if latest.revision != base.revision.number || latest.cacheOnly != base.cacheOnly {
       publish(state, revision: base.revision, cacheOnly: base.cacheOnly)
@@ -618,13 +618,15 @@ public actor MailboxWorker {
     }
   }
 
-  func read(displayOnly: Bool = false) async throws -> (MailboxDocument, InboxState) {
+  func read(displayOnly: Bool = false, locally: Bool = false) async throws -> (
+    MailboxDocument, InboxState
+  ) {
     guard scope.profile == nil || scope.profile == owner.profile else {
       throw MailboxFailure.invalidated
     }
     for _ in 0...2 {
       let start = latest.publication
-      let document = try await mailbox.read()
+      let document = try await locally ? mailbox.readLocally() : mailbox.read()
       guard document.revision.scope == scope else { throw MailboxFailure.invalidated }
       guard document.revision.number >= latest.revision else { throw MailboxFailure.conflict }
       // Availability can change without a commit. Recheck a read overtaken by reconnect.
@@ -741,10 +743,10 @@ public actor MailboxWorker {
     else { throw MailboxFailure.invalidated }
   }
 
-  func bodyAccess(_ row: Row, in inbox: Inbox, acknowledged: Int? = nil) async throws
-    -> (cacheOnly: Bool, admission: BodyAdmission?)
-  {
-    let (base, state) = try await read(displayOnly: true)
+  func bodyAccess(
+    _ row: Row, in inbox: Inbox, acknowledged: Int? = nil, locally: Bool = false
+  ) async throws -> (cacheOnly: Bool, admission: BodyAdmission?) {
+    let (base, state) = try await read(displayOnly: true, locally: locally)
     try validate(row, in: inbox, acknowledged: acknowledged)
     guard row.current(in: state) != nil,
       row.searchRevision == nil || (acknowledged ?? row.searchRevision) == base.revision.number

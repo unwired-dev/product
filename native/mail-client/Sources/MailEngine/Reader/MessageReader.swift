@@ -235,6 +235,20 @@ public actor MessageReader {
     try check()
   }
 
+  /// Checks the same access for a link, without letting the backend learn that one was used.
+  private func requireCurrentLocally() async throws {
+    try check()
+    let binding = binding.withLock(\.self)
+    guard let context = binding.context else { return try await requireCurrent() }
+    let access = try await context.worker.bodyAccess(
+      context.row, in: context.inbox, acknowledged: responseRevision, locally: true)
+    if context.row.imap != nil, let source = binding.downloads?.store as? any MessageSource {
+      guard !access.cacheOnly else { throw MailboxFailure.invalidated }
+      try await source.validate()
+    }
+    try check()
+  }
+
   /// Native panels own presentation. A temporary download belongs only to this export.
   public func exportAttachment(
     at index: Int,
@@ -352,7 +366,7 @@ public actor MessageReader {
   public func inspectLink(
     at index: Int, in shown: ReaderBody.Rich? = nil, displaying images: Set<Int> = []
   ) async throws -> LinkInspection {
-    do { try await requireCurrent() } catch { throw reported(error) }
+    do { try await requireCurrentLocally() } catch { throw reported(error) }
     guard let rich = shown ?? body.rich, rich.offeredLinks.contains(index) else {
       throw MailboxFailure.unavailable
     }

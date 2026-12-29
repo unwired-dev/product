@@ -176,9 +176,19 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   func beforeRead(_ action: (@Sendable () async -> Void)?) { onRead = action }
   private var unreadable = false
   func failReads(_ value: Bool) { unreadable = value }
+  private(set) var backendChecks = 0
   func read() async throws(MailboxFailure) -> MailboxDocument {
+    backendChecks += 1
     await onRead?()
     if unreadable { throw .unavailable }
+    return try await saved()
+  }
+  /// Still answers while `failReads` holds, as this device's own files do.
+  func readLocally() async throws(MailboxFailure) -> MailboxDocument {
+    await onRead?()
+    return try await saved()
+  }
+  private func saved() async throws(MailboxFailure) -> MailboxDocument {
     let document = try stored()
     let action = onceRead
     onceRead = nil

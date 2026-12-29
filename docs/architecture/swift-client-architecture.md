@@ -1191,7 +1191,8 @@ output reaches the [nonpersistent reader host](../../apps/apple/Shared/IsolatedD
 The view never navigates. [MessageLinks](../../native/mail-client/Sources/MailPresentation/MessageLinks.swift)
 gives each link an address that means something only to the app, and opens the
 destination outside the view as [Links and blocked remote content](../gmail-inbox.md#links-and-blocked-remote-content)
-describes. Remote images load as
+describes. A link's access check reads only this device, so the backend learns of no
+link that a person points at or opens. Remote images load as
 [below](#remote-images). On Mac, once a document
 loads, the pilot prepares one blank view with a fresh nonpersistent store.
 The next selection takes it only when ready. A view that displayed mail is

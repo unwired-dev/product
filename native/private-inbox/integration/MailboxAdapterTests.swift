@@ -195,6 +195,8 @@ extension PrivateInboxTests {
     #expect(address == google.address && exported.document == document)
     let missing = try await adapter.exportBody(id: "101")
     #expect(missing == nil)
+    // So does the access check of a link in a message.
+    #expect(try await adapter.readLocally().revision == opened.revision)
     // On-device categorization reads and saves without asking the server anything.
     #expect(try await adapter.categories().document == nil)
     #expect(try await adapter.commitCategories("{}", expectedRevision: 0) == 1)
