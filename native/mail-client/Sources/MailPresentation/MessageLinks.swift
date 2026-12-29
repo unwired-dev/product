@@ -248,14 +248,29 @@ extension EnvironmentValues {
   }
 
   public func copy(_ index: Int, in rich: ReaderBody.Rich) {
-    Task {
-      guard let destination = await inspect(index, in: rich)?.destination else { return }
+    act(on: index, in: rich) {
       #if os(macOS)
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(destination, forType: .string)
+        NSPasteboard.general.setString($0, forType: .string)
       #else
-        UIPasteboard.general.string = destination
+        UIPasteboard.general.string = $0
       #endif
+    }
+  }
+
+  func proceed(to index: Int, in rich: ReaderBody.Rich, with open: OpenURLAction) {
+    act(on: index, in: rich) { if let url = URL(string: $0) { open(url) } }
+  }
+
+  /// Checks the link again first. A newer choice takes the place of one that still waits.
+  private func act(
+    on index: Int, in rich: ReaderBody.Rich, _ action: @escaping @MainActor (String) -> Void
+  ) {
+    choosing?.cancel()
+    choosing = Task {
+      guard let destination = await inspect(index, in: rich)?.destination, !Task.isCancelled
+      else { return }
+      action(destination)
     }
   }
 }
@@ -419,13 +434,7 @@ struct LinkDetails: ViewModifier {
 
   private func proceed(to link: LinkChoice.Link) -> some View {
     Button(catalog.text("messageBody.proceed"), role: .destructive) {
-      Task {
-        if let destination = await choice.inspect(link.index, in: link.rich)?.destination,
-          let url = URL(string: destination)
-        {
-          openURL(url)
-        }
-      }
+      choice.proceed(to: link.index, in: link.rich, with: openURL)
     }
   }
 
