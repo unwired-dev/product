@@ -41,6 +41,8 @@
             .padding(.trailing, wideSummary ? 4 : 0)
             .frame(width: wideSummary ? 44 : diameter, height: diameter)
             .contentShape(Circle())
+            // The symbol keeps its size at every text size, because its circle does.
+            .dynamicTypeSize(.large)
         }
         .accessibilityLabel(scene.catalog.text("filters.filter"))
         .accessibilityAddTraits(scene.filtering ? .isSelected : [])
