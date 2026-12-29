@@ -149,6 +149,7 @@ import {
   receivedAttachments,
   recentWorkingSet,
   responseHeadersOf,
+  sameBody,
   singleReadablePart,
   withinMetadataBudgets,
   missesAttachments,
@@ -2736,7 +2737,7 @@ export function createInboxStore(
     if (!needsImages || invitation.authentication) {
       return {
         document: withList,
-        changed: true,
+        changed: !sameBody(withList, document),
         authentication: invitation.authentication,
       };
     }
@@ -2744,11 +2745,12 @@ export function createInboxStore(
       path: bodyParts(payload).path,
       references,
     });
+    const completed = resolved.complete
+      ? { ...withList, images: resolved.images }
+      : withList;
     return {
-      document: resolved.complete
-        ? { ...withList, images: resolved.images }
-        : withList,
-      changed: true,
+      document: completed,
+      changed: !sameBody(completed, document),
       authentication: resolved.authentication,
     };
   });

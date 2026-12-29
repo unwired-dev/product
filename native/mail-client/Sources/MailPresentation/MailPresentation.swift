@@ -1483,8 +1483,12 @@ import Observation
 
   fileprivate func shows(anotherTextThan body: ReaderBody) -> Bool {
     guard let full else { return false }
-    if let shown = full.rich, let rich = body.rich { return !shown.matches(rich) }
-    return full.plainText != body.plainText
+    switch (full.rich, body.rich) {
+    case (let shown?, let rich?): return !shown.matches(rich)
+    case (nil, nil): return full.plainText != body.plainText
+    // The plain alternative can say something else than the document.
+    default: return true
+    }
   }
 
   fileprivate func admit(within budget: SharedImageBudget, only shown: [Int: String]? = nil) {

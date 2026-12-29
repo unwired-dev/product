@@ -71,6 +71,7 @@ export type BodyDocument = typeof BodyDocumentSchema.Type;
 export const decodeBodyDocument = Schema.decodeUnknownOption(
   Schema.fromJsonString(BodyDocumentSchema),
 );
+export const sameBody = Schema.toEquivalence(BodyDocumentSchema);
 export const encodeBodyDocument = Schema.encodeEffect(
   Schema.fromJsonString(BodyDocumentSchema),
 );

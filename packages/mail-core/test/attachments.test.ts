@@ -350,6 +350,43 @@ describe('received attachments', () => {
     close();
   });
 
+  it('does not save a body again when its images still do not load', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const id = gmail.deliver({
+      content: {
+        html: '<p>Hi</p><img src="cid:logo">',
+        images: [{ contentId: 'logo', mimeType: 'image/png', bytes: [1] }],
+      },
+    });
+    const { commitMessageBody, gmailRequest } = gmail.native;
+    let saves = 0;
+    let refusals = 0;
+    gmail.native.commitMessageBody = async (...args) => {
+      saves += 1;
+      return commitMessageBody(...args);
+    };
+    gmail.native.gmailRequest = async (path, ...rest) => {
+      const answer = await gmailRequest(path, ...rest);
+      // oxlint-disable-next-line vitest/no-conditional-in-test -- Refuses only the image.
+      if (!path.includes('/attachments/')) {
+        return answer;
+      }
+      refusals += 1;
+      return { ...answer, status: 503 };
+    };
+    const inbox = createInboxStore(gmail.native);
+    await inbox.load();
+    const close = inbox.retainMessage(id);
+    await inbox.readMessage(id);
+    const [saved, refused] = [saves, refusals];
+    expect(saved).toBeGreaterThan(0);
+    await inbox.readMessage(id, { refresh: true });
+    expect(refusals).toBeGreaterThan(refused);
+    expect(saves).toBe(saved);
+    close();
+  });
+
   it('does not know the files of a message whose named inline image has no body', () => {
     expect.hasAssertions();
     const payload = (mimeType: string, body?: { size: number }) => ({
