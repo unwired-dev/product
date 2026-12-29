@@ -247,14 +247,20 @@ func gmailKeepsFilesThatOnlyOneCopyLists(calendar: String, known: Bool) async th
 // React Native can leave an older `listed` beside its complete list.
 @Test(arguments: [false, true], ["", #","listed":[]"#])
 func gmailSaysThatFilesMayBeMissingFromAnEarlierList(known: Bool, stale: String) async throws {
-  let reads = try await interruptedGmailReads(
-    earlier: (known ? savedNotes : "[]") + stale,
-    reads: [(2...502).map(unnamedPDF), [unnamedPDF(2), interruptedInvitation]])
-  let (reader, saved) = reads[0]
-  #expect(reader.body.plainText.contains("Hi") && !reader.attachmentInventoryComplete)
-  #expect(reader.attachments.isEmpty && reader.attachmentListFailure == .unavailable)
-  #expect(saved.html != nil && saved.files == nil)
-  #expect(reads[1].0.attachments.map(\.name) == (known ? ["plan.pdf", "notes.pdf"] : ["plan.pdf"]))
+  for completes in [false, true] {
+    let reads = try await interruptedGmailReads(
+      earlier: (known ? savedNotes : "[]") + stale,
+      reads: [
+        (2...502).map(unnamedPDF), [unnamedPDF(2)] + (completes ? [] : [interruptedInvitation]),
+      ], completes: completes)
+    let (reader, saved) = reads[0]
+    #expect(reader.body.plainText.contains("Hi") && !reader.attachmentInventoryComplete)
+    #expect(reader.attachments.isEmpty && reader.attachmentListFailure == .unavailable)
+    #expect(saved.html != nil && saved.files == nil)
+    let names = known ? ["plan.pdf", "notes.pdf"] : ["plan.pdf"]
+    #expect(reads[1].0.attachments.map(\.name) == names, "completes: \(completes)")
+    if completes { #expect(reads[1].1.attachments?.map(\.name) == names) }
+  }
 }
 
 private let savedNotes =
@@ -271,10 +277,11 @@ private func unnamedPDF(_ part: Int) -> String {
   """
 }
 
-/// Reads a message again because its image is missing, which fails each time.
-private func interruptedGmailReads(earlier: String, reads: [[String]]) async throws
-  -> [(MessageReader, CachedBody)]
-{
+/// Reads a message again because its image is missing, which fails each time. With `completes`, the
+/// last read has no image, so that nothing is missing.
+private func interruptedGmailReads(
+  earlier: String, reads: [[String]], completes: Bool = false
+) async throws -> [(MessageReader, CachedBody)] {
   let store = Gmail(count: 1)
   let worker = await store.worker()
   try await worker.refresh()
@@ -287,13 +294,16 @@ private func interruptedGmailReads(earlier: String, reads: [[String]]) async thr
       "headers":{},"calendar":"BEGIN:VCALENDAR"}
     """, id: "1", protectedIDs: [], revision: store.read().revision)
   var results = [(MessageReader, CachedBody)]()
-  for parts in reads {
+  for (index, parts) in reads.enumerated() {
+    let image = """
+      {"partId":"1","mimeType":"image/png","headers":[{"name":"Content-ID","value":"<chart>"}],
+        "body":{"size":12,"attachmentId":"interrupted"}}
+      """
+    let parts = completes && index == reads.count - 1 ? parts : [image] + parts
     await store.supplyMessage(
       """
       {"id":"1","threadId":"1","payload":{"mimeType":"multipart/mixed","parts":[
         {"partId":"0","mimeType":"text/html","body":{"size":2,"data":"SGk"}},
-        {"partId":"1","mimeType":"image/png","headers":[{"name":"Content-ID","value":"<chart>"}],
-          "body":{"size":12,"attachmentId":"interrupted"}},
         \(parts.joined(separator: ","))
       ]}}
       """)

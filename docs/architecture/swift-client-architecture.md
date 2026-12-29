@@ -1437,8 +1437,8 @@ the reader also keeps the text available and blocks Forward until it can
 verify the full attachment list. A complete list that an earlier copy had does
 not count as verified then, so the reader shows the notice and the copy keeps
 that list under `unconfirmed`, which a React Native app also adds to the files
-that it finds itself. A read that lists the files but misses another part adds
-the files that only the earlier copy lists. A saved copy opens with any number
+that it finds itself. Every read that lists the files adds those that only the
+earlier copy lists. A saved copy opens with any number
 of files, because a list of either app, or both together, can pass the 500 of
 one read. Gmail quota responses during an open or download pause background work
 for that connection.

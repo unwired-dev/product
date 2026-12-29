@@ -958,14 +958,17 @@ public actor MailboxWorker {
     if let store = mailbox as? any WritableBodyStore,
       let current = admission(for: message, in: state, revision: base.revision)
     {
-      // A read with incomplete resources keeps those of an earlier copy.
-      if body.interruption != nil,
-        let saved = try await CachedBody.read(mailbox, id: message.id, readOnly: true)
-      {
-        body.images = body.images ?? saved.images
-        // The invitation of that copy stays only if this read did not learn about one.
-        body.keepsCalendar = body.calendar == nil && body.attachments == nil
-        if body.keepsCalendar { body.calendar = saved.calendar }
+      let earlier =
+        body.interruption == nil
+        ? saved : try await CachedBody.read(mailbox, id: message.id, readOnly: true)
+      if let saved = earlier {
+        // A read with incomplete resources keeps those of an earlier copy.
+        if body.interruption != nil {
+          body.images = body.images ?? saved.images
+          // The invitation of that copy stays only if this read did not learn about one.
+          body.keepsCalendar = body.calendar == nil && body.attachments == nil
+          if body.keepsCalendar { body.calendar = saved.calendar }
+        }
         if let found = body.files {
           // Each client can recognize files that the other one missed.
           let files =
