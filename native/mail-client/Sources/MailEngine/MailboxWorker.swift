@@ -182,6 +182,25 @@ public actor MailboxWorker {
   private(set) var latest = (revision: -1, cacheOnly: false, publication: 0)
   /// The last revision this worker published to its windows.
   var savedRevision: Int { latest.revision }
+  private var commits = 0
+  private(set) var awaitingCommit = [CheckedContinuation<Void, Never>]()
+  /// Whether this worker published a change after `revision`. Without one, a commit under way decides
+  /// first, because it is saved before it is published, or fails. A cancelled caller does not wait for it.
+  func published(after revision: Int) async -> Bool {
+    while latest.revision <= revision, commits > 0, !Task.isCancelled {
+      await withTaskCancellationHandler {
+        await withCheckedContinuation { awaitingCommit.append($0) }
+      } onCancel: {
+        Task { await resumeAwaiting() }
+      }
+    }
+    return latest.revision > revision
+  }
+  /// Each one looks again whether it still has to wait.
+  private func resumeAwaiting() {
+    for waiting in awaitingCommit { waiting.resume() }
+    awaitingCommit = []
+  }
   let reads = ReadScheduler()
   var gmail: GmailReader {
     get throws {
@@ -585,6 +604,7 @@ public actor MailboxWorker {
     guard revision.number >= latest.revision else { return }
     let isNewer = revision.number > latest.revision
     latest = (revision.number, cacheOnly, latest.publication + 1)
+    if isNewer { resumeAwaiting() }
     let visible = state.projected
     let progress = status ?? coverage(state, cacheOnly: cacheOnly)
     let folderState = state.imap
@@ -651,13 +671,15 @@ public actor MailboxWorker {
     }
   }
 
-  func read(displayOnly: Bool = false) async throws -> (MailboxDocument, InboxState) {
+  func read(displayOnly: Bool = false, locally: Bool = false) async throws -> (
+    MailboxDocument, InboxState
+  ) {
     guard scope.profile == nil || scope.profile == owner.profile else {
       throw MailboxFailure.invalidated
     }
     for _ in 0...2 {
       let start = latest.publication
-      let document = try await mailbox.read()
+      let document = try await locally ? mailbox.readLocally() : mailbox.read()
       guard document.revision.scope == scope else { throw MailboxFailure.invalidated }
       guard document.revision.number >= latest.revision else { throw MailboxFailure.conflict }
       // Availability can change without a commit. Recheck a read overtaken by reconnect.
@@ -700,6 +722,23 @@ public actor MailboxWorker {
       return (document, state)
     }
     throw MailboxFailure.conflict
+  }
+
+  /// Publishes what `save` changes in the mailbox document itself, as the answer to an invitation
+  /// does. Until then the other messages shown would belong to an older revision.
+  func publishing<Value: Sendable>(
+    _ save: @Sendable () async throws -> Value
+  ) async throws -> Value {
+    commits += 1
+    defer { endCommit() }
+    let value = try await save()
+    _ = await savedInbox()
+    return value
+  }
+
+  private func endCommit() {
+    commits -= 1
+    resumeAwaiting()
   }
 
   /// A Microsoft draft keeps its ID when it is edited and sent, so its text here could be out of date.
@@ -752,6 +791,8 @@ public actor MailboxWorker {
     rejection: UUID? = nil, absent: Bool = false
   ) async throws {
     guard !base.cacheOnly else { throw MailboxFailure.unavailable }
+    commits += 1
+    defer { endCommit() }
     var state = state
     let cached = state.cachedIDs
     let adopted = previews
@@ -832,10 +873,10 @@ public actor MailboxWorker {
     else { throw MailboxFailure.invalidated }
   }
 
-  func bodyAccess(_ row: Row, in inbox: Inbox, acknowledged: Int? = nil) async throws
-    -> (cacheOnly: Bool, admission: BodyAdmission?)
-  {
-    let (base, state) = try await read(displayOnly: true)
+  func bodyAccess(
+    _ row: Row, in inbox: Inbox, acknowledged: Int? = nil, locally: Bool = false
+  ) async throws -> (cacheOnly: Bool, admission: BodyAdmission?) {
+    let (base, state) = try await read(displayOnly: true, locally: locally)
     try validate(row, in: inbox, acknowledged: acknowledged)
     guard row.current(in: state) != nil,
       row.searchRevision == nil || (acknowledged ?? row.searchRevision) == base.revision.number

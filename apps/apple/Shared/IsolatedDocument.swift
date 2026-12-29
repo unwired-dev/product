@@ -18,8 +18,14 @@
     @AppStorage("UnwiredFitWideMessages") private var fitWide = true
     @Environment(\.documentViewport) private var viewport
     @Environment(\.receivedMessageScale) private var scale
+    @Environment(\.linkChoice) private var linkChoice
+    @Environment(\.openURL) private var openURL
     @Environment(\.remoteImageAccess) private var remoteImages
     @Environment(\.remoteImageLabel) private var imageLabel
+    @Environment(\.openLinkLabel) private var openLabel
+    #if os(iOS)
+      @Environment(\.copyLinkLabel) private var copyLabel
+    #endif
 
     // A Mac message can take one fresh, fully loaded blank view. Never return a
     // used view to the spare slot, even when two messages open together.
@@ -27,11 +33,19 @@
       private static var spare: (view: WKWebView, delegate: Coordinator)?
     #endif
 
-    final class Coordinator: NSObject, WKNavigationDelegate {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
       let images = RemoteImageHost()
       var label = ""
       #if os(macOS)
         var ready = false
+      #endif
+      let links = MessageLinks()
+      var rich: ReaderBody.Rich?
+      weak var linkChoice: LinkChoice?
+      var openURL: OpenURLAction?
+      var openLabel = ""
+      #if os(iOS)
+        var copyLabel = ""
       #endif
       private var loaded = false
       private var scale: CGFloat = 1
@@ -41,6 +55,10 @@
 
       func attach(to view: WKWebView, in viewport: DocumentViewport?) {
         layout.attach(to: view, in: viewport)
+        links.attach(to: view)
+        links.pointed = { [weak self] link in
+          if let self, let rich { linkChoice?.point(at: link, in: rich) }
+        }
         images.attach(to: view)
         if let viewport { images.move(to: viewport.visible) }
         viewport?.moved = { [weak images] in images?.move(to: $0) }
@@ -62,6 +80,7 @@
         #endif
         loaded = true
         measure(view)
+        if let rich { Task { await links.offer(rich, naming: openLabel) } }
         Task { await images.observe(label: label) }
       }
 
@@ -75,6 +94,7 @@
       func stop() {
         measuring?.cancel()
         layout.stop()
+        links.stop()
         images.stop()
       }
 
@@ -96,9 +116,35 @@
       func webView(_ view: WKWebView, decidePolicyFor action: WKNavigationAction) async
         -> WKNavigationActionPolicy
       {
-        action.navigationType == .other && action.targetFrame?.isMainFrame == true
+        if let link = MessageLinks.index(in: action.request.url) { choose(link) }
+        return action.navigationType == .other && action.targetFrame?.isMainFrame == true
           && action.request.url?.absoluteString == "about:blank" ? .allow : .cancel
       }
+
+      private func choose(_ link: Int) {
+        if let rich, let openURL {
+          linkChoice?.choose(link, in: rich, displaying: images, with: openURL)
+        }
+      }
+
+      #if os(iOS)
+        // The menu names the whole destination, so a person can see it before they open it.
+        func webView(
+          _ view: WKWebView, contextMenuConfigurationFor element: WKContextMenuElementInfo
+        ) async -> UIContextMenuConfiguration? {
+          guard let link = MessageLinks.index(in: element.linkURL), let rich,
+            let destination = await linkChoice?.inspect(link, in: rich)?.destination
+          else { return nil }
+          return UIContextMenuConfiguration(actionProvider: { [weak self, openLabel, copyLabel] _ in
+            UIMenu(
+              title: destination,
+              children: [
+                UIAction(title: openLabel) { _ in self?.choose(link) },
+                UIAction(title: copyLabel) { _ in self?.linkChoice?.copy(link, in: rich) },
+              ])
+          })
+        }
+      #endif
 
       func webView(_ view: WKWebView, didFail navigation: WKNavigation!, withError error: any Error)
       {
@@ -123,6 +169,8 @@
       config.defaultWebpagePreferences.allowsContentJavaScript = false
       #if os(iOS)
         config.defaultWebpagePreferences.preferredContentMode = .mobile
+      #else
+        config.preferences.tabFocusesLinks = true
       #endif
       #if os(iOS)
         let view = WKWebView(frame: .zero, configuration: config)
@@ -133,7 +181,10 @@
       #else
         let view = DocumentView(frame: .zero, configuration: config)
       #endif
-      view.allowsLinkPreview = false
+      // iPhone and iPad show the link menu only with previews, which the menu leaves out.
+      #if os(macOS)
+        view.allowsLinkPreview = false
+      #endif
       #if os(iOS)
         // An opaque view is black in Dark until WebKit first draws. Show the reader behind it.
         view.isOpaque = false
@@ -154,7 +205,11 @@
         view = Self.makeBlankView()
       #endif
       view.navigationDelegate = context.coordinator
+      view.uiDelegate = context.coordinator
       context.coordinator.attach(to: view, in: viewport)
+      context.coordinator.rich = rich
+      context.coordinator.linkChoice = linkChoice
+      context.coordinator.openURL = openURL
       view.loadHTMLString(rich.document, baseURL: nil)
       return view
     }
@@ -162,12 +217,16 @@
     private func update(_ view: WKWebView, _ context: Context) {
       context.coordinator.update(view, scale: scale, fitWide: fitWide)
       context.coordinator.label = imageLabel
+      context.coordinator.openLabel = openLabel
       context.coordinator.images.update(remoteImages)
     }
 
     #if os(iOS)
       func makeUIView(context: Context) -> WKWebView { makeView(context) }
-      func updateUIView(_ uiView: WKWebView, context: Context) { update(uiView, context) }
+      func updateUIView(_ uiView: WKWebView, context: Context) {
+        update(uiView, context)
+        context.coordinator.copyLabel = copyLabel
+      }
       static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
         coordinator.stop()
         view.navigationDelegate = nil
@@ -188,6 +247,18 @@
     /// Scrolls sideways only. The reader around it scrolls up and down.
     private final class DocumentView: WKWebView {
       private var sideways = false
+
+      // A link's address means something only to the app, so WebKit can only offer to open it.
+      override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
+        super.willOpenMenu(menu, with: event)
+        for item in menu.items
+        where [
+          "WKMenuItemIdentifierOpenLinkInNewWindow", "WKMenuItemIdentifierDownloadLinkedFile",
+          "WKMenuItemIdentifierCopyLink",
+        ].contains(item.identifier?.rawValue) {
+          menu.removeItem(item)
+        }
+      }
 
       override func scrollWheel(with event: NSEvent) {
         if event.phase == .began || event.phase.isEmpty && event.momentumPhase.isEmpty {

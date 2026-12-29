@@ -1249,7 +1249,11 @@ subscribes per window. It clears the selection when the message leaves the Inbox
 the subscription ends. The worker checks the subscription before and after the
 encrypted body read. Only [MailContent](../../native/mail-client/Sources/MailContent/MailContent.swift)
 output reaches the [nonpersistent reader host](../../apps/apple/Shared/IsolatedDocument.swift).
-External navigation stays disabled. Remote images load as
+The view never navigates. [MessageLinks](../../native/mail-client/Sources/MailPresentation/MessageLinks.swift)
+gives each link an address that means something only to the app, and opens the
+destination outside the view as [Links and blocked remote content](../gmail-inbox.md#links-and-blocked-remote-content)
+describes. A link's access check reads only this device, so the backend learns of no
+link that a person points at or opens. Remote images load as
 [below](#remote-images). On Mac, once a document
 loads, the pilot prepares one blank view with a fresh nonpersistent store.
 The next selection takes it only when ready. A view that displayed mail is
@@ -1260,6 +1264,10 @@ The interactive iPhone pilot includes a [Reading UI test](../../apps/apple/Tests
 Generate the project with `--testing` alone. On a fresh iPhone simulator the
 test opens the same unread message twice, first with Personal set to Manually
 and then to Immediately. It checks the Inbox row after each opening.
+The [link UI test](../../apps/apple/Tests/PilotLinkTests.swift) runs on iPhone and iPad.
+Uninstall the pilot first, because the app reopens the message from its last run. The test opens
+a link by touch and from its menu, then cancels and proceeds past a suspicious one.
+Safari opens, but the destinations are synthetic.
 The [slash menu UI test](../../apps/apple/Tests/PilotSlashMenuTests.swift) runs
 on iPhone and iPad. It moves through every command with the arrow keys, rotates
 the device and filters, and checks that the highlighted command stays in view.

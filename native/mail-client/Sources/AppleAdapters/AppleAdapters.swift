@@ -39,12 +39,19 @@ public struct AppleMailbox: GmailHistoryStore, GmailTransport, GraphTransport {
   }
 
   public func read() async throws(MailboxFailure) -> MailboxDocument {
-    do {
-      let value = try await access.read()
-      return MailboxDocument(
-        revision: MailboxRevision(scope: scope, number: value.revision),
-        document: value.document, cacheOnly: value.cacheOnly)
-    } catch { throw failure(error) }
+    do { return document(try await access.read()) } catch { throw failure(error) }
+  }
+
+  public func readLocally() async throws(MailboxFailure) -> MailboxDocument {
+    do { return document(try await access.exportSnapshot().snapshot) } catch {
+      throw failure(error)
+    }
+  }
+
+  private func document(_ value: MailboxSnapshot) -> MailboxDocument {
+    MailboxDocument(
+      revision: MailboxRevision(scope: scope, number: value.revision),
+      document: value.document, cacheOnly: value.cacheOnly)
   }
 
   public func commit(document: String, expectedRevision: MailboxRevision)
@@ -125,12 +132,7 @@ extension AppleMailbox: MailExportSource {
   public func exportSnapshot() async throws -> (address: String, snapshot: MailboxDocument) {
     do {
       let (address, value) = try await access.exportSnapshot()
-      return (
-        address,
-        MailboxDocument(
-          revision: .init(scope: scope, number: value.revision),
-          document: value.document, cacheOnly: value.cacheOnly)
-      )
+      return (address, document(value))
     } catch { throw failure(error) }
   }
 

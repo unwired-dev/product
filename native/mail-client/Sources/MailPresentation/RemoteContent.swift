@@ -76,6 +76,9 @@ extension EnvironmentValues {
 public final class RemoteImageHost: NSObject, WKScriptMessageHandler {
   private static let handler = "nearbyImages"
   private weak var view: WKWebView?
+  #if os(macOS)
+    var window: NSWindow? { view?.window }
+  #endif
   private var access: RemoteImageAccess?
   private var near: Set<Int> = []
   private var visible: ClosedRange<CGFloat> = 0...0
@@ -256,6 +259,15 @@ public final class RemoteImageHost: NSObject, WKScriptMessageHandler {
         if view != nil { load() }
       }
     }
+  }
+
+  /// The images that took their placeholders' places, or nil when the page cannot say. An image
+  /// can still be decoding, or fail to.
+  func displayed() async -> Set<Int>? {
+    let indexes = try? await view?.callAsyncJavaScript(
+      "return [...(globalThis.remoteImages ?? new Map()).keys()].map((i) => Number(i.dataset.remote))",
+      contentWorld: .defaultClient)
+    return (indexes as? [Int]).map(Set.init)
   }
 
   private func show(_ source: String, at index: Int, for access: RemoteImageAccess) async {

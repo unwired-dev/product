@@ -30,7 +30,9 @@ import SwiftUI
   private var preservingPlace = false
   private var pendingMessage = false
   private var printing: MessagePrint?
-  var composer: ComposerModel?
+  var composer: ComposerModel? {
+    didSet { if composer != nil { inbox?.forgetLinks() } }
+  }
   var moveSelection: MailboxProjection.ID?
   /// The message whose Message Zoom panel is open.
   var zooming: MailboxProjection.ID?
@@ -143,6 +145,7 @@ import SwiftUI
       pendingMessage = false
       composer?.tearDown()
       composer = nil
+      inbox?.closeReader()
       inbox = nil
       printing?.cancel()
       printing = nil
@@ -238,6 +241,7 @@ import SwiftUI
     if profile != nil { pendingMessage = false }
     preservingPlace = false
     zooming = nil
+    inbox?.closeReader()
     inbox = next
     profile = id
     recover()
@@ -447,6 +451,7 @@ import SwiftUI
 
   func windowWillClose(_ notification: Notification) {
     closed = true
+    inbox?.closeReader()
     composer?.tearDown()
     printing?.cancel()
     app.remove(self)

@@ -7,6 +7,7 @@
   import SwiftUI
   import Synchronization
   import Testing
+  import WebKit
 
   // #4680: opening a message also shows the rest of its saved Thread.
   struct ThreadReaderTests {
@@ -1362,6 +1363,726 @@
       #expect(away.body != nil && away.readings == 1)
       model.approach(away, to: .near)
       try await waitUntil { away.readings == 2 }
+    }
+
+    // The commit is saved, and then published or not, only after the link started to wait for it.
+    // One listed first reaches the message while its worker still waits for the reply. A late one is
+    // published once the link gave up. An unread one never brings the message along.
+    enum Commit: CaseIterable {
+      case saved, listedFirst, late, failed, overtaken, afterLapse, goingOffline, unread,
+        duringChecks
+      // The check itself does not end in time.
+      case stalled, slow, overtakenTooLong
+    }
+    @Test(.hangLimit, arguments: Commit.allCases)
+    @MainActor func aLinkChosenDuringACommitWaitsForItsMessageToFollow(commit: Commit) async throws
+    {
+      let gmail = Gmail(count: 3)
+      let (model, worker, observing) = try await reader(
+        of: gmail, opening: "2", transfer: ImageServer(image: Data())
+      ) {
+        let body = CachedBody(
+          version: 2, id: "3", text: nil, html: "<a href='https://shop.example/'>Shop</a>",
+          excluded: nil, images: nil, attachments: [], headers: ActionHeaders([:]))
+        try await gmail.cache(
+          String(decoding: JSONEncoder().encode(body), as: UTF8.self), id: "3", protectedIDs: [],
+          revision: gmail.read().revision)
+      }
+      defer { observing.cancel() }
+      let message = model.thread[0]
+      model.approach(message, to: .visible)
+      try await waitUntil { message.readings == 1 }
+      let rich = try #require(message.body?.rich)
+      if commit == .afterLapse {
+        // The message could not follow an earlier change.
+        let row = message.row.readerRevision
+        model.approach(message, to: .away)
+        await gmail.change(["5"], to: ["INBOX"], event: "messagesAdded")
+        try await worker.refresh()
+        try await waitUntil { message.row.readerRevision != row }
+        await gmail.failReads(true)
+        model.approach(message, to: .visible)
+        try await waitUntil { message.lapses == 1 }
+        await gmail.failReads(false)
+      }
+      await gmail.change(["4"], to: ["INBOX"], event: "messagesAdded")
+      let outlasted = [.late, .unread, .stalled, .slow, .overtakenTooLong].contains(commit)
+      let opens = !outlasted && commit != .failed
+      message.links.patience = outlasted ? .seconds(1) : .seconds(120)
+      let opened = Mutex([String]())
+      let proceed = { @MainActor @Sendable in
+        message.links.proceed(
+          to: 0, in: rich,
+          with: OpenURLAction { url in
+            opened.withLock { $0.append(url.absoluteString) }
+            return .handled
+          })
+      }
+      let overtaken = Mutex(0)
+      let held = Mutex(false)
+      let choose = { @Sendable in
+        await proceed()
+        try? await waitUntil { await !worker.awaitingCommit.isEmpty }
+      }
+      switch commit {
+      case .saved, .afterLapse:
+        await gmail.beforeCommitReply(choose)
+        try await worker.refresh()
+      case .listedFirst:
+        await gmail.beforeCommitReply {
+          await choose()
+          _ = await worker.unreadInbox()
+          try? await waitUntilEnd(of: message.links.choosing)
+        }
+        try await worker.refresh()
+      case .late:
+        await gmail.beforeCommitReply {
+          await proceed()
+          try? await waitUntilEnd(of: message.links.choosing)
+          // A cancelled check also stops waiting for the save, as this one's did.
+          try? await waitUntil { await worker.awaitingCommit.isEmpty }
+          let waiting = Task { _ = await worker.published(after: .max) }
+          try? await waitUntil { await !worker.awaitingCommit.isEmpty }
+          waiting.cancel()
+          try? await waitUntilEnd(of: waiting)
+        }
+        try await worker.refresh()
+        try await waitUntil { message.readings == 2 }
+      case .stalled:
+        // The checked link reaches a main thread that stays busy until the limit has passed.
+        await gmail.duringLocalReads {
+          await withCheckedContinuation { busy in
+            Task { @MainActor in
+              busy.resume()
+              usleep(1_000_000)
+            }
+          }
+        }
+        proceed()
+      case .slow:
+        // As a read that waits for a synchronization, this one does not end when it is cancelled.
+        held.withLock { $0 = true }
+        await gmail.duringLocalReads {
+          await Task { try? await waitUntil { !held.withLock(\.self) } }.value
+        }
+        #expect(await message.links.inspect(0, in: rich) == nil)
+        proceed()
+      case .goingOffline:
+        // The new list reads the Thread. Every second read checks that nothing changed meanwhile. The
+        // first five of them find that the mailbox went offline or online.
+        await gmail.beforeCommitReply(choose)
+        let listed = model.snapshot?.coverage.first?.revision
+        let reads = Mutex(0)
+        await gmail.beforeRead {
+          guard await MainActor.run(body: { model.snapshot?.coverage.first?.revision != listed })
+          else { return }
+          let read = reads.withLock { count in
+            count += 1
+            return count
+          }
+          if read <= 10, read.isMultiple(of: 2) { await gmail.useCache(read % 4 == 2) }
+        }
+        try await worker.update { @Sendable _ in }
+      case .unread:
+        // The new list's read of the Thread is under way before the link is chosen, and outlasts it.
+        let listed = model.snapshot?.coverage.first?.revision
+        await gmail.beforeRead {
+          guard await MainActor.run(body: { model.snapshot?.coverage.first?.revision != listed })
+          else { return }
+          let reading = held.withLock { reading in
+            defer { reading = true }
+            return reading
+          }
+          if !reading { try? await waitUntil { !held.withLock(\.self) } }
+        }
+        try await worker.update { @Sendable _ in }
+        try await waitUntil { held.withLock(\.self) }
+        // The menu of a long press checks the link without a choice.
+        #expect(await message.links.inspect(0, in: rich) == nil)
+        proceed()
+      case .overtakenTooLong:
+        await gmail.duringLocalReads {
+          if (try? await worker.update { _ in }) != nil { overtaken.withLock { $0 += 1 } }
+        }
+        // On a busy machine the limit can pass before the first check.
+        while overtaken.withLock({ $0 == 0 }) {
+          try Task.checkCancellation()
+          proceed()
+          try await waitUntilEnd(of: message.links.choosing)
+        }
+      case .duringChecks:
+        // Each of the first five checks is overtaken by another commit.
+        let checks = Mutex(0)
+        await gmail.duringLocalReads {
+          let check = checks.withLock { count in
+            count += 1
+            return count
+          }
+          if check <= 5, (try? await worker.update { _ in }) != nil {
+            overtaken.withLock { $0 += 1 }
+          }
+        }
+        proceed()
+      case .failed:
+        await gmail.duringCommit {
+          await gmail.saveElsewhere()
+          await choose()
+          await gmail.failCommit()
+        }
+        await #expect(throws: MailboxFailure.unavailable) { try await worker.refresh() }
+        // The message then follows the change that was saved elsewhere. The link stays forgotten.
+        try await waitUntil { message.readings == 2 }
+      case .overtaken:
+        // Another commit fails first. The link still waits for this one.
+        await gmail.beforeCommitReply {
+          await choose()
+          await gmail.failCommit()
+          await #expect(throws: MailboxFailure.unavailable) { try await worker.update { _ in } }
+          try? await waitUntil { await !worker.awaitingCommit.isEmpty }
+        }
+        try await worker.refresh()
+      }
+      let choosing = try #require(message.links.choosing)
+      try await waitUntilEnd(of: choosing)
+      if commit != .overtakenTooLong {
+        #expect(overtaken.withLock { $0 } == (commit == .duringChecks ? 5 : 0))
+      }
+      #expect(opened.withLock(\.self) == (opens ? ["https://shop.example/"] : []))
+      if ![.duringChecks, .overtakenTooLong].contains(commit) {
+        #expect(message.readings == (opens || [.late, .failed].contains(commit) ? 2 : 1))
+      }
+      await gmail.beforeRead(nil)
+      held.withLock { $0 = false }
+      await gmail.duringLocalReads(nil)
+    }
+
+    // The newer choice can be in the same message or in another one on the screen.
+    @Test(.hangLimit, arguments: [0, 2])
+    @MainActor func aNewerChoiceReplacesALinkThatStillWaits(newer: Int) async throws {
+      let gmail = Gmail(count: 3)
+      let (model, worker, observing) = try await reader(
+        of: gmail, opening: "2", transfer: ImageServer(image: Data())
+      ) {
+        for id in ["1", "3"] {
+          let body = CachedBody(
+            version: 2, id: id, text: nil, html: "<a href='https://shop.example/'>Shop</a>",
+            excluded: nil, images: nil, attachments: [], headers: ActionHeaders([:]))
+          try await gmail.cache(
+            String(decoding: JSONEncoder().encode(body), as: UTF8.self), id: id, protectedIDs: [],
+            revision: gmail.read().revision)
+        }
+      }
+      defer { observing.cancel() }
+      let (message, other) = (model.thread[0], model.thread[newer])
+      for shown in [message, other] {
+        model.approach(shown, to: .visible)
+        try await waitUntil { shown.readings == 1 }
+      }
+      let rich = try #require(message.body?.rich)
+      let otherRich = try #require(other.body?.rich)
+      let view = WKWebView()
+      let images = RemoteImageHost()
+      images.attach(to: view)
+      defer { images.stop() }
+      let opened = Mutex([String]())
+      let open = { @Sendable (choice: String) in
+        OpenURLAction { _ in
+          opened.withLock { $0.append(choice) }
+          return .handled
+        }
+      }
+      // A commit overtakes the first check, and then a link is chosen again.
+      let checks = Mutex(0)
+      let overtaken = Mutex(false)
+      await gmail.duringLocalReads {
+        let check = checks.withLock { count in
+          count += 1
+          return count
+        }
+        guard check == 1 else { return }
+        let updated = (try? await worker.update { _ in }) != nil
+        overtaken.withLock { $0 = updated }
+        await MainActor.run {
+          other.links.choose(0, in: otherRich, displaying: images, with: open("second"))
+        }
+      }
+      message.links.proceed(to: 0, in: rich, with: open("first"))
+      let first = try #require(message.links.choosing)
+      await first.value
+      await other.links.choosing?.value
+      #expect(overtaken.withLock { $0 })
+      #expect(opened.withLock(\.self) == ["second"])
+      await gmail.duringLocalReads(nil)
+    }
+
+    // The Mac shows another list, or a folder over the reader, before the views of the old one go.
+    enum MacDeparture: CaseIterable { case search, mailbox, folder, closing, hiding }
+    @Test(.hangLimit, arguments: MacDeparture.allCases)
+    @MainActor func aLinkIsForgottenOnceItsMacInboxIsLeft(by departure: MacDeparture) async throws {
+      let gmail = Gmail(count: 1)
+      let worker = try await linkWorker(of: gmail)
+      let mailbox = InboxConnection(address: "pat@example.org", worker: worker) {}
+      let inbox = try #require(MacInbox(profile: "personal", connections: [mailbox]))
+      inbox.transfer = { ImageServer(image: Data()) }
+      let observing = Task { await inbox.observe() }
+      defer { observing.cancel() }
+      let model = inbox.model
+      try await expectForgottenLink(in: model, of: gmail) {
+        switch departure {
+        case .search: inbox.search("another")
+        case .mailbox: inbox.go(.mailbox(worker.scope, folder: nil))
+        case .folder: model.readerCovered = true
+        case .closing: inbox.closeReader()
+        case .hiding: inbox.forgetLinks()
+        }
+      }
+    }
+
+    // iPhone and iPad keep the message open under these, and under a lock.
+    enum MobileCover: CaseIterable { case settings, sendingIdentities, drafts, composer, lock }
+    @Test(.hangLimit, arguments: MobileCover.allCases)
+    @MainActor func aLinkIsForgottenOnceItsMobileReaderIsCovered(by cover: MobileCover) async throws
+    {
+      let gmail = Gmail(count: 1)
+      let worker = try await linkWorker(of: gmail)
+      let vault = DeliveryFixture()
+      vault.generation = gmail.scope.generation
+      vault.epoch = try #require(gmail.scope.connection.epoch)
+      let scene = MobileScene(
+        connections: [InboxConnection(address: "from@example.org", worker: worker) {}],
+        drafts: DraftRepository(vault), outbox: vault.reopen(), catalog: InterfaceCatalog(),
+        transfer: { ImageServer(image: Data()) })
+      let scenes = MobileScenes()
+      scenes.insert(scene)
+      let model = scene.inbox
+      let observing = Task { await model.observe(profile: "personal") }
+      defer { observing.cancel() }
+      try await expectForgottenLink(in: model, of: gmail) {
+        switch cover {
+        case .settings: scene.navigate(.account)
+        case .sendingIdentities: scene.navigate(.sendingIdentities)
+        case .drafts: scene.navigate(.drafts)
+        case .composer:
+          scene.open()
+          try? await waitUntil { scene.composer != nil }
+        case .lock: scenes.hide()
+        }
+      }
+      #expect(model.open != nil)
+      #expect((scene.composer != nil) == (cover == .composer))
+    }
+
+    @MainActor private func linkWorker(of gmail: Gmail) async throws -> MailboxWorker {
+      let worker = await gmail.worker()
+      try await worker.refresh()
+      let body = CachedBody(
+        version: 2, id: "1", text: nil, html: "<a href='https://shop.example/'>Shop</a>",
+        excluded: nil, images: nil, attachments: [], headers: ActionHeaders([:]))
+      try await gmail.cache(
+        String(decoding: JSONEncoder().encode(body), as: UTF8.self), id: "1", protectedIDs: [],
+        revision: gmail.read().revision)
+      return worker
+    }
+
+    /// Leaves while a link is checked. No view takes part, so only the model can end the check.
+    @MainActor private func expectForgottenLink(
+      in model: InboxModel, of gmail: Gmail,
+      by leaving: @escaping @MainActor @Sendable () async -> Void
+    ) async throws {
+      try await waitUntil { model.snapshot != nil }
+      model.select(try #require(model.snapshot?.rows.first).id)
+      try await waitUntil { model.body?.rich != nil }
+      let message = try #require(model.open)
+      model.approach(message, to: .visible)
+      let rich = try #require(message.body?.rich)
+      let opened = Mutex(0)
+      let left = Mutex(false)
+      let open = OpenURLAction { _ in
+        opened.withLock { $0 += 1 }
+        return .handled
+      }
+      message.links.proceed(to: 0, in: rich, with: open)
+      await message.links.choosing?.value
+      #expect(opened.withLock { $0 } == 1)
+
+      await gmail.duringLocalReads {
+        let first = left.withLock { left in
+          defer { left = true }
+          return !left
+        }
+        if first { await leaving() }
+      }
+      message.links.proceed(to: 0, in: rich, with: open)
+      await message.links.choosing?.value
+      #expect(left.withLock { $0 })
+      #expect(opened.withLock { $0 } == 1)
+      await gmail.duringLocalReads(nil)
+    }
+
+    // The answer to an invitation is saved without the worker's own commit.
+    @Test(.hangLimit) @MainActor func anAnsweredInvitationLeavesTheThreadsLinksWorking()
+      async throws
+    {
+      let gmail = Gmail(count: 3)
+      let (model, _, observing) = try await reader(
+        of: gmail, opening: "2", transfer: ImageServer(image: Data())
+      ) {
+        let body = CachedBody(
+          version: 2, id: "3", text: nil, html: "<a href='https://shop.example/'>Shop</a>",
+          excluded: nil, images: nil, attachments: [], headers: ActionHeaders([:]))
+        try await gmail.cache(
+          String(decoding: JSONEncoder().encode(body), as: UTF8.self), id: "3", protectedIDs: [],
+          revision: gmail.read().revision)
+      }
+      defer { observing.cancel() }
+      let message = model.thread[0]
+      model.approach(message, to: .visible)
+      try await waitUntil { message.presentation != nil && model.open?.presentation != nil }
+      let rich = try #require(message.body?.rich)
+      let answer = try JSONDecoder().decode(
+        InvitationRecord.self,
+        from: Data(
+          #"{"uid":"u","sequence":0,"choice":"accepted","kind":"unknown","boundary":"b"}"#.utf8))
+      try await model.open?.presentation?.saveResponse(answer, replacing: nil, revision: answer)
+      let link = await message.links.inspect(0, in: rich)
+      #expect(link?.destination == "https://shop.example/")
+    }
+
+    // Sending an answer saves it twice. The second time overtakes the message that follows the first.
+    @Test(.hangLimit) @MainActor func aLinkWaitsWhileItsMessageIsOvertakenAgain() async throws {
+      let gmail = Gmail(count: 3)
+      let (model, worker, observing) = try await reader(
+        of: gmail, opening: "2", transfer: ImageServer(image: Data())
+      ) {
+        let body = CachedBody(
+          version: 2, id: "3", text: nil, html: "<a href='https://shop.example/'>Shop</a>",
+          excluded: nil, images: nil, attachments: [], headers: ActionHeaders([:]))
+        try await gmail.cache(
+          String(decoding: JSONEncoder().encode(body), as: UTF8.self), id: "3", protectedIDs: [],
+          revision: gmail.read().revision)
+      }
+      defer { observing.cancel() }
+      let message = model.thread[0]
+      model.approach(message, to: .visible)
+      try await waitUntil { message.presentation != nil && model.open?.presentation != nil }
+      let rich = try #require(message.body?.rich)
+      let opened = try #require(model.open?.presentation)
+      let revision = message.row.readerRevision
+      let answer = try JSONDecoder().decode(
+        InvitationRecord.self,
+        from: Data(
+          #"{"uid":"u","sequence":0,"choice":"accepted","kind":"unknown","boundary":"b"}"#.utf8))
+      let choice = Mutex<Task<LinkInspection?, Never>?>(nil)
+      await gmail.beforeCommitReply {
+        choice.withLock {
+          $0 = Task { @MainActor in await message.links.inspect(0, in: rich) }
+        }
+        try? await waitUntil { await !worker.awaitingCommit.isEmpty }
+      }
+      let confirmed = Mutex(false)
+      await gmail.beforeRead {
+        guard await MainActor.run(body: { message.row.readerRevision != revision }),
+          confirmed.withLock({ done in
+            defer { done = true }
+            return !done
+          })
+        else { return }
+        try? await opened.saveResponse(answer.confirmed(1), replacing: answer, revision: answer)
+      }
+      try await opened.saveResponse(answer, replacing: nil, revision: answer)
+      let link = await choice.withLock { $0 }?.value
+      await gmail.beforeRead(nil)
+      #expect(confirmed.withLock { $0 })
+      #expect(link?.destination == "https://shop.example/")
+    }
+
+    @Test(.hangLimit) @MainActor func aLinkIsForgottenWhenItsMessageCannotFollow() async throws {
+      let gmail = Gmail(count: 3)
+      let (model, worker, observing) = try await reader(
+        of: gmail, opening: "2", transfer: ImageServer(image: Data())
+      ) {
+        let body = CachedBody(
+          version: 2, id: "3", text: nil, html: "<a href='https://shop.example/'>Shop</a>",
+          excluded: nil, images: nil, attachments: [], headers: ActionHeaders([:]))
+        try await gmail.cache(
+          String(decoding: JSONEncoder().encode(body), as: UTF8.self), id: "3", protectedIDs: [],
+          revision: gmail.read().revision)
+      }
+      defer { observing.cancel() }
+      let message = model.thread[0]
+      model.approach(message, to: .visible)
+      try await waitUntil { message.readings == 1 }
+      let rich = try #require(message.body?.rich)
+
+      // The message can leave the screen and come back while the link is checked.
+      let view = WKWebView()
+      let images = RemoteImageHost()
+      images.attach(to: view)
+      defer { images.stop() }
+      let opened = Mutex(0)
+      let open = OpenURLAction { _ in
+        opened.withLock { $0 += 1 }
+        return .handled
+      }
+      message.links.choose(0, in: rich, displaying: images, with: open)
+      await message.links.choosing?.value
+      #expect(opened.withLock { $0 } == 1)
+      for distance in [ThreadMessage.Distance.near, .away] {
+        await gmail.beforeRead {
+          await MainActor.run {
+            model.approach(message, to: distance)
+            model.approach(message, to: .visible)
+          }
+        }
+        message.links.choose(0, in: rich, displaying: images, with: open)
+        await message.links.choosing?.value
+        #expect(opened.withLock { $0 } == 1)
+        // Copy Link and Proceed check the link again too.
+        #expect(await message.links.inspect(0, in: rich) == nil)
+      }
+
+      // It can also leave before the check has started.
+      await gmail.beforeRead(nil)
+      let checking = Task { await message.links.inspect(0, in: rich) }
+      Task { message.links.clear() }
+      #expect(await checking.value == nil)
+
+      // Drafts can take the reader's place, and give it back.
+      let covered = NSHostingView(rootView: AnyView(linked(message)))
+      let window = NSWindow(
+        contentRect: CGRect(x: 0, y: 0, width: 300, height: 200), styleMask: .borderless,
+        backing: .buffered, defer: false)
+      window.isReleasedWhenClosed = false
+      window.contentView = covered
+      window.orderFrontRegardless()
+      defer { window.close() }
+      covered.layoutSubtreeIfNeeded()
+      await gmail.beforeRead {
+        await MainActor.run {
+          covered.rootView = AnyView(Text(verbatim: "Drafts"))
+          covered.layoutSubtreeIfNeeded()
+          covered.rootView = AnyView(linked(message))
+          covered.layoutSubtreeIfNeeded()
+        }
+      }
+      #expect(await message.links.inspect(0, in: rich) == nil)
+
+      // It can also stay away.
+      await gmail.beforeRead { await MainActor.run { model.approach(message, to: .away) } }
+      #expect(await message.links.inspect(0, in: rich) == nil)
+      #expect(!message.near && message.presentation != nil)
+      await gmail.beforeRead(nil)
+
+      // Away from the screen the message keeps its old reader, and follows no change.
+      let row = message.row.readerRevision
+      await gmail.change(["4"], to: ["INBOX"], event: "messagesAdded")
+      try await worker.refresh()
+      try await waitUntil { message.row.readerRevision != row }
+      #expect(await message.links.inspect(0, in: rich) == nil)
+      #expect(message.readings == 1 && message.presentation != nil)
+      model.approach(message, to: .visible)
+      try await waitUntil { message.readings > 1 }
+
+      // Its next reads of the mailbox fail, once the list has followed the change. They keep failing,
+      // so that no later try lets the message follow after all.
+      let following = Mutex(false)
+      withObservationTracking {
+        _ = message.row
+      } onChange: {
+        following.withLock { $0 = true }
+      }
+      // A link chosen while the message still tries is given up as well.
+      let choice = Mutex<Task<LinkInspection?, Never>?>(nil)
+      await gmail.beforeRead { [weak gmail] in
+        guard let gmail, following.withLock({ $0 }) else { return }
+        let reads = await gmail.mailboxReads
+        await gmail.failReads(true)
+        let first = choice.withLock {
+          guard $0 == nil else { return false }
+          $0 = Task { @MainActor in await message.links.inspect(0, in: rich) }
+          return true
+        }
+        if first { try? await waitUntil { await gmail.mailboxReads > reads } }
+      }
+      await gmail.change(["5"], to: ["INBOX"], event: "messagesAdded")
+      // Its own last read can fail too.
+      try? await worker.refresh()
+      try await waitUntil { choice.withLock { $0 != nil } }
+      // The message goes stale, or leaves with its list when the list's read fails first.
+      #expect(await choice.withLock { $0 }?.value == nil)
+      #expect(message.lapses > 0 || message.presentation == nil)
+      #expect(await message.links.inspect(0, in: rich) == nil)
+    }
+
+    @Test(.hangLimit) @MainActor func theBackendLearnsOfNoLink() async throws {
+      // Removing the device closes every window of its account, so no other test may share it.
+      let gmail = Gmail(count: 3, account: UUID().uuidString)
+      let (model, _, observing) = try await reader(
+        of: gmail, opening: "2", transfer: ImageServer(image: Data())
+      ) {
+        let body = CachedBody(
+          version: 2, id: "3", text: nil, html: "<a href='https://shop.example/'>Shop</a>",
+          excluded: nil, images: nil, attachments: [], headers: ActionHeaders([:]))
+        try await gmail.cache(
+          String(decoding: JSONEncoder().encode(body), as: UTF8.self), id: "3", protectedIDs: [],
+          revision: gmail.read().revision)
+      }
+      defer { observing.cancel() }
+      let message = model.thread[0]
+      model.approach(message, to: .visible)
+      try await waitUntil { message.readings == 1 }
+      try await waitUntil { await !model.expectsReading(message) }
+      let rich = try #require(message.body?.rich)
+      let view = WKWebView()
+      let images = RemoteImageHost()
+      images.attach(to: view)
+      defer { images.stop() }
+      let opened = Mutex(0)
+
+      let (checks, reads) = await (gmail.deviceChecks, gmail.mailboxReads)
+      message.links.point(at: 0, in: rich)
+      try await waitUntil { message.links.pointed == "https://shop.example/" }
+      message.links.choose(
+        0, in: rich, displaying: images,
+        with: OpenURLAction { _ in
+          opened.withLock { $0 += 1 }
+          return .handled
+        })
+      await message.links.choosing?.value
+      #expect(opened.withLock { $0 } == 1)
+      #expect(await !model.expectsReading(message))
+      #expect(await gmail.mailboxReads > reads)
+      #expect(await gmail.deviceChecks == checks)
+
+      // A lock refuses the link. Only what this device already knows also closes the window, since
+      // withdrawing locked mail would read the mailbox again.
+      let lost = Mutex([MailboxFailure]())
+      await message.presentation?.share(
+        SharedImageBudget(), RemoteImageAllowance(), returned: {},
+        lost: { failure in lost.withLock { $0.append(failure) } })
+      await gmail.lock(true)
+      #expect(await message.links.inspect(0, in: rich) == nil)
+      #expect(lost.withLock(\.self).isEmpty)
+      await gmail.lock(false)
+      await gmail.removeDevice()
+      #expect(await message.links.inspect(0, in: rich) == nil)
+      #expect(lost.withLock(\.self) == [.deviceRevoked])
+      #expect(await gmail.deviceChecks == checks)
+    }
+
+    // The text without the description can need a warning, or no longer need one.
+    @Test(
+      .hangLimit, arguments: [("Visit ", "bank.example", true), ("&#x202E;Visit ", "Shop", false)])
+    @MainActor func anImageThatLoadsWhileItsLinkIsCheckedChangesTheText(
+      description: String, label: String, warns: Bool
+    ) async throws {
+      let gmail = Gmail(count: 3)
+      let html = """
+        <a href='https://other.example'>\
+        <img src='https://images.example/photo' alt='\(description)'>\(label)</a>
+        """
+      let (model, _, observing) = try await reader(
+        of: gmail, opening: "2", transfer: ImageServer(image: Data())
+      ) {
+        let body = CachedBody(
+          version: 2, id: "3", text: nil, html: html, excluded: nil, images: nil, attachments: [],
+          headers: ActionHeaders([:]))
+        try await gmail.cache(
+          String(decoding: JSONEncoder().encode(body), as: UTF8.self), id: "3", protectedIDs: [],
+          revision: gmail.read().revision)
+      }
+      defer { observing.cancel() }
+      let message = model.thread[0]
+      model.approach(message, to: .visible)
+      try await waitUntil { message.readings == 1 }
+      let rich = try #require(message.body?.rich)
+      let view = WKWebView()
+      let images = RemoteImageHost()
+      images.attach(to: view)
+      defer { images.stop() }
+      let opened = Mutex(0)
+      let open = OpenURLAction { _ in
+        opened.withLock { $0 += 1 }
+        return .handled
+      }
+      message.links.choose(0, in: rich, displaying: images, with: open)
+      await message.links.choosing?.value
+      #expect(message.links.link?.inspection.warnings == (warns ? nil : [.direction]))
+      #expect(opened.withLock { $0 } == (warns ? 1 : 0))
+      message.links.asks = false
+
+      // The page records an image like this once it takes its description's place.
+      await gmail.beforeRead {
+        await Task { @MainActor in
+          _ = try? await view.callAsyncJavaScript(
+            "globalThis.remoteImages = new Map([[{ dataset: { remote: 0 } }, null]])",
+            contentWorld: .defaultClient)
+        }.value
+      }
+      message.links.choose(0, in: rich, displaying: images, with: open)
+      await message.links.choosing?.value
+      #expect(message.links.link?.inspection.warnings == (warns ? [.text] : nil))
+      #expect(opened.withLock { $0 } == 1)
+    }
+
+    // The mailbox goes offline and comes back without a change, so nothing reads the message again.
+    @Test(.hangLimit) @MainActor func aLinkIsForgottenWhileItsMailboxIsOffline() async throws {
+      let server = IMAPFixture(account: UUID().uuidString)
+      let html = "<a href='https://shop.example/'>Shop</a>"
+      let source = ICloudSource(
+        server, bytes: Data("Content-Type: text/html\r\n\r\n\(html)".utf8))
+      let worker = MailboxWorker(mailbox: source, profile: "personal")
+      try await worker.refresh()
+      let model = InboxModel(workers: [worker])
+      model.transfer = { ImageServer(image: Data()) }
+      let observing = Task { await model.observe(profile: "personal", query: "status") }
+      defer { observing.cancel() }
+      try await waitUntil { model.snapshot?.rows.isEmpty == false }
+      model.select(try #require(model.snapshot?.rows.first).id)
+      let message = model.thread[0]
+      model.approach(message, to: .visible)
+      try await waitUntil { message.presentation != nil }
+      let rich = try #require(message.body?.rich)
+      #expect(await message.links.inspect(0, in: rich) != nil)
+
+      await server.useCache(true)
+      #expect(await message.links.inspect(0, in: rich) == nil)
+      await server.useCache(false)
+      #expect(await message.links.inspect(0, in: rich)?.destination == "https://shop.example/")
+    }
+
+    // A published snapshot makes an open search ask the backend, so a link that finds its mailbox
+    // offline must not publish one.
+    @Test(.hangLimit) func aLinkOfAnOfflineMailboxPublishesNothing() async throws {
+      let server = IMAPFixture(account: UUID().uuidString)
+      let source = ICloudSource(
+        server,
+        bytes: Data("Content-Type: text/html\r\n\r\n<a href='https://shop.example/'>Shop</a>".utf8))
+      let worker = MailboxWorker(mailbox: source, profile: "personal")
+      try await worker.refresh()
+      let window = try SearchCoordinator(
+        account: server.scope.account, profile: "personal", workers: [worker])
+      let row = try #require(try await window.project(.inboxes, query: "status").rows.first)
+      let reader = try await window.presentation(
+        row.id, refreshing: nil, actions: false, transfer: { ImageServer(image: Data()) })
+      let inbox = try await worker.open(profile: "personal")
+      var snapshots = inbox.snapshots.makeAsyncIterator()
+      _ = await snapshots.next()
+      let checks = await source.backendChecks
+
+      await server.useCache(true)
+      await #expect(throws: MailboxFailure.invalidated) { try await reader.inspectLink(at: 0) }
+      #expect(await !window.follows(row))
+      await server.useCache(false)
+      #expect(try await reader.inspectLink(at: 0).destination == "https://shop.example/")
+      #expect(await source.backendChecks == checks)
+      await worker.close(inbox)
+      #expect(await snapshots.next() == nil)
+      await window.close()
+    }
+
+    @MainActor private func linked(_ message: ThreadMessage) -> some View {
+      Color.clear.modifier(LinkDetails(choice: message.links, catalog: .init()))
     }
 
     // A message gives up its reader away from the screen, but not what its opening transferred.

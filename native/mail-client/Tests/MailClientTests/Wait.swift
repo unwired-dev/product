@@ -1,3 +1,4 @@
+import Synchronization
 import Testing
 
 extension Trait where Self == TimeLimitTrait {
@@ -20,5 +21,23 @@ nonisolated(nonsending) func waitUntil(
       sourceLocation: SourceLocation(
         fileID: fileID, filePath: filePath, line: line, column: column))
     try await Task.sleep(for: .milliseconds(5))
+  }
+}
+
+/// Waits until `task` ends. One that hangs ends the test with an issue, which awaiting its value
+/// would not, and is then cancelled.
+nonisolated(nonsending) func waitUntilEnd(
+  of task: Task<Void, Never>?, fileID: String = #fileID, filePath: String = #filePath,
+  line: Int = #line, column: Int = #column
+) async throws {
+  guard let task else { return }
+  defer { task.cancel() }
+  let ended = Mutex(false)
+  Task {
+    await task.value
+    ended.withLock { $0 = true }
+  }
+  try await waitUntil(fileID: fileID, filePath: filePath, line: line, column: column) {
+    ended.withLock(\.self)
   }
 }

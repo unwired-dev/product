@@ -56,8 +56,15 @@ public enum MailboxFailure: Error, Equatable {
 public protocol MailboxStore: Sendable {
   var scope: MailboxScope { get }
   func read() async throws(MailboxFailure) -> MailboxDocument
+  /// Reads without asking the backend whether this device was removed, so it learns of no activity.
+  func readLocally() async throws(MailboxFailure) -> MailboxDocument
   func commit(document: String, expectedRevision: MailboxRevision) async throws(MailboxFailure)
     -> MailboxRevision
+}
+
+extension MailboxStore {
+  // Only the app's own store asks the backend.
+  public func readLocally() async throws(MailboxFailure) -> MailboxDocument { try await read() }
 }
 
 public struct GmailMessageID: Sendable, Equatable {
