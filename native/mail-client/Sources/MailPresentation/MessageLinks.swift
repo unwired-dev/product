@@ -182,10 +182,11 @@ extension EnvironmentValues {
         // After a mailbox change, the reader first follows the message to its new row.
         let followed = Observations { [weak message] in
           message?.readings != readings || message?.presentation !== reader
-            || message?.stale == true
+            || message?.stale == true || message?.near == false
         }
         for await followed in followed where followed { break }
-        if message.stale { return nil }
+        // One that cannot follow, or that left the screen meanwhile, gives up the choice.
+        guard !message.stale, message.near else { return nil }
       } catch {
         return nil
       }
@@ -223,8 +224,46 @@ extension EnvironmentValues {
   }
 }
 
-/// Shows a link's whole destination before it opens: in a help tag on the Mac, and with what is
-/// wrong with it in an alert.
+#if os(iOS)
+  /// Shows where the link under the pointer leads, as the Mac's help tag does. iPadOS has none.
+  private struct PointerTag: ViewModifier {
+    let choice: LinkChoice
+    let colors: MailColors
+    @State private var pointer: CGPoint?
+    @State private var place: CGPoint?
+
+    func body(content: Content) -> some View {
+      content
+        // A touch also points at a link in the document, but it does not hover.
+        .onContinuousHover {
+          if case .active(let point) = $0 { pointer = point } else { pointer = nil }
+        }
+        .onChange(of: choice.pointed) { place = pointer }
+        .overlay(alignment: .topLeading) {
+          GeometryReader { space in
+            if let destination = choice.pointed, pointer != nil, let place {
+              let width = space.size.width
+              Text(verbatim: destination)
+                .font(.caption2).foregroundStyle(colors.primary)
+                .padding(.horizontal, 9).padding(.vertical, 5)
+                .background(colors.panel, in: .rect(cornerRadius: 6))
+                .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(colors.separator) }
+                .shadow(color: colors.macMenuGlassShadow, radius: 4, y: 2)
+                .visualEffect { tag, proxy in
+                  tag.offset(x: max(0, min(place.x, width - proxy.size.width)), y: place.y + 18)
+                }
+                .frame(maxWidth: 400, alignment: .leading)
+                .transition(.opacity.animation(.easeOut(duration: 0.15)))
+            }
+          }
+          .allowsHitTesting(false)
+        }
+    }
+  }
+#endif
+
+/// Shows a link's whole destination before it opens: in a help tag at the pointer, and with what
+/// is wrong with it in an alert.
 struct LinkDetails: ViewModifier {
   @Bindable var choice: LinkChoice
   let catalog: InterfaceCatalog
@@ -251,6 +290,8 @@ struct LinkDetails: ViewModifier {
           }
         }
         .onDisappear(perform: stopEscape)
+      #else
+        .modifier(PointerTag(choice: choice, colors: colors))
       #endif
       // Behind the message, so that the alert's tint does not reach its content.
       .background {

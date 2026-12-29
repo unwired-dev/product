@@ -39,6 +39,14 @@ final class PilotLinkTests: XCTestCase {
     XCTAssertTrue(safari.wait(for: .runningForeground, timeout: 10))
 
     app.activate()
+    if UIDevice.current.userInterfaceIdiom == .pad {
+      XCTAssertFalse(app.staticTexts["https://fieldnotes.example/issues/112/quiet-tools"].exists)
+      ordinary.hover()
+      XCTAssertTrue(
+        app.staticTexts["https://fieldnotes.example/issues/112/quiet-tools"]
+          .waitForExistence(timeout: 5))
+      capture("Help tag")
+    }
     ordinary.tap()
     XCTAssertTrue(safari.wait(for: .runningForeground, timeout: 10))
 

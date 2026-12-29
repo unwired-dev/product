@@ -1411,6 +1411,18 @@
       model.approach(message, to: .visible)
       try await waitUntil { message.readings == 1 }
       let rich = try #require(message.body?.rich)
+
+      // Away from the screen the message keeps its old reader, and follows no change.
+      model.approach(message, to: .away)
+      let row = message.row.readerRevision
+      await gmail.change(["4"], to: ["INBOX"], event: "messagesAdded")
+      try await worker.refresh()
+      try await waitUntil { message.row.readerRevision != row }
+      #expect(await message.links.inspect(0, in: rich) == nil)
+      #expect(message.readings == 1 && message.presentation != nil)
+      model.approach(message, to: .visible)
+      try await waitUntil { message.readings == 2 }
+
       // Its next read of the mailbox fails, once the list has followed the change.
       let following = Mutex(false)
       withObservationTracking {
@@ -1421,13 +1433,14 @@
       await gmail.beforeRead {
         if following.withLock({ $0 }) { await gmail.failReads(true) }
       }
-      await gmail.change(["4"], to: ["INBOX"], event: "messagesAdded")
-      try await worker.refresh()
+      await gmail.change(["5"], to: ["INBOX"], event: "messagesAdded")
+      // Its own last read can fail too.
+      try? await worker.refresh()
       try await waitUntil { message.stale }
       await gmail.beforeRead(nil)
       await gmail.failReads(false)
       #expect(await message.links.inspect(0, in: rich) == nil)
-      #expect(message.readings == 1 && message.body?.rich != nil)
+      #expect(message.readings == 2 && message.body?.rich != nil)
     }
 
     // A message gives up its reader away from the screen, but not what its opening transferred.
