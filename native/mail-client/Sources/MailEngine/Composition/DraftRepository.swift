@@ -30,6 +30,8 @@ struct Recovery: Codable {
     didSet { if syncWarnings != oldValue { syncWarningsChanged?() } }
   }
   private let automaticSync: Bool
+  /// Tests of the time before an autosave raise it, because a busy machine can take seconds.
+  var autosaveDelay = Duration.seconds(2)
 
   // The account retains this processor across window and foreground changes.
   public func outbox() throws -> OutboxProcessor {

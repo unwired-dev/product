@@ -85,9 +85,9 @@ public struct UnsavedDraft {
     value = draft
     staged = staged.filter { draft.assets.contains($0.value) }
     guard timer == nil else { return }
-    timer = Task { [weak self] in
+    timer = Task { [weak self, delay = repository.autosaveDelay] in
       do {
-        try await Task.sleep(for: .seconds(2))
+        try await Task.sleep(for: delay)
         try await self?.checkpoint()
       } catch {
         // Keep the edit for the next checkpoint or explicit save.
