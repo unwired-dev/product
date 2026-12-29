@@ -660,9 +660,9 @@ The open windows show it at once, also in search results and loaded history. Lis
 the row's message, and every change queued for it, keep the provider's preview. The mailbox document
 keeps it by message ID in `previews` while a cached view lists the message, so a later
 synchronization does not bring the provider's preview back. The next commit saves it, or the
-closing of the last window. It gets no commit of its own on opening, because a new revision
-withdraws search rows from the reader that just opened. An app that quits before either lists the
-provider's preview again until
+closing of the last window, unless the mailbox is cache-only. It gets no commit of its own on
+opening, because a new revision withdraws search rows from the reader that just opened. An app that
+quits before either lists the provider's preview again until
 [#4855](https://github.com/unwired-dev/product/issues/4855) recovers it from the saved body. Other
 rows, also those that newer mail moved out of the cached views, keep it in memory while the app
 runs. Mail that was never opened on this device keeps the provider's preview.

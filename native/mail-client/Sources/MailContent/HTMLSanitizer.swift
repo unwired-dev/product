@@ -536,7 +536,7 @@ private struct Walker {
   private mutating func read(_ text: String, describing: Bool = false) {
     guard !text.isEmpty else { return }
     paragraph += text
-    words += describing ? " " : text
+    if !describing { words += text }
     if !hasText { hasText = hasVisibleText(text) }
   }
 
@@ -821,7 +821,8 @@ private struct Walker {
       collapsedCells.formUnion(try collapsedCells(of: id, visibility(style, state.visibility)))
     }
     let isParagraph = paragraphTags.contains(name)
-    if isParagraph { endParagraph() }
+    let isBlock = style.retained["display"]?.lowercased() == "block"
+    if isParagraph { endParagraph() } else if isBlock { words += "\n" }
     let inherited = state
     try enter(id, &style)
     switch name {
@@ -832,7 +833,7 @@ private struct Walker {
     default: try container(id, style)
     }
     state = inherited
-    if isParagraph { endParagraph() }
+    if isParagraph { endParagraph() } else if isBlock { words += "\n" }
   }
 
   private mutating func nested(_ id: Int, underlined: Bool = false) throws {
@@ -964,6 +965,8 @@ private struct Walker {
     if !hasVisibleText(alt) { alt = "" }
     let source = (node.attribute("src") ?? "").trimmingCharacters(in: cssSpace)
     let placeholder = placeholderStyle(style)
+    // An image parts the words beside it, also without a description.
+    words += " "
     if let reference = contentID(source) {
       let index = inlineImages.count
       inlineImages.append(reference)

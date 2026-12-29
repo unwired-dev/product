@@ -50,7 +50,7 @@ public struct ReaderBody: Sendable {
   /// alternative can have text the reader does not show.
   package var preview: String {
     let words = (rich?.text ?? plainText).split(whereSeparator: \.isWhitespace).lazy
-      .map { String($0.drop { !hasVisibleText(String($0)) }) }.filter { !$0.isEmpty }.prefix(255)
+      .map { $0.filter { hasVisibleText(String($0)) } }.filter { !$0.isEmpty }.prefix(255)
     return String(words.joined(separator: " ").prefix(255))
   }
 

@@ -391,11 +391,21 @@ func aPlaceholderTakesItsImagesOwnSize(attributes: String, size: String) async t
   #expect(promotion.preview == "Big sale")
 }
 
+@Test(arguments: [
+  #"Big<img src="https://images.example/a">sale"#,
+  "<span style='display:block'>Big</span><a style='display:block'>sale</a>",
+  "<b>Bi</b>g <span>sa</span>le",
+]) func previewPartsWordsWhereTheReaderDoes(html: String) async throws {
+  #expect(try await readerBody(html: html, text: nil).preview == "Big sale")
+}
+
 @Test func invisiblePaddingLeavesRoomForThePreview() {
   let padding = String(repeating: "\u{200B} ", count: 300)
   #expect(ReaderBody(plainText: padding + "Big  sale", rich: nil).preview == "Big sale")
   let joined = String(repeating: "\u{200B}", count: 300)
-  #expect(ReaderBody(plainText: joined + "Big sale", rich: nil).preview == "Big sale")
+  #expect(ReaderBody(plainText: joined + "Big\(joined) sale", rich: nil).preview == "Big sale")
+  // The joiners inside an emoji stay.
+  #expect(ReaderBody(plainText: "👩‍💻 at work", rich: nil).preview == "👩‍💻 at work")
 }
 
 @Test(arguments: [
