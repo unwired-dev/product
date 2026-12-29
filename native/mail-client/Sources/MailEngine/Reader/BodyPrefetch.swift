@@ -134,7 +134,8 @@ extension MailboxWorker {
     if shown.rich == nil, !complete {
       shown = try await body.presentation(placeholders: true).body
     }
-    var kept = saved != nil || ahead.blank
+    // An empty Microsoft body is not saved either, but takes the place of a draft's text.
+    var kept = saved != nil || graph == nil && ahead.blank
     while !kept {
       try Task.checkCancellation()
       guard let published, !latest.cacheOnly else { return ahead }
@@ -142,7 +143,7 @@ extension MailboxWorker {
       guard admission.recent.contains(where: message.identifies) else { return ahead }
       do {
         kept = try await admission.save(
-          body, ahead: true, files: ahead.graph?.0.hasAttachments, in: store)
+          body, whole: !ahead.blank, ahead: true, files: ahead.graph?.0.hasAttachments, in: store)
       } catch MailboxFailure.unavailable {
         ahead.saved = false
         return ahead

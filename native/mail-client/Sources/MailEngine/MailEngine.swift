@@ -104,13 +104,11 @@ struct BodyAdmission: Sendable {
   ) async throws -> Bool {
     // Only Microsoft's messages change under the same ID.
     guard let draft = body.draft else { return try await write(body, ahead: ahead, in: store) }
-    return try await BodySaves.shared.turn(revision.scope, body.id) {
+    return try await BodySaves.shared.turn(revision.scope, body.id, draft: draft) {
       let saved = CachedBody.decode(
         try await (store as? any MailExportSource)?.exportBody(id: body.id), id: body.id)
       var body = body
       if var saved {
-        // The answers for two opens can arrive in any order, but sent text is newer than a draft's.
-        if draft, saved.draft == false { return true }
         // A part of the body must not take the place of a copy that can have the rest.
         if !whole || ahead {
           if saved.draft == false { return true }
@@ -153,14 +151,20 @@ struct BodyAdmission: Sendable {
 actor BodySaves {
   static let shared = BodySaves()
   private var last = [String: Task<Void, Never>]()
+  /// The messages that Microsoft answered are not drafts, also when nothing of them was saved.
+  private var sent = Set<String>()
 
   func turn(
-    _ scope: MailboxScope, _ id: String, _ save: @escaping @Sendable () async throws -> Bool
+    _ scope: MailboxScope, _ id: String, draft: Bool,
+    _ save: @escaping @Sendable () async throws -> Bool
   ) async throws -> Bool {
     let key = "\(scope.connection.id) \(id)"
+    if !draft { sent.insert(key) }
     let previous = last[key]
     let task = Task {
       await previous?.value
+      // The answers for two opens can arrive in any order, but sent text is newer than a draft's.
+      if draft, sent.contains(key) { return true }
       return try await save()
     }
     let done = Task { _ = await task.result }
@@ -225,12 +229,14 @@ extension MailboxWorker {
     opening[id, default: 0] += 1
     defer { opening[id] = opening[id].flatMap { $0 > 1 ? $0 - 1 : nil } }
     var ahead: BodyAhead?
+    var refused = false
     if let prefetching, prefetching.id == id {
       // Its text needs no second download, even if it was not saved. What it left out is read below.
       do { ahead = try await prefetching.task.value } catch {
         try Task.checkCancellation()
-        // Asking again would only meet the same refusal.
-        if error as? MailboxFailure == .authorizationRequired { throw error }
+        // Asking again would only meet the same refusal. A saved copy from Microsoft still opens.
+        refused = error as? MailboxFailure == .authorizationRequired
+        if refused, graph == nil { throw error }
       }
       try Task.checkCancellation()
       try validate(row, in: inbox)
@@ -356,7 +362,8 @@ extension MailboxWorker {
     guard !access.cacheOnly else { throw MailboxFailure.unavailable }
     let result: ReaderContent
     do {
-      result = try await BodyReads.shared.load(scope) { [read = ahead?.graph] in
+      result = try await BodyReads.shared.load(scope) { [read = ahead?.graph, refused] in
+        if refused { throw MailboxFailure.authorizationRequired }
         let received = if let read { read } else { try await graph.message(id) }
         do {
           return try await graph.body(received, preserveCompleteBody: complete) { body, whole in

@@ -268,7 +268,9 @@
         urls.append(url)
         if let (path, race) = afterRead, url.contains(path) {
           afterRead = nil
-          do { try await race() } catch { throw .unavailable }
+          do { try await race() } catch MailboxFailure.authorizationRequired {
+            return GmailReply(status: 403, body: "")
+          } catch { throw .unavailable }
         }
         return reply
       case .categories(let id, let names): change = ["message": id, "categories": names]
@@ -600,6 +602,24 @@
     #expect(try await worker.reader(draft, in: inbox).plainText == "Sent text")
   }
 
+  @Test(.hangLimit) func aLateReadOfADraftIsNotSavedAfterAPartialReadOfTheSentText() async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    try await store.command("unsent")
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let draft = try #require(
+      try await snapshot(inbox).rows.first { $0.message.subject == "Unsent" })
+    await store.raceRead("id,body") {
+      try await store.command("send")
+      try await store.command("denyFiles")
+      #expect(try await worker.reader(draft, in: inbox).plainText == "Sent text")
+    }
+    #expect(try await worker.reader(draft, in: inbox).plainText == "Unsent text")
+    #expect(await store.body(id: draft.message.id, readOnly: true) == nil)
+  }
+
   @Test(.hangLimit) func anUnansweredOpenShowsTheSentTextSavedMeanwhile() async throws {
     let store = try Outlook()
     defer { Task { await store.close() } }
@@ -889,6 +909,56 @@
     #expect(listed.first { $0.message.subject == "Itinerary" }?.preview == "Synthetic body.")
     // Its files stay on the device.
     #expect(await store.body(id: received.message.id, readOnly: true) == copy)
+  }
+
+  @Test(.hangLimit, arguments: ["sendEmpty", "sendFile"])
+  func aDraftSentEmptyIsReadAheadWithoutItsOldText(send: String) async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    try await store.command("unsent")
+    let opener = MailboxWorker(mailbox: store, profile: "personal")
+    let window = try await opener.open(profile: "personal")
+    try await opener.refresh(allowBackfill: { false })
+    let draft = try #require(
+      try await snapshot(window).rows.first { $0.message.subject == "Unsent" })
+    #expect(try await opener.reader(draft, in: window).plainText == "Unsent text")
+    try await store.command(send)
+    try await store.command("returnSent")
+
+    let worker = try await recentWorker(store)
+    let inbox = try await worker.open(profile: "personal")
+    while try await worker.prefetchStep() {}
+    await store.offline()
+    let sent = try #require(
+      try await snapshot(inbox).rows.first { $0.message.id == draft.message.id })
+    await #expect(throws: MailboxFailure.unavailable) { try await worker.reader(sent, in: inbox) }
+  }
+
+  @Test(.hangLimit) func anOpenThatJoinsARefusedReadShowsTheSavedText() async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    try await store.command("unsent")
+    let worker = try await recentWorker(store)
+    let inbox = try await worker.open(profile: "personal")
+    let draft = try #require(
+      try await snapshot(inbox).rows.first { $0.message.subject == "Unsent" })
+    let id = draft.message.id
+    let opener = MailboxWorker(mailbox: store, profile: "personal")
+    let window = try await opener.open(profile: "personal")
+    #expect(try await opener.reader(draft, in: window).plainText == "Unsent text")
+    let open = Mutex<Task<String, any Error>?>(nil)
+    await store.raceRead("messages/\(id)?$select=id,body") {
+      let joining = Task { try await worker.reader(draft, in: inbox).plainText }
+      open.withLock { $0 = joining }
+      try await waitUntil { await worker.opening[id] != nil }
+      throw MailboxFailure.authorizationRequired
+    }
+    await #expect(throws: MailboxFailure.authorizationRequired) {
+      while try await worker.prefetchStep() {}
+    }
+    let reads = await store.bodyReads
+    #expect(try await #require(open.withLock { $0 }).value == "Unsent text")
+    #expect(await store.bodyReads == reads)
   }
 
   @Test(.hangLimit) func graphTextOverTheLimitKeepsItsPreview() async throws {

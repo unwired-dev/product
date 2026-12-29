@@ -786,7 +786,8 @@ Gmail or Microsoft connection. It skips a message that a cached Junk or Trash vi
 that the Inbox history has seen leave: Microsoft's folders are read one after another, so a message
 that moves meanwhile keeps its Inbox row until the next synchronization. An entry in `previews` says that a message was read, also when its
 text equals the provider's preview, so neither a relaunch nor an evicted body causes another
-download. A body that is already saved is used without a request.
+download. A body that is already saved is used without a request, except a Microsoft body that was not
+saved as a sent message, which [is read again](#bounded-message-reads).
 
 A step starts only while nobody waits for a body, and leaves two of the account's four loads free.
 It waits for a free load and for the lane without holding either, so neither a synchronization nor an
