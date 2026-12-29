@@ -227,10 +227,19 @@ struct MailboxPasswordSheet: View {
     .font(.body).foregroundStyle(colors.primary)
     .disabled(busy).interactiveDismissDisabled(busy)
     .padding(MailSpacing.xxl).frame(width: 520)
-    .presentationBackground { colors.panel.overlay(colors.sheetGlassShade) }
+    .presentationBackground {
+      colors.panel.overlay(colors.sheetGlassShade)
+        .overlay(alignment: .top) { glassEdge(from: .top, to: .bottom) }
+        .overlay(alignment: .bottom) { glassEdge(from: .bottom, to: .top) }
+    }
     .defaultFocus($focus, .password)
     // A refused password is typed again.
     .onChange(of: busy) { if !busy { focus = .password } }
+  }
+
+  private func glassEdge(from start: UnitPoint, to end: UnitPoint) -> some View {
+    LinearGradient(colors: [colors.sheetGlassEdge, .clear], startPoint: start, endPoint: end)
+      .frame(height: 8)
   }
 
   private func row<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View
