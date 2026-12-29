@@ -114,7 +114,7 @@ test('incremental Expo generation removes retired synthetic sources', async () =
     const project = IOSConfig.XcodeUtils.getPbxproj(fixture);
     // Random IDs can contain only digits (#4867).
     let id = 0;
-    project.generateUuid = () => String((id += 1)).padStart(24, '1');
+    project.generateUuid = () => `1${String((id += 1)).padStart(23, '0')}`;
     const retired = [
       'PrivateInbox/SyntheticCredential.swift',
       'PrivateInbox/SyntheticRegistration.swift',
