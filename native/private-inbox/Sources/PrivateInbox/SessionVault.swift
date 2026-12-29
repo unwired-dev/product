@@ -219,9 +219,9 @@ import Foundation
     }
   }
 
-  /// Returns the connection that got the permission, or nil when it can read but not send.
+  /// Returns the connection that got the permission, and whether that covers sending.
   public func consent(_ provider: MailProvider, connection: String?, suggest: Bool) async throws
-    -> String?
+    -> (connection: String, sends: Bool)
   {
     let saved = try store.saved()
     guard saved.product != nil, saved.product?.pending != true, saved.accountRemoval == nil,
@@ -231,16 +231,17 @@ import Foundation
     _ = try await store.signInMailbox(connection, suggest: suggest, provider: provider)
     try Task.checkCancellation()
     try await verifyGrant(provider)
-    let authorization = store.mailboxAuthorization
-    let authorized = authorization?.receipt.map(MailboxConnection.id)
+    guard let authorization = store.mailboxAuthorization, let receipt = authorization.receipt
+    else { throw RegistrationError.unavailable }
+    let authorized = MailboxConnection.id(receipt)
     if let connection, authorized != connection { throw RegistrationError.gmailUnavailable }
     try await retryCleanup()
     try Task.checkCancellation()
     try store.storeMailbox()
     // Gmail's one scope covers sending.
-    let sends =
-      provider == .gmail || Self.grants("mail.send", in: authorization?.grant.scopes ?? [])
-    return sends ? authorized : nil
+    return (
+      authorized, provider == .gmail || Self.grants("mail.send", in: authorization.grant.scopes)
+    )
   }
 
   public func verify(_ id: String) async throws {

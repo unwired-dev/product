@@ -326,10 +326,8 @@ extension IMAPLogin {
     suggest: Bool
   ) async throws -> SessionState {
     do {
-      // A permission that still cannot send leaves the refusals of messages unanswered.
-      if let sender = try await vault.consent(provider, connection: connection, suggest: suggest) {
-        refusals.answer(sender)
-      }
+      let granted = try await vault.consent(provider, connection: connection, suggest: suggest)
+      refusals.answer(granted.connection, sends: granted.sends)
     } catch let failure as SessionFailure {
       guard
         !account.mailboxes.contains(where: {

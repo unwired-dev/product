@@ -933,7 +933,16 @@ extension PrivateInboxTests {
 
   // One that can does, also when the person chose the account in Add a Mailbox, although the
   // message waits for the person's retry.
-  microsoft.scopes.insert("https://graph.microsoft.com/Mail.Send")
+  let sending = "https://graph.microsoft.com/Mail.Send"
+  microsoft.scopes.insert(sending)
+  _ = try await session.authorize(.microsoft)
+  #expect(restored.access(try saved()) == .verified)
+
+  // A later permission without sending takes that back.
+  microsoft.scopes.remove(sending)
+  _ = try await session.authorize(.microsoft)
+  #expect(restored.access(try saved()) == .authorizationRequired)
+  microsoft.scopes.insert(sending)
   _ = try await session.authorize(.microsoft)
   #expect(restored.access(try saved()) == .verified)
   #expect(try await restored.outbox.list(profile: "default").map(\.problem) == [.authorization])

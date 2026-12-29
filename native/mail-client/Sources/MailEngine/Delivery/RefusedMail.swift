@@ -32,8 +32,10 @@ import Observation
     answered.formIntersection(messages.map(\.id))
   }
 
-  func answer(_ connection: MailboxScope.Connection.ID) {
-    answered.formUnion(messages.filter { $0.connection == connection }.map(\.id))
+  /// A permission that cannot send answers nothing, and takes back what one before it answered.
+  func answer(_ connection: MailboxScope.Connection.ID, sends: Bool = true) {
+    let ids = messages.filter { $0.connection == connection }.map(\.id)
+    if sends { answered.formUnion(ids) } else { answered.subtract(ids) }
   }
 
   func needsSignIn(_ connection: MailboxScope.Connection) -> Bool {
