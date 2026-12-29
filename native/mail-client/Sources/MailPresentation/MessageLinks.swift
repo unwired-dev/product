@@ -132,12 +132,12 @@ extension EnvironmentValues {
     get { link != nil }
     set { if !newValue { link = nil } }
   }
-  /// Whether the reader still shows the document that the link belongs to.
+  /// Whether the reader still shows the document that the link belongs to, on or near the screen.
   var isCurrent: Bool { link.map { shows($0.rich, of: $0.reader) } ?? false }
 
   // One reader can replace its document, when the images shown together leave more or less room.
   private func shows(_ rich: ReaderBody.Rich, of reader: MessageReader) -> Bool {
-    guard let message, !message.fallback else { return false }
+    guard let message, message.near, !message.fallback else { return false }
     return message.presentation === reader && message.body?.rich?.document == rich.document
   }
 
@@ -185,8 +185,8 @@ extension EnvironmentValues {
             || message?.stale == true || message?.near == false
         }
         for await followed in followed where followed { break }
-        // One that cannot follow, or that left the screen meanwhile, gives up the choice.
-        guard !message.stale, message.near else { return nil }
+        // One that cannot follow gives up the choice.
+        guard !message.stale else { return nil }
       } catch {
         return nil
       }
@@ -246,6 +246,8 @@ extension EnvironmentValues {
           GeometryReader { space in
             if let destination = choice.pointed, pointer != nil, let place {
               let width = space.size.width
+              // In the lower half it goes above, clear of the bars at the bottom.
+              let middle = space.bounds(of: .scrollView(axis: .vertical))?.midY ?? .infinity
               Text(verbatim: destination)
                 .font(.caption2).foregroundStyle(colors.primary)
                 .padding(.horizontal, 9).padding(.vertical, 5)
@@ -253,7 +255,9 @@ extension EnvironmentValues {
                 .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(colors.separator) }
                 .shadow(color: colors.macMenuGlassShadow, radius: 4, y: 2)
                 .visualEffect { tag, proxy in
-                  tag.offset(x: max(0, min(place.x, width - proxy.size.width)), y: place.y + 18)
+                  tag.offset(
+                    x: max(0, min(place.x, width - proxy.size.width)),
+                    y: place.y > middle ? place.y - proxy.size.height - 8 : place.y + 18)
                 }
                 .frame(maxWidth: 400, alignment: .leading)
                 .transition(.opacity.animation(.easeOut(duration: 0.15)))
@@ -261,6 +265,8 @@ extension EnvironmentValues {
           }
           .allowsHitTesting(false)
         }
+        // The Thread's next message would cover it.
+        .zIndex(choice.pointed == nil ? 0 : 1)
     }
   }
 #endif

@@ -1163,7 +1163,7 @@ decides for what cannot be customized in a provided control:
   `#F7F7F7`, against `#242424` and `#DDDDDD`. The Mac's help tag is the
   system's, `#E3E3E3` in Light and `#282828` in Dark, where the frames (2550:268432, 2550:268817)
   show `#F8F8F8` and `#1A1A1A`. iPadOS has no help tag, so the app draws the frames' tag under
-  the pointer ([#4825](https://github.com/unwired-dev/product/issues/4825)).
+  the pointer, or above it in the lower half of the reader ([#4825](https://github.com/unwired-dev/product/issues/4825)).
 - **Error Reporting switches and alert:** the system draws a switch's off track; `tint` colors
   only the on state. Off measures `#BCBCBE` in Light and `#646467` in Dark on iPhone and iPad,
   and `#D9D9D9` and `#414141` on the Mac, where the frames (386:139385, 386:55705, 386:133907)

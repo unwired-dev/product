@@ -1412,8 +1412,13 @@
       try await waitUntil { message.readings == 1 }
       let rich = try #require(message.body?.rich)
 
+      // The message can leave the screen while the link is checked.
+      await gmail.beforeRead { await MainActor.run { model.approach(message, to: .away) } }
+      #expect(await message.links.inspect(0, in: rich) == nil)
+      #expect(!message.near && message.presentation != nil)
+      await gmail.beforeRead(nil)
+
       // Away from the screen the message keeps its old reader, and follows no change.
-      model.approach(message, to: .away)
       let row = message.row.readerRevision
       await gmail.change(["4"], to: ["INBOX"], event: "messagesAdded")
       try await worker.refresh()
