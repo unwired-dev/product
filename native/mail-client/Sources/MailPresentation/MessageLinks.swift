@@ -137,7 +137,7 @@ extension EnvironmentValues {
   @ObservationIgnored private var pointing: Task<Void, Never>?
   /// How often the message left the screen. A link chosen before must not open once it is back.
   private var departures = 0
-  /// How long a chosen link may take, with every wait and check. It must not open much later.
+  /// How long a chosen link may take, with every wait and check. It must not open later.
   @ObservationIgnored var patience = Duration.seconds(10)
   /// Where the link under the pointer leads.
   private(set) var pointed: String?
@@ -165,16 +165,18 @@ extension EnvironmentValues {
     #if os(macOS)
       window = images.window
     #endif
-    replaceChoice {
+    replaceChoice { deadline in
       var displayed = await images.displayed()
       while let checked = displayed {
-        guard let inspection = await self.inspect(index, in: rich, displaying: checked),
+        guard
+          let inspection = await self.inspect(index, in: rich, displaying: checked, by: deadline),
           !Task.isCancelled, self.shows(rich, of: reader)
         else { return }
         // An image that loads during the check takes its description out of the link's text.
         displayed = await images.displayed()
         guard !Task.isCancelled, self.shows(rich, of: reader) else { return }
         guard displayed == checked else { continue }
+        guard .now < deadline else { return }
         if !inspection.warnings.isEmpty {
           self.link = Link(index: index, rich: rich, reader: reader, inspection: inspection)
         } else if let url = URL(string: inspection.destination) {
@@ -185,9 +187,29 @@ extension EnvironmentValues {
     }
   }
 
-  /// What a link leads to, while this device may still show the message.
+  /// What a link leads to, while this device may still show the message. A check outside a choice has
+  /// its own `deadline`, just as far away.
   public func inspect(
-    _ index: Int, in rich: ReaderBody.Rich, displaying images: Set<Int> = []
+    _ index: Int, in rich: ReaderBody.Rich, displaying images: Set<Int> = [],
+    by deadline: ContinuousClock.Instant? = nil
+  ) async -> LinkInspection? {
+    let deadline = deadline ?? .now + patience
+    let checking = Task { await check(index, in: rich, displaying: images) }
+    let limit = Task {
+      try? await Task.sleep(until: deadline)
+      checking.cancel()
+    }
+    defer { limit.cancel() }
+    let inspection = await withTaskCancellationHandler {
+      await checking.value
+    } onCancel: {
+      checking.cancel()
+    }
+    return .now < deadline ? inspection : nil
+  }
+
+  private func check(
+    _ index: Int, in rich: ReaderBody.Rich, displaying images: Set<Int>
   ) async -> LinkInspection? {
     guard let message, let reader = message.presentation else { return nil }
     let departure = departures
@@ -260,22 +282,21 @@ extension EnvironmentValues {
   private func act(
     on index: Int, in rich: ReaderBody.Rich, _ action: @escaping @MainActor (String) -> Void
   ) {
-    replaceChoice {
-      guard let destination = await self.inspect(index, in: rich)?.destination, !Task.isCancelled
+    replaceChoice { deadline in
+      guard let destination = await self.inspect(index, in: rich, by: deadline)?.destination,
+        !Task.isCancelled, .now < deadline
       else { return }
       action(destination)
     }
   }
 
-  private func replaceChoice(with work: @escaping @MainActor () async -> Void) {
+  private func replaceChoice(
+    with work: @escaping @MainActor (_ deadline: ContinuousClock.Instant) async -> Void
+  ) {
     model?.choosingLink?.cancel()
-    let choice = Task(operation: work)
-    choosing = choice
-    model?.choosingLink = choice
-    Task { [patience] in
-      try? await Task.sleep(for: patience)
-      choice.cancel()
-    }
+    let deadline = ContinuousClock.now + patience
+    choosing = Task { await work(deadline) }
+    model?.choosingLink = choosing
   }
 }
 

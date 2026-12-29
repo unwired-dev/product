@@ -1366,9 +1366,9 @@
     }
 
     // The commit is saved, and then published or not, only after the link started to wait for it.
-    // A late one is published once the link gave up.
+    // A late one is published once the link gave up. An unread one never brings the message along.
     enum Commit: CaseIterable {
-      case saved, late, failed, overtaken, afterLapse, goingOffline, neverSettling, duringChecks
+      case saved, late, stalled, failed, overtaken, afterLapse, goingOffline, unread, duringChecks
     }
     @Test(.hangLimit, arguments: Commit.allCases)
     @MainActor func aLinkChosenDuringACommitWaitsForItsMessageToFollow(commit: Commit) async throws
@@ -1402,8 +1402,9 @@
         await gmail.failReads(false)
       }
       await gmail.change(["4"], to: ["INBOX"], event: "messagesAdded")
-      let opens = ![.late, .failed, .neverSettling].contains(commit)
-      message.links.patience = opens ? .seconds(120) : .seconds(1)
+      let opens = ![.late, .stalled, .failed, .unread].contains(commit)
+      let outlasted = [.late, .stalled, .unread].contains(commit)
+      message.links.patience = outlasted ? .seconds(1) : .seconds(120)
       let opened = Mutex([String]())
       let proceed = { @MainActor @Sendable in
         message.links.proceed(
@@ -1414,6 +1415,7 @@
           })
       }
       let overtaken = Mutex(0)
+      let held = Mutex(false)
       let choose = { @Sendable in
         await proceed()
         try? await waitUntil { await !worker.awaitingCommit.isEmpty }
@@ -1424,14 +1426,25 @@
         try await worker.refresh()
       case .late:
         await gmail.beforeCommitReply {
-          await choose()
-          try? await waitUntil { await message.links.choosing?.isCancelled == true }
+          await proceed()
+          await message.links.choosing?.value
         }
         try await worker.refresh()
         try await waitUntil { message.readings == 2 }
-      case .goingOffline, .neverSettling:
+      case .stalled:
+        // The checked link reaches a main thread that stays busy until the limit has passed.
+        await gmail.duringLocalReads {
+          await withCheckedContinuation { busy in
+            Task { @MainActor in
+              busy.resume()
+              usleep(1_000_000)
+            }
+          }
+        }
+        proceed()
+      case .goingOffline:
         // The new list reads the Thread. Every second read checks that nothing changed meanwhile. The
-        // first five of them find that the mailbox went offline or online, or all of them do.
+        // first five of them find that the mailbox went offline or online.
         await gmail.beforeCommitReply(choose)
         let listed = model.snapshot?.coverage.first?.revision
         let reads = Mutex(0)
@@ -1442,11 +1455,26 @@
             count += 1
             return count
           }
-          if read <= 10 || commit == .neverSettling, read.isMultiple(of: 2) {
-            await gmail.useCache(read % 4 == 2)
-          }
+          if read <= 10, read.isMultiple(of: 2) { await gmail.useCache(read % 4 == 2) }
         }
         try await worker.update { @Sendable _ in }
+      case .unread:
+        // The new list's read of the Thread is under way before the link is chosen, and outlasts it.
+        let listed = model.snapshot?.coverage.first?.revision
+        await gmail.beforeRead {
+          guard await MainActor.run(body: { model.snapshot?.coverage.first?.revision != listed })
+          else { return }
+          let reading = held.withLock { reading in
+            defer { reading = true }
+            return reading
+          }
+          if !reading { try? await waitUntil { !held.withLock(\.self) } }
+        }
+        try await worker.update { @Sendable _ in }
+        try await waitUntil { held.withLock(\.self) }
+        // The menu of a long press checks the link without a choice.
+        #expect(await message.links.inspect(0, in: rich) == nil)
+        proceed()
       case .duringChecks:
         // Each of the first five checks is overtaken by another commit.
         let checks = Mutex(0)
@@ -1484,6 +1512,7 @@
         #expect(message.readings == (opens || commit == .late ? 2 : 1))
       }
       await gmail.beforeRead(nil)
+      held.withLock { $0 = false }
       await gmail.duringLocalReads(nil)
     }
 
