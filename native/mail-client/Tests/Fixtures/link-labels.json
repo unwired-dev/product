@@ -271,6 +271,21 @@
   },
   {
     "href": "https://shop.example/",
+    "label": "Visit ➡️bank.example",
+    "differs": true
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "1️⃣bank.example",
+    "differs": true
+  },
+  {
+    "href": "https://bank.example/",
+    "label": "1️⃣bank.example",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
     "label": "Open \"bank.example\"",
     "differs": true
   },
