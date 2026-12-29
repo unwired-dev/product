@@ -517,7 +517,7 @@ public actor SearchCoordinator {
 
   package func presentation(
     _ id: MailboxProjection.ID, refreshing previous: MessageReader? = nil,
-    actions: Bool = true, calendar: String? = nil, retrying: Bool = false,
+    actions: Bool = true, calendar: String? = nil, keeping text: ReaderBody? = nil,
     transfer: @escaping @Sendable () -> any RemoteImages
   )
     async throws -> MessageReader
@@ -539,7 +539,7 @@ public actor SearchCoordinator {
     }
     return try await read(id) { worker, row, inbox in
       try await worker.presentation(
-        row, in: inbox, actions: actions, calendar: calendar, retrying: retrying,
+        row, in: inbox, actions: actions, calendar: calendar, keeping: text,
         transfer: transfer)
     }
   }
@@ -559,13 +559,13 @@ public actor SearchCoordinator {
   /// Opens a message that `companions` read, or follows it to its row there.
   package func presentation(
     _ row: MailboxProjection.Row, refreshing previous: MessageReader? = nil,
-    actions: Bool = true, calendar: String? = nil, retrying: Bool = false,
+    actions: Bool = true, calendar: String? = nil, keeping text: ReaderBody? = nil,
     transfer: @escaping @Sendable () -> any RemoteImages
   ) async throws -> MessageReader {
     try await read(row) { worker, row, inbox in
       guard let previous else {
         return try await worker.presentation(
-          row, in: inbox, actions: actions, calendar: calendar, retrying: retrying,
+          row, in: inbox, actions: actions, calendar: calendar, keeping: text,
           transfer: transfer)
       }
       try await previous.follow(row, in: inbox)

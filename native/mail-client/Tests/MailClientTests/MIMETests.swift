@@ -443,7 +443,8 @@ func gmailShowsTheInvitationBesideAnOlderIncompleteCopy(known: Bool) async throw
   #expect(reader.invitation?.uid == "project" && reader.invitation?.cancelled == known)
 }
 
-// #4732: Try Again loads the invitation, but still not the files beside it.
+// #4732: Try Again loads the invitation, but still not the files beside it. The text stays, also
+// when the message now has an HTML one.
 @Test(.hangLimit) @MainActor func anInvitationComesBesideFilesThatAreStillMissing() async throws {
   let store = Gmail(count: 1)
   let worker = await store.worker()
@@ -453,10 +454,10 @@ func gmailShowsTheInvitationBesideAnOlderIncompleteCopy(known: Bool) async throw
     "DTSTART:20261103T120000Z", "ORGANIZER:mailto:pat@example.org",
     "ATTENDEE:mailto:from@example.org", "END:VEVENT", "END:VCALENDAR",
   ].joined(separator: "\r\n")
-  func message(_ calendar: String) -> String {
+  func message(_ calendar: String, html: String = "") -> String {
     """
     {"id":"1","threadId":"1","payload":{"mimeType":"multipart/mixed","parts":[
-      {"mimeType":"text/plain","body":{"size":2,"data":"SGk"}},
+      {"mimeType":"text/plain","body":{"size":2,"data":"SGk"}},\(html)
       {"mimeType":"application/pdf","filename":"plan.pdf"},
       {"mimeType":"text/calendar","body":{"size":\(event.utf8.count),\(calendar)}}
     ]}}
@@ -473,10 +474,17 @@ func gmailShowsTheInvitationBesideAnOlderIncompleteCopy(known: Bool) async throw
   try await waitUntil { open.presentation != nil }
   let first = open.presentation
   #expect(model.attachmentFailure(of: open) == .unavailable && first?.invitation == nil)
-  await store.supplyMessage(message(#""data":"\#(Data(event.utf8).base64EncodedString())""#))
+  let preview = await worker.readerPreview("1")
+  let html = Data("<p>Another text</p>".utf8).base64EncodedString()
+  await store.supplyMessage(
+    message(
+      #""data":"\#(Data(event.utf8).base64EncodedString())""#,
+      html: #"{"mimeType":"text/html","body":{"size":19,"data":"\#(html)"}},"#))
   model.loadAttachments(of: open)
   try await waitUntil { !open.loadingAttachments }
   #expect(open.presentation?.invitation?.uid == "project")
+  #expect(open.body?.rich == nil && open.presentation?.body.rich == nil)
+  #expect(await worker.readerPreview("1") == preview)
   #expect(model.attachmentFailure(of: open) == .unavailable && open.body?.plainText == "Hi")
   // Nothing new came, so the reader stays.
   let second = open.presentation

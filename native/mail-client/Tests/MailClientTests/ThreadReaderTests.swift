@@ -1063,18 +1063,18 @@
 
     // Following the mailbox after a failed Try Again can fail too. Its actions go, but the text and
     // Try Again stay, and the next answer brings the actions back even without the files.
-    // A retry without the files does not replace it by another text either.
-    // An HTML alternative that only the retry brings is another text, also beside the same plain one.
+    // A retry without the files brings no other text either: not another document, not the first
+    // one, and not another plain text while the reader shows that because a layout failed.
     @Test(
       .hangLimit,
       arguments: [
         (nil, nil), (nil, #""html":"<p>Another text</p>""#),
         (#""text":"Hi""#, #""text":"Hi","html":"<p>Another text</p>""#),
+        (#""html":"<p>Hi</p>""#, #""text":"Another text","html":"<p>Hi</p>""#),
       ] as [(String?, String?)])
     @MainActor func theTextStaysWhenItsReaderCannotFollow(saved: String?, retried: String?)
       async throws
     {
-      let differs = retried != nil
       let gmail = Gmail(count: 1)
       func cache(_ content: String) async throws {
         try await gmail.cache(
@@ -1099,14 +1099,15 @@
       model.load(open)
       await open.reading?.value
       #expect(open.presentation == nil)
-      #expect((open.body?.rich == nil) == (saved != nil) && !open.failed)
+      #expect(open.body != nil && !open.failed)
       #expect(model.attachmentFailure(of: open) == .unavailable)
       await gmail.beforeRead(nil)
-      let text = open.body?.preview
+      let text = open.body?.plainText, document = open.body?.rich?.document
       if let retried { try await cache(retried) }
       model.loadAttachments(of: open)
       try await waitUntil { !open.loadingAttachments }
-      #expect((open.presentation == nil) == differs && open.body?.preview == text)
+      #expect(open.presentation != nil && open.presentation?.body.plainText == text)
+      #expect(open.body?.plainText == text && open.body?.rich?.document == document)
       #expect(model.attachmentFailure(of: open) == .unavailable)
       await gmail.failRequests(nil)
       model.loadAttachments(of: open)

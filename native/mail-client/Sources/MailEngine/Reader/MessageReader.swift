@@ -218,15 +218,17 @@ public actor MessageReader {
 
   static func open(
     _ message: IMAPMessageID, from source: any MessageSource, context: Context? = nil,
-    transfer: @escaping @Sendable () -> any RemoteImages,
+    keeping text: ReaderBody? = nil, transfer: @escaping @Sendable () -> any RemoteImages,
     validate: @escaping @Sendable () async throws -> Void
   ) async throws -> MessageReader {
     let mime = try await read(message, from: source)
     // A file that cannot be decoded leaves the list missing beside the text.
     let files: [ReceivedAttachment]?
     do { files = try mime.attachments() } catch is MIMEFailure { files = nil }
-    let reader = try await MessageReader(
-      body: mime.presentation(), sender: mime.sender, attachments: files,
+    let kept = files == nil ? text : nil
+    let body = if let kept { kept } else { try await mime.presentation() }
+    let reader = MessageReader(
+      body: body, sender: mime.sender, attachments: files,
       attachmentFailure: files == nil ? .unavailable : nil,
       downloads: Downloads(store: source) { descriptor in
         let mime = try await Self.read(message, from: source)

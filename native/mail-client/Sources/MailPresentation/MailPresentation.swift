@@ -738,23 +738,22 @@ import Observation
       do {
         if let transfer = self?.transfer {
           let followed = rereads ? nil : previous
+          let kept = rereads ? message.full : nil
           let actions = self?.readiesResponses == true
           let result =
             opened
             ? try await window.presentation(
               message.id, refreshing: followed, actions: actions, calendar: previous?.calendar,
-              retrying: rereads, transfer: transfer)
+              keeping: kept, transfer: transfer)
             : try await window.presentation(
               message.row, refreshing: followed, actions: actions, calendar: previous?.calendar,
-              retrying: rereads, transfer: transfer)
+              keeping: kept, transfer: transfer)
           guard !Task.isCancelled else {
             if result !== previous { await result.close() }
             return
           }
-          // Without its files, another text does not replace the one on the screen, also when that
-          // one no longer has a reader.
-          if rereads, previous != nil || message.shows(anotherTextThan: result.body),
-            !result.answersRetry(showing: previous?.calendar),
+          // Without the files or another invitation, the reader on the screen stays.
+          if rereads, let previous, !result.answersRetry(showing: previous.calendar),
             let failure = result.attachmentListFailure
           {
             await result.close()
@@ -1414,7 +1413,7 @@ import Observation
   @ObservationIgnored fileprivate var turn: Turn?
   fileprivate enum Turn { case waiting, reading }
   // The body with every inline image, and what the images shown reserved.
-  @ObservationIgnored private var full: ReaderBody?
+  @ObservationIgnored fileprivate var full: ReaderBody?
   @ObservationIgnored private var reserved = [Int: ReaderImage]()
   // The addresses that the permission is for. They stay while the body is away.
   @ObservationIgnored private var remoteImages = [String]()
@@ -1479,16 +1478,6 @@ import Observation
     full = body
     if fallback { self.body = body } else { admit(within: budget, only: shown) }
     waits = shown != nil && heldBack
-  }
-
-  fileprivate func shows(anotherTextThan body: ReaderBody) -> Bool {
-    guard let full else { return false }
-    switch (full.rich, body.rich) {
-    case (let shown?, let rich?): return !shown.matches(rich)
-    case (nil, nil): return full.plainText != body.plainText
-    // The plain alternative can say something else than the document.
-    default: return true
-    }
   }
 
   fileprivate func admit(within budget: SharedImageBudget, only shown: [Int: String]? = nil) {
