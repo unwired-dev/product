@@ -2,7 +2,6 @@
 const base = 36;
 const tMin = 1;
 const tMax = 26;
-const maxCodePoint = 1_114_111;
 const adapt = (delta: number, points: number, first: boolean) => {
   let scaled = first ? Math.floor(delta / 700) : Math.floor(delta / 2);
   scaled += Math.floor(scaled / points);
@@ -21,6 +20,9 @@ const digit = (character: string) => {
   }
   return code >= 48 && code <= 57 ? code - 22 : base;
 };
+// Whether a code point is a character: in Unicode's range, and not half of a surrogate pair.
+const isCharacter = (code: number) =>
+  code <= 1_114_111 && (code < 55_296 || code > 57_343);
 // The Unicode form of the Punycode after a label's `xn--`, or undefined when it does not decode.
 export const decodePunycode = (input: string) => {
   const delimiter = Math.max(0, input.lastIndexOf('-'));
@@ -48,7 +50,7 @@ export const decodePunycode = (input: string) => {
     bias = adapt(index - old, output.length + 1, old === 0);
     code += Math.floor(index / (output.length + 1));
     index %= output.length + 1;
-    if (code > maxCodePoint || (code >= 0xd8_00 && code <= 0xdf_ff)) {
+    if (!isCharacter(code)) {
       return undefined;
     }
     output.splice(index, 0, code);
