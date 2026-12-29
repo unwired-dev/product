@@ -851,11 +851,17 @@ func aResponseEndsWhenMissingFilesLoadMeanwhile(remote: Bool, sent: Bool) async 
   // The card stays, and reading the record through the new reader changes nothing on it.
   let refreshing = Task { await response.refresh(reader: next, in: scene) }
   defer { refreshing.cancel() }
-  try await Task.sleep(for: .milliseconds(100))
   if sent {
     guard case .sent = status else { Issue.record("The confirmation is missing"); return }
+    // A card that began with another status shows that the new reader's read arrives.
+    let card = InvitationResponse(status: .unanswered)
+    let reading = Task { await card.refresh(reader: next, in: scene) }
+    defer { reading.cancel() }
+    try await waitUntil { card.status == status }
     #expect(response.status == status && response.failure == nil)
   } else {
+    // A refused response keeps its outcome, so nothing changes.
+    try await Task.sleep(for: .milliseconds(100))
     #expect(status == .unanswered && response.failure == .refused && response.choice == .accepted)
   }
   inbox.select(nil)

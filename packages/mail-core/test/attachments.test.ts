@@ -203,9 +203,9 @@ describe('received attachments', () => {
     second();
   });
 
-  it('knows the files of a message whose inline image has no body', () => {
+  it('does not know the files of a message whose named inline image has no body', () => {
     expect.hasAssertions();
-    const payload = (disposition: string) => ({
+    const payload = (mimeType: string, body?: { size: number }) => ({
       mimeType: 'multipart/related',
       parts: [
         {
@@ -213,17 +213,20 @@ describe('received attachments', () => {
           body: { size: 24, data: 'PGltZyBzcmM9ImNpZDpsb2dvIj4' },
         },
         {
-          mimeType: 'image/png',
+          mimeType,
           filename: 'logo.png',
           headers: [
             { name: 'Content-ID', value: '<logo>' },
-            { name: 'Content-Disposition', value: disposition },
+            { name: 'Content-Type', value: 'image/png' },
           ],
+          body,
         },
       ],
     });
-    expect(missesAttachments(payload('inline'))).toBe(false);
-    expect(missesAttachments(payload('attachment'))).toBe(true);
+    expect(missesAttachments(payload('image/png', { size: 3 }))).toBe(false);
+    expect(missesAttachments(payload('image/png'))).toBe(true);
+    // The Swift apps take an image with contradictory types for a file.
+    expect(missesAttachments(payload('application/octet-stream'))).toBe(true);
   });
 
   it('lists names, sizes and availability without downloading, then downloads, opens, shares and cleans up', async () => {
