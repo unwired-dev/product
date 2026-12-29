@@ -79,10 +79,9 @@ extension GraphReader {
     return try await bytes(message, file: file, limit: 25 * 1024 * 1024)
   }
 
-  /// `known` is an earlier calendar of the message, for a read that cannot load it.
-  func body(
-    _ id: String, admission: BodyAdmission?, preserveCompleteBody: Bool, known: String?
-  ) async throws -> ReaderContent {
+  func body(_ id: String, admission: BodyAdmission?, preserveCompleteBody: Bool) async throws
+    -> ReaderContent
+  {
     let url =
       Self.root
       + "messages/\(id)?$select=id,body,hasAttachments,internetMessageId,internetMessageHeaders"
@@ -109,14 +108,13 @@ extension GraphReader {
       }.mapValues { $0.map(\.value) })
     if let id = message.internetMessageId, id.utf8.count <= 998 { headers.messageId = id }
     var calendar: String?
-    let limit = 4 * 1024 * 1024
-    let meeting = ["#microsoft.graph.eventMessageRequest", "#microsoft.graph.eventMessage"]
-      .contains(message.type)
-    // Without its files, a meeting can be too large for `known` to be its own.
-    var calendarFailed = failure != nil && !meeting
+    var calendarFailed = false
     if failure == nil {
       do {
-        if meeting {
+        let limit = 4 * 1024 * 1024
+        if ["#microsoft.graph.eventMessageRequest", "#microsoft.graph.eventMessage"].contains(
+          message.type)
+        {
           if metadata.reduce(0, { $0 + min($1.size, limit + 1) }) <= limit {
             let reply = try await request(.read(Self.root + "messages/\(id)/$value"))
             guard reply.status == 200 else { throw MailboxFailure.unavailable }
@@ -185,8 +183,6 @@ extension GraphReader {
         images: resolved, attachments: attachments, calendar: calendar, headers: headers)
       try await admission.save(cached, in: store)
     }
-    return (
-      rendered, listed ? attachments : nil, failure, calendarFailed ? known : calendar, headers
-    )
+    return (rendered, listed ? attachments : nil, failure, calendar, headers)
   }
 }

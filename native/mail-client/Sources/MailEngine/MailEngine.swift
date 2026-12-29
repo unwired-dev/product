@@ -292,8 +292,7 @@ extension MailboxWorker {
     do {
       let result = try await BodyReads.shared.load(scope) {
         try await graph.body(
-          id, admission: access.admission, preserveCompleteBody: complete,
-          known: calendar ?? shown)
+          id, admission: access.admission, preserveCompleteBody: complete)
       }
       guard try await !bodyAccess(row, in: inbox).cacheOnly else {
         throw MailboxFailure.invalidated
@@ -310,7 +309,7 @@ extension MailboxWorker {
 
   /// `actions` also asks the provider for the addressing of a response that an older saved body
   /// lacks. Without it, a complete saved body opens at once. `shown` is the calendar of the
-  /// invitation on the screen, which stays if this read cannot load it.
+  /// invitation on the screen, which stays if a Gmail read cannot load it.
   public func presentation(
     _ row: Row, in inbox: Inbox, actions: Bool = true, calendar shown: String? = nil,
     transfer: @escaping @Sendable () -> any RemoteImages

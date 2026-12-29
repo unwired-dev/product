@@ -512,8 +512,10 @@ the provider refuses or throttles the list. The text stays readable, and a
 notice in the reader says that the attachments could not be loaded. Try Again
 reads the list while the text and its reader stay. The reader that brings the
 list then takes over: what the first one still does, such as sending a response
-to an invitation, ends as usual. An invitation on the screen stays if that read
-could not load it, but not if the read found that it is not the message's own.
+to an invitation, ends as usual. A Gmail invitation on the screen stays if that
+read could not load it, but not if the read found that it is not the message's
+own. An Outlook read that could not load the invitation shows none, because the
+[saved one can belong to another file](../invitation-responses.md).
 A read that finds an invitation takes over even while the files are missing.
 When the mailbox needs a
 sign-in or a password, the notice on iPhone and iPad opens it; the Mac app has

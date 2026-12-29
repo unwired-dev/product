@@ -522,9 +522,9 @@
     #expect(await store.bodyReads == 2)
   }
 
-  // #4732: the files load, but the invitation that is known does not load again.
-  @Test(.hangLimit, arguments: [false, true])
-  func graphKeepsAKnownInvitationBesideFilesThatLoad(evicted: Bool) async throws {
+  // #4732: another client can save an empty list beside the invitation of an inline file, so a
+  // read whose own calendar fails shows none.
+  @Test(.hangLimit) func graphShowsNoSavedInvitationWhenItsReadFails() async throws {
     let store = try Outlook()
     defer { Task { await store.close() } }
     try await store.command("bodies")
@@ -533,24 +533,16 @@
     try await worker.refresh(allowBackfill: { false })
     let row = try #require(try await snapshot(inbox).rows.first { $0.message.subject == "Meeting" })
     let id = row.message.id
-    let known = try await worker.presentation(row, in: inbox) { NoImages() }.calendar
-    if evicted {
-      await store.evictBodies()
-    } else {
-      let saved = try #require(await store.body(id: id, readOnly: true))
-      var older = try #require(
-        try JSONSerialization.jsonObject(with: Data(saved.utf8)) as? [String: Any])
-      older.removeValue(forKey: "headers")
-      try await store.cache(
-        String(decoding: JSONSerialization.data(withJSONObject: older), as: UTF8.self), id: id,
-        protectedIDs: [], revision: store.read().revision)
-    }
+    let other = try await worker.presentation(row, in: inbox) { NoImages() }.calendar
+    let older = CachedBody(
+      version: 2, id: id, text: "Join us", html: nil, excluded: nil, images: nil, attachments: [],
+      calendar: other, headers: nil)
+    try await store.cache(
+      String(decoding: JSONEncoder().encode(older), as: UTF8.self), id: id, protectedIDs: [],
+      revision: store.read().revision)
     await store.raceRead("/$value") { throw MailboxFailure.unavailable }
-    let reader = try await worker.presentation(
-      row, in: inbox, calendar: evicted ? known : nil
-    ) { NoImages() }
-    #expect(reader.attachments.count == 1 && reader.attachmentListFailure == nil)
-    #expect(reader.invitation?.uid == "project")
+    let reader = try await worker.presentation(row, in: inbox, calendar: other) { NoImages() }
+    #expect(reader.attachments.count == 1 && reader.invitation == nil)
   }
 
   // #4732: other clients can have saved an invitation that is not the message's own. It never
