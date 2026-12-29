@@ -1508,16 +1508,17 @@ Proceed. Copy and Proceed recheck current access before revealing the destinatio
 Displayed web addresses with an explicit HTTP or HTTPS scheme, bare domains,
 dotted-quad IPv4 addresses and bracketed IPv6 addresses participate in the host
 comparison, including an optional port, path, query or fragment. Each address in
-a longer label participates, so "Open bank.example" that leads to another site is
-flagged like "bank.example". Without a scheme or `www.`, these are wording rather
-than addresses:
+a longer label participates, so "Open bank.example" on a web link to another site
+is flagged like "bank.example". A `mailto:` or `tel:` link has no host to compare.
+Without a scheme or `www.`, these are wording rather than addresses:
 
 - An email address, or a file path, as in "src/main.rs" or "./main.rs".
 - A name that ends in a common file extension, as in "report.pdf".
 - Beside other words, a name whose file extension is also a top-level domain
   (`java`, `md`, `mov`, `py`, `sh` or `zip`), as in "Download photos.zip". On its own,
   "bank.zip" is an address and is flagged, by the owner's decision of 29 December
-  2026 in [#4866](https://github.com/unwired-dev/product/pull/4866).
+  2026 in [#4866](https://github.com/unwired-dev/product/pull/4866). Punctuation is
+  not a word, so "(bank.zip)" is flagged too.
 - Beside other words, a dotted number without a path, which can be a version, and
   a capital after the dot of a lowercase word, as in "today.Open" or "Dr.Novak".
 

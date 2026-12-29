@@ -231,6 +231,36 @@
   },
   {
     "href": "https://shop.example/",
+    "label": "(bank.zip)",
+    "differs": true
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "bank.zip?",
+    "differs": true
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "“Bank.Example”",
+    "differs": true
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "(Download photos.zip?)",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Write to \"first.last name\"@bank.example",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Open \"bank.example\"",
+    "differs": true
+  },
+  {
+    "href": "https://shop.example/",
     "label": "Changed ./main.rs and /etc/main.rs",
     "differs": false
   },

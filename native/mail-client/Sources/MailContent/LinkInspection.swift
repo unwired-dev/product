@@ -47,14 +47,18 @@ private func labelAddresses(_ text: String) -> [String] {
   let visible = text.unicodeScalars.filter { $0.properties.generalCategory != .format }
   let label = String(String.UnicodeScalarView(visible))
     .trimmingCharacters(in: .whitespacesAndNewlines)
-  // The last alternatives pass over other runs of text, such as an email address or a file path.
+  // The other alternatives pass over other runs of text, such as an email address or a file path.
   let address =
-    #/(?i)(?<full>https?:[\/\\]{2}(?:(?:[^\s\/\\?\#]*@)?\[[0-9a-f:.]+\](?::[0-9]+)?(?:[\/\\?\#]\S*)?|\S*[\p{L}\p{M}\p{N}\/\\]))|(?<host>(?:[\p{L}\p{N}\-]+\.)+(?:\p{L}{2,}|xn--[0-9a-z\-]+)|[0-9]{1,3}(?:\.[0-9]{1,3}){3}|\[(?=[0-9a-f:.]*::|(?:[0-9a-f]*:){6})[0-9a-f:.]+\])(?!\.?[\p{L}\p{M}\p{N}@_\-]|[!$%&'’*+=\^`{|}~][^\s@]{0,64}@)(?<tail>(?::[0-9]+)?(?:[\/\\]\S*|[?\#]\S+)?)|[\/\\]{2,}|\.{0,2}[\/\\]\S*|[\p{L}\p{M}\p{N}@_+%\-][\p{L}\p{M}\p{N}@._+%&'’\-]*(?:[\/\\]\S*)?/#
+    #/(?i)(?<full>https?:[\/\\]{2}(?:(?:[^\s\/\\?\#]*@)?\[[0-9a-f:.]+\](?::[0-9]+)?(?:[\/\\?\#]\S*)?|\S*[\p{L}\p{M}\p{N}\/\\]))|"[^"]{1,64}"@[\p{L}\p{M}\p{N}.\-]+|(?<host>(?:[\p{L}\p{N}\-]+\.)+(?:\p{L}{2,}|xn--[0-9a-z\-]+)|[0-9]{1,3}(?:\.[0-9]{1,3}){3}|\[(?=[0-9a-f:.]*::|(?:[0-9a-f]*:){6})[0-9a-f:.]+\])(?!\.?[\p{L}\p{M}\p{N}@_\-]|[!$%&'’*+=\^`{|}~][^\s@]{0,64}@)(?<tail>(?::[0-9]+)?(?:[\/\\]\S*|[?\#]\S+)?)|[\/\\]{2,}|\.{0,2}[\/\\]\S*|[\p{L}\p{M}\p{N}@_+%\-][\p{L}\p{M}\p{N}@._+%&'’\-]*(?:[\/\\]\S*)?/#
     .matchingSemantics(.unicodeScalar)
-  return label.matches(of: address).compactMap { match in
+  // Punctuation around an address, as in "(bank.zip)", is not another word.
+  let words = label.matches(of: address).filter {
+    $0.output.0.unicodeScalars.contains(where: CharacterSet.alphanumerics.contains)
+  }
+  return words.compactMap { match in
     if let full = match.full { return String(full) }
     guard let host = match.host, let tail = match.tail,
-      !isWording(host, tail: tail, alone: match.range == label.startIndex..<label.endIndex)
+      !isWording(host, tail: tail, alone: words.count == 1)
     else { return nil }
     return "https://\(host)\(tail)"
   }

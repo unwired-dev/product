@@ -62,11 +62,11 @@ const site = (host: string) => host.replace(/^www\./u, '');
 
 // The addresses in a link's label. An address has a scheme, or is a bare domain whose final label
 // is letters or punycode (xn--), an IPv4 address or a bracketed IPv6 address, with an optional
-// port and path. The last alternatives pass over other runs of text, such as an email address or a
+// port and path. The other alternatives pass over other runs of text, such as an email address or a
 // file path, so that no part of one reads as an address, but not over the domain after a "//".
 // LinkInspection.swift has the same rule.
 const labelAddress =
-  /(?<full>https?:[/\\]{2}(?:(?:[^\s/\\?#]*@)?\[[\da-f:.]+\](?::\d+)?(?:[/\\?#]\S*)?|\S*[\p{L}\p{M}\p{N}/\\]))|(?<host>(?:[\p{L}\p{N}-]+\.)+(?:\p{L}{2,}|xn--[\da-z-]+)|\d{1,3}(?:\.\d{1,3}){3}|\[(?=[\da-f:.]*::|(?:[\da-f]*:){6})[\da-f:.]+\])(?!\.?[\p{L}\p{M}\p{N}@_-]|[!$%&'’*+=^`{|}~][^\s@]{0,64}@)(?<tail>(?::\d+)?(?:[/\\]\S*|[?#]\S+)?)|[/\\]{2,}|\.{0,2}[/\\]\S*|[\p{L}\p{M}\p{N}@_+%-][\p{L}\p{M}\p{N}@._+%&'’-]*(?:[/\\]\S*)?/giu;
+  /(?<full>https?:[/\\]{2}(?:(?:[^\s/\\?#]*@)?\[[\da-f:.]+\](?::\d+)?(?:[/\\?#]\S*)?|\S*[\p{L}\p{M}\p{N}/\\]))|"[^"]{1,64}"@[\p{L}\p{M}\p{N}.-]+|(?<host>(?:[\p{L}\p{N}-]+\.)+(?:\p{L}{2,}|xn--[\da-z-]+)|\d{1,3}(?:\.\d{1,3}){3}|\[(?=[\da-f:.]*::|(?:[\da-f]*:){6})[\da-f:.]+\])(?!\.?[\p{L}\p{M}\p{N}@_-]|[!$%&'’*+=^`{|}~][^\s@]{0,64}@)(?<tail>(?::\d+)?(?:[/\\]\S*|[?#]\S+)?)|[/\\]{2,}|\.{0,2}[/\\]\S*|[\p{L}\p{M}\p{N}@_+%-][\p{L}\p{M}\p{N}@._+%&'’-]*(?:[/\\]\S*)?/giu;
 
 const fileName =
   /\.(?:pdf|docx?|xlsx?|pptx?|odt|ods|odp|rtf|txt|csv|pages|numbers|key|epub|ics|vcf|eml|log|rar|tar|gz|tgz|iso|dmg|pkg|exe|msi|apk|ipa|jpe?g|png|gif|svg|webp|heic|tiff?|bmp|psd|dwg|avi|mkv|wav|aac|flac|webm|html?|css|jsx?|tsx?|json|xml|ya?ml|sql|php|rb|swift)$/iu;
@@ -88,16 +88,18 @@ const wording = (host: string, tail: string, alone: boolean) =>
 const labelAddresses = (text: string) => {
   // Invisible characters, such as soft hyphens, do not divide the address that a person reads.
   const label = text.replaceAll(/\p{Cf}/gu, '').trim();
-  return [...label.matchAll(labelAddress)].flatMap(
-    ([match, full, host = '', tail = '']) => {
-      if (full !== undefined) {
-        return [full];
-      }
-      return host === '' || wording(host, tail, match === label)
-        ? []
-        : [`https://${host}${tail}`];
-    },
+  // Punctuation around an address, as in "(bank.zip)", is not another word.
+  const words = [...label.matchAll(labelAddress)].filter(([match]) =>
+    /[\p{L}\p{M}\p{N}]/u.test(match),
   );
+  return words.flatMap(([, full, host = '', tail = '']) => {
+    if (full !== undefined) {
+      return [full];
+    }
+    return host === '' || wording(host, tail, words.length === 1)
+      ? []
+      : [`https://${host}${tail}`];
+  });
 };
 
 const numericHost =
