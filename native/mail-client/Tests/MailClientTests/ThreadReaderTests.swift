@@ -951,7 +951,7 @@
     // The read of another message can be the first to find that the mailbox is locked.
     // So can the check whether a commit overtook that read, a read that ends as its message
     // scrolls away, or a remote image, also one of the open message.
-    enum LockedRead: CaseIterable { case body, overtaken, scrolledAway, image, openImage }
+    enum LockedRead: CaseIterable { case body, overtaken, scrolledAway, image, openImage, link }
     @Test(.hangLimit, arguments: LockedRead.allCases) @MainActor
     func aLockFoundByAnotherMessageWithdrawsTheThread(read: LockedRead) async throws {
       let gmail = Gmail(count: 2)
@@ -984,6 +984,10 @@
         let reader = try #require(model.open?.presentation)
         await gmail.lock(true)
         await #expect(throws: MailboxFailure.locked) { try await reader.remoteImage(at: 0) }
+      case .link:
+        let reader = try #require(model.open?.presentation)
+        await gmail.lock(true)
+        await #expect(throws: MailboxFailure.locked) { try await reader.inspectLink(at: 0) }
       }
       try await waitUntil { model.snapshot?.coverage.first?.failure == .locked }
       #expect(model.thread.isEmpty && model.open == nil && model.selection == nil)

@@ -89,7 +89,7 @@ struct ThreadMessageView<Document: View>: View {
     }
     .onChange(of: message.fallback) { model.followFallback(of: message) }
     .onChange(of: model.remoteImages(for: message)) { model.follow($1) }
-    .modifier(LinkConfirmation(choice: message.links, catalog: catalog))
+    .modifier(LinkDetails(choice: message.links, catalog: catalog))
   }
 
   private func content(of message: ThreadMessage) -> some View {

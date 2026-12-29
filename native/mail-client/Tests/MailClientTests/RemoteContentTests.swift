@@ -124,6 +124,31 @@ import WebKit
   }
 
   @Test(.hangLimit) @MainActor
+  func theDocumentNeverHoldsALinksDestination() async throws {
+    let rich = try #require(
+      await readerBody(
+        html: "<p title='Sender'><a href='https://shop.example/' title='Bank'>Shop</a></p>",
+        text: nil
+      ).rich)
+    let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 340, height: 320))
+    let links = MessageLinks()
+    links.attach(to: view)
+    defer { links.stop() }
+    let loaded = Loaded()
+    view.navigationDelegate = loaded
+    view.loadHTMLString(rich.document, baseURL: nil)
+    var finished = loaded.done.stream.makeAsyncIterator()
+    _ = await finished.next()
+    await links.offer(rich)
+    let page = try await view.callAsyncJavaScript(
+      "return [document.querySelector('a').href, document.documentElement.outerHTML]",
+      contentWorld: .defaultClient)
+    let found = try #require(page as? [String])
+    #expect(MessageLinks.index(in: URL(string: found[0])) == 0)
+    #expect(!found[1].contains("shop.example") && !found[1].contains("title="))
+  }
+
+  @Test(.hangLimit) @MainActor
   func aPlaceholderIsSmallWhenItsShareOfTheLineIs() async throws {
     let body = try await readerBody(
       html: """
@@ -286,6 +311,7 @@ import WebKit
     // Choosing the same policy again after Never is new access, though nothing else differs.
     host.update(RemoteImageAccess(reader: reader, policy: .ask, consent: true, withdrawals: 1))
     try await waitUntil { try await shown() == ["image", "image", "Tram"] }
+    #expect(await host.displayed() == [0, 1])
     #expect(await images.paths == ["/near"])
 
     // The reader can have moved a quarter of a page since it last said so.
@@ -342,6 +368,7 @@ import WebKit
       try await view.callAsyncJavaScript(script, contentWorld: .defaultClient) as? Bool == true
     }
     try await waitUntil { try await flag("return globalThis.started === true") }
+    #expect(await host.displayed().isEmpty)
     let before =
       try await view.callAsyncJavaScript(
         "return remoteWithdrawals", contentWorld: .defaultClient) as? Int

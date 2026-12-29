@@ -6,11 +6,13 @@ import WebKit
 /// Lets a person choose a message's links. The document holds no destination, so each link leads to
 /// an address that means something only to the app, and the web view never follows it.
 public final class MessageLinks: NSObject, WKScriptMessageHandler {
-  private static let handler = "focusedLink"
+  private static let handler = "messageLink"
   // WebKit offers a link's menu on iPhone and iPad only for a web address. This reserved name
   // never resolves.
   private static let address = "https://unwired-link.invalid/"
   private weak var view: WKWebView?
+  /// Takes the link under the pointer, or nil once it leaves.
+  public var pointed: (Int?) -> Void = { _ in }
 
   /// The link that a navigation asks for.
   public static func index(in url: URL?) -> Int? {
@@ -35,14 +37,16 @@ public final class MessageLinks: NSObject, WKScriptMessageHandler {
     _ = try? await view?.callAsyncJavaScript(
       """
       for (const link of document.querySelectorAll('a[data-link]')) {
-        const destination = destinations[link.dataset.link];
-        if (destination) {
+        if (offered.includes(Number(link.dataset.link))) {
           link.href = address + link.dataset.link;
           // Dragging would hand out the app's own address.
           link.draggable = false;
-          // The help tag names the destination, never what the sender wrote.
+          // The app's help tag names the destination. The sender's own must not stand in for it.
           for (const inner of link.querySelectorAll('[title]')) inner.removeAttribute('title');
-          link.title = destination;
+          for (let box = link; box; box = box.parentElement) box.removeAttribute('title');
+          link.onmouseenter = () => webkit.messageHandlers[name].postMessage(
+            Number(link.dataset.link));
+          link.onmouseleave = () => webkit.messageHandlers[name].postMessage(null);
           continue;
         }
         const text = document.createElement('span');
@@ -66,16 +70,16 @@ public final class MessageLinks: NSObject, WKScriptMessageHandler {
       };
       """,
       arguments: [
-        "destinations": Dictionary(
-          uniqueKeysWithValues: rich.offeredLinks.map { (String($0), rich.linkRuns[$0].href) }),
-        "address": Self.address, "name": Self.handler,
+        "offered": rich.offeredLinks.sorted(), "address": Self.address, "name": Self.handler,
       ], contentWorld: .defaultClient)
   }
 
   public func userContentController(
     _ controller: WKUserContentController, didReceive message: WKScriptMessage
   ) {
-    guard let view, let box = message.body as? [Double], box.count == 4 else { return }
+    guard let view, let box = message.body as? [Double], box.count == 4 else {
+      return pointed(message.body as? Int)
+    }
     let link = CGRect(x: box[0], y: box[1], width: box[2], height: box[3])
       .insetBy(dx: 0, dy: -24)
     #if os(macOS)
@@ -109,6 +113,9 @@ extension EnvironmentValues {
 
   @ObservationIgnored weak var message: ThreadMessage?
   @ObservationIgnored private var inspecting = false
+  @ObservationIgnored private var pointing: Task<Void, Never>?
+  /// Where the link under the pointer leads.
+  private(set) var pointed: String?
   /// The link that the alert asks about.
   private(set) var link: Link?
   var asks: Bool {
@@ -124,12 +131,18 @@ extension EnvironmentValues {
     return message.presentation === reader && message.body?.rich?.document == rich.document
   }
 
-  public func choose(_ index: Int, in rich: ReaderBody.Rich, with open: OpenURLAction) {
+  /// `images` are the remote images that the document shows.
+  public func choose(
+    _ index: Int, in rich: ReaderBody.Rich, displaying images: RemoteImageHost,
+    with open: OpenURLAction
+  ) {
     guard !asks, !inspecting, let reader = message?.presentation else { return }
     inspecting = true
     Task {
       defer { inspecting = false }
-      guard let inspection = await inspect(index, in: rich), shows(rich, of: reader) else { return }
+      guard let inspection = await inspect(index, in: rich, displaying: images.displayed()),
+        shows(rich, of: reader)
+      else { return }
       if inspection.warnings.isEmpty {
         if let url = URL(string: inspection.destination) { open(url) }
       } else {
@@ -139,11 +152,33 @@ extension EnvironmentValues {
   }
 
   /// What a link leads to, while this device may still show the message.
-  public func inspect(_ index: Int, in rich: ReaderBody.Rich) async -> LinkInspection? {
-    guard let reader = message?.presentation,
-      let inspection = try? await reader.inspectLink(at: index, in: rich), shows(rich, of: reader)
-    else { return nil }
-    return inspection
+  public func inspect(
+    _ index: Int, in rich: ReaderBody.Rich, displaying images: Set<Int> = []
+  ) async -> LinkInspection? {
+    guard let reader = message?.presentation else { return nil }
+    var inspection = try? await reader.inspectLink(at: index, in: rich, displaying: images)
+    if inspection == nil, let reading = message?.reading {
+      // A mailbox change makes the reader follow the message's new row first.
+      await reading.value
+      inspection = try? await reader.inspectLink(at: index, in: rich, displaying: images)
+    }
+    return shows(rich, of: reader) ? inspection : nil
+  }
+
+  public func point(at index: Int?, in rich: ReaderBody.Rich) {
+    pointing?.cancel()
+    pointed = nil
+    guard let index else { return }
+    pointing = Task {
+      let destination = await inspect(index, in: rich)?.destination
+      if !Task.isCancelled { pointed = destination }
+    }
+  }
+
+  func clear() {
+    pointing?.cancel()
+    pointed = nil
+    link = nil
   }
 
   public func copy(_ index: Int, in rich: ReaderBody.Rich) {
@@ -159,36 +194,41 @@ extension EnvironmentValues {
   }
 }
 
-/// Shows a suspicious link's whole destination, and what is wrong with it, before it opens.
-struct LinkConfirmation: ViewModifier {
+/// Shows a link's whole destination before it opens: in a help tag on the Mac, and with what is
+/// wrong with it in an alert.
+struct LinkDetails: ViewModifier {
   @Bindable var choice: LinkChoice
   let catalog: InterfaceCatalog
   @Environment(\.openURL) private var openURL
 
   func body(content: Content) -> some View {
-    content.alert(
-      catalog.text("messageBody.cautionTitle"), isPresented: $choice.asks, presenting: choice.link
-    ) { link in
-      Button(catalog.text("common.cancel"), role: .cancel) {}
-        // iPhone and iPad would fill a default action in system blue.
-        #if os(macOS)
-          .keyboardShortcut(.defaultAction)
-        #endif
-      Button(catalog.text("messageBody.copyLink")) { choice.copy(link.index, in: link.rich) }
-      Button(catalog.text("messageBody.proceed"), role: .destructive) {
-        Task {
-          if let destination = await choice.inspect(link.index, in: link.rich)?.destination,
-            let url = URL(string: destination)
-          {
-            openURL(url)
+    content
+      #if os(macOS)
+        .help(choice.pointed ?? "")
+      #endif
+      .alert(
+        catalog.text("messageBody.cautionTitle"), isPresented: $choice.asks, presenting: choice.link
+      ) { link in
+        Button(catalog.text("common.cancel"), role: .cancel) {}
+          // iPhone and iPad would fill a default action in system blue.
+          #if os(macOS)
+            .keyboardShortcut(.defaultAction)
+          #endif
+        Button(catalog.text("messageBody.copyLink")) { choice.copy(link.index, in: link.rich) }
+        Button(catalog.text("messageBody.proceed"), role: .destructive) {
+          Task {
+            if let destination = await choice.inspect(link.index, in: link.rich)?.destination,
+              let url = URL(string: destination)
+            {
+              openURL(url)
+            }
           }
         }
+      } message: {
+        Text(verbatim: message($0.inspection))
       }
-    } message: {
-      Text(verbatim: message($0.inspection))
-    }
-    .dialogIcon(Image(systemName: "exclamationmark.shield"))
-    .onChange(of: choice.isCurrent) { if !$1 { choice.asks = false } }
+      .dialogIcon(Image(systemName: "exclamationmark.shield"))
+      .onChange(of: choice.isCurrent) { if !$1 { choice.asks = false } }
   }
 
   private func message(_ link: LinkInspection) -> String {

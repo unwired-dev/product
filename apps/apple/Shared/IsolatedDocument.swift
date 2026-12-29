@@ -55,6 +55,9 @@
       func attach(to view: WKWebView, in viewport: DocumentViewport?) {
         layout.attach(to: view, in: viewport)
         links.attach(to: view)
+        links.pointed = { [weak self] link in
+          if let self, let rich { linkChoice?.point(at: link, in: rich) }
+        }
         images.attach(to: view)
         if let viewport { images.move(to: viewport.visible) }
         viewport?.moved = { [weak images] in images?.move(to: $0) }
@@ -118,7 +121,9 @@
       }
 
       private func choose(_ link: Int) {
-        if let rich, let openURL { linkChoice?.choose(link, in: rich, with: openURL) }
+        if let rich, let openURL {
+          linkChoice?.choose(link, in: rich, displaying: images, with: openURL)
+        }
       }
 
       #if os(iOS)
