@@ -88,6 +88,7 @@
         let deliverAfterDelta = false
         let purged = false
         let draft = false
+        let unsent
         for await (const line of createInterface({input:process.stdin})) {
           const {url,change,command,document,cache,imported} = JSON.parse(line)
           try {
@@ -120,9 +121,15 @@
               body:{contentType:'text',content:'x'.repeat(256 * 1024 + 1)}})
             if (command === 'expire') {graph.expireDelta(); graph.deliver({subject:'Arrival'})}
             if (command === 'unsent') {
-              graph.deliver({subject:'Unsent',preview:'Provider text',isDraft:true,
+              unsent = graph.deliver({subject:'Unsent',preview:'Provider text',isDraft:true,
+                attachments:[{name:'notes.pdf',contentType:'application/pdf',bytes:[1]}],
                 body:{contentType:'text',content:'Unsent text'}})
             }
+            if (command === 'send') graph.sendDraft(unsent,{bodyPreview:'Sent preview',
+              body:{contentType:'text',content:'Sent text'}})
+            if (command === 'sendEmpty') graph.sendDraft(unsent,{bodyPreview:'',attachments:[],
+              body:{contentType:'text',content:''}})
+            if (command === 'returnSent') graph.move(unsent,'inbox')
             if (command === 'folder') graph.deliver({subject:'New plan', folder:graph.createFolder('Projects')})
             if (command === 'failArchive') failingArchive = true
             if (command === 'resumeArchive') failingArchive = false
@@ -454,7 +461,7 @@
     #expect(vault.submissions.count == 1)
   }
 
-  @Test(.hangLimit) func anOpenedDraftKeepsTheProvidersPreview() async throws {
+  @Test(.hangLimit) func anOpenedDraftKeepsTheProvidersPreviewAndReadsOffline() async throws {
     let store = try Outlook()
     defer { Task { await store.close() } }
     try await store.command("unsent")
@@ -468,6 +475,73 @@
     let next = try await worker.open(profile: "personal")
     let listed = try await snapshot(next).rows.first { $0.message.id == draft.message.id }
     #expect(listed?.preview == "Provider text")
+    await store.offline()
+    #expect(try await worker.reader(draft, in: inbox).plainText == "Unsent text")
+  }
+
+  /// What the body saved while the message was a draft says about that.
+  enum SavedDraft: CaseIterable { case marked, unmarked }
+
+  @Test(.hangLimit, arguments: SavedDraft.allCases)
+  func aSentDraftOpensWithTheTextThatWasSent(saved: SavedDraft) async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    try await store.command("unsent")
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let draft = try #require(try await worker.search("Unsent", in: inbox).first)
+    let id = draft.message.id
+    #expect(try await worker.reader(draft, in: inbox).plainText == "Unsent text")
+    if saved == .unmarked {
+      // Saved by a version that did not record it.
+      let body = try #require(await store.body(id: id, readOnly: true))
+      var old = try #require(
+        try JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any])
+      #expect(old.removeValue(forKey: "draft") as? Bool == true)
+      try await store.cache(
+        String(decoding: JSONSerialization.data(withJSONObject: old), as: UTF8.self), id: id,
+        protectedIDs: [], revision: store.read().revision)
+    }
+
+    try await store.command("send")
+    try await worker.refresh(allowBackfill: { false })
+    func sent() async throws -> MailboxWorker.Row {
+      try #require(try await worker.folder("SENT", in: inbox).first { $0.message.id == id })
+    }
+    // While Microsoft does not answer, the saved text opens. The row does not list it.
+    await store.raceRead("id,body") { throw MailboxFailure.unavailable }
+    #expect(try await worker.reader(sent(), in: inbox).plainText == "Unsent text")
+    #expect(try await sent().preview == "Sent preview")
+    // The text that was sent shows even when its files cannot be listed.
+    try await store.command("denyFiles")
+    let partial = try await worker.presentation(sent(), in: inbox) { NoImages() }
+    #expect(partial.body.plainText == "Sent text")
+    #expect(partial.attachmentFailure == .authorizationRequired)
+    #expect(try await sent().preview == "Sent text")
+    let reader = try await worker.presentation(sent(), in: inbox) { NoImages() }
+    #expect(reader.body.plainText == "Sent text" && reader.attachments.count == 1)
+    #expect(try await sent().preview == "Sent text")
+    // It can no longer change, so it opens without another request.
+    let reads = await store.bodyReads
+    #expect(try await worker.reader(sent(), in: inbox).plainText == "Sent text")
+    #expect(await store.bodyReads == reads)
+  }
+
+  @Test(.hangLimit) func aDraftSentEmptyDoesNotOpenWithItsOldText() async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    try await store.command("unsent")
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let draft = try #require(try await worker.search("Unsent", in: inbox).first)
+    #expect(try await worker.reader(draft, in: inbox).plainText == "Unsent text")
+    try await store.command("sendEmpty")
+    try await worker.refresh(allowBackfill: { false })
+    let sent = try #require(
+      try await worker.folder("SENT", in: inbox).first { $0.message.id == draft.message.id })
+    await #expect(throws: MailboxFailure.invalidated) { try await worker.reader(sent, in: inbox) }
   }
 
   @Test(.hangLimit) func graphBodyCacheAndTransientSearch() async throws {
@@ -480,7 +554,7 @@
     let rows = try await snapshot(inbox).rows
     let meeting = try #require(rows.first { $0.message.subject == "Meeting" })
     let old =
-      #"{"version":2,"id":"\#(meeting.message.id)","text":"old","attachments":[],"headers":{"from":"old@example.org","messageId":"<old@example.org>"}}"#
+      #"{"version":2,"id":"\#(meeting.message.id)","text":"old","attachments":[],"draft":false,"headers":{"from":"old@example.org","messageId":"<old@example.org>"}}"#
     try await store.cache(
       old, id: meeting.message.id, protectedIDs: [], revision: store.read().revision)
     let reads = await store.bodyReads
@@ -597,6 +671,23 @@
     let photo = try #require(rows.first { $0.message.subject == "Photo" })
     #expect(try await worker.reader(photo, in: inbox).rich?.inlineImages[0] != nil)
     #expect(await store.fileReads == 1)
+  }
+
+  @Test(.hangLimit) func aSentDraftInTheInboxIsReadAheadAgain() async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    try await store.command("unsent")
+    let worker = try await recentWorker(store)
+    let inbox = try await worker.open(profile: "personal")
+    func row() async throws -> MailboxWorker.Row {
+      try #require(try await snapshot(inbox).rows.first { $0.message.subject == "Unsent" })
+    }
+    #expect(try await worker.reader(row(), in: inbox).plainText == "Unsent text")
+    try await store.command("send")
+    try await store.command("returnSent")
+    try await worker.refresh(allowBackfill: { false })
+    while try await worker.prefetchStep() {}
+    #expect(try await row().preview == "Sent text")
   }
 
   @Test(.hangLimit) func graphTextOverTheLimitKeepsItsPreview() async throws {

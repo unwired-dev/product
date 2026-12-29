@@ -24,6 +24,9 @@ struct CachedBody: Codable {
   var attachments: [ReceivedAttachment]?
   var calendar: String?
   var headers: ActionHeaders?
+  /// Whether a Microsoft message was a draft when its body was read. It keeps its ID when it is
+  /// edited and sent, so only a body that says false stays current.
+  var draft: Bool?
 
   static func read(_ mailbox: any MailboxStore, id: String, readOnly: Bool) async throws
     -> CachedBody?
@@ -56,7 +59,7 @@ struct CachedBody: Codable {
     let admitted = images?.admitted ?? []
     var budget = ImageBudget()
     var complete = attachments != nil
-    let body = try await readerBody(html: html, text: text) { id in
+    var body = try await readerBody(html: html, text: text) { id in
       if images?.refused.contains(id) == true { return nil }
       guard admitted.count <= 20, let candidate = admitted.first(where: { $0.contentId == id }),
         candidate.data.utf8.count <= 4 * ((5 * 1024 * 1024 + 2) / 3),
@@ -69,6 +72,7 @@ struct CachedBody: Codable {
       }
       return image
     }
+    body.isDraft = draft
     return (body, complete)
   }
 }
@@ -284,7 +288,8 @@ extension MailboxWorker {
     let fallback = saved?.body
     let readable =
       fallback?.rich != nil || fallback?.plainText.isEmpty == false || files?.isEmpty == false
-    let complete = readable && identified && saved?.complete == true
+    let complete =
+      readable && identified && saved?.complete == true && cached?.draft == false
     if let fallback, readable,
       access.cacheOnly || complete && (!actions || cached?.headers?.correspondence != nil)
     {

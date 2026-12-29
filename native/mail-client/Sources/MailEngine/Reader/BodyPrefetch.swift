@@ -101,7 +101,8 @@ extension MailboxWorker {
     _ message: InboxMessage, at instant: Int64, in store: any WritableBodyStore
   ) async throws -> BodyAhead {
     let saved = CachedBody.decode(
-      try await (mailbox as? any MailExportSource)?.exportBody(id: message.id), id: message.id)
+      try await (mailbox as? any MailExportSource)?.exportBody(id: message.id), id: message.id
+    ).flatMap { $0.draft == true ? nil : $0 }
     var ahead: BodyAhead
     var whole = true
     if let saved {

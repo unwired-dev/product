@@ -434,6 +434,7 @@ export function createSyntheticGraph({
         internetMessageId: found.internetMessageId ?? `<${id}@example.invalid>`,
         internetMessageHeaders: found.headers,
         hasAttachments: hasAttachments(found),
+        isDraft: found.isDraft ?? false,
       });
     }
     if (path.length === 1) {
@@ -1058,6 +1059,17 @@ export function createSyntheticGraph({
     move: (id: string, folder: string) => {
       change(id, (found) => {
         found.folder = folder;
+      });
+    },
+    // A draft is edited and sent in Outlook, and keeps its ID.
+    sendDraft: (
+      id: string,
+      edited: Partial<
+        Pick<SyntheticGraphMessage, 'bodyPreview' | 'body' | 'attachments'>
+      >,
+    ) => {
+      change(id, (found) => {
+        Object.assign(found, edited, { isDraft: false, folder: 'sentitems' });
       });
     },
     // The message's categories become `categories`, as when changed in Outlook.

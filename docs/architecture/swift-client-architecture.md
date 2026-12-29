@@ -671,7 +671,7 @@ quits before either recovers it from the saved body if the message is among the
 [recent bodies](#recent-bodies), and otherwise lists the provider's preview until the message is
 opened again. Other rows, also those that newer mail moved out of the cached views, keep it in
 memory while the app runs. A draft keeps the provider's preview, because Microsoft keeps its message
-ID when it is edited and sent.
+ID when it is [edited and sent](#bounded-message-reads).
 
 [Saved mail](../../native/mail-client/Sources/MailEngine/Queries/SavedMail.swift)
 checks cached views, downloaded segments, the replacement pass and pending
@@ -1410,6 +1410,12 @@ open retries missing data. If Gmail lists a file without its body metadata,
 the reader also keeps the text available and blocks Forward until it can
 verify the full attachment list. Gmail quota responses during an open or
 download pause background work for that connection.
+
+A Microsoft draft keeps its message ID when it is edited and sent, so its saved body can be out of
+date ([#4858](https://github.com/unwired-dev/product/issues/4858)). The body records Graph's
+`isDraft` as `draft`. Only a complete body that says `false` opens without a request. Any other,
+also one saved before `draft` was recorded, is read again on an online open. If Microsoft does not
+answer, the saved text opens and the row keeps the provider's preview.
 
 For IMAP, obtain an `AppleMessageSource` from the
 session for the assigned Profile. The [vault handle](../../native/private-inbox/Sources/PrivateInbox/IMAPMailboxAccess.swift)
