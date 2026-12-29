@@ -54,13 +54,13 @@
     func loseImport() { loseImportReply = true }
 
     init(
-      messages: Int = 4, pageSize: Int = 2, scope: MailboxScope? = nil, junk: Bool = false,
-      moveFolders: Bool = true
+      messages: Int = 4, pageSize: Int = 2, account: String = "test", scope: MailboxScope? = nil,
+      junk: Bool = false, moveFolders: Bool = true
     ) throws {
       self.scope =
         scope
         ?? MailboxScope(
-          account: "test", connection: .init(stringLiteral: UUID().uuidString), epoch: "1",
+          account: account, connection: .init(stringLiteral: UUID().uuidString), epoch: "1",
           generation: "1")
       provider.executableURL = URL(filePath: "/usr/bin/env")
       provider.currentDirectoryURL =
@@ -584,8 +584,12 @@
     #expect(reader.body.plainText == "Sent text" && !reader.attachmentInventoryComplete)
   }
 
+  /// For an open that waits for another one. Four of them in one account would take all its loads and
+  /// wait forever.
+  private func ownAccount() throws -> Outlook { try Outlook(account: UUID().uuidString) }
+
   @Test(.hangLimit) func aLateReadOfADraftKeepsTheTextThatWasSent() async throws {
-    let store = try Outlook()
+    let store = try ownAccount()
     defer { Task { await store.close() } }
     try await store.command("unsent")
     let worker = MailboxWorker(mailbox: store, profile: "personal")
@@ -603,7 +607,7 @@
   }
 
   @Test(.hangLimit) func aLateReadOfADraftIsNotSavedAfterAPartialReadOfTheSentText() async throws {
-    let store = try Outlook()
+    let store = try ownAccount()
     defer { Task { await store.close() } }
     try await store.command("unsent")
     let worker = MailboxWorker(mailbox: store, profile: "personal")
@@ -621,7 +625,7 @@
   }
 
   @Test(.hangLimit) func anUnansweredOpenShowsTheSentTextSavedMeanwhile() async throws {
-    let store = try Outlook()
+    let store = try ownAccount()
     defer { Task { await store.close() } }
     try await store.command("unsent")
     let worker = MailboxWorker(mailbox: store, profile: "personal")
@@ -639,7 +643,7 @@
   }
 
   @Test(.hangLimit) func theDraftsTextNeverOverwritesASentCopySavedMeanwhile() async throws {
-    let store = try Outlook()
+    let store = try ownAccount()
     defer { Task { await store.close() } }
     try await store.command("unsent")
     let worker = MailboxWorker(mailbox: store, profile: "personal")
