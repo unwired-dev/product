@@ -221,35 +221,42 @@ func gmailStopsOptionalReadsAndKeepsText(failure: String) async throws {
 }
 
 // #4732: a later picture that fails must not lose the invitation that this read did load.
-@Test func gmailShowsTheInvitationBesideAnOlderIncompleteCopy() async throws {
+// The one that the older copy had may be out of date.
+@Test(arguments: [false, true])
+func gmailShowsTheInvitationBesideAnOlderIncompleteCopy(known: Bool) async throws {
   let store = Gmail(count: 1)
   let worker = await store.worker()
   try await worker.refresh()
   let inbox = try await worker.open(profile: "personal")
   var snapshots = inbox.snapshots.makeAsyncIterator()
   let row = try #require(await snapshots.next()?.rows.first)
-  let earlier = #"{"version":2,"id":"1","text":"Hi","headers":{}}"#
-  try await store.cache(earlier, id: "1", protectedIDs: [], revision: store.read().revision)
   let event = [
     "BEGIN:VCALENDAR", "VERSION:2.0", "METHOD:REQUEST", "BEGIN:VEVENT", "UID:project",
     "DTSTART:20261103T120000Z", "ORGANIZER:mailto:pat@example.org",
     "ATTENDEE:mailto:from@example.org", "END:VEVENT", "END:VCALENDAR",
   ].joined(separator: "\r\n")
+  let earlier = CachedBody(
+    version: 2, id: "1", text: "Hi", html: nil, excluded: nil, images: nil,
+    calendar: known ? event : nil, headers: ActionHeaders([:]))
+  try await store.cache(
+    String(decoding: JSONEncoder().encode(earlier), as: UTF8.self), id: "1", protectedIDs: [],
+    revision: store.read().revision)
+  let latest = known ? event.replacing("METHOD:REQUEST", with: "METHOD:CANCEL") : event
   let html = #"<p>Hi</p><img src="cid:picture">"#
   await store.supplyMessage(
     """
     {"id":"1","threadId":"1","payload":{"mimeType":"multipart/mixed","parts":[
       {"mimeType":"text/html","body":{"size":\(html.utf8.count),
        "data":"\(Data(html.utf8).base64EncodedString())"}},
-      {"mimeType":"text/calendar","body":{"size":\(event.utf8.count),
-       "data":"\(Data(event.utf8).base64EncodedString())"}},
+      {"mimeType":"text/calendar","body":{"size":\(latest.utf8.count),
+       "data":"\(Data(latest.utf8).base64EncodedString())"}},
       {"mimeType":"image/png","headers":[{"name":"Content-ID","value":"<picture>"}],
        "body":{"size":42,"attachmentId":"interrupted"}}
     ]}}
     """)
   let reader = try await worker.presentation(row, in: inbox) { Transfer() }
   #expect(reader.body.plainText == "Hi" && reader.attachmentInventoryComplete)
-  #expect(reader.invitation?.uid == "project")
+  #expect(reader.invitation?.uid == "project" && reader.invitation?.cancelled == known)
 }
 
 // #4732: a retry that cannot list the files says nothing about the invitation.
