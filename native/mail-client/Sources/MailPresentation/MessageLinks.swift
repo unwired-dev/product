@@ -80,10 +80,15 @@ public final class MessageLinks: NSObject, WKScriptMessageHandler {
       // The document takes its whole height, so only the reader can scroll to the focused link.
       document.addEventListener('focusin', ({ target }) => {
         if (!target.matches('a:focus-visible')) return;
-        const { left, top, width, height } = target.getBoundingClientRect();
-        // Where the link is on the page, which a pinch lets a person scroll.
-        const page = document.documentElement.getBoundingClientRect();
-        webkit.messageHandlers[name].postMessage([left - page.left, top - page.top, width, height]);
+        // WebKit then scrolls an enlarged page to the link by itself, in its next frame.
+        setTimeout(() => {
+          if (document.activeElement !== target) return;
+          const { left, top, width, height } = target.getBoundingClientRect();
+          // Where the link is on the page, which a pinch lets a person scroll.
+          const page = document.documentElement.getBoundingClientRect();
+          webkit.messageHandlers[name].postMessage(
+            [left - page.left, top - page.top, width, height]);
+        }, 100);
       });
       """,
       arguments: [
