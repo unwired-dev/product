@@ -1429,13 +1429,13 @@
       case .late:
         await gmail.beforeCommitReply {
           await proceed()
-          await message.links.choosing?.value
+          try? await waitUntilEnd(of: message.links.choosing)
           // A cancelled check also stops waiting for the save, as this one's did.
           try? await waitUntil { await worker.awaitingCommit.isEmpty }
-          let waiting = Task { await worker.published(after: .max) }
+          let waiting = Task { _ = await worker.published(after: .max) }
           try? await waitUntil { await !worker.awaitingCommit.isEmpty }
           waiting.cancel()
-          _ = await waiting.value
+          try? await waitUntilEnd(of: waiting)
         }
         try await worker.refresh()
         try await waitUntil { message.readings == 2 }
@@ -1497,8 +1497,9 @@
         }
         // On a busy machine the limit can pass before the first check.
         while overtaken.withLock({ $0 == 0 }) {
+          try Task.checkCancellation()
           proceed()
-          await message.links.choosing?.value
+          try await waitUntilEnd(of: message.links.choosing)
         }
       case .duringChecks:
         // Each of the first five checks is overtaken by another commit.
@@ -1530,7 +1531,8 @@
         }
         try await worker.refresh()
       }
-      await (try #require(message.links.choosing)).value
+      let choosing = try #require(message.links.choosing)
+      try await waitUntilEnd(of: choosing)
       if commit != .overtakenTooLong {
         #expect(overtaken.withLock { $0 } == (commit == .duringChecks ? 5 : 0))
       }
