@@ -159,6 +159,7 @@ struct MailboxPasswordSheet: View {
   let catalog: InterfaceCatalog
   @Environment(\.colorScheme) private var scheme
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.dynamicTypeSize) private var typeSize
   @State private var password = ""
   @State private var smtpPassword = ""
   @FocusState private var focus: Field?
@@ -180,7 +181,10 @@ struct MailboxPasswordSheet: View {
       }
       VStack(alignment: .leading, spacing: MailSpacing.s) {
         row("imap.emailAddress") {
-          Text(repair.setup.address).lineLimit(1).truncationMode(.middle).padding(.horizontal, 9)
+          Text(repair.setup.address).lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+            .truncationMode(.middle).padding(.horizontal, 9)
+            // No language, so that a wrapped address gets no hyphen.
+            .typesettingLanguage(.init(languageCode: .unavailable))
             .accessibilityLabel(catalog.text("imap.emailAddress"))
             .accessibilityValue(repair.setup.address)
         }
