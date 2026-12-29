@@ -161,7 +161,10 @@ import WebKit
       source: "data:image/png;base64,AA==", width: 8, height: 8, bytes: 1)
     let rich = try #require(
       await readerBody(
-        html: "\(link)<img src='cid:a'></a>\(link)<img src='cid:a' alt='Shop'></a>\(link)Shop</a>",
+        html: """
+          \(link)<img src='cid:a'></a>\(link)<img src='cid:a'>&#8203;</a>
+          \(link)<img src='cid:a' alt='Shop'></a>\(link)Shop</a>
+          """,
         text: nil, inline: { _ in image }
       ).rich)
     let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 340, height: 320))
@@ -177,7 +180,7 @@ import WebKit
     let names = try await view.callAsyncJavaScript(
       "return [...document.querySelectorAll('a')].map((link) => link.ariaLabel ?? '')",
       contentWorld: .defaultClient)
-    #expect(names as? [String] == ["Open Link", "", ""])
+    #expect(names as? [String] == ["Open Link", "Open Link", "", ""])
   }
 
   @Test(.hangLimit) @MainActor

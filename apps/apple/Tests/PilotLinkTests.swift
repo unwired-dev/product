@@ -22,6 +22,13 @@ final class PilotLinkTests: XCTestCase {
       add(capture)
     }
 
+    func returnFromSafari() {
+      XCTAssertTrue(safari.wait(for: .runningForeground, timeout: 10))
+      // Left running, it could still count as in front when the next link opens.
+      safari.terminate()
+      app.activate()
+    }
+
     let message = app.buttons.matching(
       NSPredicate(format: "label CONTAINS %@", "Issue 112: Quiet tools")
     ).firstMatch
@@ -36,13 +43,11 @@ final class PilotLinkTests: XCTestCase {
     XCTAssertTrue(app.staticTexts["https://fieldnotes.example/issues/112/quiet-tools"].exists)
     capture("Link menu")
     app.buttons["Open Link"].tap()
-    XCTAssertTrue(safari.wait(for: .runningForeground, timeout: 10))
+    returnFromSafari()
 
-    app.activate()
     ordinary.tap()
-    XCTAssertTrue(safari.wait(for: .runningForeground, timeout: 10))
+    returnFromSafari()
 
-    app.activate()
     suspicious.tap()
     let alert = app.alerts["This link may not be what it seems"]
     XCTAssertTrue(alert.waitForExistence(timeout: 5))

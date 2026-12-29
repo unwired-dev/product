@@ -39,6 +39,8 @@ public final class MessageLinks: NSObject, WKScriptMessageHandler {
     guard !rich.linkRuns.isEmpty else { return }
     _ = try? await view?.callAsyncJavaScript(
       """
+      // As hasVisibleText.
+      const visible = /[^\\s\\p{Cf}\\p{Mn}\\p{Cc}]/u;
       for (const link of document.querySelectorAll('a[data-link]')) {
         if (offered.includes(Number(link.dataset.link))) {
           link.href = address + link.dataset.link;
@@ -46,9 +48,8 @@ public final class MessageLinks: NSObject, WKScriptMessageHandler {
           link.draggable = false;
           // A small placeholder hides its description, which then names the loaded image.
           const images = [...link.querySelectorAll('img, [data-remote]')];
-          if (!link.innerText.trim() && !images.some((image) => image.alt || image.textContent)) {
-            link.ariaLabel = unnamed;
-          }
+          const texts = [link.innerText, ...images.map((image) => image.alt || image.textContent)];
+          if (!texts.some((text) => visible.test(text))) link.ariaLabel = unnamed;
           // The app's help tag names the destination. The sender's own must not stand in for it.
           for (const inner of link.querySelectorAll('[title]')) inner.removeAttribute('title');
           for (let box = link; box; box = box.parentElement) box.removeAttribute('title');
