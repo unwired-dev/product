@@ -7,6 +7,28 @@
 
 ## ADR 0012: Use local-first metadata and a bounded encrypted body cache
 
+### Amendment — 2026-12-29
+
+A provider's message preview can include text the sender hid, such as a newsletter's preheader.
+The Swift app lists the text its reader shows instead, which takes the message body. The product
+owner chose to read recent bodies before anyone opens them
+([#4855](https://github.com/unwired-dev/product/issues/4855), after
+[#4853](https://github.com/unwired-dev/product/issues/4853)). For the Swift app this replaces the
+prior decision's selection and its single-part limit:
+
+- Each Gmail and Microsoft connection selects the messages of the last 30 days among its newest 200
+  cached Inbox rows, without Spam and Trash. It does not select Sent mail or pinned Threads. IMAP
+  rows have no provider preview, so IMAP bodies stay on demand.
+- Multipart mail is read too, because most newsletters are multipart. Gmail's reply then contains
+  the message structure and its small parts. The client requests no attachment, Inline Image or
+  Remote Message Content.
+- The start of the text the reader shows replaces the provider's preview in the encrypted mailbox
+  document.
+
+The cost is one body download for each recent message. The one speculative lane per connection, its
+yielding to interactive work, the load limits, the 500 MB cache and its eviction order are
+unchanged. The selection and the single-part limit still hold for the maintained clients.
+
 ### Launch scope amendment — 2026-10-11
 
 The power-user Apple launch requires a configurable ordinary body cache and

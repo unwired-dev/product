@@ -662,11 +662,11 @@ keeps it by message ID in `previews` while a cached view lists the message, so a
 synchronization does not bring the provider's preview back. The next commit saves it, or the
 closing of the last window, unless the mailbox is cache-only. It gets no commit of its own on
 opening, because a new revision withdraws search rows from the reader that just opened. An app that
-quits before either lists the provider's preview again until
-[#4855](https://github.com/unwired-dev/product/issues/4855) recovers it from the saved body. Other
-rows, also those that newer mail moved out of the cached views, keep it in memory while the app
-runs. Mail that was never opened on this device keeps the provider's preview. So does a draft,
-because Microsoft keeps its message ID when it is edited and sent.
+quits before either recovers it from the saved body if the message is among the
+[recent bodies](#recent-bodies), and otherwise lists the provider's preview until the message is
+opened again. Other rows, also those that newer mail moved out of the cached views, keep it in
+memory while the app runs. A draft keeps the provider's preview, because Microsoft keeps its message
+ID when it is edited and sent.
 
 [Saved mail](../../native/mail-client/Sources/MailEngine/Queries/SavedMail.swift)
 checks cached views, downloaded segments, the replacement pass and pending
@@ -769,6 +769,40 @@ A change has two waits, and only the first holds back the next command:
    A move to another connection is the exception: it cannot queue behind the message's
    own unsent change, so its first wait also covers sending that change.
 
+#### Recent bodies
+
+[`prefetchStep`](../../native/mail-client/Sources/MailEngine/Reader/BodyPrefetch.swift) reads recent
+Inbox mail before anyone opens it, so that its row lists the same text
+([#4855](https://github.com/unwired-dev/product/issues/4855),
+[ADR 0012](../adr/local-mail.md#amendment--2026-12-29)). After every synchronization, the account
+runtime reads one message per step, in the lane that also downloads history and before the rest of
+that history. It selects the messages of the last 30 days among the newest 200 cached Inbox rows of a
+Gmail or Microsoft connection. It skips a message that a cached Junk or Trash view also lists, or
+that the Inbox history has seen leave: Microsoft's folders are read one after another, so a message
+that moves meanwhile keeps its Inbox row until the next synchronization. An entry in `previews` says that a message was read, also when its
+text equals the provider's preview, so neither a relaunch nor an evicted body causes another
+download. A body that is already saved is used without a request.
+
+A step starts only while nobody waits for a body, and leaves two of the account's four loads free.
+It waits for a free load and for the lane without holding either, so neither a synchronization nor an
+open waits for a step that has not started. A push continues these steps, but not a history pass that
+stopped. The worker keeps that state, so the next account runtime continues the steps alone, also
+after a synchronization that the replaced one started. A poll continues both.
+Inbox mail that opening another Gmail folder finds is read after the next push or poll.
+The saved body leaves out Inline Images, and also the attachment list or invitation when those need
+a request of their own. Opening the message that is being read waits for that read, and then asks
+only for what is missing. Opening it later asks the provider for the message again.
+Until then, a message that shows only Inline Images lists no text, not its plain alternative.
+
+The steps end until the next synchronization when no message is left or a read failed. A refused
+sign-in and Gmail's usage limit are shown and pause the mailbox as for any other request. When
+Microsoft asks to wait, that is shown as a failed synchronization. All three stop history too. Any
+other failure is not shown, and the row keeps the provider's preview. A message that failed goes after the
+others and is given up after three failures until the app restarts. Text read this way is saved with
+the mailbox once, when the steps end, or with an earlier commit. The open lists show it after every
+20 messages and at the end, because a search or folder window asks Unwired's server about this
+device each time it reads its mail again.
+
 #### Saved history and sync status
 
 Both pilot apps use one [InboxModel](../../native/mail-client/Sources/MailPresentation/MailPresentation.swift)
@@ -798,9 +832,9 @@ Following [Gmail’s usage limit](../gmail-inbox.md#gmails-usage-limit), a futur
 time from Gmail blocks manual and automatic retries. Without a future time,
 automatic wakes, queued changes and backfill wait one minute, doubling after
 each consecutive limit up to 30 minutes. A limit during backfill keeps that
-sequence until the pass finishes. A limit on queued changes keeps it until
-the queue drains. A manual Inbox refresh can retry earlier without resetting
-either sequence. A refused grant ends the pause and needs attention.
+sequence until the pass finishes, and so does one while recent bodies are read. A limit on queued
+changes keeps it until the queue drains. A manual Inbox refresh can retry earlier without resetting
+any of these sequences. A refused grant ends the pause and needs attention.
 The account runtime keeps each connection's wait, so a worker that replaces another
 keeps Gmail's time. Until then, registration verification skips that connection,
 push watch renewal waits, and a queued move from or to it spends no attempt.

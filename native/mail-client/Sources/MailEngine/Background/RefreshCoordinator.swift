@@ -49,8 +49,12 @@ import Synchronization
     case idle(MailboxScope.Connection.ID), backfill(MailboxScope.Connection.ID)
   }
   private var observers = [Observer: Task<Void, Never>]()
-  // Work that the next runtime continues. History that stopped at a failure waits for a person.
+  // Work that the next runtime continues.
   private var continuing = Set<Observer>()
+  // A person's attempts under way, after which history that stopped goes on.
+  private var attempts = Set<MailboxScope.Connection.ID>()
+  /// The observers asked to start while they were running, which go round once more.
+  private var wakened = Set<Observer>()
   private var retired = false
   public private(set) var active = false
   private var held = false
@@ -102,6 +106,7 @@ import Synchronization
     let new = all.filter { worker in previous?.all.contains { $0 === worker } != true }
     continuing = (previous?.continuing ?? []).union(
       new.flatMap { [.idle($0.scope.connection.id), .backfill($0.scope.connection.id)] })
+    attempts = previous?.attempts ?? []
     self.previous = previous?.passing()
     outbox.activeMailbox = { [all] scope in all.first { $0.scope == scope } }
     outbox.repository.syncWarningsChanged = { [weak self] in self?.outgoingChanged?() }
@@ -299,6 +304,12 @@ import Synchronization
       let outcome = await task.value
       if outcome != .synchronized { result = outcome }
     }
+    // A poll restarts this after the other wakes.
+    if case .push(let hint) = wake, result == .synchronized, active, !retired,
+      let worker = all.first(where: { $0.scope.connection.id == route(hint) })
+    {
+      observe(worker, [.backfill(worker.scope.connection.id)], resuming: false)
+    }
     return await finishWake(result)
   }
 
@@ -310,14 +321,20 @@ import Synchronization
     }
     if !automatic { drafts.requestSync() }
     continuing.formUnion([.idle(id), .backfill(id)])
+    attempts.insert(id)
     let result = await refresh(worker, manual: !automatic).value
     if active, !retired {
       continuing.subtract([.idle(id), .backfill(id)])
+      attempts.remove(id)
       // The first step settles the status of a history pass that stopped.
       let (stepped, step) = AsyncStream.makeStream(of: Void.self)
+      if worker.historyStopped {
+        observers.removeValue(forKey: .backfill(id))?.cancel()
+      }
       if observers[.backfill(id)] == nil {
         observe(worker) { step.finish() }
       } else {
+        if result == .synchronized { wakened.insert(.backfill(id)) }
         step.finish()
       }
       for await _ in stepped {}
@@ -334,7 +351,15 @@ import Synchronization
       if await !worker.asked {
         Task { await retry(worker.scope.connection.id, automatic: true) }
       } else if active, !retired {
-        observe(worker, continuing)
+        let id = worker.scope.connection.id
+        observe(worker, continuing, resuming: attempts.contains(id))
+        // The replaced runtime no longer starts the reads that follow a synchronization of its own.
+        let pass = join(worker, signal: nil, manual: false)
+        Task {
+          _ = await pass?.value
+          guard await worker.bodiesDue != nil, active, !retired else { return }
+          observe(worker, [.backfill(id)], resuming: false)
+        }
       }
     }
   }
@@ -444,7 +469,8 @@ import Synchronization
   }
 
   private func observe(
-    _ worker: MailboxWorker, _ wanted: Set<Observer>? = nil, stepped: @escaping () -> Void = {}
+    _ worker: MailboxWorker, _ wanted: Set<Observer>? = nil, resuming: Bool = true,
+    stepped: @escaping () -> Void = {}
   ) {
     let id = worker.scope.connection.id
     if worker.imap != nil, wanted?.contains(.idle(id)) != false {
@@ -457,20 +483,45 @@ import Synchronization
       }
     }
     guard wanted?.contains(.backfill(id)) != false else { return }
+    if resuming {
+      attempts.remove(id)
+      worker.historyStopped = false
+    }
+    if observers[.backfill(id)] != nil { wakened.insert(.backfill(id)) }
+    let resumes = !worker.historyStopped
     observe(.backfill(id), priority: .utility) { [weak self, retryDelay] in
-      var conflicts = 0
+      // One history step settles the status of a pass that stopped. Recent bodies then come before
+      // the rest of the history, also when that pass stopped again.
+      var conflicts = 0, settled = false
+      var history = resumes
       while !Task.isCancelled {
-        var more = false
+        // New mail can need more history. It does not resume a pass that stopped.
+        if self?.wakened.remove(.backfill(id)) != nil { history = !worker.historyStopped }
+        var more = false, conflicted = false
         do {
-          more = try await worker.backfillStep()
-          conflicts = 0
+          if settled { more = try await worker.prefetchStep() }
+          if !more, history {
+            do {
+              history = try await worker.backfillStep()
+              conflicts = 0
+            } catch MailboxFailure.conflict { throw MailboxFailure.conflict } catch {
+              history = false
+            }
+            more = history
+          }
         } catch MailboxFailure.conflict {
           more = true
+          conflicted = true
           conflicts += 1
-        } catch {}
+        } catch MailboxFailure.authorizationRequired { break } catch {}
+        if !settled {
+          settled = true
+          more = true
+        }
         stepped()
-        guard more else { break }
-        if conflicts > 0 {
+        // New mail can arrive during the last step.
+        if !more, self?.wakened.contains(.backfill(id)) != true { break }
+        if conflicted {
           // Other saves keep coming first. Each turn can ask the provider again, so wait longer.
           try? await Task.sleep(for: retryDelay * (1 << min(conflicts - 1, 5)))
         } else {

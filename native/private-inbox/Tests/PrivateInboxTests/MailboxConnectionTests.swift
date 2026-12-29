@@ -331,6 +331,47 @@ extension PrivateInboxTests {
   // - offlineAuthorizationAdoptsAnUnchangedDescriptor: "adopts only an unchanged descriptor after an
   //   offline authorization"
 
+  @Test func aPrefetchedBodySparesTheRecentMailOfOtherConnections() throws {
+    let service = "dev.unwired.private-inbox.tests.\(UUID().uuidString)"
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer {
+      try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+      try? FileManager.default.removeItem(at: directory)
+    }
+    let cache = PrivateInboxStore(
+      directory: directory, service: service, protectedDataAvailable: { true }, bodyLimit: 200)
+    func admit(_ id: String, of subject: String, _ tier: PrivateInboxStore.BodyTier) throws -> Bool
+    {
+      try cache.commitMessageBody(
+        connection: MailboxConnection.id(subject: subject), address: "\(subject)@example.invalid",
+        subject: subject, id: id, document: String(repeating: "x", count: 120), tier: tier,
+        protectedIds: [id])
+    }
+    for subject in ["first", "second"] {
+      _ = try cache.commitMailbox(
+        connection: MailboxConnection.id(subject: subject), address: "\(subject)@example.invalid",
+        subject: subject, expectedRevision: 0, document: "{}")
+    }
+    #expect(try admit("opened", of: "first", .opened))
+    #expect(try !admit("ahead", of: "second", .prefetched))
+    let folder = directory.appending(
+      path: "mailboxes/\(MailboxConnection.id(subject: "first"))/bodies")
+    let saved = try #require(
+      try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).first
+    )
+    func read(daysAgo days: Double) throws {
+      try FileManager.default.setAttributes(
+        [.modificationDate: Date.now.addingTimeInterval(-days * 86400)], ofItemAtPath: saved.path)
+    }
+    // The other connection can have chosen it just before it was 30 days old.
+    try read(daysAgo: 30.01)
+    #expect(try !admit("ahead", of: "second", .prefetched))
+    // Mail last read before that makes room.
+    try read(daysAgo: 32)
+    #expect(try admit("ahead", of: "second", .prefetched))
+    #expect(!FileManager.default.fileExists(atPath: saved.path))
+  }
+
   // Bodies written before Mailbox Connections count toward the device-wide limit until adopted or
   // removed. How concurrent additions converge on one epoch moved to TypeScript: "converges
   // concurrent additions on the compare-and-set winner" in packages/mail-core/test/product-sync.test.ts.

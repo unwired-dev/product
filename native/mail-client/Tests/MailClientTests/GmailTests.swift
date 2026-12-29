@@ -61,6 +61,18 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
         {"mimeType":"text/plain","body":{"size":\(text.count),"data":"\(text.base64EncodedString())"}}}
       """
   }
+  // The HTML of single messages, with a file and what else Gmail would send apart from the text.
+  private var letters = [String: String]()
+  func supplyHTML(_ id: String, _ html: String) { letters[id] = html }
+  private(set) var bodiesRead = [String]()
+  private var bodyFailure: (id: String, reply: GmailReply)?
+  func failBody(_ id: String, _ reply: GmailReply) { bodyFailure = (id, reply) }
+  private var onBodyRead: (id: String, gate: Gate)?
+  func holdBody(_ id: String) -> Gate {
+    let gate = Gate()
+    onBodyRead = (id, gate)
+    return gate
+  }
   // Messages moved in from another connection, by Gmail ID, and each message's Message-ID.
   private(set) var imported = [String: (bytes: Data, labels: [String])]()
   private var messageIDs = [String: String]()
@@ -73,11 +85,16 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   private(set) var bodyRequests = 0
   private(set) var admissions = [[String]]()
   private(set) var savedBodies = [String: String]()
+  private(set) var prefetched = [String]()
 
   private var onBody: (@Sendable () async throws -> Void)?
   func beforeBody(_ action: @Sendable @escaping () async throws -> Void) { onBody = action }
   // Only a body read through the vault's device check can reach Unwired's server.
   private(set) var checkedBodyReads = 0
+  // Every call that asks Unwired's server about this device, as in GmailMailboxAccess.
+  private(set) var deviceChecks = 0
+  private var full = false
+  func fillCache(_ value: Bool) { full = value }
   func exportSnapshot() throws -> (address: String, snapshot: MailboxDocument) {
     ("me@example.org", try stored())
   }
@@ -85,18 +102,24 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   func evictBody(_ id: String) { savedBodies[id] = nil }
   func body(id: String, readOnly: Bool) async throws -> String? {
     checkedBodyReads += 1
+    deviceChecks += 1
     guard !locked else { throw MailboxFailure.locked }
     let action = onBody
     onBody = nil
     try await action?()
     return savedBodies[id]
   }
-  func cache(_ document: String, id: String, protectedIDs: [String], revision: MailboxRevision)
-    throws(MailboxFailure)
-  {
+  @discardableResult func cache(
+    _ document: String, id: String, preflight: Bool = true, protectedIDs: [String],
+    revision: MailboxRevision
+  ) throws(MailboxFailure) -> Bool {
+    if preflight { deviceChecks += 1 }
     guard try revision == stored().revision else { throw .conflict }
+    guard !full else { return false }
     admissions.append(protectedIDs)
     savedBodies[id] = document
+    if !preflight { prefetched.append(id) }
+    return true
   }
 
   private var failCategories = false
@@ -190,9 +213,8 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   func beforeRead(_ action: (@Sendable () async -> Void)?) { onRead = action }
   private var unreadable = false
   func failReads(_ value: Bool) { unreadable = value }
-  private(set) var backendChecks = 0
   func read() async throws(MailboxFailure) -> MailboxDocument {
-    backendChecks += 1
+    deviceChecks += 1
     await onRead?()
     if unreadable { throw .unavailable }
     return try await saved()
@@ -264,6 +286,7 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   func commit(document: String, expectedRevision: MailboxRevision) async throws(MailboxFailure)
     -> MailboxRevision
   {
+    deviceChecks += 1
     let action = onCommit
     onCommit = nil
     await action?()
@@ -438,8 +461,39 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
         if part == "interrupted" { return GmailReply(status: 503, body: "") }
         if part == "limited" { return GmailReply(status: 429, body: "") }
         if part == "unauthorized" { return GmailReply(status: 401, body: "") }
+        if part == "photo" {
+          let html = Data(#"<img src="cid:logo">"#.utf8)
+          return json(["size": html.count, "data": html.base64EncodedString()])
+        }
         guard part == "text" else { throw .invalidated }
         return json(["size": bytes.count, "data": bytes.base64EncodedString()])
+      }
+      bodiesRead.append(message.id)
+      if let held = onBodyRead, held.id == message.id {
+        onBodyRead = nil
+        do { try await held.gate.hold() } catch { throw .cancelled }
+      }
+      if let failed = bodyFailure, failed.id == message.id {
+        bodyFailure = nil
+        return failed.reply
+      }
+      if let html = letters[message.id].map({ Data($0.utf8) }) {
+        return json([
+          "id": message.id, "threadId": message.threadId?.rawValue ?? "",
+          "payload": [
+            "mimeType": "multipart/related",
+            "parts": [
+              [
+                "mimeType": "text/html",
+                "body": ["size": html.count, "data": html.base64EncodedString()],
+              ],
+              [
+                "mimeType": "image/png", "headers": [["name": "Content-ID", "value": "<logo>"]],
+                "body": ["attachmentId": "interrupted", "size": 20],
+              ],
+            ],
+          ],
+        ])
       }
       if let body = replacedBodies[message.id] ?? fullMessage {
         return GmailReply(status: 200, body: body)
@@ -537,7 +591,7 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   }
 }
 
-private func snapshot(_ inbox: MailboxWorker.Inbox) async throws -> MailboxWorker.Snapshot {
+func snapshot(_ inbox: MailboxWorker.Inbox) async throws -> MailboxWorker.Snapshot {
   var updates = inbox.snapshots.makeAsyncIterator()
   return try #require(await updates.next())
 }

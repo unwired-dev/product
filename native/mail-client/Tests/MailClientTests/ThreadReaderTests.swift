@@ -1928,7 +1928,7 @@
       defer { images.stop() }
       let opened = Mutex(0)
 
-      let (checks, reads) = await (gmail.backendChecks, gmail.mailboxReads)
+      let (checks, reads) = await (gmail.deviceChecks, gmail.mailboxReads)
       message.links.point(at: 0, in: rich)
       try await waitUntil { message.links.pointed == "https://shop.example/" }
       message.links.choose(
@@ -1941,7 +1941,7 @@
       #expect(opened.withLock { $0 } == 1)
       #expect(await !model.expectsReading(message))
       #expect(await gmail.mailboxReads > reads)
-      #expect(await gmail.backendChecks == checks)
+      #expect(await gmail.deviceChecks == checks)
 
       // A lock refuses the link. Only what this device already knows also closes the window, since
       // withdrawing locked mail would read the mailbox again.
@@ -1956,7 +1956,7 @@
       await gmail.removeDevice()
       #expect(await message.links.inspect(0, in: rich) == nil)
       #expect(lost.withLock(\.self) == [.deviceRevoked])
-      #expect(await gmail.backendChecks == checks)
+      #expect(await gmail.deviceChecks == checks)
     }
 
     // The text without the description can need a warning, or no longer need one.
