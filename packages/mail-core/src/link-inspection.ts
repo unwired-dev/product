@@ -103,15 +103,15 @@ const labelAddresses = (text: string, href: string) => {
     (label.match(labelAddress) ?? []).filter((run) => /[\p{L}\p{N}]/u.test(run))
       .length === 1;
   // A closing mark or separator directly before a scheme or "<" ends an address, as in
-  // "<https://a.example/b>,<c.example>", but not in a run that starts the destination, whose query
+  // "<https://a.example/b>,<c.example>", but not inside the destination's own address, whose query
   // can hold other addresses.
-  const scheme = /^https?:\/\//iu;
-  const destination = href.replace(scheme, '');
-  const divided = label.replaceAll(labelAddress, (run) =>
-    destination.startsWith(run.replace(scheme, ''))
-      ? run
-      : run.replaceAll(/[)\]}>,;|](?=[([{"'‘“«]?https?:[/\\]{2}|<)/giu, '$& '),
-  );
+  const destination = href.replace(/^https?:\/\//iu, '');
+  const divided = label
+    .split(destination)
+    .map((part) =>
+      part.replaceAll(/[)\]}>,;|](?=[([{"'‘“«]?https?:[/\\]{2}|<)/giu, '$& '),
+    )
+    .join(destination);
   return [...divided.matchAll(labelAddress)].flatMap(
     ([, full, host = '', tail = '']) => {
       if (full !== undefined) {

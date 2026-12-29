@@ -71,18 +71,15 @@ private func labelAddresses(_ text: String, href: String) -> [String] {
   let word = #/[\p{L}\p{N}]/#.matchingSemantics(.unicodeScalar)
   let alone = label.matches(of: address).count { $0.output.0.contains(word) } == 1
   // A closing mark or separator directly before a scheme or "<" ends an address, as in
-  // "<https://a.example/b>,<c.example>", but not in a run that starts the destination, whose query
+  // "<https://a.example/b>,<c.example>", but not inside the destination's own address, whose query
   // can hold other addresses.
-  let scheme = #/(?i)https?:\/\//#
-  let destination = href.trimmingPrefix(scheme)
+  let destination = String(href.trimmingPrefix(#/(?i)https?:\/\//#))
   let boundary =
     #/(?i)[)\]}>,;|](?=[(\[{"'‘“«]?https?:[\/\\]{2}|<)/#
     .matchingSemantics(.unicodeScalar)
-  let divided = label.replacing(address) { match in
-    let run = match.output.0
-    return destination.hasPrefix(run.trimmingPrefix(scheme))
-      ? run : run.replacing(boundary) { "\($0.output) " }
-  }
+  let divided = label.split(separator: destination, omittingEmptySubsequences: false)
+    .map { $0.replacing(boundary) { "\($0.output) " } }
+    .joined(separator: destination)
   // Compiling these for each address would hold the reader for seconds on a long label.
   let fileName =
     #/(?i).*\.(?:pdf|docx?|xlsx?|pptx?|odt|ods|odp|rtf|txt|csv|pages|numbers|key|epub|ics|vcf|eml|log|rar|tar|gz|tgz|iso|dmg|pkg|exe|msi|apk|ipa|jpe?g|png|gif|svg|webp|heic|tiff?|bmp|psd|dwg|avi|mkv|wav|aac|flac|webm|html?|css|jsx?|tsx?|json|xml|ya?ml|sql|php|rb|swift)/#

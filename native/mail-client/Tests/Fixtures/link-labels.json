@@ -543,5 +543,25 @@
     "href": "https://api.example/Users?$filter=endswith(url,'https://bank.example')",
     "label": "Open api.example/Users?$filter=endswith(url,'https://bank.example')",
     "differs": false
+  },
+  {
+    "href": "https://api.example/Users?$filter=endswith(url,'https://bank.example')",
+    "label": "Open api.example/Users?$filter=endswith(url,'https://bank.example').",
+    "differs": false
+  },
+  {
+    "href": "https://api.example/Users?$filter=endswith(url,'https://bank.example')",
+    "label": "Compare <https://api.example/Users?$filter=endswith(url,'https://bank.example')>,<https://api.example/b>",
+    "differs": false
+  },
+  {
+    "href": "https://api.example/Users?$filter=endswith(url,'https://bank.example')",
+    "label": "[https://api.example/Users?$filter=endswith(url,'https://bank.example')](https://api.example/Users?$filter=endswith(url,'https://bank.example'))",
+    "differs": false
+  },
+  {
+    "href": "https://api.example/Users?$filter=endswith(url,'https://bank.example')",
+    "label": "Compare <https://api.example/Users?$filter=endswith(url,'https://bank.example')>,<https://bank.example/b>",
+    "differs": true
   }
 ]
