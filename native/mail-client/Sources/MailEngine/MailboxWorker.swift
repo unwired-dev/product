@@ -885,12 +885,13 @@ public actor MailboxWorker {
 
   // The request belongs to this connection. A refresh may replace one subscriber's
   // row while another window is opening the same immutable Gmail message.
-  func gmailBody(_ message: InboxMessage) async throws -> CachedBody {
+  // Text that is already `saved` is not downloaded again.
+  func gmailBody(_ message: InboxMessage, saved: CachedBody?) async throws -> CachedBody {
     try Task.checkCancellation()
     guard mailbox is any GmailTransport, !latest.cacheOnly,
       try await !read(displayOnly: true).0.cacheOnly
     else { throw MailboxFailure.unavailable }
-    var (body, interruption) = try await gmailRead { try await $0.body(message) }
+    var (body, interruption) = try await gmailRead { try await $0.body(message, saved: saved) }
     if case .gmailLimit(let until) = interruption { await pauseGmailReads(until: until) }
     try Task.checkCancellation()
     let (base, state) = try await read(displayOnly: true)

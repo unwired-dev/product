@@ -164,7 +164,11 @@ extension MailboxWorker {
     var ahead: CachedBody?
     if let prefetching, prefetching.id == id {
       // Its text needs no second download, even if it was not saved. What it left out is read below.
-      ahead = try? await prefetching.task.value.body
+      do { ahead = try await prefetching.task.value.body } catch {
+        try Task.checkCancellation()
+        // Asking again would only meet the same refusal.
+        if error as? MailboxFailure == .authorizationRequired { throw error }
+      }
       try Task.checkCancellation()
       try validate(row, in: inbox)
     }
@@ -207,7 +211,7 @@ extension MailboxWorker {
             {
               return saved
             }
-            return try await self.gmailBody(message)
+            return try await self.gmailBody(message, saved: cached)
           }
           try Task.checkCancellation()
           let shown = try await body?.presentation().body

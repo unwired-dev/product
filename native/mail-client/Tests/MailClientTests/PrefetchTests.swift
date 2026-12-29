@@ -296,6 +296,47 @@ import Testing
     #expect(body.attachments != nil && body.images == nil)
   }
 
+  @Test(.hangLimit) func anOpenDownloadsOnlyWhatWasLeftOut() async throws {
+    let gmail = Gmail(count: 1)
+    let html = Data(#"<p>Hi</p><img src="cid:logo">"#.utf8)
+    await gmail.supplyMessage(
+      """
+      {"id":"1","threadId":"1","payload":{"mimeType":"multipart/related","parts":[
+        {"mimeType":"text/plain","body":{"size":9,"attachmentId":"text"}},
+        {"mimeType":"text/html","body":{"size":\(html.count),"data":"\(html.base64EncodedString())"}},
+        {"mimeType":"image/png","headers":[{"name":"Content-ID","value":"<logo>"}],
+         "body":{"size":20,"attachmentId":"interrupted"}}
+      ]}}
+      """)
+    let worker = worker(gmail)
+    try await worker.refresh(allowBackfill: { false })
+    #expect(try await worker.prefetchStep())
+    #expect(await gmail.bodyRequests == 2)
+    let inbox = try await worker.open(profile: "personal")
+    let body = try await worker.reader(snapshot(inbox).rows[0], in: inbox)
+    #expect(body.plainText == "Invoice 1")
+    // The message's structure and the image, but not its text.
+    #expect(await gmail.bodyRequests == 4)
+  }
+
+  @Test(.hangLimit) func anOpenSharesARefusedSignIn() async throws {
+    let gmail = Gmail(count: 1)
+    let worker = worker(gmail)
+    try await worker.refresh(allowBackfill: { false })
+    let inbox = try await worker.open(profile: "personal")
+    let row = try #require(try await snapshot(inbox).rows.first)
+    let gate = await gmail.holdBody("1")
+    await gmail.failBody("1", .init(status: 401, body: ""))
+    let step = Task { try await worker.prefetchStep() }
+    await gate.entered()
+    let open = Task { try await worker.reader(row, in: inbox).plainText }
+    try await waitUntil { await worker.opening["1"] != nil }
+    gate.open()
+    await #expect(throws: MailboxFailure.authorizationRequired) { try await open.value }
+    await #expect(throws: MailboxFailure.authorizationRequired) { try await step.value }
+    #expect(await gmail.bodiesRead == ["1"])
+  }
+
   @MainActor private func runtime(_ worker: MailboxWorker) -> RefreshCoordinator {
     RefreshCoordinator(
       outbox: DeliveryFixture().reopen(), workers: [worker], hold: { _ in false }, release: {},

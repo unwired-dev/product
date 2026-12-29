@@ -220,15 +220,18 @@ struct GmailReader: Sendable {
     return try await payload.download(file, fetch: fetch)
   }
 
-  func body(_ message: InboxMessage) async throws -> (CachedBody, interruption: MailboxFailure?) {
+  func body(_ message: InboxMessage, saved: CachedBody?) async throws
+    -> (CachedBody, interruption: MailboxFailure?)
+  {
     let (payload, fetch) = try await parts(message)
     var interruption: MailboxFailure?
     var files = [ReceivedAttachment]()
     do { files = try payload.attachments() } catch MailboxFailure.unavailable {
       interruption = .unavailable
     }
-    let html = try await payload.text("text/html", fetch: fetch)
-    var text = try await payload.text("text/plain", fetch: fetch)
+    var html = saved?.html, text = saved?.text
+    if html == nil { html = try await payload.text("text/html", fetch: fetch) }
+    if text == nil { text = try await payload.text("text/plain", fetch: fetch) }
     var calendar: String?
     do { calendar = try await payload.text("text/calendar", fetch: fetch) } catch MailboxFailure
       .unavailable
