@@ -1346,7 +1346,7 @@ struct MailWindow<Document: View, Settings: View>: View {
           resultText(message.subject).frame(minHeight: compact ? 20 : nil)
             .lineLimit(dense || type.isAccessibilitySize ? nil : 1)
           let preview = resultText(
-            message.preview, match: selected ? colors.accentOnFill : colors.primary
+            row.preview, match: selected ? colors.accentOnFill : colors.primary
           )
           .foregroundStyle(selected ? colors.accentOnFill : colors.secondary)
           .frame(minHeight: compact ? 20 : nil)

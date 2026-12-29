@@ -39,6 +39,7 @@ public struct MailboxProjection: Sendable {
   public struct Row: Identifiable, Sendable {
     public let id: ID
     public var message: InboxMessage { source.message }
+    public var preview: String { source.preview }
     public var pin: PinID {
       .init(scope: id.thread.scope, profile: id.thread.profile, key: source.pinKey)
     }

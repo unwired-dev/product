@@ -38,7 +38,8 @@ public struct InboxMessage: Codable, Equatable, Sendable {
   public let id: String
   // The maintained client can store a row without a Thread as an empty string.
   private let threadId: String
-  public let sender, address, subject, preview, receivedAt: String
+  public let sender, address, subject, receivedAt: String
+  public package(set) var preview: String
   public var unread: Bool
   public var labels: [String]
   public package(set) var recipients: [String]?
