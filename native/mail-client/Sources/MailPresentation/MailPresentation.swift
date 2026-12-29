@@ -649,7 +649,6 @@ import Observation
     let previous = message.presentation
     message.failed = false
     message.outdated = false
-    message.stale = false
     message.reading?.cancel()
     message.turn = .reading
     message.reading = Task { [weak self] in
@@ -697,7 +696,7 @@ import Observation
           let failure = error as? MailboxFailure
           let overtaken = failure == .invalidated || failure == .conflict
           let follows = overtaken ? await window.follows(message.row) : false
-          if !Task.isCancelled { message.stale = !follows }
+          if !Task.isCancelled, !follows { message.lapses += 1 }
           return
         }
         if let failure = error as? MailboxFailure, failure == .invalidated || failure == .conflict,
@@ -846,6 +845,7 @@ import Observation
     guard following == nil else { return }
     following = Task { [weak self] in
       var read: Int?
+      var conflicts = 0
       while !Task.isCancelled, let self, followed != read, let row = selected {
         read = followed
         do {
@@ -854,10 +854,20 @@ import Observation
           show(rows, around: open)
         } catch {
           guard !Task.isCancelled else { return }
-          // A commit that overtook the read lists the mailbox again. Mail that cannot be read
-          // leaves the open message alone, rather than a Thread that may be out of date.
-          let overtaken = [.conflict, .cancelled].contains(error as? MailboxFailure)
-          if !overtaken, await !window.refreshIfSuperseded(row), !Task.isCancelled {
+          let failure = error as? MailboxFailure
+          if failure == .conflict {
+            // The mailbox changed meanwhile. One that only went offline or online lists nothing new.
+            conflicts += 1
+            if conflicts < 4 {
+              read = nil
+              continue
+            }
+            for message in thread where message !== open { message.lapses += 1 }
+          } else if failure != .cancelled, await !window.refreshIfSuperseded(row),
+            !Task.isCancelled
+          {
+            // Mail that cannot be read leaves the open message alone, rather than a Thread that may
+            // be out of date.
             show([], around: open)
           }
           guard !Task.isCancelled else { return }
@@ -1247,8 +1257,8 @@ import Observation
   fileprivate(set) var failed = false
   /// Counts reads of the message, so its views retry what an outdated reader refused.
   fileprivate(set) var readings = 0
-  /// Whether the last read failed and left the text of an earlier one.
-  fileprivate(set) var stale = false
+  /// Counts reads that failed and left the text of an earlier one.
+  fileprivate(set) var lapses = 0
   // Permission belongs to this opening of the message and ends when the device chooses Never.
   fileprivate(set) var imageConsent: Int?
   nonisolated enum Distance { case visible, near, away }

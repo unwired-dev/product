@@ -192,7 +192,7 @@ extension EnvironmentValues {
     let departure = departures
     var conflicts = 0
     while !Task.isCancelled, departures == departure, shows(rich, of: reader) {
-      let readings = message.readings
+      let (readings, lapses) = (message.readings, message.lapses)
       do {
         let inspection = try await reader.inspectLink(at: index, in: rich, displaying: images)
         return departures == departure && shows(rich, of: reader) ? inspection : nil
@@ -206,11 +206,11 @@ extension EnvironmentValues {
         else { return nil }
         let followed = Observations { [weak self, weak message] in
           message?.readings != readings || message?.presentation !== reader
-            || message?.stale == true || self?.departures != departure
+            || message?.lapses != lapses || self?.departures != departure
         }
         for await followed in followed where followed { break }
         // One that cannot follow gives up the choice.
-        guard !message.stale else { return nil }
+        guard message.lapses == lapses else { return nil }
       } catch {
         return nil
       }

@@ -1366,7 +1366,7 @@
     }
 
     // The commit is saved, and then published or not, only after the link started to wait for it.
-    enum Commit: CaseIterable { case saved, failed, overtaken }
+    enum Commit: CaseIterable { case saved, failed, overtaken, afterLapse, goingOffline }
     @Test(.hangLimit, arguments: Commit.allCases)
     @MainActor func aLinkChosenDuringACommitWaitsForItsMessageToFollow(commit: Commit) async throws
     {
@@ -1386,6 +1386,18 @@
       model.approach(message, to: .visible)
       try await waitUntil { message.readings == 1 }
       let rich = try #require(message.body?.rich)
+      if commit == .afterLapse {
+        // The message could not follow an earlier change.
+        let row = message.row.readerRevision
+        model.approach(message, to: .away)
+        await gmail.change(["5"], to: ["INBOX"], event: "messagesAdded")
+        try await worker.refresh()
+        try await waitUntil { message.row.readerRevision != row }
+        await gmail.failReads(true)
+        model.approach(message, to: .visible)
+        try await waitUntil { message.lapses == 1 }
+        await gmail.failReads(false)
+      }
       await gmail.change(["4"], to: ["INBOX"], event: "messagesAdded")
       let choice = Mutex<Task<LinkInspection?, Never>?>(nil)
       let choose = { @Sendable in
@@ -1395,9 +1407,25 @@
         try? await waitUntil { await !worker.awaitingCommit.isEmpty }
       }
       switch commit {
-      case .saved:
+      case .saved, .afterLapse:
         await gmail.whenSaved(choose)
         try await worker.refresh()
+      case .goingOffline:
+        // The new list reads the Thread. The second read checks that nothing changed meanwhile, and
+        // finds the mailbox offline.
+        await gmail.whenSaved(choose)
+        let listed = model.snapshot?.coverage.first?.revision
+        let reads = Mutex(0)
+        await gmail.beforeRead {
+          guard await MainActor.run(body: { model.snapshot?.coverage.first?.revision != listed })
+          else { return }
+          let read = reads.withLock { count in
+            count += 1
+            return count
+          }
+          if read == 2 { await gmail.useCache(true) }
+        }
+        try await worker.update { @Sendable _ in }
       case .failed:
         await gmail.duringCommit {
           await gmail.saveElsewhere()
@@ -1418,6 +1446,7 @@
       let link = await choice.withLock { $0 }?.value
       #expect(link?.destination == (commit == .failed ? nil : "https://shop.example/"))
       #expect(message.readings == (commit == .failed ? 1 : 2))
+      await gmail.beforeRead(nil)
     }
 
     // The answer to an invitation is saved without the worker's own commit.
@@ -1605,7 +1634,7 @@
       try await waitUntil { choice.withLock { $0 != nil } }
       // The message goes stale, or leaves with its list when the list's read fails first.
       #expect(await choice.withLock { $0 }?.value == nil)
-      #expect(message.stale || message.presentation == nil)
+      #expect(message.lapses > 0 || message.presentation == nil)
       #expect(await message.links.inspect(0, in: rich) == nil)
     }
 
