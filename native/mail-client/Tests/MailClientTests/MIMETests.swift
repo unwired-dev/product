@@ -500,6 +500,51 @@ func gmailShowsTheInvitationBesideAnOlderIncompleteCopy(known: Bool) async throw
   #expect(open.presentation?.unreadableInvitation == true && open.body?.plainText == "Hi")
 }
 
+// #4732: Try Again brings the files, but not the text that only the reader still has. Without a text
+// on the screen, the one that Try Again brings shows, also beside files that are still missing.
+@Test(.hangLimit, arguments: [false, true], [false, true]) @MainActor
+func aRetryNeverShowsLessText(empty: Bool, actions: Bool) async throws {
+  let store = Gmail(count: 1)
+  let worker = await store.worker()
+  try await worker.refresh()
+  func message(text: Bool, file: String = "") -> String {
+    let body = text ? #","body":{"size":2,"data":"SGk"}"# : ""
+    return """
+      {"id":"1","threadId":"1","payload":{"mimeType":"multipart/mixed","parts":[
+        {"mimeType":"text/plain"\(body)},
+        {"mimeType":"application/pdf","filename":"plan.pdf"\(file)}
+      ]}}
+      """
+  }
+  if empty {
+    try await store.cache(
+      #"{"version":2,"id":"1","headers":{},"listed":\#(savedNotes)}"#, id: "1", protectedIDs: [],
+      revision: store.read().revision)
+  }
+  await store.supplyMessage(message(text: !empty))
+  let model = InboxModel(workers: [worker])
+  if actions { model.transfer = { Transfer() } }
+  let observing = Task { await model.observe(profile: "personal", query: "") }
+  defer { observing.cancel() }
+  try await waitUntil { model.snapshot?.rows.isEmpty == false }
+  model.select(model.snapshot?.rows.first?.id)
+  let open = try #require(model.open)
+  try await waitUntil { open.body != nil }
+  await open.reading?.value
+  #expect(model.attachmentFailure(of: open) == .unavailable)
+  #expect(open.body?.plainText == (empty ? "" : "Hi"))
+  await store.evictBody("1")
+  await store.supplyMessage(
+    empty
+      ? message(text: true)
+      : message(text: false, file: #","body":{"size":3,"attachmentId":"plan"}"#))
+  model.loadAttachments(of: open)
+  try await waitUntil { !open.loadingAttachments }
+  #expect(open.body?.plainText == "Hi")
+  #expect(model.attachmentFailure(of: open) == (empty ? .unavailable : nil))
+  #expect(await worker.readerPreview("1") == "Hi")
+}
+
 // #4732: a partial read found a cancellation, but did not replace the incomplete copy. Try Again
 // must not bring back the older invitation of that copy, or show none: the calendar cannot be
 // fetched, comes without its body, or the whole read fails.

@@ -225,10 +225,10 @@ public actor MessageReader {
     // A file that cannot be decoded leaves the list missing beside the text.
     let files: [ReceivedAttachment]?
     do { files = try mime.attachments() } catch is MIMEFailure { files = nil }
-    let kept = files == nil ? text : nil
-    let body = if let kept { kept } else { try await mime.presentation() }
+    let body = try await mime.presentation()
+    let kept = text.flatMap { $0.stays(insteadOf: body, listed: files != nil) ? $0 : nil }
     let reader = MessageReader(
-      body: body, sender: mime.sender, attachments: files,
+      body: kept ?? body, sender: mime.sender, attachments: files,
       attachmentFailure: files == nil ? .unavailable : nil,
       downloads: Downloads(store: source) { descriptor in
         let mime = try await Self.read(message, from: source)

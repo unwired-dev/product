@@ -128,6 +128,13 @@ struct BodyAdmission: Sendable {
 }
 
 extension ReaderBody {
+  /// Whether this text, on the screen while missing files are asked for again, stays instead of
+  /// the one that came: without the files, or when that one is empty.
+  func stays(insteadOf next: ReaderBody, listed: Bool) -> Bool {
+    !listed || next.isEmpty
+  }
+  package var isEmpty: Bool { rich == nil && plainText.isEmpty }
+
   func naming(_ headers: ActionHeaders?) -> ReaderBody {
     guard let correspondence = headers?.correspondence else { return self }
     func names(_ key: String) -> [String] {
@@ -147,9 +154,9 @@ extension MailboxWorker {
     try await text(row, in: inbox).body
   }
 
-  /// A message's text alone, and why the list of its files is missing. `retrying` asks for that list
-  /// again: the text on the screen stays without it, and so does its preview.
-  func text(_ row: Row, in inbox: Inbox, retrying: Bool = false) async throws
+  /// A message's text alone, and why the list of its files is missing. `shown` is on the
+  /// screen while that list is asked for again, and can stay with its preview.
+  func text(_ row: Row, in inbox: Inbox, keeping shown: ReaderBody? = nil) async throws
     -> (body: ReaderBody, listFailure: MailboxFailure?)
   {
     if imap != nil, let store = mailbox as? any IMAPBodyStore,
@@ -171,8 +178,10 @@ extension MailboxWorker {
       return result
     }
     let (body, files, failure, _, headers) = try await content(row, in: inbox)
-    if !retrying || files != nil { adoptPreview(body, of: row.message) }
-    return (body.naming(headers), files == nil ? failure ?? .unavailable : nil)
+    let listFailure = files == nil ? failure ?? .unavailable : nil
+    if let shown, shown.stays(insteadOf: body, listed: files != nil) { return (shown, listFailure) }
+    adoptPreview(body, of: row.message)
+    return (body.naming(headers), listFailure)
   }
 
   func cachedBody(_ id: String, readOnly: Bool = false) async throws -> CachedBody? {
@@ -358,9 +367,9 @@ extension MailboxWorker {
 
   /// `actions` also asks the provider for the addressing of a response that an older saved body
   /// lacks. Without it, a complete saved body opens at once. `shown` is the calendar of the
-  /// invitation on the screen, which stays if a Gmail read cannot load it. `text` is the one on
-  /// the screen when missing files are asked for again: without them it stays, and so does its
-  /// preview, also when an invitation comes.
+  /// invitation on the screen, which stays if a Gmail read cannot load it. `text` is on the
+  /// screen while missing files are asked for again, and can stay with its preview, also when an
+  /// invitation comes.
   public func presentation(
     _ row: Row, in inbox: Inbox, actions: Bool = true, calendar shown: String? = nil,
     keeping text: ReaderBody? = nil, transfer: @escaping @Sendable () -> any RemoteImages
@@ -385,7 +394,7 @@ extension MailboxWorker {
     let (body, files, failure, calendar, headers) = try await content(
       row, in: inbox, actions: actions, calendar: shown)
     try validate(row, in: inbox)
-    let kept = files == nil ? text : nil
+    let kept = text.flatMap { $0.stays(insteadOf: body, listed: files != nil) ? $0 : nil }
     let reader = MessageReader(
       body: kept ?? body, sender: row.message.address, attachments: files,
       attachmentFailure: failure, downloads: downloads(for: row, in: inbox), context: context,

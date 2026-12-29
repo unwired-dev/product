@@ -675,7 +675,7 @@ reader shows when the two differ ([#4853](https://github.com/unwired-dev/product
 A rich message's image descriptions are left out, whether an image is shown or not. A message whose
 layout the reader refuses lists the plain text it shows instead.
 When Try Again brings no files, the text on the screen stays, and so does its preview, also when an
-invitation comes without them.
+invitation comes without them. The text also stays when the files come without one.
 The open windows show it at once, also in search results and loaded history. List `Row.preview`:
 the row's message, and every change queued for it, keep the provider's preview. The mailbox document
 keeps it by message ID in `previews` while a cached view lists the message, so a later

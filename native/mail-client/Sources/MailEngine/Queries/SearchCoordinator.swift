@@ -475,10 +475,10 @@ public actor SearchCoordinator {
   }
 
   /// A message's text alone, and why the list of its files is missing.
-  package func text(_ id: MailboxProjection.ID, retrying: Bool = false) async throws
+  package func text(_ id: MailboxProjection.ID, keeping shown: ReaderBody? = nil) async throws
     -> (body: ReaderBody, listFailure: MailboxFailure?)
   {
-    try await read(id) { try await $0.text($1, in: $2, retrying: retrying) }
+    try await read(id) { try await $0.text($1, in: $2, keeping: shown) }
   }
 
   /// Whether this window is about to list `row` from a later change. It reads and publishes nothing:
@@ -550,10 +550,10 @@ public actor SearchCoordinator {
   }
 
   /// The text of a message that `companions` read.
-  package func text(_ row: MailboxProjection.Row, retrying: Bool = false) async throws
+  package func text(_ row: MailboxProjection.Row, keeping shown: ReaderBody? = nil) async throws
     -> (body: ReaderBody, listFailure: MailboxFailure?)
   {
-    try await read(row) { try await $0.text($1, in: $2, retrying: retrying) }
+    try await read(row) { try await $0.text($1, in: $2, keeping: shown) }
   }
 
   /// Opens a message that `companions` read, or follows it to its row there.
