@@ -682,7 +682,8 @@ struct ResponsiveRule {
   }
 }
 
-/// Visibility and decoration never depend on the reader's width.
+/// Visibility and decoration never depend on the reader's width. Neither does display, except where
+/// a narrower reader stacks a table's cells.
 func isRestated(_ name: String) -> Bool {
   !["display", "visibility", "text-decoration"].contains(name)
 }
@@ -705,7 +706,8 @@ func responsiveRules(_ sheets: [String]) -> [ResponsiveRule] {
         guard !selectors.isEmpty else { continue }
         let source = CSSDeclarations(cssSource(block, comment: " "))
         let kept = source.declared.entries.filter {
-          isRestated($0.name) && !source.unsafe.contains($0.name) && keeps($0.name, $0.value)
+          (isRestated($0.name) || $0.name == "display") && !source.unsafe.contains($0.name)
+            && keeps($0.name, $0.value)
         }
         rules.append(
           ResponsiveRule(

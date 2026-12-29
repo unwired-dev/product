@@ -324,10 +324,23 @@ private final class SourceDocument {
     {
       source.declared.append(name, value)
     }
-    for (name, _) in important where !source.important.contains(name) { source.unsafe.remove(name) }
-    let result = ReaderStyle(source, tag: node.name)
+    let display = source.declared["display"]?.lowercased()
+    // The width only stacks a cell. Every other display is the inline one.
+    source.declared["display"] = inline.first { $0.name == "display" }?.value
+    for (name, _) in important where isRestated(name) && !source.important.contains(name) {
+      source.unsafe.remove(name)
+    }
+    var result = ReaderStyle(source, tag: node.name)
+    if display == "block", isCell(id), !result.hidden { result.override([("display", "block")]) }
     styles[key] = result
     return result
+  }
+
+  func isCell(_ id: Int) -> Bool { tableDisplays[tree[id].name] == "table-cell" }
+
+  /// Whether a cell takes a line of its own at this width.
+  func isStacked(_ id: Int, at breakpoint: Double?) -> Bool {
+    breakpoint.map { isCell(id) && style(of: id, at: $0).retained["display"] == "block" } ?? false
   }
 
   func holdsImage(_ id: Int) -> Bool {
@@ -404,7 +417,8 @@ private final class SourceDocument {
         let rules = names.filter { regime[$0] == nil }.map { ($0, "revert") } + regime.entries
         blocks[index] +=
           ".\(name){"
-          + rules.filter { isRestated($0.0) }.map { "\($0.0):\($0.1)!important" }
+          + rules.filter { isRestated($0.0) || $0.0 == "display" && isCell(id) }
+          .map { "\($0.0):\($0.1)!important" }
           .joined(separator: ";") + "}"
       }
     }
@@ -1121,6 +1135,17 @@ private struct Walker {
       state.direction = value
     }
 
+    let isStacked = document.isStacked(id, at: breakpoint)
+    if isStacked {
+      // Attributes size a block as a style does, so they get a style's bounds.
+      for size in ["width", "height"] where style.retained[size] == nil {
+        if let value = node.attribute(size).flatMap({ attribute(size, $0, on: name) }) {
+          style.override([(size, pixelLength(value))])
+        }
+      }
+      // A block fills its line by itself, with its padding inside.
+      if style.retained["width"] == "100%" { style.override([("width", "auto")]) }
+    }
     // Inside a sender box only a native table keeps table layout.
     var display = displayOf(name, style)
     if outer.room != nil, isTableBox(display),
@@ -1143,10 +1168,10 @@ private struct Walker {
     state.margins = margins
 
     // Offsets that would leave less than one glyph of a sender box are removed.
-    let isCell = name == "td" || name == "th"
+    let isCell = document.isCell(id)
     var room = outer.room
     if isCell, let columns = outer.columns {
-      let count = Double(span(node.attribute("colspan"), "colspan"))
+      let count = isStacked ? 1 : Double(span(node.attribute("colspan"), "colspan"))
       room = columns.share * count + columns.spacing * (count - 1)
     }
     var offsets: [String]?
@@ -1196,6 +1221,8 @@ private struct Walker {
       }
     }
     if !isImage, !isTableBox(display) { containBox(&style, display: display, offsets: offsets) }
+    // Its height attribute would stay in force without this.
+    if isStacked { style.override([("height", "auto")]) }
     // Glyphs would overflow a line shorter than their font onto the next box.
     if state.font >= ReaderMetrics.minimumText, ownText,
       LineHeight(style.retained["line-height"], parent: outer.lineHeight, font: state.font)
@@ -1355,11 +1382,19 @@ private struct Walker {
       for row in parts(of: group, ["tr"], visibility(document.style(of: group), visible)) {
         try spend(occupied.count, &work)
         var column = 0
+        var isStack = false
         for cell in parts(of: row, ["td", "th"]) {
-          let width = span(tree[cell].attribute("colspan"), "colspan")
+          let isStacked = document.isStacked(cell, at: breakpoint)
+          defer { isStack = isStacked }
+          // Neighbors that stack share one slot.
+          if isStacked, isStack {
+            if collapsed.contains(column - 1) { cells.insert(cell) }
+            continue
+          }
+          let width = isStacked ? 1 : span(tree[cell].attribute("colspan"), "colspan")
           try spend((occupied.count + width) * 2, &work)
           while column < occupied.count, occupied[column] > 0 { column += 1 }
-          let rows = span(tree[cell].attribute("rowspan"), "rowspan")
+          let rows = isStacked ? 1 : span(tree[cell].attribute("rowspan"), "rowspan")
           let end = column + width
           if (column..<end).allSatisfy(collapsed.contains) { cells.insert(cell) }
           if end > occupied.count {
