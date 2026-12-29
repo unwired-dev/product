@@ -1074,20 +1074,13 @@
       let open = try #require(model.open)
       try await waitUntil { open.presentation != nil }
       await open.reading?.value
-      let follow = Mutex<Int?>(nil)
-      await gmail.beforeRead { () async throws(MailboxFailure) in
-        let task = withUnsafeCurrentTask { $0?.hashValue }
-        let fails = follow.withLock { held in
-          held = held ?? task
-          return held == task
-        }
-        if fails { throw .unavailable }
-      }
+      await gmail.beforeRead { () async throws(MailboxFailure) in throw .unavailable }
       model.load(open)
       await open.reading?.value
-      #expect(follow.withLock { $0 } != nil && open.presentation == nil)
+      #expect(open.presentation == nil)
       #expect(open.body?.rich != nil && !open.failed)
       #expect(model.attachmentFailure(of: open) == .unavailable)
+      await gmail.beforeRead(nil)
       model.loadAttachments(of: open)
       try await waitUntil { !open.loadingAttachments }
       #expect(open.presentation != nil && model.attachmentFailure(of: open) == .unavailable)
