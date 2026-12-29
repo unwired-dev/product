@@ -794,12 +794,12 @@ public actor MailboxWorker {
     }
   }
 
-  /// `acknowledged` is the revision of the reader's own save, which this worker can publish before
-  /// the search follows it.
+  /// `acknowledged` is the revision of the reader's own last save. Its saves follow the row's
+  /// revision without a gap, and this worker can publish each of them before the search follows it.
   func validate(_ row: Row, in inbox: Inbox, acknowledged: Int? = nil) throws {
+    let listed = row.searchRevision ?? latest.revision
     guard row.window == inbox.id, windows[inbox.id] != nil,
-      row.searchRevision == nil || row.searchRevision == latest.revision
-        || acknowledged == latest.revision,
+      (listed...max(listed, acknowledged ?? listed)).contains(latest.revision),
       let published, row.current(in: published) != nil
     else { throw MailboxFailure.invalidated }
   }
