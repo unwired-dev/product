@@ -78,11 +78,13 @@ public final class MessageLinks: NSObject, WKScriptMessageHandler {
         setTimeout(() => { for (const link of links) link.href = address + link.dataset.link; });
       };
       // The document takes its whole height, so only the reader can scroll to the focused link.
-      document.onfocusin = ({ target }) => {
+      document.addEventListener('focusin', ({ target }) => {
         if (!target.matches('a:focus-visible')) return;
         const { left, top, width, height } = target.getBoundingClientRect();
-        webkit.messageHandlers[name].postMessage([left, top, width, height]);
-      };
+        // Where the link is on the page, which a pinch lets a person scroll.
+        const page = document.documentElement.getBoundingClientRect();
+        webkit.messageHandlers[name].postMessage([left - page.left, top - page.top, width, height]);
+      });
       """,
       arguments: [
         "offered": rich.offeredLinks.sorted(), "address": Self.address, "name": Self.handler,
@@ -97,14 +99,18 @@ public final class MessageLinks: NSObject, WKScriptMessageHandler {
       return pointed(message.body as? Int)
     }
     let link = CGRect(x: box[0], y: box[1], width: box[2], height: box[3])
-      .insetBy(dx: 0, dy: -24)
     #if os(macOS)
-      view.scrollToVisible(link)
+      view.scrollToVisible(link.insetBy(dx: 0, dy: -24))
     #else
       var parent = view.superview
       while let next = parent, !(next is UIScrollView) { parent = next.superview }
       guard let reader = parent as? UIScrollView else { return }
-      reader.scrollRectToVisible(reader.convert(link, from: view), animated: true)
+      // A pinch enlarges the page inside the web view, which then scrolls by itself too.
+      let page = view.scrollView
+      let zoomed = link.applying(.init(scaleX: page.zoomScale, y: page.zoomScale))
+      page.scrollRectToVisible(zoomed, animated: false)
+      reader.scrollRectToVisible(
+        reader.convert(zoomed, from: page).insetBy(dx: 0, dy: -24), animated: true)
     #endif
   }
 }

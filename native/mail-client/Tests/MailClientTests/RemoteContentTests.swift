@@ -43,6 +43,14 @@ import WebKit
     }
   }
 
+  private final class RevealingView: WKWebView {
+    var revealed: CGRect?
+    override func scrollToVisible(_ rect: NSRect) -> Bool {
+      revealed = rect
+      return true
+    }
+  }
+
   private final class Loaded: NSObject, WKNavigationDelegate {
     let done = AsyncStream<Void>.makeStream()
     func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {
@@ -152,6 +160,36 @@ import WebKit
     links.pointed = { pointed = $0 }
     links.stop()
     #expect(pointed == nil)
+  }
+
+  @Test(.hangLimit) @MainActor
+  func theReaderScrollsToAFocusedLink() async throws {
+    let rich = try #require(
+      await readerBody(
+        html: "<div style='height:300px'>Text</div><a href='https://shop.example/'>Shop</a>",
+        text: nil
+      ).rich)
+    let view = RevealingView(frame: CGRect(x: 0, y: 0, width: 340, height: 640))
+    let links = MessageLinks()
+    links.attach(to: view)
+    defer { links.stop() }
+    let loaded = Loaded()
+    view.navigationDelegate = loaded
+    view.loadHTMLString(rich.document, baseURL: nil)
+    var finished = loaded.done.stream.makeAsyncIterator()
+    _ = await finished.next()
+    await links.offer(rich, naming: "Open Link")
+    // WebKit focuses nothing without an active window, so the page gets the event alone.
+    let top = try await view.callAsyncJavaScript(
+      """
+      const link = document.querySelector('a');
+      link.matches = () => true;
+      link.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+      return link.getBoundingClientRect().top;
+      """, contentWorld: .defaultClient)
+    try await waitUntil { view.revealed != nil }
+    let link = try #require(view.revealed).insetBy(dx: 0, dy: 24)
+    #expect(try #require(top as? Double) >= 300 && link.minY == top as? Double)
   }
 
   @Test(.hangLimit) @MainActor
