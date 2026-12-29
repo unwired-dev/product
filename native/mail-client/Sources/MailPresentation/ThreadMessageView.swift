@@ -36,6 +36,10 @@ struct ThreadMessageView<Document: View>: View {
     private var headerInsets: (top: CGFloat, bottom: CGFloat) {
       compact ? (0, 10) : leads ? (model.thread.count > 1 ? 15 : 20, 15) : (0, 14)
     }
+    private var promptInset: CGFloat { compact ? 12 : 13.8 }
+    private var promptRadius: CGFloat { compact ? 10 : 11.5 }
+    private var promptFont: Font { compact ? .footnote : .subheadline }
+    private var promptFill: Color { colors.quiet }
   #else
     private let metadataSpacing: CGFloat = 2
     private let bodyInset: CGFloat = 16
@@ -44,6 +48,10 @@ struct ThreadMessageView<Document: View>: View {
     private var headerInsets: (top: CGFloat, bottom: CGFloat) {
       leads ? (model.thread.count > 1 ? 12 : 16, 13) : (0, 12)
     }
+    private let promptInset: CGFloat = 12
+    private let promptRadius: CGFloat = 10
+    private var promptFont: Font { .body }
+    private var promptFill: Color { colors.banner }
   #endif
 
   var body: some View {
@@ -101,6 +109,7 @@ struct ThreadMessageView<Document: View>: View {
           if opened {
             MessageSummary(model: model, id: content.id, colors: colors, catalog: catalog)
           }
+          imagePrompt.padding(.bottom, 16)
           text(body)
         #endif
       } else if message.failed {
@@ -235,10 +244,8 @@ struct ThreadMessageView<Document: View>: View {
       .opacity(viewport.height == nil ? 0 : 1)
       .environment(\.documentViewport, viewport)
       .environment(\.receivedMessageScale, CGFloat(zoom.percent) / 100)
-      #if os(iOS)
-        .environment(\.remoteImageAccess, model.remoteImages(for: message))
-        .environment(\.remoteImageLabel, mobile?.catalog.text("messageBody.imageNotLoaded") ?? "")
-      #endif
+      .environment(\.remoteImageAccess, model.remoteImages(for: message))
+      .environment(\.remoteImageLabel, catalog.text("messageBody.imageNotLoaded"))
       .onGeometryChange(for: ClosedRange<CGFloat>.self) { proxy in
         let screen = proxy.bounds(of: .scrollView(axis: .vertical)) ?? .zero
         return screen.minY...screen.maxY
@@ -251,33 +258,48 @@ struct ThreadMessageView<Document: View>: View {
   #if os(iOS)
     // On iPhone the open message asks above its header.
     private var promptLeads: Bool { compact && opened && model.asksForImages(message) }
+  #endif
 
-    // Ask explains what loading reveals before it offers to load.
-    @ViewBuilder private var imagePrompt: some View {
-      if model.asksForImages(message), let images = model.remoteImages(for: message), let mobile {
-        let inset: CGFloat = compact ? 12 : 13.8
-        VStack(alignment: .leading, spacing: 4) {
+  // Ask explains what loading reveals before it offers to load.
+  @ViewBuilder private var imagePrompt: some View {
+    if model.asksForImages(message), let images = model.remoteImages(for: message) {
+      VStack(alignment: .leading, spacing: 4) {
+        #if os(iOS)
           HStack(alignment: .firstTextBaseline, spacing: 4.5) {
             Image(systemName: "photo").imageScale(.small).accessibilityHidden(true)
-            Text(mobile.catalog.text("messageBody.remoteImages"))
-              .lineHeight(.multiple(factor: 16 / 13))
-              .fixedSize(horizontal: false, vertical: true)
+            promptText
           }
           .foregroundStyle(colors.secondary)
-          Button {
-            model.loadImages(for: images.reader)
-          } label: {
-            Text(mobile.catalog.text("messageBody.loadImages")).fontWeight(.semibold)
+        #else
+          HStack(alignment: .firstTextBaseline, spacing: MailSpacing.s) {
+            Image(systemName: "photo").foregroundStyle(colors.secondary).accessibilityHidden(true)
+            promptText.foregroundStyle(colors.primary)
           }
-          .buttonStyle(BannerButton(compact: compact, colors: colors))
+        #endif
+        Button {
+          model.loadImages(for: images.reader)
+        } label: {
+          Text(catalog.text("messageBody.loadImages")).fontWeight(.semibold)
         }
-        .font(compact ? .footnote : .subheadline)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(inset)
-        .background(colors.quiet, in: .rect(cornerRadius: compact ? 10 : 11.5))
+        #if os(iOS)
+          .buttonStyle(BannerButton(compact: compact, colors: colors))
+        #else
+          .buttonStyle(
+            RecoveryButton(colors: colors, label: colors.bannerLabel, fill: colors.bannerAction))
+        #endif
       }
+      .font(promptFont)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .padding(promptInset)
+      .background(promptFill, in: .rect(cornerRadius: promptRadius))
     }
-  #endif
+  }
+
+  private var promptText: some View {
+    Text(catalog.text("messageBody.remoteImages"))
+      .lineHeight(.multiple(factor: 16 / 13))
+      .fixedSize(horizontal: false, vertical: true)
+  }
 }
 
 #if os(iOS)

@@ -24,14 +24,8 @@ package final class SharedImageBudget: Sendable {
     for (index, image) in images where held.contains(index) || reserve(image) {
       admitted[index] = image
     }
-    #if os(macOS)
-      // The Mac reader neither loads remote images nor marks their place yet (#4794).
-      let marksRemoteImages = false
-    #else
-      let marksRemoteImages = !rich.remoteImages.isEmpty
-    #endif
     // Without its images nothing of the message shows, so its plain alternative does.
-    if admitted.isEmpty, !marksRemoteImages, !rich.hasText, hasVisibleText(body.plainText) {
+    if admitted.isEmpty, rich.remoteImages.isEmpty, !rich.hasText, hasVisibleText(body.plainText) {
       return ReaderBody(plainText: body.plainText, rich: nil)
     }
     guard admitted.count < images.count else { return body }

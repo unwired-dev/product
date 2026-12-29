@@ -275,8 +275,11 @@ extension MailboxWorker {
     }
   }
 
+  /// `actions` also asks the provider for the addressing of a response that an older saved body
+  /// lacks. Without it, a complete saved body opens at once.
   public func presentation(
-    _ row: Row, in inbox: Inbox, transfer: @escaping @Sendable () -> any RemoteImages
+    _ row: Row, in inbox: Inbox, actions: Bool = true,
+    transfer: @escaping @Sendable () -> any RemoteImages
   ) async throws -> MessageReader {
     let context = MessageReader.Context(
       worker: self, row: row, inbox: inbox, profile: owner.profile)
@@ -293,7 +296,8 @@ extension MailboxWorker {
         }
       }
     }
-    let (body, files, failure, calendar, headers) = try await content(row, in: inbox, actions: true)
+    let (body, files, failure, calendar, headers) = try await content(
+      row, in: inbox, actions: actions)
     try validate(row, in: inbox)
     adoptPreview(body, of: row.message)
     return MessageReader(

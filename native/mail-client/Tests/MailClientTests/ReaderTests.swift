@@ -378,16 +378,12 @@ func aPlaceholderTakesItsImagesOwnSize(attributes: String, size: String) async t
   #expect(picture.rich != nil)
   #expect(budget.admit(picture, holding: []).rich == nil)
 
-  // The Mac shows nothing where an image without a description is blocked.
+  // The reader marks a remote image that is not loaded, so the message keeps its document.
   let banner = try await readerBody(
     html: #"<img src="https://images.example/a">"#, text: "Sale ends today")
-  #expect(banner.rich != nil)
+  #expect(budget.admit(banner, holding: []).rich != nil)
+  // The placeholder has no words for the list.
   #expect(banner.preview == "Sale ends today")
-  #if os(macOS)
-    #expect(budget.admit(banner, holding: []).rich == nil)
-  #else
-    #expect(budget.admit(banner, holding: []).rich != nil)
-  #endif
 }
 
 @Test func invisiblePaddingLeavesRoomForThePreview() {

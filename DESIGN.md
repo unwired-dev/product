@@ -108,7 +108,7 @@ Graphite neutrals with a single warm seal.
 | Quiet fill             | `fill/quiet`                    | Secondary buttons, search field, banners, chips and hovered sidebar items       |
 | Control fill           | `fill/control`                  | Pop-up button disc within a grouped row                                         |
 | Disabled fill          | `fill/disabled`                 | Disabled button and control fill, paired with `text/disabled`                   |
-| Banner fill            | `fillBanner` (no variable)      | Mac reader's Unsubscribe banner (`#F2F2F5` Light, `#2B2B2E` Dark)               |
+| Banner fill            | `fillBanner` (no variable)      | Mac Unsubscribe and remote images banners (`#F2F2F5` Light, `#2B2B2E` Dark)     |
 | Track                  | `fill/track`                    | Off switch track                                                                |
 | Row hover              | `hover/row`                     | Subtle pointer hover wash on an unselected message row                          |
 | Subtle hover           | `hover/subtle`                  | Pointer hover wash on borderless toolbar/format buttons and disclosure chevrons |
@@ -726,10 +726,13 @@ form accessories, keyboards, status bar).
   [rests as a glass circle](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3684-28574)
   the size of New Message, 8pt before it. Tapping it opens the centered field
   and closes Mailboxes if it is open; closing an empty or cleared search returns to
-  the icon. Filtered by starts at the list's leading edge.
-  In the Swift app its capsule keeps its height at every text size. Its two lines stop growing where
-  they fill it, at 18pt in compact width and 15pt in regular width, and touching and holding them
-  shows them large.
+  the icon. Filter starts 16pt inside the list's leading edge and expands in place into
+  Filtered by. Both leave while Mailboxes covers the list, at every window width.
+  In a regular-width iPad window the field is 46pt high at every text size, and its symbol and
+  text keep their standard size.
+  In the Swift app the Filtered by capsule keeps its height at every text size. Its two
+  lines stop growing where they fill it, at 18pt in compact width and 15pt in regular width,
+  and touching and holding them shows them large.
   A focused empty search field shows Recent Searches in the list, or Search Mail when
   there are none to show, on
   [iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3711-3933),
@@ -1085,6 +1088,11 @@ decides for what cannot be customized in a provided control:
   spinning motion. The frames use `text/secondary` for the spokes. On macOS
   27.3 the spinner ignores `tint` and `foregroundStyle` in both appearances.
   The two capsule buttons keep native press and keyboard focus behavior.
+- **Filter in iPad portrait:** the frames of
+  [Search in iPad portrait](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3684-28574)
+  show no Filter while the Inbox is not filtered, which would leave no way to turn a filter on.
+  The app keeps the 46pt Filter circle where Filtered by starts, 16pt from the leading edge
+  (owner decision, 2026-12-29, [#4836](https://github.com/unwired-dev/product/issues/4836)).
 - **iPad Move picker:** by the owner's decision of 2026-12-19
   ([#4391](https://github.com/unwired-dev/product/issues/4391)), the iPad
   Command Palette's Move picker is the Mac's, at the

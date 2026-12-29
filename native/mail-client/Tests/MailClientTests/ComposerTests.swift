@@ -1199,6 +1199,7 @@ private let sender = Draft.Sender(
   func aRetryKeepsSharedTextAfterAMove(duringRetry: Bool) async throws {
     let vault = DeliveryFixture()
     let (repository, first, second) = try await twoWindows(vault)
+    repository.autosaveDelay = .seconds(600)
     for window in [second, first] {
       try edit(window, "Shared")
       try await window.checkpoint()
@@ -1675,6 +1676,7 @@ private let sender = Draft.Sender(
   func aRetryKeepsTextThatIsRestoredMeanwhile(writing: Bool, move: Move) async throws {
     let vault = DeliveryFixture()
     let (repository, first, _) = try await twoWindows(vault)
+    repository.autosaveDelay = .seconds(600)
     try edit(first, "Kept")
     try await first.checkpoint()
     if move != .none { repository.follow(first.base, to: first.base.copyForConflict()) }
@@ -1697,7 +1699,8 @@ private let sender = Draft.Sender(
   @Test(.hangLimit, arguments: [false, true]) @MainActor
   func typingDuringARetryLeavesTheRecordOfAnotherWindow(writing: Bool) async throws {
     let vault = DeliveryFixture()
-    let (_, first, second) = try await twoWindows(vault)
+    let (repository, first, second) = try await twoWindows(vault)
+    repository.autosaveDelay = .seconds(600)
     try edit(second, "Old")
     try await second.checkpoint()
     try edit(first, "Unique")
@@ -1725,6 +1728,7 @@ private let sender = Draft.Sender(
   {
     let vault = DeliveryFixture()
     let (repository, first, second) = try await twoWindows(vault)
+    repository.autosaveDelay = .seconds(600)
     for window in [first, second] {
       try edit(window, "Shared")
       try await window.checkpoint()

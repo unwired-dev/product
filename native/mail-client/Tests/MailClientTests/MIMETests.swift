@@ -797,6 +797,15 @@ private actor Transfer: RemoteImages {
   await #expect(throws: MailboxFailure.cancelled) { _ = try await stalled.value }
 }
 
+@Test func anUnreadableAttachmentKeepsTheTextAndBlocksForward() async throws {
+  let message = sourceText.replacing("AQD/", with: "AQD*")
+  let source = Source(try MIMEInput(message: id, bytes: Data(message.utf8)))
+  let reader = try await MessageReader.open(id, from: source, transfer: { Transfer() })
+  #expect(reader.body.plainText.contains("bank.example"))
+  #expect(reader.attachments.isEmpty && reader.attachmentFailure == .unavailable)
+  #expect(!reader.attachmentInventoryComplete)
+}
+
 @Test(.hangLimit) func consentAndCancellationBelongToOneOpenMessage() async throws {
   let source = Source(try MIMEInput(message: id, bytes: Data(sourceText.utf8)))
   let transport = Transfer()
