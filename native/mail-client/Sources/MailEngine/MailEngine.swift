@@ -107,6 +107,7 @@ struct BodyAdmission: Sendable {
     return try await BodySaves.shared.turn(revision.scope, body.id, draft: draft) {
       let saved = CachedBody.decode(
         try await (store as? any MailExportSource)?.exportBody(id: body.id), id: body.id)
+      let stale = saved.map { $0.text != body.text || $0.html != body.html } ?? false
       var body = body
       if var saved {
         // A part of the body must not take the place of a copy that can have the rest.
@@ -125,7 +126,14 @@ struct BodyAdmission: Sendable {
       } else if !whole {
         return true
       }
-      return try await write(body, ahead: ahead, in: store)
+      do {
+        return try await write(body, ahead: ahead || stale, in: store)
+      } catch MailboxFailure.unavailable where stale {
+        // The old text must not open offline in place of what could not be saved.
+        let nothing = CachedBody(version: 2, id: body.id, text: nil, html: nil, excluded: true)
+        guard try await write(nothing, ahead: true, in: store) else { return false }
+        throw MailboxFailure.unavailable
+      }
     }
   }
 

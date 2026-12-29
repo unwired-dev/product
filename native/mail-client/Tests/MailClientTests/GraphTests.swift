@@ -39,7 +39,9 @@
     var searches: Int { urls.count { $0.contains("$search") } }
     private(set) var bodyReads = 0
     private var cacheOnly = false
-    private var failingCache = false
+    /// How the store does not save the next body: false when it does not fit.
+    enum Refusal: CaseIterable { case fails, full }
+    private var refusal: Refusal?
     private var bodies = [String: String]()
     private(set) var writes = 0
     private(set) var bytes: Data?
@@ -301,7 +303,7 @@
     }
 
     func offline() { cacheOnly = true }
-    func failNextCache() { failingCache = true }
+    func refuseNextCache(_ how: Refusal) { refusal = how }
     private var afterLook: (@Sendable () async -> Void)?
     func raceSave(_ work: @escaping @Sendable () async -> Void) { afterLook = work }
     func bodyBeforeSave(_ id: String) async -> String? {
@@ -317,9 +319,10 @@
       revision: MailboxRevision
     ) throws(MailboxFailure) -> Bool {
       guard revision.number == self.revision else { throw .conflict }
-      if failingCache {
-        failingCache = false
-        throw .unavailable
+      if let how = refusal {
+        refusal = nil
+        guard how == .full else { throw .unavailable }
+        return false
       }
       guard try send(["cache": document]).status == 200 else { throw .unavailable }
       bodies[id] = document
@@ -568,9 +571,6 @@
     #expect(try await worker.reader(draft, in: inbox).plainText == "Unsent text")
     if saved == .unmarked { try await unmark(draft.message.id, in: store) }
     try await store.command("send")
-    // The current text opens even if it cannot be saved.
-    await store.failNextCache()
-    #expect(try await worker.reader(draft, in: inbox).plainText == "Sent text")
     try await store.command("denyFiles")
     #expect(try await worker.reader(draft, in: inbox).plainText == "Sent text")
     try await worker.refresh(allowBackfill: { false })
@@ -582,6 +582,24 @@
       try await next.folder("SENT", in: window).first { $0.message.id == draft.message.id })
     let reader = try await next.presentation(sent, in: window) { NoImages() }
     #expect(reader.body.plainText == "Sent text" && !reader.attachmentInventoryComplete)
+  }
+
+  @Test(.hangLimit, arguments: Outlook.Refusal.allCases)
+  func sentTextThatCannotBeSavedStillDropsTheDraftsText(refusal: Outlook.Refusal) async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    try await store.command("unsent")
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let draft = try #require(
+      try await snapshot(inbox).rows.first { $0.message.subject == "Unsent" })
+    #expect(try await worker.reader(draft, in: inbox).plainText == "Unsent text")
+    try await store.command("send")
+    await store.refuseNextCache(refusal)
+    #expect(try await worker.reader(draft, in: inbox).plainText == "Sent text")
+    await store.offline()
+    await #expect(throws: MailboxFailure.unavailable) { try await worker.reader(draft, in: inbox) }
   }
 
   /// For an open that waits for another one. Four of them in one account would take all its loads and

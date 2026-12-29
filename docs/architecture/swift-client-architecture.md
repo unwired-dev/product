@@ -1428,6 +1428,8 @@ answer, the saved text opens and the row keeps the provider's preview. A complet
 `draft` then also keeps its file list, so Forward still works. Once Microsoft has answered,
 the draft's text never stands in for the current text: the sent text replaces it on the device even
 when the attachment list cannot be read, and a late answer about the draft replaces no sent text.
+If the sent text cannot be saved, an entry without a body replaces the draft's, so the message is not
+readable offline.
 Reading ahead asks again too. An answer without the files keeps a saved copy that has the same text,
 but drops a file list that Microsoft's `hasAttachments` contradicts, so Forward waits for the new one.
 
