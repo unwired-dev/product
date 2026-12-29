@@ -137,6 +137,8 @@ extension EnvironmentValues {
   @ObservationIgnored private var pointing: Task<Void, Never>?
   /// How often the message left the screen. A link chosen before must not open once it is back.
   private var departures = 0
+  /// How long a link waits for its message to follow the mailbox. It must not open much later.
+  @ObservationIgnored var patience = Duration.seconds(10)
   /// Where the link under the pointer leads.
   private(set) var pointed: String?
   /// The link that the alert asks about.
@@ -190,15 +192,14 @@ extension EnvironmentValues {
   ) async -> LinkInspection? {
     guard let message, let reader = message.presentation else { return nil }
     let departure = departures
-    var conflicts = 0
     while !Task.isCancelled, departures == departure, shows(rich, of: reader) {
       let (readings, lapses) = (message.readings, message.lapses)
       do {
         let inspection = try await reader.inspectLink(at: index, in: rich, displaying: images)
         return departures == departure && shows(rich, of: reader) ? inspection : nil
-      } catch MailboxFailure.conflict where conflicts < 3 {
+      } catch MailboxFailure.conflict {
         // A commit overtook the check.
-        conflicts += 1
+        try? await Task.sleep(for: .milliseconds(100))
       } catch MailboxFailure.invalidated {
         // After a mailbox change, the reader first follows the message to its new row. A mailbox
         // that went offline without a change brings no new reading to wait for.
@@ -208,9 +209,19 @@ extension EnvironmentValues {
           message?.readings != readings || message?.presentation !== reader
             || message?.lapses != lapses || self?.departures != departure
         }
-        for await followed in followed where followed { break }
+        let waiting = Task { for await followed in followed where followed { break } }
+        let limit = Task { [patience] in
+          try? await Task.sleep(for: patience)
+          waiting.cancel()
+        }
+        await withTaskCancellationHandler {
+          await waiting.value
+        } onCancel: {
+          waiting.cancel()
+        }
+        limit.cancel()
         // One that cannot follow gives up the choice.
-        guard message.lapses == lapses else { return nil }
+        guard message.readings != readings else { return nil }
       } catch {
         return nil
       }

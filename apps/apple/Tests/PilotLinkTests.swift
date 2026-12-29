@@ -33,7 +33,8 @@ final class PilotLinkTests: XCTestCase {
     let message = app.buttons.matching(
       NSPredicate(format: "label CONTAINS %@", "Issue 112: Quiet tools")
     ).firstMatch
-    XCTAssertTrue(message.waitForExistence(timeout: 20))
+    // The first query after a Simulator boots can take 20 seconds on a busy Mac.
+    XCTAssertTrue(message.waitForExistence(timeout: 60))
     message.tap()
     let ordinary = app.webViews.links["Read the full issue on the web"]
     let suspicious = app.webViews.links["docs.example.com"]

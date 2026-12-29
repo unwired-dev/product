@@ -186,8 +186,13 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   /// Still answers while `failReads` holds, as this device's own files do.
   func readLocally() async throws(MailboxFailure) -> MailboxDocument {
     await onRead?()
-    return try await saved()
+    let document = try await saved()
+    await onLocalRead?()
+    return document
   }
+  // Runs when a local read already holds its document.
+  private var onLocalRead: (@Sendable () async -> Void)?
+  func duringLocalReads(_ action: (@Sendable () async -> Void)?) { onLocalRead = action }
   private func saved() async throws(MailboxFailure) -> MailboxDocument {
     let document = try stored()
     let action = onceRead
