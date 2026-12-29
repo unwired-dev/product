@@ -1369,8 +1369,8 @@
     // A late one is published once the link gave up. An unread one never brings the message along.
     enum Commit: CaseIterable {
       case saved, late, failed, overtaken, afterLapse, goingOffline, unread, duringChecks
-      // Without a commit, the check itself ends too late.
-      case stalled, slow
+      // The check itself does not end in time.
+      case stalled, slow, overtakenTooLong
     }
     @Test(.hangLimit, arguments: Commit.allCases)
     @MainActor func aLinkChosenDuringACommitWaitsForItsMessageToFollow(commit: Commit) async throws
@@ -1404,8 +1404,8 @@
         await gmail.failReads(false)
       }
       await gmail.change(["4"], to: ["INBOX"], event: "messagesAdded")
-      let opens = ![.late, .failed, .unread, .stalled, .slow].contains(commit)
-      let outlasted = [.late, .unread, .stalled, .slow].contains(commit)
+      let outlasted = [.late, .unread, .stalled, .slow, .overtakenTooLong].contains(commit)
+      let opens = !outlasted && commit != .failed
       message.links.patience = outlasted ? .seconds(1) : .seconds(120)
       let opened = Mutex([String]())
       let proceed = { @MainActor @Sendable in
@@ -1485,15 +1485,17 @@
         // The menu of a long press checks the link without a choice.
         #expect(await message.links.inspect(0, in: rich) == nil)
         proceed()
-      case .duringChecks:
-        // Each of the first five checks is overtaken by another commit.
+      case .duringChecks, .overtakenTooLong:
+        // Each of the first five checks is overtaken by another commit, or every one.
         let checks = Mutex(0)
         await gmail.duringLocalReads {
           let check = checks.withLock { count in
             count += 1
             return count
           }
-          if check <= 5, (try? await worker.update { _ in }) != nil {
+          if check <= 5 || commit == .overtakenTooLong,
+            (try? await worker.update { _ in }) != nil
+          {
             overtaken.withLock { $0 += 1 }
           }
         }
@@ -1516,9 +1518,14 @@
         try await worker.refresh()
       }
       await (try #require(message.links.choosing)).value
-      #expect(overtaken.withLock { $0 } == (commit == .duringChecks ? 5 : 0))
+      let conflicts = overtaken.withLock(\.self)
+      if commit == .overtakenTooLong {
+        #expect(conflicts > 0)
+      } else {
+        #expect(conflicts == (commit == .duringChecks ? 5 : 0))
+      }
       #expect(opened.withLock(\.self) == (opens ? ["https://shop.example/"] : []))
-      if commit != .duringChecks {
+      if ![.duringChecks, .overtakenTooLong].contains(commit) {
         #expect(message.readings == (opens || commit == .late ? 2 : 1))
       }
       await gmail.beforeRead(nil)
