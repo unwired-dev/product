@@ -164,12 +164,17 @@
     arguments: [
       ("margin-right:100%", ""), ("min-width:100%;padding:0 40px;text-align:right", ""),
       ("padding-left:25%", ""), ("", "padding-left:25%"),
+      ("padding:0%25%", ""), ("padding-left:inherit", ""), ("text-indent:inherit", ""),
+      ("text-align:right", "min-width:80%;padding-left:40px;text-align:right"),
+      ("text-align:right", "width:80%;padding-left:40px;text-align:right"),
+      ("text-align:right", "width:50%;min-width:60px;padding-left:40px"),
     ]) @MainActor
   func stackedCellsHoldTheirContent(cell: String, label: String) async throws {
     let page = try await Page(
       """
       <style>@media(max-width:480px){td.a{display:block!important}}</style>
-      <table><tr><td class="a" width="20%" bgcolor="#ffffff" style="\(cell)"><a
+      <table style="text-indent:25%"><tr style="padding-left:25%">
+      <td class="a" width="20%" bgcolor="#ffffff" style="\(cell)"><a
       href="https://example.com" style="display:inline-block;\(label)">Newsletter</a></td>
       <td class="a"><table align="left" width="60"><tr><td>One<br>two</td></tr></table></td>
       <td class="a">Three</td><td>Four</td></tr></table>

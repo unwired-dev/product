@@ -649,6 +649,39 @@ func containBox(_ style: inout ReaderStyle, display: String, offsets: [String]?)
   }
 }
 
+/// Spacing with its percentages in pixels, also where no space parts them.
+func withoutPercentages(_ value: String, font: Double, of width: Double?) -> String {
+  cssWords(value.replacing("%", with: "% ")).map { word in
+    guard word.hasSuffix("%") else { return word }
+    let length = pixels(word, font: font, percent: width ?? ReaderMetrics.narrowest)
+    return length.map { css($0) + "px" } ?? "0"
+  }.joined(separator: " ")
+}
+
+/// A stacked cell can be as narrow as its text. There a share of the width leaves room for the
+/// box's own offsets, and no width is less than the text needs.
+func containStackedBox(
+  _ style: inout ReaderStyle, isTable: Bool, width: String?, offsets: [String]
+) {
+  if isTable, style.retained["width"] == nil, let width, width.contains("%") {
+    style.retained["width"] = width.trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+  for name in ["width", "min-width"] where !offsets.isEmpty {
+    guard let value = style.retained[name] else { continue }
+    if value.lowercased() == "inherit" {
+      style.retained[name] = name == "width" ? widthLeft(offsets) : "0"
+    } else if value.contains("%"), !value.hasPrefix("min(calc") {
+      style.retained[name] = "min(\(widthLeft(offsets)), \(senderWidth(value)))"
+    }
+  }
+  guard !isTable, style.retained["width"] ?? style.retained["max-width"] != nil else { return }
+  if style.retained["min-width"].map({ $0.contains("%") || !isDefinite($0) }) ?? true {
+    style.retained["min-width"] = "min-content"
+  } else if style.retained["width"]?.contains("%") == true {
+    style.retained["width"] = "auto"
+  }
+}
+
 /// The width a box leaves its text in the narrowest reader, inside boxes of sender width.
 func roomIn(_ style: ReaderStyle, display: String, parent: Double?, used: Double, font: Double)
   -> Double?

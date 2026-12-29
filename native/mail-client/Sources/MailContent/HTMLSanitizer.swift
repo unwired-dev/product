@@ -1160,12 +1160,16 @@ private struct Walker {
     if state.isStacked {
       // A table that fits its content leaves no room for a percentage, so text would leave the cell.
       for (name, value) in style.retained.entries
-      where name.hasPrefix("padding") || name.hasPrefix("margin") || name == "text-indent" {
-        style.retained[name] = cssWords(value).map { word in
-          guard word.hasSuffix("%") else { return word }
-          let percent = outer.block ?? ReaderMetrics.narrowest
-          return pixels(word, font: state.font, percent: percent).map { css($0) + "px" } ?? word
-        }.joined(separator: " ")
+      where name.hasPrefix("padding") || name.hasPrefix("margin") {
+        style.retained[name] =
+          value.lowercased() == "inherit"
+          ? "0" : withoutPercentages(value, font: state.font, of: outer.block)
+      }
+      let indent = style.retained["text-indent"]?.lowercased() ?? "inherit"
+      if indent.contains("%")
+        || isStacked && outer.indent > 0 && ["inherit", "unset"].contains(indent)
+      {
+        style.override([("text-indent", "0")])
       }
     }
     // Inside a sender box only a native table keeps table layout.
@@ -1251,6 +1255,14 @@ private struct Walker {
       }
     }
     if !isImage, !isTableBox(display) { containBox(&style, display: display, offsets: offsets) }
+    if state.isStacked, !isStacked, !isImage, display != "inline", !display.hasPrefix("table-") {
+      containStackedBox(
+        &style, isTable: isTableBox(display), width: node.attribute("width"),
+        offsets: horizontalOffsets(
+          style.retained.entries.filter {
+            !isTableBox(display) || $0.name.hasPrefix("margin")
+          }, defaults: isTableBox(display) ? [] : defaultOffsets(id, outer.columns)))
+    }
     // Its height is a minimum, and it holds its floats as a cell does.
     if isStacked { style.override([("height", "auto"), ("display", "flow-root")]) }
     // Glyphs would overflow a line shorter than their font onto the next box.
