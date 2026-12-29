@@ -170,17 +170,16 @@ extension EnvironmentValues {
         guard let inspection = await inspect(index, in: rich, displaying: checked),
           !Task.isCancelled, shows(rich, of: reader)
         else { return }
-        guard inspection.warnings.isEmpty else {
-          link = Link(index: index, rich: rich, reader: reader, inspection: inspection)
-          return
-        }
         // An image that loads during the check takes its description out of the link's text.
         displayed = await images.displayed()
         guard !Task.isCancelled, shows(rich, of: reader) else { return }
-        if displayed == checked {
-          if let url = URL(string: inspection.destination) { open(url) }
-          return
+        guard displayed == checked else { continue }
+        if !inspection.warnings.isEmpty {
+          link = Link(index: index, rich: rich, reader: reader, inspection: inspection)
+        } else if let url = URL(string: inspection.destination) {
+          open(url)
         }
+        return
       }
     }
   }

@@ -952,7 +952,7 @@
     // The read of another message can be the first to find that the mailbox is locked.
     // So can the check whether a commit overtook that read, a read that ends as its message
     // scrolls away, or a remote image, also one of the open message.
-    enum LockedRead: CaseIterable { case body, overtaken, scrolledAway, image, openImage, link }
+    enum LockedRead: CaseIterable { case body, overtaken, scrolledAway, image, openImage }
     @Test(.hangLimit, arguments: LockedRead.allCases) @MainActor
     func aLockFoundByAnotherMessageWithdrawsTheThread(read: LockedRead) async throws {
       let gmail = Gmail(count: 2)
@@ -985,10 +985,6 @@
         let reader = try #require(model.open?.presentation)
         await gmail.lock(true)
         await #expect(throws: MailboxFailure.locked) { try await reader.remoteImage(at: 0) }
-      case .link:
-        let reader = try #require(model.open?.presentation)
-        await gmail.lock(true)
-        await #expect(throws: MailboxFailure.locked) { try await reader.inspectLink(at: 0) }
       }
       try await waitUntil { model.snapshot?.coverage.first?.failure == .locked }
       #expect(model.thread.isEmpty && model.open == nil && model.selection == nil)
@@ -1369,8 +1365,10 @@
       try await waitUntil { away.readings == 2 }
     }
 
-    @Test(.hangLimit) @MainActor func aLinkChosenDuringACommitWaitsForItsMessageToFollow()
-      async throws
+    // The commit is saved, and then published or not, only after the link started to wait for it.
+    enum Commit: CaseIterable { case saved, failed, overtaken }
+    @Test(.hangLimit, arguments: Commit.allCases)
+    @MainActor func aLinkChosenDuringACommitWaitsForItsMessageToFollow(commit: Commit) async throws
     {
       let gmail = Gmail(count: 3)
       let (model, worker, observing) = try await reader(
@@ -1389,16 +1387,37 @@
       try await waitUntil { message.readings == 1 }
       let rich = try #require(message.body?.rich)
       await gmail.change(["4"], to: ["INBOX"], event: "messagesAdded")
-      let waits = Mutex(false)
-      await gmail.whenSaved {
-        let expected = await model.expectsReading(message)
-        waits.withLock { $0 = expected }
+      let choice = Mutex<Task<LinkInspection?, Never>?>(nil)
+      let choose = { @Sendable in
+        choice.withLock {
+          $0 = Task { @MainActor in await message.links.inspect(0, in: rich) }
+        }
+        try? await waitUntil { await !worker.awaitingCommit.isEmpty }
       }
-      try await worker.refresh()
-      #expect(waits.withLock { $0 })
-      let link = await message.links.inspect(0, in: rich)
-      #expect(link?.destination == "https://shop.example/")
-      #expect(message.readings == 2)
+      switch commit {
+      case .saved:
+        await gmail.whenSaved(choose)
+        try await worker.refresh()
+      case .failed:
+        await gmail.duringCommit {
+          await gmail.saveElsewhere()
+          await choose()
+          await gmail.failCommit()
+        }
+        await #expect(throws: MailboxFailure.unavailable) { try await worker.refresh() }
+      case .overtaken:
+        // Another commit fails first. The link still waits for this one.
+        await gmail.whenSaved {
+          await choose()
+          await gmail.failCommit()
+          await #expect(throws: MailboxFailure.unavailable) { try await worker.update { _ in } }
+          try? await waitUntil { await !worker.awaitingCommit.isEmpty }
+        }
+        try await worker.refresh()
+      }
+      let link = await choice.withLock { $0 }?.value
+      #expect(link?.destination == (commit == .failed ? nil : "https://shop.example/"))
+      #expect(message.readings == (commit == .failed ? 1 : 2))
     }
 
     @Test(.hangLimit) @MainActor func aLinkIsForgottenWhenItsMessageCannotFollow() async throws {
@@ -1490,15 +1509,27 @@
       } onChange: {
         following.withLock { $0 = true }
       }
+      // A link chosen while the message still tries is given up as well.
+      let choice = Mutex<Task<LinkInspection?, Never>?>(nil)
       await gmail.beforeRead { [weak gmail] in
-        if following.withLock({ $0 }) { await gmail?.failReads(true) }
+        guard let gmail, following.withLock({ $0 }) else { return }
+        let reads = await gmail.mailboxReads
+        await gmail.failReads(true)
+        let first = choice.withLock {
+          guard $0 == nil else { return false }
+          $0 = Task { @MainActor in await message.links.inspect(0, in: rich) }
+          return true
+        }
+        if first { try? await waitUntil { await gmail.mailboxReads > reads } }
       }
       await gmail.change(["5"], to: ["INBOX"], event: "messagesAdded")
       // Its own last read can fail too.
       try? await worker.refresh()
-      try await waitUntil { message.stale }
+      try await waitUntil { choice.withLock { $0 != nil } }
+      // The message goes stale, or leaves with its list when the list's read fails first.
+      #expect(await choice.withLock { $0 }?.value == nil)
+      #expect(message.stale || message.presentation == nil)
       #expect(await message.links.inspect(0, in: rich) == nil)
-      #expect(message.body?.rich != nil)
     }
 
     @Test(.hangLimit) @MainActor func theBackendLearnsOfNoLink() async throws {
@@ -1541,19 +1572,32 @@
       #expect(await gmail.mailboxReads > reads)
       #expect(await gmail.backendChecks == checks)
 
-      // What this device already knows still ends the access.
+      // A lock refuses the link. Only what this device already knows also closes the window, since
+      // withdrawing locked mail would read the mailbox again.
+      let lost = Mutex([MailboxFailure]())
+      await message.presentation?.share(
+        SharedImageBudget(), RemoteImageAllowance(), returned: {},
+        lost: { failure in lost.withLock { $0.append(failure) } })
+      await gmail.lock(true)
+      #expect(await message.links.inspect(0, in: rich) == nil)
+      #expect(lost.withLock(\.self).isEmpty)
+      await gmail.lock(false)
       await gmail.removeDevice()
       #expect(await message.links.inspect(0, in: rich) == nil)
+      #expect(lost.withLock(\.self) == [.deviceRevoked])
       #expect(await gmail.backendChecks == checks)
     }
 
-    @Test(.hangLimit) @MainActor func anImageThatLoadsWhileItsLinkIsCheckedChangesTheText()
-      async throws
-    {
+    // The text without the description can need a warning, or no longer need one.
+    @Test(
+      .hangLimit, arguments: [("Visit ", "bank.example", true), ("&#x202E;Visit ", "Shop", false)])
+    @MainActor func anImageThatLoadsWhileItsLinkIsCheckedChangesTheText(
+      description: String, label: String, warns: Bool
+    ) async throws {
       let gmail = Gmail(count: 3)
       let html = """
         <a href='https://other.example'>\
-        <img src='https://images.example/photo' alt='Visit '>bank.example</a>
+        <img src='https://images.example/photo' alt='\(description)'>\(label)</a>
         """
       let (model, _, observing) = try await reader(
         of: gmail, opening: "2", transfer: ImageServer(image: Data())
@@ -1581,7 +1625,9 @@
       }
       message.links.choose(0, in: rich, displaying: images, with: open)
       await message.links.choosing?.value
-      #expect(opened.withLock { $0 } == 1 && !message.links.asks)
+      #expect(message.links.link?.inspection.warnings == (warns ? nil : [.direction]))
+      #expect(opened.withLock { $0 } == (warns ? 1 : 0))
+      message.links.asks = false
 
       // The page records an image like this once it takes its description's place.
       await gmail.beforeRead {
@@ -1593,7 +1639,7 @@
       }
       message.links.choose(0, in: rich, displaying: images, with: open)
       await message.links.choosing?.value
-      #expect(message.links.link?.inspection.warnings == [.text])
+      #expect(message.links.link?.inspection.warnings == (warns ? [.text] : nil))
       #expect(opened.withLock { $0 } == 1)
     }
 

@@ -164,8 +164,15 @@ public actor MailboxWorker {
   /// The last revision this worker published to its windows.
   var savedRevision: Int { latest.revision }
   private var commits = 0
-  /// Whether this worker published a change after `revision`, or is about to.
-  func publishes(after revision: Int) -> Bool { latest.revision > revision || commits > 0 }
+  private(set) var awaitingCommit = [CheckedContinuation<Void, Never>]()
+  /// Whether this worker published a change after `revision`. A commit under way decides first,
+  /// because it is saved before it is published, or fails.
+  func published(after revision: Int) async -> Bool {
+    while latest.revision <= revision, commits > 0 {
+      await withCheckedContinuation { awaitingCommit.append($0) }
+    }
+    return latest.revision > revision
+  }
   let reads = ReadScheduler()
   var gmail: GmailReader {
     get throws {
@@ -680,7 +687,11 @@ public actor MailboxWorker {
   ) async throws {
     guard !base.cacheOnly else { throw MailboxFailure.unavailable }
     commits += 1
-    defer { commits -= 1 }
+    defer {
+      commits -= 1
+      for waiting in awaitingCommit { waiting.resume() }
+      awaitingCommit = []
+    }
     for item in state.pending ?? [] { try state.validate(item.message) }
     // An IMAP connection keeps its moves to other connections in its own document.
     var folderState = state.imap

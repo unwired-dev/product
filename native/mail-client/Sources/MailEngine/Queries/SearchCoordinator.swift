@@ -480,7 +480,7 @@ public actor SearchCoordinator {
     guard let revision = row.readerRevision, let source = sources[row.id.thread.scope] else {
       return false
     }
-    return await source.worker.publishes(after: revision)
+    return await source.worker.published(after: revision)
   }
 
   // A local commit can invalidate a reader request before its snapshot reaches the window.

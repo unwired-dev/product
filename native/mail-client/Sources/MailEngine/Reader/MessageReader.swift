@@ -94,7 +94,7 @@ public actor MessageReader {
   /// Shares the display budget of the messages shown together, before this one loads an image, and
   /// takes the allowance of this opening of the message. The Thread reserves the inline images
   /// itself. `returned` runs whenever remote images give their room back, and `lost` when one of
-  /// them or a link finds the mailbox locked or this device removed.
+  /// them finds the mailbox locked, or them or a link this device removed.
   package func share(
     _ budget: SharedImageBudget, _ allowance: RemoteImageAllowance,
     returned: @escaping @Sendable () -> Void, lost: @escaping @Sendable (MailboxFailure) -> Void
@@ -366,7 +366,12 @@ public actor MessageReader {
   public func inspectLink(
     at index: Int, in shown: ReaderBody.Rich? = nil, displaying images: Set<Int> = []
   ) async throws -> LinkInspection {
-    do { try await requireCurrentLocally() } catch { throw reported(error) }
+    // A lock found here only refuses the link. The app hides the mail when the device locks, and a
+    // window that withdraws it reads the mailbox again, which asks the backend.
+    do { try await requireCurrentLocally() } catch MailboxFailure.deviceRevoked {
+      lost(.deviceRevoked)
+      throw MailboxFailure.deviceRevoked
+    }
     guard let rich = shown ?? body.rich, rich.offeredLinks.contains(index) else {
       throw MailboxFailure.unavailable
     }
@@ -416,15 +421,12 @@ public actor MessageReader {
   public func remoteImage(
     at index: Int, while permitted: @escaping @MainActor @Sendable () -> Bool = { true }
   ) async throws -> ReaderImage? {
-    do { return try await image(at: index, while: permitted) } catch { throw reported(error) }
-  }
-
-  // Any read can be the first to find the mailbox locked or this device removed.
-  private func reported(_ error: any Error) -> any Error {
-    if let failure = error as? MailboxFailure, failure == .locked || failure == .deviceRevoked {
+    do { return try await image(at: index, while: permitted) } catch let failure as MailboxFailure
+      where failure == .locked || failure == .deviceRevoked
+    {
       lost(failure)
+      throw failure
     }
-    return error
   }
 
   private func image(
