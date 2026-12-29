@@ -258,9 +258,9 @@ extension OutboxProcessor {
       (_, admitted) = try await repository.update(validating: { try await reader.requireCurrent() })
       { document -> OutboxEntry? in
         attempted = nil
-        guard try sender(for: context) == mailbox, try !document.hasDelivery(entry.id) else {
-          throw DraftFailure.stale
-        }
+        guard entry.invitation == nil || reader.keepsInvitation,
+          try sender(for: context) == mailbox, try !document.hasDelivery(entry.id)
+        else { throw DraftFailure.stale }
         let entries = try document.entries
         if let event = entry.invitation {
           for other in entries

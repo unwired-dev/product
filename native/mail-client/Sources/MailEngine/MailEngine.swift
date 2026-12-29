@@ -24,13 +24,15 @@ struct CachedBody: Codable {
   var attachments: [ReceivedAttachment]?
   var calendar: String?
   var headers: ActionHeaders?
-  /// The invitation did not load, which a later read tries again. The files are known.
-  var calendarPending: Bool?
+  /// The files, while the invitation did not load. `attachments` is missing then, so that every
+  /// client that shares this copy reads the message again.
+  var listed: [ReceivedAttachment]?
+  var files: [ReceivedAttachment]? { attachments ?? listed }
   /// Why the read that brought this copy stopped. It is not saved.
   var interruption: MailboxFailure?
 
   private enum CodingKeys: CodingKey {
-    case version, id, text, html, excluded, images, attachments, calendar, headers, calendarPending
+    case version, id, text, html, excluded, images, attachments, calendar, headers, listed
   }
 
   static func read(_ mailbox: any MailboxStore, id: String, readOnly: Bool) async throws
@@ -46,7 +48,7 @@ struct CachedBody: Codable {
       let body = try? JSONDecoder().decode(CachedBody.self, from: Data(source.utf8)),
       body.version == 2, body.id == id, body.excluded != true
     else { return nil }
-    if let files = body.attachments {
+    if let files = body.files {
       guard files.count <= 500, Set(files.map(\.locator)).count == files.count,
         files.allSatisfy({
           $0.size >= 0 && $0.name == safeFilename($0.name)
@@ -60,7 +62,7 @@ struct CachedBody: Codable {
   nonisolated(nonsending) func presentation() async throws -> (body: ReaderBody, complete: Bool) {
     let admitted = images?.admitted ?? []
     var budget = ImageBudget()
-    var complete = attachments != nil && calendarPending != true
+    var complete = attachments != nil
     let body = try await readerBody(html: html, text: text) { id in
       if images?.refused.contains(id) == true { return nil }
       guard admitted.count <= 20, let candidate = admitted.first(where: { $0.contentId == id }),
@@ -173,9 +175,8 @@ extension MailboxWorker {
       // Keep the text readable but prevent Forward from silently dropping them.
       func content(_ body: ReaderBody, _ cache: CachedBody) -> ReaderContent {
         (
-          body, cache.attachments,
-          cache.attachments == nil || cache.calendarPending == true ? .unavailable : nil,
-          cache.calendar ?? (cache.calendarPending == true ? known : nil), cache.headers
+          body, cache.files, cache.attachments == nil ? .unavailable : nil,
+          cache.calendar ?? (cache.attachments == nil ? known : nil), cache.headers
         )
       }
       func refused(_ content: ReaderContent, _ failure: MailboxFailure?) -> ReaderContent {

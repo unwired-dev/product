@@ -65,6 +65,9 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages {
   func reviseInvitation() {
     calendar = calendar?.replacing("SEQUENCE:1", with: "SEQUENCE:2")
   }
+  func nameAnotherMeeting() {
+    calendar = calendar?.replacing(#/UID:.*/#, with: "UID:another")
+  }
   func answered(_ record: String) {
     text = text.replacing(#""messages":["#, with: #""responses":[\#(record)],"messages":["#)
   }
@@ -879,9 +882,9 @@ func aResponseEndsWhenMissingFilesLoadMeanwhile(remote: Bool, sent: Bool) async 
 }
 
 // #4732: a search result is pinned to a revision, which the response's own first save advances.
-@Test(.hangLimit) @MainActor func aSearchedResponseIsSentWhenMissingFilesLoadBeforeItsSave()
-  async throws
-{
+// It is not sent when the files show that the message names another meeting.
+@Test(.hangLimit, arguments: [false, true]) @MainActor
+func aSearchedResponseIsSentWhenMissingFilesLoadBeforeItsSave(another: Bool) async throws {
   let vault = DeliveryFixture()
   let letters = Letters(calendar: invitation)
   try await letters.missFiles(remote: false)
@@ -897,6 +900,7 @@ func aResponseEndsWhenMissingFilesLoadMeanwhile(remote: Bool, sent: Bool) async 
   await Letters.$duringRead.withValue({
     guard !loaded else { return }
     loaded = true
+    if another { await letters.nameAnotherMeeting() }
     await letters.findFiles(remote: false)
     inbox.loadAttachments(of: open)
     do { try await waitUntil { inbox.attachmentFailure(of: open) == nil } } catch {
@@ -906,6 +910,7 @@ func aResponseEndsWhenMissingFilesLoadMeanwhile(remote: Bool, sent: Bool) async 
     await response.update(reader: reader, in: scene, choice: .accepted)
   }
   #expect(loaded && inbox.presentation !== reader)
+  if another { #expect(vault.submissions.isEmpty); return }
   #expect(response.failure == nil && vault.submissions.count == 1)
   guard case .sent = response.status else { Issue.record("The confirmation is missing"); return }
 }

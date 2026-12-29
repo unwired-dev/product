@@ -815,10 +815,10 @@ public actor MailboxWorker {
         var saved = try await CachedBody.read(mailbox, id: message.id, readOnly: true)
       {
         // It still shows the files and the invitation that only this read could load.
-        if saved.attachments == nil || saved.calendarPending == true, let files = body.attachments {
-          saved.attachments = saved.attachments ?? files
+        if saved.attachments == nil, let files = body.files {
           saved.calendar = saved.calendar ?? body.calendar
-          saved.calendarPending = saved.calendar == nil ? body.calendarPending : nil
+          saved.attachments = saved.calendar == nil ? body.attachments : files
+          saved.listed = files
         }
         saved.interruption = body.interruption
         return saved

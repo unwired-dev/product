@@ -103,6 +103,11 @@ func gmailStopsOptionalReadsAndKeepsText(failure: String) async throws {
   if failure == "limited" {
     await #expect(throws: MailboxFailure.gmailLimit(until: nil)) { try await worker.backfillStep() }
   }
+  // The React Native apps share this copy. They read a message without this list again.
+  let copy = try #require(await store.savedBodies["1"])
+  let fields = try #require(
+    JSONSerialization.jsonObject(with: Data(copy.utf8)) as? [String: Any])
+  #expect(fields["headers"] != nil && fields["attachments"] == nil)
   await store.useCache(true)
   let saved = try await worker.presentation(row, in: inbox) { Transfer() }
   #expect(saved.body.plainText == "Hi" && saved.attachmentFailure == .unavailable)
@@ -257,8 +262,8 @@ func gmailStopsOptionalReadsAndKeepsText(failure: String) async throws {
   let row = try #require(await snapshots.next()?.rows.first)
   let earlier = CachedBody(
     version: 2, id: "1", text: "Hi", html: nil, excluded: nil, images: nil,
-    attachments: [.init(locator: "2", name: "invite.ics", mimeType: "text/calendar", size: 12)],
-    headers: ActionHeaders([:]), calendarPending: true)
+    attachments: nil, headers: ActionHeaders([:]),
+    listed: [.init(locator: "2", name: "invite.ics", mimeType: "text/calendar", size: 12)])
   try await store.cache(
     String(decoding: JSONEncoder().encode(earlier), as: UTF8.self), id: "1", protectedIDs: [],
     revision: store.read().revision)

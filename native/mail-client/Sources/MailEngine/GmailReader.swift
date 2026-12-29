@@ -278,8 +278,9 @@ struct GmailReader: Sendable {
     return CachedBody(
       version: 2, id: message.id, text: text, html: html, excluded: nil,
       images: imagesPending || references.isEmpty ? nil : images,
-      attachments: filesPending ? nil : files, calendar: calendar, headers: payload.headers,
-      calendarPending: calendarPending ? true : nil, interruption: interruption)
+      attachments: filesPending || calendarPending ? nil : files, calendar: calendar,
+      headers: payload.headers, listed: calendarPending && !filesPending ? files : nil,
+      interruption: interruption)
   }
 
   func profile() async throws -> Profile {
