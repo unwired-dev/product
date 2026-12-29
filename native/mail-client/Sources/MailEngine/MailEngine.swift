@@ -96,23 +96,32 @@ struct BodyAdmission: Sendable {
   }
 
   /// False when another commit came first. A body read `ahead` that does not fit is a failure.
+  /// `files` says whether the message has any, also when they could not be listed.
   @discardableResult
   func save(
-    _ body: CachedBody, whole: Bool = true, ahead: Bool = false, in store: any WritableBodyStore
+    _ body: CachedBody, whole: Bool = true, ahead: Bool = false, files: Bool? = nil,
+    in store: any WritableBodyStore
   ) async throws -> Bool {
     // Only Microsoft's messages change under the same ID.
     guard let draft = body.draft else { return try await write(body, ahead: ahead, in: store) }
     return try await BodySaves.shared.turn(revision.scope, body.id) {
       let saved = CachedBody.decode(
         try await (store as? any MailExportSource)?.exportBody(id: body.id), id: body.id)
-      if let saved {
+      var body = body
+      if var saved {
         // The answers for two opens can arrive in any order, but sent text is newer than a draft's.
         if draft, saved.draft == false { return true }
         // A part of the body must not take the place of a copy that can have the rest.
-        if !whole || ahead,
-          saved.draft == false || saved.text == body.text && saved.html == body.html
-        {
-          return true
+        if !whole || ahead {
+          if saved.draft == false { return true }
+          if saved.text == body.text, saved.html == body.html {
+            guard let files, files == saved.attachments?.isEmpty else { return true }
+            // Its files changed with the same text, so an offline Forward must not trust its list.
+            saved.attachments = files ? nil : []
+            saved.headers = body.headers
+            saved.draft = draft
+            body = saved
+          }
         }
       } else if !whole {
         return true
@@ -345,8 +354,9 @@ extension MailboxWorker {
       return (fallback, files, nil, cached?.calendar, cached?.headers)
     }
     guard !access.cacheOnly else { throw MailboxFailure.unavailable }
+    let result: ReaderContent
     do {
-      let result = try await BodyReads.shared.load(scope) { [read = ahead?.graph] in
+      result = try await BodyReads.shared.load(scope) { [read = ahead?.graph] in
         let received = if let read { read } else { try await graph.message(id) }
         do {
           return try await graph.body(received, preserveCompleteBody: complete) { body, whole in
@@ -354,7 +364,8 @@ extension MailboxWorker {
             var admission = access.admission
             do {
               while let current = admission,
-                try await !current.save(body, whole: whole, in: store)
+                try await !current.save(
+                  body, whole: whole, files: received.0.hasAttachments, in: store)
               { admission = try await self.bodyAccess(row, in: inbox).admission }
             } catch MailboxFailure.unavailable {}  // The text opens even if it cannot be saved.
           }
@@ -368,10 +379,6 @@ extension MailboxWorker {
           throw MailboxFailure.invalidated
         }
       }
-      guard try await !bodyAccess(row, in: inbox).cacheOnly else {
-        throw MailboxFailure.invalidated
-      }
-      return result
     } catch let failure as MailboxFailure
       where failure == .unavailable || failure == .authorizationRequired
     {
@@ -379,6 +386,10 @@ extension MailboxWorker {
       _ = try await bodyAccess(row, in: inbox)
       return (fallback, files, failure, cached?.calendar, cached?.headers)
     }
+    guard try await !bodyAccess(row, in: inbox).cacheOnly else {
+      throw MailboxFailure.invalidated
+    }
+    return result
   }
 
   /// `actions` also asks the provider for the addressing of a response that an older saved body

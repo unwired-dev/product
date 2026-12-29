@@ -1418,7 +1418,8 @@ also one saved before `draft` was recorded, is read again on an online open. If 
 answer, the saved text opens and the row keeps the provider's preview. Once Microsoft has answered,
 the draft's text never stands in for the current text: the sent text replaces it on the device even
 when the attachment list cannot be read, and a late answer about the draft replaces no sent text.
-Reading ahead asks again too, but keeps a saved copy that has the same text, with its files.
+Reading ahead asks again too. An answer without the files keeps a saved copy that has the same text,
+but drops a file list that Microsoft's `hasAttachments` contradicts, so Forward waits for the new one.
 
 For IMAP, obtain an `AppleMessageSource` from the
 session for the assigned Profile. The [vault handle](../../native/private-inbox/Sources/PrivateInbox/IMAPMailboxAccess.swift)

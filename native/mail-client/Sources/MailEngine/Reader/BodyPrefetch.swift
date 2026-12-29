@@ -141,7 +141,8 @@ extension MailboxWorker {
       let admission = bodyAdmission(published, latest.revision, instant)
       guard admission.recent.contains(where: message.identifies) else { return ahead }
       do {
-        kept = try await admission.save(body, ahead: true, in: store)
+        kept = try await admission.save(
+          body, ahead: true, files: ahead.graph?.0.hasAttachments, in: store)
       } catch MailboxFailure.unavailable {
         ahead.saved = false
         return ahead

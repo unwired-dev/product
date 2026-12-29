@@ -121,9 +121,12 @@
             if (command === 'huge') graph.deliver({subject:'Huge',
               body:{contentType:'text',content:'x'.repeat(256 * 1024 + 1)}})
             if (command === 'expire') {graph.expireDelta(); graph.deliver({subject:'Arrival'})}
-            if (command === 'unsent') {
+            const notes = [{name:'notes.pdf',contentType:'application/pdf',bytes:[1]}]
+            if (command === 'sendAttached') graph.sendDraft(unsent,{attachments:notes})
+            if (command === 'unsent' || command === 'unsentPlain') {
               unsent = graph.deliver({subject:'Unsent',preview:'Provider text',isDraft:true,
-                attachments:[{name:'notes.pdf',contentType:'application/pdf',bytes:[1]}],
+                attachments:command === 'unsent' ? notes : [],
+                headers:[{name:'From',value:'Casey <casey@example.invalid>'}],
                 body:{contentType:'text',content:'Unsent text'}})
             }
             if (command === 'send') graph.sendDraft(unsent,{bodyPreview:'Sent preview',
@@ -602,11 +605,15 @@
     let draft = try #require(
       try await snapshot(inbox).rows.first { $0.message.subject == "Unsent" })
     let sent = Mutex<Task<String, any Error>?>(nil)
-    // The other open gets a second to save between the draft's look at the saved copy and its save.
+    let received = AsyncStream<Void>.makeStream()
+    // Once the other open has all of the sent message, it gets a second to save it between the
+    // draft's look at the saved copy and its save.
     await store.raceSave {
       try? await store.command("send")
+      await store.raceRead("/attachments") { received.continuation.finish() }
       let open = Task { try await worker.reader(draft, in: inbox).plainText }
       sent.withLock { $0 = open }
+      for await _ in received.stream {}
       for _ in 0..<100 where await store.body(id: draft.message.id, readOnly: true) == nil {
         try? await Task.sleep(for: .milliseconds(10))
       }
@@ -615,6 +622,25 @@
     #expect(try await #require(sent.withLock { $0 }).value == "Sent text")
     await store.offline()
     #expect(try await worker.reader(draft, in: inbox).plainText == "Sent text")
+  }
+
+  @Test(.hangLimit) func aFileAddedToADraftIsMissedOffline() async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    try await store.command("unsentPlain")
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let draft = try #require(
+      try await snapshot(inbox).rows.first { $0.message.subject == "Unsent" })
+    #expect(
+      try await worker.presentation(draft, in: inbox) { NoImages() }.attachmentInventoryComplete)
+    try await store.command("sendAttached")
+    try await store.command("denyFiles")
+    #expect(try await worker.reader(draft, in: inbox).plainText == "Unsent text")
+    await store.offline()
+    let reader = try await worker.presentation(draft, in: inbox) { NoImages() }
+    #expect(reader.body.plainText == "Unsent text" && !reader.attachmentInventoryComplete)
   }
 
   @Test(.hangLimit, arguments: ["sendEmpty", "sendFile"])
