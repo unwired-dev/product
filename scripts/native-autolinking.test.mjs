@@ -112,6 +112,9 @@ test('incremental Expo generation removes retired synthetic sources', async () =
     mkdirSync(destination);
     writeFileSync(path.join(projectDirectory, 'project.pbxproj'), xcodeFixture);
     const project = IOSConfig.XcodeUtils.getPbxproj(fixture);
+    // Random IDs can contain only digits (#4867).
+    let id = 0;
+    project.generateUuid = () => `1${String((id += 1)).padStart(23, '0')}`;
     const retired = [
       'PrivateInbox/SyntheticCredential.swift',
       'PrivateInbox/SyntheticRegistration.swift',
@@ -175,6 +178,12 @@ test('incremental Expo generation removes retired synthetic sources', async () =
     assert.equal(
       written.split('https://github.com/Cocoanetics/SwiftMail.git').length,
       2,
+    );
+    writeFileSync(project.filepath, written);
+    assert.equal(
+      IOSConfig.XcodeUtils.getPbxproj(fixture).writeSync(),
+      written,
+      'Expo rewrote an all-digit ID as a number, which makes the project invalid',
     );
   } finally {
     rmSync(fixture, { recursive: true, force: true });
