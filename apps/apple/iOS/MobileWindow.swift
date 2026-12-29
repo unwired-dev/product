@@ -542,11 +542,10 @@
           do {
             let mailboxes = try await pilotConnections()
             guard !mailboxes.isEmpty else { throw MailboxFailure.unavailable }
-            let offline: @Sendable () -> any RemoteImages = { OfflineImages() }
             let next = MobileScene(
               connections: mailboxes, drafts: Self.drafts, outbox: Self.runtime?.outbox,
               catalog: catalog, writing: sampleWriting, pins: Self.pins, settings: true,
-              savePDF: saveMessagePDF, transfer: Self.mode == nil ? nil : offline)
+              savePDF: saveMessagePDF, transfer: { OfflineImages() })
             Self.scenes.insert(next)
             scene = next
             if settings { scene?.account = true }

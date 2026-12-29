@@ -339,18 +339,17 @@ func aPlaceholderTakesItsImagesOwnSize(attributes: String, size: String) async t
   struct NoImages: RemoteImages {
     func image(_ url: URL) async throws(MailboxFailure) -> Data? { nil }
   }
-  func reader(_ html: String) async throws -> (MessageReader, withheld: ReaderBody.Rich) {
+  func reader(_ html: String) async throws -> (MessageReader, withheld: ReaderBody.Rich?) {
     let body = try await readerBody(html: html, text: nil, inline: { _ in image })
-    let shown = try #require(budget.admit(body, holding: []).rich)
     let reader = MessageReader(
       body: body, sender: nil, transfer: { NoImages() }, validate: {})
-    return (reader, shown)
+    return (reader, budget.admit(body, holding: []).rich)
   }
 
   let (shop, shopWithheld) = try await reader(
     #"<a href="https://shop.example/">Open <img src="cid:a" alt="bank.example"></a>"#
       + #"<a href="https://shop.example/"><img src="cid:a" alt="bank.example"></a>"#)
-  #expect(shopWithheld.links.map(\.text) == ["Open bank.example", "bank.example"])
+  #expect(shopWithheld?.links.map(\.text) == ["Open bank.example", "bank.example"])
   #expect(
     try await shop.inspectLink(at: 0, in: shopWithheld).destination == "https://shop.example/")
   #expect(try await shop.inspectLink(at: 1, in: shopWithheld).warnings == [.text])

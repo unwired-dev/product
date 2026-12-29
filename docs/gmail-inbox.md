@@ -1521,6 +1521,15 @@ count as link text. The readable fallback keeps every description.
 An unflagged link is never labelled safe. The exact destination goes to the
 system; its subsequent redirects are outside this inspection.
 
+In the Swift clients only a flagged link asks, by decision 8 of
+[ADR 0077](adr/0077-remove-friction-that-privacy-does-not-require.md); any other
+link opens directly. The Mac shows the exact destination in a help tag, and
+touching and holding a link on iPhone and iPad shows it above **Open Link** and
+**Copy Link**. The check reads the label as the screen shows it, so the description
+that stands in for an inline image withheld by the shared image limit counts as
+link text. A link whose only content is such an image without a description shows
+nothing, so it takes none of the 200 places.
+
 **Remote Message Content** stays blocked without authorized retrieval. Preserve
 image descriptions and non-loading placeholders and visibly explain that images
 are not loaded. Known **Tracking Pixels** remain blocked even if other images are

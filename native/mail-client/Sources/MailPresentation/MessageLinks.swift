@@ -7,7 +7,9 @@ import WebKit
 /// an address that means something only to the app, and the web view never follows it.
 public final class MessageLinks: NSObject, WKScriptMessageHandler {
   private static let handler = "focusedLink"
-  private static let address = "about:blank#unwired-link-"
+  // WebKit offers a link's menu on iPhone and iPad only for a web address. This reserved name
+  // never resolves.
+  private static let address = "https://unwired-link.invalid/"
   private weak var view: WKWebView?
 
   /// The link that a navigation asks for.
@@ -50,6 +52,12 @@ public final class MessageLinks: NSObject, WKScriptMessageHandler {
         text.append(...link.childNodes);
         link.replaceWith(text);
       }
+      // Copied text would carry the app's own addresses.
+      document.oncopy = () => {
+        const links = [...document.querySelectorAll('a[data-link]')];
+        for (const link of links) link.removeAttribute('href');
+        setTimeout(() => { for (const link of links) link.href = address + link.dataset.link; });
+      };
       // The document takes its whole height, so only the reader can scroll to the focused link.
       document.onfocusin = ({ target }) => {
         if (!target.matches('a:focus-visible')) return;
@@ -151,7 +159,10 @@ struct LinkConfirmation: ViewModifier {
   func body(content: Content) -> some View {
     content.alert(catalog.text("messageBody.cautionTitle"), isPresented: $choice.asks) {
       Button(catalog.text("common.cancel"), role: .cancel) {}
-        .keyboardShortcut(.defaultAction)
+        // iPhone and iPad would fill a default action in system blue.
+        #if os(macOS)
+          .keyboardShortcut(.defaultAction)
+        #endif
       Button(catalog.text("messageBody.copyLink")) { use(LinkChoice.copy) }
       Button(catalog.text("messageBody.proceed"), role: .destructive) {
         use { if let url = URL(string: $0) { openURL(url) } }
