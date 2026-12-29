@@ -1,4 +1,6 @@
 import * as Option from 'effect/Option';
+import * as Predicate from 'effect/Predicate';
+import * as Schema from 'effect/Schema';
 
 import type { GmailInbox } from '../src/inbox-store.ts';
 
@@ -241,6 +243,96 @@ describe('received attachments', () => {
       second();
     },
   );
+
+  const savedNotes = [
+    {
+      locator: '0.1',
+      name: 'notes.txt',
+      mimeType: 'text/plain',
+      size: notesText.length,
+    },
+  ];
+  // Leaves out the body of the parts with this type.
+  const withoutBody =
+    (type: string, rest: object = {}) =>
+    (body: string) =>
+      JSON.stringify(
+        Schema.decodeSync(Schema.fromJsonString(Schema.Unknown))(body),
+        (_key, value: unknown) =>
+          Predicate.hasProperty(value, 'mimeType') && value.mimeType === type
+            ? { ...value, ...rest, body: undefined }
+            : value,
+      );
+  it.each([
+    {
+      name: 'keeps the files listed beside an unnamed invitation without a body',
+      copy: { text: 'Hi', headers: {}, listed: [] },
+      reply: withoutBody('text/calendar', { filename: '', headers: [] }),
+      lists: { listed: savedNotes },
+    },
+    {
+      name: 'does not keep a complete list when only images were missing and a file has no body',
+      copy: {
+        html: '<img src="cid:logo">',
+        headers: {},
+        attachments: savedNotes,
+      },
+      reply: withoutBody('text/plain', { filename: 'notes.txt' }),
+      lists: { unconfirmed: savedNotes },
+    },
+    {
+      name: 'reads the invitation again when it did not load beside a list without headers',
+      copy: { text: 'Hi', attachments: savedNotes },
+      reply: (body: string) => body,
+      lists: { listed: savedNotes },
+    },
+  ])('$name', async ({ copy, reply: change, lists }) => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const id = gmail.deliver({
+      content: {
+        text: 'Hi',
+        attachments: [
+          {
+            filename: '',
+            mimeType: 'text/calendar',
+            bytes: [...Buffer.from('BEGIN:VCALENDAR')],
+          },
+        ],
+      },
+    });
+    const swift = JSON.stringify({ version: 2, id, ...copy });
+    const { openMessageBody, gmailRequest } = gmail.native;
+    gmail.native.openMessageBody = async (...args) => {
+      const saved = await openMessageBody(...args);
+      // oxlint-disable-next-line vitest/no-conditional-in-test -- The copy stands until this app saves its own.
+      return { ...saved, document: saved.document ?? swift };
+    };
+    gmail.native.gmailRequest = async (path, ...rest) => {
+      const answer = await gmailRequest(path, ...rest);
+      // oxlint-disable-next-line vitest/no-conditional-in-test -- Refuses only the invitation.
+      return path.includes('/attachments/')
+        ? { ...answer, status: 503 }
+        : { ...answer, body: change(answer.body) };
+    };
+    const inbox = createInboxStore(gmail.native);
+    await inbox.load();
+    const close = inbox.retainMessage(id);
+    await inbox.readMessage(id);
+    const {
+      attachments,
+      listed: found,
+      unconfirmed,
+    } = decodeBodyDocument(cachedBody(gmail, id)).pipe(Option.getOrThrow);
+    expect({ attachments, listed: found, unconfirmed }).toStrictEqual({
+      attachments: undefined,
+      listed: undefined,
+      unconfirmed: undefined,
+      ...lists,
+    });
+    expect(inbox.messageAttachments(id)).toBeUndefined();
+    close();
+  });
 
   it('does not know the files of a message whose named inline image has no body', () => {
     expect.hasAssertions();

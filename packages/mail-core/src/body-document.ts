@@ -44,8 +44,8 @@ const BodyDocumentSchema = Schema.Struct({
   // The files found while the invitation did not load, by these apps or the Swift apps. They join
   // `attachments` once it does: these apps can miss a file that Swift recognizes.
   listed: Schema.optionalKey(AttachmentsSchema),
-  // The files of an earlier copy, which the Swift apps keep while they cannot list the message's
-  // files. They join `attachments` in the same way.
+  // The files of an earlier copy, kept while the message has files that cannot be listed. They join
+  // `attachments` in the same way.
   unconfirmed: Schema.optionalKey(AttachmentsSchema),
   // The decoded iCalendar text of a meeting invitation, for showing and responding to it.
   calendar: Schema.optionalKey(Schema.String),
@@ -74,13 +74,3 @@ export const decodeBodyDocument = Schema.decodeUnknownOption(
 export const encodeBodyDocument = Schema.encodeEffect(
   Schema.fromJsonString(BodyDocumentSchema),
 );
-
-// While the provider cannot list all files, no earlier list counts as complete.
-export const withUnconfirmedFiles = ({
-  attachments,
-  listed,
-  ...document
-}: BodyDocument): BodyDocument => {
-  const unconfirmed = attachments ?? listed ?? document.unconfirmed;
-  return { ...document, ...(unconfirmed && { unconfirmed }) };
-};

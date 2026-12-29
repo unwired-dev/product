@@ -142,7 +142,6 @@ import {
   decodeBodyDocument,
   decodeCachedBody,
   encodeBodyDocument,
-  withUnconfirmedFiles,
   imageTally,
   inlineImageParts,
   partText,
@@ -153,6 +152,7 @@ import {
   singleReadablePart,
   withinMetadataBudgets,
   missesAttachments,
+  missesInvitation,
 } from './message-body.ts';
 import { readableOnly } from './message-presentation.ts';
 import { messageIdOf } from './outgoing-message.ts';
@@ -1538,6 +1538,28 @@ const requireAttachments = (payload: ProviderPayload) =>
       )
     : Effect.succeed(payload);
 
+// The copy keeps one list of files, under the key that says how complete it is: `pending` when only
+// the invitation did not load.
+const withInventory = (
+  { attachments, listed, unconfirmed, ...document }: BodyDocument,
+  payload: ProviderPayload,
+  pending: boolean,
+): BodyDocument => {
+  const saved = attachments ?? listed ?? unconfirmed;
+  if (payload.attachmentsPending === true || missesAttachments(payload)) {
+    return { ...document, ...(saved && { unconfirmed: saved }) };
+  }
+  // Either parser can miss a file that the other one recognizes. A file that both know keeps this
+  // one's metadata, which its download compares.
+  const files = attachmentMetadata(payload);
+  const locators = new Set(files.map(({ locator }) => locator));
+  const all = attachments ?? [
+    ...files,
+    ...(saved ?? []).filter(({ locator }) => !locators.has(locator)),
+  ];
+  return { ...document, ...(pending ? { listed: all } : { attachments: all }) };
+};
+
 export function createInboxStore(
   native: NativeGmailMailbox,
   {
@@ -2626,38 +2648,24 @@ export function createInboxStore(
     // so only a complete list settles it.
     const known =
       document.calendar !== undefined && document.attachments !== undefined;
-    const { calendar, pending, authentication } = known
-      ? {
-          calendar: document.calendar,
-          pending: false,
-          authentication: false,
-        }
+    const fetched = known
+      ? undefined
       : yield* fetchCalendar(scope, document.id, payload);
-    const unlisted = missesAttachments(payload);
-    const listable = payload.attachmentsPending !== true && !unlisted;
-    const complete = listable && !pending;
-    const { calendar: earlier, ...rest } = unlisted
-      ? withUnconfirmedFiles(document)
-      : document;
-    const invitation = calendar ?? (complete ? undefined : earlier);
-    // Either parser can miss a file that the other one recognizes. A file that both know keeps this
-    // one's metadata, which its download compares.
-    const files = attachmentMetadata(payload);
-    const locators = new Set(files.map(({ locator }) => locator));
-    const attachments = document.attachments ?? [
-      ...files,
-      ...(document.listed ?? document.unconfirmed ?? []).filter(
-        ({ locator }) => !locators.has(locator),
-      ),
-    ];
+    const pending =
+      fetched !== undefined && (fetched.pending || missesInvitation(payload));
+    const withFiles = withInventory(document, payload, pending);
+    const { calendar: earlier, ...rest } = withFiles;
+    const calendar =
+      fetched?.calendar ??
+      (known || withFiles.attachments === undefined ? earlier : undefined);
     const completed: BodyDocument = {
       ...rest,
-      ...(complete ? { attachments } : {}),
-      // The Swift apps show these files while only the invitation is missing.
-      ...(listable && pending ? { listed: attachments } : {}),
-      ...(invitation === undefined ? {} : { calendar: invitation }),
+      ...(calendar === undefined ? {} : { calendar }),
     };
-    return { document: completed, authentication };
+    return {
+      document: completed,
+      authentication: fetched?.authentication ?? false,
+    };
   });
   // An explicit open's body from Gmail: both readable alternatives and its inline images.
   const fetchBody = Effect.fnUntraced(function* (
@@ -2718,7 +2726,9 @@ export function createInboxStore(
     const payload = yield* boundedMessage(scope, document.id).pipe(
       Effect.flatMap(requireAttachments),
     );
-    const invitation = needsAttachments
+    // A list that was complete no longer is when the provider now names a file without its body.
+    const refreshes = needsAttachments || missesAttachments(payload);
+    const invitation = refreshes
       ? yield* withInvitation(
           scope,
           { ...document, headers: responseHeadersOf(payload) },
@@ -2745,7 +2755,7 @@ export function createInboxStore(
         }
       : {
           document: withList,
-          changed: needsAttachments,
+          changed: refreshes,
           authentication: resolved.authentication,
         };
   });

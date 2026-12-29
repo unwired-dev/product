@@ -18,11 +18,7 @@ import type { InlineImage } from './html-sanitizer.ts';
 import { inlineImageLimits, inspectImage } from './inline-images.ts';
 
 export type { BodyDocument } from './body-document.ts';
-export {
-  decodeBodyDocument,
-  encodeBodyDocument,
-  withUnconfirmedFiles,
-} from './body-document.ts';
+export { decodeBodyDocument, encodeBodyDocument } from './body-document.ts';
 export type { BodyLink, InlineImage } from './html-sanitizer.ts';
 export { labelImagePlaceholders } from './html-sanitizer.ts';
 export type { BodySpan, ReadableBody } from './readable-text.ts';
@@ -608,15 +604,27 @@ export const messageCalendar = '$value';
 export const calendarType = (part: GmailPart) =>
   ['text/calendar', 'application/ics'].includes(mimeType(part));
 
+const invitationPart = (payload: GmailPart) => {
+  const leaves = attachmentLeaves(payload, [0]).map(({ part }) => part);
+  return (
+    leaves.find((part) => part.body?.attachmentId === messageCalendar) ??
+    leaves.find((part) => mimeType(part) === 'text/calendar') ??
+    leaves.find((part) => mimeType(part) === 'application/ics')
+  );
+};
+
+// Whether the provider listed the invitation without its body, so that it is not loaded, rather
+// than absent.
+export const missesInvitation = (payload: GmailPart) => {
+  const part = invitationPart(payload);
+  return part !== undefined && part.body === undefined;
+};
+
 // The message's meeting invitation part outside attached messages: a provider's message calendar,
 // else its first `text/calendar` leaf, or else an `application/ics` attachment, when it fits the
 // limit.
 export function calendarPart(payload: GmailPart) {
-  const leaves = attachmentLeaves(payload, [0]).map(({ part }) => part);
-  const found =
-    leaves.find((part) => part.body?.attachmentId === messageCalendar) ??
-    leaves.find((part) => mimeType(part) === 'text/calendar') ??
-    leaves.find((part) => mimeType(part) === 'application/ics');
+  const found = invitationPart(payload);
   const size = found?.body?.size;
   return size === undefined || size > calendarLimit ? undefined : found;
 }
@@ -698,13 +706,12 @@ const namedByHeader = (part: GmailPart) =>
     ),
   );
 
-// Whether the provider listed a file or an invitation without its body, so that the received
+// Whether the provider listed a file without its body, so that the received
 // attachments are not all known. A named inline image counts too: a forward could not copy it.
 export const missesAttachments = (payload: GmailPart) =>
   attachmentLeaves(payload, [0]).some(
     ({ part }) =>
-      part.body === undefined &&
-      (namedOrAttached(part) || namedByHeader(part) || calendarType(part)),
+      part.body === undefined && (namedOrAttached(part) || namedByHeader(part)),
   );
 
 // A header's parameters by lower-cased name, read structurally after its leading token: comments
