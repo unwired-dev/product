@@ -846,11 +846,12 @@ func aResponseEndsWhenMissingFilesLoadMeanwhile(remote: Bool, sent: Bool) async 
   let next = try #require(inbox.presentation)
   #expect(next !== reader && next.attachments.map(\.name) == ["plan.pdf"])
   #expect(vault.submissions.count == 1)
-  // The card stays and reads the record through the new reader.
+  let status = try await scene.outbox?.invitationStatus(next)
+  if sent { #expect(response.status == status) }
+  // The card stays, and reading the record through the new reader changes nothing on it.
   let refreshing = Task { await response.refresh(reader: next, in: scene) }
   defer { refreshing.cancel() }
   try await Task.sleep(for: .milliseconds(100))
-  let status = try await scene.outbox?.invitationStatus(next)
   if sent {
     guard case .sent = status else { Issue.record("The confirmation is missing"); return }
     #expect(response.status == status && response.failure == nil)

@@ -1003,7 +1003,8 @@
       await first.configure(device: .always)
       await first.visibleImages([0])
       let request = Task { try? await first.remoteImage(at: 0) }
-      try await waitUntil { await server.requests == 1 }
+      try await waitUntil { await server.requests >= 1 }
+      #expect(await server.requests == 1)
       if state != .loading {
         transfer.open()
         #expect(await request.value != nil)
@@ -1215,19 +1216,19 @@
       try await waitUntil { scrollView(in: window.contentView) != nil }
       let scroll = try #require(scrollView(in: window.contentView))
       await read.entered()
-      // The empty reader takes its place first.
+      try await waitUntil { scroll.documentView?.frame.height ?? 0 > 0 }
+      // The empty reader took its place, and nothing moves before the text comes.
       try await Task.sleep(for: .milliseconds(100))
       read.open()
       try await waitUntil { probes.views.last?.frame.height == 700 }
+      // The text does not move once it shows.
       try await Task.sleep(for: .milliseconds(100))
       #expect(open.attachmentFailure != nil && scroll.contentView.bounds.minY == 0)
 
       let probe = try #require(probes.views.last)
       func top() -> CGFloat { probe.convert(probe.bounds, to: nil).maxY }
       for y in reading ? [250.0] : [250, 0] {
-        scroll.contentView.scroll(to: CGPoint(x: 0, y: y))
-        scroll.reflectScrolledClipView(scroll.contentView)
-        try await waitUntil { (open.viewport.visible.lowerBound > 0) == (y > 0) }
+        try await scrollTo(y, in: scroll, of: open)
       }
       let before = top(), height = try #require(scroll.documentView).frame.height
       await gmail.supplyMessage(
@@ -1239,6 +1240,7 @@
       model.loadAttachments(of: open)
       try await waitUntil { model.attachmentFailure(of: open) == nil }
       try await waitUntil { scroll.documentView?.frame.height != height }
+      // The text does not move after the notice went away.
       try await Task.sleep(for: .milliseconds(100))
       #expect(probe.window != nil)
       if reading {
@@ -1275,7 +1277,7 @@
         scrollView(in: window.contentView)?.documentView?.frame.height ?? 0 > 2000
       }
       let scroll = try #require(scrollView(in: window.contentView))
-      try await scrollTo(1000, in: scroll)
+      try await scrollTo(1000, in: scroll, of: open)
       await gmail.supplyMessage(
         """
         {"id":"1","threadId":"conversation","payload":{"mimeType":"multipart/related","parts":[
@@ -1290,9 +1292,10 @@
       await gmail.failRequests(nil)
       model.loadAttachments(of: open)
       try await waitUntil { model.attachmentFailure(of: open) == nil }
+      // The plain text stays while it is being read.
       try await Task.sleep(for: .milliseconds(100))
       #expect(open.body?.rich == nil)
-      try await scrollTo(0, in: scroll)
+      try await scrollTo(0, in: scroll, of: open)
       try await waitUntil { open.body?.rich?.inlineImages.count == 1 }
     }
 
@@ -1315,7 +1318,7 @@
       defer { window.close() }
       try await waitUntil { probes.views.last?.frame.height == 700 }
       let scroll = try #require(scrollView(in: window.contentView))
-      try await scrollTo(250, in: scroll)
+      try await scrollTo(250, in: scroll, of: open)
       func top() -> CGFloat? {
         probes.views.last.flatMap { $0.window == nil ? nil : $0.convert($0.bounds, to: nil).maxY }
       }
@@ -1330,6 +1333,7 @@
       model.loadAttachments(of: open)
       try await waitUntil { model.attachmentFailure(of: open) == nil }
       try await waitUntil { probes.views.count == 2 && top() != nil }
+      // The text does not move after the prompt came back.
       try await Task.sleep(for: .milliseconds(100))
       #expect(model.asksForImages(open))
       #expect(abs(try #require(top()) - before) < 1)
@@ -1988,11 +1992,18 @@
       view as? NSScrollView ?? view?.subviews.lazy.compactMap { scrollView(in: $0) }.first
     }
 
-    @MainActor private func scrollTo(_ y: CGFloat, in scroll: NSScrollView) async throws {
+    @MainActor private func scrollTo(
+      _ y: CGFloat, in scroll: NSScrollView, of message: ThreadMessage
+    ) async throws {
       scroll.contentView.scroll(to: CGPoint(x: 0, y: y))
       scroll.reflectScrolledClipView(scroll.contentView)
-      // The reader hears of it with its next layout.
-      try await Task.sleep(for: .milliseconds(100))
+      // The reader hears of it with its next layout. Plain text has no viewport.
+      try await waitUntil {
+        let scrolled =
+          message.body?.rich == nil
+          ? message.textCrossesTop : message.viewport.visible.lowerBound > 0
+        return scrolled == (y > 0)
+      }
     }
 
     @MainActor private func show(

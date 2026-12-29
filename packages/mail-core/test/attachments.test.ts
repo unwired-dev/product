@@ -4,6 +4,7 @@ import { gmailAction } from '../src/gmail-actions.ts';
 import { createInboxStore } from '../src/inbox-store.ts';
 import {
   attachmentLimit,
+  missesAttachments,
   receivedAttachments,
   safeFilename,
 } from '../src/message-body.ts';
@@ -200,6 +201,29 @@ describe('received attachments', () => {
       { ...plan, state: available },
     ]);
     second();
+  });
+
+  it('knows the files of a message whose inline image has no body', () => {
+    expect.hasAssertions();
+    const payload = (disposition: string) => ({
+      mimeType: 'multipart/related',
+      parts: [
+        {
+          mimeType: 'text/html',
+          body: { size: 24, data: 'PGltZyBzcmM9ImNpZDpsb2dvIj4' },
+        },
+        {
+          mimeType: 'image/png',
+          filename: 'logo.png',
+          headers: [
+            { name: 'Content-ID', value: '<logo>' },
+            { name: 'Content-Disposition', value: disposition },
+          ],
+        },
+      ],
+    });
+    expect(missesAttachments(payload('inline'))).toBe(false);
+    expect(missesAttachments(payload('attachment'))).toBe(true);
   });
 
   it('lists names, sizes and availability without downloading, then downloads, opens, shares and cleans up', async () => {

@@ -620,16 +620,21 @@ export function calendarPart(payload: GmailPart) {
 const namedOrAttached = (part: GmailPart) =>
   (part.filename ?? '') !== '' || isAttachment(part);
 
-// Received attachments in MIME order, located by child indexes from the payload: named or
-// attachment-disposition leaves outside attached messages, except the readable body and the
-// inline images its HTML can resolve.
-export function receivedAttachments(payload: GmailPart) {
+// The readable body and the inline images its HTML can resolve.
+const bodyContent = (payload: GmailPart) => {
   const { html, text, path } = bodyParts(payload);
-  const body = new Set<GmailPart>([
+  return new Set<GmailPart>([
     ...(html === undefined ? [] : [html]),
     ...(text === undefined ? [] : [text]),
     ...inlineImageParts(path).values(),
   ]);
+};
+
+// Received attachments in MIME order, located by child indexes from the payload: named or
+// attachment-disposition leaves outside attached messages, except the readable body and the
+// inline images its HTML can resolve.
+export function receivedAttachments(payload: GmailPart) {
+  const body = bodyContent(payload);
   return attachmentLeaves(payload, [0]).flatMap(({ part, locator }) =>
     body.has(part) || part.body === undefined || !namedOrAttached(part)
       ? []
@@ -647,11 +652,15 @@ export function receivedAttachments(payload: GmailPart) {
 
 // Whether the provider listed a file or an invitation without its body, so that the received
 // attachments are not all known.
-export const missesAttachments = (payload: GmailPart) =>
-  attachmentLeaves(payload, [0]).some(
+export const missesAttachments = (payload: GmailPart) => {
+  const body = bodyContent(payload);
+  return attachmentLeaves(payload, [0]).some(
     ({ part }) =>
-      part.body === undefined && (namedOrAttached(part) || calendarType(part)),
+      part.body === undefined &&
+      !body.has(part) &&
+      (namedOrAttached(part) || calendarType(part)),
   );
+};
 
 const mimeToken = "[!#$%&'*+.^_`|~0-9A-Za-z-]+";
 

@@ -662,8 +662,8 @@ form accessories, keyboards, status bar).
   [remote-content requirements](docs/gmail-inbox.md#links-and-blocked-remote-content);
   authorization problems identify the affected Mailbox Connection. In the Swift
   apps, [Attachments Not Loaded](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3939-4288)
-  sits above the sender on iPhone and between the header and the text on iPad and
-  Mac. It keeps its size while the files load. Schedule and
+  sits above the sender in the compact reader, on iPhone and in narrow iPad windows,
+  and between the header and the text elsewhere on iPad and on Mac. It keeps its size while the files load. Schedule and
   security notices (Figma: Schedule Banner) share the fill and radius. Stacked:
   a 13pt medium label, a 13/16 summary, and up to three 28pt `fill/track`
   capsule buttons or text links. Inline, for a notice without a title: a 13pt
