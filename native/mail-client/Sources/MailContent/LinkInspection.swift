@@ -38,9 +38,7 @@ package func inspect(_ link: (text: String, href: String)) -> LinkInspection {
     if text.hasPrefix("https://") && address.scheme?.lowercased() == "http" {
       reasons.insert(.insecure)
     }
-    if labelAddresses(link.text, href: link.href).contains(where: elsewhere) {
-      reasons.insert(.text)
-    }
+    if labelAddresses(link.text).contains(where: elsewhere) { reasons.insert(.text) }
     if address.queryItems?.contains(where: { elsewhere($0.value ?? $0.name) }) == true {
       reasons.insert(.forwards)
     }
@@ -49,7 +47,7 @@ package func inspect(_ link: (text: String, href: String)) -> LinkInspection {
 }
 
 /// The web addresses in a link's label, by the rule in packages/mail-core/src/link-inspection.ts.
-private func labelAddresses(_ text: String, href: String) -> [String] {
+private func labelAddresses(_ text: String) -> [String] {
   // Invisible characters, such as soft hyphens and emoji variation selectors, do not divide the
   // address that a person reads. An emoji made from a digit or letter, "1️⃣" or "ℹ️", does. An
   // address with a scheme keeps its emoji, because a "#" in one can start the fragment, and its
@@ -71,15 +69,12 @@ private func labelAddresses(_ text: String, href: String) -> [String] {
   let word = #/[\p{L}\p{N}]/#.matchingSemantics(.unicodeScalar)
   let alone = label.matches(of: address).count { $0.output.0.contains(word) } == 1
   // A closing mark or separator directly before a scheme or "<" ends an address, as in
-  // "<https://a.example/b>,<c.example>", but not inside the destination's own address, whose query
-  // can hold other addresses.
-  let destination = String(href.trimmingPrefix(#/(?i)https?:\/\//#))
+  // "<https://a.example/b>,<c.example>". An address in a query or fragment is an argument, not
+  // another address, until an angle bracket closes it.
   let boundary =
-    #/(?i)[)\]}>,;|](?=[(\[{"'‘“«]?https?:[\/\\]{2}|<)/#
+    #/(?i)([?\#][^\s<>]*)|[)\]}>,;|](?=[(\[{"'‘“«]?https?:[\/\\]{2}|<)/#
     .matchingSemantics(.unicodeScalar)
-  let divided = label.split(separator: destination, omittingEmptySubsequences: false)
-    .map { $0.replacing(boundary) { "\($0.output) " } }
-    .joined(separator: destination)
+  let divided = label.replacing(boundary) { $0.output.1.map(String.init) ?? "\($0.output.0) " }
   // Compiling these for each address would hold the reader for seconds on a long label.
   let fileName =
     #/(?i).*\.(?:pdf|docx?|xlsx?|pptx?|odt|ods|odp|rtf|txt|csv|pages|numbers|key|epub|ics|vcf|eml|log|rar|tar|gz|tgz|iso|dmg|pkg|exe|msi|apk|ipa|jpe?g|png|gif|svg|webp|heic|tiff?|bmp|psd|dwg|avi|mkv|wav|aac|flac|webm|html?|css|jsx?|tsx?|json|xml|ya?ml|sql|php|rb|swift)/#

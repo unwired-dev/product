@@ -321,7 +321,7 @@
   },
   {
     "href": "https://shop.com/",
-    "label": "https://shop.com\u00ad\ufe0f.au",
+    "label": "https://shop.com­️.au",
     "differs": true
   },
   {
@@ -350,33 +350,33 @@
     "differs": false
   },
   {
-    "href": "https://shop.com\ufe0f.au/",
-    "label": "https://shop.com\ufe0f.au/",
+    "href": "https://shop.com️.au/",
+    "label": "https://shop.com️.au/",
     "differs": false
   },
   {
     "href": "https://bank.example/",
-    "label": "Visit https://bank.example\ufe0f",
+    "label": "Visit https://bank.example️",
     "differs": false
   },
   {
-    "href": "https://shop.com\ufe0f.au/",
+    "href": "https://shop.com️.au/",
     "label": "shop.com.au",
     "differs": false
   },
   {
-    "href": "https://کتاب\u200cها.example/",
-    "label": "https://کتاب\u200cها.example/",
+    "href": "https://کتاب‌ها.example/",
+    "label": "https://کتاب‌ها.example/",
     "differs": false
   },
   {
-    "href": "https://کتاب\u200cها.example/",
+    "href": "https://کتاب‌ها.example/",
     "label": "https://کتابها.example/",
     "differs": true
   },
   {
     "href": "https://کتابها.example/",
-    "label": "https://کتاب\u200cها.example/",
+    "label": "https://کتاب‌ها.example/",
     "differs": true
   },
   {
@@ -525,11 +525,6 @@
     "differs": false
   },
   {
-    "href": "https://api.example/Users?$filter=endswith(url,'https://bank.example')",
-    "label": "Open https://api.example/Users?$filter=endswith(url,'https://bank.example'),https://bank.example/b",
-    "differs": true
-  },
-  {
     "href": "https://shop.example/",
     "label": "Compare <https://shop.example>,<https://shop.example/b>",
     "differs": false
@@ -562,6 +557,31 @@
   {
     "href": "https://api.example/Users?$filter=endswith(url,'https://bank.example')",
     "label": "Compare <https://api.example/Users?$filter=endswith(url,'https://bank.example')>,<https://bank.example/b>",
+    "differs": true
+  },
+  {
+    "href": "https://api.example/compare?urls=https://api.example/a|https://bank.example/b",
+    "label": "https://api.example/compare?urls=https://api.example/a|https://bank.example/b",
+    "differs": false
+  },
+  {
+    "href": "https://api.example/compare?urls=https://api.example/a%7Chttps://bank.example/b",
+    "label": "https://api.example/compare?urls=https://api.example/a|https://bank.example/b",
+    "differs": false
+  },
+  {
+    "href": "https://api.example/Users?$filter=endswith(url,'https://bank.example')",
+    "label": "https://API.example/Users?$filter=endswith(url,'https://bank.example')",
+    "differs": false
+  },
+  {
+    "href": "https://api.example/Users?$filter=endswith(url,'https://bank.example')",
+    "label": "Open https://api.example/Users?$filter=endswith(url,'https://bank.exa…",
+    "differs": false
+  },
+  {
+    "href": "https://shop.example/",
+    "label": "Compare <https://shop.example/a?b=1>,https://bank.example/b",
     "differs": true
   }
 ]

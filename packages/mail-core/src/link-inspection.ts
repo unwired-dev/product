@@ -85,7 +85,7 @@ const wording = (host: string, tail: string, alone: boolean) =>
         (tail === '' && /^[\d.]+$/u.test(host)) ||
         /\p{Ll}\.(?!X[Nn]--)\p{Lu}[^.]*$/u.test(host))));
 
-const labelAddresses = (text: string, href: string) => {
+const labelAddresses = (text: string) => {
   // Invisible characters, such as soft hyphens and emoji variation selectors, do not divide the
   // address that a person reads. An emoji made from a digit or letter, "1️⃣" or "ℹ️", does. An
   // address with a scheme keeps its emoji, because a "#" in one can start the fragment, and its
@@ -103,15 +103,12 @@ const labelAddresses = (text: string, href: string) => {
     (label.match(labelAddress) ?? []).filter((run) => /[\p{L}\p{N}]/u.test(run))
       .length === 1;
   // A closing mark or separator directly before a scheme or "<" ends an address, as in
-  // "<https://a.example/b>,<c.example>", but not inside the destination's own address, whose query
-  // can hold other addresses.
-  const destination = href.replace(/^https?:\/\//iu, '');
-  const divided = label
-    .split(destination)
-    .map((part) =>
-      part.replaceAll(/[)\]}>,;|](?=[([{"'‘“«]?https?:[/\\]{2}|<)/giu, '$& '),
-    )
-    .join(destination);
+  // "<https://a.example/b>,<c.example>". An address in a query or fragment is an argument, not
+  // another address, until an angle bracket closes it.
+  const divided = label.replaceAll(
+    /(?<argument>[?#][^\s<>]*)|[)\]}>,;|](?=[([{"'‘“«]?https?:[/\\]{2}|<)/giu,
+    (mark, argument?: string) => argument ?? `${mark} `,
+  );
   return [...divided.matchAll(labelAddress)].flatMap(
     ([, full, host = '', tail = '']) => {
       if (full !== undefined) {
@@ -269,9 +266,7 @@ export function inspectLink(
   if (address === undefined) {
     return reasons;
   }
-  if (
-    labelAddresses(text, href).some((shown) => elsewhere(shown, address.host))
-  ) {
+  if (labelAddresses(text).some((shown) => elsewhere(shown, address.host))) {
     reasons.push(linkWarnings.text);
   }
   if (/^\s*https:\/\//iu.test(text) && address.scheme === 'http') {
