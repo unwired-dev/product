@@ -234,7 +234,7 @@ const ipv6Key = (host: string) => {
 // at the start, some characters, and a joiner that is not after a mark, as in Indic scripts, or a
 // non-joiner between Arabic letters.
 const neverEncoded =
-  /^\p{M}|(?![ßς\u200C\u200D])[\p{Changes_When_NFKC_Casefolded}\p{C}\u3002]|(?<!\p{M}|\p{Script=Arabic}(?=\u200C\p{M}*\p{Script=Arabic}))[\u200C\u200D]/u;
+  /^\p{M}|(?![ßς\u200C\u200D])[\p{Changes_When_NFKC_Casefolded}\p{C}\p{Z}\u2FF0-\u2FFF\u3002\u31EF\uFFFC\uFFFD]|(?<!\p{M}|\p{Script=Arabic}(?=\u200C\p{M}*\p{Script=Arabic}))[\u200C\u200D]/u;
 
 // The readable form of an encoded international label (xn--). A malformed label stays as written,
 // so it equals no other host.
@@ -246,7 +246,7 @@ const readableLabel = (label: string) => {
     !/[^\p{ASCII}]/u.test(readable) ||
     neverEncoded.test(readable)
     ? label
-    : readable;
+    : lowercase(readable);
 };
 
 const comparisonHost = (host: string) => {

@@ -733,5 +733,15 @@
     "href": "https://xn--ngbaa6jmb9604a.example/",
     "label": "بهب‌َب.example",
     "differs": false
+  },
+  {
+    "href": "https://%EF%BF%BD.example/",
+    "label": "xn--zn7c.example",
+    "differs": true
+  },
+  {
+    "href": "https://xn--58d.example/",
+    "label": "Ꭰ.example",
+    "differs": false
   }
 ]
