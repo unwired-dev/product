@@ -518,8 +518,8 @@ own. An Outlook read that could not load the invitation shows none, because the
 [saved one can belong to another file](../invitation-responses.md).
 A read that finds an invitation takes over even while the files are missing.
 When the mailbox needs a
-sign-in or a password, the notice on iPhone and iPad opens it; the Mac app has
-no such route yet and keeps Try Again. The list also loads by itself once the
+sign-in or a password, the notice on iPhone and iPad opens it; the Mac app
+keeps Try Again until [#4859](https://github.com/unwired-dev/product/issues/4859). The list also loads by itself once the
 mailbox can be read again; other messages of the Thread take their turn as they
 come near the screen. Forward refuses the message meanwhile; on iPhone and
 iPad an alert says that the attachments could not be checked. A known list,
@@ -550,15 +550,20 @@ server failure after sign-in uses `imap-offline`. An existing connection
 requires explicit password repair: read its saved endpoints with
 `AppleSession.imapRepair`, bind the new password to them with `imapLogin` and pass
 that to `SessionCoordinator.repairIMAP`. On iPhone and iPad, **Add a Mailbox** opens
-the iCloud Mail or Other IMAP Account form, and **Enter the Password…** in Email
-Accounts opens the [repair form](../imap-mailboxes.md#first-mailbox-and-provider-choice).
+the iCloud Mail or Other IMAP Account form. **Enter the Password…** in Email
+Accounts opens the [repair form](../imap-mailboxes.md#first-mailbox-and-provider-choice) on every
+platform. On Mac the form is a sheet on the Settings window.
 `SessionMailbox.access` is what the last restoration saved. `RefreshCoordinator.access`
 adds what synchronization and the Outbox learned since, so Email Accounts reads that.
-`SessionCoordinator.refusals` keeps which messages a server refused for the password and
-which of them a new password answered, because runtimes come and go while the account stays.
-The end of the account clears it.
+`SessionCoordinator.refusals` keeps which messages a provider refused for the mailbox's
+permission or password and which of them signing in again answered, because runtimes come and go
+while the account stays. A restoration checks only reading, so a Microsoft 365 permission that can
+read but not send still needs sign-in, also when signing in again grants no more than that. A
+message that was being sent meanwhile was sent with the old permission, so its refusal is answered
+too. The end of the account clears it.
 The login is refused unless the saved mailbox still equals the `IMAPRepair` the form showed.
-The Swift Mac Settings has no repair form yet.
+On Mac, **Sign In…** beside a Gmail or Microsoft 365 mailbox asks its provider for permission
+again. [MailboxSignIn](../../apps/apple/macOS/MailboxSignIn.swift) runs both for every window.
 
 Open the assigned Profile through `AppleSession.mailbox`. The shared worker
 uses [IMAPReader](../../native/mail-client/Sources/MailEngine/IMAP/IMAPReader.swift)
@@ -867,9 +872,14 @@ differences from the maintained clients:
 - On Mac the details open in the system popover, which has an arrow.
 - At the accessibility text sizes **Try Again** moves below its text, and iPhone's
   paused capsule sits above the search bar instead of in Filter's place.
-- A refused grant on Mac offers **Try Again**. On iPhone and iPad **Allow Gmail
-  Access**, named for its provider, closes the details and asks the provider for
-  access again. **Enter the Password…** opens Email Accounts in Settings.
+- For a refused grant, **Allow Gmail Access**, named for its provider, closes the details
+  and asks the provider for access again. **Enter the Password…** opens Email Accounts in
+  Settings, on Mac with the password form. On Mac both move below an address that is too long
+  to stay beside them.
+- On Mac the capsule says **Sign In…** instead of **Try Again** when signing in can repair every
+  problem. For one mailbox it does the same as the action in the details, and for several it
+  opens the details. A refused mailbox that signing in cannot repair, such as an IMAP mailbox
+  without SMTP settings, keeps **Try Again**.
 
 A pull, **Refresh** (⌘R) and **Try Again** call `InboxModel.synchronize`. It asks
 the chosen connections at once, skips those waiting for a time that Gmail named,
@@ -1958,7 +1968,9 @@ launch with `UNWIRED_MAC_DESIGN=no-mail` and press ⌘K in the empty connected
 Inbox. Use `UNWIRED_MAC_DESIGN=delivery` on an empty store for Draft reminders and an Outbox
 whose messages fail, stay unknown and wait. Use `UNWIRED_MAC_DESIGN=thread` to open
 Ana’s message with the approved six-message Thread, and `UNWIRED_MAC_DESIGN=empty` to
-leave Work without a mailbox and check Manage Profiles. The pilot uses synthetic provider
+leave Work without a mailbox and check Manage Profiles. With `UNWIRED_MAC_DESIGN=sign-in`
+the iCloud mailbox's server refuses the password, and Email Accounts also lists a refused IMAP and a
+refused Microsoft mailbox. The password form refuses every password. The pilot uses synthetic provider
 responses and the encrypted local Draft and Outbox stores. It does not send
 mail to a provider. Test real restoration with macOS set to retain windows
 on Quit and without the journey runner’s `-ApplePersistenceIgnoreState YES`.
@@ -2254,7 +2266,7 @@ routes take precedence over a saved selection. A link to a message outside
 the loaded Inbox cannot reveal it. A thread link selects its matching Inbox
 row. The registration screen supports Gmail consent. To offer Microsoft mail, set
 `UNWIRED_MICROSOFT_CLIENT_ID` to the public application UUID and register
-`msauth.<bundle-id>://auth` for the generated iOS bundle ID, including any
+`msauth.<bundle-id>://auth` for each generated bundle ID, including any
 push override. After the first mailbox connects, accepting the alert enables
 its encrypted switch and requests system authorization. Keep the
 maintained client for first-time IMAP setup.

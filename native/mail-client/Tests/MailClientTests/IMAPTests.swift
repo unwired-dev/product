@@ -1062,6 +1062,9 @@ func idleRefreshesReminderPreferencesBeforeReconciliation() async throws {
   await runtime.resumeDelivery(foreground: true)
   await runtime.retry(mailbox.id)
   #expect(runtime.access(mailbox) == .authorizationRequired)
+  // Settings also offers sign-in when a provider refuses the saved permission while mail runs.
+  let gmail = SessionMailbox(id: mailbox.id, consent: .gmail, access: .verified)
+  #expect(runtime.access(gmail) == .authorizationRequired)
 
   // The next pass for new mail succeeds, but the older mail still needs the password.
   #expect(await runtime.handleWake(.foreground) == .synchronized)

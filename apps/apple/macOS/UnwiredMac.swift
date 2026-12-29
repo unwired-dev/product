@@ -173,6 +173,12 @@ final class UnwiredMac: NSObject, NSApplicationDelegate, NSWindowRestoration {
 
   @objc func showSettings() { settingsWindow.show() }
 
+  func showMailboxes(then: @escaping () -> Void) {
+    let host = settingsWindow
+    host.show()
+    host.showSettingsSection("mailboxes", then: then)
+  }
+
   func showProfiles() {
     let host = settingsWindow
     host.showSettingsSection("profiles")

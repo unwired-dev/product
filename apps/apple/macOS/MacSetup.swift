@@ -305,31 +305,6 @@
     }
   }
 
-  private struct SetupButton: ButtonStyle {
-    var fill: Color?
-    var width: CGFloat?
-    var height: CGFloat = 28
-    var inSheet = false
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.isEnabled) private var enabled
-
-    func makeBody(configuration: Configuration) -> some View {
-      let colors = MailColors(scheme: scheme)
-      configuration.label
-        .font(fill == nil || inSheet ? .body : .body.weight(.semibold))
-        .foregroundStyle(
-          enabled ? (fill == nil ? colors.primary : colors.accentOnFill) : colors.disabledText
-        )
-        .padding(.horizontal, inSheet ? MailSpacing.m : 14)
-        .frame(width: width).frame(minHeight: height)
-        .background(
-          enabled ? (fill ?? colors.quiet) : colors.disabledFill,
-          in: .rect(cornerRadius: MailRadius.control)
-        )
-        .opacity(configuration.isPressed ? 0.7 : 1)
-    }
-  }
-
   private struct AccountSetup: View {
     let host: DesktopWindow
     let account: AccountSession

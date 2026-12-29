@@ -595,6 +595,7 @@
       "cached": "Saved mail only until {{provider}} can be checked",
       "authorization": "{{provider}} needs your permission again",
       "imap-authorization": "The mail server needs your password again",
+      "needsSignIn": "Needs sign-in",
       "imap-cached": "Saved mail only until the mail server can be checked"
     },
     "connectedProfile": "{{provider}} · {{profile}}",
