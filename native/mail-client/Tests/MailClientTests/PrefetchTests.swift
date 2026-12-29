@@ -170,16 +170,19 @@ import Testing
   }
 
   #if os(macOS)
-    @Test(.hangLimit) func anOpenAsksMicrosoftOnlyForWhatWasLeftOut() async throws {
+    @Test(.hangLimit, arguments: ["Itinerary", "Huge"])
+    func anOpenAsksMicrosoftOnlyForWhatWasLeftOut(subject: String) async throws {
       let store = try Outlook()
       defer { Task { await store.close() } }
+      // Its text is over the size limit.
+      if subject == "Huge" { try await store.command("huge") }
       // The fixture's mail arrives early on this day, 1 September 2026.
       let worker = MailboxWorker(
         mailbox: store, profile: "personal", now: { 1_788_220_800_000 + Self.day })
       try await worker.refresh(allowBackfill: { false })
       let inbox = try await worker.open(profile: "personal")
       let row = try #require(
-        try await snapshot(inbox).rows.first { $0.message.subject == "Itinerary" })
+        try await snapshot(inbox).rows.first { $0.message.subject == subject })
       let gate = Gate()
       defer { gate.open() }
       await store.raceRead("messages/\(row.message.id)?") { try await gate.hold() }
@@ -188,10 +191,13 @@ import Testing
       let open = Task { try await worker.reader(row, in: inbox).plainText }
       try await waitUntil { await worker.opening[row.message.id] != nil }
       gate.open()
-      #expect(try await open.value == "Synthetic body.")
-      let saved = CachedBody.decode(
-        await store.body(id: row.message.id, readOnly: true), id: row.message.id)
-      #expect(saved?.attachments?.isEmpty == false)
+      let shown = try? await open.value
+      if subject == "Itinerary" {
+        #expect(shown == "Synthetic body.")
+        let saved = CachedBody.decode(
+          await store.body(id: row.message.id, readOnly: true), id: row.message.id)
+        #expect(saved?.attachments?.isEmpty == false)
+      }
       try await steps.value
       let reads = await store.urls.filter { $0.contains("messages/\(row.message.id)?") }
       #expect(reads.count == 1)
@@ -373,6 +379,48 @@ import Testing
     #expect(try await step.value)
     // The message once, and the image.
     #expect(await gmail.bodyRequests == 2)
+  }
+
+  @Test(.hangLimit) func anOpenAsksOnceForGmailTextOverTheLimit() async throws {
+    let gmail = Gmail(count: 1)
+    await gmail.supplyMessage(
+      """
+      {"id":"1","threadId":"1","payload":{"mimeType":"text/plain",
+        "body":{"size":\(256 * 1024 + 1),"attachmentId":"text"}}}
+      """)
+    await gmail.preview("1", as: "Long letter")
+    let worker = worker(gmail)
+    try await worker.refresh(allowBackfill: { false })
+    let inbox = try await worker.open(profile: "personal")
+    let row = try #require(try await snapshot(inbox).rows.first)
+    let gate = await gmail.holdBody("1")
+    let step = Task { try await worker.prefetchStep() }
+    await gate.entered()
+    let open = Task { try await worker.reader(row, in: inbox).plainText }
+    try await waitUntil { await worker.opening["1"] != nil }
+    gate.open()
+    await #expect(throws: MailboxFailure.unavailable) { try await open.value }
+    #expect(try await !step.value)
+    #expect(await gmail.bodyRequests == 1)
+    #expect(try await previews(worker) == ["Long letter"])
+  }
+
+  @Test(.hangLimit) func repeatedLimitsWaitLonger() async throws {
+    let gmail = Gmail(count: 1), waits = GmailWaits()
+    let now = Mutex(Self.first + Self.day)
+    let worker = MailboxWorker(
+      mailbox: gmail, profile: "personal", now: { now.withLock { $0 } }, waits: waits)
+    // Every synchronization succeeds.
+    for minutes in [1, 2, 4] {
+      try await worker.scheduledRefresh()
+      await gmail.failBody("1", .init(status: 429, body: ""))
+      #expect(try await !worker.prefetchStep())
+      #expect(waits[gmail.scope].delay == Int64(minutes) * 60_000)
+      now.withLock { $0 += Int64(minutes) * 60_000 }
+    }
+    try await worker.scheduledRefresh()
+    while try await worker.prefetchStep() {}
+    #expect(waits[gmail.scope].delay == 0)
   }
 
   @Test(.hangLimit) func anOpenFailsWhenTheOnlyImageCannotBeRead() async throws {

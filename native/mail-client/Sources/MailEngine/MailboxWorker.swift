@@ -193,7 +193,7 @@ public actor MailboxWorker {
       return GmailReader(transport: admitted, reads: reads)
     }
   }
-  private let waits: GmailWaits
+  let waits: GmailWaits
   private var gmailPause: (until: Int64?, retryAt: Int64, id: UUID)? { waits[scope].pause }
 
   func checkGmailLimit(automatic: Bool = false) throws {

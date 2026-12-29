@@ -294,10 +294,6 @@ struct GmailReader: Sendable {
     } catch { files = nil }
     let text = try await payload.text("text/plain", fetch: fetch)
     let html = try await payload.text("text/html", fetch: fetch)
-    // Text that cannot be read, such as text over the size limit, is not empty text.
-    guard text != nil || html != nil || message.preview.isEmpty else {
-      throw MailboxFailure.unavailable
-    }
     let body = CachedBody(
       version: 2, id: message.id, text: text, html: html, excluded: nil, images: nil,
       attachments: files, calendar: calendar, headers: payload.headers)

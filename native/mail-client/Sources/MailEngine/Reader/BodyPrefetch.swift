@@ -50,6 +50,7 @@ extension MailboxWorker {
           < (failedBodies[$1.id, default: 0], $0.receivedAt, $1.id)
       })
     else {
+      waits.settle(scope, .bodies)
       await endPrefetch()
       return false
     }
@@ -60,8 +61,9 @@ extension MailboxWorker {
       if prefetched.isMultiple(of: 20) { publishPreviews() }
       return true
     } catch {
-      try Task.checkCancellation()
       let failure = error as? MailboxFailure
+      if case .gmailLimit = failure { waits.limited(scope, .bodies) }
+      try Task.checkCancellation()
       if [.unavailable, .invalidated].contains(failure) {
         failedBodies[next.id, default: 0] += 1
       }
@@ -108,15 +110,21 @@ extension MailboxWorker {
     let body = ahead.body
     var (shown, complete) = try await body.presentation()
     let empty = shown.rich == nil && shown.plainText.isEmpty
-    // Text over the size limit is not shown, but is not empty text.
-    if empty, [body.text, body.html].contains(where: { ($0?.utf8.count ?? 0) > 256 * 1024 }) {
-      throw MailboxFailure.unavailable
+    ahead.blank = empty && body.calendar == nil && body.attachments?.isEmpty != false
+    // Text over the size limit is not shown, and Gmail's not read, but it is not empty text.
+    let missing =
+      ahead.gmail != nil && body.text == nil && body.html == nil && !message.preview.isEmpty
+    if missing
+      || empty
+        && [body.text, body.html].contains(where: { ($0?.utf8.count ?? 0) > 256 * 1024 })
+    {
+      ahead.saved = false
+      return ahead
     }
     // Without its images, a message that shows nothing else falls back to its plain alternative.
     if shown.rich == nil, !complete {
       shown = try await body.presentation(placeholders: true).body
     }
-    ahead.blank = empty && body.calendar == nil && body.attachments?.isEmpty != false
     var kept = saved != nil || ahead.blank
     while !kept {
       try Task.checkCancellation()

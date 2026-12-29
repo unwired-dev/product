@@ -831,9 +831,9 @@ Following [Gmail’s usage limit](../gmail-inbox.md#gmails-usage-limit), a futur
 time from Gmail blocks manual and automatic retries. Without a future time,
 automatic wakes, queued changes and backfill wait one minute, doubling after
 each consecutive limit up to 30 minutes. A limit during backfill keeps that
-sequence until the pass finishes. A limit on queued changes keeps it until
-the queue drains. A manual Inbox refresh can retry earlier without resetting
-either sequence. A refused grant ends the pause and needs attention.
+sequence until the pass finishes, and so does one while recent bodies are read. A limit on queued
+changes keeps it until the queue drains. A manual Inbox refresh can retry earlier without resetting
+any of these sequences. A refused grant ends the pause and needs attention.
 The account runtime keeps each connection's wait, so a worker that replaces another
 keeps Gmail's time. Until then, registration verification skips that connection,
 push watch renewal waits, and a queued move from or to it spends no attempt.
