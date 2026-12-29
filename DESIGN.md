@@ -711,7 +711,8 @@ form accessories, keyboards, status bar).
   and closes Mailboxes if it is open; closing an empty or cleared search returns to
   the icon. Filtered by starts at the list's leading edge.
   In the Swift app its capsule keeps its height at every text size. Its two lines stop growing where
-  they fill it, at 18pt on iPhone and 15pt on iPad, and touching and holding them shows them large.
+  they fill it, at 18pt in compact width and 15pt in regular width, and touching and holding them
+  shows them large.
   A focused empty search field shows Recent Searches in the list, or Search Mail when
   there are none to show, on
   [iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3711-3933),
