@@ -955,38 +955,38 @@ public actor MailboxWorker {
     guard !base.cacheOnly, !latest.cacheOnly, base.revision.number == latest.revision else {
       throw MailboxFailure.invalidated
     }
+    let earlier =
+      body.interruption == nil
+      ? saved : try await CachedBody.read(mailbox, id: message.id, readOnly: true)
+    if let saved = earlier {
+      // A read with incomplete resources keeps those of an earlier copy.
+      if body.interruption != nil {
+        body.images = body.images ?? saved.images
+        // The invitation of that copy stays only if this read did not learn about one.
+        body.keepsCalendar = body.calendar == nil && body.attachments == nil
+        if body.keepsCalendar { body.calendar = saved.calendar }
+      }
+      if let found = body.files {
+        // Each client can recognize files that the other one missed.
+        let files =
+          found
+          + (saved.files ?? saved.unconfirmed ?? []).filter {
+            !found.map(\.locator).contains($0.locator)
+          }
+        let complete =
+          saved.attachments != nil || body.attachments != nil || body.calendar != nil
+        body.attachments = complete ? files : nil
+        body.listed = complete ? nil : files
+      } else {
+        // This message has files that cannot be listed, so the earlier list may lack some.
+        // React Native leaves `listed` beside the complete list that replaced it.
+        body.listed = saved.attachments == nil ? saved.listed : nil
+        body.unconfirmed = saved.attachments ?? saved.unconfirmed
+      }
+    }
     if let store = mailbox as? any WritableBodyStore,
       let current = admission(for: message, in: state, revision: base.revision)
     {
-      let earlier =
-        body.interruption == nil
-        ? saved : try await CachedBody.read(mailbox, id: message.id, readOnly: true)
-      if let saved = earlier {
-        // A read with incomplete resources keeps those of an earlier copy.
-        if body.interruption != nil {
-          body.images = body.images ?? saved.images
-          // The invitation of that copy stays only if this read did not learn about one.
-          body.keepsCalendar = body.calendar == nil && body.attachments == nil
-          if body.keepsCalendar { body.calendar = saved.calendar }
-        }
-        if let found = body.files {
-          // Each client can recognize files that the other one missed.
-          let files =
-            found
-            + (saved.files ?? saved.unconfirmed ?? []).filter {
-              !found.map(\.locator).contains($0.locator)
-            }
-          let complete =
-            saved.attachments != nil || body.attachments != nil || body.calendar != nil
-          body.attachments = complete ? files : nil
-          body.listed = complete ? nil : files
-        } else {
-          // This message has files that cannot be listed, so the earlier list may lack some.
-          // React Native leaves `listed` beside the complete list that replaced it.
-          body.listed = saved.attachments == nil ? saved.listed : nil
-          body.unconfirmed = saved.attachments ?? saved.unconfirmed
-        }
-      }
       try await current.save(body, in: store)
       guard !latest.cacheOnly else { throw MailboxFailure.invalidated }
     }

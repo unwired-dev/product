@@ -263,6 +263,31 @@ func gmailSaysThatFilesMayBeMissingFromAnEarlierList(known: Bool, stale: String)
   }
 }
 
+// #4732: a message outside the cached views keeps its saved copy, which is not saved again.
+@Test func gmailKeepsTheFilesOfAnEarlierListInOlderMail() async throws {
+  let store = Gmail(count: 1)
+  let worker = await store.worker()
+  try await worker.refresh()
+  await store.change(["2"], to: ["INBOX"], event: "messagesAdded")
+  let inbox = try await worker.open(profile: "personal")
+  let row = try #require(
+    try await worker.search("invoice", in: inbox).first { $0.message.id == "2" })
+  try await store.cache(
+    #"{"version":2,"id":"2","html":"<p>Hi</p>","headers":{},"unconfirmed":\#(savedNotes)}"#,
+    id: "2", protectedIDs: [], revision: store.read().revision)
+  let copy = await store.savedBodies["2"]
+  await store.supplyMessage(
+    """
+    {"id":"2","threadId":"2","payload":{"mimeType":"multipart/mixed","parts":[
+      {"partId":"0","mimeType":"text/html","body":{"size":2,"data":"SGk"}},\(unnamedPDF(2))
+    ]}}
+    """)
+  let reader = try await worker.presentation(row, in: inbox) { Transfer() }
+  #expect(reader.attachments.map(\.name) == ["plan.pdf", "notes.pdf"])
+  #expect(reader.attachmentInventoryComplete)
+  #expect(await store.savedBodies["2"] == copy)
+}
+
 private let savedNotes =
   #"[{"locator":"999","name":"notes.pdf","mimeType":"application/pdf","size":3}]"#
 private let interruptedInvitation =
