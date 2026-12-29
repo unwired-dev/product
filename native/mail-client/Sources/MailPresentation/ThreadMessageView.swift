@@ -39,6 +39,7 @@ struct ThreadMessageView<Document: View>: View {
     private var promptInset: CGFloat { compact ? 12 : 13.8 }
     private var promptRadius: CGFloat { compact ? 10 : 11.5 }
     private var promptFont: Font { compact ? .footnote : .subheadline }
+    private var promptFill: Color { colors.quiet }
   #else
     private let metadataSpacing: CGFloat = 2
     private let bodyInset: CGFloat = 16
@@ -50,6 +51,7 @@ struct ThreadMessageView<Document: View>: View {
     private let promptInset: CGFloat = 12
     private let promptRadius: CGFloat = 10
     private var promptFont: Font { .body }
+    private var promptFill: Color { colors.banner }
   #endif
 
   var body: some View {
@@ -282,13 +284,14 @@ struct ThreadMessageView<Document: View>: View {
         #if os(iOS)
           .buttonStyle(BannerButton(compact: compact, colors: colors))
         #else
-          .buttonStyle(RecoveryButton(colors: colors))
+          .buttonStyle(
+            RecoveryButton(colors: colors, label: colors.bannerLabel, fill: colors.bannerAction))
         #endif
       }
       .font(promptFont)
       .frame(maxWidth: .infinity, alignment: .leading)
       .padding(promptInset)
-      .background(colors.quiet, in: .rect(cornerRadius: promptRadius))
+      .background(promptFill, in: .rect(cornerRadius: promptRadius))
     }
   }
 

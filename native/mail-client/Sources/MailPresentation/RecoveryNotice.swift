@@ -142,13 +142,15 @@
   /// The approved banner capsule on the Mac.
   struct RecoveryButton: ButtonStyle {
     let colors: MailColors
+    var label: Color?
+    var fill: Color?
     @Environment(\.isEnabled) private var enabled
     func makeBody(configuration: Configuration) -> some View {
       configuration.label.fontWeight(.semibold)
-        .foregroundStyle(enabled ? colors.primary : colors.disabledText)
+        .foregroundStyle(enabled ? label ?? colors.primary : colors.disabledText)
         .padding(.horizontal, MailSpacing.m).padding(.vertical, 6)
         .frame(minHeight: 28)
-        .background(enabled ? colors.track : colors.disabledFill, in: .capsule)
+        .background(enabled ? fill ?? colors.track : colors.disabledFill, in: .capsule)
         .contentShape(.capsule)
         .opacity(configuration.isPressed ? 0.6 : 1)
     }

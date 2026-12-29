@@ -108,7 +108,7 @@ Graphite neutrals with a single warm seal.
 | Quiet fill             | `fill/quiet`                    | Secondary buttons, search field, banners, chips and hovered sidebar items       |
 | Control fill           | `fill/control`                  | Pop-up button disc within a grouped row                                         |
 | Disabled fill          | `fill/disabled`                 | Disabled button and control fill, paired with `text/disabled`                   |
-| Banner fill            | `fillBanner` (no variable)      | Mac reader's Unsubscribe banner (`#F2F2F5` Light, `#2B2B2E` Dark)               |
+| Banner fill            | `fillBanner` (no variable)      | Mac Unsubscribe and remote images banners (`#F2F2F5` Light, `#2B2B2E` Dark)     |
 | Track                  | `fill/track`                    | Off switch track                                                                |
 | Row hover              | `hover/row`                     | Subtle pointer hover wash on an unselected message row                          |
 | Subtle hover           | `hover/subtle`                  | Pointer hover wash on borderless toolbar/format buttons and disclosure chevrons |

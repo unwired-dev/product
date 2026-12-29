@@ -146,7 +146,7 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages {
   }
   func remoteImageBody() {
     cached = #"""
-      {"version":2,"id":"m1","html":"<img src=\"https://images.example/map\">",
+      {"version":2,"id":"m1","text":"Sale ends today","html":"<img src=\"https://images.example/map\">",
       "attachments":[],"headers":{"from":"pat@example.org","to":"from@example.org"}}
       """#
   }
@@ -381,6 +381,7 @@ extension Gmail: GmailSource {
       for await ready in Observations({ inbox.model.body != nil }) where ready { break }
       let open = try #require(inbox.model.open), reader = try #require(open.presentation)
       #expect(inbox.model.asksForImages(open))
+      #expect(inbox.printPage?.1.contains("Sale ends today") == true)
       inbox.model.loadImages(for: reader)
       #expect(!inbox.model.asksForImages(open))
     }

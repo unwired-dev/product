@@ -40,10 +40,11 @@ package nonisolated(nonsending) func readerBody(
     [data-remote]:not(img){display:inline-flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;box-sizing:border-box;max-width:100%;overflow:clip;vertical-align:top;padding:2px 6px;border-radius:10px;background:rgba(0,0,0,.05);color:#4f4f54;font:11px/14px -apple-system;text-align:center}
     a [data-remote]:not(img){text-decoration:underline}
     [data-remote]:empty:not([data-small])::after{content:var(--image-label)}
-    [data-remote][data-large]:not(img)::before{content:"";flex:0 1 21px;width:27px;background:currentColor;-webkit-mask:var(--image-icon) center/auto 117% no-repeat}
+    [data-remote][data-large]:not(img)::before{content:"";flex:0 1 21px;width:27px;background:currentColor;-webkit-mask:var(--image-icon) center/contain no-repeat}
     @media(prefers-color-scheme:dark){[data-remote]:not(img){background:rgba(255,255,255,.06);color:#b0b0b5}}
     @supports(-webkit-touch-callout:none){
     [data-remote]:not(img){font:-apple-system-footnote}
+    [data-remote][data-large]:not(img)::before{-webkit-mask-size:auto 117%}
     @media(max-device-width:600px){[data-remote]:not(img){line-height:1.08}[data-remote][data-large]:not(img)::before{flex-basis:18px;width:23px}}
     @media(min-device-width:601px){[data-remote]:not(img){border-radius:11.5px}}
     }}
@@ -131,7 +132,11 @@ package func printedMessage(_ message: InboxMessage, body: ReaderBody) -> String
     <header><h1>\(escaped(message.subject))</h1>
     <p>\(escaped(message.sender)) &lt;\(escaped(message.address))&gt;<br>\(escaped(message.receivedAt))</p></header>
     """
-  if let rich = body.rich, let tag = rich.document.range(of: "<body>") {
+  // Paper has no placeholder for a remote image, so the plain text prints where nothing else would.
+  if let rich = body.rich,
+    rich.hasText || !rich.inlineImages.isEmpty || !hasVisibleText(body.plainText),
+    let tag = rich.document.range(of: "<body>")
+  {
     return rich.document[..<tag.upperBound] + heading + rich.document[tag.upperBound...]
   }
   return "<!doctype html><meta charset=\"utf-8\">" + heading + "<pre>" + escaped(body.plainText)
