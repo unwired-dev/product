@@ -55,6 +55,9 @@
               }
             }
             .font(compact ? .caption : .footnote)
+            .lineLimit(1).minimumScaleFactor(0.65)
+            // The capsule cannot grow, so its text stops where two lines fill it.
+            .dynamicTypeSize(...(compact ? DynamicTypeSize.xxxLarge : .xLarge))
             .padding(.leading, compact ? 2 : 0).padding(.trailing, compact ? 16 : 12)
             .frame(minHeight: diameter)
             .contentShape(Rectangle())
@@ -63,6 +66,10 @@
             scene.catalog.text("filters.filteredByLabel", values: ["label": summary])
           )
           .accessibilityHint(scene.catalog.text("filters.openHint"))
+          // Touching and holding the summary shows it large.
+          .accessibilityShowsLargeContentViewer {
+            Text(scene.catalog.text("filters.filteredByLabel", values: ["label": summary]))
+          }
         }
       }
       .frame(minWidth: wideSummary ? 126 : nil, alignment: .leading)
