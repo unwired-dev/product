@@ -1980,6 +1980,32 @@
       try await waitUntil { open.body != nil && model.attachmentFailure(of: open) == nil }
     }
 
+    // Files that a mailbox without access refused come back nearest to the screen first.
+    @Test(.hangLimit) @MainActor func refusedFilesLoadNearestFirst() async throws {
+      let gmail = Gmail(count: 3)
+      let (model, _, observing) = try await reader(of: gmail, opening: "1") {
+        for id in ["1", "2", "3"] {
+          try await save(id, images: 0, listed: id == "1", of: Data(), in: gmail)
+        }
+        await gmail.failRequests(.authorizationRequired)
+      }
+      defer { observing.cancel() }
+      let far = model.thread[0], near = model.thread[1]
+      model.approach(model.thread[2], to: .visible)
+      for message in [far, near] {
+        model.approach(message, to: .near)
+        try await waitUntil { model.attachmentFailure(of: message) == .authorizationRequired }
+        await message.reading?.value
+      }
+      await gmail.failRequests(nil)
+      let earlier = await gmail.bodiesRead.count
+      model.loadRefusedAttachments()
+      try await waitUntil {
+        model.attachmentFailure(of: near) == nil && model.attachmentFailure(of: far) == nil
+      }
+      #expect(await gmail.bodiesRead.dropFirst(earlier) == ["2", "3"])
+    }
+
     // Bodies that load later above the screen must not move what it shows.
     @Test(.hangLimit) @MainActor func aMessageWithoutItsBodyKeepsItsPlace() async throws {
       let gmail = Gmail(count: 3)

@@ -704,9 +704,11 @@ import Observation
 
   /// Asks again for the files that a mailbox without access refused.
   func loadRefusedAttachments() {
-    for message in thread where attachmentFailure(of: message) == .authorizationRequired {
-      loadAttachments(of: message)
+    for message in thread
+    where attachmentFailure(of: message) == .authorizationRequired && !message.loadingAttachments {
+      queueAttachments(of: message)
     }
+    readNext()
   }
 
   /// Reads a message's body, also when Try Again asks for it. A read can overtake the first body
