@@ -1437,9 +1437,9 @@ A [body read ahead](#recent-bodies) that leaves out only the invitation does the
 the reader also keeps the text available and blocks Forward until it can
 verify the full attachment list. A list that an earlier copy had, complete or
 under `listed`, does not count as verified then, so the reader shows the
-notice and the copy keeps that list under `unconfirmed`, which a React Native app also adds to the files
-that it finds itself. Every read that lists the files adds those that only the
-earlier copy lists. A saved copy opens with any number
+notice and the copy keeps that list under `unconfirmed`. A React Native app
+moves the list in the same way, and adds it to the files that it finds itself.
+Every read that lists the files adds those that only the earlier copy lists. A saved copy opens with any number
 of files, because a list of either app, or both together, can pass the 500 of
 one read. Gmail quota responses during an open or download pause background work
 for that connection.

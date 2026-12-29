@@ -142,6 +142,7 @@ import {
   decodeBodyDocument,
   decodeCachedBody,
   encodeBodyDocument,
+  withUnconfirmedFiles,
   imageTally,
   inlineImageParts,
   partText,
@@ -2632,12 +2633,15 @@ export function createInboxStore(
           authentication: false,
         }
       : yield* fetchCalendar(scope, document.id, payload);
+    const unlisted = missesAttachments(payload);
     const complete = !(
       pending ||
       payload.attachmentsPending === true ||
-      missesAttachments(payload)
+      unlisted
     );
-    const { calendar: earlier, ...rest } = document;
+    const { calendar: earlier, ...rest } = unlisted
+      ? withUnconfirmedFiles(document)
+      : document;
     const invitation = calendar ?? (complete ? undefined : earlier);
     // Either parser can miss a file that the other one recognizes. A file that both know keeps this
     // one's metadata, which its download compares.

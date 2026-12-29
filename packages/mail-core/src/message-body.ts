@@ -18,7 +18,11 @@ import type { InlineImage } from './html-sanitizer.ts';
 import { inlineImageLimits, inspectImage } from './inline-images.ts';
 
 export type { BodyDocument } from './body-document.ts';
-export { decodeBodyDocument, encodeBodyDocument } from './body-document.ts';
+export {
+  decodeBodyDocument,
+  encodeBodyDocument,
+  withUnconfirmedFiles,
+} from './body-document.ts';
 export type { BodyLink, InlineImage } from './html-sanitizer.ts';
 export { labelImagePlaceholders } from './html-sanitizer.ts';
 export type { BodySpan, ReadableBody } from './readable-text.ts';

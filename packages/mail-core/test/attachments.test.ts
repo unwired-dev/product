@@ -2,11 +2,11 @@ import * as Option from 'effect/Option';
 
 import type { GmailInbox } from '../src/inbox-store.ts';
 
-import { decodeBodyDocument } from '../src/body-document.ts';
 import { gmailAction } from '../src/gmail-actions.ts';
 import { createInboxStore } from '../src/inbox-store.ts';
 import {
   attachmentLimit,
+  decodeBodyDocument,
   missesAttachments,
   receivedAttachments,
   safeFilename,
@@ -202,7 +202,26 @@ describe('received attachments', () => {
       const saved = () =>
         decodeBodyDocument(cachedBody(gmail, id)).pipe(Option.getOrThrow);
       expect(saved().calendar).toContain('REQUEST');
+      expect(saved()).toHaveProperty(key);
       first();
+
+      // Gmail names the invitation without its body, so no earlier list counts as complete.
+      gmail.native.gmailRequest = async (path, ...rest) => {
+        const reply = await request(path, ...rest);
+        return {
+          ...reply,
+          body: reply.body.replace(
+            /(?<="filename":"invite\.ics".*?),"body":\{[^}]*\}/u,
+            '',
+          ),
+        };
+      };
+      const unlisted = inbox.retainMessage(id);
+      await inbox.readMessage(id);
+      expect(inbox.messageAttachments(id)).toBeUndefined();
+      expect(saved().unconfirmed).toHaveLength(2);
+      expect(saved()).not.toHaveProperty('listed');
+      unlisted();
 
       gmail.native.gmailRequest = request;
       const second = inbox.retainMessage(id);

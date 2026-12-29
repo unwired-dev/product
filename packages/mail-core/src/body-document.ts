@@ -74,3 +74,13 @@ export const decodeBodyDocument = Schema.decodeUnknownOption(
 export const encodeBodyDocument = Schema.encodeEffect(
   Schema.fromJsonString(BodyDocumentSchema),
 );
+
+// While the provider cannot list all files, no earlier list counts as complete.
+export const withUnconfirmedFiles = ({
+  attachments,
+  listed,
+  ...document
+}: BodyDocument): BodyDocument => {
+  const unconfirmed = attachments ?? listed ?? document.unconfirmed;
+  return { ...document, ...(unconfirmed && { unconfirmed }) };
+};
