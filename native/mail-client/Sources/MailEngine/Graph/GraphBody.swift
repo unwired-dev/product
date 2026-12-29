@@ -85,7 +85,7 @@ extension GraphReader {
   /// Microsoft asked to wait.
   struct Throttled: Error {}
 
-  private func message(
+  func message(
     _ id: String, throttled: any Error = MailboxFailure.unavailable
   ) async throws -> Received {
     let url =
@@ -121,11 +121,10 @@ extension GraphReader {
     return (body, read)
   }
 
-  /// Without another request for a message that was just `read`.
   func body(
-    _ id: String, read: Received?, admission: BodyAdmission?, preserveCompleteBody: Bool
+    _ read: Received, admission: BodyAdmission?, preserveCompleteBody: Bool
   ) async throws -> ReaderContent {
-    let (message, headers) = if let read { read } else { try await message(id) }
+    let (message, headers) = read, id = message.id
     let html = message.body.contentType == "html" ? message.body.content : nil
     let text = html == nil ? message.body.content : nil
     var references = [String]()
@@ -203,19 +202,29 @@ extension GraphReader {
     rendered.isDraft = message.isDraft
     let attachments = metadata.filter { $0.isInline != true }.enumerated().map { $1.descriptor($0) }
     guard !rendered.plainText.isEmpty || rendered.rich != nil || !attachments.isEmpty else {
-      // Microsoft's answer is empty, so the saved text of a draft must not stand in for it.
-      throw failure ?? MailboxFailure.invalidated
+      throw failure ?? MailboxFailure.unavailable
     }
-    // Another window can finish at the same mailbox revision. Only publish complete reads.
-    if failure == nil, !calendarFailed, let admission,
-      let store = transport as? any WritableBodyStore
-    {
-      let cached = CachedBody(
-        version: 2, id: id, text: text, html: html, excluded: nil,
-        images: resolved, attachments: attachments, calendar: calendar, headers: headers,
-        draft: message.isDraft)
-      try await admission.save(cached, in: store)
+    if let admission, let store = transport as? any WritableBodyStore {
+      // Another window can finish at the same mailbox revision. Only publish complete reads, and
+      // the text that was sent over that of its draft. A late read of the draft replaces neither.
+      let whole = failure == nil && !calendarFailed
+      let saved = try await CachedBody.read(store, id: id, readOnly: true)
+      let sent = message.isDraft == false
+      if whole
+        ? sent || saved?.draft != false
+        : sent && saved.map({ $0.draft != false && !$0.holds(message.body) }) == true
+      {
+        let cached = CachedBody(
+          version: 2, id: id, text: text, html: html, excluded: nil,
+          images: resolved, attachments: whole ? attachments : nil, calendar: calendar,
+          headers: headers, draft: message.isDraft)
+        try await admission.save(cached, in: store)
+      }
     }
     return (rendered, attachments, failure, calendar, headers)
   }
+}
+
+extension CachedBody {
+  func holds(_ content: GraphReader.Body.Content) -> Bool { (html ?? text) == content.content }
 }

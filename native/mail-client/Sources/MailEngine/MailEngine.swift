@@ -298,8 +298,18 @@ extension MailboxWorker {
     guard !access.cacheOnly else { throw MailboxFailure.unavailable }
     do {
       let result = try await BodyReads.shared.load(scope) { [read = ahead?.graph] in
-        try await graph.body(
-          id, read: read, admission: access.admission, preserveCompleteBody: complete)
+        let received = if let read { read } else { try await graph.message(id) }
+        do {
+          return try await graph.body(
+            received, admission: access.admission, preserveCompleteBody: complete)
+        } catch let failure as MailboxFailure
+          where failure == .unavailable || failure == .authorizationRequired
+        {
+          // Microsoft answered, so the text of a draft must not stand in for the current text.
+          guard readable, let cached, cached.draft != false, !cached.holds(received.0.body)
+          else { throw failure }
+          throw MailboxFailure.invalidated
+        }
       }
       guard try await !bodyAccess(row, in: inbox).cacheOnly else {
         throw MailboxFailure.invalidated

@@ -39,6 +39,7 @@
     var searches: Int { urls.count { $0.contains("$search") } }
     private(set) var bodyReads = 0
     private var cacheOnly = false
+    private var failingCache = false
     private var bodies = [String: String]()
     private(set) var writes = 0
     private(set) var bytes: Data?
@@ -127,6 +128,8 @@
             }
             if (command === 'send') graph.sendDraft(unsent,{bodyPreview:'Sent preview',
               body:{contentType:'text',content:'Sent text'}})
+            if (command === 'sendFile') graph.sendDraft(unsent,{bodyPreview:'',
+              body:{contentType:'text',content:''}})
             if (command === 'sendEmpty') graph.sendDraft(unsent,{bodyPreview:'',attachments:[],
               body:{contentType:'text',content:''}})
             if (command === 'returnSent') graph.move(unsent,'inbox')
@@ -288,6 +291,7 @@
     }
 
     func offline() { cacheOnly = true }
+    func failNextCache() { failingCache = true }
     func body(id: String, readOnly: Bool) -> String? { bodies[id] }
 
     @discardableResult func cache(
@@ -295,6 +299,10 @@
       revision: MailboxRevision
     ) throws(MailboxFailure) -> Bool {
       guard revision.number == self.revision else { throw .conflict }
+      if failingCache {
+        failingCache = false
+        throw .unavailable
+      }
       guard try send(["cache": document]).status == 200 else { throw .unavailable }
       bodies[id] = document
       return true
@@ -482,6 +490,17 @@
   /// What the body saved while the message was a draft says about that.
   enum SavedDraft: CaseIterable { case marked, unmarked }
 
+  /// As saved by a version that did not record whether the message was a draft.
+  private func unmark(_ id: String, in store: Outlook) async throws {
+    let body = try #require(await store.body(id: id, readOnly: true))
+    var old = try #require(
+      try JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any])
+    #expect(old.removeValue(forKey: "draft") as? Bool == true)
+    try await store.cache(
+      String(decoding: JSONSerialization.data(withJSONObject: old), as: UTF8.self), id: id,
+      protectedIDs: [], revision: store.read().revision)
+  }
+
   @Test(.hangLimit, arguments: SavedDraft.allCases)
   func aSentDraftOpensWithTheTextThatWasSent(saved: SavedDraft) async throws {
     let store = try Outlook()
@@ -493,16 +512,7 @@
     let draft = try #require(try await worker.search("Unsent", in: inbox).first)
     let id = draft.message.id
     #expect(try await worker.reader(draft, in: inbox).plainText == "Unsent text")
-    if saved == .unmarked {
-      // Saved by a version that did not record it.
-      let body = try #require(await store.body(id: id, readOnly: true))
-      var old = try #require(
-        try JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any])
-      #expect(old.removeValue(forKey: "draft") as? Bool == true)
-      try await store.cache(
-        String(decoding: JSONSerialization.data(withJSONObject: old), as: UTF8.self), id: id,
-        protectedIDs: [], revision: store.read().revision)
-    }
+    if saved == .unmarked { try await unmark(id, in: store) }
 
     try await store.command("send")
     try await worker.refresh(allowBackfill: { false })
@@ -528,7 +538,8 @@
     #expect(await store.bodyReads == reads)
   }
 
-  @Test(.hangLimit) func aDraftSentEmptyDoesNotOpenWithItsOldText() async throws {
+  @Test(.hangLimit, arguments: SavedDraft.allCases)
+  func aPartialReadOfASentDraftIsReadOffline(saved: SavedDraft) async throws {
     let store = try Outlook()
     defer { Task { await store.close() } }
     try await store.command("unsent")
@@ -537,10 +548,57 @@
     try await worker.refresh(allowBackfill: { false })
     let draft = try #require(try await worker.search("Unsent", in: inbox).first)
     #expect(try await worker.reader(draft, in: inbox).plainText == "Unsent text")
-    try await store.command("sendEmpty")
+    if saved == .unmarked { try await unmark(draft.message.id, in: store) }
+    try await store.command("send")
+    // The current text is known but not saved, so the draft's must not take its place.
+    await store.failNextCache()
+    await #expect(throws: MailboxFailure.invalidated) { try await worker.reader(draft, in: inbox) }
+    try await store.command("denyFiles")
+    #expect(try await worker.reader(draft, in: inbox).plainText == "Sent text")
+    try await worker.refresh(allowBackfill: { false })
+    _ = try await worker.folder("SENT", in: inbox)
+    await store.offline()
+    let next = MailboxWorker(mailbox: store, profile: "personal")
+    let window = try await next.open(profile: "personal")
+    let sent = try #require(
+      try await next.folder("SENT", in: window).first { $0.message.id == draft.message.id })
+    let reader = try await next.presentation(sent, in: window) { NoImages() }
+    #expect(reader.body.plainText == "Sent text" && !reader.attachmentInventoryComplete)
+  }
+
+  @Test(.hangLimit) func aLateReadOfADraftKeepsTheTextThatWasSent() async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    try await store.command("unsent")
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let draft = try #require(
+      try await snapshot(inbox).rows.first { $0.message.subject == "Unsent" })
+    await store.raceRead("id,body") {
+      try await store.command("send")
+      #expect(try await worker.reader(draft, in: inbox).plainText == "Sent text")
+    }
+    #expect(try await worker.reader(draft, in: inbox).plainText == "Unsent text")
+    await store.offline()
+    #expect(try await worker.reader(draft, in: inbox).plainText == "Sent text")
+  }
+
+  @Test(.hangLimit, arguments: ["sendEmpty", "sendFile"])
+  func aDraftSentEmptyDoesNotOpenWithItsOldText(send: String) async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    try await store.command("unsent")
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let draft = try #require(try await worker.search("Unsent", in: inbox).first)
+    #expect(try await worker.reader(draft, in: inbox).plainText == "Unsent text")
+    try await store.command(send)
     try await worker.refresh(allowBackfill: { false })
     let sent = try #require(
       try await worker.folder("SENT", in: inbox).first { $0.message.id == draft.message.id })
+    try await store.command("denyFiles")
     await #expect(throws: MailboxFailure.invalidated) { try await worker.reader(sent, in: inbox) }
   }
 
@@ -673,21 +731,30 @@
     #expect(await store.fileReads == 1)
   }
 
-  @Test(.hangLimit) func aSentDraftInTheInboxIsReadAheadAgain() async throws {
+  @Test(.hangLimit, arguments: SavedDraft.allCases)
+  func aSentDraftInTheInboxIsReadAheadAgain(saved: SavedDraft) async throws {
     let store = try Outlook()
     defer { Task { await store.close() } }
     try await store.command("unsent")
     let worker = try await recentWorker(store)
     let inbox = try await worker.open(profile: "personal")
-    func row() async throws -> MailboxWorker.Row {
-      try #require(try await snapshot(inbox).rows.first { $0.message.subject == "Unsent" })
-    }
-    #expect(try await worker.reader(row(), in: inbox).plainText == "Unsent text")
+    let rows = try await snapshot(inbox).rows
+    let draft = try #require(rows.first { $0.message.subject == "Unsent" })
+    #expect(try await worker.reader(draft, in: inbox).plainText == "Unsent text")
+    if saved == .unmarked { try await unmark(draft.message.id, in: store) }
+    // Received mail saved by such a version is not read again.
+    let received = try #require(rows.first { $0.message.subject == "Itinerary" }).message.id
+    let copy =
+      #"{"version":2,"id":"\#(received)","text":"Copy","headers":{"from":"a@example.org"}}"#
+    try await store.cache(copy, id: received, protectedIDs: [], revision: store.read().revision)
     try await store.command("send")
     try await store.command("returnSent")
     try await worker.refresh(allowBackfill: { false })
     while try await worker.prefetchStep() {}
-    #expect(try await row().preview == "Sent text")
+    #expect(
+      try await snapshot(inbox).rows.first { $0.message.subject == "Unsent" }?.preview
+        == "Sent text")
+    #expect(await store.body(id: received, readOnly: true) == copy)
   }
 
   @Test(.hangLimit) func graphTextOverTheLimitKeepsItsPreview() async throws {

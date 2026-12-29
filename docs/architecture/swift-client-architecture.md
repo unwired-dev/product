@@ -1415,7 +1415,10 @@ A Microsoft draft keeps its message ID when it is edited and sent, so its saved 
 date ([#4858](https://github.com/unwired-dev/product/issues/4858)). The body records Graph's
 `isDraft` as `draft`. Only a complete body that says `false` opens without a request. Any other,
 also one saved before `draft` was recorded, is read again on an online open. If Microsoft does not
-answer, the saved text opens and the row keeps the provider's preview.
+answer, the saved text opens and the row keeps the provider's preview. Once Microsoft has answered,
+the draft's text never stands in for the current text: the sent text replaces it on the device even
+when the attachment list cannot be read, and a late answer about the draft replaces no sent text.
+Reading ahead uses a saved body without `draft` only if it has a received `From` header.
 
 For IMAP, obtain an `AppleMessageSource` from the
 session for the assigned Profile. The [vault handle](../../native/private-inbox/Sources/PrivateInbox/IMAPMailboxAccess.swift)

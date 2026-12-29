@@ -387,7 +387,8 @@ export function createSyntheticGraph({
     isRead,
     categories,
   });
-  const message = (id: string, path: readonly string[], offset: number) => {
+  const message = (url: URL, id: string, path: readonly string[]) => {
+    const offset = Number(url.searchParams.get('$skip') ?? 0);
     const found = messages.get(id);
     if (found === undefined) {
       return notFound();
@@ -434,7 +435,9 @@ export function createSyntheticGraph({
         internetMessageId: found.internetMessageId ?? `<${id}@example.invalid>`,
         internetMessageHeaders: found.headers,
         hasAttachments: hasAttachments(found),
-        isDraft: found.isDraft ?? false,
+        ...(url.searchParams.get('$select')?.split(',').includes('isDraft')
+          ? { isDraft: found.isDraft ?? false }
+          : {}),
       });
     }
     if (path.length === 1) {
@@ -777,9 +780,9 @@ export function createSyntheticGraph({
     return groups?.id === undefined
       ? notFound()
       : message(
+          url,
           decodeURIComponent(groups.id),
           [groups.list, groups.attachment].filter((part) => part !== undefined),
-          Number(url.searchParams.get('$skip') ?? 0),
         );
   };
 
