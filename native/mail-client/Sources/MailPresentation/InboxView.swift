@@ -1168,6 +1168,7 @@ struct MailWindow<Document: View, Settings: View>: View {
             Button(catalog.text("native.refresh"), systemImage: "arrow.clockwise") {
               Task { await refresh() }
             }
+            .topBarGlass()
           }
         #endif
       }

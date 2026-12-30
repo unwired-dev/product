@@ -61,6 +61,7 @@
             Button(scene.catalog.text("settings.title"), systemImage: "gearshape") {
               scene.navigate(.account)
             }
+            .topBarGlass()
           }
         }
       }

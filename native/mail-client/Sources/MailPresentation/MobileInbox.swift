@@ -482,7 +482,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
           if failed { Text(scene.catalog.text("drafts.loadFailed")) }
         }
         .navigationTitle(scene.catalog.text("drafts.heading"))
-        .toolbar { Button(scene.catalog.text("common.done")) { dismiss() } }
+        .toolbar { Button(scene.catalog.text("common.done")) { dismiss() }.topBarGlass() }
         // Drafts from other devices can arrive while the list is open.
         .task(id: scene.outgoing?.drafts) {
           let profile = scene.connection.profile

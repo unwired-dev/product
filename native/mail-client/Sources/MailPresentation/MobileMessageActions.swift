@@ -113,11 +113,20 @@ extension InterfaceCatalog {
   /// iPhone's way to the messages above and below without returning to the list.
   struct ReaderSteps: View {
     let scene: MobileScene
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
       let neighbors = scene.readerNeighbors
-      step("native.previousMessage", symbol: "chevron.up", to: \.previous, in: neighbors)
-      step("native.nextMessage", symbol: "chevron.down", to: \.next, in: neighbors)
+      let colors = MailColors(scheme: scheme)
+      // Tinted buttons of a system group part, so this draws the pair's one capsule.
+      HStack(spacing: 0) {
+        step("native.previousMessage", symbol: "chevron.up", to: \.previous, in: neighbors)
+          .padding(.leading, 5)
+        step("native.nextMessage", symbol: "chevron.down", to: \.next, in: neighbors)
+          .padding(.trailing, 5)
+      }
+      .buttonStyle(StepStyle(color: colors.primary))
+      .glassEffect(.regular.tint(colors.glassTint).interactive())
     }
 
     private func step(
@@ -130,6 +139,20 @@ extension InterfaceCatalog {
         scene.step(to: neighbor)
       }
       .disabled(neighbors[keyPath: neighbor] == nil)
+    }
+
+    private struct StepStyle: ButtonStyle {
+      let color: Color
+      @Environment(\.isEnabled) private var enabled
+
+      func makeBody(configuration: Configuration) -> some View {
+        configuration.label.labelStyle(.iconOnly).font(.footnote).foregroundStyle(
+          color
+        )
+        .frame(width: 40, height: 44).contentShape(.rect)
+        .opacity(enabled ? configuration.isPressed ? 0.5 : 1 : 0.35)
+        .dynamicTypeSize(.large)
+      }
     }
   }
 

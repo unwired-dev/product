@@ -1258,9 +1258,14 @@ decides for what cannot be customized in a provided control:
   1597:34239) frames draw a spinner with even `text/secondary` spokes above **Searching…**, 16pt
   on iPhone and 20pt on iPad. The app uses the system's `ProgressView` with that tint. It is 20pt
   on both, and its spokes fade as it spins.
-- **System glass on iPhone and iPad:** toasts, toolbar buttons, the composer's Close,
-  the list's Refresh, menus and popovers, such as Message Zoom, keep the system's own
+- **System glass on iPhone and iPad:** toasts, iPad's toolbar buttons, the composer's Close,
+  iPad's Refresh, menus and popovers, such as Message Zoom, keep the system's own
   glass, which Dark draws lighter than the frames' `surface/panel`. Glass the app draws itself takes `material/glass-tint`.
+- **Swift top bars on iPhone:** their buttons take `material/glass-tint` too
+  ([#4888](https://github.com/unwired-dev/product/issues/4888)). No API tints the glass of the
+  system's Back, which also carries the swipe back, so a background image shades it to the same
+  color: #1A1A1A in Dark (114:7641, 2758:513, 3511:22466) and #F8F8F8 in Light. The symbols of
+  Back, Refresh and Settings keep the system's size, weight and color.
 - **Swift Command Palette glass on Mac and iPad:** in Dark, over the same #1E1E1E reader, the
   frames (112:29563, 113:32785) draw the panel #1A1A1A. The system glass makes it #1D1D1D on the
   Mac and #171717 on iPad. In Light, the Mac's is #FAFAFA for #F8F8F8. The panel's 1pt rim is the
@@ -1680,8 +1685,8 @@ app follows under the issue named:
   draws their chevrons at the bar's symbol size, weight and tint (`#0F0F0F`
   Light, `#FFFFFF` Dark, where the frames draw label at 85%) and draws its own
   Liquid Glass, with a capsule about 100pt wide where the frames draw 88pt
-  (#3926). The Swift client's glass draws the chevrons' `text/primary` tint as
-  about `#323232` in Light and `#E5E5E5` in Dark, as in its reader toolbar.
+  (#3926). The Swift client draws the Previous and Next capsule itself, 90 × 44pt with
+  `text/primary` chevrons, as the frames do (#4888).
 - **Slash Command Menu:** iPad and iPhone show its Basic Blocks (#2656) and
   the Insert group's Attach File… and Insert Image… (#2668), then the writing
   tools that apply, with the format bar's symbols (#2687), among them Translate

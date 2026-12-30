@@ -1,3 +1,4 @@
+import MailPresentation
 import SwiftUI
 
 @main
@@ -6,6 +7,8 @@ struct UnwiredMobile: App {
     @UIApplicationDelegateAdaptor(BackgroundEvents.self) private var events
     @Environment(\.scenePhase) private var phase
   #endif
+
+  init() { TopBarGlass.install() }
 
   var body: some Scene {
     WindowGroup {
