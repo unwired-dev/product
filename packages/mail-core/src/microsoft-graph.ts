@@ -50,7 +50,7 @@ export const graphFolderMessage = (view: string, id: string) =>
   `${graphRoot}/me/mailFolders/${graphFolder(view)}/messages/${id}?$select=${cachedFields(view)},parentFolderId`;
 
 export const graphMessage = (id: string) =>
-  `${graphRoot}/me/messages/${id}?$select=body,from,toRecipients,ccRecipients,replyTo,internetMessageId,internetMessageHeaders,hasAttachments`;
+  `${graphRoot}/me/messages/${id}?$select=body,from,toRecipients,ccRecipients,replyTo,internetMessageId,internetMessageHeaders,hasAttachments,isDraft`;
 
 // A message's MIME, which alone carries a meeting request's calendar.
 export const graphMime = (id: string) =>
@@ -261,6 +261,7 @@ const GraphFullSchema = Schema.Struct({
     Schema.Array(Schema.Struct({ name: Schema.String, value: Schema.String })),
   ),
   hasAttachments: Schema.optionalKey(Schema.Boolean),
+  isDraft: Schema.optionalKey(Schema.Boolean),
 });
 type GraphFull = typeof GraphFullSchema.Type;
 export const decodeGraphFull = json(GraphFullSchema);

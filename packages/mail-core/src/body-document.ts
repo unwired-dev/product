@@ -39,6 +39,10 @@ const BodyDocumentSchema = Schema.Struct({
     }),
   ),
   excluded: Schema.optionalKey(Schema.Literal(true)),
+  // A Microsoft message that was not a draft when these apps read it, so its ID never names another
+  // one. The Swift apps ignore this and keep their own `draft`, which also says that they need not
+  // look for an invitation again; a copy of these apps can lack one.
+  settled: Schema.optionalKey(Schema.Literal(true)),
   // Received attachment metadata, without bytes; absent in bodies cached before it was kept.
   attachments: Schema.optionalKey(AttachmentsSchema),
   // The files found while the invitation did not load, by these apps or the Swift apps. They join

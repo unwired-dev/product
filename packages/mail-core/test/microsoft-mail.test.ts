@@ -174,6 +174,36 @@ const repeatingDelta = (
         };
   });
 
+// Message `id` open from a copy saved without its inline images, which the next refresh loads.
+const openedWithoutImages = async (
+  graph: ReturnType<typeof createSyntheticGraph>,
+  id: string,
+) => {
+  const earlier = microsoftInbox(graph);
+  await earlier.load();
+  const release = earlier.retainMessage(id);
+  await earlier.readMessage(id);
+  release();
+  earlier.forget();
+  const { images: _, ...copy } = Option.getOrThrow(
+    decodeBodyDocument(graph.cachedBodies().get(id)),
+  );
+  graph.cachedBodies().set(id, JSON.stringify(copy));
+  let answer: Parameters<typeof interceptGraph>[1] = unavailableMessage(id);
+  const inbox = createInboxStore(
+    {
+      ...interceptGraph(graph, (url) => answer(url)),
+      openMessageBody: async () => ({ document: JSON.stringify(copy) }),
+    },
+    { provider: 'microsoft-graph' },
+  );
+  await inbox.load();
+  const close = inbox.retainMessage(id);
+  await inbox.readMessage(id);
+  answer = () => undefined;
+  return { inbox, close };
+};
+
 describe('reading Microsoft mail through Graph', () => {
   /* oxlint-disable vitest/max-expects -- Each journey proves one synchronization path end to end. */
   it('keeps messages without a conversation identity separate and orders shared conversations after relaunch', async () => {
@@ -1189,6 +1219,13 @@ describe('reading Microsoft mail through Graph', () => {
       body: 'unavailable',
       added: 'unavailable',
     },
+    {
+      sent: 'a file of the same name before a download',
+      name: 'notes.txt',
+      downloaded: 0,
+      body: 'ready',
+      added: 'unavailable',
+    },
   ])(
     'forwards no other file of a draft sent with $sent, and keeps no download',
     async ({ name, downloaded, body, added }) => {
@@ -1203,29 +1240,7 @@ describe('reading Microsoft mail through Graph', () => {
         },
         attachments: [{ ...notes, bytes: [65] }],
       });
-      const earlier = microsoftInbox(graph);
-      await earlier.load();
-      const release = earlier.retainMessage(id);
-      await earlier.readMessage(id);
-      release();
-      earlier.forget();
-      const copy = Option.getOrThrow(
-        decodeBodyDocument(graph.cachedBodies().get(id)),
-      );
-      let answer: Parameters<typeof interceptGraph>[1] = unavailableMessage(id);
-      const inbox = createInboxStore(
-        {
-          ...interceptGraph(graph, (url) => answer(url)),
-          openMessageBody: async () => ({
-            document: JSON.stringify({ ...copy, images: undefined }),
-          }),
-        },
-        { provider: 'microsoft-graph' },
-      );
-      await inbox.load();
-      const close = inbox.retainMessage(id);
-      await inbox.readMessage(id);
-      answer = () => undefined;
+      const { inbox, close } = await openedWithoutImages(graph, id);
       const files = inbox.messageAttachments(id)!.slice(0, downloaded);
       for (const { locator } of files) {
         await inbox.downloadAttachment(id, locator);
@@ -1249,6 +1264,8 @@ describe('reading Microsoft mail through Graph', () => {
       expect(
         [...graph.savedFiles.values()].map((file) => [...file.bytes]),
       ).toStrictEqual(files.map(() => [65]));
+      const again = await forward.files[0]!.download!();
+      expect(again.source.kind).toBe('unavailable');
       imported.release();
       forward.release();
       expect(graph.savedFiles.size).toBe(0);
@@ -1256,6 +1273,27 @@ describe('reading Microsoft mail through Graph', () => {
       inbox.forget();
     },
   );
+
+  it('keeps a download when the images of a received message load later', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph();
+    const id = graph.deliver({
+      body: { contentType: 'html', content: '<p>Text</p><img src="cid:logo">' },
+      attachments: [
+        { name: 'notes.txt', contentType: 'text/plain', bytes: [65] },
+      ],
+    });
+    const { inbox, close } = await openedWithoutImages(graph, id);
+    await inbox.downloadAttachment(
+      id,
+      inbox.messageAttachments(id)![0]!.locator,
+    );
+    await inbox.readMessage(id, { refresh: true });
+    expect(graph.cachedBodies().get(id)).toContain('"images"');
+    expect(inbox.messageAttachments(id)?.[0]?.state.kind).toBe('downloaded');
+    close();
+    inbox.forget();
+  });
 
   it.each([
     { saved: 'no copy', copy: () => null },

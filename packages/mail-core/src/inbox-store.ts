@@ -2487,17 +2487,20 @@ export function createInboxStore(
 
   // A Microsoft draft can become another message under its ID. Its readers then close it, as its
   // downloads and its permission for remote images belong to the draft, and offer Try Again.
+  const replacements = new Map<string, number>();
   const replaced = (id: string, next: BodyDocument) => {
     const open = documents.get(id);
     if (
       provider !== 'microsoft-graph' ||
       open === undefined ||
+      open.settled === true ||
       sameBody(next, open)
     ) {
       return false;
     }
     // A file replaced under the same name and size has the same descriptor.
     discardAttachments(id);
+    replacements.set(id, (replacements.get(id) ?? 0) + 1);
     return (
       open.text !== next.text ||
       open.html !== next.html ||
@@ -2724,7 +2727,13 @@ export function createInboxStore(
     const { path } = bodyParts(payload);
     const { document, authentication } = yield* withInvitation(
       scope,
-      { version: 2, id, headers: responseHeadersOf(payload), ...alternatives },
+      {
+        version: 2,
+        id,
+        headers: responseHeadersOf(payload),
+        ...(payload.draft === false ? { settled: true as const } : {}),
+        ...alternatives,
+      },
       payload,
     );
     if (authentication || payload.attachmentsPending === true) {
@@ -3304,6 +3313,7 @@ export function createInboxStore(
         id,
         attachments: [],
         headers: responseHeadersOf(payload),
+        ...(payload.draft === false ? { settled: true as const } : {}),
         ...(html ? { html: content } : { text: content }),
       },
       admission,
@@ -5348,6 +5358,9 @@ export function createInboxStore(
     saveAttachmentCopy: attachments.saveAttachmentCopy,
     saveAttachmentToDownloads: attachments.saveAttachmentToDownloads,
     holdAttachmentFile: attachments.holdAttachmentFile,
+    // How often another message can have replaced this one while it was open, as when a Microsoft
+    // draft is sent. Its files are then no longer those listed before.
+    replacements: (id: string) => replacements.get(id) ?? 0,
     // Whether the provider keeps the Message-ID a sent message carries, which then finds its copy in
     // Sent: Microsoft does, and Gmail assigns its own.
     keepsMessageIds: provider === 'microsoft-graph',

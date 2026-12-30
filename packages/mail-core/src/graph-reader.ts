@@ -849,6 +849,7 @@ export function createGraphReader(
       ...graphPayload(message, attachmentsPending ? undefined : attachments),
       attachmentsPending,
       withoutFiles: message.hasAttachments === false,
+      ...(message.isDraft === undefined ? {} : { draft: message.isDraft }),
       authentication,
     };
   });

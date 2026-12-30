@@ -17,7 +17,6 @@ import type { BodyDocument, BodySpan } from './message-body.ts';
 import type { MailboxConnection } from './registration-snapshot.ts';
 import type { Asset, Block, SemanticDocument } from './semantic-document.ts';
 
-import { sameAttachment } from './attachment-downloads.ts';
 import {
   draftOf,
   isEmptyDraft,
@@ -381,7 +380,8 @@ type ForwardingInbox = Pick<
   | 'holdAttachmentFile'
   | 'retainMessage'
   | 'readMessage'
->;
+> &
+  Partial<Pick<GmailInbox, 'replacements'>>;
 export async function forwardedAttachments(
   inbox: ForwardingInbox,
   {
@@ -411,14 +411,16 @@ export async function forwardedAttachments(
   if (left === 0) {
     reading();
   }
-  // A Microsoft draft that was sent meanwhile can have another file in the same place.
+  // A Microsoft draft that was sent meanwhile can have another file in the same place, also with the
+  // same name and size.
+  const before = inbox.replacements?.(id);
+  const replaced = () => inbox.replacements?.(id) !== before;
   const fetch = async (
     file: (typeof listed)[number],
     progress?: DownloadProgress,
   ) => {
     const { locator } = file;
-    const current = inbox.messageAttachments(id) ?? [];
-    if (!current.some((each) => sameAttachment(each, file))) {
+    if (replaced()) {
       return undefined;
     }
     try {
@@ -426,16 +428,14 @@ export async function forwardedAttachments(
     } catch {
       return undefined;
     }
-    return inbox.holdAttachmentFile(id, locator);
+    return replaced() ? undefined : inbox.holdAttachmentFile(id, locator);
   };
   // Each file's first download, run once; `start` false gives the file up without downloading it.
   const firsts = new Map(
     downloadable.map((file) => {
-      // A file downloaded or on its way when Forward was chosen is the one to add, whatever the
-      // message lists later.
-      const own = ['downloaded', 'downloading'].includes(file.state.kind)
-        ? fetch(file)
-        : undefined;
+      // A file already downloaded is the one to add, whatever the message lists later. Without a
+      // usable copy, as after the mailbox was renewed, the download waits for the Draft.
+      const own = inbox.holdAttachmentFile(id, file.locator);
       let pending = true;
       const first = (start: boolean, progress?: DownloadProgress) => {
         if (!pending) {
@@ -443,14 +443,13 @@ export async function forwardedAttachments(
         }
         pending = false;
         if (!start) {
-          void (async () => {
-            const held = await own;
-            held?.release();
-          })();
+          own?.release();
           settle();
           return undefined;
         }
-        return (own ?? fetch(file, progress)).finally(settle);
+        return (
+          own === undefined ? fetch(file, progress) : Promise.resolve(own)
+        ).finally(settle);
       };
       return [file.locator, first] as const;
     }),
@@ -501,6 +500,9 @@ export async function forwardedAttachments(
       const retained = current.retainMessage(id, 'hold');
       try {
         await current.readMessage(id);
+        if (replaced()) {
+          return downloaded(undefined);
+        }
         const alike = (current.messageAttachments(id) ?? []).filter(
           (each) =>
             each.name === name &&

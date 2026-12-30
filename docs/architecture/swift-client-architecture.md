@@ -1480,9 +1480,13 @@ readable offline.
 Reading ahead asks again too. An answer without the files keeps a saved copy that has the same text,
 but drops a file list that Microsoft's `hasAttachments` contradicts, and the list of a draft's copy
 when the message has files, so Forward waits for the new one. When a React Native app finds, while it
-completes the images of an open Microsoft message, that its text, headers or files changed, every
-reader closes that body, with its downloads and its permission for remote images, and offers Try
-Again. A print or export ends, and a summary goes away, when another reader replaces that of a draft.
+completes an open Microsoft message, that its text, headers or files changed, every reader closes
+that body, with its downloads and its permission for remote images, and offers Try Again. Its
+downloads also end when only its images came, and a forward adds then only the files that it already
+held, also after its own Try Again. Neither happens to a copy with `settled`, which the React Native
+apps save for a message that was not a draft; they leave `draft` to the Swift apps, because a copy
+of theirs can lack an invitation. A print or export ends, and a summary goes away, when another
+reader replaces that of a draft.
 
 For IMAP, obtain an `AppleMessageSource` from the
 session for the assigned Profile. The [vault handle](../../native/private-inbox/Sources/PrivateInbox/IMAPMailboxAccess.swift)

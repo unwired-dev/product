@@ -39,6 +39,8 @@ export type ProviderPayload = GmailPart &
     attachmentsPending?: boolean;
     // The provider counts no files, also when the metadata of its inline images did not load.
     withoutFiles?: boolean;
+    // Whether a Microsoft message is a draft, which keeps its ID when it is sent.
+    draft?: boolean;
     authentication?: boolean;
   }>;
 

@@ -831,6 +831,35 @@ describe('replying to and forwarding a received message', () => {
     expect(current.downloadAttachment).not.toHaveBeenCalled();
   });
 
+  it('waits for the Draft to download a file again whose saved copy a renewed mailbox cannot read', async () => {
+    expect.hasAssertions();
+    const downloadAttachment = vi.fn<() => Promise<void>>(
+      async () => undefined,
+    );
+    const { files, release } = await forwardedAttachments(
+      {
+        messageAttachments: () => [
+          {
+            locator: '1',
+            name: 'notes.txt',
+            mimeType: 'text/plain',
+            size: 5,
+            state: { kind: 'downloaded' },
+          },
+        ],
+        downloadAttachment,
+        holdAttachmentFile: () => undefined,
+        retainMessage: () => () => undefined,
+        readMessage: async () => undefined,
+      },
+      { mailbox: 'work', id: 'message', keep: true },
+    );
+    expect(downloadAttachment).not.toHaveBeenCalled();
+    await files[0]?.download?.();
+    expect(downloadAttachment).toHaveBeenCalledOnce();
+    release();
+  });
+
   it('starts no forward when its reader, destination, sender or account changes while attachments download', async () => {
     expect.hasAssertions();
     type Opened = Awaited<ReturnType<typeof reader>>;
