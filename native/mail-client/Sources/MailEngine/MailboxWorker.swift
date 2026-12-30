@@ -741,7 +741,7 @@ public actor MailboxWorker {
     resumeAwaiting()
   }
 
-  /// A Microsoft draft keeps its ID when it is edited and sent, so its text here could be out of date.
+  /// Nothing reads a draft ahead: its text can still change.
   func keepsPreview(_ message: InboxMessage) -> Bool {
     message.isDraft || graph != nil && message.isLegacySentDraft
   }
@@ -749,9 +749,13 @@ public actor MailboxWorker {
   /// Lists a read message with the text its reader shows. A provider's own preview also has the
   /// text that the sender hid. An entry that repeats the listed preview says the body was read.
   func adoptPreview(_ body: ReaderBody, of message: InboxMessage, ahead: Bool = false) {
-    guard imap == nil, !keepsPreview(message) else { return }
+    // A Microsoft draft keeps its ID when it is edited and sent, so its text could be out of date.
+    let final = graph == nil || ahead ? !keepsPreview(message) : body.isDraft == false
+    guard imap == nil, final else { return }
     let shown = body.preview
-    let same = !message.preview.isEmpty && shown.hasPrefix(message.preview)
+    // The row can still list the draft, whose preview says nothing about the sent text.
+    let same =
+      !message.isDraft && !message.preview.isEmpty && shown.hasPrefix(message.preview)
     let preview = same ? message.preview : shown
     let earlier = readerPreview(message.id)
     guard earlier != preview else { return }
