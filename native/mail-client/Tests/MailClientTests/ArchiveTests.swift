@@ -870,38 +870,26 @@
     await store.lock(false)
     _ = await worker.unreadInbox()
     try await waitUntil { inbox.selected?.message.id == "300" }
-    // So does one whose mailbox locks during the lookup, but not after another message was open.
-    for leaves in [false, true] {
-      scene.searching = true
-      let fourth = await store.holdNextSegment()
-      scene.searching = false
-      let lookup = try #require(scene.revealTask)
-      await fourth.entered()
-      await store.lock(true)
-      fourth.open()
-      await lookup.value
-      #expect(inbox.selection == nil && scene.place?.reader != nil)
-      if leaves {
-        inbox.select(listed[1].id)
-        inbox.select(nil)
-        #expect(scene.place?.reader == nil)
-      } else {
-        // Search that opens and closes in a narrow window, without a result, keeps the wait.
-        scene.compact = true
-        scene.navigate(.search)
-        scene.searching = false
-        scene.compact = false
-      }
-      await store.lock(false)
-      _ = await worker.unreadInbox()
-      if leaves {
-        try await waitUntil { inbox.snapshot?.coverage.contains(where: \.unreadable) == false }
-        #expect(inbox.selection == nil && scene.place?.reader == nil)
-      } else {
-        try await waitUntil { inbox.selected?.message.id == "300" }
-      }
-    }
-    try await receive(.link(try #require(URL(string: link))), "300")
+    // So does one whose mailbox locks during the lookup.
+    scene.searching = true
+    let fourth = await store.holdNextSegment()
+    scene.searching = false
+    let locked = try #require(scene.revealTask)
+    await fourth.entered()
+    await store.lock(true)
+    fourth.open()
+    await locked.value
+    #expect(inbox.selection == nil && scene.place?.reader != nil)
+    // Search in a narrow window without a result, and a message that is gone, keep the wait.
+    scene.compact = true
+    scene.navigate(.search)
+    scene.searching = false
+    scene.compact = false
+    inbox.select(listed[1].id)
+    #expect(inbox.selection == nil && scene.place?.reader != nil)
+    await store.lock(false)
+    _ = await worker.unreadInbox()
+    try await waitUntil { inbox.selected?.message.id == "300" }
     await store.change([listed[0].message.id], to: ["INBOX", "STARRED"], event: "labelsAdded")
     try await worker.refresh()
     try await waitUntil { inbox.snapshot?.rows.contains { $0.message.starred } == true }

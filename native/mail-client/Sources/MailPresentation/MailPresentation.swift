@@ -589,7 +589,6 @@ import Observation
 
   func select(_ id: MailboxProjection.ID?) {
     selections += 1
-    if id != nil { openings += 1 }
     if let id, id != stepped.first { stepped = [] }
     if id != nil { leaving?.returns = false }
     // A held message may since have joined the list. Releasing a message not held does nothing.
@@ -619,6 +618,7 @@ import Observation
       opening = nil
       return
     }
+    openings += 1
     // Trying the reader again keeps its opening, which may have marked the message already.
     if opening?.id != id { open(id) }
     let message = again ? open! : ThreadMessage(row, in: self)

@@ -627,6 +627,44 @@
       #expect(second.destination == .mailbox(store.scope, folder: nil))
     }
 
+    // Search covers a message whose mailbox then cannot be read. It opens once it can be read
+    // again, unless the person opened another message meanwhile.
+    @Test(arguments: [false, true])
+    func openingOtherMailEndsTheWaitForTheCoveredMessage(opens: Bool) async throws {
+      let stores = [Gmail(count: 1), Gmail(count: 1)]
+      let workers = [await stores[0].worker(), await stores[1].worker()]
+      for worker in workers { try await worker.refresh() }
+      let mobile = scene(workers)
+      mobile.navigate(.allInboxes)
+      let inbox = mobile.inbox
+      let watch = Task { await mobile.observe() }
+      defer { watch.cancel() }
+      try await waitUntil { inbox.snapshot?.rows.count == 2 }
+      let rows = try #require(inbox.snapshot).rows
+      let hidden = try #require(rows.first { $0.id.thread.scope == stores[0].scope }).id
+      let other = try #require(rows.first { $0.id.thread.scope == stores[1].scope }).id
+      func unreadable() -> Bool { inbox.snapshot?.coverage.contains(where: \.unreadable) == true }
+
+      inbox.select(hidden)
+      mobile.searching = true
+      await stores[0].lock(true)
+      _ = await workers[0].unreadInbox()
+      try await waitUntil { unreadable() }
+      mobile.searching = false
+      #expect(inbox.selection == nil && mobile.place?.reader != nil)
+      if opens {
+        inbox.select(other)
+        #expect(inbox.selected?.id == other)
+        inbox.select(nil)
+        #expect(mobile.place?.reader == nil)
+      }
+      await stores[0].lock(false)
+      _ = await workers[0].unreadInbox()
+      try await waitUntil { !unreadable() && (opens || inbox.selection == hidden) }
+      mobile.loaded()
+      #expect(inbox.selection == (opens ? nil : hidden))
+    }
+
     @Test func relaunchPagesBackToAnOlderMessage() async throws {
       let worker = await Gmail(count: 310).worker()
       try await worker.refresh()
