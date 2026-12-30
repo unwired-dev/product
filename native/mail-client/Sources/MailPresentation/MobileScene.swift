@@ -404,15 +404,16 @@ struct InboxFilter: Equatable {
 
   func removeSearch(_ text: String) { recents.remove(text, in: activeProfile) }
 
-  /// The message that Search closed beside the list, and whether its opening had marked it.
-  @ObservationIgnored private var covered: (id: MailboxProjection.ID, settled: Bool)?
+  /// The message that Search closed beside the list, whether its opening had marked it, and how far
+  /// back the list went.
+  @ObservationIgnored private var covered: (id: MailboxProjection.ID, settled: Bool, pages: Int)?
   /// A lookup is opening that message again. Search can open once more before it ends.
   @ObservationIgnored private var uncovering = false
 
   /// Beside the list, the reader is empty until a result opens, also after a failed save.
   private func coverReader() {
     guard !compact else { return }
-    if let id = inbox.selection { covered = (id, inbox.settledReader == id) }
+    if let id = inbox.selection { covered = (id, inbox.settledReader == id, listedPages) }
     inbox.closeReader()
   }
 
@@ -437,7 +438,9 @@ struct InboxFilter: Equatable {
       // Opening Search again cancels the lookup.
       guard !Task.isCancelled else { return }
       (self.covered, uncovering) = (nil, false)
-      if found, covered.settled, inbox.selection?.message == covered.id.message {
+      if found, covered.settled, let open = inbox.selection,
+        open.message == covered.id.message, open.thread.scope == covered.id.thread.scope
+      {
         inbox.endOpening()
       }
     }
@@ -834,9 +837,13 @@ struct InboxFilter: Equatable {
       unifiedProfile: outbox || destination.scope == nil ? connection.profileBookmark : nil,
       view: outbox ? (outgoing?.emptied == true ? nil : "OUTBOX") : view ?? restoredFolder,
       reader: open.map { owner.bookmark($0.message) } ?? restored,
-      pages: open == nil
-        ? restoredPages : inbox.snapshot?.coverage.map(\.revealed).max() ?? 0)
+      pages: inbox.selection == nil ? pagesBehindSearch : listedPages)
   }
+
+  /// How many older pages the list shows.
+  private var listedPages: Int { inbox.snapshot?.coverage.map(\.revealed).max() ?? 0 }
+  /// How many of them it shows again once it lists what Search or a relaunch covers.
+  private var pagesBehindSearch: Int { covered?.pages ?? restoredPages }
 
   func restore(_ place: Place) {
     guard !routed, composer == nil, !opening else { return }
@@ -926,7 +933,8 @@ struct InboxFilter: Equatable {
     await current.observe(
       profile: profile, view: searchAll ? .inboxes : destination.selection,
       pins: { readsPins ? pins.pinned(in: profile) ?? [] : [] },
-      query: query, initialPages: restoredPages, observeOthers: true, automatic: reopened
+      query: query, initialPages: query.isEmpty ? pagesBehindSearch : 0, observeOthers: true,
+      automatic: reopened
     ) { [weak self] value in
       guard let self, current === inbox else { return nil }
       var learned = mailboxes

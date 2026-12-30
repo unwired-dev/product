@@ -643,8 +643,24 @@
       first.inbox.select(older.id)
       let place = try #require(first.place)
       #expect(place.pages > 0)
+      // A search beside the list covers the message, and closing it lists as far back again.
+      first.compact = false
+      first.searching = true
       watch.cancel()
       await watch.value
+      first.query = "subject"
+      let search = Task { await first.observe() }
+      try await waitUntil { first.inbox.loadedQuery == "subject" }
+      #expect(first.inbox.selection == nil && first.place == place)
+      search.cancel()
+      await search.value
+      first.searching = false
+      let list = Task { await first.observe() }
+      try await waitUntil { first.inbox.loadedQuery == "" && first.inbox.snapshot != nil }
+      first.loaded()
+      #expect(first.inbox.selection == older.id && first.place == place)
+      list.cancel()
+      await list.value
 
       let second = scene([worker])
       second.restore(place)
