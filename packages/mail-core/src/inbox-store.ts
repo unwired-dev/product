@@ -1548,21 +1548,27 @@ const withInventory = (
 ): BodyDocument => {
   const saved = attachments ?? listed ?? unconfirmed;
   if (payload.attachmentsPending === true && payload.withoutFiles === true) {
+    // A draft can have lost its files since. Inline images that the text does not show stay listed.
+    const images = (saved ?? []).filter(({ locator }) =>
+      locator.startsWith('0.0.'),
+    );
     return {
       ...document,
-      ...(attachments ? { attachments } : { listed: saved ?? [] }),
+      ...(attachments ? { attachments: images } : { listed: images }),
     };
   }
   if (payload.attachmentsPending === true || missesAttachments(payload)) {
     return { ...document, ...(saved && { unconfirmed: saved }) };
   }
-  // Either parser can miss a file that the other one recognizes. A file that both know keeps this
-  // one's metadata, which its download compares.
+  // For Gmail, either parser can miss a file that the other one recognizes. A file that both know
+  // keeps this one's metadata, which its download compares. Microsoft lists the files itself, and
+  // those of a draft can change.
   const files = attachmentMetadata(payload);
   const locators = new Set(files.map(({ locator }) => locator));
+  const earlier = payload.withoutFiles === undefined ? (saved ?? []) : [];
   const all = [
     ...files,
-    ...(saved ?? []).filter(({ locator }) => !locators.has(locator)),
+    ...earlier.filter(({ locator }) => !locators.has(locator)),
   ];
   return { ...document, ...(pending ? { listed: all } : { attachments: all }) };
 };

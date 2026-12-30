@@ -781,6 +781,80 @@
     #expect(reader.body.plainText == "Unsent text" && !reader.attachmentInventoryComplete)
   }
 
+  // #4732: a draft sent with the same text can have other files, which its saved copy does not know.
+  @Test(.hangLimit, arguments: ["unsentInvitation", "unsentPlain"])
+  func theFilesOfADraftAreNotThoseOfTheSentMessage(draft command: String) async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    try await store.command(command)
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let draft = try #require(
+      try await snapshot(inbox).rows.first { $0.message.subject == "Unsent" })
+    let id = draft.message.id
+    if command == "unsentPlain" {
+      try await store.cache(
+        #"{"version":2,"id":"\#(id)","text":"Unsent text","listed":[],"draft":true}"#, id: id,
+        protectedIDs: [], revision: store.read().revision)
+    } else {
+      let whole = try await worker.presentation(draft, in: inbox) { NoImages() }
+      #expect(whole.attachments.count == 1)
+    }
+    try await store.command("sendAttached")
+    try await store.command("denyFiles")
+    let online = try await worker.presentation(draft, in: inbox) { NoImages() }
+    #expect(online.body.plainText == "Unsent text" && online.attachmentListFailure != nil)
+    await store.offline()
+    let offline = try await worker.presentation(draft, in: inbox) { NoImages() }
+    #expect(offline.body.plainText == "Unsent text" && offline.attachmentListFailure != nil)
+  }
+
+  // #4732: the text of a draft gives way when the message was sent empty, also without a saved copy.
+  @Test(.hangLimit, arguments: [true, nil]) func aRetryDropsTheTextOfADraftSentEmpty(draft: Bool?)
+    async throws
+  {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    try await store.command("unsentPlain")
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let row = try #require(try await snapshot(inbox).rows.first { $0.message.subject == "Unsent" })
+    var shown = ReaderBody(plainText: "Unsent text", rich: nil)
+    shown.isDraft = draft
+    try await store.command("sendEmpty")
+    let reader = try await worker.presentation(row, in: inbox, keeping: shown) { NoImages() }
+    #expect(reader.body.isEmpty && reader.attachmentListFailure == nil)
+  }
+
+  // #4732: Try Again on a draft that was sent meanwhile shows the sent text, also when its files
+  // still do not load.
+  @Test(.hangLimit, arguments: [true, false]) @MainActor
+  func aRetryShowsTheSentTextWithoutTheFiles(actions: Bool) async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    try await store.command("unsent")
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let model = InboxModel(workers: [worker])
+    if actions { model.transfer = { NoImages() } }
+    let observing = Task { await model.observe(profile: "personal", query: "") }
+    defer { observing.cancel() }
+    try await waitUntil { model.snapshot?.rows.isEmpty == false }
+    try await store.command("denyFiles")
+    model.select(model.snapshot?.rows.first { $0.message.subject == "Unsent" }?.id)
+    let open = try #require(model.open)
+    try await waitUntil { open.body != nil }
+    await open.reading?.value
+    #expect(open.body?.plainText == "Unsent text" && model.attachmentFailure(of: open) != nil)
+    try await store.command("send")
+    try await store.command("denyFiles")
+    model.loadAttachments(of: open)
+    try await waitUntil { !open.loadingAttachments }
+    #expect(open.body?.plainText == "Sent text" && model.attachmentFailure(of: open) != nil)
+  }
+
   @Test(.hangLimit, arguments: ["sendEmpty", "sendFile"])
   func aDraftSentEmptyDoesNotOpenWithItsOldText(send: String) async throws {
     let store = try Outlook()

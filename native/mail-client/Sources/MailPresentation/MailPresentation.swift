@@ -753,9 +753,10 @@ import Observation
             if result !== previous { await result.close() }
             return
           }
-          // Without the files, another invitation or a first text, the reader on the screen stays.
+          // Without the files, another invitation, a first text or what a draft became, the reader on
+          // the screen stays.
           if rereads, let previous, !result.answersRetry(showing: previous.calendar),
-            kept != nil || result.body.isEmpty,
+            kept?.outlasts(result.body) ?? result.body.isEmpty,
             let failure = result.attachmentListFailure
           {
             await result.close()
@@ -791,7 +792,9 @@ import Observation
             ? try await window.text(message.id, keeping: kept)
             : try await window.text(message.row, keeping: kept)
           guard !Task.isCancelled, let images = self?.images else { return }
-          if rereads, kept != nil || result.body.isEmpty, let failure = result.listFailure {
+          if rereads, kept?.outlasts(result.body) ?? result.body.isEmpty,
+            let failure = result.listFailure
+          {
             await self?.keepReader(of: message, after: failure)
             return
           }

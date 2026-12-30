@@ -137,8 +137,10 @@ struct BodyAdmission: Sendable {
             if learned {
               saved.listed = body.files
             } else {
-              guard let files, files == saved.attachments?.isEmpty else { return true }
-              // Its files changed with the same text, so an offline Forward must not trust its list.
+              let sent = saved.draft == true && !draft
+              guard let files, files == saved.files?.isEmpty || files && sent else { return true }
+              // Its files can have changed with the same text, so an offline Forward must not
+              // trust its list.
               saved.attachments = body.attachments
               saved.listed = body.listed
               if body.attachments != nil { saved.calendar = body.calendar }
@@ -224,6 +226,11 @@ extension ReaderBody {
   }
   /// Whether Microsoft can have changed this text since, as it was a draft's or does not say.
   package func yields(to next: ReaderBody) -> Bool { next.isDraft != nil && isDraft != false }
+  /// Whether this text, on the screen, stays when a retry could still not list the files.
+  package func outlasts(_ next: ReaderBody) -> Bool {
+    let same = rich.map { next.rich?.matches($0) == true } ?? (next.rich == nil)
+    return !yields(to: next) || same && plainText == next.plainText
+  }
   private var hasText: Bool { !preview.isEmpty && !onlyDescribes || plainStandsIn }
   package var isEmpty: Bool { rich == nil && plainText.isEmpty }
 
@@ -482,11 +489,13 @@ extension MailboxWorker {
     {
       guard let fallback, readable else {
         // The text on the screen stays without a saved copy, but the answer can know its files.
-        guard let text, !text.isEmpty, text.isDraft != true,
-          let answer = answer.withLock({ $0 }), let files = answer.files
+        // Without `images`, some did not load. Otherwise the message is empty now.
+        guard let text, !text.isEmpty, let answer = answer.withLock({ $0 }),
+          let files = answer.files, answer.images != nil || text.isDraft != true
         else { throw failure }
         _ = try await bodyAccess(row, in: inbox)
-        let nothing = ReaderBody(plainText: "", rich: nil)
+        var nothing = ReaderBody(plainText: "", rich: nil)
+        if answer.images != nil { nothing.isDraft = answer.draft }
         return (nothing, files, failure, answer.calendar ?? shown, answer.headers)
       }
       _ = try await bodyAccess(row, in: inbox)
@@ -509,14 +518,9 @@ extension MailboxWorker {
     guard try await !bodyAccess(row, in: inbox).cacheOnly else {
       throw MailboxFailure.invalidated
     }
-    // The files that did not load are those of the saved copy, unless the message changed since.
-    if result.1 == nil, let files, let cached, let answer = answer.withLock({ $0 }),
-      cached.draft == false
-        || !files.isEmpty && answer.draft != true && cached.text == answer.text
-          && cached.html == answer.html
-    {
-      result.1 = files
-    }
+    // The files that did not load are those of the saved copy, unless it can be a draft's: that is
+    // sent under the same ID, and can have other files with the same text.
+    if result.1 == nil, let files, cached?.draft == false { result.1 = files }
     return result
   }
 

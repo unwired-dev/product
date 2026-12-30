@@ -957,6 +957,63 @@ describe('reading Microsoft mail through Graph', () => {
   );
 
   it.each([
+    { metadata: 'loads', status: 200, key: 'attachments' },
+    { metadata: 'does not load', status: 503, key: 'listed' },
+  ])(
+    'drops a file that was removed from a draft before it was sent, when the metadata $metadata',
+    async ({ status, key }) => {
+      expect.hasAssertions();
+      const graph = createSyntheticGraph();
+      const id = graph.deliver({
+        body: { contentType: 'html', content: html },
+        attachments: [
+          {
+            name: 'logo.png',
+            contentType: 'image/png',
+            bytes: [1],
+            isInline: true,
+            contentId: 'logo',
+          },
+        ],
+      });
+      const native = interceptGraph(graph, (url) =>
+        // oxlint-disable-next-line vitest/no-conditional-in-test -- One case refuses the metadata.
+        status === 200 ? undefined : unavailableMetadata(url, status),
+      );
+      const document = JSON.stringify({
+        version: 2,
+        id,
+        html,
+        listed: [
+          {
+            locator: '0.1',
+            name: 'plan.pdf',
+            mimeType: 'application/pdf',
+            size: 3,
+          },
+        ],
+      });
+      const inbox = createInboxStore(
+        { ...native, openMessageBody: async () => ({ document }) },
+        { provider: 'microsoft-graph' },
+      );
+      await inbox.load();
+      const close = inbox.retainMessage(id);
+      await inbox.readMessage(id);
+      const { attachments, listed } = Option.getOrThrow(
+        decodeBodyDocument(graph.cachedBodies().get(id)),
+      );
+      expect({ attachments, listed }).toStrictEqual({
+        attachments: undefined,
+        listed: undefined,
+        [key]: [],
+      });
+      close();
+      inbox.forget();
+    },
+  );
+
+  it.each([
     { saved: 'no copy', copy: () => null },
     {
       saved: 'a copy without a list',

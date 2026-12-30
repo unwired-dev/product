@@ -1453,8 +1453,10 @@ inline images, and adds it to the files that it finds itself. An unnamed
 invitation without body metadata is not a file, so its copy keeps the list
 under `listed`. So does the copy of an Outlook message that Graph says has no
 files, while the metadata of its inline images does not load. The Swift reader
-adds such a list to a saved copy without one. Every read that
-lists the files adds those that only the earlier copy lists. A saved copy opens
+adds such a list to a saved copy without one. Every Gmail read
+that lists the files adds those that only the earlier copy lists. Microsoft Graph's own list
+replaces an earlier one, because a draft can lose files before it is sent. For the same reason,
+when Graph cannot list the files, the saved list counts as known only if its copy is not of a draft. A saved copy opens
 with any number of files, because a list of either app, or both together, can pass the 500 of
 one read. Gmail quota responses during an open or download pause background work
 for that connection.
