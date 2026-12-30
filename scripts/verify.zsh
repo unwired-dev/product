@@ -56,7 +56,8 @@ fi
 if [[ $selection != *'skip-client=true'* ]]; then
   run_check ruby apps/apple/create-project.rb
   run_check ruby apps/apple/check-graph.rb
-  run_check swift test --package-path native/mail-client --force-resolved-versions
+  run_check swift test --package-path native/mail-client --force-resolved-versions \
+    --experimental-maximum-parallelization-width 12
   run_check zsh scripts/build-ios-package-tests.zsh
   run_check ruby apps/apple/check-archives.rb
   print 'Left to CI (Swift archives job): the registration and testing app builds in apps/apple/check-variants.rb'
