@@ -44,8 +44,10 @@ An unreadable or incompatible registration never counts as absent.
 An update from Expo reuses the same registration, database key and encrypted
 mail. If opening that store fails, first check that the build uses the same
 backend and Google client as the previous build. **Try Again** retries the
-original store. Do not delete the app. Deleting its files can destroy unsent
-mail without clearing the Keychain registration.
+original store. Do not delete the app. That removes the local mail, Drafts and
+Outbox, but the app's Keychain items can remain, including the registration with
+its credentials and the database keys. The next install can then find them. If a
+build for another backend or Google client saved them, it opens with R1.
 
 **Use Separate Storage** is available after a failed open and before a writer is
 admitted. Confirming starts sign-in in a separate directory with separate
