@@ -83,6 +83,10 @@ public struct ReaderBody: Sendable {
     return rich.remoteImages.isEmpty && !rich.hasText && hasVisibleText(plainText)
   }
 
+  /// Whether Microsoft called the message a draft, whose text can change under the same ID. Nil for
+  /// Gmail, and for a saved body that does not say.
+  package var isDraft: Bool?
+
   package init(plainText: String, rich: Rich?) {
     self.plainText = plainText
     self.rich = rich

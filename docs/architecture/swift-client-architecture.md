@@ -523,7 +523,8 @@ keeps Try Again until [#4859](https://github.com/unwired-dev/product/issues/4859
 mailbox can be read again; other messages of the Thread take their turn as they
 come near the screen. Forward refuses the message meanwhile; on iPhone and
 iPad an alert says that the attachments could not be checked. A known list,
-even an empty one, shows no notice and still forwards offline.
+even an empty one, shows no notice. It still forwards offline, unless the
+invitation did not load: Forward then waits until it does.
 
 The [Outbox](#gmail-outbox) also owns Microsoft delivery. It freezes a Message-ID
 and follows the [two request paths](microsoft-mail.md#sending-and-uncertain-outcomes).
@@ -688,7 +689,7 @@ quits before either recovers it from the saved body if the message is among the
 [recent bodies](#recent-bodies), and otherwise lists the provider's preview until the message is
 opened again. Other rows, also those that newer mail moved out of the cached views, keep it in
 memory while the app runs. A draft keeps the provider's preview, because Microsoft keeps its message
-ID when it is edited and sent.
+ID when it is [edited and sent](#bounded-message-reads).
 
 [Saved mail](../../native/mail-client/Sources/MailEngine/Queries/SavedMail.swift)
 checks cached views, downloaded segments, the replacement pass and pending
@@ -803,7 +804,8 @@ Gmail or Microsoft connection. It skips a message that a cached Junk or Trash vi
 that the Inbox history has seen leave: Microsoft's folders are read one after another, so a message
 that moves meanwhile keeps its Inbox row until the next synchronization. An entry in `previews` says that a message was read, also when its
 text equals the provider's preview, so neither a relaunch nor an evicted body causes another
-download. A body that is already saved is used without a request.
+download. A body that is already saved is used without a request, except a Microsoft body that was not
+saved as a sent message, which [is read again](#bounded-message-reads).
 
 A step starts only while nobody waits for a body, and leaves two of the account's four loads free.
 It waits for a free load and for the lane without holding either, so neither a synchronization nor an
@@ -1455,6 +1457,19 @@ lists the files adds those that only the earlier copy lists. A saved copy opens
 with any number of files, because a list of either app, or both together, can pass the 500 of
 one read. Gmail quota responses during an open or download pause background work
 for that connection.
+
+A Microsoft draft keeps its message ID when it is edited and sent, so its saved body can be out of
+date ([#4858](https://github.com/unwired-dev/product/issues/4858)). The body records Graph's
+`isDraft` as `draft`. Only a complete body that says `false` opens without a request. Any other,
+also one saved before `draft` was recorded, is read again on an online open. If Microsoft does not
+answer, the saved text opens and the row keeps the provider's preview. A complete body without
+`draft` then also keeps its file list, so Forward still works. Once Microsoft has answered,
+the draft's text never stands in for the current text: the sent text replaces it on the device even
+when the attachment list cannot be read, and a late answer about the draft replaces no sent text.
+If the sent text cannot be saved, an entry without a body replaces the draft's, so the message is not
+readable offline.
+Reading ahead asks again too. An answer without the files keeps a saved copy that has the same text,
+but drops a file list that Microsoft's `hasAttachments` contradicts, so Forward waits for the new one.
 
 For IMAP, obtain an `AppleMessageSource` from the
 session for the assigned Profile. The [vault handle](../../native/private-inbox/Sources/PrivateInbox/IMAPMailboxAccess.swift)

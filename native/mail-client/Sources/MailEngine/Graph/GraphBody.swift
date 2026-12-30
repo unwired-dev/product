@@ -8,11 +8,14 @@ extension GraphReader {
     let id: String
     let body: Content
     struct Header: Decodable { let name, value: String }
-    let hasAttachments: Bool?
+    var html: String? { body.contentType == "html" ? body.content : nil }
+    var text: String? { body.contentType == "html" ? nil : body.content }
+    let hasAttachments, isDraft: Bool?
     let type, internetMessageId: String?
     let internetMessageHeaders: [Header]?
     enum CodingKeys: String, CodingKey {
-      case id, body, hasAttachments, internetMessageId, internetMessageHeaders, type = "@odata.type"
+      case id, body, hasAttachments, isDraft, internetMessageId, internetMessageHeaders
+      case type = "@odata.type"
     }
   }
 
@@ -84,12 +87,12 @@ extension GraphReader {
   /// Microsoft asked to wait.
   struct Throttled: Error {}
 
-  private func message(
+  func message(
     _ id: String, throttled: any Error = MailboxFailure.unavailable
   ) async throws -> Received {
     let url =
       Self.root
-      + "messages/\(id)?$select=id,body,hasAttachments,internetMessageId,internetMessageHeaders"
+      + "messages/\(id)?$select=id,body,hasAttachments,isDraft,internetMessageId,internetMessageHeaders"
     let reply = try await request(.read(url))
     if reply.status == 429 { throw throttled }
     let message: Body = try decode(reply)
@@ -109,25 +112,22 @@ extension GraphReader {
   func text(_ id: String) async throws -> (CachedBody, Received) {
     let read = try await message(id, throttled: Throttled())
     let (message, headers) = read
-    let html = message.body.contentType == "html"
     let partial =
       message.hasAttachments == true
       || message.type?.hasPrefix("#microsoft.graph.eventMessage") == true
     let body = CachedBody(
-      version: 2, id: id, text: html ? nil : message.body.content,
-      html: html ? message.body.content : nil, excluded: nil, images: nil,
+      version: 2, id: id, text: message.text, html: message.html, excluded: nil, images: nil,
       attachments: partial ? nil : [], calendar: nil, headers: headers,
-      listed: partial && message.hasAttachments == false ? [] : nil)
+      listed: partial && message.hasAttachments == false ? [] : nil, draft: message.isDraft)
     return (body, read)
   }
 
-  /// Without another request for a message that was just `read`.
+  /// Hands `save` the body, and whether all of it could be read.
   func body(
-    _ id: String, read: Received?, admission: BodyAdmission?, preserveCompleteBody: Bool
+    _ read: Received, preserveCompleteBody: Bool, save: (CachedBody, Bool) async throws -> Void
   ) async throws -> ReaderContent {
-    let (message, headers) = if let read { read } else { try await message(id) }
-    let html = message.body.contentType == "html" ? message.body.content : nil
-    let text = html == nil ? message.body.content : nil
+    let (message, headers) = read
+    let id = message.id, html = message.html, text = message.text
     var references = [String]()
     let fallback = try await readerBody(html: html, text: text) { cid in
       references.append(cid); return nil
@@ -199,28 +199,21 @@ extension GraphReader {
     }
     // A header refresh must not replace a complete offline copy with a partial read.
     if preserveCompleteBody, let failure { throw failure }
-    let rendered =
+    var rendered =
       images.isEmpty
       ? fallback : try await readerBody(html: html, text: text) { images[$0] }
+    rendered.isDraft = message.isDraft
     let attachments = metadata.filter { $0.isInline != true }.enumerated().map { $1.descriptor($0) }
-    let shows = !rendered.isEmpty || !attachments.isEmpty
-    guard shows || listed else { throw failure ?? MailboxFailure.unavailable }
-    // Another window can finish at the same mailbox revision. Only publish complete reads, and a
-    // list that the saved copy lacks.
-    if let admission, let store = transport as? any WritableBodyStore {
-      if shows, failure == nil, !calendarFailed {
-        let cached = CachedBody(
-          version: 2, id: id, text: text, html: html, excluded: nil,
-          images: resolved, attachments: attachments, calendar: calendar, headers: headers)
-        try await admission.save(cached, in: store)
-      } else if listed, var copy = try await CachedBody.read(store, id: id, readOnly: true),
-        copy.attachments == nil, copy.listed != attachments
-      {
-        copy.listed = attachments
-        copy.unconfirmed = nil
-        try await admission.save(copy, in: store)
-      }
-    }
+    let empty = rendered.plainText.isEmpty && rendered.rich == nil && attachments.isEmpty
+    let whole = failure == nil && !calendarFailed && !empty
+    try await save(
+      CachedBody(
+        version: 2, id: id, text: text, html: html, excluded: nil,
+        images: failure == nil ? resolved : nil,
+        attachments: whole ? attachments : nil, calendar: calendar, headers: headers,
+        listed: listed && !whole ? attachments : nil, draft: message.isDraft), whole)
+    // Nothing to show, but the text of a draft that was saved before is gone.
+    if empty { throw failure ?? MailboxFailure.unavailable }
     return (rendered, listed ? attachments : nil, failure, calendar, headers)
   }
 }

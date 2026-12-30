@@ -108,6 +108,8 @@ const folderMessagesPath =
 const graphSize = (attachment: SyntheticGraphAttachment) =>
   attachment.bytes.length + 120;
 
+const skipped = (url: URL) => Number(url.searchParams.get('$skip') ?? 0);
+
 export function createSyntheticGraph({
   address = 'casey@example.invalid',
   messages: count = 0,
@@ -273,6 +275,10 @@ export function createSyntheticGraph({
   // Graph does not count inline attachments.
   const hasAttachments = ({ attachments }: SyntheticGraphMessage) =>
     attachments.some(({ isInline }) => isInline !== true);
+  const draftStatus = (url: URL, message: SyntheticGraphMessage) =>
+    url.searchParams.get('$select')?.split(',').includes('isDraft') === true
+      ? { isDraft: message.isDraft ?? false }
+      : {};
   // A listed message with what else `url` selects; Graph names each only when asked.
   const selected = (url: URL, message: SyntheticGraphMessage) => {
     const fields = url.searchParams.get('$select')?.split(',') ?? [];
@@ -296,9 +302,7 @@ export function createSyntheticGraph({
                 : new Date(message.sentAt).toISOString(),
           }
         : {}),
-      ...(fields.includes('isDraft')
-        ? { isDraft: message.isDraft ?? false }
-        : {}),
+      ...draftStatus(url, message),
       ...(fields.includes('hasAttachments')
         ? { hasAttachments: hasAttachments(message) }
         : {}),
@@ -387,7 +391,8 @@ export function createSyntheticGraph({
     isRead,
     categories,
   });
-  const message = (id: string, path: readonly string[], offset: number) => {
+  const message = (url: URL, id: string, path: readonly string[]) => {
+    const offset = skipped(url);
     const found = messages.get(id);
     if (found === undefined) {
       return notFound();
@@ -434,6 +439,7 @@ export function createSyntheticGraph({
         internetMessageId: found.internetMessageId ?? `<${id}@example.invalid>`,
         internetMessageHeaders: found.headers,
         hasAttachments: hasAttachments(found),
+        ...draftStatus(url, found),
       });
     }
     if (path.length === 1) {
@@ -776,9 +782,9 @@ export function createSyntheticGraph({
     return groups?.id === undefined
       ? notFound()
       : message(
+          url,
           decodeURIComponent(groups.id),
           [groups.list, groups.attachment].filter((part) => part !== undefined),
-          Number(url.searchParams.get('$skip') ?? 0),
         );
   };
 
@@ -1058,6 +1064,17 @@ export function createSyntheticGraph({
     move: (id: string, folder: string) => {
       change(id, (found) => {
         found.folder = folder;
+      });
+    },
+    // A draft is edited and sent in Outlook, and keeps its ID.
+    sendDraft: (
+      id: string,
+      edited: Partial<
+        Pick<SyntheticGraphMessage, 'bodyPreview' | 'body' | 'attachments'>
+      >,
+    ) => {
+      change(id, (found) => {
+        Object.assign(found, edited, { isDraft: false, folder: 'sentitems' });
       });
     },
     // The message's categories become `categories`, as when changed in Outlook.

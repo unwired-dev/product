@@ -100,8 +100,9 @@ extension MailboxWorker {
   private func readAhead(
     _ message: InboxMessage, at instant: Int64, in store: any WritableBodyStore
   ) async throws -> BodyAhead {
-    let saved = CachedBody.decode(
+    let copy = CachedBody.decode(
       try await (mailbox as? any MailExportSource)?.exportBody(id: message.id), id: message.id)
+    let saved = copy.flatMap { graph == nil || $0.draft == false ? $0 : nil }
     var ahead: BodyAhead
     var whole = true
     if let saved {
@@ -133,15 +134,19 @@ extension MailboxWorker {
     if shown.rich == nil, !complete {
       shown = try await body.presentation(placeholders: true).body
     }
-    var kept = saved != nil || ahead.blank
+    // An empty Microsoft body is not saved either, but takes the place of a draft's text.
+    var kept = saved != nil || graph == nil && ahead.blank
     while !kept {
       try Task.checkCancellation()
       guard let published, !latest.cacheOnly else { return ahead }
       let admission = bodyAdmission(published, latest.revision, instant)
       guard admission.recent.contains(where: message.identifies) else { return ahead }
       do {
-        kept = try await admission.save(body, ahead: true, in: store)
+        kept = try await admission.save(
+          body, whole: !ahead.blank, ahead: true, files: ahead.graph?.0.hasAttachments, in: store)
       } catch MailboxFailure.unavailable {
+        // The copy can be gone, and an open search still list it.
+        if copy != nil { bodiesChanged() }
         ahead.saved = false
         return ahead
       }

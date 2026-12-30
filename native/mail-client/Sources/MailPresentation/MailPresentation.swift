@@ -770,6 +770,13 @@ import Observation
               Task { await window.withdraw(scope, after: failure) }
             }
             guard !Task.isCancelled else { return await result.close() }
+            // The document failed meanwhile, so what stays is its plain text. Read again with that.
+            if let kept, message.fallback, !kept.showsPlain {
+              await result.close()
+              guard !Task.isCancelled else { return }
+              self?.load(message)
+              return
+            }
             message.show(result.body, within: images)
           }
           message.present(result)
@@ -786,6 +793,10 @@ import Observation
           guard !Task.isCancelled, let images = self?.images else { return }
           if rereads, kept != nil || result.body.isEmpty, let failure = result.listFailure {
             await self?.keepReader(of: message, after: failure)
+            return
+          }
+          if let kept, message.fallback, !kept.showsPlain {
+            self?.load(message)
             return
           }
           message.show(result.body, within: images)

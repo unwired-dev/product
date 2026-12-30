@@ -564,8 +564,10 @@ func aRetryNeverShowsLessText(brings: String, actions: Bool) async throws {
 }
 
 // #4732: the reader shows the plain alternative when a document cannot be shown. An answer with the
-// same document and the files, but without that text, does not replace it.
-@Test(.hangLimit) @MainActor func aRetryKeepsThePlainTextOfADocumentThatFailed() async throws {
+// same document and the files, but without that text, does not replace it, also when the document
+// fails while the answer is on its way.
+@Test(.hangLimit, arguments: [false, true], [false, true]) @MainActor
+func aRetryKeepsThePlainTextOfADocumentThatFailed(meanwhile: Bool, actions: Bool) async throws {
   let store = Gmail(count: 1)
   let worker = await store.worker()
   try await worker.refresh()
@@ -581,6 +583,7 @@ func aRetryNeverShowsLessText(brings: String, actions: Bool) async throws {
   }
   await store.supplyMessage(message(text: #","body":{"size":2,"data":"SGk"}"#, file: ""))
   let model = InboxModel(workers: [worker])
+  if actions { model.transfer = { Transfer() } }
   let observing = Task { await model.observe(profile: "personal", query: "") }
   defer { observing.cancel() }
   try await waitUntil { model.snapshot?.rows.isEmpty == false }
@@ -589,11 +592,16 @@ func aRetryNeverShowsLessText(brings: String, actions: Bool) async throws {
   try await waitUntil { open.body != nil }
   await open.reading?.value
   #expect(model.attachmentFailure(of: open) == .unavailable && open.body?.rich != nil)
-  open.fallback = true
+  open.fallback = !meanwhile
   await store.evictBody("1")
   await store.supplyMessage(
     message(text: "", file: #","body":{"size":3,"attachmentId":"plan"}"#))
+  let gate = await store.holdBody("1")
+  defer { gate.open() }
   model.loadAttachments(of: open)
+  await gate.entered()
+  open.fallback = true
+  gate.open()
   try await waitUntil { !open.loadingAttachments }
   #expect(open.body?.plainText == "Hi" && model.attachmentFailure(of: open) == nil)
 }
