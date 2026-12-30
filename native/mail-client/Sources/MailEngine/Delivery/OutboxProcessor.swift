@@ -301,6 +301,9 @@ import MailDomain
     await task.value
   }
 
+  /// Waits for the answers to the messages being sent, without starting a pass.
+  func finishPass() async { await running?.value }
+
   public func pause() {
     active = false
     generation += 1

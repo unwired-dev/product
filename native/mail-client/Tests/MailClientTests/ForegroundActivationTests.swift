@@ -4,12 +4,13 @@ import MailDomain
 import Testing
 
 // A command can change the mailboxes during an activation, whose runtime then misses the change.
-// The next one waits for the message being sent, but not for a slow mailbox.
-@Test(.hangLimit, arguments: [true, false]) @MainActor
-func aMailboxChangedDuringAnActivationAppears(added: Bool) async throws {
+// The next one waits for the message being sent, but not for a slow mailbox. During a poll, the
+// Outbox's own timer sends the message.
+@Test(.hangLimit, arguments: [true, false], [true, false]) @MainActor
+func aMailboxChangedDuringAnActivationAppears(added: Bool, polling: Bool) async throws {
   let vault = DeliveryFixture()
   let entry = try await vault.admit()
-  vault.time = entry.sendAt
+  vault.time = polling ? entry.sendAt - 20 : entry.sendAt
   let slow = Gmail(count: 1, profile: "personal"), other = Gmail(count: 1, profile: "personal")
   var mailboxes = added ? [slow] : [slow, other]
   var runtime: RefreshCoordinator?
@@ -37,14 +38,19 @@ func aMailboxChangedDuringAnActivationAppears(added: Bool) async throws {
     submit.finish()
     for await _ in answered {}
   }
+  if polling {
+    activation.start(restoring: true)
+    await activation.finish()
+  }
   let (asking, ask) = AsyncStream.makeStream(of: Void.self)
   await slow.beforeLabels {
     ask.finish()
     try? await Task.sleep(for: .seconds(600))
   }
-  activation.start(restoring: true)
-  for await _ in submitted {}
+  activation.start(restoring: !polling)
   for await _ in asking {}
+  vault.time = entry.sendAt
+  for await _ in submitted {}
 
   if added {
     mailboxes.append(other)
@@ -60,6 +66,7 @@ func aMailboxChangedDuringAnActivationAppears(added: Bool) async throws {
   // Nothing may change before the answer.
   try await Task.sleep(for: .milliseconds(50))
   #expect(runtime === outdated)
+  #expect(vault.checks == 0)
 
   answer.finish()
   try await waitUntil { runtime?.workers.map(\.scope) == mailboxes.map(\.scope) }
