@@ -1261,8 +1261,8 @@ decides for what cannot be customized in a provided control:
   ([#4891](https://github.com/unwired-dev/product/issues/4891)).
 - **Recent Searches context menu:** the system places and draws the menu. It dims the screen without
   the blur of the iPhone (3711:5570 and 3711:5786) and iPad (3700:11247 and 3700:11664) frames,
-  draws the lifted row at 1/1.1 of its width, and puts the menu 16pt below it with the symbol before
-  **Remove**, where the frames draw it 10pt below with the symbol after the word.
+  draws the lifted row at 1/1.1 of its width, and puts the menu 16pt (iPhone) or 20pt (iPad) below it with the
+  symbol before **Remove**, where the frames draw it 10pt below with the symbol after the word.
   The symbol is the frames' `status/destructive`, but the system draws the word #F43034 in Light
   and #FF6164 in Dark, for #D70015 and #FF6961, whatever tint it gets
   ([#4891](https://github.com/unwired-dev/product/issues/4891)).

@@ -842,6 +842,24 @@
     second.open()
     try await waitUntil { inbox.selected?.message.id == "300" }
     scene.draftList = false
+    // Keep Editing ends a move that would have replaced the message during its lookup.
+    scene.searching = true
+    let third = await store.holdNextSegment()
+    scene.searching = false
+    await third.entered()
+    scene.open()
+    try await waitUntil { !scene.opening }
+    let editor = try #require(scene.composer)
+    editor.editor.mount()
+    editor.editor.view.string = "Kept"
+    scene.navigate(.inbox)
+    try await waitUntil { editor.question }
+    editor.keepEditing()
+    third.open()
+    try await waitUntil { inbox.selected?.message.id == "300" }
+    await editor.perform(.save)
+    #expect(editor.closed)
+    scene.composer = nil
     await store.change([listed[0].message.id], to: ["INBOX", "STARRED"], event: "labelsAdded")
     try await worker.refresh()
     try await waitUntil { inbox.snapshot?.rows.contains { $0.message.starred } == true }

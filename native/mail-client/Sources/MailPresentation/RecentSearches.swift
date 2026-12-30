@@ -151,7 +151,9 @@ import SwiftUI
           SearchHeading(
             title: scene.catalog.text("search.recent"), colors: colors, compact: compact
           )
-          .padding(.bottom, compact ? 6 : 0)
+          // The iPad frames give the heading more room at the largest text sizes.
+          .padding(.top, !compact && type.isAccessibilitySize ? 5 : 0)
+          .padding(.bottom, compact ? 6 : type.isAccessibilitySize ? 2 : 0)
           // The iPad frames stop its growth here, at 27pt.
           .dynamicTypeSize(...(compact ? .accessibility5 : .accessibility2))
           ForEach(searches, id: \.self) { row($0).transition(.opacity) }
