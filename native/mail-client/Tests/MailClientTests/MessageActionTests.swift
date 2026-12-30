@@ -2261,6 +2261,23 @@ func aNotifiedMessageLeavesTrashAndSpam(
   #expect(!offers(gmail, canSend: true, settings: true, .unavailable))
 }
 
+#if os(macOS)
+  // #4859: a mailbox that signing in cannot repair, such as one without a server for sending, and
+  // other failures keep Try Again.
+  @Test(arguments: [true, false]) @MainActor
+  func theMacOffersSignInOnlyWhereItCanHelp(repairable: Bool) async throws {
+    let worker = await Gmail(count: 1).worker()
+    let mailbox = InboxConnection(address: "a@example.org", worker: worker) {}
+    let inbox = try #require(MacInbox(profile: "personal", connections: [mailbox]))
+    let refused = worker.scope.connection.id
+    #expect(!inbox.offersSignIn(after: .authorizationRequired, to: mailbox))
+    inbox.signIn = MacSignIn(
+      offers: { repairable && $0 == refused }, running: { nil }, start: { _ in })
+    #expect(inbox.offersSignIn(after: .authorizationRequired, to: mailbox) == repairable)
+    #expect(!inbox.offersSignIn(after: .unavailable, to: mailbox))
+  }
+#endif
+
 @Test(.hangLimit) @MainActor func refusedFilesLoadOnceSettingsCloses() async throws {
   let store = Gmail(count: 1)
   let worker = await store.worker()

@@ -519,8 +519,9 @@ own. An Outlook read that could not load the invitation shows none, because the
 [saved one can belong to another file](../invitation-responses.md).
 A read that finds an invitation takes over even while the files are missing.
 When the mailbox needs a
-sign-in or a password, the notice on iPhone and iPad opens it; the Mac app
-keeps Try Again until [#4859](https://github.com/unwired-dev/product/issues/4859). The list also loads by itself once the
+sign-in or a password, the notice opens it, on Mac with the same
+[MailboxSignIn](../../apps/apple/macOS/MailboxSignIn.swift) as Settings and Sync
+Status. A mailbox that signing in cannot repair keeps Try Again. The list also loads by itself once the
 mailbox can be read again; other messages of the Thread take their turn as they
 come near the screen. Forward refuses the message meanwhile; on iPhone and
 iPad an alert says that the attachments could not be checked. A known list,

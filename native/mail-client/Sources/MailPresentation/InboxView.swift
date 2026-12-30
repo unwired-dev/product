@@ -733,6 +733,9 @@ struct MailWindow<Document: View, Settings: View>: View {
         compact: compact, narrow: narrow, catalog: catalog
       )
       .id(model.selection)
+      #if os(macOS)
+        .environment(desktop)
+      #endif
     } else {
       #if os(macOS)
         MacNoThread(colors: colors, catalog: catalog)

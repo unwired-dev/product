@@ -7,6 +7,12 @@
     var syncRows: [SyncRow] { model.syncRows(connections) }
     var syncSummary: SyncSummary? { SyncSummary(model.syncStatus, catalog: catalog) }
 
+    /// Whether signing in can help after `failure`. Otherwise its notice offers Try Again.
+    func offersSignIn(after failure: MailboxFailure, to mailbox: InboxConnection) -> Bool {
+      failure == .authorizationRequired
+        && signIn?.offers(mailbox.worker.scope.connection.id) == true
+    }
+
     /// Sync Status above the search bar, centered over the list.
     public var syncStatus: some View {
       MacSyncStatus(inbox: self)
