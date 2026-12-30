@@ -278,7 +278,9 @@ extension OutboxProcessor {
       draft, at: date, provider: mailbox.provider, calendar: calendar, token: token)
     var answer = event.answer(choice, in: source.id)
     try await reader.requireCurrent()
-    guard try sender(for: context) == mailbox else { throw DraftFailure.stale }
+    guard reader.keepsInvitation, try sender(for: context) == mailbox else {
+      throw DraftFailure.stale
+    }
     if mailbox.provider == .imap {
       answer.summary = event.summary
       let entry = OutboxEntry(
@@ -295,7 +297,7 @@ extension OutboxProcessor {
     answer.boundary = "=_" + token + "_a"
     try await reader.saveResponse(answer, replacing: previous, revision: answer)
     let permitted = { @MainActor [self] in
-      !Task.isCancelled && (try? sender(for: context)) == mailbox
+      !Task.isCancelled && reader.keepsInvitation && (try? sender(for: context)) == mailbox
     }
     let result: Submission
     do {

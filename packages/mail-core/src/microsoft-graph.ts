@@ -50,7 +50,7 @@ export const graphFolderMessage = (view: string, id: string) =>
   `${graphRoot}/me/mailFolders/${graphFolder(view)}/messages/${id}?$select=${cachedFields(view)},parentFolderId`;
 
 export const graphMessage = (id: string) =>
-  `${graphRoot}/me/messages/${id}?$select=body,from,toRecipients,ccRecipients,replyTo,internetMessageId,internetMessageHeaders,hasAttachments`;
+  `${graphRoot}/me/messages/${id}?$select=body,from,toRecipients,ccRecipients,replyTo,internetMessageId,internetMessageHeaders,hasAttachments,isDraft`;
 
 // A message's MIME, which alone carries a meeting request's calendar.
 export const graphMime = (id: string) =>
@@ -261,6 +261,7 @@ const GraphFullSchema = Schema.Struct({
     Schema.Array(Schema.Struct({ name: Schema.String, value: Schema.String })),
   ),
   hasAttachments: Schema.optionalKey(Schema.Boolean),
+  isDraft: Schema.optionalKey(Schema.Boolean),
 });
 type GraphFull = typeof GraphFullSchema.Type;
 export const decodeGraphFull = json(GraphFullSchema);
@@ -721,10 +722,10 @@ const meetingTypes = new Set([
 ]);
 const calendarPart = (
   message: GraphFull,
-  attachments: readonly GraphAttachmentInfo[],
+  attachments: readonly GraphAttachmentInfo[] | undefined,
 ): readonly GmailPart[] =>
   meetingTypes.has(message['@odata.type'] ?? '') &&
-  attachments.reduce((total, { size }) => total + size, 0) <=
+  (attachments ?? []).reduce((total, { size }) => total + size, 0) <=
     calendarMessageLimit
     ? [
         {
@@ -732,7 +733,10 @@ const calendarPart = (
           headers: [
             { name: 'Content-Type', value: 'text/calendar; charset=utf-8' },
           ],
-          body: { attachmentId: graphCalendar, size: 0 },
+          // While the sizes are unknown, the calendar is listed as not loaded.
+          ...(attachments && {
+            body: { attachmentId: graphCalendar, size: 0 },
+          }),
         },
       ]
     : [];
@@ -740,11 +744,12 @@ const calendarPart = (
 // A Graph message as the MIME tree Gmail would return: its one decoded body, then inline parts in
 // the related scope and other attachments beside it, and a meeting message's calendar last. Its
 // shape depends only on the attachment list and message type, so a part's locator is the same
-// whether or not inline images were read.
+// whether or not inline images were read. `known` is missing while that list did not load.
 export function graphPayload(
   message: GraphFull,
-  attachments: readonly GraphAttachmentInfo[],
+  known: readonly GraphAttachmentInfo[] | undefined,
 ): GmailPart {
+  const attachments = known ?? [];
   const type = message.body.contentType === 'html' ? 'text/html' : 'text/plain';
   const bytes = new TextEncoder().encode(message.body.content);
   const content: GmailPart = {
@@ -753,7 +758,7 @@ export function graphPayload(
     body: { data: Base64Url.encode(bytes), size: bytes.length },
   };
   const headers = responseHeaders(message);
-  const calendar = calendarPart(message, attachments);
+  const calendar = calendarPart(message, known);
   if (attachments.length === 0 && calendar.length === 0) {
     return { ...content, headers: [...headers, ...(content.headers ?? [])] };
   }

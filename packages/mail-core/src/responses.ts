@@ -380,7 +380,8 @@ type ForwardingInbox = Pick<
   | 'holdAttachmentFile'
   | 'retainMessage'
   | 'readMessage'
->;
+> &
+  Partial<Pick<GmailInbox, 'replacements'>>;
 export async function forwardedAttachments(
   inbox: ForwardingInbox,
   {
@@ -410,18 +411,32 @@ export async function forwardedAttachments(
   if (left === 0) {
     reading();
   }
-  // A download already running when Forward was chosen is awaited rather than started again.
-  const fetch = async (locator: string, progress?: DownloadProgress) => {
+  // A Microsoft draft that was sent meanwhile can have another file in the same place, also with the
+  // same name and size. An Inbox that replaces this one after authorizing again counts from zero.
+  const counts = new Map([[inbox, inbox.replacements?.(id) ?? 0]]);
+  const replaced = () =>
+    [...counts].some(([each, count]) => (each.replacements?.(id) ?? 0) > count);
+  const fetch = async (
+    file: (typeof listed)[number],
+    progress?: DownloadProgress,
+  ) => {
+    const { locator } = file;
+    if (replaced()) {
+      return undefined;
+    }
     try {
       await inbox.downloadAttachment(id, locator, { progress });
     } catch {
       return undefined;
     }
-    return inbox.holdAttachmentFile(id, locator);
+    return replaced() ? undefined : inbox.holdAttachmentFile(id, locator);
   };
   // Each file's first download, run once; `start` false gives the file up without downloading it.
   const firsts = new Map(
-    downloadable.map(({ locator }) => {
+    downloadable.map((file) => {
+      // A file already downloaded is the one to add, whatever the message lists later. Without a
+      // usable copy, as after the mailbox was renewed, the download waits for the Draft.
+      const own = inbox.holdAttachmentFile(id, file.locator);
       let pending = true;
       const first = (start: boolean, progress?: DownloadProgress) => {
         if (!pending) {
@@ -429,12 +444,15 @@ export async function forwardedAttachments(
         }
         pending = false;
         if (!start) {
+          own?.release();
           settle();
           return undefined;
         }
-        return fetch(locator, progress).finally(settle);
+        return (
+          own === undefined ? fetch(file, progress) : Promise.resolve(own)
+        ).finally(settle);
       };
-      return [locator, first] as const;
+      return [file.locator, first] as const;
     }),
   );
   // Without Try Again the Draft store cannot download, so every download finishes first.
@@ -480,9 +498,13 @@ export async function forwardedAttachments(
     // in its place, with no other file of the same name, type and size, it is not downloaded.
     const again = async (progress?: DownloadProgress) => {
       const current = inboxOf?.() ?? inbox;
+      counts.set(current, counts.get(current) ?? 0);
       const retained = current.retainMessage(id, 'hold');
       try {
         await current.readMessage(id);
+        if (replaced()) {
+          return downloaded(undefined);
+        }
         const alike = (current.messageAttachments(id) ?? []).filter(
           (each) =>
             each.name === name &&
@@ -495,7 +517,9 @@ export async function forwardedAttachments(
         await current
           .downloadAttachment(id, locator, { again: true, progress })
           .catch(() => undefined);
-        return downloaded(current.holdAttachmentFile(id, locator));
+        return downloaded(
+          replaced() ? undefined : current.holdAttachmentFile(id, locator),
+        );
       } finally {
         retained();
       }
@@ -594,6 +618,11 @@ export async function startResponse(
     state.address !== mailbox.address
   ) {
     return undefined;
+  }
+  // The files are unknown, for example after an invitation did not load: a forward would leave them
+  // out without saying so.
+  if (kind === 'forward' && document.attachments === undefined) {
+    throw new Error('The attachments of the message are not known.');
   }
   let response: ReturnType<typeof respond> | undefined = undefined;
   // Forwarded files stay on the device until the Draft took them, even if the reader closes.

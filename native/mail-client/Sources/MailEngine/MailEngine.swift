@@ -1,6 +1,7 @@
 import Foundation
 import MailContent
 import MailDomain
+import Synchronization
 
 // A missing attachment inventory cannot be forwarded as a confirmed empty list.
 typealias ReaderContent = (
@@ -24,9 +25,30 @@ struct CachedBody: Codable {
   var attachments: [ReceivedAttachment]?
   var calendar: String?
   var headers: ActionHeaders?
+  /// The files, while the invitation did not load. `attachments` is missing then, so that every
+  /// client that shares this copy reads the message again.
+  var listed: [ReceivedAttachment]?
+  var files: [ReceivedAttachment]? { attachments ?? listed }
+  /// The files of a Microsoft message. The React Native apps also list inline images that the text
+  /// does not show, below "0.0".
+  static func ordinary(_ files: [ReceivedAttachment]?) -> [ReceivedAttachment]? {
+    files?.filter { !$0.locator.hasPrefix("0.0.") }
+  }
+  /// The files of an earlier copy, while the message has files that cannot be listed. No reader
+  /// shows them. A later read that lists its files adds those that it missed.
+  var unconfirmed: [ReceivedAttachment]?
   /// Whether a Microsoft message was a draft when its body was read. It keeps its ID when it is
   /// edited and sent, so only a body that says false stays current.
   var draft: Bool?
+  /// Why the read that brought this copy stopped. It is not saved.
+  var interruption: MailboxFailure?
+  /// The read did not learn about an invitation, so `calendar` is an earlier one. It is not saved.
+  var keepsCalendar = false
+
+  private enum CodingKeys: CodingKey {
+    case version, id, text, html, excluded, images, attachments, calendar, headers, listed,
+      unconfirmed, draft
+  }
 
   static func read(_ mailbox: any MailboxStore, id: String, readOnly: Bool) async throws
     -> CachedBody?
@@ -41,8 +63,8 @@ struct CachedBody: Codable {
       let body = try? JSONDecoder().decode(CachedBody.self, from: Data(source.utf8)),
       body.version == 2, body.id == id, body.excluded != true
     else { return nil }
-    if let files = body.attachments {
-      guard files.count <= 500, Set(files.map(\.locator)).count == files.count,
+    if let files = body.files ?? body.unconfirmed {
+      guard Set(files.map(\.locator)).count == files.count,
         files.allSatisfy({
           $0.size >= 0 && $0.name == safeFilename($0.name)
             && $0.locator.wholeMatch(of: #/[0-9]+(\.[0-9]+)*/#) != nil
@@ -72,7 +94,7 @@ struct CachedBody: Codable {
       }
       return image
     }
-    body.isDraft = draft
+    body.came(fromHTML: html, text: text, draft: draft)
     return (body, complete)
   }
 }
@@ -108,19 +130,25 @@ struct BodyAdmission: Sendable {
       let saved = CachedBody.decode(
         try await (store as? any MailExportSource)?.exportBody(id: body.id), id: body.id)
       let stale = saved.map { $0.text != body.text || $0.html != body.html } ?? false
+      // Also a part can say which files there are, which this copy does not know.
+      let learned =
+        !stale && saved?.attachments == nil && body.files != nil && body.files != saved?.listed
       var body = body
       if var saved {
         // A part of the body must not take the place of a copy that can have the rest.
         if !whole || ahead {
-          if saved.draft == false { return true }
-          if saved.text == body.text, saved.html == body.html {
-            guard let files, files == saved.attachments?.isEmpty else { return true }
-            // Its files changed with the same text, so an offline Forward must not trust its list.
-            saved.attachments = body.attachments
-            if body.attachments != nil { saved.calendar = body.calendar }
-            saved.headers = body.headers
-            saved.draft = draft
+          if saved.draft == false, draft || !learned { return true }
+          if learned, !draft, saved.draft != true {
+            // Without `draft`, the rest can be a draft's, so it does not get these headers.
+            saved.listed = body.files
+            saved.unconfirmed = nil
             body = saved
+          } else if !stale, !learned {
+            // A draft's files change under the same text, so nothing of it goes beside this body,
+            // and an offline Forward must not trust its list.
+            let edited = saved.draft == true
+            let empty = CachedBody.ordinary(saved.files)?.isEmpty
+            guard let files, files == empty || files && edited else { return true }
           }
         }
       } else if !whole {
@@ -187,6 +215,24 @@ actor BodySaves {
 }
 
 extension ReaderBody {
+  /// Whether this text, on the screen while missing files are asked for again, stays instead of
+  /// the one that came: without the files, or when that one is empty or has only images, which may
+  /// not fit. A plain alternative that shows in their place counts as text, their descriptions do
+  /// not.
+  func stays(insteadOf next: ReaderBody, listed: Bool) -> Bool {
+    !isEmpty && !yields(to: next)
+      && (!listed || next.isEmpty
+        || (hasText || showsPlain && hasVisibleText(plainText)) && !next.hasText)
+  }
+  /// Whether Microsoft can have changed this text since, as it was a draft's or does not say.
+  package func yields(to next: ReaderBody) -> Bool { next.isDraft != nil && isDraft != false }
+  /// Whether the reader that shows this text stays when a retry could still not list the files.
+  package func outlasts(_ next: ReaderBody) -> Bool {
+    !yields(to: next) && (!isEmpty || next.isEmpty)
+  }
+  fileprivate var hasText: Bool { !preview.isEmpty && !onlyDescribes || plainStandsIn }
+  package var isEmpty: Bool { rich == nil && plainText.isEmpty }
+
   func naming(_ headers: ActionHeaders?) -> ReaderBody {
     guard let correspondence = headers?.correspondence else { return self }
     func names(_ key: String) -> [String] {
@@ -203,23 +249,41 @@ extension ReaderBody {
 
 extension MailboxWorker {
   public func reader(_ row: Row, in inbox: Inbox) async throws -> ReaderBody {
+    try await text(row, in: inbox).body
+  }
+
+  /// A message's text alone, and why the list of its files is missing. `shown` is on the
+  /// screen while that list is asked for again, and can stay with its preview.
+  func text(_ row: Row, in inbox: Inbox, keeping shown: ReaderBody? = nil) async throws
+    -> (body: ReaderBody, listFailure: MailboxFailure?)
+  {
     if imap != nil, let store = mailbox as? any IMAPBodyStore,
       try await !bodyAccess(row, in: inbox).cacheOnly
     {
       let id = try imapID(row, in: inbox)
       let source = try await store.source()
-      let body = try await BodyReads.shared.load(scope) {
+      let result = try await BodyReads.shared.load(scope) {
         let mime = try await MessageReader.read(id, from: source)
-        return try await mime.presentation().naming(mime.headers)
+        let listed = (try? mime.attachments()) != nil
+        return (
+          body: try await mime.presentation().naming(mime.headers),
+          listFailure: listed ? nil : MailboxFailure.unavailable
+        )
       }
       guard try await !bodyAccess(row, in: inbox).cacheOnly else {
         throw MailboxFailure.invalidated
       }
-      return body
+      return result
     }
-    let (body, _, _, _, headers) = try await content(row, in: inbox)
+    let (body, files, failure, _, headers) = try await content(
+      row, in: inbox, keeping: shown)
+    let listFailure = files == nil ? failure ?? .unavailable : nil
+    if let shown, shown.stays(insteadOf: body, listed: files != nil) {
+      adoptPreview(shown, of: row.message)
+      return (shown, listFailure)
+    }
     adoptPreview(body, of: row.message)
-    return body.naming(headers)
+    return (body.naming(headers), listFailure)
   }
 
   func cachedBody(_ id: String, readOnly: Bool = false) async throws -> CachedBody? {
@@ -228,9 +292,10 @@ extension MailboxWorker {
     }
   }
 
-  private func content(_ row: Row, in inbox: Inbox, actions: Bool = false) async throws
-    -> ReaderContent
-  {
+  private func content(
+    _ row: Row, in inbox: Inbox, actions: Bool = false, calendar shown: String? = nil,
+    keeping text: ReaderBody? = nil
+  ) async throws -> ReaderContent {
     try validate(row, in: inbox)
     let id = row.message.id
     guard graph == nil || GraphReader.valid(id) else { throw MailboxFailure.invalidated }
@@ -251,27 +316,39 @@ extension MailboxWorker {
     }
     let downloads = await reads.endedDownloads
     // An open that reads nothing more must fail, not show an empty message.
-    let cached = try await cachedBody(id) ?? (ahead?.blank == true ? nil : ahead?.body)
+    let copy = try await cachedBody(id) ?? (ahead?.blank == true ? nil : ahead?.body)
+    // The copy of a draft can be older than the text on the screen, so it does not answer a retry.
+    let cached = graph != nil && text != nil && copy?.draft != false ? nil : copy
     try Task.checkCancellation()
     try validate(row, in: inbox)
     let saved = try await cached?.presentation()
     try Task.checkCancellation()
     try validate(row, in: inbox)
     guard let graph else {
+      // An invitation that is known stays when this read cannot load it. The one on the screen can
+      // be newer than an incomplete copy, which a partial read does not replace.
+      let known = shown ?? cached?.calendar
       // A missing list means the provider has not finished resolving files.
       // Keep the text readable but prevent Forward from silently dropping them.
-      func content(_ body: ReaderBody, _ cache: CachedBody) -> ReaderContent {
-        (
-          body, cache.attachments ?? [], cache.attachments == nil ? .unavailable : nil,
-          cache.calendar, cache.headers
+      func content(_ body: ReaderBody, _ cache: CachedBody, keepsCalendar: Bool) -> ReaderContent {
+        let keeps = keepsCalendar || cache.attachments == nil && cache.calendar == nil
+        return (
+          body, cache.files, cache.attachments == nil ? .unavailable : nil,
+          keeps ? known : cache.calendar, cache.headers
         )
       }
-      let fallback = cached.flatMap { cache in saved.map { content($0.body, cache) } }
+      func refused(_ content: ReaderContent, _ failure: MailboxFailure?) -> ReaderContent {
+        guard content.1 == nil, failure == .authorizationRequired else { return content }
+        return (content.0, nil, failure, content.3, content.4)
+      }
+      let fallback = cached.flatMap { cache in
+        saved.map { content($0.body, cache, keepsCalendar: !$0.complete) }
+      }
       // Text-only entries can be read offline. Retry missing parts on newer
       // entries, and refresh legacy addressing before enabling responses.
       if let fallback {
         if cached?.headers == nil {
-          if !actions { return fallback }
+          if !actions, fallback.1 != nil { return fallback }
         } else if saved?.complete == true, !actions || cached?.headers?.correspondence != nil {
           return fallback
         }
@@ -297,19 +374,22 @@ extension MailboxWorker {
           guard let body, let shown, try await !bodyAccess(row, in: inbox).cacheOnly else {
             throw MailboxFailure.invalidated
           }
-          return content(shown, body)
+          return refused(
+            content(shown, body, keepsCalendar: body.keepsCalendar), body.interruption)
         } catch let failure as MailboxFailure {
           switch failure {
           case .unavailable, .authorizationRequired, .gmailLimit: break
+          // The text alone stays readable while the check below still admits its row.
+          case .invalidated where !actions: break
           default: throw failure
           }
           guard let fallback else { throw failure }
           try Task.checkCancellation()
           _ = try await bodyAccess(row, in: inbox)
-          return fallback
+          return refused(fallback, failure)
         }
       }
-      if let fallback, !actions { return fallback }
+      if let fallback, !actions, fallback.1 != nil { return fallback }
       guard imap == nil, let source = mailbox as? any GmailSource, !access.cacheOnly else {
         if let fallback { return fallback }
         throw MailboxFailure.unavailable
@@ -349,15 +429,22 @@ extension MailboxWorker {
         try Task.checkCancellation()
         _ = try await bodyAccess(row, in: inbox)
         guard let fallback else { throw error }
-        return fallback
+        return refused(fallback, failure)
       }
     }
     let access = try await bodyAccess(row, in: inbox)
     // Older v2 descriptors have only the MIME path. Refresh them before
     // offering a download so a replacement at that path cannot be opened.
-    let identified =
-      cached?.attachments?.allSatisfy { GraphReader.valid($0.providerID ?? "") } == true
-    let files = identified ? cached?.attachments : nil
+    let verified = [cached?.attachments, cached?.listed].map { listed in
+      let files = CachedBody.ordinary(listed)
+      return files?.allSatisfy { GraphReader.valid($0.providerID ?? "") } == true ? files : nil
+    }
+    let identified = verified[0] != nil && verified[0]?.count == cached?.attachments?.count
+    // A meeting without files is known to have none, while its invitation is not read yet.
+    let files = verified[0] ?? verified[1]
+    // The React Native apps leave out the calendar of a large meeting, and can have saved the one of
+    // an attached or inline file in its place. Only the provider tells them apart.
+    let calendar = identified ? cached?.calendar : nil
     let fallback = saved?.body
     let readable =
       fallback?.rich != nil || fallback?.plainText.isEmpty == false || files?.isEmpty == false
@@ -365,16 +452,40 @@ extension MailboxWorker {
     let complete = whole && cached?.draft == false
     let answerable = !actions || cached?.headers?.correspondence != nil
     if let fallback, readable, access.cacheOnly || complete && answerable {
-      return (fallback, files, nil, cached?.calendar, cached?.headers)
+      return (fallback, files, identified ? nil : .unavailable, calendar, cached?.headers)
     }
     guard !access.cacheOnly else { throw MailboxFailure.unavailable }
-    let result: ReaderContent
+    var result: ReaderContent
+    // What Microsoft answered, also when only an earlier text has something to show.
+    let answer = Mutex<CachedBody?>(nil)
+    /// Microsoft answered, but the text that it named instead of a draft's could not be shown.
+    struct Outdated: Error { let failure: MailboxFailure }
+    // What the answer to a retry says when it has nothing to show. The text on the screen stays with
+    // the files that it named, but what can be a draft's goes when the message shows another
+    // document. Images can change in the same one, so a sent draft goes too, and a text that does
+    // not say whether it was a draft's gets no headers of the sent message.
+    func retried(after failure: MailboxFailure) async throws -> ReaderContent? {
+      guard let text, let answer = answer.withLock({ $0 }) else { return nil }
+      let current = try await answer.presentation(placeholders: true).body
+      var nothing = ReaderBody(plainText: "", rich: nil)
+      let same = text.source != nil && text.source == current.source
+      if !same || text.isDraft == true && answer.draft == false {
+        nothing.isDraft = answer.draft
+      }
+      let yields = text.yields(to: nothing)
+      guard yields || answer.files != nil else { return nil }
+      return (
+        nothing, answer.files, failure, yields ? answer.calendar : answer.calendar ?? shown,
+        yields || text.isDraft == false ? answer.headers : nil
+      )
+    }
     do {
       result = try await BodyReads.shared.load(scope) { [read = ahead?.graph, refused] in
         if refused { throw MailboxFailure.authorizationRequired }
         let received = if let read { read } else { try await graph.message(id) }
         do {
           return try await graph.body(received, preserveCompleteBody: complete) { body, whole in
+            answer.withLock { $0 = body }
             guard let store = self.mailbox as? any WritableBodyStore else { return }
             var admission = access.admission
             do {
@@ -391,35 +502,57 @@ extension MailboxWorker {
           guard readable, let cached, cached.draft != false,
             cached.text != received.0.text || cached.html != received.0.html
           else { throw failure }
-          throw MailboxFailure.invalidated
+          throw Outdated(failure: failure)
         }
       }
+    } catch let outdated as Outdated {
+      guard let retried = try await retried(after: outdated.failure) else {
+        throw MailboxFailure.invalidated
+      }
+      _ = try await bodyAccess(row, in: inbox)
+      return retried
     } catch let failure as MailboxFailure
       where failure == .unavailable || failure == .authorizationRequired
     {
-      guard let fallback, readable else { throw failure }
+      guard let fallback, readable else {
+        guard let retried = try await retried(after: failure) else { throw failure }
+        _ = try await bodyAccess(row, in: inbox)
+        return retried
+      }
       _ = try await bodyAccess(row, in: inbox)
       if cached?.draft != false {
         // Another open can have saved the sent text meanwhile, or dropped the draft's without that.
         guard let current = try await cachedBody(id) else { throw failure }
-        if current.draft == false { return try await content(row, in: inbox, actions: actions) }
+        if current.draft == false {
+          return try await content(
+            row, in: inbox, actions: actions, calendar: shown, keeping: text)
+        }
       }
       // A whole copy from before `draft` was recorded is most likely of received mail, which
       // Forward must not refuse offline.
       let known = whole && answerable && cached?.draft == nil
-      return (fallback, files, known ? nil : failure, cached?.calendar, cached?.headers)
+      return (
+        fallback, answer.withLock { $0?.files } ?? files, known ? nil : failure, calendar,
+        cached?.headers
+      )
     }
     guard try await !bodyAccess(row, in: inbox).cacheOnly else {
       throw MailboxFailure.invalidated
     }
+    // The files that did not load are those of the saved copy, unless it can be a draft's: that is
+    // sent under the same ID, and can have other files with the same text.
+    if result.1 == nil, let files, cached?.draft == false { result.1 = files }
     return result
   }
 
   /// `actions` also asks the provider for the addressing of a response that an older saved body
-  /// lacks. Without it, a complete saved body opens at once.
+  /// lacks. Without it, a complete saved body opens at once. `shown` is the calendar of the
+  /// invitation on the screen, which stays if a Gmail read cannot load it. `text` is on the
+  /// screen while missing files are asked for again, and can stay with its preview, also when an
+  /// invitation comes.
   public func presentation(
-    _ row: Row, in inbox: Inbox, actions: Bool = true,
-    transfer: @escaping @Sendable () -> any RemoteImages
+    _ row: Row, in inbox: Inbox, actions: Bool = true, calendar shown: String? = nil,
+    keeping text: ReaderBody? = nil, transfer: @escaping @Sendable () -> any RemoteImages
   ) async throws -> MessageReader {
     let context = MessageReader.Context(
       worker: self, row: row, inbox: inbox, profile: owner.profile)
@@ -429,7 +562,9 @@ extension MailboxWorker {
       let id = try imapID(row, in: inbox)
       let source = try await store.source()
       return try await BodyReads.shared.load(scope) {
-        try await MessageReader.open(id, from: source, context: context, transfer: transfer) {
+        try await MessageReader.open(
+          id, from: source, context: context, keeping: text, transfer: transfer
+        ) {
           guard try await !self.bodyAccess(row, in: inbox).cacheOnly else {
             throw MailboxFailure.invalidated
           }
@@ -437,16 +572,18 @@ extension MailboxWorker {
       }
     }
     let (body, files, failure, calendar, headers) = try await content(
-      row, in: inbox, actions: actions)
+      row, in: inbox, actions: actions, calendar: shown, keeping: text)
     try validate(row, in: inbox)
-    adoptPreview(body, of: row.message)
-    return MessageReader(
-      body: body, sender: row.message.address, attachments: files,
+    let kept = text.flatMap { $0.stays(insteadOf: body, listed: files != nil) ? $0 : nil }
+    let reader = MessageReader(
+      body: kept ?? body, sender: row.message.address, attachments: files,
       attachmentFailure: failure, downloads: downloads(for: row, in: inbox), context: context,
       calendar: calendar, headers: headers, transfer: transfer
     ) {
       _ = try await self.bodyAccess(row, in: inbox)
     }
+    adoptPreview(kept ?? body, of: row.message)
+    return reader
   }
 
   func downloads(for row: Row, in inbox: Inbox) -> MessageReader.Downloads? {

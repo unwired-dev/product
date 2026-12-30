@@ -471,7 +471,14 @@ public actor SearchCoordinator {
   }
 
   public func reader(_ id: MailboxProjection.ID) async throws -> ReaderBody {
-    try await read(id) { try await $0.reader($1, in: $2) }
+    try await text(id).body
+  }
+
+  /// A message's text alone, and why the list of its files is missing.
+  package func text(_ id: MailboxProjection.ID, keeping shown: ReaderBody? = nil) async throws
+    -> (body: ReaderBody, listFailure: MailboxFailure?)
+  {
+    try await read(id) { try await $0.text($1, in: $2, keeping: shown) }
   }
 
   /// Whether this window is about to list `row` from a later change. It reads and publishes nothing:
@@ -510,7 +517,7 @@ public actor SearchCoordinator {
 
   package func presentation(
     _ id: MailboxProjection.ID, refreshing previous: MessageReader? = nil,
-    actions: Bool = true,
+    actions: Bool = true, calendar: String? = nil, keeping text: ReaderBody? = nil,
     transfer: @escaping @Sendable () -> any RemoteImages
   )
     async throws -> MessageReader
@@ -531,7 +538,9 @@ public actor SearchCoordinator {
       }
     }
     return try await read(id) { worker, row, inbox in
-      try await worker.presentation(row, in: inbox, actions: actions, transfer: transfer)
+      try await worker.presentation(
+        row, in: inbox, actions: actions, calendar: calendar, keeping: text,
+        transfer: transfer)
     }
   }
 
@@ -540,20 +549,24 @@ public actor SearchCoordinator {
     try await read(row) { worker, _, inbox in try await worker.companions(of: row, in: inbox) }
   }
 
-  /// The body of a message that `companions` read.
-  package func reader(_ row: MailboxProjection.Row) async throws -> ReaderBody {
-    try await read(row) { try await $0.reader($1, in: $2) }
+  /// The text of a message that `companions` read.
+  package func text(_ row: MailboxProjection.Row, keeping shown: ReaderBody? = nil) async throws
+    -> (body: ReaderBody, listFailure: MailboxFailure?)
+  {
+    try await read(row) { try await $0.text($1, in: $2, keeping: shown) }
   }
 
   /// Opens a message that `companions` read, or follows it to its row there.
   package func presentation(
     _ row: MailboxProjection.Row, refreshing previous: MessageReader? = nil,
-    actions: Bool = true,
+    actions: Bool = true, calendar: String? = nil, keeping text: ReaderBody? = nil,
     transfer: @escaping @Sendable () -> any RemoteImages
   ) async throws -> MessageReader {
     try await read(row) { worker, row, inbox in
       guard let previous else {
-        return try await worker.presentation(row, in: inbox, actions: actions, transfer: transfer)
+        return try await worker.presentation(
+          row, in: inbox, actions: actions, calendar: calendar, keeping: text,
+          transfer: transfer)
       }
       try await previous.follow(row, in: inbox)
       return previous

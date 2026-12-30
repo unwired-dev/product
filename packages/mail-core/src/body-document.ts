@@ -13,6 +13,15 @@ const InlineImageSchema = Schema.Struct({
   height: Schema.Int,
 });
 
+const AttachmentsSchema = Schema.Array(
+  Schema.Struct({
+    locator: Schema.String.check(Schema.isPattern(/^\d+(?:\.\d+)*$/u)),
+    name: Schema.String,
+    mimeType: Schema.String,
+    size: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  }),
+);
+
 // The decoded body kept in the Bounded Encrypted Body Cache. It names its message, so a cached
 // entry is never shown for another one. `html` is the original decoded alternative; sanitizing
 // changes only its presentation. `images` records MIME Inline Image resolution for an explicit
@@ -30,17 +39,18 @@ const BodyDocumentSchema = Schema.Struct({
     }),
   ),
   excluded: Schema.optionalKey(Schema.Literal(true)),
+  // A Microsoft message that was not a draft when these apps read it, so its ID never names another
+  // one. The Swift apps ignore this and keep their own `draft`, which also says that they need not
+  // look for an invitation again; a copy of these apps can lack one.
+  settled: Schema.optionalKey(Schema.Literal(true)),
   // Received attachment metadata, without bytes; absent in bodies cached before it was kept.
-  attachments: Schema.optionalKey(
-    Schema.Array(
-      Schema.Struct({
-        locator: Schema.String.check(Schema.isPattern(/^\d+(?:\.\d+)*$/u)),
-        name: Schema.String,
-        mimeType: Schema.String,
-        size: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-      }),
-    ),
-  ),
+  attachments: Schema.optionalKey(AttachmentsSchema),
+  // The files found while the invitation did not load, by these apps or the Swift apps. They join
+  // `attachments` once it does: these apps can miss a file that Swift recognizes.
+  listed: Schema.optionalKey(AttachmentsSchema),
+  // The files of an earlier copy, kept while the message has files that cannot be listed. They join
+  // `attachments` in the same way.
+  unconfirmed: Schema.optionalKey(AttachmentsSchema),
   // The decoded iCalendar text of a meeting invitation, for showing and responding to it.
   calendar: Schema.optionalKey(Schema.String),
   // The message's own addressing and threading headers, for Reply, Reply All and Forward, and its
@@ -65,6 +75,7 @@ export type BodyDocument = typeof BodyDocumentSchema.Type;
 export const decodeBodyDocument = Schema.decodeUnknownOption(
   Schema.fromJsonString(BodyDocumentSchema),
 );
+export const sameBody = Schema.toEquivalence(BodyDocumentSchema);
 export const encodeBodyDocument = Schema.encodeEffect(
   Schema.fromJsonString(BodyDocumentSchema),
 );

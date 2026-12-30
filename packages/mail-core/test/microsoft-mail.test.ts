@@ -1,4 +1,6 @@
 import { english } from '@private-email/localization';
+import { decodeBodyDocument } from '@private-email/mail-core/message-body';
+import * as Option from 'effect/Option';
 
 import type { GmailInboxState } from '../src/inbox-store.ts';
 
@@ -16,6 +18,7 @@ import {
   mailboxesOf,
   registrationScreen,
 } from '../src/registration.ts';
+import { forwardedAttachments } from '../src/responses.ts';
 import {
   createSyntheticGmail,
   syntheticConnections,
@@ -63,6 +66,9 @@ const deltaReply = (url: string, value: readonly unknown[] | undefined) =>
 
 const unavailableMetadata = (url: string, status: number) =>
   /\/attachments(?:\?|$)/u.test(url) ? { status, body: '{}' } : undefined;
+
+const unavailableMessage = (id: string) => (url: string) =>
+  url.includes(`/messages/${id}?`) ? { status: 503, body: '{}' } : undefined;
 
 const threadWithAttachments = () => {
   const graph = createSyntheticGraph({ pageSize: 1 });
@@ -167,6 +173,43 @@ const repeatingDelta = (
           body: JSON.stringify({ value: [], '@odata.nextLink': link }),
         };
   });
+
+// The MIME of message `id`, which alone holds its invitation, cannot be read.
+const unavailableInvitation = (id: string) => (url: string) =>
+  url.endsWith(`/messages/${id}/$value`)
+    ? { status: 503, body: '{}' }
+    : undefined;
+
+// Message `id` open from a copy saved without its inline images, which the next refresh loads.
+const openedWithoutImages = async (
+  graph: ReturnType<typeof createSyntheticGraph>,
+  id: string,
+  online: Parameters<typeof interceptGraph>[1] = () => undefined,
+) => {
+  const earlier = microsoftInbox(graph);
+  await earlier.load();
+  const release = earlier.retainMessage(id);
+  await earlier.readMessage(id);
+  release();
+  earlier.forget();
+  const { images: _, ...copy } = Option.getOrThrow(
+    decodeBodyDocument(graph.cachedBodies().get(id)),
+  );
+  graph.cachedBodies().set(id, JSON.stringify(copy));
+  let answer: Parameters<typeof interceptGraph>[1] = unavailableMessage(id);
+  const inbox = createInboxStore(
+    {
+      ...interceptGraph(graph, (url) => answer(url)),
+      openMessageBody: async () => ({ document: JSON.stringify(copy) }),
+    },
+    { provider: 'microsoft-graph' },
+  );
+  await inbox.load();
+  const close = inbox.retainMessage(id);
+  await inbox.readMessage(id);
+  answer = online;
+  return { inbox, close };
+};
 
 describe('reading Microsoft mail through Graph', () => {
   /* oxlint-disable vitest/max-expects -- Each journey proves one synchronization path end to end. */
@@ -894,6 +937,436 @@ describe('reading Microsoft mail through Graph', () => {
       } finally {
         vi.useRealTimers();
       }
+    },
+  );
+
+  const html = '<p>Hi</p><img src="cid:logo">';
+  it.each([
+    { saved: 'no copy', copy: () => null },
+    {
+      saved: 'a copy without a list',
+      copy: (id: string) => JSON.stringify({ version: 2, id, html }),
+    },
+    {
+      saved: 'a copy with a complete list',
+      copy: (id: string) =>
+        JSON.stringify({ version: 2, id, html, attachments: [] }),
+    },
+    {
+      saved: 'a copy with an image that its draft can have had',
+      copy: (id: string) =>
+        JSON.stringify({
+          version: 2,
+          id,
+          html,
+          listed: [],
+          images: { admitted: [], refused: ['logo'] },
+        }),
+    },
+  ])(
+    'keeps that a message has no files when the metadata of its inline image does not load, with $saved',
+    async ({ copy }) => {
+      expect.hasAssertions();
+      const graph = createSyntheticGraph();
+      const id = graph.deliver({
+        body: { contentType: 'html', content: html },
+        attachments: [
+          {
+            name: 'logo.png',
+            contentType: 'image/png',
+            bytes: [1],
+            isInline: true,
+            contentId: 'logo',
+          },
+        ],
+      });
+      const native = interceptGraph(graph, (url) =>
+        unavailableMetadata(url, 503),
+      );
+      const inbox = createInboxStore(
+        { ...native, openMessageBody: async () => ({ document: copy(id) }) },
+        { provider: 'microsoft-graph' },
+      );
+      await inbox.load();
+      const close = inbox.retainMessage(id);
+      await inbox.readMessage(id);
+      // The Swift apps show no notice for `listed`, and the next open still reads the image.
+      const saved = Option.getOrThrow(
+        decodeBodyDocument(graph.cachedBodies().get(id)),
+      );
+      const { attachments, listed, images } = saved;
+      expect({ attachments, listed, images }).toStrictEqual({
+        attachments: undefined,
+        listed: [],
+        images: undefined,
+      });
+      close();
+      inbox.forget();
+    },
+  );
+
+  it.each([
+    { metadata: 'loads', status: 200, key: 'attachments' },
+    { metadata: 'does not load', status: 503, key: 'listed' },
+  ])(
+    'drops a file that was removed from a draft before it was sent, when the metadata $metadata',
+    async ({ status, key }) => {
+      expect.hasAssertions();
+      const graph = createSyntheticGraph();
+      const id = graph.deliver({
+        body: { contentType: 'html', content: html },
+        attachments: [
+          {
+            name: 'logo.png',
+            contentType: 'image/png',
+            bytes: [1],
+            isInline: true,
+            contentId: 'logo',
+          },
+        ],
+      });
+      const native = interceptGraph(graph, (url) =>
+        // oxlint-disable-next-line vitest/no-conditional-in-test -- One case refuses the metadata.
+        status === 200 ? undefined : unavailableMetadata(url, status),
+      );
+      const document = JSON.stringify({
+        version: 2,
+        id,
+        html,
+        listed: [
+          {
+            locator: '0.1',
+            name: 'plan.pdf',
+            mimeType: 'application/pdf',
+            size: 3,
+          },
+        ],
+      });
+      const inbox = createInboxStore(
+        { ...native, openMessageBody: async () => ({ document }) },
+        { provider: 'microsoft-graph' },
+      );
+      await inbox.load();
+      const close = inbox.retainMessage(id);
+      await inbox.readMessage(id);
+      const { attachments, listed } = Option.getOrThrow(
+        decodeBodyDocument(graph.cachedBodies().get(id)),
+      );
+      expect({ attachments, listed }).toStrictEqual({
+        attachments: undefined,
+        listed: undefined,
+        [key]: [],
+      });
+      close();
+      inbox.forget();
+    },
+  );
+
+  it.each([{ status: 200 }, { status: 503 }])(
+    'does not put the recipients of a sent message beside the text of its draft, with status $status for the metadata',
+    async ({ status }) => {
+      expect.hasAssertions();
+      const graph = createSyntheticGraph();
+      const id = graph.deliver({
+        body: { contentType: 'html', content: html },
+        attachments: [
+          {
+            name: 'logo.png',
+            contentType: 'image/png',
+            bytes: [1],
+            isInline: true,
+            contentId: 'logo',
+          },
+        ],
+      });
+      const native = interceptGraph(graph, (url) =>
+        // oxlint-disable-next-line vitest/no-conditional-in-test -- One case refuses the metadata.
+        status === 200 ? undefined : unavailableMetadata(url, status),
+      );
+      const document = JSON.stringify({
+        version: 2,
+        id,
+        html: `<p>Unsent</p>${html}`,
+        attachments: [],
+        headers: { to: 'Alice <alice@example.invalid>' },
+      });
+      const inbox = createInboxStore(
+        { ...native, openMessageBody: async () => ({ document }) },
+        { provider: 'microsoft-graph' },
+      );
+      await inbox.load();
+      const close = inbox.retainMessage(id);
+      await inbox.readMessage(id);
+      const saved = Option.getOrThrow(
+        decodeBodyDocument(graph.cachedBodies().get(id)),
+      );
+      expect(saved.headers?.to).toContain('casey@example.invalid');
+      expect(saved.html).toBe(html);
+      close();
+      inbox.forget();
+    },
+  );
+
+  it.each([{ status: 200 }, { status: 503 }])(
+    'does not put the recipients of a sent message beside the invitation of its draft, with status $status for the metadata',
+    async ({ status }) => {
+      expect.hasAssertions();
+      const graph = createSyntheticGraph();
+      const id = graph.deliver({
+        body: { contentType: 'html', content: html },
+        attachments: [
+          {
+            name: 'logo.png',
+            contentType: 'image/png',
+            bytes: [1],
+            isInline: true,
+            contentId: 'logo',
+          },
+        ],
+      });
+      const native = interceptGraph(graph, (url) =>
+        // oxlint-disable-next-line vitest/no-conditional-in-test -- One case refuses the metadata.
+        status === 200 ? undefined : unavailableMetadata(url, status),
+      );
+      const document = JSON.stringify({
+        version: 2,
+        id,
+        html,
+        calendar: 'BEGIN:VCALENDAR\r\nEND:VCALENDAR',
+        attachments: [],
+        headers: { to: 'Alice <alice@example.invalid>' },
+      });
+      const inbox = createInboxStore(
+        { ...native, openMessageBody: async () => ({ document }) },
+        { provider: 'microsoft-graph' },
+      );
+      await inbox.load();
+      const close = inbox.retainMessage(id);
+      await inbox.readMessage(id);
+      const saved = Option.getOrThrow(
+        decodeBodyDocument(graph.cachedBodies().get(id)),
+      );
+      expect(saved.headers?.to).toContain('casey@example.invalid');
+      expect(saved.calendar).toBeUndefined();
+      close();
+      inbox.forget();
+    },
+  );
+
+  it('closes the draft in every reader when a refresh finds the sent message', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph();
+    const id = graph.deliver({
+      body: {
+        contentType: 'html',
+        content: '<p>Sent</p><img src="https://sent.example/a">',
+      },
+    });
+    let answer: Parameters<typeof interceptGraph>[1] = unavailableMessage(id);
+    const draft = JSON.stringify({
+      version: 2,
+      id,
+      html: '<p>Unsent</p><img src="https://draft.example/a">',
+    });
+    let saved = () => draft;
+    const inbox = createInboxStore(
+      {
+        ...interceptGraph(graph, (url) => answer(url)),
+        openMessageBody: async () => ({ document: saved() }),
+      },
+      { provider: 'microsoft-graph' },
+    );
+    const [first, second] = [Symbol('first'), Symbol('second')];
+    const body = (reader: symbol) =>
+      JSON.stringify(inbox.messageBody(id, reader));
+    await inbox.load();
+    const closeFirst = inbox.retainMessage(id, first);
+    await inbox.readMessage(id);
+    expect(body(first)).toContain('draft.example');
+
+    answer = () => undefined;
+    const refresh = inbox.readMessage(id, { refresh: true });
+    const closeSecond = inbox.retainMessage(id, second);
+    await refresh;
+    const sent = graph.cachedBodies().get(id)!;
+    expect(sent).toContain('sent.example');
+    expect([body(first), body(second)]).toStrictEqual([
+      '{"kind":"unavailable","reason":"download"}',
+      '{"kind":"unavailable","reason":"download"}',
+    ]);
+
+    saved = () => sent;
+    await inbox.readMessage(id);
+    expect(body(first)).toContain('sent.example');
+    expect(body(second)).toContain('sent.example');
+    closeFirst();
+    closeSecond();
+    inbox.forget();
+  });
+
+  it.each([
+    {
+      sent: 'a file of the same name',
+      name: 'notes.txt',
+      downloaded: 1,
+      body: 'ready',
+      added: 'received',
+    },
+    {
+      sent: 'another file',
+      name: 'private.txt',
+      downloaded: 1,
+      body: 'unavailable',
+      added: 'received',
+    },
+    {
+      sent: 'another file before a download',
+      name: 'private.txt',
+      downloaded: 0,
+      body: 'unavailable',
+      added: 'unavailable',
+    },
+    {
+      sent: 'a file of the same name before a download',
+      name: 'notes.txt',
+      downloaded: 0,
+      body: 'ready',
+      added: 'unavailable',
+    },
+  ])(
+    'forwards no other file of a draft sent with $sent, and keeps no download',
+    async ({ name, downloaded, body, added }) => {
+      expect.hasAssertions();
+      const graph = createSyntheticGraph();
+      const notes = { name: 'notes.txt', contentType: 'text/plain' };
+      const id = graph.deliver({
+        isDraft: true,
+        body: {
+          contentType: 'html',
+          content: '<p>Same</p><img src="cid:logo">',
+        },
+        attachments: [{ ...notes, bytes: [65] }],
+      });
+      const { inbox, close } = await openedWithoutImages(graph, id);
+      const files = inbox.messageAttachments(id)!.slice(0, downloaded);
+      for (const { locator } of files) {
+        await inbox.downloadAttachment(id, locator);
+      }
+      expect(graph.savedFiles.size).toBe(downloaded);
+      const forward = await forwardedAttachments(inbox, {
+        mailbox: 'mailbox',
+        id,
+        keep: true,
+      });
+
+      graph.sendDraft(id, { attachments: [{ ...notes, name, bytes: [66] }] });
+      await inbox.readMessage(id, { refresh: true });
+      expect(inbox.messageBody(id)?.kind).toBe(body);
+      await inbox.readMessage(id);
+      expect(inbox.messageAttachments(id)).toMatchObject([
+        { name, state: { kind: 'available' } },
+      ]);
+      const imported = await forward.files[0]!.download!();
+      expect(imported.source.kind).toBe(added);
+      expect(
+        [...graph.savedFiles.values()].map((file) => [...file.bytes]),
+      ).toStrictEqual(files.map(() => [65]));
+      const again = await forward.files[0]!.download!();
+      expect(again.source.kind).toBe('unavailable');
+      imported.release();
+      forward.release();
+      expect(graph.savedFiles.size).toBe(0);
+      close();
+      inbox.forget();
+    },
+  );
+
+  it('keeps a download and the invitation when only the images of a received message load later', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph();
+    const id = graph.deliver({
+      body: { contentType: 'html', content: '<p>Text</p><img src="cid:logo">' },
+      calendar: 'BEGIN:VCALENDAR\r\nEND:VCALENDAR',
+      attachments: [
+        { name: 'notes.txt', contentType: 'text/plain', bytes: [65] },
+      ],
+    });
+    const { inbox, close } = await openedWithoutImages(
+      graph,
+      id,
+      unavailableInvitation(id),
+    );
+    await inbox.downloadAttachment(
+      id,
+      inbox.messageAttachments(id)![0]!.locator,
+    );
+    await inbox.readMessage(id, { refresh: true });
+    expect(
+      Option.getOrThrow(decodeBodyDocument(graph.cachedBodies().get(id))),
+    ).toMatchObject({
+      calendar: 'BEGIN:VCALENDAR\r\nEND:VCALENDAR',
+      images: { admitted: [] },
+    });
+    expect(inbox.messageAttachments(id)?.[0]?.state.kind).toBe('downloaded');
+    close();
+    inbox.forget();
+  });
+
+  it.each([
+    { saved: 'no copy', copy: () => null },
+    {
+      saved: 'a copy without a list',
+      copy: (id: string) => JSON.stringify({ version: 2, id, html }),
+    },
+    {
+      saved: 'a complete copy of an earlier invitation',
+      copy: (id: string) =>
+        JSON.stringify({
+          version: 2,
+          id,
+          html,
+          attachments: [],
+          calendar: 'BEGIN:VCALENDAR\r\nEND:VCALENDAR',
+        }),
+    },
+  ])(
+    'does not read the MIME of a meeting while the sizes of its images are unknown, with $saved',
+    async ({ copy }) => {
+      expect.hasAssertions();
+      const graph = createSyntheticGraph();
+      const id = graph.deliver({
+        body: { contentType: 'html', content: html },
+        calendar: 'BEGIN:VCALENDAR\r\nEND:VCALENDAR',
+        attachments: [
+          {
+            name: 'logo.png',
+            contentType: 'image/png',
+            bytes: Array.from({ length: 5 * 1024 * 1024 }, () => 1),
+            isInline: true,
+            contentId: 'logo',
+          },
+        ],
+      });
+      const urls: string[] = [];
+      const native = interceptGraph(graph, (url) => {
+        urls.push(url);
+        return unavailableMetadata(url, 503);
+      });
+      const inbox = createInboxStore(
+        { ...native, openMessageBody: async () => ({ document: copy(id) }) },
+        { provider: 'microsoft-graph' },
+      );
+      await inbox.load();
+      const close = inbox.retainMessage(id);
+      await inbox.readMessage(id);
+      expect(urls.some((url) => url.includes('/attachments'))).toBe(true);
+      expect(urls.filter((url) => url.includes('$value'))).toStrictEqual([]);
+      const saved = Option.getOrThrow(
+        decodeBodyDocument(graph.cachedBodies().get(id)),
+      );
+      expect(saved.listed).toStrictEqual([]);
+      close();
+      inbox.forget();
     },
   );
 

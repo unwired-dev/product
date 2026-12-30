@@ -4,7 +4,13 @@ import type { TurboModule } from 'react-native';
 import { createInboxStore } from '@private-email/mail-core/inbox-store';
 import { createRemoteContentSettings } from '@private-email/mail-core/remote-content';
 import { createSyntheticGmail } from '@private-email/mail-core/testing/gmail-mailbox';
-import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+} from '@testing-library/react-native';
 import * as Schema from 'effect/Schema';
 import {
   DeviceEventEmitter,
@@ -16,7 +22,10 @@ import {
 import { MessageBody, ReaderScrollView } from '../src/message-body.tsx';
 import { MessagePrintScope } from '../src/message-print.tsx';
 import { setMessageZoom } from '../src/reading.ts';
-import { RemoteContentContext } from '../src/remote-content.tsx';
+import {
+  RemoteContentContext,
+  useRemoteImages,
+} from '../src/remote-content.tsx';
 
 // A 1×1 PNG served by the controlled image server.
 const photo =
@@ -382,6 +391,43 @@ describe('remote message content in the reader', () => {
     } finally {
       await app.unmount();
     }
+  });
+
+  it('requires Load Images again after the body closed and another one came', async () => {
+    expect.hasAssertions();
+    let kind = 'ready';
+    let notify: () => void = () => undefined;
+    const inbox = {
+      subscribe: (listener: () => void) => {
+        notify = listener;
+        return () => undefined;
+      },
+      messageBody: () => ({ kind }),
+      loadRemoteImages: async () => undefined,
+      forgetRemoteImages: () => undefined,
+    };
+    const show = async (next: string) =>
+      act(() => {
+        kind = next;
+        notify();
+      });
+    const reader = Symbol('reader');
+    const images = await renderHook(() =>
+      useRemoteImages({
+        inbox,
+        id: 'draft',
+        reader,
+        connection: undefined,
+        current: () => true,
+      }),
+    );
+    await act(() => {
+      images.result.current.handleLoadImages?.();
+    });
+    expect(images.result.current.handleLoadImages).toBeUndefined();
+    await show('unavailable');
+    await show('ready');
+    expect(images.result.current.handleLoadImages).toBeDefined();
   });
 
   it('requires Load Images again after another Inbox shows the same Gmail ID', async () => {

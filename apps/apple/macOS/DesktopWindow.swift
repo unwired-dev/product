@@ -601,7 +601,7 @@ import SwiftUI
   }
 
   private func printMessage(exporting: Bool = false) {
-    guard allows(.print), let inbox, let (id, html) = inbox.printPage else { return }
+    guard allows(.print), let inbox, let (id, html, isCurrent) = inbox.printPage else { return }
     let job = MessagePrint()
     printing = job
     job.start(
@@ -610,7 +610,7 @@ import SwiftUI
         guard let self else { return false }
         // An export saves the message it was asked for, even after another one opens.
         return self.inbox === inbox && self.mail === MacRuntime.shared.mail
-          && (exporting || inbox.printPage?.0 == id)
+          && (exporting || inbox.printPage?.0 == id) && isCurrent()
       }, finish: { [weak self] in self?.printing = nil })
   }
 }

@@ -57,6 +57,9 @@ separately.
   card says **Not sent**, names the removed address and offers no buttons:
   Unwired never sends the response from another mailbox
   ([#1868](https://github.com/unwired-dev/product/issues/1868)).
+- In the Swift apps, a response that has not left yet is not sent when the
+  message's files load meanwhile and show another meeting, or that this one
+  changed or is cancelled. The card then shows the new invitation from the start.
 - When Gmail may have sent the response but did not confirm it, the card says
   **Delivery unknown** and never sends it again on its own. **Check Again** looks
   for the message in Gmail's Sent; **Respond Again…** asks first, because a second
@@ -176,6 +179,10 @@ through the Gmail journey above, sent directly through the owning connection.
   ([#3428](https://github.com/unwired-dev/product/issues/3428)). A meeting
   message whose attachments exceed 4 MiB, or whose MIME holds no calendar part
   that fits, opens without a card. A calendar attached as an ordinary file is read as for Gmail.
+  The React Native apps can save such a file's calendar for a meeting message above the limit.
+  So the Swift apps show the calendar of a copy that lists files without Graph attachment IDs
+  only after Graph confirms it. When a read of a message succeeds but its calendar or its list
+  of files does not, the message opens without a card.
 - Exchange names a meeting's time zone by its Windows ID, such as `Pacific
   Standard Time`; the card reads it as the matching IANA zone from CLDR's
   `windowsZones.xml`, as for any invitation that names one.

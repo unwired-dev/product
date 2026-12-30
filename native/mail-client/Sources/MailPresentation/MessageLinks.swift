@@ -188,6 +188,8 @@ extension EnvironmentValues {
   #endif
   @ObservationIgnored private(set) var choosing: Task<Void, Never>?
   @ObservationIgnored private var pointing: Task<Void, Never>?
+  /// The link under the pointer, also before its destination is known.
+  @ObservationIgnored private var hovered: Int?
   /// How often the message left the screen. A link chosen before must not open once it is back.
   private var departures = 0
   /// How long a chosen link may take, with every wait and check. It must not open later.
@@ -206,7 +208,7 @@ extension EnvironmentValues {
   // One reader can replace its document, when the images shown together leave more or less room.
   private func shows(_ rich: ReaderBody.Rich, of reader: MessageReader) -> Bool {
     guard let message, message.visible, !message.fallback else { return false }
-    return message.presentation === reader && message.body?.rich?.document == rich.document
+    return message.presentation === reader && message.body?.rich?.matches(rich) == true
   }
 
   /// `images` are the remote images that the document shows.
@@ -311,18 +313,37 @@ extension EnvironmentValues {
 
   public func point(at index: Int?, in rich: ReaderBody.Rich) {
     pointing?.cancel()
+    hovered = index
     if pointed != nil { pointed = nil }
     guard let index else { return }
+    // The web view can still hold the links from before a read that changed only where they lead.
+    let current = message?.body?.rich
+    let rich = current?.document == rich.document ? current ?? rich : rich
     pointing = Task {
       let destination = await inspect(index, in: rich)?.destination
       if !Task.isCancelled { pointed = destination }
     }
   }
 
+  /// Call before the reader changes. The pointer can stay over a link of the same document.
+  func replace(_ rich: ReaderBody.Rich, with next: ReaderBody.Rich?) {
+    guard next?.matches(rich) != true else { return }
+    let kept = next?.document == rich.document ? hovered : nil
+    point(at: nil, in: rich)
+    hovered = kept
+  }
+
+  /// Names the destination again once another reader shows the message.
+  func pointAgain() {
+    guard pointed == nil, let hovered, let rich = message?.body?.rich else { return }
+    point(at: hovered, in: rich)
+  }
+
   func clear() {
     departures += 1
     choosing?.cancel()
     pointing?.cancel()
+    hovered = nil
     pointed = nil
     link = nil
   }

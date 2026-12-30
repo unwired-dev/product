@@ -10,7 +10,10 @@ extension GraphReader {
     struct Header: Decodable { let name, value: String }
     var html: String? { body.contentType == "html" ? body.content : nil }
     var text: String? { body.contentType == "html" ? nil : body.content }
-    let hasAttachments, isDraft: Bool?
+    let hasAttachments: Bool?
+    private let isDraft: Bool?
+    /// Only an answer that says so is a sent message, whose text no longer changes.
+    var draft: Bool { isDraft ?? true }
     let type, internetMessageId: String?
     let internetMessageHeaders: [Header]?
     enum CodingKeys: String, CodingKey {
@@ -117,7 +120,8 @@ extension GraphReader {
       || message.type?.hasPrefix("#microsoft.graph.eventMessage") == true
     let body = CachedBody(
       version: 2, id: id, text: message.text, html: message.html, excluded: nil, images: nil,
-      attachments: partial ? nil : [], calendar: nil, headers: headers, draft: message.isDraft)
+      attachments: partial ? nil : [], calendar: nil, headers: headers,
+      listed: partial && message.hasAttachments == false ? [] : nil, draft: message.draft)
     return (body, read)
   }
 
@@ -166,11 +170,13 @@ extension GraphReader {
         .authorizationRequired
       { calendarFailed = true }
     }
-    let listed = failure == nil
+    let loaded = failure == nil
+    // Graph counts only ordinary files here, so a message with none keeps its empty list.
+    let listed = loaded || message.hasAttachments == false
     var images = [String: ReaderImage]()
     var resolved = CachedBody.Images()
     var budget = ImageBudget(), remaining = 20 * 1024 * 1024
-    for cid in references where listed {
+    for cid in references where loaded {
       let matches = metadata.filter { $0.contentId == cid }
       guard matches.count == 1, let file = matches.first, file.isInline == true,
         file.size <= min(remaining, 5 * 1024 * 1024),
@@ -199,17 +205,18 @@ extension GraphReader {
     var rendered =
       images.isEmpty
       ? fallback : try await readerBody(html: html, text: text) { images[$0] }
-    rendered.isDraft = message.isDraft
+    rendered.came(fromHTML: html, text: text, draft: message.draft)
     let attachments = metadata.filter { $0.isInline != true }.enumerated().map { $1.descriptor($0) }
     let empty = rendered.plainText.isEmpty && rendered.rich == nil && attachments.isEmpty
     let whole = failure == nil && !calendarFailed && !empty
     try await save(
       CachedBody(
-        version: 2, id: id, text: text, html: html, excluded: nil, images: resolved,
+        version: 2, id: id, text: text, html: html, excluded: nil,
+        images: failure == nil ? resolved : nil,
         attachments: whole ? attachments : nil, calendar: calendar, headers: headers,
-        draft: message.isDraft), whole)
+        listed: listed && !whole ? attachments : nil, draft: message.draft), whole)
     // Nothing to show, but the text of a draft that was saved before is gone.
     if empty { throw failure ?? MailboxFailure.unavailable }
-    return (rendered, attachments, failure, calendar, headers)
+    return (rendered, listed ? attachments : nil, failure, calendar, headers)
   }
 }

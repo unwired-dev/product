@@ -6,6 +6,7 @@ import SwiftUI
 struct ThreadMessageView<Document: View>: View {
   let render: (ReaderBody.Rich, Binding<Bool>) -> Document
   let model: InboxModel
+  let connection: InboxConnection?
   @Bindable var message: ThreadMessage
   let compact: Bool
   /// Whether the message comes first, below the subject. On iPad and Mac a line then follows its
@@ -30,6 +31,8 @@ struct ThreadMessageView<Document: View>: View {
     @Environment(MobileScene.self) private var mobile: MobileScene?
     private var metadataSpacing: CGFloat { compact ? 2 : 4 }
     private let bodyInset: CGFloat = 18
+    private let noticeInset: CGFloat = 18
+    private let noticeGap: CGFloat = 16
     private var caption: Font { .footnote }
     private var sender: Font { compact ? .body : .subheadline }
     // Above and below the header. A Thread's first header sits closer to the subject.
@@ -43,6 +46,8 @@ struct ThreadMessageView<Document: View>: View {
   #else
     private let metadataSpacing: CGFloat = 2
     private let bodyInset: CGFloat = 16
+    private let noticeInset: CGFloat = 12
+    private let noticeGap: CGFloat = 12
     private var caption: Font { .subheadline }
     private var sender: Font { .body }
     private var headerInsets: (top: CGFloat, bottom: CGFloat) {
@@ -56,11 +61,17 @@ struct ThreadMessageView<Document: View>: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
-      #if os(iOS)
-        if promptLeads {
-          imagePrompt.padding(.horizontal, -16).padding(.top, 12).padding(.bottom, 22)
+      if compact {
+        RowsAboveText(apart: true, hold: hold) {
+          if message.attachmentFailure != nil || promptLeads {
+            VStack(spacing: MailSpacing.s) {
+              attachmentNotice
+              if promptLeads { imagePrompt }
+            }
+            .padding(.horizontal, -16).padding(.top, 12).padding(.bottom, 22)
+          }
         }
-      #endif
+      }
       header
       if !compact && leads {
         colors.rule.frame(height: 1).padding(.bottom, bodyInset)
@@ -89,28 +100,54 @@ struct ThreadMessageView<Document: View>: View {
     }
     .onChange(of: message.fallback) { model.followFallback(of: message) }
     .onChange(of: model.remoteImages(for: message)) { model.follow($1) }
+    // The notice is gone once the files load, so a message on the screen says so.
+    .onChange(of: message.loadingAttachments) {
+      guard message.visible, message.body != nil else { return }
+      let key =
+        $1 ? "listLoading" : message.attachmentFailure == nil ? "listLoaded" : "listFailed"
+      AccessibilityNotification.Announcement(catalog.text("attachment." + key)).post()
+    }
     .modifier(LinkDetails(choice: message.links, catalog: catalog))
+  }
+
+  private func hold(_ distance: CGFloat) { message.viewport.hold?(distance) }
+
+  @ViewBuilder private var attachmentNotice: some View {
+    if let failure = model.attachmentFailure(of: message) {
+      AttachmentNotice(
+        model: model, connection: connection, message: message, failure: failure,
+        compact: compact, catalog: catalog)
+    }
   }
 
   private func content(of message: ThreadMessage) -> some View {
     VStack(alignment: .leading, spacing: 0) {
       if let body = message.body {
-        #if os(iOS)
-          VStack(alignment: .leading, spacing: compact ? 10 : 20) {
-            if opened, let reader = message.presentation, reader.invitation != nil, let mobile,
-              let mailbox = mobile.readerMailbox
-            {
-              MobileInvitation(reader: reader, scene: mobile, mailbox: mailbox, compact: compact)
-                .id(ObjectIdentifier(reader))
-            }
-            if !promptLeads { imagePrompt }
-            text(body)
+        RowsAboveText(apart: false, hold: hold) {
+          if !compact {
+            attachmentNotice
+              .padding(.top, leads ? noticeInset - bodyInset : 0).padding(.bottom, noticeGap)
           }
+          #if os(iOS)
+            Group {
+              if opened, let reader = message.presentation, reader.invitation != nil, let mobile,
+                let mailbox = mobile.readerMailbox
+              {
+                MobileInvitation(reader: reader, scene: mobile, mailbox: mailbox, compact: compact)
+                  .id(reader.invitation).id(message.id)
+              }
+              if !promptLeads { imagePrompt }
+            }
+            .padding(.bottom, compact ? 10 : 20)
+          #endif
+        }
+        #if os(iOS)
+          text(body)
         #else
           if opened {
             MessageSummary(model: model, id: content.id, colors: colors, catalog: catalog)
           }
-          imagePrompt.padding(.bottom, 16)
+          RowsAboveText(apart: false, hold: hold) { imagePrompt.padding(.bottom, 16) }
           text(body)
         #endif
       } else if message.failed {
@@ -229,6 +266,13 @@ struct ThreadMessageView<Document: View>: View {
           .lineHeight(.multiple(factor: compact ? 22 / 17 : 25 / 17))
         #endif
         .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
+        .onGeometryChange(for: Bool.self) {
+          let top = $0.bounds(of: .scrollView(axis: .vertical))?.minY ?? 0
+          return top > 0 && top < $0.size.height
+        } action: {
+          message.textCrossesTop = $0
+          model.scrolled(message)
+        }
     }
   }
 
@@ -261,10 +305,8 @@ struct ThreadMessageView<Document: View>: View {
       }
   }
 
-  #if os(iOS)
-    // On iPhone the open message asks above its header.
-    private var promptLeads: Bool { compact && opened && model.asksForImages(message) }
-  #endif
+  // On iPhone the open message asks above its header.
+  private var promptLeads: Bool { compact && opened && model.asksForImages(message) }
 
   // Ask explains what loading reveals before it offers to load.
   @ViewBuilder private var imagePrompt: some View {
@@ -308,20 +350,136 @@ struct ThreadMessageView<Document: View>: View {
   }
 }
 
-#if os(iOS)
-  /// The approved banner capsule is 28pt tall, or 32pt on iPad. Its touch target stays 44pt.
-  private struct BannerButton: ButtonStyle {
-    let compact: Bool
-    let colors: MailColors
+/// How tall the rows above a text are, and whether the screen starts below their top.
+private nonisolated struct RowsPlace: Equatable {
+  let height: CGFloat
+  let above: Bool
+}
 
-    func makeBody(configuration: Configuration) -> some View {
-      configuration.label
-        .foregroundStyle(colors.primary)
-        .padding(.horizontal, compact ? 12 : 13.8).padding(.vertical, 4)
-        .frame(minHeight: compact ? 28 : 32)
-        .background(colors.track, in: .capsule)
-        .opacity(configuration.isPressed ? 0.6 : 1)
-        .touchTarget(height: compact ? 28 : 32)
+/// Rows that come and go above a message's text. They move it only while they are on the screen
+/// themselves. The body's place already follows those `apart` from it, above the header.
+struct RowsAboveText<Rows: View>: View {
+  let apart: Bool
+  let hold: (CGFloat) -> Void
+  @ViewBuilder let rows: Rows
+
+  var body: some View {
+    VStack(spacing: 0) { rows }
+      .onGeometryChange(for: RowsPlace.self) {
+        let screen = $0.bounds(of: .scrollView(axis: .vertical)) ?? .zero
+        return RowsPlace(height: $0.size.height, above: screen.minY > 0)
+      } action: { old, new in
+        let change = new.height - old.height
+        if old.above != apart { hold(apart ? -change : change) }
+      }
+  }
+}
+
+/// Says that a message's files could not be listed, and offers what can load them.
+private struct AttachmentNotice: View {
+  let model: InboxModel
+  let connection: InboxConnection?
+  let message: ThreadMessage
+  let failure: MailboxFailure
+  let compact: Bool
+  let catalog: InterfaceCatalog
+  @Environment(\.colorScheme) private var scheme
+  @ScaledMetric(relativeTo: .footnote) private var scaledLine = 13.0
+  private var titleLine: Double { small ? scaledLine : scaledLine * 1.15 }
+  #if os(iOS)
+    @Environment(MobileScene.self) private var mobile: MobileScene?
+    private var small: Bool { compact }
+    private var font: Font { compact ? .footnote : .subheadline }
+  #else
+    private let small = true
+    private let font = Font.body
+  #endif
+  private var colors: MailColors { MailColors(scheme: scheme) }
+  private var imap: Bool { connection?.worker.provider == "imap" }
+
+  /// Both titles take their room, so the notice keeps its size where only one of them wraps.
+  private var title: some View {
+    ZStack(alignment: .topLeading) {
+      ForEach(["attachment.listFailed", "attachment.listLoading"], id: \.self) { key in
+        let shown = message.loadingAttachments == (key == "attachment.listLoading")
+        Text(catalog.text(key)).opacity(shown ? 1 : 0).accessibilityHidden(!shown)
+      }
     }
   }
-#endif
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: small ? 4 : 4.6) {
+      HStack(alignment: .top, spacing: small ? 4 : 4.6) {
+        // The symbol is centered on the title's first line and adds no height to it. The spinner
+        // takes its place, so the notice keeps its size.
+        Image(systemName: "exclamationmark.triangle.fill")
+          .frame(width: titleLine * 14.5 / 13, height: titleLine)
+          .foregroundStyle(colors.warning).opacity(message.loadingAttachments ? 0 : 1)
+          .overlay { if message.loadingAttachments { ProgressView().controlSize(.mini) } }
+          .accessibilityHidden(true)
+        // The glyphs stand at the bottom of a line this tight, so raise them to its middle.
+        title.fontWeight(.medium).lineHeight(.multiple(factor: 1))
+          .offset(y: -0.15 * titleLine)
+          .accessibilityAddTraits(.isHeader)
+      }
+      .foregroundStyle(colors.primary)
+      Text(detail).lineHeight(.multiple(factor: 16 / 13)).foregroundStyle(colors.secondary)
+      action.buttonStyle(BannerButton(compact: small, colors: colors))
+        .disabled(message.loadingAttachments)
+    }
+    .font(font)
+    .fixedSize(horizontal: false, vertical: true)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .padding(small ? 12 : 13.8)
+    .background(colors.quiet, in: .rect(cornerRadius: small ? 10 : 11.5))
+  }
+
+  private var detail: String {
+    let key =
+      failure == .authorizationRequired
+      ? "attachment.listAuthentication" : "attachment.listUnavailable"
+    return catalog.text(
+      imap ? key + "_imap" : key, values: ["provider": connection?.providerName(catalog) ?? ""])
+  }
+
+  @ViewBuilder private var action: some View {
+    #if os(iOS)
+      if let mobile, let connection, mobile.offersSignIn(after: failure, to: connection) {
+        button(imap ? "mailboxes.enterPasswordAction" : "mailboxes.signIn") {
+          mobile.signIn(to: connection)
+        }
+      } else {
+        tryAgain
+      }
+    #else
+      tryAgain
+    #endif
+  }
+
+  private var tryAgain: some View {
+    button("common.retry") { model.loadAttachments(of: message) }
+  }
+
+  private func button(_ key: String, action: @escaping () -> Void) -> some View {
+    Button(action: action) { Text(catalog.text(key)).fontWeight(.semibold) }
+  }
+}
+
+/// The approved banner capsule is 28pt tall, or 32pt on iPad. Its touch target stays 44pt.
+private struct BannerButton: ButtonStyle {
+  let compact: Bool
+  let colors: MailColors
+  @Environment(\.isEnabled) private var enabled
+
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label
+      .foregroundStyle(colors.primary)
+      .padding(.horizontal, compact ? 12 : 13.8).padding(.vertical, 4)
+      .frame(minHeight: compact ? 28 : 32)
+      .background(colors.track, in: .capsule)
+      .compositingGroup().opacity(!enabled ? 0.3 : configuration.isPressed ? 0.6 : 1)
+      #if os(iOS)
+        .touchTarget(height: compact ? 28 : 32)
+      #endif
+  }
+}

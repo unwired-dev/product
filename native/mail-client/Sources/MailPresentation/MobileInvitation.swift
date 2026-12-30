@@ -249,10 +249,11 @@ struct InvitationNotice: Equatable {
   /// Leaves the card as it is until the status is known, so that the person can act meanwhile.
   /// Returns whether the read reached the card.
   private func reread(reader: MessageReader, in scene: MobileScene) async -> Bool {
-    guard free, scene.inbox.presentation === reader else { return false }
+    guard free, scene.inbox.presentation === reader.current else { return false }
     let started = actions
     let next = await Result { try await current(reader: reader, in: scene) }
-    guard actions == started, asking == nil, !Task.isCancelled, scene.inbox.presentation === reader
+    guard actions == started, asking == nil, !Task.isCancelled,
+      scene.inbox.presentation === reader.current
     else { return false }
     switch next {
     case .success(let next):
@@ -288,7 +289,7 @@ struct InvitationNotice: Equatable {
     while underWay, (try? await Task.sleep(for: .seconds(1))) != nil {
       guard !busy, let outbox = scene.outbox else { continue }
       let next = await Result { try await outbox.invitationStatus(reader) }
-      guard !busy, !Task.isCancelled, scene.inbox.presentation === reader else { continue }
+      guard !busy, !Task.isCancelled, scene.inbox.presentation === reader.current else { continue }
       do { status = try next.get() } catch { failure = error as? DeliveryFailure ?? .locked }
       speak(reader: reader, in: scene, acted: false)
     }
@@ -297,7 +298,7 @@ struct InvitationNotice: Equatable {
   /// VoiceOver hears how each action of the person's ends, also when that changes nothing, and
   /// any other change, but not what the card opens with.
   private func speak(reader: MessageReader, in scene: MobileScene, acted: Bool) {
-    guard scene.inbox.presentation === reader, let mailbox = scene.readerMailbox,
+    guard scene.inbox.presentation === reader.current, let mailbox = scene.readerMailbox,
       let event = reader.invitation,
       let notice = notice(
         event, summary: InvitationSummary(event, catalog: scene.catalog), mailbox: mailbox.address,
@@ -318,7 +319,7 @@ struct InvitationNotice: Equatable {
     reader: MessageReader, in scene: MobileScene, choice: InvitationChoice? = nil,
     again: InvitationRecord? = nil, check: Bool = false
   ) async {
-    guard !busy, scene.inbox.presentation === reader, scene.readerMailbox != nil,
+    guard !busy, scene.inbox.presentation === reader.current, scene.readerMailbox != nil,
       reader.invitation != nil
     else { return }
     actions += 1
@@ -343,16 +344,16 @@ struct InvitationNotice: Equatable {
         next = try await current(reader: reader, in: scene)
         guard choice == nil && !check else { throw DeliveryFailure.offline }
       }
-      guard scene.inbox.presentation === reader else { return }
+      guard scene.inbox.presentation === reader.current else { return }
       status = next
     } catch {
       // A check that fails leaves delivery as unknown as it was.
-      guard scene.inbox.presentation === reader, !check else { return }
+      guard scene.inbox.presentation === reader.current, !check else { return }
       let reason = error as? DeliveryFailure
       if let choice, reason == nil || again != nil {
         // Storage can fail after the provider took the response, so its record decides.
         let recorded = try? await scene.outbox?.invitationStatus(reader)
-        guard scene.inbox.presentation === reader else { return }
+        guard scene.inbox.presentation === reader.current else { return }
         // The refusal of a repeated response says nothing about the first one, so the card follows
         // the record again.
         if again != nil {
@@ -542,7 +543,7 @@ extension InvitationChoice {
         .font(compact ? .subheadline : .footnote)
         .lineHeight(.multiple(factor: compact ? 20 / 15 : 16 / 13))
         .padding(14).background(colors.commandField, in: .rect(cornerRadius: compact ? 16 : 10))
-        .task { await response.refresh(reader: reader, in: scene) }
+        .task(id: ObjectIdentifier(reader)) { await response.refresh(reader: reader, in: scene) }
         .task(id: response.underWay) { await response.follow(reader: reader, in: scene) }
         .tint(colors.primary)
         .alert(

@@ -5,6 +5,11 @@ public struct ReaderBody: Sendable {
   /// The names in To and Cc, or the address of a recipient without a readable name.
   package var recipients: (to: [String], cc: [String])?
 
+  /// Whether the plain text only describes images, whose layout the reader refused.
+  package var onlyDescribes = false
+  /// Whether the plain text is on the screen, because the document could not be shown.
+  package var showsPlain = false
+
   public struct Rich: Sendable {
     public let document: String
     package typealias Run = (inline: Int?, remote: Int?, text: String)
@@ -38,6 +43,12 @@ public struct ReaderBody: Sendable {
     /// Whether the message shows text, such as an image's description, without its images.
     package let hasText: Bool
 
+    /// Whether both show the same document with links that lead to the same places. The document
+    /// itself names no destination.
+    package func matches(_ other: Rich) -> Bool {
+      document == other.document && linkRuns.map(\.href) == other.linkRuns.map(\.href)
+    }
+
     package init(
       document: String, links: [Link], remoteImages: [String],
       inlineImages: [Int: ReaderImage], text: String, hasText: Bool
@@ -65,9 +76,26 @@ public struct ReaderBody: Sendable {
     return String(words.joined(separator: " ").prefix(255))
   }
 
+  /// Whether the plain alternative shows when none of the images do: without them, nothing else
+  /// would.
+  package var plainStandsIn: Bool {
+    guard let rich else { return false }
+    return rich.remoteImages.isEmpty && !rich.hasText && hasVisibleText(plainText)
+  }
+
   /// Whether Microsoft called the message a draft, whose text can change under the same ID. Nil for
   /// Gmail, and for a saved body that does not say.
   package var isDraft: Bool?
+  /// Tells the source of a Microsoft message or a saved body from another one.
+  package private(set) var source: Int?
+
+  package mutating func came(fromHTML html: String?, text: String?, draft: Bool?) {
+    var hasher = Hasher()
+    hasher.combine(html)
+    hasher.combine(text)
+    source = hasher.finalize()
+    isDraft = draft
+  }
 
   package init(plainText: String, rich: Rich?) {
     self.plainText = plainText

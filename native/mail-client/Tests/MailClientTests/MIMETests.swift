@@ -98,12 +98,20 @@ func gmailStopsOptionalReadsAndKeepsText(failure: String) async throws {
     """)
   let live = try await worker.presentation(row, in: inbox) { Transfer() }
   #expect(live.body.plainText == "Hi" && live.attachmentFailure == .unavailable)
+  // Only the invitation is missing, so the files are known.
+  #expect(live.attachmentListFailure == nil && live.attachments.map(\.name) == ["attached.txt"])
   if failure == "limited" {
     await #expect(throws: MailboxFailure.gmailLimit(until: nil)) { try await worker.backfillStep() }
   }
+  // The React Native apps share this copy. They read a message without this list again.
+  let copy = try #require(await store.savedBodies["1"])
+  let fields = try #require(
+    JSONSerialization.jsonObject(with: Data(copy.utf8)) as? [String: Any])
+  #expect(fields["headers"] != nil && fields["attachments"] == nil)
   await store.useCache(true)
   let saved = try await worker.presentation(row, in: inbox) { Transfer() }
   #expect(saved.body.plainText == "Hi" && saved.attachmentFailure == .unavailable)
+  #expect(saved.attachmentListFailure == nil && !saved.attachmentInventoryComplete)
   #expect(await store.bodyRequests == 2)
 }
 
@@ -161,6 +169,645 @@ func gmailStopsOptionalReadsAndKeepsText(failure: String) async throws {
     #expect(reader.attachments.map(\.name) == ["plan.pdf", "invite.ics"])
   }
   #expect(await store.bodyRequests == 2)
+}
+
+// #4732: only a sign-in helps, before the mailbox itself finds out.
+@Test(arguments: [true, false]) func gmailSaysThatMissingFilesNeedASignIn(saved: Bool) async throws
+{
+  let store = Gmail(count: 1)
+  let worker = await store.worker()
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await snapshots.next()?.rows.first)
+  if saved {
+    let earlier = #"{"version":2,"id":"1","text":"Hi","headers":{}}"#
+    try await store.cache(earlier, id: "1", protectedIDs: [], revision: store.read().revision)
+  }
+  await store.supplyMessage(
+    """
+    {"id":"1","threadId":"1","payload":{"mimeType":"multipart/mixed","parts":[
+      {"mimeType":"text/plain","body":{"size":2,"data":"SGk"}},
+      {"mimeType":"application/pdf","filename":"plan.pdf"},
+      {"mimeType":"text/calendar","body":{"size":12,"attachmentId":"unauthorized"}}
+    ]}}
+    """)
+  let reader = try await worker.presentation(row, in: inbox) { Transfer() }
+  #expect(reader.body.plainText == "Hi" && reader.attachmentListFailure == .authorizationRequired)
+}
+
+@Test func gmailListsFilesBesideAnOlderIncompleteCopy() async throws {
+  let store = Gmail(count: 1)
+  let worker = await store.worker()
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await snapshots.next()?.rows.first)
+  let earlier = #"{"version":2,"id":"1","text":"Hi","headers":{}}"#
+  try await store.cache(earlier, id: "1", protectedIDs: [], revision: store.read().revision)
+  await store.supplyMessage(
+    """
+    {"id":"1","threadId":"1","payload":{"mimeType":"multipart/mixed","parts":[
+      {"mimeType":"text/plain","body":{"size":2,"data":"SGk"}},
+      {"mimeType":"application/pdf","filename":"plan.pdf","body":{"size":3,"attachmentId":"file"}},
+      {"mimeType":"text/calendar","body":{"size":12,"attachmentId":"interrupted"}}
+    ]}}
+    """)
+  let reader = try await worker.presentation(row, in: inbox) { Transfer() }
+  #expect(reader.body.plainText == "Hi" && reader.attachments.map(\.name) == ["plan.pdf"])
+  // The invitation is still missing, so Forward waits.
+  #expect(reader.attachmentListFailure == nil && !reader.attachmentInventoryComplete)
+  let saved = try #require(CachedBody.decode(await store.savedBodies["1"], id: "1"))
+  #expect(saved.attachments == nil && saved.listed?.map(\.name) == ["plan.pdf"])
+}
+
+// #4732: each client can miss files that the other one recognizes. Forward must not drop them.
+@Test(arguments: ["interrupted", "missing"], [false, true])
+func gmailKeepsFilesThatOnlyOneCopyLists(calendar: String, known: Bool) async throws {
+  let invitation = calendar == "missing" ? [] : [interruptedInvitation]
+  let (reader, saved) = try #require(
+    await interruptedGmailReads(
+      earlier: known ? savedNotes : "[]", reads: [[unnamedPDF(2)] + invitation]
+    ).last)
+  let names = known ? ["plan.pdf", "notes.pdf"] : ["plan.pdf"]
+  #expect(reader.attachments.map(\.name) == names && reader.attachmentInventoryComplete)
+  // The invitation is still missing, so the next open reads the message again.
+  #expect(saved.images == nil && saved.files?.map(\.name) == names)
+  #expect((saved.attachments == nil) == (calendar == "interrupted"))
+}
+
+// #4732: a saved copy opens again also when both lists together pass the limit of one read.
+@Test func gmailKeepsTheTextBesideTheFilesOfTwoFullLists() async throws {
+  let (reader, saved) = try #require(
+    await interruptedGmailReads(earlier: savedNotes, reads: [(2...501).map(unnamedPDF)]).last)
+  #expect(reader.attachments.count == 501 && reader.attachmentInventoryComplete)
+  #expect(saved.html != nil && saved.attachments?.count == 501)
+}
+
+// #4732: an earlier list may lack files when the message has some that cannot be listed. The
+// reader says so and Forward waits. A later read that lists them still adds the earlier ones.
+// An older `listed` beside the complete list changes nothing.
+@Test(arguments: [false, true], ["", #","listed":[]"#])
+func gmailSaysThatFilesMayBeMissingFromAnEarlierList(known: Bool, stale: String) async throws {
+  for completes in [false, true] {
+    let reads = try await interruptedGmailReads(
+      earlier: (known ? savedNotes : "[]") + stale,
+      reads: [
+        (2...502).map(unnamedPDF), [unnamedPDF(2)] + (completes ? [] : [interruptedInvitation]),
+      ], completes: completes)
+    let (reader, saved) = reads[0]
+    #expect(reader.body.plainText.contains("Hi") && !reader.attachmentInventoryComplete)
+    #expect(reader.attachments.isEmpty && reader.attachmentListFailure == .unavailable)
+    #expect(saved.html != nil && saved.files == nil)
+    let names = known ? ["plan.pdf", "notes.pdf"] : ["plan.pdf"]
+    #expect(reads[1].0.attachments.map(\.name) == names, "completes: \(completes)")
+    if completes { #expect(reads[1].1.attachments?.map(\.name) == names) }
+  }
+}
+
+// #4732: another body can take the room of the saved copy while the message is read, and another
+// window can save one that lists fewer files.
+@Test(arguments: [nil, "[]", #"null,"listed":[]"#], [false, true])
+func gmailKeepsTheFilesOfACopyEvictedDuringTheRead(
+  replacement: String?, listable: Bool
+) async throws {
+  let (reader, saved) = try #require(
+    await interruptedGmailReads(
+      earlier: savedNotes,
+      reads: (listable ? [] : [(2...502).map(unnamedPDF)]) + [[unnamedPDF(2)]], evicts: true,
+      replacement: replacement
+    ).last)
+  #expect(reader.attachments.map(\.name) == ["plan.pdf", "notes.pdf"])
+  #expect(saved.attachments?.map(\.name) == ["plan.pdf", "notes.pdf"])
+}
+
+// #4732: an earlier invitation can be out of date, so the next open still reads the one that did
+// not load.
+@Test(arguments: ["null", savedNotes], [false, true])
+func gmailReadsAnInvitationThatDidNotLoadAgain(earlier: String, evicts: Bool) async throws {
+  let current = Data("BEGIN:VCALENDAR\r\nMETHOD:CANCEL".utf8)
+  let reads = try await interruptedGmailReads(
+    earlier: earlier,
+    reads: [
+      [unnamedPDF(2), interruptedInvitation],
+      [
+        unnamedPDF(2),
+        """
+        {"partId":"3","mimeType":"text/calendar",
+          "body":{"size":\(current.count),"data":"\(current.base64EncodedString())"}}
+        """,
+      ],
+    ], completes: true, evicts: evicts)
+  #expect(reads[0].1.attachments == nil && reads[0].1.listed?.isEmpty == false)
+  #expect(reads[0].1.calendar == "BEGIN:VCALENDAR")
+  #expect(reads[1].1.attachments != nil)
+  #expect(reads[1].1.calendar == String(decoding: current, as: UTF8.self))
+}
+
+// #4732: files that an earlier copy kept while its invitation did not load do not count as all of
+// them either, when a later read cannot list the message's files.
+@Test func gmailSaysThatFilesMayBeMissingBesideAMissingInvitation() async throws {
+  let reads = try await interruptedGmailReads(
+    earlier: savedNotes,
+    reads: [
+      [unnamedPDF(2), interruptedInvitation], (2...502).map(unnamedPDF), [unnamedPDF(2)],
+    ])
+  #expect(reads[0].1.listed?.count == 2)
+  #expect(reads[1].0.attachmentListFailure == .unavailable && reads[1].1.files == nil)
+  #expect(reads[2].0.attachments.map(\.name) == ["plan.pdf", "notes.pdf"])
+}
+
+// #4732: a message outside the cached views keeps its saved copy, which is not saved again.
+@Test func gmailKeepsTheFilesOfAnEarlierListInOlderMail() async throws {
+  let store = Gmail(count: 1)
+  let worker = await store.worker()
+  try await worker.refresh()
+  await store.change(["2"], to: ["INBOX"], event: "messagesAdded")
+  let inbox = try await worker.open(profile: "personal")
+  let row = try #require(
+    try await worker.search("invoice", in: inbox).first { $0.message.id == "2" })
+  try await store.cache(
+    #"{"version":2,"id":"2","html":"<p>Hi</p>","headers":{},"unconfirmed":\#(savedNotes)}"#,
+    id: "2", protectedIDs: [], revision: store.read().revision)
+  let copy = await store.savedBodies["2"]
+  await store.supplyMessage(
+    """
+    {"id":"2","threadId":"2","payload":{"mimeType":"multipart/mixed","parts":[
+      {"partId":"0","mimeType":"text/html","body":{"size":2,"data":"SGk"}},\(unnamedPDF(2))
+    ]}}
+    """)
+  let reader = try await worker.presentation(row, in: inbox) { Transfer() }
+  #expect(reader.attachments.map(\.name) == ["plan.pdf", "notes.pdf"])
+  #expect(reader.attachmentInventoryComplete)
+  #expect(await store.savedBodies["2"] == copy)
+}
+
+private let savedNotes =
+  #"[{"locator":"999","name":"notes.pdf","mimeType":"application/pdf","size":3}]"#
+private let interruptedInvitation =
+  #"{"partId":"3","mimeType":"text/calendar","body":{"size":9,"attachmentId":"interrupted"}}"#
+
+/// A file that only its MIME header names, which React Native misses.
+private func unnamedPDF(_ part: Int) -> String {
+  """
+  {"partId":"\(part)","mimeType":"application/pdf",
+    "headers":[{"name":"Content-Type","value":"application/pdf; name=plan.pdf"}],
+    "body":{"size":3,"attachmentId":"file"}}
+  """
+}
+
+/// Reads a message again because its image is missing, which fails each time. With `completes`, the
+/// last read has no image, so that nothing is missing.
+private func interruptedGmailReads(
+  earlier: String, reads: [[String]], completes: Bool = false, evicts: Bool = false,
+  replacement: String? = nil
+) async throws -> [(MessageReader, CachedBody)] {
+  let store = Gmail(count: 1)
+  let worker = await store.worker()
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await snapshots.next()?.rows.first)
+  let revision = try await store.read().revision
+  @Sendable func save(_ files: String) async throws {
+    try await store.cache(
+      """
+      {"version":2,"id":"1","html":"<p>Hi</p><img src='cid:chart'>","attachments":\(files),
+        "headers":{},"calendar":"BEGIN:VCALENDAR"}
+      """, id: "1", protectedIDs: [], revision: revision)
+  }
+  try await save(earlier)
+  var results = [(MessageReader, CachedBody)]()
+  for (index, parts) in reads.enumerated() {
+    let image = """
+      {"partId":"1","mimeType":"image/png","headers":[{"name":"Content-ID","value":"<chart>"}],
+        "body":{"size":12,"attachmentId":"interrupted"}}
+      """
+    let parts = completes && index == reads.count - 1 ? parts : [image] + parts
+    await store.supplyMessage(
+      """
+      {"id":"1","threadId":"1","payload":{"mimeType":"multipart/mixed","parts":[
+        {"partId":"0","mimeType":"text/html","body":{"size":2,"data":"SGk"}},
+        \(parts.joined(separator: ","))
+      ]}}
+      """)
+    if evicts, index == 0 {
+      await store.beforeReply {
+        await store.evictBody("1")
+        if let replacement { try? await save(replacement) }
+      }
+    }
+    let reader = try await worker.presentation(row, in: inbox) { Transfer() }
+    let saved = CachedBody.decode(await store.savedBodies["1"], id: "1")
+    results.append((reader, try #require(saved)))
+  }
+  return results
+}
+
+// #4732: a later picture that fails must not lose the invitation that this read did load.
+// The one that the older copy had may be out of date.
+@Test(arguments: [false, true])
+func gmailShowsTheInvitationBesideAnOlderIncompleteCopy(known: Bool) async throws {
+  let store = Gmail(count: 1)
+  let worker = await store.worker()
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await snapshots.next()?.rows.first)
+  let event = [
+    "BEGIN:VCALENDAR", "VERSION:2.0", "METHOD:REQUEST", "BEGIN:VEVENT", "UID:project",
+    "DTSTART:20261103T120000Z", "ORGANIZER:mailto:pat@example.org",
+    "ATTENDEE:mailto:from@example.org", "END:VEVENT", "END:VCALENDAR",
+  ].joined(separator: "\r\n")
+  let earlier = CachedBody(
+    version: 2, id: "1", text: "Hi", html: nil, excluded: nil, images: nil,
+    calendar: known ? event : nil, headers: ActionHeaders([:]))
+  try await store.cache(
+    String(decoding: JSONEncoder().encode(earlier), as: UTF8.self), id: "1", protectedIDs: [],
+    revision: store.read().revision)
+  let latest = known ? event.replacing("METHOD:REQUEST", with: "METHOD:CANCEL") : event
+  let html = #"<p>Hi</p><img src="cid:picture">"#
+  await store.supplyMessage(
+    """
+    {"id":"1","threadId":"1","payload":{"mimeType":"multipart/mixed","parts":[
+      {"mimeType":"text/html","body":{"size":\(html.utf8.count),
+       "data":"\(Data(html.utf8).base64EncodedString())"}},
+      {"mimeType":"text/calendar","body":{"size":\(latest.utf8.count),
+       "data":"\(Data(latest.utf8).base64EncodedString())"}},
+      {"mimeType":"image/png","headers":[{"name":"Content-ID","value":"<picture>"}],
+       "body":{"size":42,"attachmentId":"interrupted"}}
+    ]}}
+    """)
+  let reader = try await worker.presentation(row, in: inbox) { Transfer() }
+  #expect(reader.body.plainText == "Hi" && reader.attachmentInventoryComplete)
+  #expect(reader.invitation?.uid == "project" && reader.invitation?.cancelled == known)
+}
+
+// #4732: Try Again loads the invitation, but still not the files beside it. The text stays, also
+// when the message now has an HTML one.
+@Test(.hangLimit) @MainActor func anInvitationComesBesideFilesThatAreStillMissing() async throws {
+  let store = Gmail(count: 1)
+  let worker = await store.worker()
+  try await worker.refresh()
+  var event = [
+    "BEGIN:VCALENDAR", "VERSION:2.0", "METHOD:REQUEST", "BEGIN:VEVENT", "UID:project",
+    "DTSTART:20261103T120000Z", "ORGANIZER:mailto:pat@example.org",
+    "ATTENDEE:mailto:from@example.org", "END:VEVENT", "END:VCALENDAR",
+  ].joined(separator: "\r\n")
+  func message(_ calendar: String, html: String = "") -> String {
+    """
+    {"id":"1","threadId":"1","payload":{"mimeType":"multipart/mixed","parts":[
+      {"mimeType":"text/plain","body":{"size":2,"data":"SGk"}},\(html)
+      {"mimeType":"application/pdf","filename":"plan.pdf"},
+      {"mimeType":"text/calendar","body":{"size":\(event.utf8.count),\(calendar)}}
+    ]}}
+    """
+  }
+  await store.supplyMessage(message(#""attachmentId":"interrupted""#))
+  let model = InboxModel(workers: [worker])
+  model.transfer = { Transfer() }
+  let observing = Task { await model.observe(profile: "personal", query: "") }
+  defer { observing.cancel() }
+  try await waitUntil { model.snapshot?.rows.isEmpty == false }
+  model.select(model.snapshot?.rows.first?.id)
+  let open = try #require(model.open)
+  try await waitUntil { open.presentation != nil }
+  let first = open.presentation
+  #expect(model.attachmentFailure(of: open) == .unavailable && first?.invitation == nil)
+  let preview = await worker.readerPreview("1")
+  let html = Data("<p>Another text</p>".utf8).base64EncodedString()
+  await store.supplyMessage(
+    message(
+      #""data":"\#(Data(event.utf8).base64EncodedString())""#,
+      html: #"{"mimeType":"text/html","body":{"size":19,"data":"\#(html)"}},"#))
+  model.loadAttachments(of: open)
+  try await waitUntil { !open.loadingAttachments }
+  #expect(open.presentation?.invitation?.uid == "project")
+  #expect(open.body?.rich == nil && open.presentation?.body.rich == nil)
+  #expect(await worker.readerPreview("1") == preview)
+  #expect(model.attachmentFailure(of: open) == .unavailable && open.body?.plainText == "Hi")
+  // Nothing new came, so the reader stays.
+  let second = open.presentation
+  model.loadAttachments(of: open)
+  try await waitUntil { !open.loadingAttachments }
+  #expect(open.presentation === second && second !== first)
+  // A calendar that loads but is no valid invitation leaves nothing to answer.
+  event = event.replacing("END:VEVENT", with: "STATUS:CANCELLED\r\nEND:VEVENT")
+  await store.supplyMessage(message(#""data":"\#(Data(event.utf8).base64EncodedString())""#))
+  model.loadAttachments(of: open)
+  try await waitUntil { !open.loadingAttachments }
+  #expect(open.presentation !== second && open.presentation?.invitation == nil)
+  #expect(open.presentation?.unreadableInvitation == true && open.body?.plainText == "Hi")
+}
+
+// #4732: Try Again brings the files, but not the text that only the reader still has. Without a text
+// on the screen, the one that Try Again brings shows, also beside files that are still missing. An
+// HTML alternative with only an image, also a described one or in a layout that the reader refuses,
+// and no plain one, does not replace a text either.
+@Test(
+  .hangLimit, arguments: ["text", "files", "image", "described", "refused"], [false, true])
+@MainActor
+func aRetryNeverShowsLessText(brings: String, actions: Bool) async throws {
+  let empty = brings == "text"
+  let store = Gmail(count: 1)
+  let worker = await store.worker()
+  try await worker.refresh()
+  func message(text: Bool, file: String = "") -> String {
+    let body = text ? #","body":{"size":2,"data":"SGk"}"# : ""
+    return """
+      {"id":"1","threadId":"1","payload":{"mimeType":"multipart/mixed","parts":[
+        {"mimeType":"text/plain"\(body)},
+        {"mimeType":"application/pdf","filename":"plan.pdf"\(file)}
+      ]}}
+      """
+  }
+  if empty {
+    try await store.cache(
+      #"{"version":2,"id":"1","headers":{},"listed":\#(savedNotes)}"#, id: "1", protectedIDs: [],
+      revision: store.read().revision)
+  }
+  await store.supplyMessage(message(text: !empty))
+  let model = InboxModel(workers: [worker])
+  if actions { model.transfer = { Transfer() } }
+  let observing = Task { await model.observe(profile: "personal", query: "") }
+  defer { observing.cancel() }
+  try await waitUntil { model.snapshot?.rows.isEmpty == false }
+  model.select(model.snapshot?.rows.first?.id)
+  let open = try #require(model.open)
+  try await waitUntil { open.body != nil }
+  await open.reading?.value
+  #expect(model.attachmentFailure(of: open) == .unavailable)
+  #expect(open.body?.plainText == (empty ? "" : "Hi"))
+  let alt = ["described", "refused"].contains(brings) ? #" alt="Logo""# : ""
+  let wide = String(repeating: "<tr><td colspan=1000><td colspan=1000></tr>", count: 200)
+  let table = brings == "refused" ? "<div style=width:600px><table>\(wide)</table></div>" : ""
+  let html = Data(#"<img src="cid:logo"\#(alt)>\#(table)"#.utf8)
+  let size = try #require(Data(base64Encoded: png)).count
+  let image = """
+    },{"mimeType":"text/html","body":{"size":\(html.count),"data":"\(html.base64EncodedString())"}},
+    {"mimeType":"image/png","headers":[{"name":"Content-ID","value":"<logo>"}],
+      "body":{"size":\(size),"data":"\(png)"}
+    """
+  await store.evictBody("1")
+  await store.supplyMessage(
+    empty
+      ? message(text: true)
+      : message(
+        text: false,
+        file: #","body":{"size":3,"attachmentId":"plan"}"#
+          + (brings == "files" ? "" : image)))
+  model.loadAttachments(of: open)
+  try await waitUntil { !open.loadingAttachments }
+  #expect(open.body?.plainText == "Hi" && open.body?.rich == nil)
+  #expect(model.attachmentFailure(of: open) == (empty ? .unavailable : nil))
+  #expect(await worker.readerPreview("1") == "Hi")
+}
+
+// #4732: the reader shows the plain alternative when a document cannot be shown. An answer with the
+// same document and the files, but without that text, does not replace it, also when the document
+// fails while the answer is on its way.
+@Test(.hangLimit, arguments: [false, true], [false, true]) @MainActor
+func aRetryKeepsThePlainTextOfADocumentThatFailed(meanwhile: Bool, actions: Bool) async throws {
+  let store = Gmail(count: 1)
+  let worker = await store.worker()
+  try await worker.refresh()
+  let html = Data(#"<img src="https://images.example/a">"#.utf8)
+  func message(text: String, file: String) -> String {
+    """
+    {"id":"1","threadId":"1","payload":{"mimeType":"multipart/mixed","parts":[
+      {"mimeType":"text/plain"\(text)},
+      {"mimeType":"text/html","body":{"size":\(html.count),"data":"\(html.base64EncodedString())"}},
+      {"mimeType":"application/pdf","filename":"plan.pdf"\(file)}
+    ]}}
+    """
+  }
+  await store.supplyMessage(message(text: #","body":{"size":2,"data":"SGk"}"#, file: ""))
+  let model = InboxModel(workers: [worker])
+  if actions { model.transfer = { Transfer() } }
+  let observing = Task { await model.observe(profile: "personal", query: "") }
+  defer { observing.cancel() }
+  try await waitUntil { model.snapshot?.rows.isEmpty == false }
+  model.select(model.snapshot?.rows.first?.id)
+  let open = try #require(model.open)
+  try await waitUntil { open.body != nil }
+  await open.reading?.value
+  #expect(model.attachmentFailure(of: open) == .unavailable && open.body?.rich != nil)
+  open.fallback = !meanwhile
+  await store.evictBody("1")
+  await store.supplyMessage(
+    message(text: "", file: #","body":{"size":3,"attachmentId":"plan"}"#))
+  let gate = await store.holdBody("1")
+  defer { gate.open() }
+  model.loadAttachments(of: open)
+  await gate.entered()
+  open.fallback = true
+  gate.open()
+  try await waitUntil { !open.loadingAttachments }
+  #expect(open.body?.plainText == "Hi" && model.attachmentFailure(of: open) == nil)
+}
+
+// #4732: when no image fits, a message with only images shows its plain alternative. An answer
+// without that one does not replace it.
+@Test func aPlainAlternativeInPlaceOfImagesCountsAsText() {
+  let images = ReaderBody.Rich(
+    document: "", links: [], remoteImages: [], inlineImages: [:], text: "", hasText: false)
+  let shown = ReaderBody(plainText: "Hi", rich: images)
+  let without = ReaderBody(plainText: "", rich: images)
+  #expect(shown.stays(insteadOf: without, listed: true))
+  #expect(!without.stays(insteadOf: shown, listed: true))
+  #expect(!shown.stays(insteadOf: shown, listed: true))
+}
+
+// #4858: Microsoft can have changed the text of a draft, or of a copy that does not say, so a retry
+// shows the text that it answered, also without the files.
+@Test(arguments: [true, nil, false]) func aRetryShowsWhatADraftBecame(draft: Bool?) {
+  var shown = ReaderBody(plainText: "Draft", rich: nil)
+  shown.isDraft = draft
+  var sent = ReaderBody(plainText: "Sent", rich: nil)
+  sent.isDraft = false
+  #expect(shown.stays(insteadOf: sent, listed: false) == (draft == false))
+}
+
+// #4732: a partial read found a cancellation, but did not replace the incomplete copy. Try Again
+// must not bring back the older invitation of that copy, or show none: the calendar cannot be
+// fetched, comes without its body, or the whole read fails.
+@Test(
+  .hangLimit,
+  arguments: [#","body":{"size":12,"attachmentId":"interrupted"}"#, "", nil]) @MainActor
+func aCancellationOnTheScreenOutlivesAnOlderIncompleteCopy(calendar: String?) async throws {
+  let store = Gmail(count: 1)
+  let worker = await store.worker()
+  try await worker.refresh()
+  let event = [
+    "BEGIN:VCALENDAR", "VERSION:2.0", "METHOD:REQUEST", "BEGIN:VEVENT", "UID:project",
+    "DTSTART:20261103T120000Z", "ORGANIZER:mailto:pat@example.org",
+    "ATTENDEE:mailto:from@example.org", "END:VEVENT", "END:VCALENDAR",
+  ].joined(separator: "\r\n")
+  let cancelled = event.replacing("METHOD:REQUEST", with: "METHOD:CANCEL")
+  let earlier = CachedBody(
+    version: 2, id: "1", text: "Hi", html: nil, excluded: nil, images: nil,
+    calendar: event, headers: ActionHeaders([:]))
+  try await store.cache(
+    String(decoding: JSONEncoder().encode(earlier), as: UTF8.self), id: "1", protectedIDs: [],
+    revision: store.read().revision)
+  func message(file: String, calendar: String) -> String {
+    """
+    {"id":"1","threadId":"1","payload":{"mimeType":"multipart/mixed","parts":[
+      {"mimeType":"text/plain","body":{"size":2,"data":"SGk"}},
+      {"mimeType":"application/pdf","filename":"plan.pdf"\(file)},
+      {"mimeType":"text/calendar"\(calendar)}
+    ]}}
+    """
+  }
+  let data = Data(cancelled.utf8).base64EncodedString()
+  await store.supplyMessage(
+    message(
+      file: "", calendar: #","body":{"size":\#(cancelled.utf8.count),"data":"\#(data)"}"#))
+  let model = InboxModel(workers: [worker])
+  model.transfer = { Transfer() }
+  let observing = Task { await model.observe(profile: "personal", query: "") }
+  defer { observing.cancel() }
+  try await waitUntil { model.snapshot?.rows.isEmpty == false }
+  model.select(model.snapshot?.rows.first?.id)
+  let open = try #require(model.open)
+  try await waitUntil { open.presentation != nil }
+  #expect(model.attachmentFailure(of: open) == .unavailable)
+  #expect(open.presentation?.invitation?.cancelled == true)
+  if let calendar {
+    await store.supplyMessage(
+      message(file: #","body":{"size":3,"attachmentId":"plan"}"#, calendar: calendar))
+  } else {
+    await store.failRequests(.unavailable)
+  }
+  model.loadAttachments(of: open)
+  try await waitUntil { !open.loadingAttachments }
+  #expect((model.attachmentFailure(of: open) == nil) == (calendar != nil))
+  #expect(open.presentation?.attachments.count == (calendar == nil ? 0 : 1))
+  #expect(open.presentation?.invitation?.cancelled == true)
+}
+
+// #4732: a message with only files opens with all of them when its invitation does not load.
+@Test(arguments: [#","body":{"size":12,"attachmentId":"interrupted"}"#, ""])
+func gmailOpensFilesBesideAnInvitationThatDoesNotLoad(calendar: String) async throws {
+  let store = Gmail(count: 1)
+  let worker = await store.worker()
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await snapshots.next()?.rows.first)
+  await store.supplyMessage(
+    """
+    {"id":"1","threadId":"1","payload":{"mimeType":"multipart/mixed","parts":[
+      {"mimeType":"application/pdf","filename":"plan.pdf",
+       "body":{"size":3,"attachmentId":"plan"}},
+      {"mimeType":"text/calendar"\(calendar)}
+    ]}}
+    """)
+  for _ in 1...2 {
+    let reader = try await worker.presentation(row, in: inbox) { Transfer() }
+    #expect(reader.attachments.map(\.name) == ["plan.pdf"] && reader.invitation == nil)
+    #expect(reader.attachmentListFailure == nil)
+  }
+  // Once Gmail leaves out the file's body, the saved list no longer counts as complete, although
+  // the message has nothing else to show.
+  await store.supplyMessage(
+    """
+    {"id":"1","threadId":"1","payload":{"mimeType":"multipart/mixed","parts":[
+      {"mimeType":"application/pdf","filename":"plan.pdf"},{"mimeType":"text/calendar"\(calendar)}
+    ]}}
+    """)
+  for offline in [false, true] {
+    await store.useCache(offline)
+    let reader = try await worker.presentation(row, in: inbox) { Transfer() }
+    #expect(reader.attachments.isEmpty && reader.attachmentListFailure == .unavailable)
+  }
+  let saved = try #require(CachedBody.decode(await store.savedBodies["1"], id: "1"))
+  #expect(saved.files == nil && saved.unconfirmed?.map(\.name) == ["plan.pdf"])
+}
+
+// #4732: a saved list, also an empty one, stops counting as complete when Gmail cannot list the
+// files, even if the message has no text or its other text does not load.
+@Test(
+  arguments: [("", "[]"), ("", savedNotes), (#""text":"Hi","#, savedNotes)],
+  ["interrupted", "unauthorized"])
+func gmailSaysThatFilesMayBeMissingWhenNothingElseLoads(
+  copy: (text: String, listed: String), failure: String
+) async throws {
+  let (text, listed) = copy
+  let store = Gmail(count: 1)
+  let worker = await store.worker()
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await snapshots.next()?.rows.first)
+  try await store.cache(
+    #"{"version":2,"id":"1",\#(text)"headers":{},"listed":\#(listed)}"#, id: "1",
+    protectedIDs: [], revision: store.read().revision)
+  let html = #"{"mimeType":"text/html","body":{"size":9,"attachmentId":"\#(failure)"}},"#
+  await store.supplyMessage(
+    """
+    {"id":"1","threadId":"1","payload":{"mimeType":"multipart/mixed","parts":[
+      \(text.isEmpty ? "" : html){"mimeType":"application/pdf","filename":"plan.pdf"},
+      {"mimeType":"text/calendar","body":{"size":9,"attachmentId":"\(failure)"}}
+    ]}}
+    """)
+  let reader = try await worker.presentation(row, in: inbox) { Transfer() }
+  #expect(reader.body.plainText == (text.isEmpty ? "" : "Hi") && reader.attachments.isEmpty)
+  #expect(
+    reader.attachmentListFailure
+      == (failure == "interrupted" ? .unavailable : .authorizationRequired))
+  let saved = try #require(CachedBody.decode(await store.savedBodies["1"], id: "1"))
+  #expect(saved.files == nil && saved.unconfirmed != nil)
+}
+
+// #4732: a retry that cannot list the files says nothing about the invitation, so the next open
+// reads the message again.
+@Test func gmailKeepsAnInvitationPendingWhenTheFilesCannotBeListed() async throws {
+  let store = Gmail(count: 1)
+  let worker = await store.worker()
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await snapshots.next()?.rows.first)
+  let earlier = CachedBody(
+    version: 2, id: "1", text: "Hi", html: nil, excluded: nil, images: nil,
+    attachments: nil, headers: ActionHeaders([:]),
+    listed: [.init(locator: "2", name: "invite.ics", mimeType: "text/calendar", size: 12)])
+  try await store.cache(
+    String(decoding: JSONEncoder().encode(earlier), as: UTF8.self), id: "1", protectedIDs: [],
+    revision: store.read().revision)
+  await store.supplyMessage(
+    """
+    {"id":"1","threadId":"1","payload":{"mimeType":"multipart/mixed","parts":[
+      {"mimeType":"text/plain","body":{"size":2,"data":"SGk"}},
+      {"mimeType":"text/calendar","filename":"invite.ics"}
+    ]}}
+    """)
+  let reader = try await worker.presentation(row, in: inbox) { Transfer() }
+  #expect(reader.attachments.isEmpty && reader.attachmentListFailure == .unavailable)
+  let saved = try #require(CachedBody.decode(await store.savedBodies["1"], id: "1"))
+  #expect(saved.files == nil && saved.unconfirmed?.map(\.name) == ["invite.ics"])
+  _ = try await worker.presentation(row, in: inbox) { Transfer() }
+  #expect(await store.bodyRequests == 2)
+}
+
+@Test func gmailKeepsTextBesideTooManyFiles() async throws {
+  let store = Gmail(count: 1)
+  let worker = await store.worker()
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await snapshots.next()?.rows.first)
+  let file = #"{"mimeType":"application/pdf","filename":"a.pdf","body":{"size":3,"data":"YWJj"}}"#
+  await store.supplyMessage(
+    """
+    {"id":"1","threadId":"1","payload":{"mimeType":"multipart/mixed","parts":[
+      {"mimeType":"text/plain","body":{"size":2,"data":"SGk"}},
+      \(Array(repeating: file, count: 501).joined(separator: ","))
+    ]}}
+    """)
+  let reader = try await worker.presentation(row, in: inbox) { Transfer() }
+  #expect(reader.body.plainText == "Hi" && reader.attachmentListFailure == .unavailable)
 }
 
 @Test func gmailDownloadRechecksOnlyTheRequestedFileWhenASiblingBodyDisappears() async throws {
@@ -538,6 +1185,35 @@ func readableHeadersIgnoreANameOnTheWrongOne(disposition: String) async throws {
     #expect(try parsed.calendar() == "BEGIN:VCALENDAR")
     #expect(throws: (any Error).self) { _ = try parsed.attachments() }
   }
+}
+
+// #4732: a file that cannot be decoded must not hide the text, nor look like a message without files.
+@Test func anUnreadableFileKeepsTheTextAndIsMissing() async throws {
+  let message = """
+    Content-Type: multipart/mixed; boundary=b
+
+    --b
+    Content-Type: text/plain
+
+    Hello
+    --b
+    Content-Type: application/pdf
+    Content-Disposition: attachment; filename=plan.pdf
+    Content-Transfer-Encoding: base64
+
+    !not-base64!
+    --b--
+    """
+  let mailbox = ICloudSource(IMAPFixture(account: UUID().uuidString), bytes: Data(message.utf8))
+  let worker = MailboxWorker(mailbox: mailbox, profile: "personal")
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await snapshots.next()?.rows.first)
+  let text = try await worker.text(row, in: inbox)
+  #expect(text.body.plainText == "Hello" && text.listFailure == .unavailable)
+  let reader = try await worker.presentation(row, in: inbox) { Transfer() }
+  #expect(reader.body.plainText == "Hello" && reader.attachmentListFailure == .unavailable)
 }
 
 @Test func inlineImagesFollowOnlyTheSelectedBranch() async throws {

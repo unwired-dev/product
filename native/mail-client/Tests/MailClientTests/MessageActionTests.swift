@@ -3,6 +3,7 @@ import MailContent
 import MailDomain
 @testable import MailEngine
 @testable import MailPresentation
+import Synchronization
 import Testing
 #if os(macOS)
   import Observation
@@ -63,6 +64,9 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages {
   func commitUnrelated() { revision += 1 }
   func reviseInvitation() {
     calendar = calendar?.replacing("SEQUENCE:1", with: "SEQUENCE:2")
+  }
+  func reviseInvitation(_ text: String, to other: String) {
+    calendar = calendar?.replacing(text, with: other)
   }
   func answered(_ record: String) {
     text = text.replacing(#""messages":["#, with: #""responses":[\#(record)],"messages":["#)
@@ -164,6 +168,43 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages {
     rawSource = Data("Content-Type: text/plain\r\nContent-Type: text/html\r\n\r\nbody".utf8)
   }
   private var rawSource: Data?
+  private static func letter(remote: Bool) -> String {
+    "<p>Join us</p>" + (remote ? "<img src='https://images.example/map' alt='map'>" : "")
+  }
+  /// The text and the invitation are known, but the files cannot be listed until `findFiles`.
+  func missFiles(remote: Bool) throws {
+    malformedBody()
+    let fields: [String: Any?] = [
+      "version": 2, "id": "m1", "html": Self.letter(remote: remote), "calendar": calendar,
+      "headers": ["messageId": "<meeting@example.org>", "from": "Pat <pat@example.org>"],
+    ]
+    cached = String(
+      decoding: try JSONSerialization.data(withJSONObject: fields.compactMapValues(\.self)),
+      as: UTF8.self)
+  }
+  func findFiles(remote: Bool) {
+    rawSource = Data(
+      """
+      Message-ID: <meeting@example.org>
+      From: Pat <pat@example.org>
+      Content-Type: multipart/mixed; boundary=r
+
+      --r
+      Content-Type: text/html
+
+      \(Self.letter(remote: remote))
+      --r
+      Content-Type: text/calendar; method=REQUEST
+
+      \(calendar ?? "")
+      --r
+      Content-Type: application/pdf; name=plan.pdf
+      Content-Disposition: attachment; filename=plan.pdf
+
+      pdf
+      --r--
+      """.utf8)
+  }
   func oldImageBody() {
     cached =
       #"{"version":2,"id":"m1","html":"<img src=\"cid:picture\"><img src=\"cid:missing\">","attachments":[]}"#
@@ -788,6 +829,120 @@ func respondingAgainAfterUnknownDeliveryNeedsConsent(provider: DeliveryProvider)
   // Consent to an alert that is out of date repeats nothing.
   await response.update(reader: reader, in: scene, choice: .accepted, again: first)
   #expect(vault.submissions.count == 3)
+}
+
+// #4732: the reader that sends a response gives way to the one that brings the missing files.
+@Test(.hangLimit, arguments: [true, false], [true, false]) @MainActor
+func aResponseEndsWhenMissingFilesLoadMeanwhile(remote: Bool, sent: Bool) async throws {
+  let vault = DeliveryFixture()
+  if !sent { vault.answer = .response(GmailReply(status: 400, body: "")) }
+  let letters = Letters(calendar: invitation)
+  try await letters.missFiles(remote: remote)
+  let worker = MailboxWorker(mailbox: letters, profile: "personal")
+  let (scene, observing) = try await openFirst(worker, vault: vault, catalog: InterfaceCatalog())
+  defer { observing.cancel() }
+  let inbox = scene.inbox, open = try #require(inbox.open)
+  let reader = try #require(inbox.presentation)
+  await open.reading?.value
+  #expect(inbox.attachmentFailure(of: open) != nil && reader.invitation != nil)
+  vault.duringSubmit = {
+    await letters.findFiles(remote: remote)
+    inbox.loadAttachments(of: open)
+    do { try await waitUntil { inbox.attachmentFailure(of: open) == nil } } catch {
+      Issue.record(error)
+    }
+  }
+  let response = InvitationResponse()
+  await response.update(reader: reader, in: scene, choice: .accepted)
+  let next = try #require(inbox.presentation)
+  #expect(next !== reader && next.attachments.map(\.name) == ["plan.pdf"])
+  #expect(vault.submissions.count == 1)
+  let status = try await scene.outbox?.invitationStatus(next)
+  if sent { #expect(response.status == status) }
+  // The card stays, and reading the record through the new reader changes nothing on it.
+  let refreshing = Task { await response.refresh(reader: next, in: scene) }
+  defer { refreshing.cancel() }
+  if sent {
+    guard case .sent = status else { Issue.record("The confirmation is missing"); return }
+    // A card that began with another status shows that the new reader's read arrives.
+    let card = InvitationResponse(status: .unanswered)
+    let reading = Task { await card.refresh(reader: next, in: scene) }
+    defer { reading.cancel() }
+    try await waitUntil { card.status == status }
+    #expect(response.status == status && response.failure == nil)
+  } else {
+    // A refused response keeps its outcome, so nothing changes.
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(status == .unanswered && response.failure == .refused && response.choice == .accepted)
+  }
+  inbox.select(nil)
+  try await waitUntil { (try? await reader.requireCurrent()) == nil }
+}
+
+// #4732: the reader hands over while its own check is under way. Only the next one decides then.
+@Test(arguments: [true, false]) func aCheckFollowsTheReaderThatTakesOver(closed: Bool) async throws
+{
+  let body = ReaderBody(plainText: "Join us", rich: nil)
+  let next = MessageReader(body: body, sender: nil, transfer: { Letters() }, validate: {})
+  let checked = Mutex<MessageReader?>(nil)
+  let reader = MessageReader(
+    body: body, sender: nil, transfer: { Letters() },
+    validate: {
+      checked.withLock(\.self)?.handOver(to: next)
+      if closed { await next.close() } else { throw MailboxFailure.invalidated }
+    })
+  checked.withLock { $0 = reader }
+  if closed {
+    await #expect(throws: MailboxFailure.invalidated) { try await reader.requireCurrent() }
+  } else {
+    try await reader.requireCurrent()
+  }
+}
+
+// #4732: a search result is pinned to a revision, which the response's own first save advances.
+// It is not sent when the files show another meeting, a cancelled one or one without this guest.
+@Test(
+  .hangLimit,
+  arguments: [
+    nil, ("UID:event-1", "UID:another"), ("METHOD:REQUEST", "METHOD:CANCEL"),
+    ("from@example.org", "sam@example.org"),
+  ])
+@MainActor
+func aSearchedResponseIsSentWhenMissingFilesLoadBeforeItsSave(revision: (String, String)?)
+  async throws
+{
+  let vault = DeliveryFixture()
+  let letters = Letters(calendar: invitation)
+  try await letters.missFiles(remote: false)
+  let worker = MailboxWorker(mailbox: letters, profile: "personal")
+  let (scene, observing) = try await openFirst(
+    worker, vault: vault, catalog: InterfaceCatalog(), query: "pat")
+  defer { observing.cancel() }
+  let inbox = scene.inbox, open = try #require(inbox.open)
+  let reader = try #require(inbox.presentation)
+  await open.reading?.value
+  let response = InvitationResponse()
+  var loaded = false
+  await Letters.$duringRead.withValue({
+    guard !loaded else { return }
+    loaded = true
+    if let (text, other) = revision { await letters.reviseInvitation(text, to: other) }
+    await letters.findFiles(remote: false)
+    inbox.loadAttachments(of: open)
+    do { try await waitUntil { inbox.attachmentFailure(of: open) == nil } } catch {
+      Issue.record(error)
+    }
+  }) {
+    await response.update(reader: reader, in: scene, choice: .accepted)
+  }
+  #expect(loaded && inbox.presentation !== reader)
+  if revision != nil {
+    #expect(vault.submissions.isEmpty)
+    #expect(inbox.presentation?.invitation != nil)
+    return
+  }
+  #expect(response.failure == nil && vault.submissions.count == 1)
+  guard case .sent = response.status else { Issue.record("The confirmation is missing"); return }
 }
 
 @Test(.hangLimit) @MainActor func voiceOverHearsEachInvitationOutcomeOnce() async throws {
@@ -2044,6 +2199,105 @@ func aNotifiedMessageLeavesTrashAndSpam(
   // iPhone shows the toast with Undo only once the reader closes.
   try await waitUntil { inbox.canUndo == (role == .spam) && !inbox.saving }
   #expect((inbox.selection == nil) == compact)
+}
+
+// #4732: reading one message can find the refusal before the mailbox does. Settings asks for the
+// password only once the mailbox knows.
+@Test(.hangLimit) @MainActor func enteringThePasswordChecksTheMailbox() async throws {
+  let vault = DeliveryFixture()
+  let store = IMAPFixture(account: vault.accountID)
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  let mailbox = SessionMailbox(id: store.scope.connection.id, consent: nil, access: .verified)
+  let runtime = RefreshCoordinator(
+    outbox: vault.reopen(), workers: [worker],
+    hold: { _ in false }, release: {}, route: { _ in nil }, reconcile: { _ in })
+  defer { runtime.retire() }
+  await runtime.retry(mailbox.id)
+  #expect(runtime.access(mailbox) == .verified)
+  var checks = 0
+  let connection = InboxConnection(address: "a@example.org", worker: worker) {
+    checks += 1
+    await runtime.retry(mailbox.id)
+  }
+  let scene = MobileScene(
+    connections: [connection], drafts: DraftRepository(vault), outbox: nil,
+    catalog: InterfaceCatalog(), transfer: { Letters() })
+  await store.beforeRequest { _ in throw MailboxFailure.authorizationRequired }
+  scene.signIn(to: connection)
+  #expect(scene.showSendingIdentities && scene.account)
+  try await waitUntil { runtime.access(mailbox) == .authorizationRequired }
+
+  // A check without a connection would hide a refusal that is already known.
+  let observing = Task { await scene.inbox.observe(profile: "personal") }
+  defer { observing.cancel() }
+  try await waitUntil { scene.inbox.snapshot?.coverage.first?.sync == .refused }
+  await store.beforeRequest { _ in throw MailboxFailure.unavailable }
+  scene.signIn(to: connection)
+  await Task {}.value
+  #expect(checks == 1 && runtime.access(mailbox) == .authorizationRequired)
+}
+
+// #4732: the notice of missing files offers what can help.
+@Test @MainActor func signingInIsOfferedOnlyWhereItCanHelp() async {
+  let vault = DeliveryFixture()
+  func offers(_ store: any MailboxStore, canSend: Bool, settings: Bool, _ failure: MailboxFailure)
+    -> Bool
+  {
+    let mailbox = InboxConnection(
+      address: "a@example.org", worker: MailboxWorker(mailbox: store, profile: "personal"),
+      canSend: canSend
+    ) {}
+    let scene = MobileScene(
+      connections: [mailbox], drafts: DraftRepository(vault), outbox: nil,
+      catalog: InterfaceCatalog(), settings: settings)
+    #expect(!scene.offersSignIn(after: failure, to: nil))
+    return scene.offersSignIn(after: failure, to: mailbox)
+  }
+  let gmail = Gmail(count: 1), imap = IMAPFixture(account: vault.accountID)
+  #expect(offers(gmail, canSend: false, settings: true, .authorizationRequired))
+  #expect(offers(imap, canSend: true, settings: true, .authorizationRequired))
+  #expect(!offers(imap, canSend: false, settings: true, .authorizationRequired))
+  #expect(!offers(gmail, canSend: true, settings: false, .authorizationRequired))
+  #expect(!offers(gmail, canSend: true, settings: true, .unavailable))
+}
+
+@Test(.hangLimit) @MainActor func refusedFilesLoadOnceSettingsCloses() async throws {
+  let store = Gmail(count: 1)
+  let worker = await store.worker()
+  try await worker.refresh()
+  let body = CachedBody(
+    version: 2, id: "1", text: "hi", html: nil, excluded: nil, images: nil, attachments: nil,
+    headers: ActionHeaders([:]))
+  try await store.cache(
+    String(decoding: JSONEncoder().encode(body), as: UTF8.self), id: "1", protectedIDs: [],
+    revision: store.read().revision)
+  await store.supplyMessage(
+    """
+    {"id":"1","threadId":"1","payload":{"mimeType":"multipart/mixed","parts":[
+      {"mimeType":"text/plain","body":{"size":2,"data":"aGk"}},
+      {"mimeType":"application/pdf","filename":"plan.pdf","body":{"size":3,"attachmentId":"file"}}
+    ]}}
+    """)
+  await store.failRequests(.authorizationRequired)
+  let scene = MobileScene(
+    connections: [InboxConnection(address: "a@example.org", worker: worker) {}],
+    drafts: DraftRepository(DeliveryFixture()), outbox: nil, catalog: InterfaceCatalog(),
+    settings: true, transfer: { Letters() })
+  let inbox = scene.inbox
+  let observing = Task { await inbox.observe(profile: "personal") }
+  defer { observing.cancel() }
+  try await waitUntil { inbox.snapshot?.rows.isEmpty == false }
+  inbox.select(try #require(inbox.snapshot?.rows.first).id)
+  let open = try #require(inbox.open)
+  try await waitUntil { inbox.attachmentFailure(of: open) == .authorizationRequired }
+  await open.reading?.value
+  await store.failRequests(nil)
+  scene.account = true
+  #expect(!open.loadingAttachments)
+  scene.account = false
+  #expect(open.loadingAttachments)
+  try await waitUntil { inbox.attachmentFailure(of: open) == nil }
+  #expect(open.presentation?.attachments.map(\.name) == ["plan.pdf"])
 }
 
 @Test(.hangLimit, arguments: [false, true]) @MainActor

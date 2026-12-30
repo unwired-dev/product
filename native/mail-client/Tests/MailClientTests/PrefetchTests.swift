@@ -10,6 +10,10 @@ import Testing
   private static let first: Int64 = 1_797_242_400_000
   private static let day: Int64 = 86_400_000
 
+  private struct NoImages: RemoteImages {
+    func image(_ url: URL) async throws(MailboxFailure) -> Data? { nil }
+  }
+
   private func worker(_ gmail: Gmail, days: Int64 = 1) -> MailboxWorker {
     MailboxWorker(
       mailbox: gmail, profile: "personal", now: { Self.first + days * Self.day })
@@ -222,6 +226,27 @@ import Testing
       let reads = await store.urls.filter { $0.contains("messages/\(row.message.id)?") }
       #expect(reads.count == 1)
     }
+
+    // #4732: Microsoft says that this meeting has no files, so nothing is missing offline.
+    @Test(.hangLimit) func aMeetingReadAheadHasNoMissingFiles() async throws {
+      let store = try Outlook()
+      defer { Task { await store.close() } }
+      try await store.command("bodies")
+      let worker = MailboxWorker(
+        mailbox: store, profile: "personal", now: { 1_788_220_800_000 + Self.day })
+      try await worker.refresh(allowBackfill: { false })
+      while try await worker.prefetchStep() {}
+      let inbox = try await worker.open(profile: "personal")
+      let rows = try await snapshot(inbox).rows
+      await store.offline()
+      for (subject, missing) in [("Photo", false), ("Meeting", true)] {
+        let row = try #require(rows.first { $0.message.subject == subject })
+        let reader = try await worker.presentation(row, in: inbox) { NoImages() }
+        #expect((reader.attachmentListFailure != nil) == missing)
+        // Forward waits for the invitation.
+        #expect(!reader.attachmentInventoryComplete)
+      }
+    }
   #endif
 
   enum Ending: CaseIterable { case cancelled, archived, deviceRemoved }
@@ -349,6 +374,29 @@ import Testing
     let body = try await saved()
     #expect(body.calendar == "Invoice 1")
     #expect(body.attachments != nil && body.images == nil)
+  }
+
+  // #4732: an invitation that was left out is not reported as missing files, also offline.
+  @Test(.hangLimit) func filesReadAheadAreKnownBesideAnInvitationLeftOut() async throws {
+    let gmail = Gmail(count: 1)
+    await gmail.supplyMessage(
+      """
+      {"id":"1","threadId":"1","payload":{"mimeType":"multipart/mixed","parts":[
+        {"mimeType":"text/plain","body":{"size":2,"data":"SGk"}},
+        {"mimeType":"application/pdf","filename":"plan.pdf","body":{"size":3,"attachmentId":"file"}},
+        {"mimeType":"text/calendar","body":{"size":9,"attachmentId":"text"}}
+      ]}}
+      """)
+    let worker = worker(gmail)
+    try await worker.refresh(allowBackfill: { false })
+    #expect(try await worker.prefetchStep())
+    let inbox = try await worker.open(profile: "personal")
+    let row = try await snapshot(inbox).rows[0]
+    await gmail.failRequests(.unavailable)
+    let reader = try await worker.presentation(row, in: inbox) { NoImages() }
+    #expect(reader.body.plainText == "Hi" && reader.attachments.map(\.name) == ["plan.pdf"])
+    // Forward waits for the invitation.
+    #expect(reader.attachmentListFailure == nil && !reader.attachmentInventoryComplete)
   }
 
   @Test(.hangLimit) func anOpenDownloadsOnlyWhatWasLeftOut() async throws {

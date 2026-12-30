@@ -18,7 +18,11 @@ import type { InlineImage } from './html-sanitizer.ts';
 import { inlineImageLimits, inspectImage } from './inline-images.ts';
 
 export type { BodyDocument } from './body-document.ts';
-export { decodeBodyDocument, encodeBodyDocument } from './body-document.ts';
+export {
+  decodeBodyDocument,
+  encodeBodyDocument,
+  sameBody,
+} from './body-document.ts';
 export type { BodyLink, InlineImage } from './html-sanitizer.ts';
 export { labelImagePlaceholders } from './html-sanitizer.ts';
 export type { BodySpan, ReadableBody } from './readable-text.ts';
@@ -604,15 +608,27 @@ export const messageCalendar = '$value';
 export const calendarType = (part: GmailPart) =>
   ['text/calendar', 'application/ics'].includes(mimeType(part));
 
+const invitationPart = (payload: GmailPart) => {
+  const leaves = attachmentLeaves(payload, [0]).map(({ part }) => part);
+  return (
+    leaves.find((part) => part.body?.attachmentId === messageCalendar) ??
+    leaves.find((part) => mimeType(part) === 'text/calendar') ??
+    leaves.find((part) => mimeType(part) === 'application/ics')
+  );
+};
+
+// Whether the provider listed the invitation without its body, so that it is not loaded, rather
+// than absent.
+export const missesInvitation = (payload: GmailPart) => {
+  const part = invitationPart(payload);
+  return part !== undefined && part.body === undefined;
+};
+
 // The message's meeting invitation part outside attached messages: a provider's message calendar,
 // else its first `text/calendar` leaf, or else an `application/ics` attachment, when it fits the
 // limit.
 export function calendarPart(payload: GmailPart) {
-  const leaves = attachmentLeaves(payload, [0]).map(({ part }) => part);
-  const found =
-    leaves.find((part) => part.body?.attachmentId === messageCalendar) ??
-    leaves.find((part) => mimeType(part) === 'text/calendar') ??
-    leaves.find((part) => mimeType(part) === 'application/ics');
+  const found = invitationPart(payload);
   const size = found?.body?.size;
   return size === undefined || size > calendarLimit ? undefined : found;
 }
@@ -718,6 +734,30 @@ const headerParameters = (value: string) => {
     wellFormed: leading !== null && /^[ \t]*$/u.test(bare.slice(consumed)),
   };
 };
+
+// Whether a MIME header names a part, also with an encoded or continued name such as `name*0`. As
+// in Swift, a name that belongs on the other header counts only when this one is malformed.
+const namedByHeader = (part: GmailPart) =>
+  [
+    { field: 'content-type', own: 'name' },
+    { field: 'content-disposition', own: 'filename' },
+  ].some(({ field, own }) =>
+    headerValues(part, field).some((value) => {
+      const { wellFormed } = headerParameters(value);
+      return [...looseParameters(value).keys()].some((key) => {
+        const [name = ''] = key.split('*');
+        return name === own || (!wellFormed && /^(?:file)?name$/u.test(name));
+      });
+    }),
+  );
+
+// Whether the provider listed a file without its body, so that the received
+// attachments are not all known. A named inline image counts too: a forward could not copy it.
+export const missesAttachments = (payload: GmailPart) =>
+  attachmentLeaves(payload, [0]).some(
+    ({ part }) =>
+      part.body === undefined && (namedOrAttached(part) || namedByHeader(part)),
+  );
 
 const wellFormedHeaders = (part: GmailPart) =>
   ['content-type', 'content-disposition'].every((name) =>

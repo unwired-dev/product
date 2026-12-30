@@ -125,7 +125,7 @@ extension MailboxWorker {
       [body.text, body.html].contains { ($0?.utf8.count ?? 0) > 256 * 1024 }
       || ["text/plain", "text/html"].contains { ahead.gmail?.0.omitsText($0) == true }
     whole = whole && !(empty && omitted)
-    ahead.blank = !whole || empty && body.calendar == nil && body.attachments?.isEmpty != false
+    ahead.blank = !whole || empty && body.calendar == nil && body.files?.isEmpty != false
     guard whole else {
       ahead.saved = false
       return ahead

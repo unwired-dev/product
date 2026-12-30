@@ -224,24 +224,40 @@ struct GmailReader: Sendable {
 
   /// Without another request for a message that was just `read`.
   func body(_ message: InboxMessage, saved: CachedBody?, read: Received?) async throws
-    -> (CachedBody, interruption: MailboxFailure?)
+    -> CachedBody
   {
     let (payload, fetch) = if let read { read } else { try await parts(message) }
     var interruption: MailboxFailure?
     var files = [ReceivedAttachment]()
     do { files = try payload.attachments() } catch MailboxFailure.unavailable {
       interruption = .unavailable
+    } catch is MIMEFailure { interruption = .unavailable }
+    let filesPending = interruption != nil
+    // The earlier copy must learn that its files may not be all of them, whatever else fails.
+    let outdatesList = filesPending && (saved?.files ?? saved?.unconfirmed) != nil
+    func alternative(_ type: String) async throws -> String? {
+      if interruption?.stopsOptionalReads == true { return nil }
+      do { return try await payload.text(type, fetch: fetch) } catch let failure as MailboxFailure
+        where outdatesList && (failure == .unavailable || failure.stopsOptionalReads)
+      {
+        interruption = failure
+        return nil
+      }
     }
     var html = saved?.html, text = saved?.text
-    if html == nil { html = try await payload.text("text/html", fetch: fetch) }
-    if text == nil { text = try await payload.text("text/plain", fetch: fetch) }
+    if html == nil { html = try await alternative("text/html") }
+    if text == nil { text = try await alternative("text/plain") }
     var calendar: String?
-    do { calendar = try await payload.text("text/calendar", fetch: fetch) } catch MailboxFailure
-      .unavailable
-    { interruption = .unavailable } catch let failure as MailboxFailure
-      where failure.stopsOptionalReads
-    { interruption = failure }
-    let filesPending = interruption != nil
+    var calendarPending = interruption?.stopsOptionalReads == true
+    do {
+      if !calendarPending { calendar = try await payload.text("text/calendar", fetch: fetch) }
+    } catch MailboxFailure.unavailable {
+      calendarPending = true
+      interruption = .unavailable
+    } catch let failure as MailboxFailure where failure.stopsOptionalReads {
+      calendarPending = true
+      interruption = failure
+    }
     var references = [String]()
     let fallback = try await readerBody(html: html, text: text) { cid in
       references.append(cid); return nil
@@ -271,15 +287,17 @@ struct GmailReader: Sendable {
     }
     guard
       fallback.rich != nil || !fallback.plainText.isEmpty || calendar != nil
-        || (!imagesPending && !images.admitted.isEmpty) || (!filesPending && !files.isEmpty)
+        || (!imagesPending && !images.admitted.isEmpty)
+        || (!filesPending && !files.isEmpty) || outdatesList
     else { throw interruption ?? MailboxFailure.unavailable }
     // As in inbox-store.ts, missing images or attachment metadata allow a later
     // open to retry optional parts without losing the text on an offline restart.
-    let body = CachedBody(
+    return CachedBody(
       version: 2, id: message.id, text: text, html: html, excluded: nil,
       images: imagesPending || references.isEmpty ? nil : images,
-      attachments: filesPending ? nil : files, calendar: calendar, headers: payload.headers)
-    return (body, interruption)
+      attachments: filesPending || calendarPending ? nil : files, calendar: calendar,
+      headers: payload.headers, listed: calendarPending && !filesPending ? files : nil,
+      interruption: interruption)
   }
 
   /// The text of a message nobody opened. Leaves out Inline Images and an invitation that needs a
@@ -287,11 +305,11 @@ struct GmailReader: Sendable {
   func text(_ message: InboxMessage) async throws -> (CachedBody, Received, whole: Bool) {
     let read = try await parts(message)
     let (payload, fetch) = read
-    var files = try? payload.attachments()
-    var calendar: String?
+    let files = try? payload.attachments()
+    var calendar: String?, calendarPending = false
     do {
       calendar = try await payload.text("text/calendar") { _ in throw MailboxFailure.unavailable }
-    } catch { files = nil }
+    } catch { calendarPending = true }
     var text: String?, html: String?, whole = true
     do {
       text = try await payload.text("text/plain", fetch: fetch)
@@ -299,7 +317,8 @@ struct GmailReader: Sendable {
     } catch MailboxFailure.unavailable { whole = false }
     let body = CachedBody(
       version: 2, id: message.id, text: text, html: html, excluded: nil, images: nil,
-      attachments: files, calendar: calendar, headers: payload.headers)
+      attachments: calendarPending ? nil : files, calendar: calendar, headers: payload.headers,
+      listed: calendarPending ? files : nil)
     return (body, read, whole)
   }
 

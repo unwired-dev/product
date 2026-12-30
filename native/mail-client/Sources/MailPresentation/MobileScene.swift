@@ -322,7 +322,13 @@ struct InboxFilter: Equatable {
   }
 
   public var account = false {
-    didSet { if account { inbox.forgetLinks() } }
+    didSet {
+      if account {
+        inbox.forgetLinks()
+      } else if oldValue {
+        inbox.loadRefusedAttachments()
+      }
+    }
   }
   public var showSendingIdentities = false
   var draftList = false {
@@ -428,6 +434,23 @@ struct InboxFilter: Equatable {
   var readerMailbox: InboxConnection? {
     guard let id = inbox.selection else { return nil }
     return profileMailboxes.first { $0.worker.scope == id.thread.scope }
+  }
+  /// Whether signing in can help after `failure`. Otherwise its notice offers Try Again. Settings
+  /// cannot take a new password for a mailbox saved without a server for sending.
+  func offersSignIn(after failure: MailboxFailure, to mailbox: InboxConnection?) -> Bool {
+    guard let mailbox, hasSettings, failure == .authorizationRequired else { return false }
+    return mailbox.worker.provider != "imap" || mailbox.canSend
+  }
+  /// Opens where a refused mailbox gets its permission again.
+  func signIn(to mailbox: InboxConnection) {
+    guard let authorize, mailbox.worker.provider != "imap" else {
+      // Settings asks for the password only once the mailbox itself was refused, and one message
+      // can find that first. A known refusal stays, because a failed check would hide it.
+      let status = inbox.snapshot?.coverage.first { $0.scope == mailbox.worker.scope }
+      if status?.sync != .refused { Task { await mailbox.reconnect() } }
+      return navigate(.sendingIdentities)
+    }
+    authorize(mailbox.worker.scope.connection.id)
   }
   /// Moves a message out of Trash or Spam. A reader opened from a notification or Search can
   /// still show the message in the Inbox, and on iPhone it would cover the toast with Undo.

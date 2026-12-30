@@ -1,6 +1,8 @@
 import { deflateSync } from 'node:zlib';
 
 import { english } from '@private-email/localization';
+import * as Predicate from 'effect/Predicate';
+import * as Schema from 'effect/Schema';
 
 import type { RegistrationSnapshot } from '../src/registration.ts';
 import type { ResponseKind } from '../src/responses.ts';
@@ -104,8 +106,17 @@ async function reader(
     ReturnType<typeof createSyntheticGmail>['deliver']
   >[0] = {},
   snapshot = connected(),
+  // Changes what Gmail answers.
+  answered?: (path: string, body: string) => { status: number; body: string },
 ) {
   const gmail = createSyntheticGmail({ address: work.address });
+  if (answered !== undefined) {
+    const request = gmail.native.gmailRequest;
+    gmail.native.gmailRequest = async (path, ...rest) => {
+      const { body } = await request(path, ...rest);
+      return answered(path, body);
+    };
+  }
   const id = gmail.deliver({
     subject: 'Plans',
     content: { text: 'First line\nSecond line\n\nNext paragraph' },
@@ -532,6 +543,67 @@ describe('replying to and forwarding a received message', () => {
     }
   });
 
+  // Leaves out the body of the part with this type, and with `rest` changes it further.
+  const withoutBody =
+    (type: string, rest: Readonly<{ filename?: string }> = {}) =>
+    (_path: string, body: string) => ({
+      status: 200,
+      body: JSON.stringify(
+        Schema.decodeSync(Schema.fromJsonString(Schema.Unknown))(body),
+        (_key, value: unknown) =>
+          Predicate.hasProperty(value, 'mimeType') && value.mimeType === type
+            ? { ...value, ...rest, body: undefined }
+            : value,
+      ),
+    });
+  it.each([
+    [
+      'the invitation is refused',
+      (path: string, body: string) => ({
+        // oxlint-disable-next-line vitest/no-conditional-in-test -- Refuses only the attachments.
+        status: path.includes('/attachments/') ? 503 : 200,
+        body,
+      }),
+    ],
+    [
+      'the invitation has no body',
+      withoutBody('text/calendar', { filename: '' }),
+    ],
+    ['a file has no body', withoutBody('application/pdf')],
+  ])(
+    'replies to a message but does not forward it while %s, so its files are unknown',
+    async (_case, answered) => {
+      expect.hasAssertions();
+      const { id, inbox, start, draft, drafts } = await reader(
+        {
+          content: {
+            text: 'Join us.',
+            attachments: [
+              {
+                filename: 'plan.pdf',
+                mimeType: 'application/pdf',
+                bytes: report,
+              },
+              {
+                filename: 'invite.ics',
+                mimeType: 'text/calendar',
+                bytes: [...Buffer.from('BEGIN:VCALENDAR')],
+              },
+            ],
+          },
+        },
+        connected(),
+        answered,
+      );
+      expect(inbox.responseSource(id)).toBeDefined();
+      expect(inbox.messageAttachments(id)).toBeUndefined();
+
+      await expect(start('forward')).rejects.toThrow('not known');
+      expect(drafts.getSnapshot()).toMatchObject({ drafts: [] });
+      expect(draft(await start('reply')).subject).toBe('Re: Plans');
+    },
+  );
+
   it('forwards an attachment already downloading by awaiting that download', async () => {
     expect.hasAssertions();
     const { id, inbox, start, draft, storage, gmail, downloads } =
@@ -705,7 +777,9 @@ describe('replying to and forwarding a received message', () => {
   it('downloads a forwarded attachment again from its mailbox Inbox now, never another file in its place', async () => {
     expect.hasAssertions();
     // An Inbox listing `name` at the forwarded attachment's place, with its file saved.
+    let replaced = 0;
     const inboxListing = (name: string, alike = 0) => ({
+      replacements: () => 0,
       messageAttachments: () =>
         Array.from({ length: alike + 1 }, (_, index) => ({
           locator: String(index + 1),
@@ -739,9 +813,13 @@ describe('replying to and forwarding a received message', () => {
     await expect(download()).resolves.toMatchObject({
       source: { kind: 'received', file: 'notes.txt file' },
     });
-    expect(current.downloadAttachment).toHaveBeenCalledWith('message', '1', {
-      again: true,
-    });
+    expect(current.downloadAttachment).toHaveBeenCalledExactlyOnceWith(
+      'message',
+      '1',
+      {
+        again: true,
+      },
+    );
     expect(forgotten.readMessage).not.toHaveBeenCalled();
 
     // Another file listed in its place is not this attachment.
@@ -757,6 +835,50 @@ describe('replying to and forwarding a received message', () => {
       source: { kind: 'unavailable' },
     });
     expect(current.downloadAttachment).not.toHaveBeenCalled();
+
+    // Nor is one alike of a sent draft, which the new Inbox finds during the download.
+    current = {
+      ...inboxListing('notes.txt'),
+      replacements: () => replaced,
+      downloadAttachment: vi.fn<() => Promise<void>>(async () => {
+        replaced += 1;
+      }),
+    };
+    for (const _ of [1, 2]) {
+      await expect(download()).resolves.toMatchObject({
+        source: { kind: 'unavailable' },
+      });
+    }
+    expect(replaced).toBe(1);
+  });
+
+  it('waits for the Draft to download a file again whose saved copy a renewed mailbox cannot read', async () => {
+    expect.hasAssertions();
+    const downloadAttachment = vi.fn<() => Promise<void>>(
+      async () => undefined,
+    );
+    const { files, release } = await forwardedAttachments(
+      {
+        messageAttachments: () => [
+          {
+            locator: '1',
+            name: 'notes.txt',
+            mimeType: 'text/plain',
+            size: 5,
+            state: { kind: 'downloaded' },
+          },
+        ],
+        downloadAttachment,
+        holdAttachmentFile: () => undefined,
+        retainMessage: () => () => undefined,
+        readMessage: async () => undefined,
+      },
+      { mailbox: 'work', id: 'message', keep: true },
+    );
+    expect(downloadAttachment).not.toHaveBeenCalled();
+    await files[0]?.download?.();
+    expect(downloadAttachment).toHaveBeenCalledOnce();
+    release();
   });
 
   it('starts no forward when its reader, destination, sender or account changes while attachments download', async () => {

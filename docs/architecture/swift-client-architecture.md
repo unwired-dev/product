@@ -508,10 +508,24 @@ Complete encrypted bodies reopen locally with admitted inline images and file
 descriptors. An incomplete read retries on the next online open. A search
 result outside the saved views cannot authorize a body write.
 An offline copy without an attachment list, or with one saved before Graph
-attachment IDs, does not say which files the message has. Its text stays
-readable, but Forward refuses it; on iPhone and iPad an alert says that the
-attachments could not be checked. A known list, even an empty one, still
-forwards offline.
+attachment IDs, does not say which files the message has. The same holds when
+the provider refuses or throttles the list. The text stays readable, and a
+notice in the reader says that the attachments could not be loaded. Try Again
+reads the list while the text and its reader stay. The reader that brings the
+list then takes over: what the first one still does, such as sending a response
+to an invitation, ends as usual. A Gmail invitation on the screen stays if that
+read could not load it, but not if the read found that it is not the message's
+own. An Outlook read that could not load the invitation shows none, because the
+[saved one can belong to another file](../invitation-responses.md).
+A read that finds an invitation takes over even while the files are missing.
+When the mailbox needs a
+sign-in or a password, the notice on iPhone and iPad opens it; the Mac app
+keeps Try Again until [#4859](https://github.com/unwired-dev/product/issues/4859). The list also loads by itself once the
+mailbox can be read again; other messages of the Thread take their turn as they
+come near the screen. Forward refuses the message meanwhile; on iPhone and
+iPad an alert says that the attachments could not be checked. A known list,
+even an empty one, shows no notice. It still forwards offline, unless the
+invitation did not load: Forward then waits until it does.
 
 The [Outbox](#gmail-outbox) also owns Microsoft delivery. It freezes a Message-ID
 and follows the [two request paths](microsoft-mail.md#sending-and-uncertain-outcomes).
@@ -662,6 +676,11 @@ sender hid, such as a preheader. Opening the message replaces it with the start 
 reader shows when the two differ ([#4853](https://github.com/unwired-dev/product/issues/4853)).
 A rich message's image descriptions are left out, whether an image is shown or not. A message whose
 layout the reader refuses lists the plain text it shows instead.
+When Try Again brings no files, the text on the screen stays, and so does its preview, also when an
+invitation comes without them. The text also stays when the files come without one,
+or with only images and no plain alternative, also when the images have descriptions or the reader
+refuses the layout. The plain text that shows because a document failed stays too.
+Only the text of a Microsoft draft, or of a saved copy that does not say, gives way to Microsoft's answer.
 The open windows show it at once, also in search results and loaded history. List `Row.preview`:
 the row's message, and every change queued for it, keep the provider's preview. The mailbox document
 keeps it by message ID in `previews` while a cached view lists the message, so a later
@@ -1416,10 +1435,39 @@ and checks the mailbox revision before sealing the body and descriptors.
 Attachment bytes stay out of the body cache. If an inline image or invitation
 is unavailable or requires renewed authorization, the reader still saves
 readable text for offline use while the vault permits access. A later online
-open retries missing data. If Gmail lists a file without its body metadata,
+open retries missing data. A copy whose invitation did not load keeps the list
+of files under `listed` instead of `attachments`, so that a React Native app
+that opens it after a rollback reads the message again, with its invitation: an
+earlier one beside `listed` can be out of date. Once the invitation loads, that
+app adds the files in `listed` that it does not find itself. Until then, it
+keeps the merged list under `listed` too. Outlook files that it lists have no
+provider identifiers, so the Swift reader does not show them before it reads
+the message again. It leaves out the inline images that such a list has, which
+are not files there.
+A [body read ahead](#recent-bodies) that leaves out only the invitation does the same. If Gmail lists a file without its body metadata,
 the reader also keeps the text available and blocks Forward until it can
-verify the full attachment list. Gmail quota responses during an open or
-download pause background work for that connection.
+verify the full attachment list. A list that an earlier copy had, complete or
+under `listed`, does not count as verified then, so the reader shows the
+notice and the copy keeps that list under `unconfirmed`. A React Native app
+moves the list in the same way, also when it reads the message only for its
+inline images, and adds it to the files that it finds itself. An unnamed
+invitation without body metadata is not a file, so its copy keeps the list
+under `listed`. So does the copy of an Outlook message that Graph says has no
+files, while the metadata of its inline images does not load. The Swift reader
+adds such a list to a saved copy without one. Every Gmail read
+that lists the files adds those that only the earlier copy lists. Microsoft Graph's own list
+replaces an earlier one, because a draft can lose files before it is sent. For the same reason,
+when Graph cannot list the files, the saved list counts as known only if its copy is not of a draft. A retry does not read the copy of
+a draft at all. When a React Native app completes an Outlook copy, it reads the whole message again
+and keeps nothing of the copy, except that one with `settled` and a complete list only gets its
+images. The Swift reader adds at most the list of files to a copy that does
+not say whether it is a draft's, and nothing to one that is. A Try Again that brings nothing to show
+drops the text of a sent draft from the screen. A copy that does not say stays only if it shows the
+same, without the headers of the sent message. So nothing of a draft goes beside the
+sent message's recipients. A saved copy opens
+with any number of files, because a list of either app, or both together, can pass the 500 of
+one read. Gmail quota responses during an open or download pause background work
+for that connection.
 
 A Microsoft draft keeps its message ID when it is edited and sent, so its saved body can be out of
 date ([#4858](https://github.com/unwired-dev/product/issues/4858)). The body records Graph's
@@ -1432,7 +1480,15 @@ when the attachment list cannot be read, and a late answer about the draft repla
 If the sent text cannot be saved, an entry without a body replaces the draft's, so the message is not
 readable offline.
 Reading ahead asks again too. An answer without the files keeps a saved copy that has the same text,
-but drops a file list that Microsoft's `hasAttachments` contradicts, so Forward waits for the new one.
+but drops a file list that Microsoft's `hasAttachments` contradicts, and the list of a draft's copy
+when the message has files, so Forward waits for the new one. When a React Native app finds, while it
+completes an open Microsoft message, that its text, headers or files changed, every reader closes
+that body, with its downloads and its permission for remote images, and offers Try Again. Its
+downloads also end when only its images came, and a forward adds then only the files that it already
+held, also after its own Try Again. Neither happens to a copy with `settled`, which the React Native
+apps save for a message that was not a draft; they leave `draft` to the Swift apps, because a copy
+of theirs can lack an invitation. A print or export ends, and a summary goes away, when another
+reader replaces that of a draft.
 
 For IMAP, obtain an `AppleMessageSource` from the
 session for the assigned Profile. The [vault handle](../../native/private-inbox/Sources/PrivateInbox/IMAPMailboxAccess.swift)
@@ -1522,8 +1578,8 @@ between IMAP folders returns once its new folder is saved. Nothing is asked of t
 holds one `ThreadMessage` for each message. The open message's body loads first.
 The others join it then, and each loads its body once it is within one screen of the
 visible part. Bodies on the screen are read first, all at once. Those near it follow one
-at a time, nearest first, and stop when a body on the screen has to be read, also after
-**Try Again**. A read that began on the screen may finish away from it otherwise. A body that cannot be read says so and offers **Try Again** in its
+at a time, nearest first, and stop when a body or missing files on the screen have to be
+read, also after **Try Again**. The open message keeps its read. A read that began on the screen may finish away from it otherwise. A body that cannot be read says so and offers **Try Again** in its
 place, while the rest stays readable. If any of the saved Thread cannot be read, the
 open message shows alone. A read that finds the mailbox locked withdraws the whole
 Thread with the mailbox's rows. Each mailbox commit reads the Thread again and keeps
@@ -1546,8 +1602,10 @@ screen, nearest first, are kept so that scrolling back transfers nothing again. 
 whose images are given up asks again before it loads them. All messages share twelve
 transfers at a time, and each checks the permission and the mailbox again when its
 turn comes. Under **Ask**, an image that arrives without room to show it is kept, so that
-one permission asks its sender once. An inline image that finds room waits while its message crosses the top
-of the screen, because it would move the text being read.
+one permission asks its sender once. An inline image that finds room, or that comes with files that loaded later, waits while
+its message crosses the top of the screen, because it would move the text being read. For the
+same reason a notice, an invitation or an image prompt that comes or goes above the text moves
+it only while it is on the screen itself.
 
 Each formatted body has its own isolated web view, which exists only within that
 one-screen margin and takes its document's whole height, so only the reader scrolls
@@ -1558,6 +1616,9 @@ images above it load or a newer message arrives. When an image loads, the docume
 how far the text at the top of the screen moved, because an image in a table can take room
 that its row already has. If that message leaves the Thread, the
 next one takes its place.
+When another read changes only where links lead, the web view stays and takes the new
+destinations. A choice that began with the old ones ends, and a link still under the pointer
+names its new destination.
 
 ### Message actions
 

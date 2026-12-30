@@ -1197,7 +1197,9 @@ reopening, **Undo** and **Discard** work as for any Draft.
   says it is too large for Drafts, or **Couldn’t be downloaded** with **Try Again**.
   Attachments that share a filename are each forwarded with their own bytes and type. A
   forward reopened from storage, for example after relaunch, keeps its attachments,
-  Inline Images and **Not added** files. Replies carry no attachments.
+  Inline Images and **Not added** files. Replies carry no attachments. While the
+  attachment list of a message is unknown, for example because its invitation did not
+  load, **Forward** creates no Draft and the reader says that the response could not start.
 
 Preparation belongs to the initiating reader, Product Account and navigation.
 Closing that reader or switching it to another mailbox, changing accounts, the

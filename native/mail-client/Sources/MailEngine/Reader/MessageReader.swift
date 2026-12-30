@@ -29,14 +29,26 @@ public actor MessageReader {
     let context: Context?
     let downloads: Downloads?
     let validate: @Sendable () async throws -> Void
+    var next: MessageReader?
+    /// A Graph search is pinned to one mailbox revision. Advances only through the message's own
+    /// consecutive response writes, never an intervening sync.
+    var acknowledged: Int?
+    var revision: Int? { acknowledged ?? context?.row.searchRevision }
   }
   private nonisolated let binding: Mutex<Binding>
   nonisolated var context: Context? { binding.withLock(\.context) }
+  /// The revision of the row this reader acts on.
+  package nonisolated var revision: Int? { context?.row.searchRevision }
   private var downloads: Downloads? { binding.withLock(\.downloads) }
   package nonisolated let correspondence: [String: String]?
   package nonisolated let attachmentInventoryComplete: Bool
+  /// Why the message may have files that `attachments` leaves out. Nil once its list is known, even
+  /// if an inline image did not load.
+  package nonisolated let attachmentListFailure: MailboxFailure?
   nonisolated let messageID: String?
   public nonisolated let invitation: Invitation?
+  /// The source of the invitation, for a reader that takes over but could not load it.
+  package nonisolated let calendar: String?
   // Presentation reads the parsed event without depending on MailContent.
   public typealias Event = Invitation
   public nonisolated let unreadableInvitation: Bool
@@ -48,6 +60,7 @@ public actor MessageReader {
   }
   private let sender: String?
   private var closed = false
+  private var showsImages = true
   private var downloading: [String: Task<Data, any Error>] = [:]
 
   public enum Policy: String, Codable, Sendable { case never, ask, always }
@@ -75,6 +88,7 @@ public actor MessageReader {
   ) {
     binding = Mutex(Binding(context: context, downloads: downloads, validate: validate))
     messageID = headers?.messageId.flatMap { isMessageID($0) ? $0 : nil }
+    self.calendar = calendar
     let invitation = try? calendar.map(Invitation.init)
     self.invitation = invitation
     unreadableInvitation = calendar != nil && invitation == nil
@@ -87,6 +101,7 @@ public actor MessageReader {
     self.attachments = attachments ?? []
     attachmentInventoryComplete = attachments != nil && attachmentFailure == nil
     self.attachmentFailure = attachmentFailure
+    attachmentListFailure = attachments == nil ? attachmentFailure ?? .unavailable : nil
     self.makeTransfer = transfer
     budget = SharedImageBudget(inline: body.rich?.inlineImages ?? [:])
   }
@@ -103,6 +118,46 @@ public actor MessageReader {
     self.allowance = allowance
     self.returned = returned
     self.lost = lost
+  }
+
+  /// Whether a new request for missing files shows this reader. An invitation other than the one on
+  /// the screen comes beside files that are still missing, also one that nobody can answer.
+  package nonisolated func answersRetry(showing shown: String?) -> Bool {
+    attachmentListFailure == nil || calendar != nil && calendar != shown
+  }
+
+  /// The reader that acts for the message now: this one, or the one that brought missing files.
+  package nonisolated var current: MessageReader { binding.withLock(\.next)?.current ?? self }
+
+  /// Whether the reader that acts now still has the invitation that this one answers. The files
+  /// can show that an earlier copy named another meeting, or that this one is cancelled.
+  package nonisolated var keepsInvitation: Bool {
+    invitation != nil && current.invitation == invitation
+  }
+
+  /// Whether a print or export of this reader can go on. What replaced one that can be a draft's
+  /// may be the sent message, with other images or recipients under the same text.
+  package nonisolated var keepsBody: Bool {
+    let shown = current
+    return shown === self || !body.yields(to: shown.body)
+  }
+
+  /// `next` acts for the message from now on. What this reader still does, such as sending a
+  /// response or loading the images of the document on the screen, ends as long as `next` may act.
+  package nonisolated func handOver(to next: MessageReader) {
+    let current = binding.withLock {
+      $0.next = next
+      return $0
+    }
+    if let base = current.context?.row.searchRevision, let saved = current.acknowledged {
+      next.acknowledge(saved, after: base)
+    }
+  }
+
+  /// Another reader shows the images from now on.
+  package func stopImages() {
+    showsImages = false
+    release()
   }
 
   private func reserve(_ image: ReaderImage) -> Bool {
@@ -150,10 +205,15 @@ public actor MessageReader {
     }
     try await next.validate()
     try check()
-    binding.withLock { $0 = next }
-    // This reader can have saved again while it followed the row of an earlier save.
-    if let saved = responseRevision, let listed = row.searchRevision, listed < saved { return }
-    responseRevision = nil
+    binding.withLock {
+      var next = next
+      next.next = $0.next
+      // This reader can have saved again while it followed the row of an earlier save.
+      if let saved = $0.acknowledged, let listed = row.searchRevision, listed < saved {
+        next.acknowledged = saved
+      }
+      $0 = next
+    }
   }
 
   public static func open(
@@ -165,14 +225,17 @@ public actor MessageReader {
 
   static func open(
     _ message: IMAPMessageID, from source: any MessageSource, context: Context? = nil,
-    transfer: @escaping @Sendable () -> any RemoteImages,
+    keeping text: ReaderBody? = nil, transfer: @escaping @Sendable () -> any RemoteImages,
     validate: @escaping @Sendable () async throws -> Void
   ) async throws -> MessageReader {
     let mime = try await read(message, from: source)
+    // A file that cannot be decoded leaves the list missing beside the text.
     let files: [ReceivedAttachment]?
     do { files = try mime.attachments() } catch is MIMEFailure { files = nil }
-    let reader = try await MessageReader(
-      body: mime.presentation(), sender: mime.sender, attachments: files,
+    let body = try await mime.presentation()
+    let kept = text.flatMap { $0.stays(insteadOf: body, listed: files != nil) ? $0 : nil }
+    let reader = MessageReader(
+      body: kept ?? body, sender: mime.sender, attachments: files,
       attachmentFailure: files == nil ? .unavailable : nil,
       downloads: Downloads(store: source) { descriptor in
         let mime = try await Self.read(message, from: source)
@@ -208,35 +271,47 @@ public actor MessageReader {
     guard !closed else { throw MailboxFailure.invalidated }
   }
 
-  // A Graph search is pinned to one mailbox revision. Advance only through
-  // this reader's own consecutive response writes, never an intervening sync.
-  private var responseRevision: Int?
+  /// Follows a response write of the message, here and in the reader that acts for it now.
+  private nonisolated func acknowledge(_ saved: Int, after base: Int) {
+    let next = binding.withLock {
+      // The list may already have followed this write, or a later one.
+      if $0.revision == base, let listed = $0.context?.row.searchRevision, listed < saved {
+        $0.acknowledged = saved
+      }
+      return $0.next
+    }
+    next?.acknowledge(saved, after: base)
+  }
 
   func saveResponse(
     _ next: InvitationRecord?, replacing previous: InvitationRecord?, revision: InvitationRecord
   ) async throws {
     guard let context else { throw MailboxFailure.invalidated }
-    let expected = responseRevision ?? context.row.searchRevision
+    let expected = current.binding.withLock(\.revision)
     let mailbox = context.worker.mailbox
     let write = try await context.worker.publishing {
       try await mailbox.saveResponse(
         next, replacing: previous, revision: revision,
         expected: next == revision && next?.kind == "unknown" ? expected : nil)
     }
-    // The list may already have followed this write, or a later one.
-    if expected == write.base, let listed = self.context?.row.searchRevision, listed < write.saved {
-      responseRevision = write.saved
-    }
+    acknowledge(write.saved, after: write.base)
   }
 
   package func requireCurrent() async throws {
     try check()
-    if let context, let responseRevision {
-      _ = try await context.worker.bodyAccess(
-        context.row, in: context.inbox, acknowledged: responseRevision)
-    } else {
-      try await binding.withLock(\.validate)()
+    let current = binding.withLock(\.self)
+    if current.next == nil {
+      do {
+        if let context = current.context, let acknowledged = current.acknowledged {
+          _ = try await context.worker.bodyAccess(
+            context.row, in: context.inbox, acknowledged: acknowledged)
+        } else {
+          try await current.validate()
+        }
+      } catch  where binding.withLock(\.next) != nil {}
     }
+    // Another reader can take over during the check above, and then only that one closes.
+    if let next = binding.withLock(\.next) { try await next.requireCurrent() }
     try check()
   }
 
@@ -246,7 +321,7 @@ public actor MessageReader {
     let binding = binding.withLock(\.self)
     guard let context = binding.context else { return try await requireCurrent() }
     let access = try await context.worker.bodyAccess(
-      context.row, in: context.inbox, acknowledged: responseRevision, locally: true)
+      context.row, in: context.inbox, acknowledged: binding.acknowledged, locally: true)
     if context.row.imap != nil, let source = binding.downloads?.store as? any MessageSource {
       guard !access.cacheOnly else { throw MailboxFailure.invalidated }
       try await source.validate()
@@ -300,7 +375,8 @@ public actor MessageReader {
     guard let context else { throw MailboxFailure.invalidated }
     try await requireCurrent()
     return try await context.worker.organize(
-      action, rows: [context.row], in: context.inbox, acknowledged: responseRevision)
+      action, rows: [context.row], in: context.inbox, acknowledged: binding.withLock(\.acknowledged)
+    )
   }
 
   public func close() {
@@ -402,7 +478,9 @@ public actor MessageReader {
     if !closed, policy == .ask { consent = true }
   }
 
-  private var authorized: Bool { !closed && (policy == .always || (policy == .ask && consent)) }
+  private var authorized: Bool {
+    !closed && showsImages && (policy == .always || (policy == .ask && consent))
+  }
 
   /// Returns the room of the remote images shown, as when their document goes away.
   package func release() {

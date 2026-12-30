@@ -729,8 +729,8 @@ struct MailWindow<Document: View, Settings: View>: View {
   @ViewBuilder private func message(narrow: Bool) -> some View {
     if let message = model.selected?.message, let open = model.open {
       Reader(
-        render: render, model: model, message: message, open: open, compact: compact,
-        narrow: narrow, catalog: catalog
+        render: render, model: model, connections: connections, message: message, open: open,
+        compact: compact, narrow: narrow, catalog: catalog
       )
       .id(model.selection)
     } else {

@@ -149,8 +149,11 @@ import {
   receivedAttachments,
   recentWorkingSet,
   responseHeadersOf,
+  sameBody,
   singleReadablePart,
   withinMetadataBudgets,
+  missesAttachments,
+  missesInvitation,
 } from './message-body.ts';
 import { readableOnly } from './message-presentation.ts';
 import { messageIdOf } from './outgoing-message.ts';
@@ -1536,6 +1539,32 @@ const requireAttachments = (payload: ProviderPayload) =>
       )
     : Effect.succeed(payload);
 
+// The copy keeps one list of files, under the key that says how complete it is: `pending` when only
+// the invitation or the inline images of a message without files did not load.
+const withInventory = (
+  { attachments, listed, unconfirmed, ...document }: BodyDocument,
+  payload: ProviderPayload,
+  pending: boolean,
+): BodyDocument => {
+  const saved = attachments ?? listed ?? unconfirmed;
+  if (payload.attachmentsPending === true && payload.withoutFiles === true) {
+    return { ...document, listed: [] };
+  }
+  if (payload.attachmentsPending === true || missesAttachments(payload)) {
+    return { ...document, ...(saved && { unconfirmed: saved }) };
+  }
+  // For Gmail, either parser can miss a file that the other one recognizes. A file that both know
+  // keeps this one's metadata, which its download compares. A Microsoft message has no earlier
+  // list here, as its files can have changed.
+  const files = attachmentMetadata(payload);
+  const locators = new Set(files.map(({ locator }) => locator));
+  const all = [
+    ...files,
+    ...(saved ?? []).filter(({ locator }) => !locators.has(locator)),
+  ];
+  return { ...document, ...(pending ? { listed: all } : { attachments: all }) };
+};
+
 export function createInboxStore(
   native: NativeGmailMailbox,
   {
@@ -2456,6 +2485,33 @@ export function createInboxStore(
     }
   };
 
+  // A Microsoft draft can become another message under its ID. Its readers then close it, as its
+  // downloads and its permission for remote images belong to the draft, and offer Try Again.
+  const replacements = new Map<string, number>();
+  const replaced = (id: string, next: BodyDocument) => {
+    const open = documents.get(id);
+    if (
+      provider !== 'microsoft-graph' ||
+      open === undefined ||
+      open.settled === true ||
+      sameBody(next, open)
+    ) {
+      return false;
+    }
+    // A file replaced under the same name and size has the same descriptor.
+    discardAttachments(id);
+    replacements.set(id, (replacements.get(id) ?? 0) + 1);
+    return (
+      open.text !== next.text ||
+      open.html !== next.html ||
+      !sameBody(next, {
+        ...next,
+        ...(open.headers && { headers: open.headers }),
+        ...(open.attachments && { attachments: open.attachments }),
+      })
+    );
+  };
+
   const prepareReaders = (id: string, document: BodyDocument) => {
     discardChangedAttachments(id, document);
     documents.set(id, document);
@@ -2618,45 +2674,65 @@ export function createInboxStore(
   const withInvitation = Effect.fnUntraced(function* (
     scope: MailboxScope,
     document: BodyDocument,
-    payload: GmailPart & Readonly<{ attachmentsPending?: boolean }>,
+    payload: ProviderPayload,
   ) {
-    const { calendar, pending, authentication } =
-      document.calendar === undefined
-        ? yield* fetchCalendar(scope, document.id, payload)
-        : { calendar: undefined, pending: false, authentication: false };
+    // The Swift apps keep an earlier invitation beside an incomplete list. It can be out of date,
+    // so only a complete list settles it.
+    const known =
+      document.calendar !== undefined && document.attachments !== undefined;
+    const fetched = known
+      ? undefined
+      : yield* fetchCalendar(scope, document.id, payload);
+    const pending =
+      fetched !== undefined && (fetched.pending || missesInvitation(payload));
+    const withFiles = withInventory(document, payload, pending);
+    const { calendar: earlier, ...rest } = withFiles;
+    const calendar =
+      fetched?.calendar ??
+      (known || withFiles.attachments === undefined ? earlier : undefined);
     const completed: BodyDocument = {
-      ...document,
-      ...(pending || payload.attachmentsPending === true
-        ? {}
-        : {
-            attachments: document.attachments ?? attachmentMetadata(payload),
-          }),
+      ...rest,
       ...(calendar === undefined ? {} : { calendar }),
     };
-    return { document: completed, authentication };
+    return {
+      document: completed,
+      authentication: fetched?.authentication ?? false,
+    };
   });
-  // An explicit open's body from Gmail: both readable alternatives and its inline images.
-  const fetchBody = Effect.fnUntraced(function* (
+  // Both readable alternatives of a message.
+  const fetchText = Effect.fnUntraced(function* (
     scope: MailboxScope,
     id: string,
+    payload: ProviderPayload,
+  ) {
+    const { html, text } = bodyParts(payload);
+    return {
+      ...(text === undefined
+        ? {}
+        : { text: yield* fetchPart(scope, id, text) }),
+      ...(html === undefined
+        ? {}
+        : { html: yield* fetchPart(scope, id, html) }),
+    };
+  });
+  // The body of a message whose text was read, with its inline images.
+  const fetchRest = Effect.fnUntraced(function* (
+    scope: MailboxScope,
+    payload: ProviderPayload,
+    { id, ...alternatives }: Pick<BodyDocument, 'html' | 'id' | 'text'>,
   ): Effect.fn.Return<
     Readonly<{ document: BodyDocument; authentication: boolean }>,
     SyncFailure | GmailNotFound
   > {
-    const payload = yield* boundedMessage(scope, id);
-    const { html, text, path } = bodyParts(payload);
+    const { path } = bodyParts(payload);
     const { document, authentication } = yield* withInvitation(
       scope,
       {
         version: 2,
         id,
         headers: responseHeadersOf(payload),
-        ...(text === undefined
-          ? {}
-          : { text: yield* fetchPart(scope, id, text) }),
-        ...(html === undefined
-          ? {}
-          : { html: yield* fetchPart(scope, id, html) }),
+        ...(payload.draft === false ? { settled: true as const } : {}),
+        ...alternatives,
       },
       payload,
     );
@@ -2676,6 +2752,16 @@ export function createInboxStore(
     };
   });
 
+  // An explicit open's body from the provider.
+  const fetchBody = Effect.fnUntraced(function* (
+    scope: MailboxScope,
+    id: string,
+  ) {
+    const payload = yield* boundedMessage(scope, id);
+    const text = yield* fetchText(scope, id, payload);
+    return yield* fetchRest(scope, payload, { id, ...text });
+  });
+
   // A cached body opened explicitly before its inline images were resolved, or before its
   // attachment metadata or pending invitation was kept, completes them now when Gmail answers;
   // offline, it opens with placeholders and no attachment list.
@@ -2691,21 +2777,45 @@ export function createInboxStore(
     if (!needsImages && !needsAttachments) {
       return { document, changed: false, authentication: false };
     }
-    const payload = yield* boundedMessage(scope, document.id).pipe(
-      Effect.flatMap(requireAttachments),
-    );
-    const invitation = needsAttachments
-      ? yield* withInvitation(
+    const payload = yield* boundedMessage(scope, document.id);
+    // The text, files and invitation of a message that was not a draft do not change.
+    const unchanging =
+      document.settled === true && document.attachments !== undefined;
+    // A Microsoft draft keeps its ID when it is edited and sent, so nothing of its copy goes beside
+    // what is read now.
+    if (payload.withoutFiles !== undefined && !unchanging) {
+      const current = yield* fetchText(scope, document.id, payload);
+      // Without a list, a copy with the same text stays as it is.
+      if (
+        !payload.withoutFiles &&
+        current.text === document.text &&
+        current.html === document.html
+      ) {
+        yield* requireAttachments(payload);
+      }
+      const read = yield* fetchRest(scope, payload, {
+        id: document.id,
+        ...current,
+      });
+      return { ...read, changed: !sameBody(read.document, document) };
+    }
+    // Also a read for the images alone can find that the list lacks files.
+    const invitation = unchanging
+      ? { document, authentication: payload.authentication === true }
+      : yield* withInvitation(
           scope,
           { ...document, headers: responseHeadersOf(payload) },
           payload,
-        )
-      : { document, authentication: false };
+        );
     const withList = invitation.document;
-    if (!needsImages || invitation.authentication) {
+    if (
+      !needsImages ||
+      invitation.authentication ||
+      payload.attachmentsPending === true
+    ) {
       return {
         document: withList,
-        changed: true,
+        changed: !sameBody(withList, document),
         authentication: invitation.authentication,
       };
     }
@@ -2713,17 +2823,14 @@ export function createInboxStore(
       path: bodyParts(payload).path,
       references,
     });
-    return resolved.complete
-      ? {
-          document: { ...withList, images: resolved.images },
-          changed: true,
-          authentication: false,
-        }
-      : {
-          document: withList,
-          changed: needsAttachments,
-          authentication: resolved.authentication,
-        };
+    const completed = resolved.complete
+      ? { ...withList, images: resolved.images }
+      : withList;
+    return {
+      document: completed,
+      changed: !sameBody(completed, document),
+      authentication: resolved.authentication,
+    };
   });
 
   const cachedDocument = Effect.fnUntraced(function* (
@@ -3109,6 +3216,12 @@ export function createInboxStore(
           if (owner !== reading || !readable(id) || endedReaders.has(id)) {
             return loadingBody;
           }
+          if (refresh && replaced(id, document)) {
+            const closed = bodyFailure('retry');
+            releaseBody(id);
+            setBody(id, closed);
+            return closed;
+          }
           return { kind: 'ready', presentation: prepareReaders(id, document) };
         }),
         Effect.catchTags({
@@ -3209,6 +3322,7 @@ export function createInboxStore(
         id,
         attachments: [],
         headers: responseHeadersOf(payload),
+        ...(payload.draft === false ? { settled: true as const } : {}),
         ...(html ? { html: content } : { text: content }),
       },
       admission,
@@ -5253,6 +5367,9 @@ export function createInboxStore(
     saveAttachmentCopy: attachments.saveAttachmentCopy,
     saveAttachmentToDownloads: attachments.saveAttachmentToDownloads,
     holdAttachmentFile: attachments.holdAttachmentFile,
+    // How often another message can have replaced this one while it was open, as when a Microsoft
+    // draft is sent. Its files are then no longer those listed before.
+    replacements: (id: string) => replacements.get(id) ?? 0,
     // Whether the provider keeps the Message-ID a sent message carries, which then finds its copy in
     // Sent: Microsoft does, and Gmail assigns its own.
     keepsMessageIds: provider === 'microsoft-graph',

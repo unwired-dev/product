@@ -1,5 +1,6 @@
 #if os(macOS)
   import Foundation
+  import MailContent
   import MailDomain
   @testable import MailEngine
   @testable import MailPresentation
@@ -87,7 +88,7 @@
         let failingArchive = false
         let failingTravel = false
         let refuseFiles = false
-        let replaceFile = false
+        let replaceFile = false, omitDraft = false, attachItem = false
         let deliverAfterDelta = false
         let purged = false
         let draft = false
@@ -108,7 +109,7 @@
                 'BEGIN:VCALENDAR','VERSION:2.0','METHOD:REQUEST','BEGIN:VEVENT','UID:project',
                 'DTSTART:20261103T120000Z','ORGANIZER:mailto:pat@example.org',
                 'ATTENDEE:mailto:from@example.org','END:VEVENT','END:VCALENDAR'].join('\\r\\n')
-              graph.deliver({subject:'Photo',calendar:event,body:{contentType:'html',content:'<img src="cid:picture">'},
+              graph.deliver({subject:'Photo',calendar:event,body:{contentType:'html',content:'<p>Look</p><img src="cid:picture">'},
                 attachments:[{name:'photo.png',contentType:'image/png',isInline:true,contentId:'picture',
                   bytes:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGP4z8AARAwQCgAf7gP9i18U1AAAAABJRU5ErkJggg==','base64')}]})
               graph.deliver({subject:'Oversized',calendar:event,
@@ -120,6 +121,10 @@
                  {name:'List-Unsubscribe',value:'<mailto:unsubscribe@example.org>'}]})
               graph.deliver({subject:'Transient',folder:'archive'})
             }
+            if (command === 'picture') graph.deliver({subject:'Picture',
+              body:{contentType:'html',content:'<img src="cid:picture">'},
+              attachments:[{name:'photo.png',contentType:'image/png',isInline:true,
+                contentId:'picture',bytes:[1]}]})
             if (command === 'huge') graph.deliver({subject:'Huge',
               body:{contentType:'text',content:'x'.repeat(256 * 1024 + 1)}})
             if (command === 'expire') {graph.expireDelta(); graph.deliver({subject:'Arrival'})}
@@ -129,7 +134,14 @@
             if (command === 'sendDetached') graph.sendDraft(unsent,{attachments:[]})
             if (command === 'sendLonger') graph.sendDraft(unsent,{bodyPreview:'Sent preview',
               body:{contentType:'text',content:'Provider text and more'}})
+            if (command === 'sendStyled') graph.sendDraft(unsent,{
+              body:{contentType:'html',content:'<p>Sent text</p>'}})
+            if (command === 'sendImage') graph.sendDraft(unsent,{
+              body:{contentType:'html',content:'<img src="https://sent.example/a.png">'}})
             if (command === 'sendAttached') graph.sendDraft(unsent,{attachments:notes})
+            if (command === 'unsentImage') unsent = graph.deliver({subject:'Unsent',isDraft:true,
+              attachments:notes,
+              body:{contentType:'html',content:'<img src="https://draft.example/a.png">'}})
             if (['unsent','unsentPlain','unsentInvitation'].includes(command)) {
               unsent = graph.deliver({subject:'Unsent',preview:'Provider text',isDraft:true,
                 attachments:{unsent:notes,unsentPlain:[],unsentInvitation:invitation}[command],
@@ -176,6 +188,8 @@
             if (command === 'refill') {graph.remove(item); deliverAfterDelta = true}
             if (command === 'denyFiles') refuseFiles = true
             if (command === 'replaceFile') replaceFile = true
+            if (command === 'omitDraft') omitDraft = true
+            if (command === 'attachItem') attachItem = true
             if (refuseFiles && url?.includes('/attachments?')) {
               refuseFiles = false
               console.log(JSON.stringify({status:403,body:''}))
@@ -188,12 +202,20 @@
             }
             const result = url ? await graph.native.graphRequest(url,{})
               : change ? await graph.native.graphModify(change,{}) : {status:200,body:''}
+            if (omitDraft && url?.includes('id,body')) {
+              result.body = JSON.stringify({...JSON.parse(result.body),isDraft:undefined})
+            }
             if (draft && url?.includes('parentFolderId') && url.includes('isDraft')) {
               result.body = JSON.stringify({...JSON.parse(result.body),isDraft:true})
             }
             if (replaceFile && url?.includes('/attachments?')) {
               const listing = JSON.parse(result.body)
               listing.value[0].id = 'replacement'
+              result.body = JSON.stringify(listing)
+            }
+            if (attachItem && url?.includes('/attachments?')) {
+              const listing = JSON.parse(result.body)
+              listing.value[0]['@odata.type'] = '#microsoft.graph.itemAttachment'
               result.body = JSON.stringify(listing)
             }
             if (deliverAfterDelta && url?.includes('$deltatoken')) {
@@ -313,6 +335,7 @@
       return body
     }
     func body(id: String, readOnly: Bool) -> String? { bodies[id] }
+    func evictBodies() { bodies = [:] }
 
     @discardableResult func cache(
       _ document: String, id: String, preflight: Bool = true, protectedIDs: [String],
@@ -775,6 +798,317 @@
     #expect(reader.body.plainText == "Unsent text" && !reader.attachmentInventoryComplete)
   }
 
+  // #4732: a draft sent with the same text can have other files, which its saved copy does not know.
+  // Also when Microsoft does not say whether it was sent.
+  @Test(.hangLimit, arguments: ["unsentInvitation", "unsentPlain"], [false, true])
+  func theFilesOfADraftAreNotThoseOfTheSentMessage(draft command: String, omits: Bool) async throws
+  {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    try await store.command(command)
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let draft = try #require(
+      try await snapshot(inbox).rows.first { $0.message.subject == "Unsent" })
+    let id = draft.message.id
+    if command == "unsentPlain" {
+      try await store.cache(
+        #"{"version":2,"id":"\#(id)","text":"Unsent text","listed":[],"draft":true}"#, id: id,
+        protectedIDs: [], revision: store.read().revision)
+    } else {
+      let whole = try await worker.presentation(draft, in: inbox) { NoImages() }
+      #expect(whole.attachments.count == 1)
+    }
+    try await store.command("sendAttached")
+    try await store.command("denyFiles")
+    if omits { try await store.command("omitDraft") }
+    let online = try await worker.presentation(draft, in: inbox) { NoImages() }
+    #expect(online.body.plainText == "Unsent text" && online.attachmentListFailure != nil)
+    await store.offline()
+    let offline = try await worker.presentation(draft, in: inbox) { NoImages() }
+    #expect(offline.body.plainText == "Unsent text" && offline.attachmentListFailure != nil)
+    // A response to the draft's invitation would tell its organizer the ID of the sent message.
+    let copy = try #require(await store.body(id: id, readOnly: true))
+    #expect(!copy.contains("VCALENDAR"))
+  }
+
+  // #4732: the sent message could not be saved, so the copy of its draft still says that it has no
+  // files. Offline, Try Again must not take that for an answer.
+  @Test(.hangLimit) func aRetryDoesNotTrustTheCopyOfADraft() async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    try await store.command("unsentPlain")
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let row = try #require(try await snapshot(inbox).rows.first { $0.message.subject == "Unsent" })
+    #expect(try await worker.presentation(row, in: inbox) { NoImages() }.attachments.isEmpty)
+    try await store.command("sendAttached")
+    try await store.command("denyFiles")
+    await store.refuseNextCache(.full)
+    let sent = try await worker.presentation(row, in: inbox) { NoImages() }
+    #expect(sent.attachmentListFailure != nil)
+    await store.offline()
+    await #expect(throws: MailboxFailure.unavailable) {
+      try await worker.presentation(row, in: inbox, keeping: sent.body) { NoImages() }
+    }
+    await #expect(throws: MailboxFailure.unavailable) {
+      try await worker.text(row, in: inbox, keeping: sent.body)
+    }
+  }
+
+  // #4732: the React Native apps can list an inline image that the text does not show. It is no file,
+  // so such a list does not stand for the files that the sent message has.
+  @Test(.hangLimit) func anInlineImageOfADraftIsNotAFileOfTheSentMessage() async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    try await store.command("unsentPlain")
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let row = try #require(try await snapshot(inbox).rows.first { $0.message.subject == "Unsent" })
+    let older = CachedBody(
+      version: 2, id: row.message.id, text: "Unsent text", html: nil, excluded: nil,
+      attachments: [.init(locator: "0.0.2", name: "logo", mimeType: "image/png", size: 3)])
+    try await store.cache(
+      String(decoding: JSONEncoder().encode(older), as: UTF8.self), id: row.message.id,
+      protectedIDs: [], revision: store.read().revision)
+    try await store.command("sendAttached")
+    try await store.command("denyFiles")
+    #expect(try await worker.reader(row, in: inbox).plainText == "Unsent text")
+    await store.offline()
+    let offline = try await worker.presentation(row, in: inbox) { NoImages() }
+    #expect(offline.body.plainText == "Unsent text" && offline.attachmentListFailure != nil)
+  }
+
+  // #4732: an answer that does not say whether the message is still a draft drops its text too.
+  @Test(.hangLimit) func aRetryDropsTheTextOfADraftThatMayBeSent() async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    try await store.command("unsent")
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let row = try #require(try await snapshot(inbox).rows.first { $0.message.subject == "Unsent" })
+    let shown = try await worker.reader(row, in: inbox)
+    try await store.command("sendFile")
+    try await store.command("omitDraft")
+    let reader = try await worker.presentation(row, in: inbox, keeping: shown) { NoImages() }
+    #expect(reader.body.isEmpty && reader.attachments.count == 1)
+  }
+
+  // #4732: a draft that shows only an image does not stay on the screen beside the headers of the
+  // message that was sent. Nil is a copy that does not say whether it was a draft's.
+  @Test(
+    .hangLimit, arguments: [true, nil],
+    [
+      #"<img src="https://images.example/draft.png">"#, #"<img src="cid:picture">"#,
+      #"<img src="cid:earlier">"#,
+    ])
+  func aRetryDropsTheImageOfASentDraft(draft: Bool?, html: String) async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    try await store.command("picture")
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let row = try #require(try await snapshot(inbox).rows.first { $0.message.subject == "Picture" })
+    let shown = try await CachedBody(
+      version: 2, id: row.message.id, text: nil, html: html, excluded: nil,
+      images: .init(admitted: [
+        .init(contentId: "picture", mimeType: "image/png", data: png, width: 2, height: 2),
+        .init(contentId: "earlier", mimeType: "image/png", data: png, width: 2, height: 2),
+      ]), draft: draft
+    ).presentation().body
+    await store.raceRead("/attachments?") { throw MailboxFailure.unavailable }
+    let reader = try await worker.presentation(row, in: inbox, keeping: shown) { NoImages() }
+    #expect(reader.body.isEmpty || reader.messageID == nil && reader.correspondence == nil)
+    #expect(reader.body.isEmpty == (draft == true || !html.contains("picture")))
+  }
+
+  // #4732: the text of a draft gives way when the message was sent empty, also without a saved copy,
+  // and when a file that it has now does not load.
+  @Test(.hangLimit, arguments: [true, nil], ["sendEmpty", "sendFile"])
+  func aRetryDropsTheTextOfADraftSentEmpty(draft: Bool?, send: String)
+    async throws
+  {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    try await store.command("unsent")
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let row = try #require(try await snapshot(inbox).rows.first { $0.message.subject == "Unsent" })
+    var shown = ReaderBody(plainText: "Unsent text", rich: nil)
+    shown.isDraft = draft
+    try await store.command(send)
+    try await store.command("denyFiles")
+    let reader = try await worker.presentation(row, in: inbox, keeping: shown) { NoImages() }
+    #expect(reader.body.isEmpty)
+    #expect((reader.attachmentListFailure == nil) == (send == "sendEmpty"))
+  }
+
+  // #4732: a sent message with no text and only an attached Outlook item, which is not among the
+  // files, has nothing to show. Its list still loaded, so the notice goes.
+  @Test(.hangLimit, arguments: [true, false]) @MainActor
+  func aLaterRetryClearsTheNoticeOfAnEmptySentDraft(actions: Bool) async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    try await store.command("unsent")
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let model = InboxModel(workers: [worker])
+    if actions { model.transfer = { NoImages() } }
+    let observing = Task { await model.observe(profile: "personal", query: "") }
+    defer { observing.cancel() }
+    try await waitUntil { model.snapshot?.rows.isEmpty == false }
+    try await store.command("denyFiles")
+    model.select(model.snapshot?.rows.first { $0.message.subject == "Unsent" }?.id)
+    let open = try #require(model.open)
+    try await waitUntil { open.body != nil }
+    await open.reading?.value
+    try await store.command("sendFile")
+    try await store.command("attachItem")
+    for fails in [true, false] {
+      if fails { try await store.command("denyFiles") }
+      model.loadAttachments(of: open)
+      try await waitUntil { !open.loadingAttachments }
+      #expect(open.body?.plainText == "")
+      #expect((model.attachmentFailure(of: open) != nil) == fails)
+    }
+  }
+
+  // #4732: Try Again on a draft that was sent meanwhile shows the sent text, also when its files
+  // still do not load. The same text comes with the headers of the sent message, for Reply.
+  @Test(.hangLimit, arguments: [true, false], ["send", "sendFile", "sendAttached"]) @MainActor
+  func aRetryShowsTheSentTextWithoutTheFiles(actions: Bool, send: String) async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    try await store.command("unsent")
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let model = InboxModel(workers: [worker])
+    if actions { model.transfer = { NoImages() } }
+    let observing = Task { await model.observe(profile: "personal", query: "") }
+    defer { observing.cancel() }
+    try await waitUntil { model.snapshot?.rows.isEmpty == false }
+    try await store.command("denyFiles")
+    model.select(model.snapshot?.rows.first { $0.message.subject == "Unsent" }?.id)
+    let open = try #require(model.open)
+    try await waitUntil { open.body != nil }
+    await open.reading?.value
+    #expect(open.body?.plainText == "Unsent text" && model.attachmentFailure(of: open) != nil)
+    let draft = open.presentation
+    try await store.command(send)
+    try await store.command("denyFiles")
+    model.loadAttachments(of: open)
+    try await waitUntil { !open.loadingAttachments }
+    let text = ["send": "Sent text", "sendFile": "", "sendAttached": "Unsent text"][send]
+    #expect(open.body?.plainText == text && model.attachmentFailure(of: open) != nil)
+    #expect(!actions || open.presentation != nil && open.presentation !== draft)
+  }
+
+  // #4732: the draft's document could not be shown, which says nothing about the one that was sent.
+  // One with only an image differs in nothing but its address.
+  @Test(
+    .hangLimit,
+    arguments: [("unsent", "sendStyled"), ("unsent", "sendAttached"), ("unsentImage", "sendImage")])
+  @MainActor
+  func aRetryShowsTheDocumentOfTheSentMessage(draft: String, send: String) async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    try await store.command(draft)
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let model = InboxModel(workers: [worker])
+    let observing = Task { await model.observe(profile: "personal", query: "") }
+    defer { observing.cancel() }
+    try await waitUntil { model.snapshot?.rows.isEmpty == false }
+    try await store.command("denyFiles")
+    model.select(model.snapshot?.rows.first { $0.message.subject == "Unsent" }?.id)
+    let open = try #require(model.open)
+    try await waitUntil { open.body != nil }
+    await open.reading?.value
+    open.fallback = true
+    try await store.command(send)
+    model.loadAttachments(of: open)
+    try await waitUntil { !open.loadingAttachments }
+    #expect(model.attachmentFailure(of: open) == nil)
+    #expect(open.fallback == (send == "sendAttached"))
+    #expect((open.body?.rich != nil) == (send != "sendAttached"))
+  }
+
+  // #4732: a retry can end during an export, which must not then hand over a draft. Its images and
+  // recipients can differ under the same text.
+  @Test(.hangLimit, arguments: ["send", "sendAttached"]) @MainActor
+  func anExportEndsWhenItsDraftWasSent(send: String) async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    try await store.command("unsent")
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let row = try #require(try await snapshot(inbox).rows.first { $0.message.subject == "Unsent" })
+    try await store.command("denyFiles")
+    let draft = try await worker.presentation(row, in: inbox) { NoImages() }
+    try await store.command(send)
+    let sent = try await worker.presentation(row, in: inbox, keeping: draft.body) { NoImages() }
+    let pdf = MessageOutput.Destination.pdf(
+      render: { page in
+        #expect(page.contains("Unsent text"))
+        draft.handOver(to: sent)
+        return Data(page.utf8)
+      },
+      save: { _, _, present in try await present(URL(filePath: "/synthetic.pdf")) },
+      present: { _ in true })
+    let saved = try await MessageOutput().present(pdf, reader: draft, plainTextOnly: false) { true }
+    #expect(!saved)
+  }
+
+  #if os(macOS)
+    // #4732: the same for a page that the Mac prints, and for a summary beside the message.
+    @Test(.hangLimit) @MainActor func aSentDraftTakesItsPageAndSummaryAway() async throws {
+      let store = try Outlook(
+        scope: MailboxScope(
+          account: "account", connection: "assisted", epoch: "1", generation: "1",
+          profile: "personal"
+        ))
+      defer { Task { await store.close() } }
+      try await store.command("unsent")
+      let worker = MailboxWorker(mailbox: store, profile: "personal")
+      try await worker.refresh(allowBackfill: { false })
+      let fixture = AssistanceFixture()
+      fixture.allowed = ["personal"]
+      let home = InboxConnection(
+        address: "home@example.org", worker: worker, assistance: fixture.settings
+      ) {}
+      let inbox = try #require(MacInbox(profile: "personal", connections: [home]))
+      inbox.transfer = { NoImages() }
+      let model = inbox.model
+      let observing = Task { await inbox.observe() }
+      defer { observing.cancel() }
+      try await waitUntil { model.snapshot?.rows.isEmpty == false }
+      try await store.command("denyFiles")
+      let row = try #require(model.snapshot?.rows.first { $0.message.subject == "Unsent" })
+      model.select(row.id)
+      let open = try #require(model.open)
+      try await waitUntil { open.presentation != nil }
+      await open.reading?.value
+      let session = try #require(model.assistance)
+      model.assist(message: row.message.id)
+      await session.task?.value
+      #expect(session.state != .idle)
+      let page = try #require(inbox.printPage)
+      #expect(page.1.contains("Unsent text") && page.isCurrent())
+      try await store.command("send")
+      model.loadAttachments(of: open)
+      try await waitUntil { !open.loadingAttachments }
+      #expect(open.body?.plainText == "Sent text" && !page.isCurrent() && session.state == .idle)
+      #expect(inbox.printPage?.isCurrent() == true)
+    }
+  #endif
+
   @Test(.hangLimit, arguments: ["sendEmpty", "sendFile"])
   func aDraftSentEmptyDoesNotOpenWithItsOldText(send: String) async throws {
     let store = try Outlook()
@@ -827,6 +1161,12 @@
     #expect(try await worker.reader(hit, in: inbox).plainText.contains("Synthetic body."))
     #expect(await store.body(id: hit.message.id, readOnly: true) == nil)
     let photo = try #require(rows.first { $0.message.subject == "Photo" })
+    // It has no ordinary files, so only its picture is missing when the list does not load.
+    await store.raceRead("/attachments?") { throw MailboxFailure.unavailable }
+    let pictureless = try await worker.presentation(photo, in: inbox) { NoImages() }
+    #expect(
+      pictureless.attachmentFailure == .unavailable && pictureless.attachmentListFailure == nil)
+    #expect(pictureless.body.plainText.contains("Look"))
     let online = try #require(try await worker.reader(photo, in: inbox).rich?.inlineImages[0])
     let count = await store.bodyReads
     #expect(
@@ -1054,10 +1394,214 @@
     await store.raceRead("/$value") { throw MailboxFailure.unavailable }
     let partial = try await worker.presentation(row, in: inbox) { NoImages() }
     #expect(partial.body.rich?.inlineImages[0] != nil && partial.attachmentFailure == nil)
+    #expect(partial.attachmentListFailure == nil)
     #expect(await store.body(id: row.message.id, readOnly: true) == nil)
     let refreshed = try await worker.presentation(row, in: inbox) { NoImages() }
     #expect(refreshed.body.rich?.inlineImages[0] != nil && refreshed.invitation?.uid == "project")
     #expect(await store.bodyReads == 2)
+  }
+
+  // #4732: a saved copy without a list learns that the message has no files, also when its image or
+  // invitation does not load.
+  @Test(.hangLimit, arguments: ["/attachments?", "/$value"])
+  func graphKeepsThatAMessageHasNoFiles(failing: String) async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    try await store.command("bodies")
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let row = try #require(try await snapshot(inbox).rows.first { $0.message.subject == "Photo" })
+    let id = row.message.id
+    try await store.cache(
+      #"{"version":2,"id":"\#(id)","html":"<p>Look</p><img src=\"cid:picture\">"}"#, id: id,
+      protectedIDs: [], revision: store.read().revision)
+    await store.raceRead(failing) { throw MailboxFailure.unavailable }
+    let online = try await worker.presentation(row, in: inbox) { NoImages() }
+    #expect(online.attachmentListFailure == nil)
+    await store.raceRead("id,body") { throw MailboxFailure.unavailable }
+    let offline = try await worker.presentation(row, in: inbox) { NoImages() }
+    #expect(offline.body.preview == "Look" && offline.attachmentListFailure == nil)
+    // The next open still reads what did not load.
+    let whole = try await worker.presentation(row, in: inbox) { NoImages() }
+    #expect(whole.body.rich?.inlineImages[0] != nil && whole.invitation?.uid == "project")
+  }
+
+  // #4732: the same for a message that shows nothing but the image of its saved copy.
+  @Test(.hangLimit) func graphKeepsThatAPictureHasNoFiles() async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    try await store.command("picture")
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let row = try #require(try await snapshot(inbox).rows.first { $0.message.subject == "Picture" })
+    let id = row.message.id
+    let older = CachedBody(
+      version: 2, id: id, text: nil, html: #"<img src="cid:picture">"#, excluded: nil,
+      images: .init(admitted: [
+        .init(contentId: "picture", mimeType: "image/png", data: png, width: 2, height: 2)
+      ]), attachments: nil, headers: nil)
+    try await store.cache(
+      String(decoding: JSONEncoder().encode(older), as: UTF8.self), id: id, protectedIDs: [],
+      revision: store.read().revision)
+    for failing in ["/attachments?", "id,body"] {
+      await store.raceRead(failing) { throw MailboxFailure.unavailable }
+      let reader = try await worker.presentation(row, in: inbox) { NoImages() }
+      #expect(reader.body.rich?.inlineImages[0] != nil && reader.attachmentListFailure == nil)
+    }
+    // The saved copy can make room for others while the image is on the screen.
+    let shown = try await #require(CachedBody.decode(store.exportBody(id: id), id: id))
+      .presentation().body
+    for actions in [true, false] {
+      try await store.cache(
+        #"{"version":2,"id":"\#(id)","excluded":true}"#, id: id, protectedIDs: [],
+        revision: store.read().revision)
+      await store.raceRead("/attachments?") { throw MailboxFailure.unavailable }
+      if actions {
+        let retried = try await worker.presentation(row, in: inbox, keeping: shown) { NoImages() }
+        #expect(retried.body.rich?.inlineImages[0] != nil && retried.attachmentListFailure == nil)
+      } else {
+        let retried = try await worker.text(row, in: inbox, keeping: shown)
+        #expect(retried.body.rich?.inlineImages[0] != nil && retried.listFailure == nil)
+      }
+    }
+  }
+
+  // #4732: the saved copy knows the files of a meeting whose invitation did not load. They stay
+  // known when the next open cannot list them.
+  @Test(.hangLimit) func graphKeepsTheKnownFilesOfAMeeting() async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    try await store.command("bodies")
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let row = try #require(try await snapshot(inbox).rows.first { $0.message.subject == "Meeting" })
+    let id = row.message.id
+    try await store.cache(
+      #"{"version":2,"id":"\#(id)","text":"Join us"}"#, id: id, protectedIDs: [],
+      revision: store.read().revision)
+    await store.raceRead("/$value") { throw MailboxFailure.unavailable }
+    let first = try await worker.presentation(row, in: inbox) { NoImages() }
+    #expect(first.attachments.count == 1 && first.attachmentListFailure == nil)
+    await store.raceRead("/attachments?") { throw MailboxFailure.unavailable }
+    let second = try await worker.presentation(row, in: inbox) { NoImages() }
+    #expect(second.attachments.map(\.name) == first.attachments.map(\.name))
+    #expect(second.attachmentListFailure == nil && !second.attachmentInventoryComplete)
+  }
+
+  // #4732: another client can save an empty list beside the invitation of an inline file, so a
+  // read whose own calendar fails shows none.
+  @Test(.hangLimit) func graphShowsNoSavedInvitationWhenItsReadFails() async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    try await store.command("bodies")
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let row = try #require(try await snapshot(inbox).rows.first { $0.message.subject == "Meeting" })
+    let id = row.message.id
+    let other = try await worker.presentation(row, in: inbox) { NoImages() }.calendar
+    let older = CachedBody(
+      version: 2, id: id, text: "Join us", html: nil, excluded: nil, images: nil, attachments: [],
+      calendar: other, headers: nil)
+    try await store.cache(
+      String(decoding: JSONEncoder().encode(older), as: UTF8.self), id: id, protectedIDs: [],
+      revision: store.read().revision)
+    await store.raceRead("/$value") { throw MailboxFailure.unavailable }
+    let reader = try await worker.presentation(row, in: inbox, calendar: other) { NoImages() }
+    #expect(reader.attachments.count == 1 && reader.invitation == nil)
+  }
+
+  // #4732: another client lists files without the identifiers that their downloads check, so they
+  // do not show. An empty list needs none, and an inline image that it lists is not a file here.
+  @Test(.hangLimit, arguments: ["0.1", "0.0.2", nil], [true, false])
+  func graphShowsOnlyIdentifiedFilesOfAnotherClient(locator: String?, complete: Bool) async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    try await store.command("bodies")
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let row = try #require(try await snapshot(inbox).rows.first { $0.message.subject == "Meeting" })
+    let id = row.message.id
+    let files = locator.map {
+      [ReceivedAttachment(locator: $0, name: "plan", mimeType: "image/png", size: 3)]
+    }
+    let older = CachedBody(
+      version: 2, id: id, text: "Join us", html: nil, excluded: nil, images: nil,
+      attachments: complete ? files ?? [] : nil, headers: ActionHeaders([:]),
+      listed: complete ? nil : files ?? [])
+    try await store.cache(
+      String(decoding: JSONEncoder().encode(older), as: UTF8.self), id: id, protectedIDs: [],
+      revision: store.read().revision)
+    await store.raceRead("id,body") { throw MailboxFailure.unavailable }
+    let reader = try await worker.presentation(row, in: inbox) { NoImages() }
+    #expect(reader.body.plainText == "Join us" && reader.attachments.isEmpty)
+    #expect(reader.attachmentListFailure == (locator == "0.1" ? .unavailable : nil))
+  }
+
+  // #4732: other clients can have saved an invitation that is not the message's own. It never
+  // shows, in whichever order the requests of the first read and of Try Again fail.
+  // The inline calendar without a name is not among the files.
+  @Test(
+    .hangLimit, arguments: ["application/ics", "application/pdf"],
+    [["/attachments?", "id,body"], ["id,body", "/attachments?"]])
+  @MainActor
+  func graphDropsAnInvitationOfAnotherFile(listed: String, failing: [String]) async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    try await store.command("bodies")
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let rows = try await snapshot(inbox).rows
+    let row = try #require(rows.first { $0.message.subject == "Oversized" })
+    let meeting = try #require(rows.first { $0.message.subject == "Meeting" })
+    let other = try #require(
+      try await worker.presentation(meeting, in: inbox) { NoImages() }.calendar)
+    let id = row.message.id
+    let older = CachedBody(
+      version: 2, id: id, text: "Join us", html: nil, excluded: nil, images: nil,
+      attachments: [
+        .init(locator: "0.1", name: "other", mimeType: listed, size: 200)
+      ], calendar: other, headers: ActionHeaders([:]), draft: false)
+    try await store.cache(
+      String(decoding: JSONEncoder().encode(older), as: UTF8.self), id: id, protectedIDs: [],
+      revision: store.read().revision)
+
+    let model = InboxModel(workers: [worker])
+    model.transfer = { NoImages() }
+    let observing = Task { await model.observe(profile: "personal", query: "") }
+    defer { observing.cancel() }
+    try await waitUntil { model.snapshot?.rows.isEmpty == false }
+    await store.raceRead(failing[0]) { throw MailboxFailure.unavailable }
+    model.select(try #require(model.snapshot?.rows.first { $0.id.message == id }).id)
+    let open = try #require(model.open)
+    try await waitUntil { open.presentation != nil }
+    #expect(model.attachmentFailure(of: open) == .unavailable)
+    #expect(open.presentation?.invitation == nil)
+    let preview = try #require(open.body?.preview)
+    func shown() async -> String { await worker.readerPreview(id) ?? row.message.preview }
+    let listed = await shown()
+    #expect(preview.hasPrefix(listed))
+    // The other text, which these failures bring, does not show, so the list keeps its preview.
+    await store.raceRead(failing[1]) { throw MailboxFailure.unavailable }
+    let text = try await worker.text(row, in: inbox, keeping: open.body)
+    #expect(text.listFailure == .unavailable && text.body.preview == preview)
+    #expect(await shown() == listed)
+    await store.raceRead(failing[1]) { throw MailboxFailure.unavailable }
+    model.loadAttachments(of: open)
+    try await waitUntil { !open.loadingAttachments }
+    #expect(model.attachmentFailure(of: open) == .unavailable)
+    #expect(open.presentation?.invitation == nil)
+    #expect(open.body?.preview == preview)
+    #expect(await shown() == listed)
+    model.loadAttachments(of: open)
+    try await waitUntil { !open.loadingAttachments }
+    #expect(model.attachmentFailure(of: open) == nil)
+    #expect(open.presentation?.attachments.count == 2 && open.presentation?.invitation == nil)
   }
 
   @Test(.hangLimit) func graphLatePartialReadPreservesCompleteCopy() async throws {
@@ -1099,7 +1643,7 @@
     let partial = try await worker.presentation(row, in: inbox) { NoImages() }
     #expect(
       partial.attachmentFailure == .authorizationRequired
-        && partial.attachments == reader.attachments)
+        && partial.attachments == reader.attachments && partial.attachmentListFailure == nil)
     await store.offline()
     let offline = try await worker.presentation(row, in: inbox) { NoImages() }
     #expect(offline.attachments == reader.attachments)
@@ -1162,14 +1706,94 @@
     try await waitUntil { inbox.presentation != nil || inbox.readerFailed }
     try #require(scene.canRespond)
 
-    scene.respond(.forward)
     let known = files == .none || files == .listed
+    #expect(inbox.open?.attachmentFailure == (known ? nil : .unavailable))
+    scene.respond(.forward)
     #expect(scene.forwardRefused != known && scene.opening == known)
     try await waitUntil { !scene.opening }
     #expect(!scene.failure && (scene.composer != nil) == known)
     let forwarded = scene.composer?.draft.attachments?.map(\.name) ?? []
     #expect(forwarded == (files == .listed ? ["plan.pdf", "ordinary.png"] : []))
     scene.retire()
+  }
+
+  // #4732: the reader says that the files are missing until a read lists them.
+  @Test(.hangLimit) @MainActor func missingAttachmentsLoadAgainBesideTheirText() async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let model = InboxModel(workers: [worker])
+    model.transfer = { NoImages() }
+    // A search result belongs to one mailbox revision, so a commit ends its reads.
+    let observing = Task { await model.observe(profile: "personal", query: "Itinerary") }
+    defer { observing.cancel() }
+    try await waitUntil { model.snapshot?.rows.isEmpty == false }
+
+    await store.raceRead("/attachments?") { throw MailboxFailure.unavailable }
+    let row = try #require(model.snapshot?.rows.first)
+    try #require(row.readerRevision != nil)
+    model.select(row.id)
+    let open = try #require(model.open)
+    try await waitUntil { open.presentation != nil }
+    let text = try #require(open.body?.plainText)
+    #expect(model.attachmentFailure(of: open) == .unavailable)
+
+    // The provider now asks for a sign-in. The text and its reader stay meanwhile.
+    let first = open.presentation
+    try await store.command("denyFiles")
+    model.loadAttachments(of: open)
+    #expect(open.loadingAttachments && open.body?.plainText == text)
+    try await waitUntil { !open.loadingAttachments }
+    #expect(model.attachmentFailure(of: open) == .authorizationRequired)
+    #expect(open.presentation === first && open.body?.plainText == text && !open.failed)
+
+    // A commit during the read restarts it, and must not end it without the files.
+    let before = await store.bodyReads
+    await store.raceRead("/attachments?") {
+      try await store.command("categorize")
+      try await worker.refresh(allowBackfill: { false })
+    }
+    model.loadAttachments(of: open)
+    try await waitUntil { !open.loadingAttachments }
+    #expect(await store.bodyReads == before + 2)
+    #expect(open.presentation !== first)
+    #expect(model.attachmentFailure(of: open) == nil && open.body?.plainText == text)
+    #expect(open.presentation?.attachments.map(\.name) == ["plan.pdf", "ordinary.png"])
+    let reads = await store.bodyReads
+    model.loadAttachments(of: open)
+    #expect(!open.loadingAttachments)
+    #expect(await store.bodyReads == reads)
+  }
+
+  // The Mac window reads the text alone and gives its reader no transfer.
+  @Test(.hangLimit) @MainActor func macSaysThatAttachmentsAreMissing() async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let home = InboxConnection(address: "home@example.org", worker: worker) {}
+    let inbox = try #require(MacInbox(profile: "personal", connections: [home]))
+    let observing = Task { await inbox.observe() }
+    defer { observing.cancel() }
+    let model = inbox.model
+    try await waitUntil { model.snapshot?.rows.isEmpty == false }
+
+    await store.raceRead("/attachments?") { throw MailboxFailure.unavailable }
+    model.select(try #require(model.snapshot?.rows.first).id)
+    let open = try #require(model.open)
+    try await waitUntil { open.body != nil }
+    let text = open.body?.plainText
+    #expect(model.attachmentFailure(of: open) == .unavailable && open.presentation == nil)
+
+    await store.raceRead("/attachments?") { throw MailboxFailure.unavailable }
+    model.loadAttachments(of: open)
+    try await waitUntil { !open.loadingAttachments }
+    #expect(model.attachmentFailure(of: open) == .unavailable && open.body?.plainText == text)
+
+    model.loadAttachments(of: open)
+    try await waitUntil { !open.loadingAttachments }
+    #expect(model.attachmentFailure(of: open) == nil && open.body?.plainText == text)
   }
 
   @Test(.hangLimit) func graphOpenSurvivesUnrelatedHistoryCommit() async throws {
