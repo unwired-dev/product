@@ -444,15 +444,17 @@ protocol ImapProvider: Sendable {
           var raw = Data()
           while true {
             try Task.checkCancellation()
-            // Ask for one extra byte at the end, including when the last window was full.
-            let remaining = size - raw.count
-            let count = min(window, remaining + 1)
+            // A server may report a few bytes too few (#4902), so only a short range ends the
+            // source. Ask for one byte past the limit, so a source that reaches it ends too.
+            let count = min(window, limit - raw.count + 1)
             let part = try await server.fetchPart(
               section: whole, of: UID(uid), offset: raw.count, count: count)
             guard part.count <= limit - raw.count else { throw ImapFailure.tooLarge }
-            guard part.count == min(remaining, count) else { throw ImapFailure.rejected }
             raw.append(part)
-            if part.count < count { return raw }
+            if part.count < count {
+              guard raw.count >= size else { throw ImapFailure.rejected }
+              return raw
+            }
           }
         } catch PartialFetchError.messageNotFound {
           throw ImapFailure.missing
