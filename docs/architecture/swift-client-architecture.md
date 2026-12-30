@@ -676,7 +676,8 @@ A rich message's image descriptions are left out, whether an image is shown or n
 layout the reader refuses lists the plain text it shows instead.
 When Try Again brings no files, the text on the screen stays, and so does its preview, also when an
 invitation comes without them. The text also stays when the files come without one,
-or with only images and no plain alternative, whether or not the images have descriptions.
+or with only images and no plain alternative, also when the images have descriptions or the reader
+refuses the layout.
 The open windows show it at once, also in search results and loaded history. List `Row.preview`:
 the row's message, and every change queued for it, keep the provider's preview. The mailbox document
 keeps it by message ID in `previews` while a cached view lists the message, so a later
@@ -1448,7 +1449,8 @@ moves the list in the same way, also when it reads the message only for its
 inline images, and adds it to the files that it finds itself. An unnamed
 invitation without body metadata is not a file, so its copy keeps the list
 under `listed`. So does the copy of an Outlook message that Graph says has no
-files, while the metadata of its inline images does not load. Every read that
+files, while the metadata of its inline images does not load. The Swift reader
+adds such a list to a saved copy without one. Every read that
 lists the files adds those that only the earlier copy lists. A saved copy opens
 with any number of files, because a list of either app, or both together, can pass the 500 of
 one read. Gmail quota responses during an open or download pause background work

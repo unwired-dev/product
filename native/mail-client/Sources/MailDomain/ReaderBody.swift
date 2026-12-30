@@ -5,6 +5,9 @@ public struct ReaderBody: Sendable {
   /// The names in To and Cc, or the address of a recipient without a readable name.
   package var recipients: (to: [String], cc: [String])?
 
+  /// Whether the plain text only describes images, whose layout the reader refused.
+  package var onlyDescribes = false
+
   public struct Rich: Sendable {
     public let document: String
     package typealias Run = (inline: Int?, remote: Int?, text: String)

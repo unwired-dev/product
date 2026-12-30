@@ -502,9 +502,11 @@ func gmailShowsTheInvitationBesideAnOlderIncompleteCopy(known: Bool) async throw
 
 // #4732: Try Again brings the files, but not the text that only the reader still has. Without a text
 // on the screen, the one that Try Again brings shows, also beside files that are still missing. An
-// HTML alternative with only an image, also a described one, and no plain one, does not replace a
-// text either.
-@Test(.hangLimit, arguments: ["text", "files", "image", "described"], [false, true]) @MainActor
+// HTML alternative with only an image, also a described one or in a layout that the reader refuses,
+// and no plain one, does not replace a text either.
+@Test(
+  .hangLimit, arguments: ["text", "files", "image", "described", "refused"], [false, true])
+@MainActor
 func aRetryNeverShowsLessText(brings: String, actions: Bool) async throws {
   let empty = brings == "text"
   let store = Gmail(count: 1)
@@ -536,8 +538,10 @@ func aRetryNeverShowsLessText(brings: String, actions: Bool) async throws {
   await open.reading?.value
   #expect(model.attachmentFailure(of: open) == .unavailable)
   #expect(open.body?.plainText == (empty ? "" : "Hi"))
-  let alt = brings == "described" ? #" alt="Logo""# : ""
-  let html = Data(#"<img src="cid:logo"\#(alt)>"#.utf8)
+  let alt = ["described", "refused"].contains(brings) ? #" alt="Logo""# : ""
+  let wide = String(repeating: "<tr><td colspan=1000><td colspan=1000></tr>", count: 200)
+  let table = brings == "refused" ? "<div style=width:600px><table>\(wide)</table></div>" : ""
+  let html = Data(#"<img src="cid:logo"\#(alt)>\#(table)"#.utf8)
   let size = try #require(Data(base64Encoded: png)).count
   let image = """
     },{"mimeType":"text/html","body":{"size":\(html.count),"data":"\(html.base64EncodedString())"}},

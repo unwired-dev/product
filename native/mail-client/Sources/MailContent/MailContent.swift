@@ -26,9 +26,12 @@ package nonisolated(nonsending) func readerBody(
     content.hasText || !content.remoteImages.isEmpty || !images.isEmpty
   else {
     // A refused layout, such as a very wide table, still leaves its text.
-    var readable = plain
-    if readable == nil, let html { readable = try await readableText(html: html) }
-    return ReaderBody(plainText: readable ?? "", rich: nil)
+    if plain == nil, let html, let readable = try await readableText(html: html) {
+      var body = ReaderBody(plainText: readable.text, rich: nil)
+      body.onlyDescribes = readable.describes
+      return body
+    }
+    return ReaderBody(plainText: plain ?? "", rich: nil)
   }
   let style = """
     :root{color-scheme:light dark}body{margin:0;font:15px/22px -apple-system;color:#262626;overflow-wrap:break-word;-webkit-text-size-adjust:100%}

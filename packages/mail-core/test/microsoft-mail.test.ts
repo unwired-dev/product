@@ -957,6 +957,53 @@ describe('reading Microsoft mail through Graph', () => {
   );
 
   it.each([
+    { saved: 'no copy', copy: () => null },
+    {
+      saved: 'a copy without a list',
+      copy: (id: string) => JSON.stringify({ version: 2, id, html }),
+    },
+  ])(
+    'does not read the MIME of a meeting while the sizes of its images are unknown, with $saved',
+    async ({ copy }) => {
+      expect.hasAssertions();
+      const graph = createSyntheticGraph();
+      const id = graph.deliver({
+        body: { contentType: 'html', content: html },
+        calendar: 'BEGIN:VCALENDAR\r\nEND:VCALENDAR',
+        attachments: [
+          {
+            name: 'logo.png',
+            contentType: 'image/png',
+            bytes: Array.from({ length: 5 * 1024 * 1024 }, () => 1),
+            isInline: true,
+            contentId: 'logo',
+          },
+        ],
+      });
+      const urls: string[] = [];
+      const native = interceptGraph(graph, (url) => {
+        urls.push(url);
+        return unavailableMetadata(url, 503);
+      });
+      const inbox = createInboxStore(
+        { ...native, openMessageBody: async () => ({ document: copy(id) }) },
+        { provider: 'microsoft-graph' },
+      );
+      await inbox.load();
+      const close = inbox.retainMessage(id);
+      await inbox.readMessage(id);
+      expect(urls.some((url) => url.includes('/attachments'))).toBe(true);
+      expect(urls.filter((url) => url.includes('$value'))).toStrictEqual([]);
+      const saved = Option.getOrThrow(
+        decodeBodyDocument(graph.cachedBodies().get(id)),
+      );
+      expect(saved.listed).toStrictEqual([]);
+      close();
+      inbox.forget();
+    },
+  );
+
+  it.each([
     { status: 200, reason: 'failed', reply: () => undefined },
     {
       status: 401,

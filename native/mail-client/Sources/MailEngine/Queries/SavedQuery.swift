@@ -113,7 +113,7 @@ extension CachedBody {
   nonisolated(nonsending) func searchable() async throws -> String? {
     let plain = try await readerBody(html: nil, text: text).plainText
     var rich = ""
-    if let html { rich = try await readableText(html: html) ?? "" }
+    if let html { rich = try await readableText(html: html)?.text ?? "" }
     return plain.isEmpty && rich.isEmpty ? nil : plain + "\n" + rich
   }
 }

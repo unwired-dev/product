@@ -206,14 +206,21 @@ extension GraphReader {
     guard !rendered.plainText.isEmpty || rendered.rich != nil || !attachments.isEmpty else {
       throw failure ?? MailboxFailure.unavailable
     }
-    // Another window can finish at the same mailbox revision. Only publish complete reads.
-    if failure == nil, !calendarFailed, let admission,
-      let store = transport as? any WritableBodyStore
-    {
-      let cached = CachedBody(
-        version: 2, id: id, text: text, html: html, excluded: nil,
-        images: resolved, attachments: attachments, calendar: calendar, headers: headers)
-      try await admission.save(cached, in: store)
+    // Another window can finish at the same mailbox revision. Only publish complete reads, and a
+    // list that the saved copy lacks.
+    if let admission, let store = transport as? any WritableBodyStore {
+      if failure == nil, !calendarFailed {
+        let cached = CachedBody(
+          version: 2, id: id, text: text, html: html, excluded: nil,
+          images: resolved, attachments: attachments, calendar: calendar, headers: headers)
+        try await admission.save(cached, in: store)
+      } else if listed, var copy = try await CachedBody.read(store, id: id, readOnly: true),
+        copy.attachments == nil, copy.listed != attachments
+      {
+        copy.listed = attachments
+        copy.unconfirmed = nil
+        try await admission.save(copy, in: store)
+      }
     }
     return (rendered, listed ? attachments : nil, failure, calendar, headers)
   }

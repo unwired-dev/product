@@ -135,7 +135,7 @@ extension ReaderBody {
   func stays(insteadOf next: ReaderBody, listed: Bool) -> Bool {
     !listed || next.isEmpty || hasText && !next.hasText
   }
-  private var hasText: Bool { !preview.isEmpty || plainStandsIn }
+  private var hasText: Bool { !preview.isEmpty && !onlyDescribes || plainStandsIn }
   package var isEmpty: Bool { rich == nil && plainText.isEmpty }
 
   func naming(_ headers: ActionHeaders?) -> ReaderBody {

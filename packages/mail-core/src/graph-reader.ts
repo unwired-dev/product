@@ -846,7 +846,7 @@ export function createGraphReader(
         ? yield* graphAttachmentMetadata(scope, id)
         : { attachments: [], attachmentsPending: false, authentication: false };
     return {
-      ...graphPayload(message, attachments),
+      ...graphPayload(message, attachmentsPending ? undefined : attachments),
       attachmentsPending,
       withoutFiles: message.hasAttachments === false,
       authentication,

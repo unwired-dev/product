@@ -39,13 +39,15 @@ nonisolated(nonsending) func sanitize(
   return (images.isEmpty ? blocked : try await run(images: images), images)
 }
 
-/// The message's visible text, without the passes that lay it out.
-package nonisolated(nonsending) func readableText(html: String) async throws -> String? {
-  let text = try? await withDeepStack {
-    try SanitizedHTML(html, images: [:], textOnly: true).paragraphs.joined(separator: "\n")
-  }
+/// The message's visible text, without the passes that lay it out, and whether all of it describes
+/// images.
+package nonisolated(nonsending) func readableText(html: String) async throws
+  -> (text: String, describes: Bool)?
+{
+  let content = try? await withDeepStack { try SanitizedHTML(html, images: [:], textOnly: true) }
   try Task.checkCancellation()
-  return text.flatMap { hasVisibleText($0) ? $0 : nil }
+  let text = content?.paragraphs.joined(separator: "\n") ?? ""
+  return hasVisibleText(text) ? (text, !hasVisibleText(content?.words ?? "")) : nil
 }
 
 /// The caller suspends meanwhile, so it holds no cooperative thread. No pass starts, and
@@ -220,6 +222,7 @@ extension SanitizedHTML {
     let base = try walk(nil)
     if textOnly {
       paragraphs = base.hasText ? base.paragraphs : []
+      words = base.words
       return
     }
     var result = base

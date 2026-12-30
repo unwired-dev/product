@@ -637,6 +637,32 @@
     #expect(await store.bodyReads == 2)
   }
 
+  // #4732: a saved copy without a list learns that the message has no files, also when its image or
+  // invitation does not load.
+  @Test(.hangLimit, arguments: ["/attachments?", "/$value"])
+  func graphKeepsThatAMessageHasNoFiles(failing: String) async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    try await store.command("bodies")
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let row = try #require(try await snapshot(inbox).rows.first { $0.message.subject == "Photo" })
+    let id = row.message.id
+    try await store.cache(
+      #"{"version":2,"id":"\#(id)","html":"<p>Look</p><img src=\"cid:picture\">"}"#, id: id,
+      protectedIDs: [], revision: store.read().revision)
+    await store.raceRead(failing) { throw MailboxFailure.unavailable }
+    let online = try await worker.presentation(row, in: inbox) { NoImages() }
+    #expect(online.attachmentListFailure == nil)
+    await store.raceRead("id,body") { throw MailboxFailure.unavailable }
+    let offline = try await worker.presentation(row, in: inbox) { NoImages() }
+    #expect(offline.body.preview == "Look" && offline.attachmentListFailure == nil)
+    // The next open still reads what did not load.
+    let whole = try await worker.presentation(row, in: inbox) { NoImages() }
+    #expect(whole.body.rich?.inlineImages[0] != nil && whole.invitation?.uid == "project")
+  }
+
   // #4732: another client can save an empty list beside the invitation of an inline file, so a
   // read whose own calendar fails shows none.
   @Test(.hangLimit) func graphShowsNoSavedInvitationWhenItsReadFails() async throws {
