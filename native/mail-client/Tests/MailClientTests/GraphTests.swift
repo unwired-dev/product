@@ -136,7 +136,12 @@
               body:{contentType:'text',content:'Provider text and more'}})
             if (command === 'sendStyled') graph.sendDraft(unsent,{
               body:{contentType:'html',content:'<p>Sent text</p>'}})
+            if (command === 'sendImage') graph.sendDraft(unsent,{
+              body:{contentType:'html',content:'<img src="https://sent.example/a.png">'}})
             if (command === 'sendAttached') graph.sendDraft(unsent,{attachments:notes})
+            if (command === 'unsentImage') unsent = graph.deliver({subject:'Unsent',isDraft:true,
+              attachments:notes,
+              body:{contentType:'html',content:'<img src="https://draft.example/a.png">'}})
             if (['unsent','unsentPlain','unsentInvitation'].includes(command)) {
               unsent = graph.deliver({subject:'Unsent',preview:'Provider text',isDraft:true,
                 attachments:{unsent:notes,unsentPlain:[],unsentInvitation:invitation}[command],
@@ -788,8 +793,10 @@
   }
 
   // #4732: a draft sent with the same text can have other files, which its saved copy does not know.
-  @Test(.hangLimit, arguments: ["unsentInvitation", "unsentPlain"])
-  func theFilesOfADraftAreNotThoseOfTheSentMessage(draft command: String) async throws {
+  // Also when Microsoft does not say whether it was sent.
+  @Test(.hangLimit, arguments: ["unsentInvitation", "unsentPlain"], [false, true])
+  func theFilesOfADraftAreNotThoseOfTheSentMessage(draft command: String, omits: Bool) async throws
+  {
     let store = try Outlook()
     defer { Task { await store.close() } }
     try await store.command(command)
@@ -809,6 +816,7 @@
     }
     try await store.command("sendAttached")
     try await store.command("denyFiles")
+    if omits { try await store.command("omitDraft") }
     let online = try await worker.presentation(draft, in: inbox) { NoImages() }
     #expect(online.body.plainText == "Unsent text" && online.attachmentListFailure != nil)
     await store.offline()
@@ -966,11 +974,15 @@
   }
 
   // #4732: the draft's document could not be shown, which says nothing about the one that was sent.
-  @Test(.hangLimit, arguments: ["sendStyled", "sendAttached"]) @MainActor
-  func aRetryShowsTheDocumentOfTheSentMessage(send: String) async throws {
+  // One with only an image differs in nothing but its address.
+  @Test(
+    .hangLimit,
+    arguments: [("unsent", "sendStyled"), ("unsent", "sendAttached"), ("unsentImage", "sendImage")])
+  @MainActor
+  func aRetryShowsTheDocumentOfTheSentMessage(draft: String, send: String) async throws {
     let store = try Outlook()
     defer { Task { await store.close() } }
-    try await store.command("unsent")
+    try await store.command(draft)
     let worker = MailboxWorker(mailbox: store, profile: "personal")
     try await worker.refresh(allowBackfill: { false })
     let model = InboxModel(workers: [worker])
@@ -988,7 +1000,33 @@
     try await waitUntil { !open.loadingAttachments }
     #expect(model.attachmentFailure(of: open) == nil)
     #expect(open.fallback == (send == "sendAttached"))
-    #expect((open.body?.rich != nil) == (send == "sendStyled"))
+    #expect((open.body?.rich != nil) == (send != "sendAttached"))
+  }
+
+  // #4732: a retry can end during an export, which must not then hand over the text of a draft.
+  @Test(.hangLimit, arguments: ["send", "sendAttached"]) @MainActor
+  func anExportEndsWhenItsDraftWasSent(send: String) async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    try await store.command("unsent")
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let row = try #require(try await snapshot(inbox).rows.first { $0.message.subject == "Unsent" })
+    try await store.command("denyFiles")
+    let draft = try await worker.presentation(row, in: inbox) { NoImages() }
+    try await store.command(send)
+    let sent = try await worker.presentation(row, in: inbox, keeping: draft.body) { NoImages() }
+    let pdf = MessageOutput.Destination.pdf(
+      render: { page in
+        #expect(page.contains("Unsent text"))
+        draft.handOver(to: sent)
+        return Data(page.utf8)
+      },
+      save: { _, _, present in try await present(URL(filePath: "/synthetic.pdf")) },
+      present: { _ in true })
+    let saved = try await MessageOutput().present(pdf, reader: draft, plainTextOnly: false) { true }
+    #expect(saved == (send == "sendAttached"))
   }
 
   @Test(.hangLimit, arguments: ["sendEmpty", "sendFile"])

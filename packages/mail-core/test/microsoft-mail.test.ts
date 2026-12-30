@@ -1163,6 +1163,117 @@ describe('reading Microsoft mail through Graph', () => {
   });
 
   it.each([
+    { result: 'the sent message', status: 200, shown: 'sent.example' },
+    { result: 'the saved copy', status: 503, shown: 'draft.example' },
+  ])(
+    'shows $result to a reader that opens during the refresh of a closed one',
+    async ({ status, shown }) => {
+      expect.hasAssertions();
+      const graph = createSyntheticGraph();
+      const id = graph.deliver({
+        body: {
+          contentType: 'html',
+          content: '<p>Sent</p><img src="https://sent.example/a">',
+        },
+      });
+      let answer: Parameters<typeof interceptGraph>[1] = unavailableMessage(id);
+      const native = interceptGraph(graph, (url) => answer(url));
+      let held = Promise.resolve(undefined);
+      const draft = JSON.stringify({
+        version: 2,
+        id,
+        html: '<p>Unsent</p><img src="https://draft.example/a">',
+      });
+      const inbox = createInboxStore(
+        {
+          ...native,
+          openMessageBody: async () => ({ document: draft }),
+          graphRequest: async (url, scope) => {
+            await held;
+            return native.graphRequest(url, scope);
+          },
+        },
+        { provider: 'microsoft-graph' },
+      );
+      await inbox.load();
+      const close = inbox.retainMessage(id);
+      await inbox.readMessage(id);
+      const online = () => undefined;
+      answer = { 200: online, 503: answer }[status]!;
+      const gate = Promise.withResolvers<undefined>();
+      held = gate.promise;
+      const refresh = inbox.readMessage(id, { refresh: true });
+      close();
+      const reopened = inbox.retainMessage(id);
+      expect(inbox.messageBody(id)).toBeUndefined();
+      const read = inbox.readMessage(id);
+      gate.resolve(undefined);
+      await Promise.all([refresh, read]);
+      expect(JSON.stringify(inbox.messageBody(id))).toContain(shown);
+      reopened();
+      inbox.forget();
+    },
+  );
+
+  it('drops a downloaded file of a draft when a refresh brings the sent message with the same text', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph();
+    const notes = { name: 'notes.txt', contentType: 'text/plain' };
+    const id = graph.deliver({
+      isDraft: true,
+      body: {
+        contentType: 'html',
+        content: '<p>Same</p><img src="cid:logo">',
+      },
+      attachments: [{ ...notes, bytes: [65] }],
+    });
+    const earlier = microsoftInbox(graph);
+    await earlier.load();
+    const release = earlier.retainMessage(id);
+    await earlier.readMessage(id);
+    release();
+    earlier.forget();
+    const copy = Option.getOrThrow(
+      decodeBodyDocument(graph.cachedBodies().get(id)!),
+    );
+    let answer: Parameters<typeof interceptGraph>[1] = unavailableMessage(id);
+    const inbox = createInboxStore(
+      {
+        ...interceptGraph(graph, (url) => answer(url)),
+        openMessageBody: async () => ({
+          document: JSON.stringify({ ...copy, images: undefined }),
+        }),
+      },
+      { provider: 'microsoft-graph' },
+    );
+    await inbox.load();
+    const close = inbox.retainMessage(id);
+    await inbox.readMessage(id);
+    answer = () => undefined;
+    const [file] = inbox.messageAttachments(id)!;
+    await inbox.downloadAttachment(id, file!.locator);
+    expect(inbox.messageAttachments(id)?.[0]?.state.kind).toBe('downloaded');
+
+    graph.sendDraft(id, {
+      attachments: [
+        { ...notes, bytes: [66] },
+        { ...notes, name: 'agenda.txt', bytes: [67] },
+      ],
+    });
+    await inbox.readMessage(id, { refresh: true });
+    expect(
+      inbox
+        .messageAttachments(id)
+        ?.map(({ name, state }) => [name, state.kind]),
+    ).toStrictEqual([
+      ['notes.txt', 'available'],
+      ['agenda.txt', 'available'],
+    ]);
+    close();
+    inbox.forget();
+  });
+
+  it.each([
     { saved: 'no copy', copy: () => null },
     {
       saved: 'a copy without a list',

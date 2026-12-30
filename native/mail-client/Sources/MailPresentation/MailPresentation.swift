@@ -1492,7 +1492,7 @@ import Observation
     remoteImages = images
     recipients = body.recipients
     // The document that failed was a draft's. What the message shows now can be another one.
-    if let full, full.yields(to: body), full.rich?.document != body.rich?.document {
+    if let full, full.yields(to: body), full.source == nil || full.source != body.source {
       fallback = false
     }
     full = body

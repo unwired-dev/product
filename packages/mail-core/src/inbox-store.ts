@@ -2490,14 +2490,20 @@ export function createInboxStore(
   // next open shows the message.
   const refreshed = (id: string, next: BodyDocument) => {
     const open = documents.get(id);
-    return provider !== 'microsoft-graph' ||
-      open === undefined ||
-      (open.text === next.text &&
-        open.html === next.html &&
-        (open.headers === undefined ||
-          sameBody(next, { ...next, headers: open.headers })))
-      ? next
-      : open;
+    if (provider !== 'microsoft-graph' || open === undefined) {
+      return next;
+    }
+    if (
+      open.text !== next.text ||
+      open.html !== next.html ||
+      (open.headers !== undefined &&
+        !sameBody(next, { ...next, headers: open.headers }))
+    ) {
+      return open;
+    }
+    // A file replaced under the same name and size has the same descriptor.
+    discardAttachments(id);
+    return next;
   };
 
   const prepareReaders = (id: string, document: BodyDocument) => {
@@ -3242,7 +3248,7 @@ export function createInboxStore(
                 endedReaders.delete(id);
                 releaseBody(id);
                 notify(state);
-              } else if (!refresh || next.kind === 'ready') {
+              } else if (!refresh || next.kind === 'ready' || !bodies.has(id)) {
                 setBody(id, next);
               }
             }
@@ -5304,9 +5310,12 @@ export function createInboxStore(
           readers.delete(id);
           attachments.discard(id);
           // The presentation ended: its image budget returns, and a later open reads the cache.
-          if (bodies.get(id)?.kind === 'loading' || readingBodies.has(id)) {
+          const loading = bodies.get(id)?.kind === 'loading';
+          if (loading || readingBodies.has(id)) {
             endedReaders.add(id);
-          } else {
+          }
+          // A reader opened during a refresh waits for it, as a draft can have been sent.
+          if (!loading) {
             releaseBody(id);
           }
         } else {

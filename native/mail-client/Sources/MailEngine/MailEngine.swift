@@ -146,9 +146,9 @@ struct BodyAdmission: Sendable {
           } else if !stale, !learned {
             // A draft's files change under the same text, so nothing of it goes beside this body,
             // and an offline Forward must not trust its list.
-            let sent = saved.draft == true && !draft
+            let edited = saved.draft == true
             let empty = CachedBody.ordinary(saved.files)?.isEmpty
-            guard let files, files == empty || files && sent else { return true }
+            guard let files, files == empty || files && edited else { return true }
           }
         }
       } else if !whole {

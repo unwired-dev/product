@@ -19,6 +19,8 @@ import Observation
     _ destination: Destination, reader: MessageReader, plainTextOnly: Bool,
     isCurrent: @escaping @MainActor () -> Bool
   ) async throws -> Bool {
+    // Files that load during the export can come with the message that a draft became.
+    let isCurrent = { isCurrent() && reader.keepsBody }
     guard !busy, isCurrent() else { return false }
     busy = true
     defer { busy = false }

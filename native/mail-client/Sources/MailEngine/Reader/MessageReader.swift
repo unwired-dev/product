@@ -135,6 +135,14 @@ public actor MessageReader {
     invitation != nil && current.invitation == invitation
   }
 
+  /// Whether the message still shows what this reader does, and not what became of a draft.
+  package nonisolated var keepsBody: Bool {
+    let shown = current.body
+    return !body.yields(to: shown)
+      || body.source == shown.source && body.recipients?.to == shown.recipients?.to
+        && body.recipients?.cc == shown.recipients?.cc
+  }
+
   /// `next` acts for the message from now on. What this reader still does, such as sending a
   /// response or loading the images of the document on the screen, ends as long as `next` may act.
   package nonisolated func handOver(to next: MessageReader) {
