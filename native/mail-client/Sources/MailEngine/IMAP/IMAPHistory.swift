@@ -21,7 +21,11 @@ extension IMAPState {
     // once for all folders and keep a message's UID when it moves. The React Native app ignores
     // this, and would download the folder twice if `above` and `below` said it.
     var rereading: Reread?
-    struct Reread: Codable { let above, below: UInt32 }
+    struct Reread: Codable {
+      let above, below: UInt32
+      // What the folder held when a read of all of it began. Without it, this reads one arrival.
+      var total: Int?
+    }
     // How many messages the server counted but did not list when all of the folder was last reread.
     var unlisted: Int?
     var bodies: [String]?
@@ -187,6 +191,30 @@ extension IMAPState.History {
   }
 }
 
+/// The UIDs in the saved segments of the folder that is read again. A segment's file never changes,
+/// so each is decoded once and not for every page.
+actor SegmentIndex {
+  struct UIDs { var listed = Set<UInt32>(), left = Set<UInt32>() }
+  private var saved = [String: UIDs]()
+
+  func uids(of pass: IMAPState.History, from store: any GmailHistoryStore) async throws -> [UIDs] {
+    let names = Set(pass.segments.map(\.name))
+    saved = saved.filter { names.contains($0.key) }
+    var result = [UIDs]()
+    for (index, segment) in pass.segments.enumerated() {
+      var uids = saved[segment.name] ?? .init()
+      if saved[segment.name] == nil {
+        for row in try await pass.read(index, from: store) {
+          if row.left == true { uids.left.insert(row.uid) } else { uids.listed.insert(row.uid) }
+        }
+        saved[segment.name] = uids
+      }
+      result.append(uids)
+    }
+    return result
+  }
+}
+
 extension IMAPReader {
   private struct Page: Decodable {
     let uidValidity, uidNext, below: UInt32
@@ -202,7 +230,7 @@ extension IMAPReader {
   {
     var previous = state.history?.first { $0.folder.utf8.elementsEqual(folder.utf8) }
     var known = [IMAPState.Message]()
-    var reread = [[IMAPState.Message]]()
+    var reread = [SegmentIndex.UIDs]()
     if let pass = previous {
       do {
         if let index = pass.checking {
@@ -210,9 +238,7 @@ extension IMAPReader {
         } else if let range = pass.rereading {
           previous?.above = range.above
           previous?.below = range.below
-          for index in pass.segments.indices {
-            reread.append(try await pass.page(index, from: store))
-          }
+          reread = try await segments.uids(of: pass, from: store)
         }
       } catch MailboxFailure.unavailable, is DecodingError {
         // Replace the broken pass only after the server returns a fresh first page.
@@ -288,20 +314,36 @@ extension IMAPReader {
         }
       }
       let fresh = Set(rows.map(\.uid))
-      history.missed?.removeAll { fresh.contains($0.uid) }
       state.returned(rows)
       if history.rereading != nil {
-        history.departed?.removeAll { fresh.contains($0) }
+        let departed = fresh.intersection(history.departed ?? [])
         var listed = Set<UInt32>()
         for index in reread.indices.reversed() {
-          let kept = reread[index].filter { $0.left != true || !fresh.contains($0.uid) }
-          listed.formUnion(kept.map(\.uid))
-          guard kept.count != reread[index].count else { continue }
+          let uids = reread[index]
+          // One that left and came back takes the place of its old row.
+          let back = fresh.filter {
+            uids.left.contains($0) || uids.listed.contains($0) && departed.contains($0)
+          }
+          listed.formUnion(fresh.filter { uids.listed.contains($0) && !back.contains($0) })
+          guard !back.isEmpty else { continue }
+          let saved: [IMAPState.Message]
+          do { saved = try await history.page(index, from: store) } catch MailboxFailure
+            .unavailable,
+            is DecodingError
+          {
+            // Without its history the folder is downloaded again.
+            return ([:], false)
+          }
+          let kept = saved.filter { !back.contains($0.uid) }
           let segment = kept.isEmpty ? [] : [try IMAPState.History.segment(kept, files: &files)]
           history.segments.replaceSubrange(index...index, with: segment)
         }
+        history.departed?.removeAll { departed.contains($0) }
         rows.removeAll { listed.contains($0.uid) }
       }
+      // A row that stays still needs what its segment missed.
+      let added = Set(rows.map(\.uid))
+      history.missed?.removeAll { added.contains($0.uid) }
       if !rows.isEmpty {
         // A list loads the first segment first, and what was missing can be the newest mail.
         history.segments.insert(
@@ -309,21 +351,22 @@ extension IMAPReader {
           at: history.rereading != nil ? 0 : history.segments.endIndex)
         if rows.first?.recipients != nil { history.addressed = true }
       }
-      history.below = max(history.above, page.below)
-      if history.rereading != nil {
-        if history.above > 1 {
-          state.arrivals?.removeAll {
-            $0.folder.utf8.elementsEqual(folder.utf8)
-              && $0.uid(at: page.uidValidity) == history.above
-          }
-        } else if history.saved >= page.total {
-          history.below = history.above
-        }
-        if history.below == history.above {
-          if history.above == 1 { history.unlisted = max(0, page.total - history.saved) }
-          history.rereading = nil
+      let below = max(history.above, page.below)
+      let read = below..<history.below
+      state.arrivals?.removeAll {
+        $0.folder.utf8.elementsEqual(folder.utf8)
+          && $0.uid(at: page.uidValidity).map(read.contains) == true
+      }
+      history.below = below
+      if let range = history.rereading {
+        if range.total != nil && history.saved >= page.total { history.below = history.above }
+        if history.below > history.above {
+          history.rereading = .init(
+            above: history.above, below: history.below, total: range.total)
         } else {
-          history.rereading = .init(above: history.above, below: history.below)
+          // Of a folder that changed meanwhile, what is short can be in a part already read.
+          if range.total == page.total { history.unlisted = max(0, page.total - history.saved) }
+          history.rereading = nil
         }
         history.above = history.top
         history.below = history.top
@@ -340,12 +383,11 @@ extension IMAPReader {
       } else if checking == nil && history.saved > page.total {
         history.checking = 0
       } else if let uid = state.arrivals?.lazy.filter({ $0.folder.utf8.elementsEqual(folder.utf8) })
-        .compactMap({ $0.uid(at: page.uidValidity) }).first(where: { $0 > 1 && $0 < history.top })
+        .compactMap({ $0.uid(at: page.uidValidity) }).first(where: { $0 < history.top })
       {
-        // From 1 it reads all of the folder, which a shortfall starts below.
         history.rereading = .init(above: uid, below: uid + 1)
       } else if history.saved + (history.unlisted ?? 0) < page.total && history.top > 1 {
-        history.rereading = .init(above: 1, below: history.top)
+        history.rereading = .init(above: 1, below: history.top, total: page.total)
       } else {
         history.unlisted = max(0, page.total - history.saved)
         history.complete = true

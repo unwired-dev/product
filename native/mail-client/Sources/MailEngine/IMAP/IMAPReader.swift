@@ -3,6 +3,7 @@ import MailDomain
 
 struct IMAPReader: Sendable {
   let transport: any IMAPTransport
+  let segments = SegmentIndex()
 
   struct Session: Sendable {
     let transport: any IMAPTransport
@@ -235,7 +236,7 @@ struct IMAPReader: Sendable {
             && pass.saved + (pass.unlisted ?? 0) + merged.keys.count { $0 >= pass.top }
               < selected.messages
         } == true
-      if merged.count < count || missing {
+      if merged.count < count || count > 0 && missing {
         let newest: Envelopes = try await session.read(
           .newest(count: count, total: selected.messages))
         for row in try IMAPState.rows(
