@@ -11,6 +11,7 @@ final class PilotInvitationTests: XCTestCase {
       let app = XCUIApplication()
       app.launchArguments = [
         "-AppleLanguages", "(en)", "-interfaceLanguage", "en", "-MobileFixture", "invitation",
+        "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryL",
       ]
       app.launch()
       defer { app.terminate() }
