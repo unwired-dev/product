@@ -1554,7 +1554,9 @@ const withInventory = (
     );
     return {
       ...document,
-      ...(attachments ? { attachments: images } : { listed: images }),
+      ...(attachments && !pending
+        ? { attachments: images }
+        : { listed: images }),
     };
   }
   if (payload.attachmentsPending === true || missesAttachments(payload)) {
@@ -2658,9 +2660,12 @@ export function createInboxStore(
     payload: ProviderPayload,
   ) {
     // The Swift apps keep an earlier invitation beside an incomplete list. It can be out of date,
-    // so only a complete list settles it.
+    // so only a complete list settles it. That of a Microsoft draft can be gone once it was sent.
+    const immutable = payload.withoutFiles === undefined;
     const known =
-      document.calendar !== undefined && document.attachments !== undefined;
+      immutable &&
+      document.calendar !== undefined &&
+      document.attachments !== undefined;
     const fetched = known
       ? undefined
       : yield* fetchCalendar(scope, document.id, payload);
@@ -2670,7 +2675,9 @@ export function createInboxStore(
     const { calendar: earlier, ...rest } = withFiles;
     const calendar =
       fetched?.calendar ??
-      (known || withFiles.attachments === undefined ? earlier : undefined);
+      (known || (immutable && withFiles.attachments === undefined)
+        ? earlier
+        : undefined);
     const completed: BodyDocument = {
       ...rest,
       ...(calendar === undefined ? {} : { calendar }),
@@ -2753,18 +2760,20 @@ export function createInboxStore(
       return { document, changed: false, authentication: false };
     }
     const payload = yield* boundedMessage(scope, document.id);
-    // A Microsoft draft keeps its ID when it is edited and sent, so its earlier text must not get
+    // A Microsoft draft keeps its ID when it is edited and sent, so nothing of its copy goes beside
     // the recipients or files of the sent message.
     if (payload.withoutFiles !== undefined) {
       const current = yield* fetchText(scope, document.id, payload);
-      if (current.text !== document.text || current.html !== document.html) {
-        return {
-          ...(yield* fetchRest(scope, payload, {
-            id: document.id,
-            ...current,
-          })),
-          changed: true,
-        };
+      if (
+        payload.attachmentsPending !== true ||
+        current.text !== document.text ||
+        current.html !== document.html
+      ) {
+        const read = yield* fetchRest(scope, payload, {
+          id: document.id,
+          ...current,
+        });
+        return { ...read, changed: !sameBody(read.document, document) };
       }
     }
     // That a message has no files is known also when its inline images did not load.
