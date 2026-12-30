@@ -44,12 +44,26 @@ import SwiftUI
     didSet {
       guard folder != oldValue else { return }
       selection = nil
+      selecting = nil
+      partial = nil
       emptied = false
       coversReader?(folder != nil)
       if folder == .drafts { outbox.repository.requestSync() }
     }
   }
   var selection: Draft.ID?
+  /// The Drafts or messages a person picks on the Mac for one action, or nil outside selecting.
+  private(set) var selecting: ListSelection<Draft.ID>?
+  /// The action on the picked ones that left some of them as they were.
+  private(set) var partial: Partial?
+  struct Partial: Equatable {
+    let folder: Folder
+    let action: Action
+    let changed, count: Int
+    /// The ones left. A new selection no longer explains them.
+    let left: Set<Draft.ID>
+    var toast = true
+  }
   private var refusal: (entry: OutboxEntry, action: Action)?
   /// The action that storage refused. Its Try Again needs the message in the list.
   var refused: (entry: OutboxEntry, action: Action)? {
@@ -98,6 +112,13 @@ import SwiftUI
     )
   }
 
+  /// The folder's rows, in list order.
+  var listed: [Draft.ID] {
+    guard folder == .drafts else { return entries.map(\.id) }
+    let groups = groups
+    return (groups.attention + groups.others).map(\.id)
+  }
+
   /// The Outbox has no place while it is empty. One that could not be read is not empty.
   var offersOutbox: Bool { !entries.isEmpty || failed }
 
@@ -128,6 +149,7 @@ import SwiftUI
       }
       failed = false
       settled = true
+      keepSelection()
     } catch {
       guard generation == request, !Task.isCancelled else { return }
       drafts = []
@@ -136,9 +158,15 @@ import SwiftUI
       nextReminder = nil
       entries = []
       refusal = nil
+      selecting = nil
       failed = true
       settled = true
     }
+  }
+
+  /// Drops the picked rows that left the list, and ends selecting with an empty list.
+  private func keepSelection() {
+    if listed.isEmpty { selecting = nil } else { selecting?.keep(listed) }
   }
 
   private func leaveOutbox() {
@@ -154,6 +182,7 @@ import SwiftUI
     warnings.remove(entry.id)
     if !entries.contains(where: { $0.id == entry.id }) { entries.append(entry) }
     failed = false
+    keepSelection()
   }
 
   func actions(_ entry: OutboxEntry) -> [Action] {
@@ -200,6 +229,263 @@ import SwiftUI
     working.remove(entry.id)
     await reload()
   }
+
+  #if os(macOS)
+    var chosenDrafts: [Draft] {
+      guard let selecting, folder == .drafts else { return [] }
+      let groups = groups
+      return (groups.attention + groups.others).filter { selecting.chosen.contains($0.id) }
+    }
+
+    var chosenEntries: [OutboxEntry] {
+      guard let selecting, folder == .outbox else { return [] }
+      return entries.filter { selecting.chosen.contains($0.id) }
+    }
+
+    func pick(_ next: ListSelection<Draft.ID>?) {
+      selection = nil
+      partial = nil
+      selecting = next
+    }
+
+    /// Whether every picked message takes the action. Each one with an unknown delivery needs its
+    /// own check before it is sent again.
+    func takes(_ action: Action) -> Bool {
+      if folder == .drafts { return action == .delete && !chosenDrafts.isEmpty }
+      let chosen = chosenEntries
+      return !chosen.isEmpty && chosen.allSatisfy { actions($0).contains(action) }
+        && (action != .retry || chosen.count == 1 || chosen.allSatisfy { $0.state == .failed })
+    }
+
+    /// Not while an earlier action still asks or runs.
+    func offers(_ action: Action) -> Bool { working.isEmpty && takes(action) }
+
+    /// Whether the action asks before it runs.
+    func asks(_ action: Action) -> Bool {
+      let chosen = chosenEntries
+      return chosen.count == 1 && (action != .edit || editsOne)
+        ? question(action, chosen[0]) != nil : question(action, chosen) != nil
+    }
+
+    /// Whether the one picked message opens as a Draft, as it does from its reader.
+    var editsOne: Bool {
+      let chosen = chosenEntries
+      return chosen.count == 1 && [.failed, .unknown].contains(chosen[0].state)
+    }
+
+    func performSelected(_ action: Action) async {
+      guard offers(action) else { return }
+      partial = nil
+      if folder == .drafts { return await deleteDrafts(chosenDrafts) }
+      let chosen = chosenEntries
+      if let entry = chosen.first, chosen.count == 1, action != .edit || editsOne {
+        await perform(action, on: entry)
+        if chosenEntries.isEmpty { selecting = nil }
+        return
+      }
+      let ids = Set(chosen.map(\.id))
+      working.formUnion(ids)
+      refusal = nil
+      if let question = question(action, chosen), await !confirm(question) {
+        working.subtract(ids)
+        return
+      }
+      var left = Set<Draft.ID>(), changed = 0
+      var refused: (Draft, any Error)?
+      for entry in chosen {
+        let uncertain = entry.state == .unknown
+        do {
+          switch action {
+          case .edit:
+            _ = try await outbox.undo(entry, profile: profile, acknowledgingUnknown: uncertain)
+          case .retry:
+            let (draft, next) = try await outbox.retry(
+              entry, profile: profile, acknowledgingUnknown: uncertain)
+            if case .failure(let reason) = next {
+              refused = refused ?? (draft, reason)
+              continue
+            }
+          case .delete:
+            try await outbox.delete(entry, profile: profile, acknowledgingUnknown: uncertain)
+          }
+          changed += 1
+        } catch { left.insert(entry.id) }
+      }
+      working.subtract(ids)
+      await settle(action, changed: changed, of: chosen.count, left: left, in: .outbox)
+      // The composer says why Send refused it. Any other one waits in Drafts.
+      if let refused { openRefused(refused.0, refused.1) }
+    }
+
+    private func deleteDrafts(_ drafts: [Draft]) async {
+      let ids = Set(drafts.map(\.id))
+      working.formUnion(ids)
+      let deleted: Set<Draft.ID>
+      if await confirm(question(drafts)) {
+        deleted = (try? await outbox.repository.discard(drafts, profile: profile)) ?? []
+      } else {
+        working.subtract(ids)
+        return
+      }
+      working.subtract(ids)
+      await settle(
+        .delete, changed: deleted.count, of: ids.count, left: ids.subtracting(deleted), in: .drafts)
+    }
+
+    /// Ends selecting, or keeps the ones left picked to say so.
+    private func settle(
+      _ action: Action, changed: Int, of count: Int, left: Set<Draft.ID>, in target: Folder
+    ) async {
+      await reload()
+      // The person may have moved on meanwhile.
+      guard folder == target else { return }
+      let left = left.intersection(listed)
+      if left.isEmpty {
+        selecting = nil
+      } else {
+        selecting?.keep(Array(left))
+      }
+      guard changed < count else { return }
+      partial = Partial(folder: target, action: action, changed: changed, count: count, left: left)
+      if let text = partialText { announce(text) }
+    }
+
+    /// The toast. Nothing changed needs none, because the pane says so.
+    var partialText: String? {
+      guard let partial, partial.toast, partial.changed > 0 else { return nil }
+      let key =
+        switch (partial.folder, partial.action) {
+        case (.drafts, _): "drafts.selected.partial"
+        case (_, .edit): "outbox.selected.partial.move"
+        case (_, .retry): "outbox.selected.partial.retry"
+        case (_, .delete): "outbox.selected.partial.delete"
+        }
+      return catalog.text(
+        key, count: partial.count,
+        values: ["changed": partial.changed.formatted(.number.locale(catalog.locale))])
+    }
+
+    /// The pane still says why the ones left are there.
+    func hideToast(_ shown: Partial?) { if partial == shown { partial?.toast = false } }
+
+    /// What the pane says about the picked messages, under their names.
+    var selectedDetail: String? {
+      guard let ids = selecting?.chosen, !ids.isEmpty else { return nil }
+      if let partial, partial.left == ids {
+        let key =
+          switch (partial.folder, partial.action) {
+          case (.drafts, _): "drafts.selected.left"
+          case (_, .edit):
+            chosenEntries.allSatisfy { [.waiting, .queued].contains($0.state) }
+              ? "outbox.selected.left.waiting" : "outbox.selected.left.move"
+          case (_, .retry): "outbox.selected.left.retry"
+          case (_, .delete): "outbox.selected.left.delete"
+          }
+        return catalog.text(key, count: ids.count)
+      }
+      guard folder == .outbox else { return nil }
+      let chosen = chosenEntries, count = chosen.count
+      func text(_ key: String) -> String { catalog.text("outbox.selected." + key, count: count) }
+      let sending = chosen.filter { [.sending, .filing].contains($0.state) }.count
+      if sending > 0 {
+        if count == 1 { return status(chosen[0]) }
+        if sending == count { return catalog.text("outbox.selected.allSending") }
+        return catalog.text(
+          sending == 1 ? "outbox.selected.sending" : "outbox.selected.sendingSeveral",
+          count: count - sending)
+      }
+      let states = Set(chosen.map(\.state))
+      // The device that claimed a message may have sent it.
+      if states == [.failed], !chosen.contains(where: { $0.problem == .claimed }) {
+        return count == 1 ? status(chosen[0]) : text(count == 2 ? "neitherSent" : "noneSent")
+      }
+      if states == [.failed], count == 1 { return status(chosen[0]) }
+      if states == [.unknown] {
+        return count == 1
+          ? text("unknown") : text("checkOne", place(of: chosen))
+      }
+      if states.isSubset(of: [.waiting, .queued]), takes(.edit) {
+        return text("stopsSending")
+      }
+      let parts: [(String, Set<OutboxEntry.State>)] = [
+        ("failed", [.failed]), ("waiting", [.waiting, .queued]), ("deliveryUnknown", [.unknown]),
+      ]
+      let counts = parts.compactMap { key, states -> String? in
+        let count = chosen.filter { states.contains($0.state) }.count
+        return count == 0 ? nil : catalog.text("outbox.selected.count." + key, count: count)
+      }
+      return counts.dropFirst().reduce(counts.first) { list, next in
+        list.map { catalog.text("outbox.selected.counts", values: ["list": $0, "next": next]) }
+      }
+
+      func text(_ key: String, _ values: [String: String]) -> String {
+        catalog.text("outbox.selected." + key, count: count, values: values)
+      }
+    }
+
+    /// Who may have sent the messages and where to check. Several mail providers share one wording.
+    private func place(of entries: [OutboxEntry]) -> [String: String] {
+      let suffixes = Set(entries.map(suffix))
+      let suffix = suffixes.count == 1 ? suffixes.first ?? "" : "_unlisted"
+      return [
+        "provider": catalog.text("outbox.selected.provider" + suffix),
+        "place": catalog.text("outbox.selected.place" + suffix),
+      ]
+    }
+
+    private func question(_ drafts: [Draft]) -> Question {
+      let reminded = drafts.filter { reminders[$0.id] != nil }
+      return Question(
+        title: catalog.text("drafts.selected.deleteTitle", count: drafts.count),
+        detail: reminded.isEmpty
+          ? catalog.text("drafts.selected.deleteDetail")
+          : catalog.text(
+            "drafts.selected.deleteReminders", count: reminded.count,
+            values: ["subject": title(reminded[0])]),
+        action: catalog.text("drafts.selected.delete", count: drafts.count), destructive: true)
+    }
+
+    private func question(_ action: Action, _ entries: [OutboxEntry]) -> Question? {
+      let count = entries.count
+      let unknown = entries.filter {
+        $0.state == .unknown || action == .delete && $0.problem == .claimed
+      }
+      var values = place(of: unknown)
+      values["subject"] = unknown.first.map { title($0.draft) }
+      func text(_ key: String, _ count: Int = count) -> String {
+        catalog.text("outbox.selected." + key, count: count, values: values)
+      }
+      let every = unknown.count == count
+      let detail: String
+      switch action {
+      case .edit:
+        guard !unknown.isEmpty else { return nil }
+        let waiting = entries.filter { [.waiting, .queued].contains($0.state) }.count
+        let check =
+          every
+          ? text(count == 2 ? "moveBoth" : "moveAll") : text("moveSome", unknown.count)
+        values["check"] = check
+        detail = waiting == 0 ? check : text("moveWaiting", waiting)
+      case .retry: detail = text("retryDetail")
+      case .delete:
+        detail =
+          unknown.isEmpty
+          ? text(count == 2 ? "deleteBoth" : "deleteAll")
+          : every
+            ? text(count == 2 ? "deleteUnknownBoth" : "deleteUnknownAll")
+            : text("deleteUnknownSome", unknown.count)
+      }
+      let (title, button) =
+        switch action {
+        case .edit: ("moveTitle", "outbox.selected.move")
+        case .retry: ("retryTitle", "outbox.tryAgain")
+        case .delete: ("deleteTitle", "outbox.delete")
+        }
+      return Question(
+        title: text(title), detail: detail, action: catalog.text(button),
+        destructive: action == .delete)
+    }
+  #endif
 
   private func question(_ action: Action, _ entry: OutboxEntry) -> Question? {
     guard entry.state == .unknown else {
@@ -403,3 +689,32 @@ import SwiftUI
       : catalog.text("outbox.triedOn", values: ["date": day(date), "time": time])
   }
 }
+
+#if os(macOS)
+  extension Outgoing: SelectableList {
+    var selectable: [Draft.ID] { listed }
+    var openRow: Draft.ID? { selection }
+
+    private func action(of command: MacInbox.Command) -> Action? {
+      switch command {
+      case .moveToDrafts: .edit
+      case .sendAgain: .retry
+      case .deleteSelected: .delete
+      default: nil
+      }
+    }
+
+    /// What the window's commands do while Drafts or the Outbox shows.
+    func allows(_ command: MacInbox.Command) -> Bool {
+      action(of: command).map(offers) ?? allowsSelecting(command)
+    }
+
+    func run(_ command: MacInbox.Command) {
+      if let action = action(of: command) {
+        Task { await performSelected(action) }
+      } else {
+        runSelecting(command)
+      }
+    }
+  }
+#endif

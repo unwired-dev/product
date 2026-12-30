@@ -17,7 +17,15 @@ import Observation
   /// What the list draws.
   var displayed: MailboxProjection? { snapshot ?? (unavailable ? nil : starting) }
   /// The mailbox's list, with the change this device is still saving already applied.
-  private(set) var snapshot: MailboxProjection?
+  private(set) var snapshot: MailboxProjection? {
+    didSet {
+      guard selecting != nil else { return }
+      let listed = snapshot?.rows.map(\.id) ?? []
+      if listed.isEmpty { selecting = nil } else { selecting?.keep(listed) }
+    }
+  }
+  /// The listed messages a person picks on the Mac for one change, or nil outside selecting.
+  private(set) var selecting: ListSelection<MailboxProjection.ID>?
   @ObservationIgnored private var published: MailboxProjection?
   /// The mailboxes that showed only saved mail, or needed a sign-in, in the last list.
   @ObservationIgnored private var unreachable = Set<MailboxScope>()
@@ -91,6 +99,8 @@ import Observation
   /// The last change and whether Undo reverses it. An edited search keeps them.
   @Observable final class LastChange {
     fileprivate(set) var action = SearchCoordinator.Action.archive
+    /// How many messages a change of a selection changed, and whether any had been unread.
+    fileprivate(set) var selection: (count: Int, unread: Bool)?
     fileprivate(set) var undoable = false
     fileprivate var confirmation: Command?
     @ObservationIgnored private var expiry: Task<Void, Never>?
@@ -138,6 +148,7 @@ import Observation
   }
   private var last = LastChange()
   var lastChange: SearchCoordinator.Action { last.action }
+  var lastSelection: (count: Int, unread: Bool)? { last.selection }
   /// Only for a model that searches the same mailbox in the same window.
   func keepUndo(of previous: InboxModel) { last = previous.last }
   /// Lets the notices outlive this model with the failures it reports.
@@ -587,6 +598,7 @@ import Observation
 
   func select(_ id: MailboxProjection.ID?) {
     selections += 1
+    if id != nil { selecting = nil }
     if let id, id != stepped.first { stepped = [] }
     if id != nil { leaving?.returns = false }
     // A held message may since have joined the list. Releasing a message not held does nothing.
@@ -1253,6 +1265,54 @@ import Observation
     }
   }
 
+  #if os(macOS)
+    /// The picked messages, in list order.
+    var chosen: [MailboxProjection.Row] {
+      guard let selecting, let snapshot else { return [] }
+      return snapshot.rows.filter { selecting.chosen.contains($0.id) }
+    }
+
+    /// Whether every picked message takes the change. Mark as Read passes over those already read.
+    func offersSelection(_ action: SearchCoordinator.Action) -> Bool {
+      let rows = changing(action)
+      return !rows.isEmpty
+        && rows.allSatisfy {
+          switch action {
+          case .archive: canArchive($0)
+          case .trash: canTrash($0)
+          case .toggleRead: canMarkRead($0)
+          default: false
+          }
+        }
+    }
+
+    private func changing(_ action: SearchCoordinator.Action) -> [MailboxProjection.Row] {
+      let rows = chosen
+      guard action == .toggleRead, rows.contains(where: \.message.unread) else { return rows }
+      return rows.filter(\.message.unread)
+    }
+
+    /// Makes one change with one Undo to every picked message, and ends selecting.
+    func changeSelection(_ action: SearchCoordinator.Action, then: (() -> Void)? = nil) {
+      guard offersSelection(action) else { return }
+      let rows = changing(action), unread = rows.contains(where: \.message.unread)
+      let view = opened ?? .inboxes, report = reject
+      selecting = nil
+      apply(
+        action, unread: unread,
+        preview: { [weak self] list in
+          rows.reduce(list) { list, row in
+            // The list can already show the read state asked for.
+            action == .toggleRead && list.row(row.id)?.message.unread != unread
+              ? list
+              : list.previewing(
+                action, of: row, in: view, query: self?.loadedQuery ?? "", open: self?.selection)
+          }
+        }, then: then
+      ) { try await $0.apply(action, to: rows, report: report) }
+    }
+  #endif
+
   /// The selected message's own folders or labels that it can move to.
   var destinations: [GmailLabel] {
     guard canChange, let selected else { return [] }
@@ -1287,6 +1347,7 @@ import Observation
 
   private func apply(
     _ action: SearchCoordinator.Action? = nil, to id: MailboxProjection.ID? = nil,
+    unread: Bool? = nil,
     preview: ((MailboxProjection) -> MailboxProjection)? = nil, command: Command = Command(),
     then: (() -> Void)? = nil,
     change: @escaping (SearchCoordinator) async throws -> SearchCoordinator.Outcome
@@ -1344,10 +1405,14 @@ import Observation
       // Undo still belongs to the last change that went through.
       if outcome.changed > 0, let action {
         last.action = action
+        last.selection = unread.map { (outcome.changed, $0) }
         // Before the next command can start. No list shows the star, so a search does not end it.
+        // Several messages marked as read have no Undo either, and the pane that offered it closes.
         let star = if case .star = action { true } else { false }
         if !command.refused, star || self.window === window {
-          if star || action == .restore { last.confirm(command) }
+          if star || action == .restore || (action == .toggleRead && unread != nil) {
+            last.confirm(command)
+          }
           then?()
         }
       }
@@ -1398,6 +1463,19 @@ import Observation
     }
   }
 }
+
+#if os(macOS)
+  extension InboxModel: SelectableList {
+    var selectable: [MailboxProjection.ID] { snapshot?.rows.map(\.id) ?? [] }
+    var openRow: MailboxProjection.ID? { selection }
+
+    func pick(_ next: ListSelection<MailboxProjection.ID>?) {
+      // The picked messages take the reader's place.
+      if selecting == nil, next != nil { closeReader() }
+      selecting = next
+    }
+  }
+#endif
 
 /// One message of the open Thread, as far as the reader has read it.
 @Observable final class ThreadMessage: Identifiable {

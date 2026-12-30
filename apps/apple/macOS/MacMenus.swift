@@ -52,7 +52,7 @@ extension UnwiredMac: NSMenuItemValidation {
     item(edit, "cut", "x", #selector(NSText.cut(_:)))
     item(edit, "copy", "c", #selector(NSText.copy(_:)))
     item(edit, "paste", "v", #selector(NSText.paste(_:)))
-    item(edit, "selectAll", "a", #selector(NSText.selectAll(_:)))
+    item(edit, "selectAll", "a", #selector(command(_:)))
     item(edit, "archive", "e", #selector(command(_:)), [], hidden: true)
     item(edit, "delete", "\u{7f}", #selector(command(_:)), [], hidden: true)
     item(edit, "search", "f", #selector(command(_:)), hidden: true)
@@ -70,6 +70,12 @@ extension UnwiredMac: NSMenuItemValidation {
     item(view, "nextMessage", "j", #selector(command(_:)), [])
     item(view, "previousMessage", "k", #selector(command(_:)), [])
     item(view, "allInboxes", "1", #selector(command(_:)), .command, hidden: true)
+    item(
+      view, "extendDown", "\u{f701}", #selector(command(_:)), [.shift], hidden: true,
+      title: "shortcuts.row.extendSelection")
+    item(
+      view, "extendUp", "\u{f700}", #selector(command(_:)), [.shift], hidden: true,
+      title: "shortcuts.row.extendSelection")
 
     view.addItem(.separator())
     item(view, "zoomIn", "+", #selector(command(_:)))
@@ -153,7 +159,7 @@ extension UnwiredMac: NSMenuItemValidation {
     item(.print, "native.print", "printer")
     item(.exportPDF, "reading.exportPDF", "doc.richtext")
     menu.addItem(.separator())
-    let unread = host.inbox?.selectedMessage?.unread == true
+    let unread = host.inbox?.hasUnread == true
     item(
       .toggleRead, unread ? "message.markRead" : "message.markUnread",
       unread ? "envelope.open" : "envelope.badge", "u", [.command, .shift])
@@ -268,6 +274,26 @@ extension UnwiredMac: NSMenuItemValidation {
     host.run(command)
   }
 
+  /// Select All belongs to the focused text, also in a sheet, and otherwise to the list.
+  private var selectsMessages: Bool { !editing && key?.allows(.selectAll) == true }
+  private var textSelectsAll: Bool {
+    NSApp.target(forAction: #selector(NSText.selectAll(_:))) != nil
+  }
+
+  /// No menu item gets Escape as its key equivalent. Sheets, menus, the Command Palette and text
+  /// keep it.
+  func watchEscape() {
+    NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+      guard event.charactersIgnoringModifiers == "\u{1b}",
+        event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift]),
+        let self, NSApp.modalWindow == nil, let key, event.window === key.window,
+        !self.editing, !key.palette, key.zooming == nil, key.allows(.clearSelection)
+      else { return event }
+      key.run(.clearSelection)
+      return nil
+    }
+  }
+
   func validateMenuItem(_ item: NSMenuItem) -> Bool {
     #if REGISTRATION
       if MacRuntime.shared.mail == nil {
@@ -276,6 +302,7 @@ extension UnwiredMac: NSMenuItemValidation {
       }
     #endif
     guard let name = item.representedObject as? String else { return true }
+    if name == "selectAll", !selectsMessages { return textSelectsAll }
     guard NSApp.modalWindow == nil, NSApp.keyWindow?.sheetParent == nil, key?.blocked != true else {
       return false
     }
@@ -296,6 +323,10 @@ extension UnwiredMac: NSMenuItemValidation {
 
   @objc private func command(_ item: NSMenuItem) {
     guard validateMenuItem(item), let name = item.representedObject as? String else { return }
+    if name == "selectAll", !selectsMessages {
+      NSApp.sendAction(#selector(NSText.selectAll(_:)), to: nil, from: item)
+      return
+    }
     let key = key
     // Any other command takes over from an open Message Zoom panel.
     if !["zoomIn", "zoomOut", "actualSize"].contains(name) { key?.zooming = nil }

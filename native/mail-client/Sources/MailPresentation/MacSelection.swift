@@ -1,0 +1,219 @@
+#if os(macOS)
+  import SwiftUI
+
+  extension View {
+    /// Indents a row for the mark that shows whether it is picked. Nil outside selecting.
+    func pickMark(_ chosen: Bool?, colors: MailColors) -> some View {
+      padding(.leading, chosen == nil ? 0 : MailSpacing.xxl)
+        .overlay(alignment: .leading) {
+          if let chosen {
+            Image(systemName: chosen ? "checkmark.circle.fill" : "circle")
+              .foregroundStyle(chosen ? colors.accentOnFill : colors.ink, colors.accent)
+              .font(.system(size: 13)).frame(width: 18).accessibilityHidden(true)
+          }
+        }
+    }
+  }
+
+  extension View {
+    /// Select at the end of the header of a list that has rows, and Done while selecting. A toolbar
+    /// item cannot end at the list's edge, because the reader's column has none.
+    func macSelectButton(_ inbox: MacInbox, colors: MailColors) -> some View {
+      overlay(alignment: .topTrailing) {
+        if inbox.allows(.selectMessages) {
+          let selecting = inbox.picked != nil
+          Button {
+            inbox.run(.selectMessages)
+          } label: {
+            let title = Text(inbox.catalog.text(selecting ? "selection.done" : "selection.select"))
+              .padding(.horizontal, MailSpacing.m).frame(height: 28).contentShape(Capsule())
+            if selecting {
+              title.fontWeight(.semibold).foregroundStyle(colors.accentOnFill)
+                .background(colors.accent, in: Capsule())
+            } else {
+              title.foregroundStyle(colors.primary).modifier(MacControlGlass())
+            }
+          }
+          .buttonStyle(.plain).font(.body).fixedSize().padding(.top, 18).padding(.trailing, 14)
+          .ignoresSafeArea()
+        }
+      }
+    }
+
+    /// Keeps a long list title clear of Select.
+    func macListTitle(_ inbox: MacInbox?) -> some View {
+      lineLimit(1).frame(maxWidth: inbox?.sidebarShown == false ? 130 : 230, alignment: .leading)
+    }
+  }
+
+  /// How many rows are picked, in place of the list's own subtitle.
+  struct MacSelectionStatus: View {
+    let inbox: MacInbox
+    let picked: (count: Int, total: Int)
+
+    var body: some View {
+      let catalog = inbox.catalog
+      let more = picked.count < picked.total
+      HStack(spacing: 0) {
+        Text(
+          catalog.text(
+            more ? "selection.status_more" : "selection.status",
+            values: [
+              "selected": picked.count.formatted(.number.locale(catalog.locale)),
+              "total": picked.total.formatted(.number.locale(catalog.locale)),
+            ]))
+        if more {
+          Button(catalog.text("selection.selectAll")) { inbox.run(.selectAll) }
+            .buttonStyle(.plain)
+        }
+      }
+    }
+  }
+
+  /// Takes the reader's place while selecting.
+  struct MacSelectedPane<Actions: View>: View {
+    let title: String
+    let detail: [String]
+    let catalog: InterfaceCatalog
+    let colors: MailColors
+    @ViewBuilder let actions: Actions
+
+    var body: some View {
+      VStack(spacing: 10) {
+        Image(systemName: "tray.2").font(.system(size: 25)).foregroundStyle(colors.secondary)
+          .frame(width: 72, height: 72)
+          .background(colors.quiet, in: .rect(cornerRadius: MailRadius.window))
+          .accessibilityHidden(true)
+        Text(title).font(.title2).foregroundStyle(colors.primary)
+          .accessibilityAddTraits(.isHeader)
+        ForEach(detail, id: \.self) { Text($0).foregroundStyle(colors.secondary).lineLimit(2) }
+        Group(subviews: actions) { actions in
+          if !actions.isEmpty { HStack(spacing: MailSpacing.s) { actions }.padding(.vertical, 6) }
+        }
+        Text(catalog.text("selection.hint")).font(.subheadline).foregroundStyle(colors.secondary)
+      }
+      .multilineTextAlignment(.center).padding(.horizontal, MailSpacing.xxl)
+      .frame(maxWidth: .infinity, maxHeight: .infinity).background(colors.content)
+      .ignoresSafeArea()
+    }
+  }
+
+  /// A button of the pane, no narrower than the frames draw it.
+  struct MacPaneButton: View {
+    let inbox: MacInbox
+    let command: MacInbox.Command
+    let title: String
+    var symbol: String?
+    let width: CGFloat
+
+    var body: some View {
+      Button {
+        inbox.run(command)
+      } label: {
+        HStack(spacing: 6) {
+          if let symbol {
+            Image(systemName: symbol).font(.system(size: 11)).frame(width: 14)
+              .accessibilityHidden(true)
+          }
+          Text(title)
+        }
+        .frame(
+          minWidth: width - 2 * MailSpacing.m, alignment: symbol == nil ? .center : .leading)
+      }
+      .buttonStyle(MacFilledStyle(tone: command == .deleteSelected ? .destructive : .secondary))
+      .disabled(!inbox.allows(command))
+    }
+  }
+
+  /// What the messages picked in a mailbox's list can do together. The toolbar has the removals.
+  struct MacSelectedMessages: View {
+    let inbox: MacInbox
+    let model: InboxModel
+    let colors: MailColors
+
+    var body: some View {
+      let catalog = inbox.catalog
+      let chosen = model.chosen
+      let senders = chosen.reduce(into: [String]()) { names, row in
+        if !names.contains(row.message.sender) { names.append(row.message.sender) }
+      }
+      MacSelectedPane(
+        title: chosen.isEmpty
+          ? catalog.text("selection.selectMessages")
+          : catalog.text("selection.selected", count: chosen.count),
+        detail: [
+          chosen.isEmpty ? catalog.text("selection.clickHint") : senders.joined(separator: ", ")
+        ], catalog: catalog, colors: colors
+      ) {
+        if !chosen.isEmpty {
+          let unread = inbox.hasUnread, pinned = inbox.pinned
+          MacPaneButton(
+            inbox: inbox, command: .toggleRead,
+            title: catalog.text(unread ? "message.markRead" : "message.markUnread"),
+            symbol: unread ? "envelope.open" : "envelope.badge", width: 130)
+          MacPaneButton(
+            inbox: inbox, command: .pin,
+            title: catalog.text(pinned ? "contextMenu.unpin" : "contextMenu.pin"),
+            symbol: pinned ? "pin.slash" : "pin", width: 130)
+        }
+      }
+    }
+  }
+
+  /// What the picked Drafts or Outbox messages can do together.
+  struct MacSelectedOutgoing: View {
+    let inbox: MacInbox
+    let model: Outgoing
+    let colors: MailColors
+
+    var body: some View {
+      let catalog = model.catalog
+      let drafts = model.folder == .drafts
+      let chosen = drafts ? model.chosenDrafts : model.chosenEntries.map(\.draft)
+      let title =
+        if chosen.isEmpty {
+          catalog.text(drafts ? "drafts.selected.start" : "selection.selectMessages")
+        } else {
+          catalog.text(drafts ? "drafts.selected.title" : "selection.selected", count: chosen.count)
+        }
+      let detail =
+        chosen.isEmpty
+        ? [catalog.text(drafts ? "drafts.selected.click" : "selection.clickHint")]
+        : [chosen.map(model.recipients).joined(separator: ", ")]
+          + [model.selectedDetail].compactMap(\.self)
+      MacSelectedPane(title: title, detail: detail, catalog: catalog, colors: colors) {
+        if drafts {
+          if !chosen.isEmpty {
+            MacPaneButton(
+              inbox: inbox, command: .deleteSelected,
+              title: catalog.text("drafts.selected.deleteAsk", count: chosen.count), width: 130)
+          }
+        } else {
+          if model.takes(.edit) {
+            let edits = model.editsOne
+            let asks = model.asks(.edit)
+            MacPaneButton(
+              inbox: inbox, command: .moveToDrafts,
+              title: catalog.text(
+                edits
+                  ? asks ? "outbox.selected.editAsk" : "outbox.editDraft"
+                  : asks ? "outbox.selected.moveAsk" : "outbox.selected.move"),
+              width: edits ? 108 : 138)
+          }
+          if model.takes(.retry) {
+            MacPaneButton(
+              inbox: inbox, command: .sendAgain,
+              title: catalog.text(
+                model.asks(.retry) ? "outbox.selected.retryAsk" : "outbox.tryAgain"),
+              width: 108)
+          }
+          if model.takes(.delete) {
+            MacPaneButton(
+              inbox: inbox, command: .deleteSelected,
+              title: catalog.text("outbox.selected.deleteAsk"), width: 108)
+          }
+        }
+      }
+    }
+  }
+#endif

@@ -185,6 +185,10 @@
         archive, delete, undo, print
       case reply, replyAll, forward, toggleRead, drafts, pin, star, spam, restore, moveTo, exportPDF
       case messageZoom, zoomIn, zoomOut, actualSize, showOriginal
+      /// Select and Done, then the commands that change what is picked.
+      case selectMessages, selectAll, extendDown, extendUp, clearSelection
+      /// What Drafts and the Outbox offer for the picked messages.
+      case moveToDrafts, sendAgain, deleteSelected
     }
 
     typealias Destination = MailboxDestination
@@ -251,7 +255,7 @@
     @ViewBuilder public func changeToast(colors: MailColors) -> some View {
       if showsToast {
         HStack(spacing: 26) {
-          ChangeLabel(change: model.lastChange, catalog: catalog)
+          ChangeLabel(change: model.lastChange, selection: model.lastSelection, catalog: catalog)
             .labelReservedIconWidth(22).labelIconToTitleSpacing(10).font(.title3).lineLimit(1)
           if model.offersUndo {
             Button(catalog.text("native.undo")) { self.run(.undo) }
@@ -298,7 +302,25 @@
         announceChange(starred ? "star" : "unstar", catalog)
       }
     }
-    public var pinned: Bool { model.selected.map(isPinned) ?? false }
+    /// How many listed messages are picked, or nil outside selecting.
+    public var selectionCount: Int? {
+      outgoing?.folder == nil && model.selecting != nil ? model.chosen.count : nil
+    }
+    /// How many rows of the list on screen are picked and can be, or nil outside selecting.
+    var picked: (count: Int, total: Int)? {
+      if let outgoing, outgoing.folder != nil {
+        return outgoing.selecting.map { ($0.chosen.count, outgoing.selectable.count) }
+      }
+      return model.selecting.map { ($0.chosen.count, model.selectable.count) }
+    }
+    /// The messages that Pin, Mark as Read and the removals act on.
+    private var targets: [MailboxProjection.Row] {
+      guard outgoing?.folder == nil else { return [] }
+      return model.selecting == nil ? [model.selected].compactMap(\.self) : model.chosen
+    }
+    public var hasUnread: Bool { targets.contains(where: \.message.unread) }
+    /// Whether every target's Thread is pinned, so that Pin unpins them.
+    public var pinned: Bool { !targets.isEmpty && targets.allSatisfy(isPinned) }
     func isPinned(_ row: MailboxProjection.Row) -> Bool { pins?.contains(row.pin) == true }
     // Archive removes INBOX in Gmail. It is not a user label.
     public var canMoveToArchive: Bool {
@@ -342,13 +364,16 @@
     }
 
     private func togglePin() {
-      guard let collections, let thread = model.selected?.pin else { return }
-      let add = !pinned
+      guard let collections else { return }
+      let threads = Set(targets.map(\.pin)), add = !pinned
+      let current = model, picked = current.selecting
       pinning = true
       Task {
         defer { pinning = false }
         do {
-          try await collections.pin(thread, pinned: add)
+          try await collections.pin(threads, pinned: add)
+          // A selection made meanwhile stays.
+          if picked != nil, current.selecting == picked { current.pick(nil) }
           pinsChanged()
         } catch { model.actionRefused() }
       }
@@ -483,7 +508,10 @@
         pending = saved?.selected
       }
       model.readerCovered = outgoing?.folder != nil
-      outgoing?.coversReader = { [weak self] in self?.model.readerCovered = $0 }
+      outgoing?.coversReader = { [weak self] in
+        self?.model.readerCovered = $0
+        if $0 { self?.model.pick(nil) }
+      }
       outgoing?.outboxEmptied = { [weak self] in self?.choose(nil) }
     }
 
@@ -656,7 +684,8 @@
     }
 
     private func adjacent(_ offset: Int) -> MailboxProjection.ID? {
-      guard let rows = model.snapshot.map({ $0.rows + $0.online }) else { return nil }
+      guard model.selecting == nil, let rows = model.snapshot.map({ $0.rows + $0.online })
+      else { return nil }
       guard let index = rows.firstIndex(where: { $0.id == model.selection }) else {
         return offset > 0 ? rows.first?.id : nil
       }
@@ -664,10 +693,10 @@
     }
 
     public func allows(_ command: Command) -> Bool {
-      if outgoing?.folder != nil && command != .newMessage && command != .allInboxes
-        && command != .drafts
+      if let outgoing, outgoing.folder != nil,
+        ![.newMessage, .allInboxes, .drafts].contains(command)
       {
-        return false
+        return outgoing.allows(command)
       }
       return switch command {
       case .newMessage: sender != nil && model.snapshot != nil
@@ -679,9 +708,11 @@
           && selectedID.flatMap { senders.sender(of: $0.thread.scope.connection.id) } != nil
           && selectedMessage?.draft != true
           && (command != .forward || model.body?.canForwardAsText == true)
-      case .toggleRead: model.selected.map(model.canMarkRead) == true
+      case .toggleRead:
+        model.selecting == nil
+          ? model.selected.map(model.canMarkRead) == true : model.offersSelection(.toggleRead)
       case .moveTo: canMoveToArchive || (!model.saving && !destinations.isEmpty)
-      case .pin: !pinning && pins != nil && selectedID != nil
+      case .pin: !pinning && pins != nil && !targets.isEmpty
       case .star: model.selected.map(model.canStar) == true
       case .spam: model.selected.map(model.canSpam) == true
       case .restore: model.selected.map(model.canRestore) == true
@@ -693,11 +724,17 @@
       case .search: canEditSearch(focused: false)
       case .nextMessage: adjacent(1) != nil
       case .previousMessage: adjacent(-1) != nil
-      case .archive: model.canArchive
-      case .delete: model.selected.map(model.canTrash) == true
+      case .archive:
+        model.selecting == nil ? model.canArchive : model.offersSelection(.archive)
+      case .delete:
+        model.selecting == nil
+          ? model.selected.map(model.canTrash) == true : model.offersSelection(.trash)
       case .undo: model.canUndo
       case .print, .exportPDF: model.selected != nil && model.body != nil
       case .showOriginal: original != nil
+      case .selectMessages, .selectAll, .extendDown, .extendUp, .clearSelection:
+        model.allowsSelecting(command)
+      case .moveToDrafts, .sendAgain, .deleteSelected: false
       }
     }
 
@@ -709,7 +746,15 @@
 
     public func run(_ command: Command) {
       guard allows(command) else { return }
+      if let outgoing, outgoing.folder != nil,
+        ![.newMessage, .allInboxes, .drafts].contains(command)
+      {
+        return outgoing.run(command)
+      }
       switch command {
+      case .archive where model.selecting != nil: changeSelection(.archive)
+      case .delete where model.selecting != nil: changeSelection(.trash)
+      case .toggleRead where model.selecting != nil: changeSelection(.toggleRead)
       case .newMessage: compose()
       case .reply: respond(.reply)
       case .replyAll: respond(.replyAll)
@@ -740,6 +785,18 @@
       case .print: printMessage()
       case .exportPDF: exportMessage()
       case .showOriginal: if let original { showOriginal(original) }
+      case .selectMessages, .selectAll, .extendDown, .extendUp, .clearSelection:
+        model.runSelecting(command)
+      case .moveToDrafts, .sendAgain, .deleteSelected: break
+      }
+    }
+
+    private func changeSelection(_ action: SearchCoordinator.Action) {
+      model.changeSelection(action) { [model, catalog] in
+        // The pane that VoiceOver was in closes with the selection.
+        if let selection = model.lastSelection {
+          announce(ChangeLabel.text(action, selection, catalog))
+        }
       }
     }
 

@@ -1,0 +1,381 @@
+#if os(macOS)
+  import Foundation
+  import MailDomain
+  import Testing
+
+  @testable import MailEngine
+  @testable import MailPresentation
+
+  // #4436: one command changes every message picked in a Mac list, and one Undo reverses it.
+  @MainActor @Suite(.hangLimit) struct MacSelectionTests {
+    /// Keeps the account's Pins, and counts how often they are written.
+    @MainActor private final class Pins: CollectionOperations {
+      let account: MailboxScope.Account
+      var document: String?
+      var saves = 0
+      init(_ account: MailboxScope.Account) { self.account = account }
+      func open(_ file: MailCollection) -> StoredPreferences { (saves, document) }
+      func save(_ file: MailCollection, document: String, expected: Int) -> Int {
+        self.document = document
+        saves += 1
+        return saves
+      }
+      func pull(_ file: MailCollection, known: [String]) -> (
+        records: [CollectionRecord], unreadable: [String]
+      ) { ([], []) }
+      func push(
+        _ file: MailCollection, id: String, version: Int, content: String, expected: Double?
+      ) -> Double? { nil }
+    }
+
+    /// A window's All Inboxes over two Gmail mailboxes, or its Drafts and Outbox.
+    @MainActor private final class Window {
+      let gmails: [Gmail]
+      let vault = DeliveryFixture()
+      let inbox: MacInbox
+      let outgoing: Outgoing
+      var reminders = [Draft.ID: DraftReminder]()
+      var questions = [Outgoing.Question](), opened = [Draft]()
+      var confirms = true
+      private let runtime: RefreshCoordinator
+      private let suite = UUID().uuidString
+      private var observing: Task<Void, Never>?
+
+      init(mailboxes: Int = 0) async throws {
+        gmails = (0..<mailboxes).map { _ in Gmail(count: 2) }
+        // One message is already read.
+        await gmails.first?.deliver(
+          "3", from: "Lena <lena@example.org>", subject: "Read", labels: ["INBOX"])
+        var connections = [InboxConnection]()
+        for gmail in gmails {
+          let worker = await gmail.worker()
+          try await worker.refresh()
+          connections.append(InboxConnection(address: "pat@example.org", worker: worker) {})
+        }
+        var due: () -> [Draft.ID: DraftReminder] = { [:] }
+        runtime = RefreshCoordinator(
+          outbox: vault.reopen(), workers: [], hold: { _ in false }, release: {},
+          route: { _ in nil }, reconcile: { _ in }, reminders: { _ in due() },
+          notificationsAllowed: { true })
+        let source = URL(filePath: #filePath).deletingLastPathComponent()
+          .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
+        let catalog = InterfaceCatalog(
+          directory: source, defaults: try #require(UserDefaults(suiteName: suite)))
+        catalog.override = "en"
+        var open: (Draft) -> Void = { _ in }
+        outgoing = Outgoing(profile: "personal", runtime: runtime, catalog: catalog) { open($0) }
+        inbox = try #require(
+          MacInbox(profile: "personal", connections: connections, outgoing: outgoing))
+        due = { [weak self] in self?.reminders ?? [:] }
+        open = { [weak self] in self?.opened.append($0) }
+        outgoing.confirm = { [weak self] in
+          self?.questions.append($0)
+          return self?.confirms == true
+        }
+        guard mailboxes > 0 else { return }
+        observing = Task { [inbox] in await inbox.observe() }
+        try await waitUntil { self.inbox.model.snapshot?.rows.count == mailboxes * 2 + 1 }
+      }
+
+      /// Every message's labels at Gmail.
+      func labels() async -> [[Set<String>]] {
+        var all = [[Set<String>]]()
+        for gmail in gmails {
+          var mailbox = [Set<String>]()
+          for id in ["1", "2", "3"] { mailbox.append(Set(await gmail.state(id))) }
+          all.append(mailbox)
+        }
+        return all
+      }
+
+      func settled() -> Bool { !inbox.model.saving && inbox.model.snapshot?.pending == 0 }
+
+      func show(_ folder: Outgoing.Folder) async {
+        outgoing.folder = folder
+        await outgoing.reload()
+      }
+
+      /// Sends messages that all get `answer`.
+      func send(_ subjects: [String], _ answer: Submission) async throws {
+        vault.answer = answer
+        for subject in subjects {
+          var draft = try vault.draft()
+          draft.id = .unique()
+          draft.subject = subject
+          vault.time = max(vault.time, try await vault.admit(draft).sendAt + 1)
+        }
+        try await waitUntil {
+          _ = try await self.vault.run()
+          return try await self.vault.reopen().list(profile: "personal")
+            .allSatisfy { ![.waiting, .queued].contains($0.state) }
+        }
+      }
+
+      func pickAll(_ command: MacInbox.Command) {
+        inbox.run(.selectAll)
+        inbox.run(command)
+      }
+
+      func close() {
+        observing?.cancel()
+        runtime.retire()
+        UserDefaults.standard.removePersistentDomain(forName: suite)
+      }
+    }
+
+    @Test(arguments: [MacInbox.Command.archive, .delete])
+    func oneUndoReversesAChangeAcrossMailboxes(command: MacInbox.Command) async throws {
+      let window = try await Window(mailboxes: 2)
+      defer { window.close() }
+      let inbox = window.inbox, model = inbox.model
+      let before = await window.labels()
+      inbox.run(.selectMessages)
+      #expect(inbox.selectionCount == 0 && !inbox.allows(command))
+      inbox.run(command)
+      #expect(inbox.selectionCount == 0)
+      inbox.run(.selectAll)
+      #expect(inbox.selectionCount == 5 && inbox.allows(command) && !inbox.allows(.selectAll))
+      inbox.run(command)
+      #expect(inbox.selectionCount == nil)
+      try await waitUntil {
+        await window.labels().joined().allSatisfy { !$0.contains("INBOX") } && inbox.allows(.undo)
+          && window.settled()
+      }
+      #expect(model.lastSelection?.count == 5 && inbox.showsToast && !model.actionFailed)
+      inbox.run(.undo)
+      try await waitUntil { await window.labels() == before && window.settled() }
+      #expect(!inbox.allows(.undo) && !model.actionFailed)
+      #expect(model.snapshot?.rows.count == 5)
+    }
+
+    // Like one message's, this change has no Undo: choosing Mark as Unread reverses it.
+    @Test func markAsReadPassesOverReadMessagesAndSaysHowManyItChanged() async throws {
+      let window = try await Window(mailboxes: 2)
+      defer { window.close() }
+      let inbox = window.inbox, model = inbox.model
+      for unread in [true, false] {
+        inbox.run(.selectAll)
+        #expect(inbox.hasUnread == unread)
+        inbox.run(.toggleRead)
+        try await waitUntil {
+          model.snapshot?.rows.allSatisfy { $0.message.unread != unread } == true
+            && window.settled() && inbox.showsToast && inbox.selectionCount == nil
+        }
+        #expect(model.lastSelection?.count == (unread ? 4 : 5))
+        #expect(!inbox.allows(.undo) && !model.actionFailed)
+      }
+    }
+
+    // Refresh can change the saved mailbox between the list and the command.
+    @Test func aChangeOnAnOldListIsAskedAgain() async throws {
+      let window = try await Window(mailboxes: 2)
+      defer { window.close() }
+      let before = await window.labels()
+      await window.gmails[1].saveElsewhere()
+      window.pickAll(.archive)
+      try await waitUntil {
+        await window.labels().joined().allSatisfy { !$0.contains("INBOX") }
+          && window.inbox.allows(.undo) && window.settled()
+      }
+      #expect(window.inbox.model.lastSelection?.count == 5 && !window.inbox.model.actionFailed)
+      window.inbox.run(.undo)
+      try await waitUntil { await window.labels() == before }
+    }
+
+    // One mailbox's storage refuses its part. Undo reverses the part that went through.
+    @Test func aMailboxThatRefusesLeavesTheOthersTheirUndo() async throws {
+      let window = try await Window(mailboxes: 2)
+      defer { window.close() }
+      let inbox = window.inbox, before = await window.labels()
+      await window.gmails[1].failCommit()
+      window.pickAll(.archive)
+      try await waitUntil {
+        await window.labels()[0].allSatisfy { !$0.contains("INBOX") } && inbox.allows(.undo)
+          && window.settled()
+      }
+      #expect(inbox.model.lastSelection?.count == 3 && inbox.model.actionFailed)
+      #expect(await window.labels()[1] == before[1])
+      #expect(inbox.model.snapshot?.rows.count == 2)
+      inbox.run(.undo)
+      try await waitUntil { await window.labels() == before && window.settled() }
+      #expect(inbox.model.snapshot?.rows.count == 5)
+    }
+
+    @Test func pinPinsEveryThreadInOneSaveAndThenUnpinsThem() async throws {
+      let window = try await Window(mailboxes: 2)
+      defer { window.close() }
+      let inbox = window.inbox
+      let vault = Pins(try #require(inbox.model.snapshot?.rows.first).pin.scope.account)
+      inbox.collections = MailCollections(
+        vault, profile: "personal", workers: inbox.connections.flatMap(\.workers))
+      inbox.pinsChanged = { Task { await inbox.refreshCollections() } }
+      await inbox.refreshCollections()
+      for pinned in [true, false] {
+        inbox.run(.selectAll)
+        #expect(inbox.pinned != pinned)
+        inbox.run(.pin)
+        try await waitUntil {
+          inbox.selectionCount == nil && inbox.allows(.selectAll)
+            && inbox.model.snapshot?.rows.allSatisfy { inbox.isPinned($0) == pinned } == true
+        }
+        #expect(vault.saves == (pinned ? 1 : 2))
+      }
+    }
+
+    @Test func theKeyboardPicksFromTheOpenMessageAndEscapeEndsIt() async throws {
+      let window = try await Window(mailboxes: 1)
+      defer { window.close() }
+      let inbox = window.inbox, model = inbox.model
+      let ids = model.selectable
+      #expect(!inbox.allows(.clearSelection))
+      model.select(ids[0])
+      #expect(!inbox.allows(.extendUp) || model.selecting == nil)
+      inbox.run(.extendDown)
+      #expect(model.selecting?.chosen == Set(ids[0...1]) && model.selection == nil)
+      inbox.run(.extendDown)
+      #expect(model.selecting?.chosen == Set(ids) && !inbox.allows(.extendDown))
+      // These act on one open message.
+      for command in [
+        MacInbox.Command.reply, .replyAll, .forward, .star, .spam, .print, .moveTo, .nextMessage,
+        .previousMessage,
+      ] { #expect(!inbox.allows(command), "\(command)") }
+      // A plain click drops a row, and Shift-click picks up to the one clicked.
+      model.toggle(ids[2], extending: false)
+      model.toggle(ids[1], extending: false)
+      #expect(model.selecting?.chosen == [ids[0]])
+      model.toggle(ids[2], extending: true)
+      #expect(model.selecting?.chosen == Set(ids))
+      // A message that leaves the list is no longer picked.
+      await window.gmails[0].change(["1"], to: nil, event: "messagesDeleted")
+      try await inbox.connections[0].workers[0].refresh()
+      try await waitUntil { model.selectable.count == 2 }
+      #expect(inbox.selectionCount == 2)
+      inbox.run(.clearSelection)
+      #expect(inbox.selectionCount == nil && !inbox.allows(.clearSelection))
+    }
+
+    @Test func anotherFolderEndsSelecting() async throws {
+      let window = try await Window(mailboxes: 1)
+      defer { window.close() }
+      window.inbox.run(.selectAll)
+      window.inbox.run(.drafts)
+      #expect(window.inbox.model.selecting == nil && !window.inbox.allows(.archive))
+      window.inbox.run(.allInboxes)
+      #expect(window.inbox.selectionCount == nil)
+    }
+
+    @Test func draftsAreDeletedTogetherOnceConfirmed() async throws {
+      let window = try await Window()
+      defer { window.close() }
+      let store = DraftRepository(window.vault)
+      var drafts = [Draft]()
+      for subject in ["Keys for the flat", "Photos", "Lunch"] {
+        var draft = try window.vault.draft()
+        draft.id = .unique()
+        draft.subject = subject
+        drafts.append(try await store.create(draft, profile: "personal").draft)
+      }
+      window.reminders = [drafts[0].id: DraftReminder(due: .distantFuture, zone: .current)]
+      await window.show(.drafts)
+      let inbox = window.inbox, outgoing = window.outgoing
+      #expect(!inbox.allows(.deleteSelected) && !inbox.allows(.archive))
+      window.confirms = false
+      window.pickAll(.deleteSelected)
+      try await waitUntil { window.questions.count == 1 && inbox.allows(.deleteSelected) }
+      let question = window.questions[0]
+      #expect(question.title == "Delete 3 drafts?" && question.action == "Delete Drafts")
+      #expect(
+        question.detail
+          == "This also removes the reminder for “Keys for the flat”. You can’t undo this action.")
+      #expect(question.destructive && outgoing.drafts.count == 3)
+      #expect(outgoing.selecting?.chosen.count == 3)
+
+      // Another window's edit of one Draft keeps it, and the pane says so.
+      window.confirms = true
+      var edited = drafts[2]
+      edited.subject = "Dinner"
+      _ = try await store.save(
+        edited, base: drafts[2], profile: "personal", consuming: { nil }, policy: .allowAdoption)
+      inbox.run(.deleteSelected)
+      try await waitUntil { outgoing.drafts.count == 1 && outgoing.partialText != nil }
+      #expect(outgoing.partialText == "Deleted 2 of 3 drafts")
+      #expect(outgoing.selecting?.chosen == [drafts[2].id])
+      #expect(outgoing.selectedDetail == "Couldn’t delete this draft. It’s still in Drafts.")
+      inbox.run(.deleteSelected)
+      try await waitUntil { outgoing.drafts.isEmpty && outgoing.selecting == nil }
+      #expect(window.questions.count == 3)
+    }
+
+    @Test(arguments: [MacInbox.Command.moveToDrafts, .sendAgain, .deleteSelected])
+    func theOutboxChangesItsFailedMessagesTogether(command: MacInbox.Command) async throws {
+      let window = try await Window()
+      defer { window.close() }
+      try await window.send(["One", "Two"], .tooLarge)
+      await window.show(.outbox)
+      let outgoing = window.outgoing, sent = window.vault.submissions.count
+      window.inbox.run(.selectAll)
+      #expect(outgoing.selectedDetail == "Neither message was sent.")
+      #expect(window.inbox.allows(command))
+      window.inbox.run(command)
+      try await waitUntil { outgoing.selecting == nil && outgoing.partial == nil }
+      switch command {
+      case .moveToDrafts:
+        #expect(outgoing.entries.isEmpty && outgoing.drafts.count == 2 && window.opened.isEmpty)
+      case .sendAgain:
+        #expect(outgoing.entries.map(\.state) == [.waiting, .waiting])
+      default: #expect(outgoing.entries.isEmpty && outgoing.drafts.isEmpty)
+      }
+      let title: String? =
+        switch command {
+        case .moveToDrafts: nil
+        case .sendAgain: "Try sending 2 messages again?"
+        default: "Delete 2 messages?"
+        }
+      #expect(window.questions.map(\.title) == [title].compactMap(\.self))
+      #expect(window.vault.submissions.count == sent)
+    }
+
+    @Test func theOutboxOffersOnlyWhatEveryPickedMessageTakes() async throws {
+      let window = try await Window()
+      defer { window.close() }
+      try await window.send(["Failed"], .tooLarge)
+      try await window.send(["Unknown"], .unknown)
+      _ = try await window.vault.admit()
+      await window.show(.outbox)
+      let inbox = window.inbox, outgoing = window.outgoing
+      inbox.run(.selectAll)
+      #expect(outgoing.selectedDetail == "1 failed · 1 waiting · 1 delivery unknown")
+      #expect(!inbox.allows(.sendAgain) && !inbox.allows(.deleteSelected))
+      window.confirms = false
+      inbox.run(.moveToDrafts)
+      try await waitUntil { window.questions.count == 1 && inbox.allows(.moveToDrafts) }
+      #expect(window.questions[0].title == "Move 3 messages to Drafts?")
+      #expect(window.questions[0].detail.contains("Gmail may already have sent “Unknown”."))
+      #expect(outgoing.entries.count == 3 && outgoing.selecting?.chosen.count == 3)
+      // Without the waiting one, the others can be deleted, but not sent again together.
+      let waiting = try #require(outgoing.entries.first { $0.state == .waiting })
+      outgoing.toggle(waiting.id, extending: false)
+      #expect(inbox.allows(.deleteSelected) && !inbox.allows(.sendAgain))
+    }
+
+    @Test func aRefusedMessageStaysPickedInTheOutbox() async throws {
+      let window = try await Window()
+      defer { window.close() }
+      try await window.send(["One", "Two"], .tooLarge)
+      await window.show(.outbox)
+      let outgoing = window.outgoing
+      var writes = 0
+      window.vault.interrupt = { _ in
+        writes += 1
+        return writes > 1
+      }
+      window.pickAll(.deleteSelected)
+      try await waitUntil { outgoing.partial != nil }
+      #expect(outgoing.partialText == "Deleted 1 of 2 messages")
+      #expect(outgoing.entries.count == 1)
+      #expect(outgoing.selecting?.chosen == Set(outgoing.entries.map(\.id)))
+      #expect(
+        outgoing.selectedDetail == "Couldn’t delete this message. It’s still in the Outbox.")
+    }
+  }
+#endif

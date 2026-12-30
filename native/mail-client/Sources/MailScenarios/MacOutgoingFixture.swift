@@ -53,6 +53,22 @@ extension MacInboxFixture {
     ]
   }
 
+  /// The Outbox of the approved selection frames (3480:4492 and 3480:12887).
+  public static var selectionOutbox: [Draft] {
+    let messages: [(id: Draft.ID, name: String, domain: String, subject: String)] = [
+      ("badge", "Jana Horáková", "too-large", "Re: Visitor badge for Monday"),
+      ("studio", "Luis Ortega", "too-large", "Studio access on Friday"),
+      ("schedule", "Tomáš Dvořák", "offline", "Re: Project schedule"),
+      ("plan", "Ana Kovač", "unknown", "Revised floor plan"),
+      ("workshop", "Jonas Weber", "unknown", "Equipment for the workshop"),
+      ("lunch", "Mira Patel", "company", "Lunch with the team"),
+      ("guests", "Eva Nováková", "sending", "Re: Guest list"),
+    ]
+    return messages.map {
+      message($0.id, to: [($0.name, "\($0.id)@\($0.domain).example")], $0.subject, $0.subject)
+    }
+  }
+
   /// The recipients' domains choose the synthetic provider's answer (`MacPilotDrafts.submit`).
   @MainActor public static func outbox(_ storage: any DraftOperations) async throws -> [Draft] {
     let scan = Data("%PDF-1.4 synthetic scan".utf8)

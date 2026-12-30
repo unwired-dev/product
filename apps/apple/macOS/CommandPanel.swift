@@ -144,9 +144,11 @@ struct CommandPanel: View {
       let target = inbox.selectedID
       let section =
         message.map { catalog.text("commands.selectionWith", values: ["subject": $0.subject]) }
+        ?? inbox.selectionCount.map { catalog.text("selection.selected", count: $0) }
         ?? catalog.text("commands.selection")
       let reason = catalog.text(
-        message == nil ? "commands.selectConversation" : "commands.unavailable")
+        message == nil && inbox.selectionCount == nil
+          ? "commands.selectConversation" : "commands.unavailable")
       func command(
         _ action: MacInbox.Command, _ key: String, _ hint: String, _ word: String?,
         in group: String? = nil, always: Bool = false, run: (() -> Void)? = nil
@@ -181,7 +183,7 @@ struct CommandPanel: View {
       }
       command(.delete, "native.delete", "⌫", "trash")
       command(.moveTo, "commands.move", "V", "move", always: true)
-      let unread = message?.unread == true
+      let unread = inbox.hasUnread
       command(
         .toggleRead, unread ? "message.markRead" : "message.markUnread", "⇧⌘U",
         unread ? "read" : "unread",

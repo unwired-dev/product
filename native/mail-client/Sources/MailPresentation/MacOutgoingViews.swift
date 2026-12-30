@@ -53,7 +53,9 @@
       }
     }
 
-    func list(colors: MailColors) -> some View { MacOutgoingList(model: self, colors: colors) }
+    func list(in inbox: MacInbox, colors: MailColors) -> some View {
+      MacOutgoingList(inbox: inbox, model: self, colors: colors)
+    }
 
     @ViewBuilder public func refusal(colors: MailColors) -> some View {
       if let refused, folder == .outbox {
@@ -73,11 +75,24 @@
         .fontWeight(.semibold).foregroundStyle(colors.primary)
         .padding(.leading, 17).padding(.trailing, 20).frame(minHeight: 48)
         .modifier(MacControlGlass()).padding(.horizontal, 16)
+      } else if let partialText {
+        Label(partialText, systemImage: "exclamationmark.triangle.fill")
+          .labelIconToTitleSpacing(13).font(.title3.weight(.semibold)).lineLimit(1)
+          .foregroundStyle(colors.primary)
+          .padding(.leading, 17).padding(.trailing, 20).frame(minHeight: 48)
+          .modifier(MacControlGlass()).padding(.horizontal, 16)
+          .task(id: partial) {
+            let shown = self.partial
+            do { try await Task.sleep(for: .seconds(6)) } catch { return }
+            self.hideToast(shown)
+          }
       }
     }
 
-    @ViewBuilder func detail(colors: MailColors) -> some View {
-      if folder == .drafts, let draft = selectedDraft {
+    @ViewBuilder func detail(in inbox: MacInbox, colors: MailColors) -> some View {
+      if selecting != nil {
+        MacSelectedOutgoing(inbox: inbox, model: self, colors: colors)
+      } else if folder == .drafts, let draft = selectedDraft {
         MacOutgoingReader(model: self, draft: draft, entry: nil, colors: colors).id(draft.id)
       } else if folder == .outbox, let entry = selectedEntry {
         MacOutgoingReader(model: self, draft: entry.draft, entry: entry, colors: colors)
@@ -89,6 +104,7 @@
   }
 
   private struct MacOutgoingList: View {
+    let inbox: MacInbox
     let model: Outgoing
     let colors: MailColors
     @FocusState private var focused: Bool
@@ -96,8 +112,15 @@
 
     var body: some View {
       VStack(alignment: .leading, spacing: 0) {
-        Text(model.summary).font(.subheadline).foregroundStyle(colors.secondary)
-          .padding(.horizontal, 14).padding(.bottom, 9)
+        Group {
+          if let picked = inbox.picked {
+            MacSelectionStatus(inbox: inbox, picked: picked)
+          } else {
+            Text(model.summary)
+          }
+        }
+        .font(.subheadline).foregroundStyle(colors.secondary)
+        .padding(.horizontal, 14).padding(.bottom, 9)
         if model.failed {
           Text(
             catalog.text(model.folder == .drafts ? "drafts.listFailed" : "outbox.listFailed")
@@ -113,6 +136,7 @@
         Spacer(minLength: 0)
       }
       .background(colors.content.ignoresSafeArea())
+      .macSelectButton(inbox, colors: colors)
       .navigationSplitViewColumnWidth(340)
       .toolbar {
         ToolbarItem(placement: .navigation) {
@@ -143,7 +167,10 @@
         .focusable().focusEffectDisabled().focused($focused)
         // The scroll view takes the arrows before a move command would see them.
         .onKeyPress(keys: [.upArrow, .downArrow]) { press in
-          guard let id = adjacent(press.key) else { return .ignored }
+          // Shift with an arrow is the window's Extend Selection.
+          guard !press.modifiers.contains(.shift), model.selecting == nil,
+            let id = adjacent(press.key)
+          else { return .ignored }
           model.selection = id
           proxy.scrollTo(id)
           return .handled
@@ -153,16 +180,14 @@
           model.open(draft)
           return .handled
         }
+        .onChange(of: model.selecting?.last) { _, last in if let last { proxy.scrollTo(last) } }
       }
       // A sent Draft keeps its ID, so the lists must not share rows.
       .id(model.folder)
     }
 
     private func adjacent(_ arrow: KeyEquivalent) -> Draft.ID? {
-      let groups = model.groups
-      let ids =
-        model.folder == .drafts
-        ? (groups.attention + groups.others).map(\.id) : model.entries.map(\.id)
+      let ids = model.listed
       let index = ids.firstIndex { $0 == model.selection }
       return arrow == .downArrow
         ? index.map { ids[min($0 + 1, ids.count - 1)] } ?? ids.first
@@ -177,6 +202,7 @@
       }
       .font(.subheadline.weight(.semibold)).foregroundStyle(colors.secondary)
       .frame(minHeight: 32).padding(.horizontal, 10)
+      .padding(.leading, model.selecting == nil ? 0 : MailSpacing.xxl)
       .padding(.top, first && !model.notificationsOff ? 0 : 4)
     }
 
@@ -200,13 +226,18 @@
     }
 
     private func row(_ draft: Draft, entry: OutboxEntry? = nil) -> some View {
+      let chosen = model.selecting.map { $0.chosen.contains(draft.id) }
       let selected = model.selection == draft.id
       let secondary = selected ? colors.accentOnFill : colors.secondary
       let reminder = entry == nil ? model.reminders[draft.id] : nil
       return HStack(spacing: 8) {
         Button {
-          model.selection = draft.id
           focused = true
+          if chosen != nil {
+            return model.toggle(
+              draft.id, extending: NSApp.currentEvent?.modifierFlags.contains(.shift) == true)
+          }
+          model.selection = draft.id
           if let event = NSApp.currentEvent, event.type == .leftMouseUp, event.clickCount == 2,
             entry == nil
           {
@@ -241,9 +272,12 @@
           .contentShape(Rectangle())
           .foregroundStyle(selected ? colors.accentOnFill : colors.primary)
         }
-        .buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected || chosen == true ? .isSelected : [])
         .accessibilityActions {
-          if entry == nil { Button(catalog.text("outbox.editDraft")) { model.open(draft) } }
+          if entry == nil, chosen == nil {
+            Button(catalog.text("outbox.editDraft")) { model.open(draft) }
+          }
         }
         if let entry, entry.state == .waiting, !model.actions(entry).isEmpty {
           Button(catalog.text("outbox.undo")) { Task { await model.perform(.edit, on: entry) } }
@@ -252,11 +286,15 @@
         }
       }
       .padding(.leading, 8).padding(.trailing, 12).frame(minHeight: 67, alignment: .top)
-      .background(selected ? colors.accent : .clear, in: .rect(cornerRadius: 7))
+      .background(
+        selected ? colors.accent : chosen == true ? colors.selection : .clear,
+        in: .rect(cornerRadius: 7)
+      )
       .padding(.bottom, 1)
       .overlay(alignment: .bottom) {
-        if !selected { colors.rule.frame(height: 1) }
+        if !selected && chosen != true { colors.rule.frame(height: 1) }
       }
+      .pickMark(chosen, colors: colors)
     }
 
     @ViewBuilder private func preview(

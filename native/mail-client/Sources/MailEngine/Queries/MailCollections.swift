@@ -282,19 +282,31 @@ private func decode<T: Codable>(_ type: T.Type, _ text: String) throws -> T {
   }
 
   public func pin(_ thread: MailboxProjection.PinID, pinned: Bool) async throws {
-    guard scopes.contains(thread.scope), thread.profile == profile, !thread.key.isEmpty else {
-      throw SyncFailure.rejected
-    }
+    try await pin([thread], pinned: pinned)
+  }
+
+  /// Pins or unpins every Thread in one save, or none.
+  package func pin(_ threads: Set<MailboxProjection.PinID>, pinned: Bool) async throws {
+    guard
+      threads.allSatisfy({
+        scopes.contains($0.scope) && $0.profile == profile && !$0.key.isEmpty
+      })
+    else { throw SyncFailure.rejected }
     await writes.acquire()
     defer { writes.release() }
     try Task.checkCancellation()
-    let connection = thread.scope.connection.id
     let stored = try await vault.open(.pins)
     var doc = try stored.document.map { try decode(Pins.self, $0) } ?? Pins()
-    let prior = doc.changes(connection).first { $0.thread == thread.key }
-    if (prior?.pinned ?? false) == pinned { return }
-    let at = max((Date().timeIntervalSince1970 * 1000).rounded(.down), (prior?.at ?? 0) + 1)
-    doc.merge(connection, [.init(thread: thread.key, pinned: pinned, at: at)])
+    var changed = false
+    for thread in threads {
+      let connection = thread.scope.connection.id
+      let prior = doc.changes(connection).first { $0.thread == thread.key }
+      if (prior?.pinned ?? false) == pinned { continue }
+      let at = max((Date().timeIntervalSince1970 * 1000).rounded(.down), (prior?.at ?? 0) + 1)
+      doc.merge(connection, [.init(thread: thread.key, pinned: pinned, at: at)])
+      changed = true
+    }
+    guard changed else { return }
     _ = try await vault.save(.pins, document: encoded(doc), expected: stored.revision)
   }
 }

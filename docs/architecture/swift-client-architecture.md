@@ -1897,10 +1897,26 @@ A docked composer covers the Search bar, which keeps its text. Search from the
 Command Palette or ⌘F closes the Draft first, with the same question as a mailbox change.
 The menus, Command Palette, More menu and Keyboard Shortcuts sheet list only
 supported commands. [#4369](https://github.com/unwired-dev/product/issues/4369),
-[#4370](https://github.com/unwired-dev/product/issues/4370),
-[#4380](https://github.com/unwired-dev/product/issues/4380) and
-[#4436](https://github.com/unwired-dev/product/issues/4436) track what the approved
-frames show beyond them in the composer, Settings, message commands and Drafts.
+[#4370](https://github.com/unwired-dev/product/issues/4370) and
+[#4380](https://github.com/unwired-dev/product/issues/4380) track what the approved
+frames show beyond them in the composer, Settings and message commands.
+
+**Select** in the header of the Inbox, Drafts and Outbox lists picks several rows for one
+change ([#4436](https://github.com/unwired-dev/product/issues/4436)). The keys are those of the
+[Mac client](../macos-client.md), and Extend Selection works in Drafts and the Outbox too.
+[ListSelection](../../native/mail-client/Sources/MailPresentation/ListSelection.swift) holds the
+picked rows, and drops one that leaves its list. The pane in the reader's place, the toolbar, the
+menus and the Command Palette all ask `MacInbox.allows`, which offers a change only when every
+picked message takes it. `SearchCoordinator` asks each mailbox once for its own messages and
+offers one Undo for all that changed. A mailbox that refuses leaves the others' changes and their
+Undo. Mark as Read skips messages already read and, like Pin, has no Undo; its toast says how many
+messages it changed.
+
+Deleting several Drafts asks once and removes only those still as the person saw them. The Outbox
+offers what every picked message allows: Move to Drafts, Try Again when all of them failed, and
+Delete. A message whose delivery is unknown can be sent again only by itself, because each needs
+its own check. One question covers the whole selection. If storage refuses some messages, those
+stay picked, and the pane says why.
 
 The reader's More menu is an `NSMenu`. Export as PDF… saves the page that Print… prints:
 the system save panel opens as a sheet, then the offscreen WebKit view writes a

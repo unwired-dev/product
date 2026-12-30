@@ -842,22 +842,89 @@ public actor SearchCoordinator {
     }
   }
 
+  /// Changes several messages as one change with one Undo. Each mailbox saves its own messages
+  /// together. One that refuses them on a list from before a later commit is asked again on the new
+  /// list, as `onCurrentList` does for one message. A message that left the list meanwhile, or
+  /// already has the read state asked for, stays as it is.
+  package func apply(
+    _ action: Action, to rows: [MailboxProjection.Row],
+    report: @escaping @Sendable (MailboxScope) -> Void
+  ) async throws -> Outcome {
+    let unread = rows.contains(where: \.message.unread)
+    var left = rows, total = Outcome(), receipts = [MailboxScope: WindowUndo.Receipt]()
+    var change: UUID?, attempts = 0
+    while true {
+      left = left.filter {
+        guard let row = current.row($0.id) else { return false }
+        return action != .toggleRead || row.message.unread == unread
+      }
+      guard !left.isEmpty else { break }
+      attempts += 1
+      var refused = Set(left.map(\.id.thread.scope))
+      do {
+        try select(Set(left.map(\.id)))
+        guard let (kind, selected) = plan(action) else { throw MailboxFailure.invalidated }
+        changing = true
+        if observer == nil { request = UUID() }
+        defer { changing = false }
+        selection = []
+        if change == nil { change = await latest.begin() }
+        let (part, saved) = try await organize(action, kind, selected, report: report)
+        total.changed += part.changed
+        total.saved += part.saved
+        receipts.merge(saved) { $1 }
+        total.failures.merge(part.failures) { $1 }
+        refused = Set(
+          part.failures.filter { [.invalidated, .conflict].contains($0.value) }.map(\.key))
+        left.removeAll { !refused.contains($0.id.thread.scope) }
+      } catch MailboxFailure.invalidated {
+        for scope in refused { total.failures[scope] = .invalidated }
+      }
+      guard !left.isEmpty, attempts < 4, observer != nil, !closed else { break }
+      await settleActions(in: nil)
+      for scope in refused { total.failures[scope] = nil }
+    }
+    if let change { await keep(receipts, of: change, in: &total) }
+    return total
+  }
+
   public func apply(_ action: Action, reportSpamFailure: (@Sendable () -> Void)? = nil) async throws
     -> Outcome
   {
     guard let (change, selected) = plan(action) else { throw MailboxFailure.invalidated }
-    let notSpam = action == .restore && selected.first.flatMap(current.removed) == .spam
     changing = true
     if observer == nil { request = UUID() }
     defer { changing = false }
     selection = []
     let latestChange = await latest.begin()
+    let report: (@Sendable (MailboxScope) -> Void)? =
+      if let reportSpamFailure { { _ in reportSpamFailure() } } else { nil }
+    var (outcome, receipts) = try await organize(action, change, selected, report: report)
+    await keep(receipts, of: latestChange, in: &outcome)
+    return outcome
+  }
+
+  /// Undo covers the whole change or none of it.
+  private func keep(
+    _ receipts: [MailboxScope: WindowUndo.Receipt], of change: UUID, in outcome: inout Outcome
+  ) async {
+    let whole = receipts.values.reduce(0) { $0 + $1.undo.count } == outcome.changed
+    await latest.finish(change, whole ? receipts : [:])
+    outcome.hasUndo = whole && !receipts.isEmpty
+  }
+
+  private func organize(
+    _ action: Action, _ change: GmailAction, _ selected: [MailboxProjection.Row],
+    report: (@Sendable (MailboxScope) -> Void)?
+  ) async throws -> (Outcome, [MailboxScope: WindowUndo.Receipt]) {
+    let notSpam = action == .restore && selected.first.flatMap(current.removed) == .spam
     var receipts = [MailboxScope: WindowUndo.Receipt]()
     var outcome = Outcome()
     typealias Part = (MailboxWorker, Int, WindowUndo.Receipt?, MailboxFailure?)
     try await withThrowingTaskGroup(of: Part.self) { group in
       for (scope, rows) in Dictionary(grouping: selected, by: \.id.thread.scope) {
         guard let source = sources[scope] else { outcome.failures[scope] = .invalidated; continue }
+        let refused: (@Sendable () -> Void)? = if let report { { report(scope) } } else { nil }
         group.addTask {
           do {
             let targets =
@@ -866,7 +933,7 @@ public actor SearchCoordinator {
               : rows.map(\.source)
             let undo = try await source.worker.organize(
               change, rows: targets, in: source.inbox,
-              reportSpamFailure: reportSpamFailure)
+              reportSpamFailure: refused)
             let receipt = undo.map {
               WindowUndo.Receipt(worker: source.worker, inbox: source.inbox, undo: $0)
             }
@@ -884,10 +951,7 @@ public actor SearchCoordinator {
       }
     }
     if !action.stays && outcome.changed > 0 { selected.map(\.id).forEach(release) }
-    if receipts.values.reduce(0, { $0 + $1.undo.count }) != outcome.changed { receipts = [:] }
-    await latest.finish(latestChange, receipts)
-    outcome.hasUndo = !receipts.isEmpty
-    return outcome
+    return (outcome, receipts)
   }
 
   /// Marks a listed message the person opened as read, as Mark as Read does, without touching the

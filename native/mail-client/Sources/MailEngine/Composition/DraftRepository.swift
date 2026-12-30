@@ -407,6 +407,25 @@ struct Recovery: Codable {
     scheduleSync()
   }
 
+  /// Deletes the Drafts that are still as the person saw them, and returns their IDs. One that
+  /// changed, or that a composer has open or left unsaved text of, stays.
+  package func discard(_ drafts: [Draft], profile: String) async throws -> Set<Draft.ID> {
+    try await loadRecovery()
+    let (_, deleted) = try await update { document in
+      let open = Set(editors.compactMap(\.value).filter { !$0.closed }.map(\.value.id))
+      let deleted = drafts.filter { draft in
+        (try? vault.profile(draft.connection)) == profile && readers[draft.id] == nil
+          && !open.contains(draft.id)
+          && recovery(of: draft.id)?.version.sameContent(as: draft) != false
+          && document.drafts.contains { $0.id == draft.id && $0.sameContent(as: draft) }
+      }.map(\.id)
+      document.drafts.removeAll { deleted.contains($0.id) }
+      return Set(deleted)
+    }
+    scheduleSync()
+    return deleted
+  }
+
   func journal(_ edit: Draft, base: Draft, profile: String) async throws -> String {
     writes[edit.id, default: (0, 0)].started += 1
     writes[edit.id]?.running += 1
