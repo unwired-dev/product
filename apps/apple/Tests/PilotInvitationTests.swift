@@ -26,7 +26,12 @@ final class PilotInvitationTests: XCTestCase {
       capture.name = "Invitation \(orientation == .portrait ? "portrait" : "landscape")"
       capture.lifetime = .keepAlways
       add(capture)
-      try app.performAccessibilityAudit(for: .textClipped)
+      // Both need two lines of 16 points here. A clipped-text audit cannot tell: it also reports the
+      // message list's previews, which are cut on purpose.
+      for start in ["Your time (Prague)", "Your response goes to"] {
+        let line = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", start))
+        XCTAssertGreaterThan(line.firstMatch.frame.height, 24, "\(start) in \(capture.name ?? "")")
+      }
     }
   }
 }
