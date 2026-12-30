@@ -11,13 +11,8 @@ bundle=dev.unwired.mock.pilot.mobile
 mkdir "$run"
 timeout 45 xcrun devicectl device info lockState --device "$device" | tee "$run/lock.txt"
 grep -q 'passcodeRequired: false' "$run/lock.txt" || exit 1
-products="$d/probe/Build/Products"
-plan="$products/shown-$$.xctestrun"
-trap 'rm -f "$plan"' EXIT
-cp "$products"/InboxProbe_*.xctestrun "$plan"
-plutil -replace InboxProbe.EnvironmentVariables.UNWIRED_BUNDLE_ID -string "$bundle" "$plan"
 zsh scripts/with-native-build-lock.zsh xcodebuild test-without-building \
-  -xctestrun "$plan" -destination "platform=iOS,id=$device" -parallel-testing-enabled NO -collect-test-diagnostics never \
+  -xctestrun "$d"/probe/Build/Products/InboxProbe_*.xctestrun -destination "platform=iOS,id=$device" -parallel-testing-enabled NO -collect-test-diagnostics never \
   -only-testing:InboxProbe/InboxTests/testDeviceShown -resultBundlePath "$run/test.xcresult" \
   > "$run/test.log" 2>&1 || { tail -30 "$run/test.log"; exit 1; }
 timeout 45 xcrun devicectl device copy from --device "$device" --domain-type appDataContainer \

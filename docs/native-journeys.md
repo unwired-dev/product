@@ -2504,10 +2504,17 @@ twice after `run.zsh`, before removing the apps:
 mise exec -- zsh "$bench/shown.zsh" "$d" "$device" phone-shown-1
 ```
 
-It opens the same bodies and switches the same mailboxes, and nothing queries
-the app for a second after each tap. The app checks its own views on every frame.
-`shown.switch` ends when the list last changes height. For messages, `found`
-ends when the web view has the message text, and `shown` ends at WebKit's next
-presentation after that. The checks add a little time, up to about a frame each,
-so a result just over the budget does not prove a miss. The first open after a
-launch is included. Discard a run that a notification or system prompt interrupts.
+It opens the same bodies and switches the same mailboxes in a newly launched app.
+Nothing queries the app for a second after each tap; then the test checks that
+the right mailbox or message is there. The app checks its own views on every
+frame. These endpoints stand in for what a person sees; they do not observe the
+display itself:
+
+- `shown.switch`: the frame after the list last changed height.
+- `found`: the reader has given the web view its height, and WebKit has answered
+  with the message text.
+- `shown` for a message: WebKit's next presentation after `found`.
+
+The checks themselves take time that has not been measured, so a result just
+over the budget does not prove a miss. The first open after a launch is included.
+Discard a run that a notification or system prompt interrupts.
