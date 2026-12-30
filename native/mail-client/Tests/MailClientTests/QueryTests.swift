@@ -3024,11 +3024,19 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
   (file.stored, file.unreadable) = ((1, #"{"profiles":{"personal":["lisbon"]}}"#), true)
   let searches = RecentSearches(store: file)
   await searches.work?.value
-  #expect(searches["personal"] == nil)
+  #expect(searches["personal"] == [])
   file.unreadable = false
   searches.read()
   await searches.work?.value
   #expect(searches["personal"] == ["lisbon"])
+
+  // One Profile that cannot be read does not cost the others their searches.
+  let mixed = #"{"profiles":{"personal":["lisbon"],"work":7}}"#
+  file.stored = (2, mixed)
+  let damaged = RecentSearches(store: file)
+  damaged.add("invoice", in: "personal")
+  await damaged.work?.value
+  #expect(damaged["personal"] == [] && file.stored == (2, mixed))
 }
 
 @Test @MainActor func mobilePinsKeepMatchingThreadKeysSeparateAcrossMailboxes() async throws {

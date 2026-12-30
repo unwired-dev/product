@@ -825,6 +825,15 @@
     scene.compact = false
     scene.searching = true
     #expect(inbox.selection == nil)
+    // Search that opens again during the lookup keeps the message for the next close.
+    let gate = await store.holdNextSegment()
+    scene.searching = false
+    let lookup = try #require(scene.revealTask)
+    await gate.entered()
+    scene.searching = true
+    gate.open()
+    await lookup.value
+    #expect(inbox.selection == nil)
     scene.searching = false
     try await waitUntil { inbox.selected?.message.id == "300" }
     await store.change([listed[0].message.id], to: ["INBOX", "STARRED"], event: "labelsAdded")

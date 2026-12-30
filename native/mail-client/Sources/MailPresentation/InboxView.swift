@@ -381,6 +381,10 @@ struct MailWindow<Document: View, Settings: View>: View {
     private var pinFont: Font { .caption2 }
     private var pinScale: Image.Scale { compact ? .medium : .small }
     private var clipFont: Font { compact ? .footnote : .caption2 }
+    /// At the largest text sizes the iPad frames draw this line one style smaller.
+    private var emptyFont: Font {
+      compact ? .title3 : type.isAccessibilitySize ? .callout : .body
+    }
   #else
     private let pinFont = Font.system(size: 8)
     private let pinScale = Image.Scale.medium
@@ -743,19 +747,17 @@ struct MailWindow<Document: View, Settings: View>: View {
       #if os(macOS)
         MacNoThread(colors: colors, catalog: catalog)
       #else
-        Text(catalog.text("message.empty")).font(scale == 1 ? .title3 : .body).foregroundStyle(
-          colors.secondary
-        )
-        .onGeometryChange(for: CGFloat.self) {
-          $0.frame(in: .global).midY
-        } action: {
-          mobile?.emptyReaderLine = $0
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        // The frames center it between the status bar and the screen's end or the keyboard.
-        .padding(.top, compact ? 0 : 32)
-        .ignoresSafeArea(.container, edges: compact ? [] : .vertical)
-        .background(colors.content.ignoresSafeArea())
+        Text(catalog.text("message.empty")).font(emptyFont).foregroundStyle(colors.secondary)
+          .onGeometryChange(for: CGFloat.self) {
+            $0.frame(in: .global).midY
+          } action: {
+            mobile?.emptyReaderLine = $0
+          }
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+          // The frames center it between the status bar and the screen's end or the keyboard.
+          .padding(.top, compact ? 0 : 32)
+          .ignoresSafeArea(.container, edges: compact ? [] : .vertical)
+          .background(colors.content.ignoresSafeArea())
       #endif
     }
   }

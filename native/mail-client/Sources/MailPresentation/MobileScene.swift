@@ -406,30 +406,38 @@ struct InboxFilter: Equatable {
 
   /// The message that Search closed beside the list, and whether its opening had marked it.
   @ObservationIgnored private var covered: (id: MailboxProjection.ID, settled: Bool)?
+  /// A lookup is opening that message again. Search can open once more before it ends.
+  @ObservationIgnored private var uncovering = false
 
-  /// Beside the list, the reader is empty until a result opens.
+  /// Beside the list, the reader is empty until a result opens, also after a failed save.
   private func coverReader() {
-    guard !compact, let id = inbox.selection else { return }
-    covered = (id, inbox.settledReader == id)
+    uncovering = false
+    guard !compact else { return }
+    if let id = inbox.selection { covered = (id, inbox.settledReader == id) }
     inbox.closeReader()
   }
 
   /// Closing Search opens that message again, also one that the list does not show.
   private func uncoverReader() {
-    guard !searching, let covered else { return }
-    self.covered = nil
+    guard !searching, !uncovering, let covered else { return }
     guard profileMailboxes.contains(where: { $0.worker.scope == covered.id.thread.scope }) else {
+      self.covered = nil
       return
     }
     let inbox = inbox, since = inbox.selections
     if inbox.snapshot?.rows.contains(where: { $0.id == covered.id }) == true {
+      self.covered = nil
       inbox.select(covered.id)
       if covered.settled { inbox.endOpening() }
       return
     }
+    uncovering = true
     revealTask = Task {
       let found = await inbox.reveal(
         covered.id.message, thread: false, in: covered.id.thread.scope, since: since)
+      // Opening Search again cancels the lookup and keeps the message.
+      guard !Task.isCancelled else { return }
+      (self.covered, uncovering) = (nil, false)
       if found, covered.settled, inbox.selection?.message == covered.id.message {
         inbox.endOpening()
       }

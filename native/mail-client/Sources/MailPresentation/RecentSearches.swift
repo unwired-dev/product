@@ -13,7 +13,7 @@ import SwiftUI
   private var document: Document?
   /// What this device holds, as last read or saved.
   @ObservationIgnored private var saved: Document?
-  @ObservationIgnored private var pending = 0
+  private var pending = 0
   @ObservationIgnored private(set) var work: Task<Void, Never>?
 
   public init(_ profiles: [String: [String]] = [:]) {
@@ -32,8 +32,11 @@ import SwiftUI
     enqueue { try await Self.read(store).document }
   }
 
-  /// Nil until this device's searches are read.
-  subscript(profile: String) -> [String]? { document.map { $0.profiles[profile] ?? [] } }
+  /// Nil while this device's searches are read. None when they cannot be read.
+  subscript(profile: String) -> [String]? {
+    guard let document else { return pending > 0 ? nil : [] }
+    return document.profiles[profile] ?? []
+  }
 
   func add(_ query: String, in profile: String) {
     let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -78,13 +81,13 @@ import SwiftUI
     }
   }
 
-  // A document that does not decode holds nothing worth keeping, so the next search replaces it.
+  // A document that does not decode throws, so a new search never replaces the saved ones.
   private static func read(_ store: any RecentSearchOperations) async throws
     -> (document: Document, revision: Int)
   {
     let stored = try await store.recentSearches()
-    let document = stored.document.flatMap {
-      try? JSONDecoder().decode(Document.self, from: Data($0.utf8))
+    let document = try stored.document.map {
+      try JSONDecoder().decode(Document.self, from: Data($0.utf8))
     }
     return (document ?? Document(), stored.revision)
   }
@@ -149,6 +152,8 @@ import SwiftUI
             title: scene.catalog.text("search.recent"), colors: colors, compact: compact
           )
           .padding(.bottom, compact ? 6 : 0)
+          // The iPad frames stop its growth here, at 27pt.
+          .dynamicTypeSize(...(compact ? .accessibility5 : .accessibility2))
           ForEach(searches, id: \.self) { row($0).transition(.opacity) }
         }
         .padding(.horizontal, inset)
@@ -181,6 +186,7 @@ import SwiftUI
         } label: {
           let title = Text(scene.catalog.text("search.remove"))
           let symbol = Image(systemName: "trash").accessibilityLabel(title).foregroundStyle(.white)
+            .environment(\.symbolVariants, .none)
           // From this size a row is tall enough that the system puts the word under the symbol.
           if type >= .accessibility3 {
             Label {
