@@ -1324,6 +1324,9 @@ The [unsubscribe test](../../apps/apple/Tests/PilotUnsubscribeTests.swift) runs 
 and iPad. It chooses Undo eleven seconds after an unsubscribe request and checks that an alert
 reports the failure, in portrait and on iPad also in landscape. It launches with `-MobileFixture unsubscribe`,
 which opens a mailing list message over the app's own Outbox. Nothing leaves the process.
+The [invitation test](../../apps/apple/Tests/PilotInvitationTests.swift) runs on iPad only. It
+launches with `-MobileFixture invitation` and checks in both orientations that no text of the
+card is cut off under a short message.
 Run one test with `-only-testing:PilotReadingTests/<class>`, the
 [native validation guide](../agents/native-validation.md) and the simulator's
 UDID in `DEVICE_ID`.

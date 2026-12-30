@@ -104,6 +104,9 @@ struct Reader<Document: View>: View {
           if shown.count < model.thread.count { earlier }
         }
         .padding(.horizontal, inset)
+        // A frame taller than the Thread offers it that height. Its stacks would share it out and
+        // cut texts short instead of wrapping them.
+        .fixedSize(horizontal: false, vertical: true)
         .frame(minHeight: place.floor, alignment: .top)
         .coordinateSpace(.named(ReadingPlace.content))
       }

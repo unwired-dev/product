@@ -1,0 +1,31 @@
+import XCTest
+
+final class PilotInvitationTests: XCTestCase {
+  /// #4884: under a short message, the card cut the organizer's time and the response address.
+  @MainActor func testIPadCardShowsWholeLines() throws {
+    try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
+    continueAfterFailure = false
+    defer { XCUIDevice.shared.orientation = .portrait }
+    for orientation in [UIDeviceOrientation.portrait, .landscapeLeft] {
+      XCUIDevice.shared.orientation = orientation
+      let app = XCUIApplication()
+      app.launchArguments = [
+        "-AppleLanguages", "(en)", "-interfaceLanguage", "en", "-MobileFixture", "invitation",
+      ]
+      app.launch()
+      defer { app.terminate() }
+
+      let message = app.buttons.matching(
+        NSPredicate(format: "label CONTAINS %@", "Q4 roadmap review")
+      ).firstMatch
+      XCTAssertTrue(message.waitForExistence(timeout: 60))
+      message.tap()
+      XCTAssertTrue(app.buttons["Accept"].waitForExistence(timeout: 10))
+      let capture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      capture.name = "Invitation \(orientation == .portrait ? "portrait" : "landscape")"
+      capture.lifetime = .keepAlways
+      add(capture)
+      try app.performAccessibilityAudit(for: .textClipped)
+    }
+  }
+}
