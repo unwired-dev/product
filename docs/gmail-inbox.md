@@ -1534,7 +1534,9 @@ Equivalent percent-encoded host spellings, IPv4/IPv6 spellings, and the readable
 encoded forms of an international domain, such as "bücher.example" and
 "xn--bcher-kva.example", compare as the same host,
 both for displayed-address comparison and redirect-query warnings;
-the exact destination remains unchanged. Displayed addresses and redirect-query
+the exact destination remains unchanged. A host with an `xn--` label that does not decode gets
+the same checks. The Swift clients compare such a host only as it is encoded, so a readable
+spelling of its other labels counts as another site. Displayed addresses and redirect-query
 targets end their authority at a backslash, as WebKit does, and a target whose
 authority holds a backslash counts as another site, as does a displayed address
 written with backslashes for its scheme's slashes. Ordinary version, time and date labels

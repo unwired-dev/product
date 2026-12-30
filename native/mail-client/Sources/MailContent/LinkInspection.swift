@@ -10,7 +10,7 @@ package func inspect(_ link: (text: String, href: String)) -> LinkInspection {
     reasons.insert(.direction)
   }
   // Only a web address has a host to compare; Foundation also reads one in "mailto://host/path".
-  if let address = URLComponents(string: link.href), let host = address.host?.lowercased(),
+  if let address = URLComponents(string: link.href), let host = readableHost(address),
     ["http", "https"].contains(address.scheme?.lowercased())
   {
     if address.user != nil || address.password != nil { reasons.insert(.credentials) }
@@ -30,7 +30,7 @@ package func inspect(_ link: (text: String, href: String)) -> LinkInspection {
       let target = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
       guard target.hasPrefix("http:") || target.hasPrefix("https:") else { return false }
       guard target.prefixMatch(of: divided) == nil,
-        let other = URLComponents(string: target)?.host
+        let other = URLComponents(string: target).flatMap(readableHost)
       else { return true }
       return comparisonHost(other) != comparisonHost(host)
     }
@@ -44,6 +44,12 @@ package func inspect(_ link: (text: String, href: String)) -> LinkInspection {
     }
   }
   return LinkInspection(destination: link.href, warnings: reasons)
+}
+
+/// Foundation gives no `host` when an `xn--` label does not decode. Its encoded form is still the
+/// host that opens.
+private func readableHost(_ address: URLComponents) -> String? {
+  (address.host ?? address.encodedHost)?.lowercased()
 }
 
 /// The web addresses in a link's label, by the rule in packages/mail-core/src/link-inspection.ts.
