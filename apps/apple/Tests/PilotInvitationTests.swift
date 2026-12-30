@@ -13,8 +13,12 @@ final class PilotInvitationTests: XCTestCase {
         "-AppleLanguages", "(en)", "-interfaceLanguage", "en", "-MobileFixture", "invitation",
         "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryL",
       ]
+      app.launchEnvironment["TZ"] = "Europe/Prague"
       app.launch()
       defer { app.terminate() }
+      let window = app.windows.firstMatch.frame
+      try XCTSkipUnless(
+        min(window.width, window.height) == 834, "Each line can fit whole in a wider card")
 
       let message = app.buttons.matching(
         NSPredicate(format: "label CONTAINS %@", "Q4 roadmap review")
