@@ -1439,10 +1439,11 @@ struct MailWindow<Document: View, Settings: View>: View {
         selected ? colors.accent : chosen == true ? colors.selection : .clear,
         in: RoundedRectangle(cornerRadius: MailRadius.row * scale)
       )
-      .overlay(alignment: .bottom) {
+      .overlay {
         if separator && !selected {
           (chosen == true ? colors.separator : colors.rule).frame(height: 1)
-            .padding(.bottom, separatorInset)
+            .padding(.bottom, separatorInset).frame(maxHeight: .infinity, alignment: .bottom)
+            .clipShape(.rect(cornerRadius: chosen == true ? MailRadius.row * scale : 0))
         }
       }
       #if os(macOS)

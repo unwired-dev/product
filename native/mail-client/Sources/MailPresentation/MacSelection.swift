@@ -124,8 +124,9 @@
       } label: {
         HStack(spacing: 6) {
           if let symbol {
-            Image(systemName: symbol).font(.system(size: 11)).frame(width: 14)
-              .accessibilityHidden(true)
+            // The frames fit each symbol in a box of its own size.
+            Image(systemName: symbol).font(.system(size: command == .pin ? 8.5 : 11))
+              .frame(width: command == .pin ? 10 : 14).accessibilityHidden(true)
           }
           Text(title)
         }
