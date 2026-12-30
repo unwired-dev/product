@@ -58,7 +58,9 @@ jobs:
         run: |
           xcodebuild -version
           cp native/private-inbox/Package.resolved native/mail-client/
+          # Without the cap all tests start together, and a slow runner outlasts their time limits.
           swift test --package-path native/mail-client --force-resolved-versions \
+            --experimental-maximum-parallelization-width 12 \
             --cache-path "$HOME/Library/Caches/org.swift.swiftpm"
       # Ubuntu skips Darwin-only distribution contracts (TestFlight, archive inventories, native
       # licences and bundled notices); run those four suites here while workspace deps are installed.
