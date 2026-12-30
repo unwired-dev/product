@@ -163,7 +163,9 @@ Build both schemes as above. Check each app's Info.plist for the configured
 `<reversed-client-ID>:/oauth2callback` to the SDK for state validation.
 This configuration adds Sign in with Apple entitlements. Each activation
 rechecks the saved session, including after unlocking. An activation during
-another command waits for it to finish. The [mobile host](#iphone-and-ipad-interactions)
+another command waits for it to finish. A command that changes the mailboxes during
+an activation [starts it again](../../native/mail-client/Sources/MailEngine/Background/ForegroundActivation.swift)
+once the messages being sent have their answers. The [mobile host](#iphone-and-ipad-interactions)
 and [Mac host](../../apps/apple/macOS/MacSetup.swift) present registration.
 
 On Mac, [the launch decision](../../native/mail-client/Sources/MailPresentation/MacRegistration.swift)
