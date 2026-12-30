@@ -47,6 +47,16 @@ extension IMAPLogin {
     return opened
   }
 
+  /// Waits for the answers to the messages that the account's Outbox is sending, whatever started
+  /// that, also after its runtime ended or another Outbox replaced it meanwhile.
+  public func finishSending() async {
+    var finished: OutboxProcessor?
+    while let outbox, outbox !== finished {
+      await outbox.finishPass()
+      finished = outbox
+    }
+  }
+
   /// Forgets what belongs to an account that ended, also when it ended outside a command.
   public func accountEnded() {
     refusals.clear()

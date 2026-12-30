@@ -1504,7 +1504,7 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
   #expect(!runtime.active)
 }
 
-@MainActor private func syntheticSession() -> SessionCoordinator {
+@MainActor func syntheticSession() -> SessionCoordinator {
   let store = RegistrationStore(
     keys: DeviceKeychain(service: "dev.unwired.send.tests"), deployment: "", clientID: "",
     provider: NativeGoogleRegistrationProvider(clientID: "", presentation: { nil }),

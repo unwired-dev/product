@@ -3,19 +3,21 @@
   private let prepare: (_ restoring: Bool) async -> Bool
   private let runtime: () -> RefreshCoordinator?
   private let observed: () async -> Void
+  private let finishSending: () async -> Void
   private var running: Task<Void, Never>?
-  // Kept apart from its runtime, which removing a mailbox withdraws while the Outbox still sends.
-  private weak var outbox: OutboxProcessor?
 
   /// `prepare` brings `runtime` up to date with the saved mailboxes, and returns whether there is
   /// one. `observed` runs after its mailboxes synchronized and are being watched.
+  /// `finishSending` waits for the answers to the messages being sent.
   public init(
     prepare: @escaping (_ restoring: Bool) async -> Bool,
-    runtime: @escaping () -> RefreshCoordinator?, observed: @escaping () async -> Void
+    runtime: @escaping () -> RefreshCoordinator?, observed: @escaping () async -> Void,
+    finishSending: @escaping () async -> Void
   ) {
     self.prepare = prepare
     self.runtime = runtime
     self.observed = observed
+    self.finishSending = finishSending
   }
 
   public var isRunning: Bool { running != nil }
@@ -29,7 +31,6 @@
       while !Task.isCancelled, let current = runtime() {
         // Delivery waits for the settings pass. The mailboxes do not.
         let delivery = restoring || !current.active ? current.startDelivery() : nil
-        outbox = current.outbox
         _ = await current.handleWake(.foreground)
         if !Task.isCancelled, current === runtime() {
           current.observe()
@@ -43,12 +44,12 @@
   }
 
   /// Replaces a running activation whose runtime `misses` a change of the mailboxes, because
-  /// `start` does nothing until it ends. Messages being sent get their answers first, also those
-  /// that the Outbox's own timer sends. A slow mailbox is not waited for.
+  /// `start` does nothing until it ends. Messages being sent get their answers first. A slow
+  /// mailbox is not waited for.
   public func restart(if misses: @escaping () -> Bool) {
     guard let running else { return }
     Task {
-      await (runtime()?.outbox ?? outbox)?.finishPass()
+      await finishSending()
       // An activation that started meanwhile already reads the change.
       guard self.running == running || self.running == nil, misses() else { return }
       cancel()

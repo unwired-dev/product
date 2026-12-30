@@ -421,7 +421,8 @@ import SwiftUI
         return prepared != nil
       }, runtime: { [self] in refresh },
       // The vault renews only watches due for refresh, including on the warm poll path.
-      observed: { [self] in await registerPush() })
+      observed: { [self] in await registerPush() },
+      finishSending: { [self] in await coordinator?.finishSending() })
     private var poller: Task<Void, Never>?
     private(set) var active = false
     #if os(iOS)
