@@ -2493,3 +2493,21 @@ on the main queue after them. For both apps the test also opens five messages
 and queries nothing for a second after each; `bodyAloneStallsMs` lists the
 stalls of that second. XCTest is still attached and recording the screen during
 those opens.
+
+On an iPhone or iPad, the UI test's switch and message-open times stay above
+200 ms because of its own queries and waits. To judge the
+[200 ms budget](agents/native-validation.md#performance-qualification) for the
+Swift app, run [`shown.zsh`](../apps/mobile/native-tests/performance/shown.zsh)
+twice after `run.zsh`, before removing the apps:
+
+```sh
+mise exec -- zsh "$bench/shown.zsh" "$d" "$device" phone-shown-1
+```
+
+It opens the same bodies and switches the same mailboxes, and nothing queries
+the app for a second after each tap. The app checks its own views on every frame.
+`shown.switch` ends when the list last changes height. For messages, `found`
+ends when the web view has the message text, and `shown` ends at WebKit's next
+presentation after that. The checks add a little time, up to about a frame each,
+so a result just over the budget does not prove a miss. The first open after a
+launch is included. Discard a run that a notification or system prompt interrupts.

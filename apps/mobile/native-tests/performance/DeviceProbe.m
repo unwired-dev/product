@@ -1,5 +1,6 @@
 // Linked only into the two physical-device benchmark builds.
 #import <UIKit/UIKit.h>
+#import <WebKit/WebKit.h>
 #import <mach/mach.h>
 #import <objc/runtime.h>
 #import <sys/sysctl.h>
@@ -70,6 +71,72 @@ static double listHeight(UIView *view) {
 }
 @end
 
+@interface WKWebView (Presentation)
+- (void)_doAfterNextPresentationUpdate:(void (^)(void))block;
+@end
+
+static void visibleWebViews(UIView *view, NSMutableArray<WKWebView *> *found) {
+  if (view.hidden || view.alpha < 0.01) return;
+  if ([view isKindOfClass:WKWebView.class]) {
+    [found addObject:(WKWebView *)view];
+    return;
+  }
+  for (UIView *child in view.subviews) visibleWebViews(child, found);
+}
+
+// Records what is on screen after a tap without an accessibility query.
+@interface ShownWatch : NSObject
+@end
+@implementation ShownWatch {
+  double lastHeight;
+  NSMapTable<WKWebView *, NSString *> *texts;
+  NSHashTable<WKWebView *> *asking;
+}
+- (instancetype)init {
+  self = [super init];
+  texts = [NSMapTable weakToStrongObjectsMapTable];
+  asking = [NSHashTable weakObjectsHashTable];
+  return self;
+}
+- (void)frame:(CADisplayLink *)link {
+  double height = 0;
+  NSMutableArray<WKWebView *> *views = [NSMutableArray new];
+  for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+    if (![scene isKindOfClass:UIWindowScene.class]) continue;
+    for (UIWindow *window in ((UIWindowScene *)scene).windows) {
+      height = height ?: listHeight(window);
+      visibleWebViews(window, views);
+    }
+  }
+  if (height != lastHeight) {
+    fprintf(logFile, "{\"event\":\"shown-list\",\"uptime\":%.3f,\"height\":%.0f}\n",
+            link.targetTimestamp * 1000, height);
+    fflush(logFile);
+  }
+  lastHeight = height;
+  for (WKWebView *view in views) {
+    if ([asking containsObject:view]) continue;
+    [asking addObject:view];
+    [view evaluateJavaScript:@"document.body ? document.body.innerText : ''" inFrame:nil
+              inContentWorld:WKContentWorld.defaultClientWorld completionHandler:^(id text, NSError *error) {
+      [self->asking removeObject:view];
+      NSRange end = [text isKindOfClass:NSString.class] ? [text rangeOfString:@" body."]
+                                                        : NSMakeRange(NSNotFound, 0);
+      if (end.location == NSNotFound) return;
+      NSString *subject = [text substringToIndex:end.location];
+      if ([subject isEqual:[self->texts objectForKey:view]]) return;
+      [self->texts setObject:subject forKey:view];
+      double found = now();
+      [view _doAfterNextPresentationUpdate:^{
+        fprintf(logFile, "{\"event\":\"shown-body\",\"uptime\":%.3f,\"found\":%.3f,\"subject\":\"%s\"}\n",
+                now(), found, subject.UTF8String);
+        fflush(logFile);
+      }];
+    }];
+  }
+}
+@end
+
 __attribute__((constructor)) static void startDeviceProbe(void) {
   @autoreleasepool {
     const char *mode = getenv("UNWIRED_LIFECYCLE_PATH");
@@ -89,6 +156,9 @@ __attribute__((constructor)) static void startDeviceProbe(void) {
       UIApplication.sharedApplication.idleTimerDisabled = YES;
       [[CADisplayLink displayLinkWithTarget:[ListWatch new] selector:@selector(frame:)]
         addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+      if (getenv("UNWIRED_RECORD_SHOWN"))
+        [[CADisplayLink displayLinkWithTarget:[ShownWatch new] selector:@selector(frame:)]
+          addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
     });
 
     Method send = class_getInstanceMethod(UIApplication.class, @selector(sendEvent:));
