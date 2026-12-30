@@ -20,8 +20,11 @@ private actor KeptUIDServer: IMAPTransport, GmailHistoryStore {
   private(set) var pages = 0
   private(set) var segmentReads = 0
   private var readable = true
-  // Another client's move just after the server answers the first page of a reread of `to`.
-  private var nextMove: (uid: UInt32, from: String, to: String)?
+  // How many of the next segment reads fail.
+  var failures = 0
+  // What happens after each page of the next reread of a folder.
+  private var steps: (folder: String, next: [Step]) = ("", [])
+  typealias Step = @Sendable (isolated KeptUIDServer) -> Void
   private(set) var documents = [String]()
   private var selected = [IMAPSession.ID: String]()
   private var saved: (revision: Int, document: String?) = (0, nil)
@@ -40,7 +43,7 @@ private actor KeptUIDServer: IMAPTransport, GmailHistoryStore {
     folders[to]?.insert(uid)
   }
 
-  func moveAfterPage(_ uid: UInt32, from: String, to: String) { nextMove = (uid, from, to) }
+  func afterPages(of folder: String, _ next: [Step]) { steps = (folder, next) }
 
   func setReadable(_ value: Bool) { readable = value }
 
@@ -61,6 +64,10 @@ private actor KeptUIDServer: IMAPTransport, GmailHistoryStore {
 
   func segment(_ name: String) throws(MailboxFailure) -> String {
     segmentReads += 1
+    if failures > 0 {
+      failures -= 1
+      throw .unavailable
+    }
     guard readable, let file = files[name] else { throw .unavailable }
     return file
   }
@@ -121,9 +128,8 @@ private actor KeptUIDServer: IMAPTransport, GmailHistoryStore {
     case .history(let folder, let above, let below, let known):
       pages += 1
       defer {
-        if let move = nextMove, move.to == folder, above < below ?? next {
-          self.move(move.uid, from: move.from, to: move.to)
-          nextMove = nil
+        if folder == steps.folder, above < below ?? next, !steps.next.isEmpty {
+          steps.next.removeFirst()(self)
         }
       }
       let held = folders[folder] ?? []
@@ -287,7 +293,7 @@ private func imapListsMailThatKeptItsUID(role: MailboxSelection.Role, named: Boo
   try await worker.refresh()
   let inbox = try await worker.open(profile: "personal")
   await server.move(1, from: "Trash", to: "Archive")
-  await server.moveAfterPage(1000, from: "INBOX", to: "Archive")
+  await server.afterPages(of: "Archive", [{ $0.move(1000, from: "INBOX", to: "Archive") }])
   try await worker.refresh()
   try await worker.refresh()
   #expect(
@@ -326,4 +332,66 @@ private func imapListsMailThatKeptItsUID(role: MailboxSelection.Role, named: Boo
   try await worker.refresh()
   // 20 pages of 100 messages.
   #expect(await server.segmentReads - reads <= 20 + 2)
+}
+
+@Test private func imapFindsMovesOnSeparatePagesAfterADeparture() async throws {
+  let server = KeptUIDServer(["INBOX": [1000], "Archive": Set(2...450), "Trash": [1]])
+  let worker = MailboxWorker(mailbox: server, profile: "personal")
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  await server.move(2, from: "Archive", to: "Trash")
+  await server.move(1, from: "Trash", to: "Archive")
+  await server.move(1000, from: "INBOX", to: "Archive")
+  try await worker.refresh()
+  #expect(
+    try await worker.uids(.unified(.archive), in: inbox, pages: .max)
+      == [1] + Array(3...450) + [1000])
+}
+
+@Test private func imapFindsMailThatMovedInWhileAnotherMessageCameAndWent() async throws {
+  let server = KeptUIDServer(["INBOX": [1000], "Archive": Set(2...450), "Trash": [1]])
+  let worker = MailboxWorker(mailbox: server, profile: "personal")
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  await server.move(1, from: "Trash", to: "Archive")
+  await server.afterPages(
+    of: "Archive",
+    [
+      { $0.move(1000, from: "INBOX", to: "Archive") }, { _ in },
+      { $0.move(1, from: "Archive", to: "Trash") },
+    ])
+  try await worker.refresh()
+  try await worker.refresh()
+  #expect(
+    try await worker.uids(.unified(.archive), in: inbox, pages: .max) == Array(2...450) + [1000])
+}
+
+@Test private func imapKeepsTheSavedFolderWhenAPageOfItFailsToOpenOnce() async throws {
+  let server = KeptUIDServer(["INBOX": [1000], "Archive": Set(2...450), "Trash": [1]])
+  let worker = MailboxWorker(mailbox: server, profile: "personal")
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  // Its old row stays in the history, because the folder is as large as before.
+  let listed = try await worker.saved(
+    .unified(.archive), in: inbox, query: nil, pins: [], pages: .max)
+  let row = try #require(listed.rows.first { $0.source.imap?.uid == 3 }).source
+  try await worker.organize(.trash, row, in: inbox)
+  try await worker.reconnect()
+  await server.move(1000, from: "INBOX", to: "Archive")
+  try await worker.refresh()
+
+  await server.move(3, from: "Trash", to: "Archive")
+  await server.move(1, from: "Trash", to: "Archive")
+  // The last page, which lists it, cannot open the segment of its old row.
+  await server.afterPages(
+    of: "Archive", [{ _ in }, { _ in }, { _ in }, { _ in }, { $0.failures = 1 }])
+  let commits = await server.documents.count
+  try await worker.refresh()
+  #expect(await server.failures == 0)
+  let saved = try await server.documents.dropFirst(commits).map {
+    try IMAPState.decode($0).pass("Archive")?.saved ?? 0
+  }
+  #expect(saved.allSatisfy { $0 >= 449 })
+  #expect(
+    try await worker.uids(.unified(.archive), in: inbox, pages: .max) == Array(1...450) + [1000])
 }

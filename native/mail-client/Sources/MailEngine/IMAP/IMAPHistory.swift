@@ -23,10 +23,11 @@ extension IMAPState {
     var rereading: Reread?
     struct Reread: Codable {
       let above, below: UInt32
-      // What the folder held when a read of all of it began. Without it, this reads one arrival.
+      // How many messages the folder held at every page of a read of all of it.
       var total: Int?
     }
-    // How many messages the server counted but did not list when all of the folder was last reread.
+    // How many messages the server counted but did not list when all of the folder was last reread
+    // and did not change meanwhile.
     var unlisted: Int?
     var bodies: [String]?
     // Departures confirmed while an encrypted segment could not be read, or by an expunge check of
@@ -197,6 +198,8 @@ actor SegmentIndex {
   struct UIDs { var listed = Set<UInt32>(), left = Set<UInt32>() }
   private var saved = [String: UIDs]()
 
+  func forget(_ name: String) { saved[name] = nil }
+
   func uids(of pass: IMAPState.History, from store: any GmailHistoryStore) async throws -> [UIDs] {
     let names = Set(pass.segments.map(\.name))
     saved = saved.filter { names.contains($0.key) }
@@ -228,6 +231,7 @@ extension IMAPReader {
   func backfill(_ state: inout IMAPState, folder: String, store: any GmailHistoryStore)
     async throws -> (files: [String: String], settled: Bool)
   {
+    let original = state
     var previous = state.history?.first { $0.folder.utf8.elementsEqual(folder.utf8) }
     var known = [IMAPState.Message]()
     var reread = [SegmentIndex.UIDs]()
@@ -331,7 +335,9 @@ extension IMAPReader {
             .unavailable,
             is DecodingError
           {
-            // Without its history the folder is downloaded again.
+            // The next step reads this segment again before it asks the server.
+            await segments.forget(history.segments[index].name)
+            state = original
             return ([:], false)
           }
           let kept = saved.filter { !back.contains($0.uid) }
@@ -359,13 +365,13 @@ extension IMAPReader {
       }
       history.below = below
       if let range = history.rereading {
-        if range.total != nil && history.saved >= page.total { history.below = history.above }
+        // What is short in a folder that changed meanwhile can be in a part already read.
+        let total = range.total == page.total ? page.total : nil
         if history.below > history.above {
           history.rereading = .init(
-            above: history.above, below: history.below, total: range.total)
+            above: history.above, below: history.below, total: total)
         } else {
-          // Of a folder that changed meanwhile, what is short can be in a part already read.
-          if range.total == page.total { history.unlisted = max(0, page.total - history.saved) }
+          if let total { history.unlisted = max(0, total - history.saved) }
           history.rereading = nil
         }
         history.above = history.top
