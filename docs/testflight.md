@@ -92,9 +92,9 @@ registration. If an update reports R1, check those build inputs before choosing
 [separate storage](private-inbox-storage.md#failure-behavior). Keep the app
 installed to preserve local Drafts and Outbox messages.
 
-Deleting the app does not give a clean install on iPhone or iPad. It removes the
-local files, but the [Keychain items stay](private-inbox-storage.md#failure-behavior).
-If the saved registration names another backend or Google client, for example
+Do not rely on deleting the app for a clean install on iPhone or iPad. It removes
+the local files, but the [Keychain items can remain](private-inbox-storage.md#failure-behavior).
+If a remaining registration names another backend or Google client, for example
 from a development build, the TestFlight build opens with R1 even after a reinstall.
 
 Select `ios` or `macos` in place of `both` for one host. Use `--legacy` or

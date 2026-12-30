@@ -114,8 +114,8 @@ on a signal. Only the owner restarts, reverses or expands.
 **How to stop:**
 
 1. Quit the app on every device in a stage and take those devices offline. Keep the app installed:
-   removing it deletes local Drafts and the Outbox. On iPhone and iPad the saved sign-in stays in the
-   Keychain, and a build for another backend or Google client then opens with R1.
+   removing it deletes local Drafts and the Outbox. On iPhone and iPad the saved sign-in can stay in
+   the Keychain, and a build for another backend or Google client then opens with R1.
 2. Install no other build on any device, and check that automatic updates are still off.
 3. Run `gh workflow disable testflight.yml` to stop the nightly. Runs that already exist continue, also
    queued ones. List every unfinished run, cancel each TestFlight run and each Release run that can
