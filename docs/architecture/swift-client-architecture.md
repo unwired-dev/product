@@ -1505,9 +1505,10 @@ For IMAP, obtain an `AppleMessageSource` from the
 session for the assigned Profile. The [vault handle](../../native/private-inbox/Sources/PrivateInbox/IMAPMailboxAccess.swift)
 checks the account, device, connection incarnation, generation and Profile
 before and after the provider wait. The [existing transport](../../native/private-inbox/Sources/PrivateInbox/ImapMailbox.swift)
-checks the selected folder's UIDVALIDITY, the UID, advertised size, literal
-limit and actual bytes. Only the maintained bridge converts the result to
-base64. The engine rechecks the reference before parsing.
+checks the selected folder's UIDVALIDITY, the UID, literal limit and actual
+bytes, which may exceed the advertised size but not fall short of it. Only the
+maintained bridge converts the result to base64. The engine rechecks the
+reference before parsing.
 
 [MailContent](../../native/mail-client/Sources/MailContent/MIMEMessage.swift)
 walks slices of the original bytes. It refuses messages above 40 MiB, depth
@@ -2550,7 +2551,7 @@ notification service. Internal feature helpers need no protocol.
 
 For a [scoped IMAP read](#bounded-message-reads), `MIMEInput` holds the message
 reference and its original, untrusted bytes. Preserve the [native read checks](../../native/private-inbox/Sources/PrivateInbox/ImapMailbox.swift)
-on UIDVALIDITY, UID, advertised size and actual byte count. `AppleAdapters`
+on UIDVALIDITY, UID, advertised minimum size and actual byte count. `AppleAdapters`
 returns `MIMEInput` only if the bytes fit the 40 MiB limit. `MailEngine`
 rechecks the active scope and passes the input to `MailContent` for bounded
 parsing, as in the [maintained reader](../../packages/mail-core/src/imap-inbox.ts).
