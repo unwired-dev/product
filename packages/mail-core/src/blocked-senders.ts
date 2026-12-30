@@ -15,6 +15,7 @@ import {
   reportPreference,
 } from './draft-sync.ts';
 import { ownerOf } from './drafts.ts';
+import { decodePunycode } from './punycode.ts';
 
 // A dot-atom local part (RFC 5322, with RFC 6531's non-ASCII letters) and a domain of letter, digit
 // and hyphen labels ending in an alphabetic or IDNA top-level label: no empty, leading or trailing
@@ -112,65 +113,6 @@ export const addressesAtDomain = (
     Order.String,
   );
 
-// RFC 3492's Punycode parameters, for reading an `xn--` label.
-const base = 36;
-const tMin = 1;
-const tMax = 26;
-const maxCodePoint = 1_114_111;
-const adapt = (delta: number, points: number, first: boolean) => {
-  let scaled = first ? Math.floor(delta / 700) : Math.floor(delta / 2);
-  scaled += Math.floor(scaled / points);
-  let k = 0;
-  while (scaled > ((base - tMin) * tMax) / 2) {
-    scaled = Math.floor(scaled / (base - tMin));
-    k += base;
-  }
-  return k + Math.floor(((base - tMin + 1) * scaled) / (scaled + 38));
-};
-// A Punycode digit's value: a to z are 0 to 25, 0 to 9 are 26 to 35.
-const digit = (character: string) => {
-  const code = character.codePointAt(0) ?? 0;
-  if (code >= 97 && code <= 122) {
-    return code - 97;
-  }
-  return code >= 48 && code <= 57 ? code - 22 : base;
-};
-// The Unicode form of the Punycode after a label's `xn--`, or undefined when it does not decode.
-const decodeLabel = (input: string) => {
-  const delimiter = Math.max(0, input.lastIndexOf('-'));
-  const output = [...input]
-    .slice(0, delimiter)
-    .map((character) => character.codePointAt(0) ?? 0);
-  let code = 128;
-  let index = 0;
-  let bias = 72;
-  for (let at = delimiter > 0 ? delimiter + 1 : 0; at < input.length;) {
-    const old = index;
-    for (let k = base, weight = 1; ; k += base) {
-      const value = digit(input[at] ?? '');
-      at += 1;
-      if (value >= base || index >= 2 ** 31) {
-        return undefined;
-      }
-      index += value * weight;
-      const threshold = Math.min(tMax, Math.max(tMin, k - bias));
-      if (value < threshold) {
-        break;
-      }
-      weight *= base - threshold;
-    }
-    bias = adapt(index - old, output.length + 1, old === 0);
-    code += Math.floor(index / (output.length + 1));
-    index %= output.length + 1;
-    if (code > maxCodePoint) {
-      return undefined;
-    }
-    output.splice(index, 0, code);
-    index += 1;
-  }
-  return String.fromCodePoint(...output);
-};
-
 // The scripts lookalike names borrow Latin-looking letters from, by their blocks' first and last
 // characters.
 const lookalikeScripts = [
@@ -190,7 +132,7 @@ export const shownDomain = (domain: string) => {
   const labels = domain
     .split('.')
     .map((each) =>
-      each.startsWith('xn--') ? decodeLabel(each.slice(4)) : each,
+      each.startsWith('xn--') ? decodePunycode(each.slice(4)) : each,
     );
   if (labels.includes(undefined)) {
     return undefined;

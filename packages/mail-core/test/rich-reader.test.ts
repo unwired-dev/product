@@ -1885,6 +1885,26 @@ describe('link inspection', () => {
       'Read more',
       [linkWarnings.forwards],
     ],
+    [
+      'https://xn--bcher-kva.invalid/',
+      'bücher.invalid',
+      [linkWarnings.international],
+    ],
+    [
+      'https://bücher.invalid/',
+      'xn--bcher-kva.invalid',
+      [linkWarnings.international],
+    ],
+    [
+      'https://xn--bcher-kva.invalid/?u=https%3A%2F%2Fb%C3%BCcher.invalid%2F',
+      'Open',
+      [linkWarnings.international],
+    ],
+    [
+      'https://xn--99999999.invalid/',
+      'bücher.invalid',
+      [linkWarnings.text, linkWarnings.international],
+    ],
   ] as const)('inspects %s shown as %s', (href, text, reasons) => {
     expect.hasAssertions();
     expect(inspectLink(href, text)).toStrictEqual(reasons);

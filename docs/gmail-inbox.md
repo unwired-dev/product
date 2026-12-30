@@ -1530,7 +1530,9 @@ Both clients follow this rule and test it with the same
 [labels](../native/mail-client/Tests/Fixtures/link-labels.json).
 Bare domains with a punycode (`xn--`) final label also participate, including
 uppercase labels and the same port, path, query or fragment suffixes.
-Equivalent percent-encoded host spellings and IPv4/IPv6 spellings compare as the same host,
+Equivalent percent-encoded host spellings, IPv4/IPv6 spellings, and the readable and
+encoded forms of an international domain, such as "bücher.example" and
+"xn--bcher-kva.example", compare as the same host,
 both for displayed-address comparison and redirect-query warnings;
 the exact destination remains unchanged. Displayed addresses and redirect-query
 targets end their authority at a backslash, as WebKit does, and a target whose

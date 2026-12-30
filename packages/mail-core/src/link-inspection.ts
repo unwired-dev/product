@@ -1,6 +1,8 @@
 // Links a person may choose to open from a message, and the warnings shown before they do.
 // Inspection is local: no lookup, persistence or logging of the destination.
 
+import { decodePunycode } from './punycode.ts';
+
 const schemes = /^(?:https?:\/\/|mailto:|tel:)[^\s\p{Cc}]+$/iu;
 
 // A web address whose authority ends where both URL parsers end it: WebKit also ends it at a
@@ -19,6 +21,9 @@ interface ParsedAddress {
   readonly query: string;
 }
 
+// JavaScript lowercases a final Σ to ς, which is another letter in a domain.
+const lowercase = (host: string) => host.replaceAll('Σ', 'σ').toLowerCase();
+
 const parse = (address: string): ParsedAddress | undefined => {
   // Positional captures: Hermes leaves `groups` unset on some named-group results.
   const [, scheme, authority = '', , query = ''] =
@@ -33,9 +38,9 @@ const parse = (address: string): ParsedAddress | undefined => {
   if (hostPort.startsWith('[') && bracketed === null) {
     return undefined;
   }
-  const host = (bracketed?.[1] ?? hostPort.replace(/:\d*$/u, ''))
-    .toLowerCase()
-    .replace(/\.$/u, '');
+  const host = lowercase(
+    bracketed?.[1] ?? hostPort.replace(/:\d*$/u, ''),
+  ).replace(/\.$/u, '');
   return host === ''
     ? undefined
     : { scheme: scheme.toLowerCase(), credentials: at !== -1, host, query };
@@ -89,13 +94,25 @@ const labelAddresses = (text: string) => {
   // Invisible characters, such as soft hyphens and emoji variation selectors, do not divide the
   // address that a person reads. An emoji made from a digit or letter, "1️⃣" or "ℹ️", does. An
   // address with a scheme keeps its emoji, because a "#" in one can start the fragment, and its
-  // joiners, which Persian and Indic domains can contain.
+  // joiners, which Persian and Indic domains can contain. In any other address, a
+  // non-joiner between letters outside a to z makes another domain: U+3164, an invisible
+  // letter that domains ignore, takes its place until the label is divided.
   const label = text
-    .replaceAll(/(?![\u200C\u200D])\p{Cf}/gu, '')
+    .replaceAll(/(?![\u200C\u200D])\p{Cf}|\u3164/gu, '')
     .replaceAll(
-      /(?<full>https?:[/\\]{2}\S*)|(?<emoji>[\d#*]\uFE0F?\u20E3|\u2139\uFE0F)|\u200C|\u200D|[\uFE00-\uFE0F]/giu,
-      (_, full?: string, emoji?: string) =>
-        full ?? (emoji === undefined ? '' : '•'),
+      /(?<full>https?:[/\\]{2}\S*)|(?<emoji>[\d#*]\uFE0F?\u20E3|\u2139\uFE0F)|(?![a-z])\p{L}[\uFE00-\uFE0F]*\u200C(?=[\uFE00-\uFE0F]*(?![a-z])\p{L})|\u200C|\u200D|[\uFE00-\uFE0F]/giu,
+      (match, full?: string, emoji?: string) => {
+        if (emoji !== undefined) {
+          return '•';
+        }
+        // A non-joiner that makes another domain matches with the letter before it.
+        return (
+          full ??
+          (match.length > 1
+            ? match.replace(/[\uFE00-\uFE0F]*\u200C/u, '\u3164')
+            : '')
+        );
+      },
     )
     .trim();
   // Punctuation around an address, as in "(bank.zip)", is not another word.
@@ -116,7 +133,7 @@ const labelAddresses = (text: string) => {
       }
       return host === '' || wording(host, tail, alone)
         ? []
-        : [`https://${host}${tail}`];
+        : [`https://${host.replaceAll('\u3164', '\u200C')}${tail}`];
     },
   );
 };
@@ -213,14 +230,36 @@ const ipv6Key = (host: string) => {
     .join(':');
 };
 
+// What browsers map, ignore or refuse in a domain, so a label that encodes it is invalid: a mark
+// at the start, some characters, and a joiner that is not after a mark, as in Indic scripts, or a
+// non-joiner between Arabic letters.
+const neverEncoded =
+  /^\p{M}|(?![ßς\u200C\u200D])[\p{Changes_When_NFKC_Casefolded}\p{C}\p{Z}\u2FF0-\u2FFF\u3002\u31EF\uFFFC\uFFFD]|(?<!\p{M}|\p{Script=Arabic}(?=\u200C\p{M}*\p{Script=Arabic}))[\u200C\u200D]/u;
+
+// The readable form of an encoded international label (xn--). A malformed label stays as written,
+// so it equals no other host.
+const readableLabel = (label: string) => {
+  const readable = /^xn--[\da-z-]{1,59}$/u.test(label)
+    ? decodePunycode(label.slice(4))
+    : undefined;
+  return readable === undefined ||
+    !/[^\p{ASCII}]/u.test(readable) ||
+    neverEncoded.test(readable)
+    ? label
+    : lowercase(readable);
+};
+
 const comparisonHost = (host: string) => {
-  // Domain names ignore variation selectors, but not every invisible character.
-  const normalized = decoded(host)
-    .replaceAll(/[\uFE00-\uFE0F]/gu, '')
-    .toLowerCase()
+  // Domain names ignore variation selectors and U+3164, but not every invisible character.
+  const normalized = lowercase(
+    decoded(host).replaceAll(/[\uFE00-\uFE0F\u3164]/gu, ''),
+  )
+    .normalize('NFC')
     .replace(/\.$/u, '');
   const ip = ipv4Key(normalized) ?? ipv6Key(normalized);
-  return ip === undefined ? site(normalized) : `ip:${ip}`;
+  return ip === undefined
+    ? site(normalized.split('.').map(readableLabel).join('.'))
+    : `ip:${ip}`;
 };
 
 // Another host than the expected one, or a web address that parsers could read as another host,
