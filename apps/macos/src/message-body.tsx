@@ -1359,16 +1359,17 @@ export function MessageBody({
   const [reader] = useState(() => Symbol('message reader'));
   // An IMAP connection's copy names its mail server, not a provider.
   const imap = 'openFolder' in inbox;
+  const body = useSyncExternalStore(inbox.subscribe, () =>
+    inbox.messageBody(id, reader),
+  );
   const remoteImages = useRemoteImages({
     inbox,
     id,
     reader,
     connection,
+    ready: body?.kind === 'ready',
     current,
   });
-  const body = useSyncExternalStore(inbox.subscribe, () =>
-    inbox.messageBody(id, reader),
-  );
   const confirm = use(LinkConfirmationContext);
   // The message this reader shows, cleared as soon as it changes or closes, so input queued for a
   // previous message is recognized before any passive cleanup runs.

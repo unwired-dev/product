@@ -2485,25 +2485,28 @@ export function createInboxStore(
     }
   };
 
-  // A Microsoft draft can become another message under its ID. An open reader keeps the whole copy
-  // that it shows, as its downloads and its permission for remote images belong to that one. The
-  // next open shows the message.
-  const refreshed = (id: string, next: BodyDocument) => {
+  // A Microsoft draft can become another message under its ID. Its readers then close it, as its
+  // downloads and its permission for remote images belong to the draft, and offer Try Again.
+  const replaced = (id: string, next: BodyDocument) => {
     const open = documents.get(id);
-    if (provider !== 'microsoft-graph' || open === undefined) {
-      return next;
-    }
     if (
-      open.text !== next.text ||
-      open.html !== next.html ||
-      (open.headers !== undefined &&
-        !sameBody(next, { ...next, headers: open.headers }))
+      provider !== 'microsoft-graph' ||
+      open === undefined ||
+      sameBody(next, open)
     ) {
-      return open;
+      return false;
     }
     // A file replaced under the same name and size has the same descriptor.
     discardAttachments(id);
-    return next;
+    return (
+      open.text !== next.text ||
+      open.html !== next.html ||
+      !sameBody(next, {
+        ...next,
+        ...(open.headers && { headers: open.headers }),
+        ...(open.attachments && { attachments: open.attachments }),
+      })
+    );
   };
 
   const prepareReaders = (id: string, document: BodyDocument) => {
@@ -3195,13 +3198,13 @@ export function createInboxStore(
           if (owner !== reading || !readable(id) || endedReaders.has(id)) {
             return loadingBody;
           }
-          return {
-            kind: 'ready',
-            presentation: prepareReaders(
-              id,
-              refresh ? refreshed(id, document) : document,
-            ),
-          };
+          if (refresh && replaced(id, document)) {
+            const closed = bodyFailure('retry');
+            releaseBody(id);
+            setBody(id, closed);
+            return closed;
+          }
+          return { kind: 'ready', presentation: prepareReaders(id, document) };
         }),
         Effect.catchTags({
           GmailNotFound: () =>
@@ -3248,7 +3251,7 @@ export function createInboxStore(
                 endedReaders.delete(id);
                 releaseBody(id);
                 notify(state);
-              } else if (!refresh || next.kind === 'ready' || !bodies.has(id)) {
+              } else if (!refresh || next.kind === 'ready') {
                 setBody(id, next);
               }
             }
@@ -5310,12 +5313,9 @@ export function createInboxStore(
           readers.delete(id);
           attachments.discard(id);
           // The presentation ended: its image budget returns, and a later open reads the cache.
-          const loading = bodies.get(id)?.kind === 'loading';
-          if (loading || readingBodies.has(id)) {
+          if (bodies.get(id)?.kind === 'loading' || readingBodies.has(id)) {
             endedReaders.add(id);
-          }
-          // A reader opened during a refresh waits for it, as a draft can have been sent.
-          if (!loading) {
+          } else {
             releaseBody(id);
           }
         } else {

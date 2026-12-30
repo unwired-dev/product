@@ -1404,16 +1404,17 @@ export function GmailMessageBody({
   const provider = useProviderName();
   // oxlint-disable-next-line react/hook-use-state -- This immutable reader identity has no setter.
   const [reader] = useState(() => Symbol('message reader'));
+  const body = useSyncExternalStore(inbox.subscribe, () =>
+    inbox.messageBody(id, reader),
+  );
   const remoteImages = useRemoteImages({
     inbox,
     id,
     reader,
     connection,
+    ready: body?.kind === 'ready',
     current,
   });
-  const body = useSyncExternalStore(inbox.subscribe, () =>
-    inbox.messageBody(id, reader),
-  );
   useOffersPrint(body, current);
   const confirm = use(LinkConfirmationContext);
   // The message this reader shows, cleared as soon as it changes or closes, so input queued for a

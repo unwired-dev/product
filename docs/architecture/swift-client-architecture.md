@@ -1479,9 +1479,10 @@ If the sent text cannot be saved, an entry without a body replaces the draft's, 
 readable offline.
 Reading ahead asks again too. An answer without the files keeps a saved copy that has the same text,
 but drops a file list that Microsoft's `hasAttachments` contradicts, and the list of a draft's copy
-when the message has files, so Forward waits for the new one. An open Microsoft reader in a React
-Native app keeps the whole draft until the next open. A print or export ends when the draft that it
-shows gives way to other text or recipients.
+when the message has files, so Forward waits for the new one. When a React Native app finds, while it
+completes the images of an open Microsoft message, that its text, headers or files changed, every
+reader closes that body, with its downloads and its permission for remote images, and offers Try
+Again. A print or export ends, and a summary goes away, when another reader replaces that of a draft.
 
 For IMAP, obtain an `AppleMessageSource` from the
 session for the assigned Profile. The [vault handle](../../native/private-inbox/Sources/PrivateInbox/IMAPMailboxAccess.swift)

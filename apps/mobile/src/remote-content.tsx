@@ -55,18 +55,21 @@ function useRemoteContentPolicy(
   );
 }
 
-// Consent belongs to this mounted reader; queued measurements must still match its policy.
+// Consent belongs to this mounted reader until its body closes, as a sent draft can come back with
+// other images; queued measurements must still match its policy.
 export function useRemoteImages({
   inbox,
   id,
   reader,
   connection,
+  ready,
   current,
 }: {
   readonly inbox: Pick<GmailInbox, 'loadRemoteImages' | 'forgetRemoteImages'>;
   readonly id: string;
   readonly reader: symbol;
   readonly connection: string | undefined;
+  readonly ready: boolean;
   readonly current: () => boolean;
 }) {
   const policy = useRemoteContentPolicy(connection);
@@ -76,7 +79,7 @@ export function useRemoteImages({
   }>();
   if (
     consent !== undefined &&
-    (policy === 'never' || consent.inbox !== inbox)
+    (!ready || policy === 'never' || consent.inbox !== inbox)
   ) {
     setConsent(undefined);
   }

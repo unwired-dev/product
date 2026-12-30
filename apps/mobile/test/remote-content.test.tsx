@@ -6,7 +6,13 @@ import { createInboxStore } from '@private-email/mail-core/inbox-store';
 import { createRemoteContentSettings } from '@private-email/mail-core/remote-content';
 import { createSyntheticGmail } from '@private-email/mail-core/testing/gmail-mailbox';
 import { createSyntheticImap } from '@private-email/mail-core/testing/imap-mailbox';
-import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+} from '@testing-library/react-native';
 import * as Schema from 'effect/Schema';
 import {
   AccessibilityInfo,
@@ -22,6 +28,7 @@ import { setFitWideMessages, setMessageZoom } from '../src/reading.ts';
 import {
   RemoteContentContext,
   RemoteContentSettings,
+  useRemoteImages,
 } from '../src/remote-content.tsx';
 import { settingsButton } from '../src/settings.tsx';
 
@@ -228,6 +235,34 @@ describe('remote message content in the reader', () => {
     } finally {
       await app.unmount();
     }
+  });
+
+  it('requires Load Images again after the body closed and another one came', async () => {
+    expect.hasAssertions();
+    const inbox = {
+      loadRemoteImages: async () => undefined,
+      forgetRemoteImages: () => undefined,
+    };
+    const reader = Symbol('reader');
+    const images = await renderHook(
+      ({ ready }: { ready: boolean }) =>
+        useRemoteImages({
+          inbox,
+          id: 'draft',
+          reader,
+          connection: undefined,
+          ready,
+          current: () => true,
+        }),
+      { initialProps: { ready: true } },
+    );
+    await act(() => {
+      images.result.current.handleLoadImages?.();
+    });
+    expect(images.result.current.handleLoadImages).toBeUndefined();
+    await images.rerender({ ready: false });
+    await images.rerender({ ready: true });
+    expect(images.result.current.handleLoadImages).toBeDefined();
   });
 
   it('requires Load Images again after another Inbox shows the same Gmail ID', async () => {

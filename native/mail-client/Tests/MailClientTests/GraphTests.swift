@@ -1003,7 +1003,8 @@
     #expect((open.body?.rich != nil) == (send != "sendAttached"))
   }
 
-  // #4732: a retry can end during an export, which must not then hand over the text of a draft.
+  // #4732: a retry can end during an export, which must not then hand over a draft. Its images and
+  // recipients can differ under the same text.
   @Test(.hangLimit, arguments: ["send", "sendAttached"]) @MainActor
   func anExportEndsWhenItsDraftWasSent(send: String) async throws {
     let store = try Outlook()
@@ -1026,8 +1027,51 @@
       save: { _, _, present in try await present(URL(filePath: "/synthetic.pdf")) },
       present: { _ in true })
     let saved = try await MessageOutput().present(pdf, reader: draft, plainTextOnly: false) { true }
-    #expect(saved == (send == "sendAttached"))
+    #expect(!saved)
   }
+
+  #if os(macOS)
+    // #4732: the same for a page that the Mac prints, and for a summary beside the message.
+    @Test(.hangLimit) @MainActor func aSentDraftTakesItsPageAndSummaryAway() async throws {
+      let store = try Outlook(
+        scope: MailboxScope(
+          account: "account", connection: "assisted", epoch: "1", generation: "1",
+          profile: "personal"
+        ))
+      defer { Task { await store.close() } }
+      try await store.command("unsent")
+      let worker = MailboxWorker(mailbox: store, profile: "personal")
+      try await worker.refresh(allowBackfill: { false })
+      let fixture = AssistanceFixture()
+      fixture.allowed = ["personal"]
+      let home = InboxConnection(
+        address: "home@example.org", worker: worker, assistance: fixture.settings
+      ) {}
+      let inbox = try #require(MacInbox(profile: "personal", connections: [home]))
+      inbox.transfer = { NoImages() }
+      let model = inbox.model
+      let observing = Task { await inbox.observe() }
+      defer { observing.cancel() }
+      try await waitUntil { model.snapshot?.rows.isEmpty == false }
+      try await store.command("denyFiles")
+      let row = try #require(model.snapshot?.rows.first { $0.message.subject == "Unsent" })
+      model.select(row.id)
+      let open = try #require(model.open)
+      try await waitUntil { open.presentation != nil }
+      await open.reading?.value
+      let session = try #require(model.assistance)
+      model.assist(message: row.message.id)
+      await session.task?.value
+      #expect(session.state != .idle)
+      let page = try #require(inbox.printPage)
+      #expect(page.1.contains("Unsent text") && page.isCurrent())
+      try await store.command("send")
+      model.loadAttachments(of: open)
+      try await waitUntil { !open.loadingAttachments }
+      #expect(open.body?.plainText == "Sent text" && !page.isCurrent() && session.state == .idle)
+      #expect(inbox.printPage?.isCurrent() == true)
+    }
+  #endif
 
   @Test(.hangLimit, arguments: ["sendEmpty", "sendFile"])
   func aDraftSentEmptyDoesNotOpenWithItsOldText(send: String) async throws {

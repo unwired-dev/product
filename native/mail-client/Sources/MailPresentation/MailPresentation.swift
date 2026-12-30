@@ -326,6 +326,11 @@ import Observation
 
   /// Dismiss and Cancel forget the request and its preview.
   func dismissAssistance() { assistance?.cancel() }
+
+  /// A summary of a draft says nothing about the message that it became.
+  private func dismissAssistance(for message: ThreadMessage, after body: ReaderBody) {
+    if message === open, message.full?.yields(to: body) == true { dismissAssistance() }
+  }
   /// Shows Try Again when the window cannot read what its view needs.
   func markUnavailable(_ value: Bool = true) { unavailable = value }
 
@@ -778,6 +783,7 @@ import Observation
               self?.load(message)
               return
             }
+            self?.dismissAssistance(for: message, after: result.body)
             message.show(result.body, within: images)
           }
           message.present(result)
@@ -802,6 +808,7 @@ import Observation
             self?.load(message)
             return
           }
+          self?.dismissAssistance(for: message, after: result.body)
           message.show(result.body, within: images)
           message.attachmentFailure = result.listFailure
           message.loadingAttachments = false

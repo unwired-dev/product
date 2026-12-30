@@ -17,6 +17,7 @@ import type { BodyDocument, BodySpan } from './message-body.ts';
 import type { MailboxConnection } from './registration-snapshot.ts';
 import type { Asset, Block, SemanticDocument } from './semantic-document.ts';
 
+import { sameAttachment } from './attachment-downloads.ts';
 import {
   draftOf,
   isEmptyDraft,
@@ -411,7 +412,16 @@ export async function forwardedAttachments(
     reading();
   }
   // A download already running when Forward was chosen is awaited rather than started again.
-  const fetch = async (locator: string, progress?: DownloadProgress) => {
+  // A Microsoft draft that was sent meanwhile can have another file in the same place.
+  const fetch = async (
+    file: (typeof listed)[number],
+    progress?: DownloadProgress,
+  ) => {
+    const { locator } = file;
+    const current = inbox.messageAttachments(id) ?? [];
+    if (!current.some((each) => sameAttachment(each, file))) {
+      return undefined;
+    }
     try {
       await inbox.downloadAttachment(id, locator, { progress });
     } catch {
@@ -421,7 +431,7 @@ export async function forwardedAttachments(
   };
   // Each file's first download, run once; `start` false gives the file up without downloading it.
   const firsts = new Map(
-    downloadable.map(({ locator }) => {
+    downloadable.map((file) => {
       let pending = true;
       const first = (start: boolean, progress?: DownloadProgress) => {
         if (!pending) {
@@ -432,9 +442,9 @@ export async function forwardedAttachments(
           settle();
           return undefined;
         }
-        return fetch(locator, progress).finally(settle);
+        return fetch(file, progress).finally(settle);
       };
-      return [locator, first] as const;
+      return [file.locator, first] as const;
     }),
   );
   // Without Try Again the Draft store cannot download, so every download finishes first.

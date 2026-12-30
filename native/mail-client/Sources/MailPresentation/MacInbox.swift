@@ -751,9 +751,14 @@
       return MacMessageSource(id: id, message: message, worker: worker, catalog: catalog)
     }
 
-    public var printPage: (MailboxProjection.ID, String)? {
+    /// The page of the open message, and whether it can still be handed over.
+    public var printPage: (MailboxProjection.ID, String, isCurrent: @MainActor () -> Bool)? {
       guard let row = model.selected, let body = model.body else { return nil }
-      return (row.id, MessageReader.printPage(row.message, body: body))
+      let reader = model.presentation
+      return (
+        row.id, MessageReader.printPage(row.message, body: body),
+        { [model] in reader?.keepsBody ?? (model.presentation == nil) }
+      )
     }
 
     public func view<Document: View>(

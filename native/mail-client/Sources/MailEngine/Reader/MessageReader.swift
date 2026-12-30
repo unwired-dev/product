@@ -135,12 +135,11 @@ public actor MessageReader {
     invitation != nil && current.invitation == invitation
   }
 
-  /// Whether the message still shows what this reader does, and not what became of a draft.
+  /// Whether a print or export of this reader can go on. What replaced one that can be a draft's
+  /// may be the sent message, with other images or recipients under the same text.
   package nonisolated var keepsBody: Bool {
-    let shown = current.body
-    return !body.yields(to: shown)
-      || body.source == shown.source && body.recipients?.to == shown.recipients?.to
-        && body.recipients?.cc == shown.recipients?.cc
+    let shown = current
+    return shown === self || !body.yields(to: shown.body)
   }
 
   /// `next` acts for the message from now on. What this reader still does, such as sending a
