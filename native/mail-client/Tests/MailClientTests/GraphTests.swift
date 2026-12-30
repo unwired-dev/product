@@ -838,6 +838,55 @@
     }
   }
 
+  // #4732: the React Native apps can list an inline image that the text does not show. It is no file,
+  // so such a list does not stand for the files that the sent message has.
+  @Test(.hangLimit) func anInlineImageOfADraftIsNotAFileOfTheSentMessage() async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    try await store.command("unsentPlain")
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let row = try #require(try await snapshot(inbox).rows.first { $0.message.subject == "Unsent" })
+    let older = CachedBody(
+      version: 2, id: row.message.id, text: "Unsent text", html: nil, excluded: nil,
+      attachments: [.init(locator: "0.0.2", name: "logo", mimeType: "image/png", size: 3)])
+    try await store.cache(
+      String(decoding: JSONEncoder().encode(older), as: UTF8.self), id: row.message.id,
+      protectedIDs: [], revision: store.read().revision)
+    try await store.command("sendAttached")
+    try await store.command("denyFiles")
+    #expect(try await worker.reader(row, in: inbox).plainText == "Unsent text")
+    await store.offline()
+    let offline = try await worker.presentation(row, in: inbox) { NoImages() }
+    #expect(offline.body.plainText == "Unsent text" && offline.attachmentListFailure != nil)
+  }
+
+  // #4732: a draft that shows only an image does not stay on the screen beside the headers of the
+  // message that was sent. Nil is a copy that does not say whether it was a draft's.
+  @Test(
+    .hangLimit, arguments: [true, nil],
+    [#"<img src="https://images.example/draft.png">"#, #"<img src="cid:picture">"#])
+  func aRetryDropsTheImageOfASentDraft(draft: Bool?, html: String) async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    try await store.command("picture")
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let row = try #require(try await snapshot(inbox).rows.first { $0.message.subject == "Picture" })
+    let shown = try await CachedBody(
+      version: 2, id: row.message.id, text: nil, html: html, excluded: nil,
+      images: .init(admitted: [
+        .init(contentId: "picture", mimeType: "image/png", data: png, width: 2, height: 2)
+      ]), draft: draft
+    ).presentation().body
+    await store.raceRead("/attachments?") { throw MailboxFailure.unavailable }
+    let reader = try await worker.presentation(row, in: inbox, keeping: shown) { NoImages() }
+    #expect(reader.body.isEmpty || reader.messageID == nil && reader.correspondence == nil)
+    #expect(reader.body.isEmpty == (draft == true || !html.contains("cid")))
+  }
+
   // #4732: the text of a draft gives way when the message was sent empty, also without a saved copy,
   // and when a file that it has now does not load.
   @Test(.hangLimit, arguments: [true, nil], ["sendEmpty", "sendFile"])

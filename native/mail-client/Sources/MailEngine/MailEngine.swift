@@ -29,6 +29,11 @@ struct CachedBody: Codable {
   /// client that shares this copy reads the message again.
   var listed: [ReceivedAttachment]?
   var files: [ReceivedAttachment]? { attachments ?? listed }
+  /// The files of a Microsoft message. The React Native apps also list inline images that the text
+  /// does not show, below "0.0".
+  static func ordinary(_ files: [ReceivedAttachment]?) -> [ReceivedAttachment]? {
+    files?.filter { !$0.locator.hasPrefix("0.0.") }
+  }
   /// The files of an earlier copy, while the message has files that cannot be listed. No reader
   /// shows them. A later read that lists its files adds those that it missed.
   var unconfirmed: [ReceivedAttachment]?
@@ -142,7 +147,8 @@ struct BodyAdmission: Sendable {
             // A draft's files change under the same text, so nothing of it goes beside this body,
             // and an offline Forward must not trust its list.
             let sent = saved.draft == true && !draft
-            guard let files, files == saved.files?.isEmpty || files && sent else { return true }
+            let empty = CachedBody.ordinary(saved.files)?.isEmpty
+            guard let files, files == empty || files && sent else { return true }
           }
         }
       } else if !whole {
@@ -220,6 +226,13 @@ extension ReaderBody {
   }
   /// Whether Microsoft can have changed this text since, as it was a draft's or does not say.
   package func yields(to next: ReaderBody) -> Bool { next.isDraft != nil && isDraft != false }
+  /// Whether both show the same text, links and images, which can have other sizes.
+  fileprivate func shows(_ other: ReaderBody) -> Bool {
+    plainText == other.plainText && rich?.text == other.rich?.text
+      && rich?.links.map(\.href) == other.rich?.links.map(\.href)
+      && rich?.remoteImages == other.rich?.remoteImages
+      && rich?.inlineImages.keys == other.rich?.inlineImages.keys
+  }
   /// Whether the reader that shows this text stays when a retry could still not list the files.
   package func outlasts(_ next: ReaderBody) -> Bool {
     !yields(to: next) && (!isEmpty || next.isEmpty)
@@ -429,9 +442,8 @@ extension MailboxWorker {
     let access = try await bodyAccess(row, in: inbox)
     // Older v2 descriptors have only the MIME path. Refresh them before
     // offering a download so a replacement at that path cannot be opened.
-    // The React Native apps also list inline images that the text does not show, below "0.0".
     let verified = [cached?.attachments, cached?.listed].map { listed in
-      let files = listed?.filter { !$0.locator.hasPrefix("0.0.") }
+      let files = CachedBody.ordinary(listed)
       return files?.allSatisfy { GraphReader.valid($0.providerID ?? "") } == true ? files : nil
     }
     let identified = verified[0] != nil && verified[0]?.count == cached?.attachments?.count
@@ -456,17 +468,21 @@ extension MailboxWorker {
     /// Microsoft answered, but the text that it named instead of a draft's could not be shown.
     struct Outdated: Error { let failure: MailboxFailure }
     // What the answer to a retry says when it has nothing to show. The text on the screen stays with
-    // the files that it named, but a draft's text goes when the message no longer has any.
+    // the files that it named, but what can be a draft's goes when the message shows another
+    // document. Images can change in the same one, so a sent draft goes too, and a text that does
+    // not say whether it was a draft's gets no headers of the sent message.
     func retried(after failure: MailboxFailure) async throws -> ReaderContent? {
       guard let text, !text.isEmpty, let answer = answer.withLock({ $0 }) else { return nil }
       let current = try await answer.presentation(placeholders: true).body
       var nothing = ReaderBody(plainText: "", rich: nil)
-      if current.isEmpty || text.hasText && !current.hasText { nothing.isDraft = answer.draft }
+      if !text.shows(current) || text.isDraft == true && answer.draft == false {
+        nothing.isDraft = answer.draft
+      }
       let yields = text.yields(to: nothing)
       guard yields || answer.files != nil else { return nil }
       return (
         nothing, answer.files, failure, yields ? answer.calendar : answer.calendar ?? shown,
-        answer.headers
+        yields || text.isDraft == false ? answer.headers : nil
       )
     }
     do {

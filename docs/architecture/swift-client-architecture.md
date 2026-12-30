@@ -1459,7 +1459,9 @@ replaces an earlier one, because a draft can lose files before it is sent. For t
 when Graph cannot list the files, the saved list counts as known only if its copy is not of a draft. A retry does not read the copy of
 a draft at all. When a React Native app completes an Outlook copy, it reads the whole message again
 and keeps nothing of the copy. The Swift reader adds at most the list of files to a copy that does
-not say whether it is a draft's, and nothing to one that is. So nothing of a draft goes beside the
+not say whether it is a draft's, and nothing to one that is. A Try Again that brings nothing to show
+drops the text of a sent draft from the screen. A copy that does not say stays only if it shows the
+same, without the headers of the sent message. So nothing of a draft goes beside the
 sent message's recipients. A saved copy opens
 with any number of files, because a list of either app, or both together, can pass the 500 of
 one read. Gmail quota responses during an open or download pause background work
