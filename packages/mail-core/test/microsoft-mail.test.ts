@@ -1169,20 +1169,29 @@ describe('reading Microsoft mail through Graph', () => {
 
   it.each([
     {
-      sent: 'the same file',
+      sent: 'a file of the same name',
       name: 'notes.txt',
+      downloaded: 1,
       body: 'ready',
-      file: 'received',
+      added: 'received',
     },
     {
       sent: 'another file',
       name: 'private.txt',
+      downloaded: 1,
       body: 'unavailable',
-      file: 'unavailable',
+      added: 'received',
+    },
+    {
+      sent: 'another file before a download',
+      name: 'private.txt',
+      downloaded: 0,
+      body: 'unavailable',
+      added: 'unavailable',
     },
   ])(
-    'keeps no download of a draft sent with $sent and the same text',
-    async ({ name, body, file }) => {
+    'forwards no other file of a draft sent with $sent, and keeps no download',
+    async ({ name, downloaded, body, added }) => {
       expect.hasAssertions();
       const graph = createSyntheticGraph();
       const notes = { name: 'notes.txt', contentType: 'text/plain' };
@@ -1217,11 +1226,11 @@ describe('reading Microsoft mail through Graph', () => {
       const close = inbox.retainMessage(id);
       await inbox.readMessage(id);
       answer = () => undefined;
-      await inbox.downloadAttachment(
-        id,
-        inbox.messageAttachments(id)![0]!.locator,
-      );
-      expect(inbox.messageAttachments(id)?.[0]?.state.kind).toBe('downloaded');
+      const files = inbox.messageAttachments(id)!.slice(0, downloaded);
+      for (const { locator } of files) {
+        await inbox.downloadAttachment(id, locator);
+      }
+      expect(graph.savedFiles.size).toBe(downloaded);
       const forward = await forwardedAttachments(inbox, {
         mailbox: 'mailbox',
         id,
@@ -1236,8 +1245,13 @@ describe('reading Microsoft mail through Graph', () => {
         { name, state: { kind: 'available' } },
       ]);
       const imported = await forward.files[0]!.download!();
-      expect(imported.source.kind).toBe(file);
+      expect(imported.source.kind).toBe(added);
+      expect(
+        [...graph.savedFiles.values()].map((file) => [...file.bytes]),
+      ).toStrictEqual(files.map(() => [65]));
+      imported.release();
       forward.release();
+      expect(graph.savedFiles.size).toBe(0);
       close();
       inbox.forget();
     },

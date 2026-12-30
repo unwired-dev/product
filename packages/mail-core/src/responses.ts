@@ -411,7 +411,6 @@ export async function forwardedAttachments(
   if (left === 0) {
     reading();
   }
-  // A download already running when Forward was chosen is awaited rather than started again.
   // A Microsoft draft that was sent meanwhile can have another file in the same place.
   const fetch = async (
     file: (typeof listed)[number],
@@ -432,6 +431,11 @@ export async function forwardedAttachments(
   // Each file's first download, run once; `start` false gives the file up without downloading it.
   const firsts = new Map(
     downloadable.map((file) => {
+      // A file downloaded or on its way when Forward was chosen is the one to add, whatever the
+      // message lists later.
+      const own = ['downloaded', 'downloading'].includes(file.state.kind)
+        ? fetch(file)
+        : undefined;
       let pending = true;
       const first = (start: boolean, progress?: DownloadProgress) => {
         if (!pending) {
@@ -439,10 +443,14 @@ export async function forwardedAttachments(
         }
         pending = false;
         if (!start) {
+          void (async () => {
+            const held = await own;
+            held?.release();
+          })();
           settle();
           return undefined;
         }
-        return fetch(file, progress).finally(settle);
+        return (own ?? fetch(file, progress)).finally(settle);
       };
       return [file.locator, first] as const;
     }),
