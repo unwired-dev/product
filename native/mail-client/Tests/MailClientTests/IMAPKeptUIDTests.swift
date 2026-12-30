@@ -15,6 +15,8 @@ private actor KeptUIDServer: IMAPTransport, GmailHistoryStore {
   let names: Bool
   // Messages that a folder counts but never lists.
   let unlisted: Int
+  // How many messages a page of history lists. The vault lists 500.
+  let limit: Int
   private var folders: [String: Set<UInt32>]
   private var next: UInt32
   private(set) var pages = 0
@@ -31,10 +33,11 @@ private actor KeptUIDServer: IMAPTransport, GmailHistoryStore {
   private var saved: (revision: Int, document: String?) = (0, nil)
   private var files = [String: String]()
 
-  init(_ folders: [String: Set<UInt32>], names: Bool = true, unlisted: Int = 0) {
+  init(_ folders: [String: Set<UInt32>], names: Bool = true, unlisted: Int = 0, limit: Int = 100) {
     self.folders = folders
     self.names = names
     self.unlisted = unlisted
+    self.limit = limit
     next = (folders.values.joined().max() ?? 0) + 1
   }
 
@@ -134,10 +137,10 @@ private actor KeptUIDServer: IMAPTransport, GmailHistoryStore {
         }
       }
       let held = folders[folder] ?? []
-      let found = held.filter { $0 >= above && $0 < below ?? next }.sorted().suffix(100)
+      let found = held.filter { $0 >= above && $0 < below ?? next }.sorted().suffix(limit)
       return try json([
         "uidValidity": 7, "uidNext": next, "total": held.count + unlisted,
-        "messages": rows(found), "below": found.count == 100 ? found.first ?? above : above,
+        "messages": rows(found), "below": found.count == limit ? found.first ?? above : above,
         "present": known.filter(held.contains),
       ])
     default: throw MailboxFailure.unavailable
@@ -415,8 +418,9 @@ private func imapReadsAFolderAgainAfterItsFirstPageFailsToOpen(failures: Int) as
   #expect(try await worker.uids(.unified(.archive), in: inbox, pages: .max) == Array(1...450))
 }
 
-@Test private func imapKeepsTheNewestMailFirstAfterItReadsTheFolderAgain() async throws {
-  let server = KeptUIDServer(["INBOX": [1001], "Archive": Set(501...599)])
+@Test(arguments: [100, 500])
+private func imapKeepsTheNewestMailFirstAfterItReadsTheFolderAgain(limit: Int) async throws {
+  let server = KeptUIDServer(["INBOX": [1001], "Archive": Set(501...599)], limit: limit)
   let worker = MailboxWorker(mailbox: server, profile: "personal")
   try await worker.refresh()
   let inbox = try await worker.open(profile: "personal")
@@ -424,9 +428,8 @@ private func imapReadsAFolderAgainAfterItsFirstPageFailsToOpen(failures: Int) as
     await server.move(uid, from: "Elsewhere", to: "Archive")
   }
   try await worker.refresh()
-  // It read 1000 before the older ones.
   #expect(try await worker.uids(.unified(.archive), in: inbox).last == 1000)
   #expect(
-    try await worker.uids(.unified(.archive), in: inbox, pages: 2).suffix(100)
+    try await worker.uids(.unified(.archive), in: inbox, pages: 2)
       == Array(501...599) + [1000])
 }

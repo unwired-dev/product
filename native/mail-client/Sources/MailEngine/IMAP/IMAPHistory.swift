@@ -368,13 +368,16 @@ extension IMAPReader {
       let added = Set(rows.map(\.uid))
       history.missed?.removeAll { added.contains($0.uid) }
       if !rows.isEmpty {
-        let segment = try IMAPState.History.segment(rows, files: &files)
-        // A list loads the first segment first, and what was missing can be the newest mail.
-        let place =
+        // A list loads the first segment first, so mail that a reread found goes between them by date.
+        let end = history.segments.endIndex
+        let places = Dictionary(grouping: rows) { row in
           history.rereading == nil
-          ? nil
-          : history.segments.firstIndex { ($0.newest ?? "") < segment.newest ?? "" }
-        history.segments.insert(segment, at: place ?? history.segments.endIndex)
+            ? end : history.segments.firstIndex { ($0.newest ?? "") < row.receivedAt } ?? end
+        }
+        for (place, rows) in places.sorted(by: { $0.key > $1.key }) {
+          history.segments.insert(
+            try IMAPState.History.segment(rows, files: &files), at: place)
+        }
         if rows.first?.recipients != nil { history.addressed = true }
       }
       let below = max(history.above, page.below)
