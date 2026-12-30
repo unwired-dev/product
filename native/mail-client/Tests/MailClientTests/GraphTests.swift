@@ -117,6 +117,10 @@
                  {name:'List-Unsubscribe',value:'<mailto:unsubscribe@example.org>'}]})
               graph.deliver({subject:'Transient',folder:'archive'})
             }
+            if (command === 'picture') graph.deliver({subject:'Picture',
+              body:{contentType:'html',content:'<img src="cid:picture">'},
+              attachments:[{name:'photo.png',contentType:'image/png',isInline:true,
+                contentId:'picture',bytes:[1]}]})
             if (command === 'huge') graph.deliver({subject:'Huge',
               body:{contentType:'text',content:'x'.repeat(256 * 1024 + 1)}})
             if (command === 'expire') {graph.expireDelta(); graph.deliver({subject:'Arrival'})}
@@ -661,6 +665,31 @@
     // The next open still reads what did not load.
     let whole = try await worker.presentation(row, in: inbox) { NoImages() }
     #expect(whole.body.rich?.inlineImages[0] != nil && whole.invitation?.uid == "project")
+  }
+
+  // #4732: the same for a message that shows nothing but the image of its saved copy.
+  @Test(.hangLimit) func graphKeepsThatAPictureHasNoFiles() async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    try await store.command("picture")
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let row = try #require(try await snapshot(inbox).rows.first { $0.message.subject == "Picture" })
+    let id = row.message.id
+    let older = CachedBody(
+      version: 2, id: id, text: nil, html: #"<img src="cid:picture">"#, excluded: nil,
+      images: .init(admitted: [
+        .init(contentId: "picture", mimeType: "image/png", data: png, width: 2, height: 2)
+      ]), attachments: nil, headers: nil)
+    try await store.cache(
+      String(decoding: JSONEncoder().encode(older), as: UTF8.self), id: id, protectedIDs: [],
+      revision: store.read().revision)
+    for failing in ["/attachments?", "id,body"] {
+      await store.raceRead(failing) { throw MailboxFailure.unavailable }
+      let reader = try await worker.presentation(row, in: inbox) { NoImages() }
+      #expect(reader.body.rich?.inlineImages[0] != nil && reader.attachmentListFailure == nil)
+    }
   }
 
   // #4732: another client can save an empty list beside the invitation of an inline file, so a

@@ -7,6 +7,8 @@ public struct ReaderBody: Sendable {
 
   /// Whether the plain text only describes images, whose layout the reader refused.
   package var onlyDescribes = false
+  /// Whether the plain text is on the screen, because the document could not be shown.
+  package var showsPlain = false
 
   public struct Rich: Sendable {
     public let document: String

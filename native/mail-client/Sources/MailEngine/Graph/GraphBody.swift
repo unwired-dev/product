@@ -203,13 +203,12 @@ extension GraphReader {
       images.isEmpty
       ? fallback : try await readerBody(html: html, text: text) { images[$0] }
     let attachments = metadata.filter { $0.isInline != true }.enumerated().map { $1.descriptor($0) }
-    guard !rendered.plainText.isEmpty || rendered.rich != nil || !attachments.isEmpty else {
-      throw failure ?? MailboxFailure.unavailable
-    }
+    let shows = !rendered.isEmpty || !attachments.isEmpty
+    guard shows || listed else { throw failure ?? MailboxFailure.unavailable }
     // Another window can finish at the same mailbox revision. Only publish complete reads, and a
     // list that the saved copy lacks.
     if let admission, let store = transport as? any WritableBodyStore {
-      if failure == nil, !calendarFailed {
+      if shows, failure == nil, !calendarFailed {
         let cached = CachedBody(
           version: 2, id: id, text: text, html: html, excluded: nil,
           images: resolved, attachments: attachments, calendar: calendar, headers: headers)

@@ -736,7 +736,8 @@ import Observation
         self?.readNext()
       }
       do {
-        let kept = rereads && message.full?.isEmpty == false ? message.full : nil
+        var kept = rereads && message.full?.isEmpty == false ? message.full : nil
+        kept?.showsPlain = message.fallback
         if let transfer = self?.transfer {
           let followed = rereads ? nil : previous
           let actions = self?.readiesResponses == true

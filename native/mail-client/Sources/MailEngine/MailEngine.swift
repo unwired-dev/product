@@ -133,7 +133,8 @@ extension ReaderBody {
   /// not fit. A plain alternative that shows in their place counts as text, their descriptions do
   /// not.
   func stays(insteadOf next: ReaderBody, listed: Bool) -> Bool {
-    !listed || next.isEmpty || hasText && !next.hasText
+    !listed || next.isEmpty
+      || (hasText || showsPlain && hasVisibleText(plainText)) && !next.hasText
   }
   private var hasText: Bool { !preview.isEmpty && !onlyDescribes || plainStandsIn }
   package var isEmpty: Bool { rich == nil && plainText.isEmpty }
@@ -359,6 +360,11 @@ extension MailboxWorker {
       }
       guard try await !bodyAccess(row, in: inbox).cacheOnly else {
         throw MailboxFailure.invalidated
+      }
+      // The list is known, but only the saved copy has something to show.
+      if result.0.isEmpty, result.1?.isEmpty != false {
+        guard let fallback, readable else { throw result.2 ?? .unavailable }
+        return (fallback, result.1, result.2, result.3 ?? calendar, result.4)
       }
       return result
     } catch let failure as MailboxFailure

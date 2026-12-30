@@ -563,6 +563,41 @@ func aRetryNeverShowsLessText(brings: String, actions: Bool) async throws {
   #expect(await worker.readerPreview("1") == "Hi")
 }
 
+// #4732: the reader shows the plain alternative when a document cannot be shown. An answer with the
+// same document and the files, but without that text, does not replace it.
+@Test(.hangLimit) @MainActor func aRetryKeepsThePlainTextOfADocumentThatFailed() async throws {
+  let store = Gmail(count: 1)
+  let worker = await store.worker()
+  try await worker.refresh()
+  let html = Data(#"<img src="https://images.example/a">"#.utf8)
+  func message(text: String, file: String) -> String {
+    """
+    {"id":"1","threadId":"1","payload":{"mimeType":"multipart/mixed","parts":[
+      {"mimeType":"text/plain"\(text)},
+      {"mimeType":"text/html","body":{"size":\(html.count),"data":"\(html.base64EncodedString())"}},
+      {"mimeType":"application/pdf","filename":"plan.pdf"\(file)}
+    ]}}
+    """
+  }
+  await store.supplyMessage(message(text: #","body":{"size":2,"data":"SGk"}"#, file: ""))
+  let model = InboxModel(workers: [worker])
+  let observing = Task { await model.observe(profile: "personal", query: "") }
+  defer { observing.cancel() }
+  try await waitUntil { model.snapshot?.rows.isEmpty == false }
+  model.select(model.snapshot?.rows.first?.id)
+  let open = try #require(model.open)
+  try await waitUntil { open.body != nil }
+  await open.reading?.value
+  #expect(model.attachmentFailure(of: open) == .unavailable && open.body?.rich != nil)
+  open.fallback = true
+  await store.evictBody("1")
+  await store.supplyMessage(
+    message(text: "", file: #","body":{"size":3,"attachmentId":"plan"}"#))
+  model.loadAttachments(of: open)
+  try await waitUntil { !open.loadingAttachments }
+  #expect(open.body?.plainText == "Hi" && model.attachmentFailure(of: open) == nil)
+}
+
 // #4732: when no image fits, a message with only images shows its plain alternative. An answer
 // without that one does not replace it.
 @Test func aPlainAlternativeInPlaceOfImagesCountsAsText() {
