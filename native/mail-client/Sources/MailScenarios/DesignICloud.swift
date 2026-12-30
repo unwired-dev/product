@@ -123,7 +123,7 @@ public actor DesignICloud: IMAPTransport, GmailHistoryStore, IMAPBodyStore, Mess
 
   public func read(_ message: IMAPMessageID) throws(MailboxFailure) -> MIMEInput {
     guard message.scope == scope,
-      let row = inbox.first(where: { $0["uid"] as? Int == Int(message.uid) }),
+      let row = rows(message.folder).first(where: { $0["uid"] as? Int == Int(message.uid) }),
       let id = row["messageId"] as? String, let subject = row["subject"] as? String
     else { throw .unavailable }
     let bytes = Data(
