@@ -130,11 +130,12 @@ struct BodyAdmission: Sendable {
 extension ReaderBody {
   /// Whether this text, on the screen while missing files are asked for again, stays instead of
   /// the one that came: without the files, or when that one is empty or has only images, which may
-  /// not fit. A plain alternative shows in their place, so it counts as text on both sides.
+  /// not fit. A plain alternative that shows in their place counts as text, their descriptions do
+  /// not.
   func stays(insteadOf next: ReaderBody, listed: Bool) -> Bool {
     !listed || next.isEmpty || hasText && !next.hasText
   }
-  private var hasText: Bool { !preview.isEmpty || hasVisibleText(plainText) }
+  private var hasText: Bool { !preview.isEmpty || plainStandsIn }
   package var isEmpty: Bool { rich == nil && plainText.isEmpty }
 
   func naming(_ headers: ActionHeaders?) -> ReaderBody {
@@ -330,10 +331,12 @@ extension MailboxWorker {
     let access = try await bodyAccess(row, in: inbox)
     // Older v2 descriptors have only the MIME path. Refresh them before
     // offering a download so a replacement at that path cannot be opened.
-    let verified = [cached?.attachments, cached?.listed].map { files in
-      files?.allSatisfy { GraphReader.valid($0.providerID ?? "") } == true ? files : nil
+    // The React Native apps also list inline images that the text does not show, below "0.0".
+    let verified = [cached?.attachments, cached?.listed].map { listed in
+      let files = listed?.filter { !$0.locator.hasPrefix("0.0.") }
+      return files?.allSatisfy { GraphReader.valid($0.providerID ?? "") } == true ? files : nil
     }
-    let identified = verified[0] != nil
+    let identified = verified[0] != nil && verified[0]?.count == cached?.attachments?.count
     // A meeting without files is known to have none, while its invitation is not read yet.
     let files = verified[0] ?? verified[1]
     // The React Native apps leave out the calendar of a large meeting, and can have saved the one of

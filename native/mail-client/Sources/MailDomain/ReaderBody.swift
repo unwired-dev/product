@@ -71,6 +71,13 @@ public struct ReaderBody: Sendable {
     return String(words.joined(separator: " ").prefix(255))
   }
 
+  /// Whether the plain alternative shows when none of the images do: without them, nothing else
+  /// would.
+  package var plainStandsIn: Bool {
+    guard let rich else { return false }
+    return rich.remoteImages.isEmpty && !rich.hasText && hasVisibleText(plainText)
+  }
+
   package init(plainText: String, rich: Rich?) {
     self.plainText = plainText
     self.rich = rich

@@ -1548,7 +1548,10 @@ const withInventory = (
 ): BodyDocument => {
   const saved = attachments ?? listed ?? unconfirmed;
   if (payload.attachmentsPending === true && payload.withoutFiles === true) {
-    return { ...document, listed: saved ?? [] };
+    return {
+      ...document,
+      ...(attachments ? { attachments } : { listed: saved ?? [] }),
+    };
   }
   if (payload.attachmentsPending === true || missesAttachments(payload)) {
     return { ...document, ...(saved && { unconfirmed: saved }) };
@@ -2727,9 +2730,12 @@ export function createInboxStore(
     if (!needsImages && !needsAttachments) {
       return { document, changed: false, authentication: false };
     }
-    const payload = yield* boundedMessage(scope, document.id).pipe(
-      Effect.flatMap(requireAttachments),
-    );
+    const payload = yield* boundedMessage(scope, document.id);
+    // That a message has no files is known also when its inline images did not load.
+    if (payload.withoutFiles !== true) {
+      yield* requireAttachments(payload);
+    }
+    const refused = payload.authentication === true;
     // Also a read for the images alone can find that the list lacks files.
     const invitation = yield* withInvitation(
       scope,
@@ -2737,11 +2743,15 @@ export function createInboxStore(
       payload,
     );
     const withList = invitation.document;
-    if (!needsImages || invitation.authentication) {
+    if (
+      !needsImages ||
+      invitation.authentication ||
+      payload.attachmentsPending === true
+    ) {
       return {
         document: withList,
         changed: !sameBody(withList, document),
-        authentication: invitation.authentication,
+        authentication: invitation.authentication || refused,
       };
     }
     const resolved = yield* resolveImages(scope, document.id, {

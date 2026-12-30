@@ -30,7 +30,7 @@ package final class SharedImageBudget: Sendable {
       admitted[index] = image
     }
     // Without its images nothing of the message shows, so its plain alternative does.
-    if admitted.isEmpty, rich.remoteImages.isEmpty, !rich.hasText, hasVisibleText(body.plainText) {
+    if admitted.isEmpty, body.plainStandsIn {
       return ReaderBody(plainText: body.plainText, rich: nil)
     }
     guard admitted.count < images.count else { return body }

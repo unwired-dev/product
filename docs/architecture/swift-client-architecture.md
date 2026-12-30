@@ -676,7 +676,7 @@ A rich message's image descriptions are left out, whether an image is shown or n
 layout the reader refuses lists the plain text it shows instead.
 When Try Again brings no files, the text on the screen stays, and so does its preview, also when an
 invitation comes without them. The text also stays when the files come without one,
-or with only images and no plain alternative.
+or with only images and no plain alternative, whether or not the images have descriptions.
 The open windows show it at once, also in search results and loaded history. List `Row.preview`:
 the row's message, and every change queued for it, keep the provider's preview. The mailbox document
 keeps it by message ID in `previews` while a cached view lists the message, so a later
@@ -1437,7 +1437,8 @@ earlier one beside `listed` can be out of date. Once the invitation loads, that
 app adds the files in `listed` that it does not find itself. Until then, it
 keeps the merged list under `listed` too. Outlook files that it lists have no
 provider identifiers, so the Swift reader does not show them before it reads
-the message again.
+the message again. It leaves out the inline images that such a list has, which
+are not files there.
 A [body read ahead](#recent-bodies) that leaves out only the invitation does the same. If Gmail lists a file without its body metadata,
 the reader also keeps the text available and blocks Forward until it can
 verify the full attachment list. A list that an earlier copy had, complete or

@@ -899,37 +899,62 @@ describe('reading Microsoft mail through Graph', () => {
     },
   );
 
-  it('keeps that a message has no files when the metadata of its inline image does not load', async () => {
-    expect.hasAssertions();
-    const graph = createSyntheticGraph();
-    const id = graph.deliver({
-      body: { contentType: 'html', content: '<p>Hi</p><img src="cid:logo">' },
-      attachments: [
-        {
-          name: 'logo.png',
-          contentType: 'image/png',
-          bytes: [1],
-          isInline: true,
-          contentId: 'logo',
-        },
-      ],
-    });
-    const inbox = createInboxStore(
-      interceptGraph(graph, (url) => unavailableMetadata(url, 503)),
-      { provider: 'microsoft-graph' },
-    );
-    await inbox.load();
-    const close = inbox.retainMessage(id);
-    await inbox.readMessage(id);
-    // The Swift apps show no notice for `listed`, and the next open still reads the image.
-    const saved = Option.getOrThrow(
-      decodeBodyDocument(graph.cachedBodies().get(id)),
-    );
-    expect(saved.listed).toStrictEqual([]);
-    expect(saved.attachments).toBeUndefined();
-    close();
-    inbox.forget();
-  });
+  const html = '<p>Hi</p><img src="cid:logo">';
+  it.each([
+    { saved: 'no copy', copy: () => null, key: 'listed' },
+    {
+      saved: 'a copy without a list',
+      copy: (id: string) => JSON.stringify({ version: 2, id, html }),
+      key: 'listed',
+    },
+    {
+      saved: 'a copy with a complete list',
+      copy: (id: string) =>
+        JSON.stringify({ version: 2, id, html, attachments: [] }),
+      key: 'attachments',
+    },
+  ])(
+    'keeps that a message has no files when the metadata of its inline image does not load, with $saved',
+    async ({ copy, key }) => {
+      expect.hasAssertions();
+      const graph = createSyntheticGraph();
+      const id = graph.deliver({
+        body: { contentType: 'html', content: html },
+        attachments: [
+          {
+            name: 'logo.png',
+            contentType: 'image/png',
+            bytes: [1],
+            isInline: true,
+            contentId: 'logo',
+          },
+        ],
+      });
+      const native = interceptGraph(graph, (url) =>
+        unavailableMetadata(url, 503),
+      );
+      const inbox = createInboxStore(
+        { ...native, openMessageBody: async () => ({ document: copy(id) }) },
+        { provider: 'microsoft-graph' },
+      );
+      await inbox.load();
+      const close = inbox.retainMessage(id);
+      await inbox.readMessage(id);
+      // The Swift apps show no notice for `listed`, and the next open still reads the image.
+      const saved = Option.getOrThrow(
+        decodeBodyDocument(graph.cachedBodies().get(id)),
+      );
+      const { attachments, listed, images } = saved;
+      expect({ attachments, listed, images }).toStrictEqual({
+        attachments: undefined,
+        listed: undefined,
+        images: undefined,
+        [key]: [],
+      });
+      close();
+      inbox.forget();
+    },
+  );
 
   it.each([
     { status: 200, reason: 'failed', reply: () => undefined },

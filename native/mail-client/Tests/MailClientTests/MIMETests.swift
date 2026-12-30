@@ -502,8 +502,9 @@ func gmailShowsTheInvitationBesideAnOlderIncompleteCopy(known: Bool) async throw
 
 // #4732: Try Again brings the files, but not the text that only the reader still has. Without a text
 // on the screen, the one that Try Again brings shows, also beside files that are still missing. An
-// HTML alternative with only an image, and no plain one, does not replace a text either.
-@Test(.hangLimit, arguments: ["text", "files", "image"], [false, true]) @MainActor
+// HTML alternative with only an image, also a described one, and no plain one, does not replace a
+// text either.
+@Test(.hangLimit, arguments: ["text", "files", "image", "described"], [false, true]) @MainActor
 func aRetryNeverShowsLessText(brings: String, actions: Bool) async throws {
   let empty = brings == "text"
   let store = Gmail(count: 1)
@@ -535,10 +536,11 @@ func aRetryNeverShowsLessText(brings: String, actions: Bool) async throws {
   await open.reading?.value
   #expect(model.attachmentFailure(of: open) == .unavailable)
   #expect(open.body?.plainText == (empty ? "" : "Hi"))
-  let html = Data(#"<img src="cid:logo">"#.utf8).base64EncodedString()
+  let alt = brings == "described" ? #" alt="Logo""# : ""
+  let html = Data(#"<img src="cid:logo"\#(alt)>"#.utf8)
   let size = try #require(Data(base64Encoded: png)).count
   let image = """
-    },{"mimeType":"text/html","body":{"size":20,"data":"\(html)"}},
+    },{"mimeType":"text/html","body":{"size":\(html.count),"data":"\(html.base64EncodedString())"}},
     {"mimeType":"image/png","headers":[{"name":"Content-ID","value":"<logo>"}],
       "body":{"size":\(size),"data":"\(png)"}
     """
@@ -549,7 +551,7 @@ func aRetryNeverShowsLessText(brings: String, actions: Bool) async throws {
       : message(
         text: false,
         file: #","body":{"size":3,"attachmentId":"plan"}"#
-          + (brings == "image" ? image : "")))
+          + (brings == "files" ? "" : image)))
   model.loadAttachments(of: open)
   try await waitUntil { !open.loadingAttachments }
   #expect(open.body?.plainText == "Hi" && open.body?.rich == nil)

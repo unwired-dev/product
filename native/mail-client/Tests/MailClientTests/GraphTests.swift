@@ -661,9 +661,9 @@
   }
 
   // #4732: another client lists files without the identifiers that their downloads check, so they
-  // do not show. An empty list needs none.
-  @Test(.hangLimit, arguments: [true, false])
-  func graphShowsOnlyIdentifiedFilesBesideAMissingInvitation(files: Bool) async throws {
+  // do not show. An empty list needs none, and an inline image that it lists is not a file here.
+  @Test(.hangLimit, arguments: ["0.1", "0.0.2", nil], [true, false])
+  func graphShowsOnlyIdentifiedFilesOfAnotherClient(locator: String?, complete: Bool) async throws {
     let store = try Outlook()
     defer { Task { await store.close() } }
     try await store.command("bodies")
@@ -672,18 +672,20 @@
     try await worker.refresh(allowBackfill: { false })
     let row = try #require(try await snapshot(inbox).rows.first { $0.message.subject == "Meeting" })
     let id = row.message.id
-    let file = ReceivedAttachment(
-      locator: "0.1", name: "plan.pdf", mimeType: "application/pdf", size: 3)
+    let files = locator.map {
+      [ReceivedAttachment(locator: $0, name: "plan", mimeType: "image/png", size: 3)]
+    }
     let older = CachedBody(
-      version: 2, id: id, text: "Join us", html: nil, excluded: nil, images: nil, attachments: nil,
-      headers: ActionHeaders([:]), listed: files ? [file] : [])
+      version: 2, id: id, text: "Join us", html: nil, excluded: nil, images: nil,
+      attachments: complete ? files ?? [] : nil, headers: ActionHeaders([:]),
+      listed: complete ? nil : files ?? [])
     try await store.cache(
       String(decoding: JSONEncoder().encode(older), as: UTF8.self), id: id, protectedIDs: [],
       revision: store.read().revision)
     await store.raceRead("id,body") { throw MailboxFailure.unavailable }
     let reader = try await worker.presentation(row, in: inbox) { NoImages() }
     #expect(reader.body.plainText == "Join us" && reader.attachments.isEmpty)
-    #expect(reader.attachmentListFailure == (files ? .unavailable : nil))
+    #expect(reader.attachmentListFailure == (locator == "0.1" ? .unavailable : nil))
   }
 
   // #4732: other clients can have saved an invitation that is not the message's own. It never
