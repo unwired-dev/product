@@ -700,24 +700,6 @@ export const looseParameters = (value: string) => {
   return parameters;
 };
 
-// Whether a MIME header names a part, also with an encoded or continued name such as `name*0`.
-const namedByHeader = (part: GmailPart) =>
-  ['content-type', 'content-disposition'].some((field) =>
-    headerValues(part, field).some((value) =>
-      [...looseParameters(value).keys()].some((key) =>
-        /^(?:file)?name(?:\*|$)/u.test(key),
-      ),
-    ),
-  );
-
-// Whether the provider listed a file without its body, so that the received
-// attachments are not all known. A named inline image counts too: a forward could not copy it.
-export const missesAttachments = (payload: GmailPart) =>
-  attachmentLeaves(payload, [0]).some(
-    ({ part }) =>
-      part.body === undefined && (namedOrAttached(part) || namedByHeader(part)),
-  );
-
 // A header's parameters by lower-cased name, read structurally after its leading token: comments
 // are removed and quoted values are consumed whole, so a name inside another parameter's value or
 // a longer name that ends in it never matches. The first occurrence of a name wins.
@@ -752,6 +734,30 @@ const headerParameters = (value: string) => {
     wellFormed: leading !== null && /^[ \t]*$/u.test(bare.slice(consumed)),
   };
 };
+
+// Whether a MIME header names a part, also with an encoded or continued name such as `name*0`. As
+// in Swift, a name that belongs on the other header counts only when this one is malformed.
+const namedByHeader = (part: GmailPart) =>
+  [
+    { field: 'content-type', own: 'name' },
+    { field: 'content-disposition', own: 'filename' },
+  ].some(({ field, own }) =>
+    headerValues(part, field).some((value) => {
+      const { wellFormed } = headerParameters(value);
+      return [...looseParameters(value).keys()].some((key) => {
+        const [name = ''] = key.split('*');
+        return name === own || (!wellFormed && /^(?:file)?name$/u.test(name));
+      });
+    }),
+  );
+
+// Whether the provider listed a file without its body, so that the received
+// attachments are not all known. A named inline image counts too: a forward could not copy it.
+export const missesAttachments = (payload: GmailPart) =>
+  attachmentLeaves(payload, [0]).some(
+    ({ part }) =>
+      part.body === undefined && (namedOrAttached(part) || namedByHeader(part)),
+  );
 
 const wellFormedHeaders = (part: GmailPart) =>
   ['content-type', 'content-disposition'].every((name) =>

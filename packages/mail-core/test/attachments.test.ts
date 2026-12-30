@@ -420,6 +420,17 @@ describe('received attachments', () => {
       true,
     );
     expect(missesAttachments(unnamed('application/pdf'))).toBe(false);
+    // A name on the other header marks a file only when that header is malformed.
+    const alternative = (value: string) => ({
+      mimeType: 'text/x-amp-html',
+      headers: [{ name: 'Content-Disposition', value }],
+    });
+    expect(missesAttachments(alternative('inline; name=body'))).toBe(false);
+    expect(missesAttachments(alternative('inline; filename=body'))).toBe(true);
+    expect(missesAttachments(alternative("inline; filename*=utf-8''b"))).toBe(
+      true,
+    );
+    expect(missesAttachments(alternative('inline; name=my body'))).toBe(true);
   });
 
   it('lists names, sizes and availability without downloading, then downloads, opens, shares and cleans up', async () => {
