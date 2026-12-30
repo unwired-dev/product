@@ -1456,7 +1456,9 @@ files, while the metadata of its inline images does not load. The Swift reader
 adds such a list to a saved copy without one. Every Gmail read
 that lists the files adds those that only the earlier copy lists. Microsoft Graph's own list
 replaces an earlier one, because a draft can lose files before it is sent. For the same reason,
-when Graph cannot list the files, the saved list counts as known only if its copy is not of a draft. A saved copy opens
+when Graph cannot list the files, the saved list counts as known only if its copy is not of a draft. A retry does not read the copy of
+a draft at all. When a React Native app completes an Outlook copy whose text changed since, it takes
+the whole message, so that a draft's text never gets the sent message's recipients. A saved copy opens
 with any number of files, because a list of either app, or both together, can pass the 500 of
 one read. Gmail quota responses during an open or download pause background work
 for that connection.

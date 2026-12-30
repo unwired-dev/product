@@ -2680,29 +2680,35 @@ export function createInboxStore(
       authentication: fetched?.authentication ?? false,
     };
   });
-  // An explicit open's body from Gmail: both readable alternatives and its inline images.
-  const fetchBody = Effect.fnUntraced(function* (
+  // Both readable alternatives of a message.
+  const fetchText = Effect.fnUntraced(function* (
     scope: MailboxScope,
     id: string,
+    payload: ProviderPayload,
+  ) {
+    const { html, text } = bodyParts(payload);
+    return {
+      ...(text === undefined
+        ? {}
+        : { text: yield* fetchPart(scope, id, text) }),
+      ...(html === undefined
+        ? {}
+        : { html: yield* fetchPart(scope, id, html) }),
+    };
+  });
+  // The body of a message whose text was read, with its inline images.
+  const fetchRest = Effect.fnUntraced(function* (
+    scope: MailboxScope,
+    payload: ProviderPayload,
+    { id, ...alternatives }: Pick<BodyDocument, 'html' | 'id' | 'text'>,
   ): Effect.fn.Return<
     Readonly<{ document: BodyDocument; authentication: boolean }>,
     SyncFailure | GmailNotFound
   > {
-    const payload = yield* boundedMessage(scope, id);
-    const { html, text, path } = bodyParts(payload);
+    const { path } = bodyParts(payload);
     const { document, authentication } = yield* withInvitation(
       scope,
-      {
-        version: 2,
-        id,
-        headers: responseHeadersOf(payload),
-        ...(text === undefined
-          ? {}
-          : { text: yield* fetchPart(scope, id, text) }),
-        ...(html === undefined
-          ? {}
-          : { html: yield* fetchPart(scope, id, html) }),
-      },
+      { version: 2, id, headers: responseHeadersOf(payload), ...alternatives },
       payload,
     );
     if (authentication || payload.attachmentsPending === true) {
@@ -2721,6 +2727,16 @@ export function createInboxStore(
     };
   });
 
+  // An explicit open's body from the provider.
+  const fetchBody = Effect.fnUntraced(function* (
+    scope: MailboxScope,
+    id: string,
+  ) {
+    const payload = yield* boundedMessage(scope, id);
+    const text = yield* fetchText(scope, id, payload);
+    return yield* fetchRest(scope, payload, { id, ...text });
+  });
+
   // A cached body opened explicitly before its inline images were resolved, or before its
   // attachment metadata or pending invitation was kept, completes them now when Gmail answers;
   // offline, it opens with placeholders and no attachment list.
@@ -2737,6 +2753,20 @@ export function createInboxStore(
       return { document, changed: false, authentication: false };
     }
     const payload = yield* boundedMessage(scope, document.id);
+    // A Microsoft draft keeps its ID when it is edited and sent, so its earlier text must not get
+    // the recipients or files of the sent message.
+    if (payload.withoutFiles !== undefined) {
+      const current = yield* fetchText(scope, document.id, payload);
+      if (current.text !== document.text || current.html !== document.html) {
+        return {
+          ...(yield* fetchRest(scope, payload, {
+            id: document.id,
+            ...current,
+          })),
+          changed: true,
+        };
+      }
+    }
     // That a message has no files is known also when its inline images did not load.
     if (payload.withoutFiles !== true) {
       yield* requireAttachments(payload);

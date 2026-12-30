@@ -1013,6 +1013,51 @@ describe('reading Microsoft mail through Graph', () => {
     },
   );
 
+  it.each([{ status: 200 }, { status: 503 }])(
+    'does not put the recipients of a sent message beside the text of its draft, with status $status for the metadata',
+    async ({ status }) => {
+      expect.hasAssertions();
+      const graph = createSyntheticGraph();
+      const id = graph.deliver({
+        body: { contentType: 'html', content: html },
+        attachments: [
+          {
+            name: 'logo.png',
+            contentType: 'image/png',
+            bytes: [1],
+            isInline: true,
+            contentId: 'logo',
+          },
+        ],
+      });
+      const native = interceptGraph(graph, (url) =>
+        // oxlint-disable-next-line vitest/no-conditional-in-test -- One case refuses the metadata.
+        status === 200 ? undefined : unavailableMetadata(url, status),
+      );
+      const document = JSON.stringify({
+        version: 2,
+        id,
+        html: `<p>Unsent</p>${html}`,
+        attachments: [],
+        headers: { to: 'Alice <alice@example.invalid>' },
+      });
+      const inbox = createInboxStore(
+        { ...native, openMessageBody: async () => ({ document }) },
+        { provider: 'microsoft-graph' },
+      );
+      await inbox.load();
+      const close = inbox.retainMessage(id);
+      await inbox.readMessage(id);
+      const saved = Option.getOrThrow(
+        decodeBodyDocument(graph.cachedBodies().get(id)),
+      );
+      expect(saved.headers?.to).toContain('casey@example.invalid');
+      expect(saved.html).toBe(html);
+      close();
+      inbox.forget();
+    },
+  );
+
   it.each([
     { saved: 'no copy', copy: () => null },
     {

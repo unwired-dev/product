@@ -810,6 +810,31 @@
     #expect(offline.body.plainText == "Unsent text" && offline.attachmentListFailure != nil)
   }
 
+  // #4732: the sent message could not be saved, so the copy of its draft still says that it has no
+  // files. Offline, Try Again must not take that for an answer.
+  @Test(.hangLimit) func aRetryDoesNotTrustTheCopyOfADraft() async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    try await store.command("unsentPlain")
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let row = try #require(try await snapshot(inbox).rows.first { $0.message.subject == "Unsent" })
+    #expect(try await worker.presentation(row, in: inbox) { NoImages() }.attachments.isEmpty)
+    try await store.command("sendAttached")
+    try await store.command("denyFiles")
+    await store.refuseNextCache(.full)
+    let sent = try await worker.presentation(row, in: inbox) { NoImages() }
+    #expect(sent.attachmentListFailure != nil)
+    await store.offline()
+    await #expect(throws: MailboxFailure.unavailable) {
+      try await worker.presentation(row, in: inbox, keeping: sent.body) { NoImages() }
+    }
+    await #expect(throws: MailboxFailure.unavailable) {
+      try await worker.text(row, in: inbox, keeping: sent.body)
+    }
+  }
+
   // #4732: the text of a draft gives way when the message was sent empty, also without a saved copy,
   // and when a file that it has now does not load.
   @Test(.hangLimit, arguments: [true, nil], ["sendEmpty", "sendFile"])

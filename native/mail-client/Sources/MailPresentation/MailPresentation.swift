@@ -736,7 +736,7 @@ import Observation
         self?.readNext()
       }
       do {
-        var kept = rereads && message.full?.isEmpty == false ? message.full : nil
+        var kept = rereads ? message.full : nil
         kept?.showsPlain = message.fallback
         if let transfer = self?.transfer {
           let followed = rereads ? nil : previous
@@ -756,7 +756,7 @@ import Observation
           // Without the files, another invitation, a first text or what a draft became, the reader on
           // the screen stays.
           if rereads, let previous, !result.answersRetry(showing: previous.calendar),
-            kept.map({ !$0.yields(to: result.body) }) ?? result.body.isEmpty,
+            kept?.outlasts(result.body) ?? result.body.isEmpty,
             let failure = result.attachmentListFailure
           {
             await result.close()
@@ -792,7 +792,7 @@ import Observation
             ? try await window.text(message.id, keeping: kept)
             : try await window.text(message.row, keeping: kept)
           guard !Task.isCancelled, let images = self?.images else { return }
-          if rereads, kept.map({ !$0.yields(to: result.body) }) ?? result.body.isEmpty,
+          if rereads, kept?.outlasts(result.body) ?? result.body.isEmpty,
             let failure = result.listFailure
           {
             await self?.keepReader(of: message, after: failure)

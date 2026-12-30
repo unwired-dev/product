@@ -220,12 +220,16 @@ extension ReaderBody {
   /// not fit. A plain alternative that shows in their place counts as text, their descriptions do
   /// not.
   func stays(insteadOf next: ReaderBody, listed: Bool) -> Bool {
-    !yields(to: next)
+    !isEmpty && !yields(to: next)
       && (!listed || next.isEmpty
         || (hasText || showsPlain && hasVisibleText(plainText)) && !next.hasText)
   }
   /// Whether Microsoft can have changed this text since, as it was a draft's or does not say.
   package func yields(to next: ReaderBody) -> Bool { next.isDraft != nil && isDraft != false }
+  /// Whether the reader that shows this text stays when a retry could still not list the files.
+  package func outlasts(_ next: ReaderBody) -> Bool {
+    !yields(to: next) && (!isEmpty || next.isEmpty)
+  }
   fileprivate var hasText: Bool { !preview.isEmpty && !onlyDescribes || plainStandsIn }
   package var isEmpty: Bool { rich == nil && plainText.isEmpty }
 
@@ -312,7 +316,9 @@ extension MailboxWorker {
     }
     let downloads = await reads.endedDownloads
     // An open that reads nothing more must fail, not show an empty message.
-    let cached = try await cachedBody(id) ?? (ahead?.blank == true ? nil : ahead?.body)
+    let copy = try await cachedBody(id) ?? (ahead?.blank == true ? nil : ahead?.body)
+    // The copy of a draft can be older than the text on the screen, so it does not answer a retry.
+    let cached = graph != nil && text != nil && copy?.draft != false ? nil : copy
     try Task.checkCancellation()
     try validate(row, in: inbox)
     let saved = try await cached?.presentation()
