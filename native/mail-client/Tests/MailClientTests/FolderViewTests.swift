@@ -115,11 +115,11 @@
       #expect(Set(inbox.model.snapshot?.rows.map(\.message.id) ?? []) == ["1", "2"])
       #expect(inbox.model.snapshot?.coverage.first?.syncFailure == nil)
 
-      // The saved view waits for the next synchronization.
+      // The saved view waits for the next synchronization. A refresh can join the one that failed.
       await store.failListing(nil)
-      try await worker.refresh(allowBackfill: { false })
       try await waitUntil {
-        inbox.unread[id]?["Label_2"] == 3 && inbox.failedFolders[id]?.isEmpty == true
+        try await worker.refresh(allowBackfill: { false })
+        return inbox.unread[id]?["Label_2"] == 3 && inbox.failedFolders[id]?.isEmpty == true
       }
       #expect(Set(inbox.model.snapshot?.rows.map(\.message.id) ?? []) == ["1", "2", "3"])
 

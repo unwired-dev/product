@@ -15,10 +15,20 @@
   }
 
   @Suite(.hangLimit) @MainActor struct MailboxNavigationTests {
-    // A refresh can join the one that opening the label began, which has already read the labels.
     private func listed(_ label: String, by worker: MailboxWorker) async throws {
       try await waitUntil {
         await worker.published?.views?.contains { $0.label == label && $0.listing == nil } == true
+      }
+    }
+
+    /// Refreshes until `condition` holds. One refresh can join the one that opening a label began,
+    /// which may have read the server before the test changed it.
+    private func refresh(
+      _ worker: MailboxWorker, line: Int = #line, until condition: () async throws -> Bool
+    ) async throws {
+      try await waitUntil(line: line) {
+        try await worker.refresh(allowBackfill: { false })
+        return try await condition()
       }
     }
 
@@ -728,8 +738,7 @@
       let listing = mobile.listing
       try await listed("Label_1", by: worker)
       await store.recreate()
-      try await worker.refresh(allowBackfill: { false })
-      try await waitUntil { mobile.destination == .mailbox(store.scope, folder: nil) }
+      try await refresh(worker) { mobile.destination == .mailbox(store.scope, folder: nil) }
       // The window reads again when what it lists changes.
       #expect(mobile.listing != listing)
       watch.cancel()
@@ -738,8 +747,7 @@
       defer { inbox.cancel() }
       try await waitUntil { mobile.inbox.selection?.message == "1" }
       await store.recreate(as: "Label_1")
-      try await worker.refresh(allowBackfill: { false })
-      try await waitUntil {
+      try await refresh(worker) {
         await worker.published?.labels?.contains { $0.id == "Label_1" } == true
       }
       try await Task.sleep(for: .milliseconds(100))
@@ -762,8 +770,7 @@
       try await waitUntil { (try? await mobile.inbox.presentation?.requireCurrent()) != nil }
       let revision = mobile.inbox.snapshot?.coverage.first?.revision
       await store.change(["2"], to: ["INBOX"], event: "labelsRemoved")
-      try await worker.refresh(allowBackfill: { false })
-      try await waitUntil { mobile.inbox.snapshot?.coverage.first?.revision != revision }
+      try await refresh(worker) { mobile.inbox.snapshot?.coverage.first?.revision != revision }
       // The reader's actions check the message against the mailbox as it is now.
       try await waitUntil { (try? await mobile.inbox.presentation?.requireCurrent()) != nil }
       #expect(mobile.inbox.body != nil && !mobile.inbox.readerFailed)
@@ -881,8 +888,7 @@
       #expect(await store.state("1").contains("UNREAD"))
       try await listed("Label_1", by: worker)
       await store.recreate()
-      try await worker.refresh(allowBackfill: { false })
-      try await waitUntil { mobile.destination == .mailbox(store.scope, folder: nil) }
+      try await refresh(worker) { mobile.destination == .mailbox(store.scope, folder: nil) }
       watch.cancel()
       await watch.value
       let inbox = Task { await mobile.observe() }
