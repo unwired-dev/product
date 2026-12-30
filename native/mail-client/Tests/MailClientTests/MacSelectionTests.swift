@@ -339,6 +339,30 @@
       #expect(inbox.model.snapshot?.rows.count == 5)
     }
 
+    // Another window deletes one of the messages while the reply is missing. Undo would return it.
+    @Test func aNewerMoveEndsTheUndoOfAChangeWhoseReplyWasLost() async throws {
+      let gmail = Gmail(count: 2), worker = await gmail.worker()
+      try await worker.refresh()
+      let list = try SearchCoordinator(
+        account: gmail.scope.account, profile: "personal", workers: [worker])
+      let other = try SearchCoordinator(
+        account: gmail.scope.account, profile: "personal", workers: [worker])
+      let rows = try await list.project(.inboxes).rows
+      await gmail.loseCommitReply()
+      await gmail.duringCommit {
+        await gmail.duringRead {
+          _ = try? await other.project(.pins, pins: [rows[0].pin])
+          try? await other.select([rows[0].id])
+          _ = try? await other.apply(.trash)
+        }
+      }
+      let outcome = try await list.apply(.archive, to: rows) { _ in }
+      #expect(await worker.savedCoverage().pending == 3)
+      #expect(outcome.changed == 2 && outcome.failures.isEmpty && !outcome.hasUndo)
+      await list.close()
+      await other.close()
+    }
+
     // Gmail refuses one of the messages only after the change was saved and confirmed.
     @Test(arguments: [MacInbox.Command.archive, .delete, .toggleRead])
     func aRefusalByTheProviderEndsTheConfirmation(command: MacInbox.Command) async throws {

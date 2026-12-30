@@ -1136,11 +1136,24 @@ public actor MailboxWorker {
     if let origin {
       for id in queued { changeOrigins[id] = origin }
     }
-    guard items.count == rows.count, windows[inbox.id] != nil || inbox.undo != inbox.id
+    guard items.count == rows.count, windows[inbox.id] != nil || inbox.undo != inbox.id,
+      !movesAgain(rows, after: queued)
     else { return nil }
     let receipt = Undo(items: items, spam: reported)
     undoable[inbox.undo] = receipt
     return receipt
+  }
+
+  /// Whether another window moved one of the messages while this change waited for its reply. The
+  /// newer move is still queued behind it.
+  private func movesAgain(_ rows: [Row], after queued: [UUID]) -> Bool {
+    let messages = Set(rows.map { $0.message.id }), last = queued.last
+    if let pending = published?.imap?.pending {
+      return pending.drop { UUID(uuidString: $0.id) != last }.dropFirst()
+        .contains { $0.action.destination != nil && messages.contains($0.message.id) }
+    }
+    return (published?.pending ?? []).drop { $0.id != last }.dropFirst()
+      .contains { $0.action.destination != nil && messages.contains($0.message.id) }
   }
 
   /// The person chose Mark as Read while the message's automatic read is still being sent. If the
