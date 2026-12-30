@@ -126,7 +126,8 @@ extension InterfaceCatalog {
           .buttonStyle(StepStyle(color: colors.primary, outer: .trailing))
       }
       .glassEffect(.regular.tint(colors.glassTint).interactive())
-      .shadow(color: colors.smallGlassShadow, radius: 4, y: 2)
+      // The glass casts a shadow of its own, so this adds less than the frames' whole shadow.
+      .shadow(color: colors.smallGlassShadow, radius: 3, y: 1)
     }
 
     private func step(
