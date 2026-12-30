@@ -544,6 +544,8 @@ import Observation
 
   /// Counts selections, including clearing one, so a pending reveal yields to newer navigation.
   @ObservationIgnored private(set) var selections = 0
+  /// Counts only the messages opened.
+  @ObservationIgnored var openings = 0
 
   func step(to id: MailboxProjection.ID) {
     guard let ids = nearest(to: id) else { return }
@@ -587,6 +589,7 @@ import Observation
 
   func select(_ id: MailboxProjection.ID?) {
     selections += 1
+    if id != nil { openings += 1 }
     if let id, id != stepped.first { stepped = [] }
     if id != nil { leaving?.returns = false }
     // A held message may since have joined the list. Releasing a message not held does nothing.

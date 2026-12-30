@@ -884,12 +884,19 @@
       if leaves {
         inbox.select(listed[1].id)
         inbox.select(nil)
+        #expect(scene.place?.reader == nil)
+      } else {
+        // Search that opens and closes in a narrow window, without a result, keeps the wait.
+        scene.compact = true
+        scene.navigate(.search)
+        scene.searching = false
+        scene.compact = false
       }
       await store.lock(false)
       _ = await worker.unreadInbox()
       if leaves {
-        try await waitUntil { scene.place?.reader == nil }
-        #expect(inbox.selection == nil)
+        try await waitUntil { inbox.snapshot?.coverage.contains(where: \.unreadable) == false }
+        #expect(inbox.selection == nil && scene.place?.reader == nil)
       } else {
         try await waitUntil { inbox.selected?.message.id == "300" }
       }

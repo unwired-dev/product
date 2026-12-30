@@ -405,10 +405,19 @@ struct InboxFilter: Equatable {
   func removeSearch(_ text: String) { recents.remove(text, in: activeProfile) }
 
   /// The message that Search closed beside the list, whether its opening had marked it, and how far
-  /// back the list went. While its mailbox cannot be read it waits, with the count of selections
-  /// then, because it yields to any later one.
-  @ObservationIgnored private var covered:
-    (id: MailboxProjection.ID, settled: Bool, pages: Int, waits: Int?)?
+  /// back the list went. It waits while its mailbox cannot be read, until another message opens.
+  private struct Covered {
+    let id: MailboxProjection.ID
+    let settled: Bool
+    let pages: Int
+    /// The count of opened messages when the wait began.
+    var waits: Int?
+  }
+  @ObservationIgnored private var closed: Covered?
+  private var covered: Covered? {
+    get { closed?.waits ?? inbox.openings == inbox.openings ? closed : nil }
+    set { closed = newValue }
+  }
   /// A lookup is opening that message again. Search can open once more before it ends.
   @ObservationIgnored private var uncovering = false
 
@@ -416,9 +425,9 @@ struct InboxFilter: Equatable {
   private func coverReader() {
     guard !compact else { return }
     if let id = inbox.selection {
-      covered = (id, inbox.settledReader == id, listedPages, nil)
-    } else if let waits = covered?.waits {
-      if waits == inbox.selections { covered?.waits = nil } else { covered = nil }
+      covered = Covered(id: id, settled: inbox.settledReader == id, pages: listedPages)
+    } else {
+      covered?.waits = nil
     }
     inbox.closeReader()
   }
@@ -426,10 +435,9 @@ struct InboxFilter: Equatable {
   /// Closing Search opens that message again, also one that the list does not show.
   private func uncoverReader() {
     guard !searching, !uncovering, let covered else { return }
-    let inbox = inbox, since = inbox.selections, scope = covered.id.thread.scope
-    guard profileMailboxes.contains(where: { $0.worker.scope == scope }),
-      covered.waits ?? since == since
-    else {
+    let inbox = inbox, since = inbox.selections, openings = inbox.openings
+    let scope = covered.id.thread.scope
+    guard profileMailboxes.contains(where: { $0.worker.scope == scope }) else {
       self.covered = nil
       return
     }
@@ -443,7 +451,7 @@ struct InboxFilter: Equatable {
       inbox.snapshot?.coverage.contains { $0.scope == scope && $0.unreadable } == true
     }
     guard !unreadable() else {
-      self.covered?.waits = since
+      self.covered?.waits = openings
       return
     }
     uncovering = true
@@ -454,7 +462,7 @@ struct InboxFilter: Equatable {
       guard !Task.isCancelled else { return }
       uncovering = false
       guard found || !unreadable() else {
-        self.covered?.waits = since
+        self.covered?.waits = openings
         return
       }
       self.covered = nil
@@ -495,6 +503,7 @@ struct InboxFilter: Equatable {
 
   private func replaceInbox() {
     inbox.select(nil)
+    let openings = inbox.openings
     inbox =
       combined
       ? InboxModel(
@@ -509,6 +518,7 @@ struct InboxFilter: Equatable {
       notices[connection.profileBookmark] = inbox.notices
     }
     inbox.transfer = transfer
+    inbox.openings = openings
   }
 
   var searchAll = false {
