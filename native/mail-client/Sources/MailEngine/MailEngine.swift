@@ -226,12 +226,7 @@ extension ReaderBody {
   }
   /// Whether Microsoft can have changed this text since, as it was a draft's or does not say.
   package func yields(to next: ReaderBody) -> Bool { next.isDraft != nil && isDraft != false }
-  /// Whether this text, on the screen, stays when a retry could still not list the files.
-  package func outlasts(_ next: ReaderBody) -> Bool {
-    let same = rich.map { next.rich?.matches($0) == true } ?? (next.rich == nil)
-    return !yields(to: next) || same && plainText == next.plainText
-  }
-  private var hasText: Bool { !preview.isEmpty && !onlyDescribes || plainStandsIn }
+  fileprivate var hasText: Bool { !preview.isEmpty && !onlyDescribes || plainStandsIn }
   package var isEmpty: Bool { rich == nil && plainText.isEmpty }
 
   func naming(_ headers: ActionHeaders?) -> ReaderBody {
@@ -458,6 +453,22 @@ extension MailboxWorker {
     var result: ReaderContent
     // What Microsoft answered, also when only an earlier text has something to show.
     let answer = Mutex<CachedBody?>(nil)
+    /// Microsoft answered, but the text that it named instead of a draft's could not be shown.
+    struct Outdated: Error { let failure: MailboxFailure }
+    // What the answer to a retry says when it has nothing to show. The text on the screen stays with
+    // the files that it named, but a draft's text goes when the message no longer has any.
+    func retried(after failure: MailboxFailure) async throws -> ReaderContent? {
+      guard let text, !text.isEmpty, let answer = answer.withLock({ $0 }) else { return nil }
+      let current = try await answer.presentation(placeholders: true).body
+      var nothing = ReaderBody(plainText: "", rich: nil)
+      if current.isEmpty || text.hasText && !current.hasText { nothing.isDraft = answer.draft }
+      let yields = text.yields(to: nothing)
+      guard yields || answer.files != nil else { return nil }
+      return (
+        nothing, answer.files, failure, yields ? answer.calendar : answer.calendar ?? shown,
+        answer.headers
+      )
+    }
     do {
       result = try await BodyReads.shared.load(scope) { [read = ahead?.graph, refused] in
         if refused { throw MailboxFailure.authorizationRequired }
@@ -481,22 +492,22 @@ extension MailboxWorker {
           guard readable, let cached, cached.draft != false,
             cached.text != received.0.text || cached.html != received.0.html
           else { throw failure }
-          throw MailboxFailure.invalidated
+          throw Outdated(failure: failure)
         }
       }
+    } catch let outdated as Outdated {
+      guard let retried = try await retried(after: outdated.failure) else {
+        throw MailboxFailure.invalidated
+      }
+      _ = try await bodyAccess(row, in: inbox)
+      return retried
     } catch let failure as MailboxFailure
       where failure == .unavailable || failure == .authorizationRequired
     {
       guard let fallback, readable else {
-        // The text on the screen stays without a saved copy, but the answer can know its files.
-        // Without `images`, some did not load. Otherwise the message is empty now.
-        guard let text, !text.isEmpty, let answer = answer.withLock({ $0 }),
-          let files = answer.files, answer.images != nil || text.isDraft != true
-        else { throw failure }
+        guard let retried = try await retried(after: failure) else { throw failure }
         _ = try await bodyAccess(row, in: inbox)
-        var nothing = ReaderBody(plainText: "", rich: nil)
-        if answer.images != nil { nothing.isDraft = answer.draft }
-        return (nothing, files, failure, answer.calendar ?? shown, answer.headers)
+        return retried
       }
       _ = try await bodyAccess(row, in: inbox)
       if cached?.draft != false {

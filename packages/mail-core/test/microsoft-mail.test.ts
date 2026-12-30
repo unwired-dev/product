@@ -1,4 +1,5 @@
 import { english } from '@private-email/localization';
+import { decodeBodyDocument } from '@private-email/mail-core/message-body';
 import * as Option from 'effect/Option';
 
 import type { GmailInboxState } from '../src/inbox-store.ts';
@@ -11,7 +12,6 @@ import {
   createMailboxes,
   inboxMessages,
 } from '../src/mailboxes.ts';
-import { decodeBodyDocument } from '../src/message-body.ts';
 import {
   createRegistration,
   defaultProfile,

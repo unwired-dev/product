@@ -810,28 +810,32 @@
     #expect(offline.body.plainText == "Unsent text" && offline.attachmentListFailure != nil)
   }
 
-  // #4732: the text of a draft gives way when the message was sent empty, also without a saved copy.
-  @Test(.hangLimit, arguments: [true, nil]) func aRetryDropsTheTextOfADraftSentEmpty(draft: Bool?)
+  // #4732: the text of a draft gives way when the message was sent empty, also without a saved copy,
+  // and when a file that it has now does not load.
+  @Test(.hangLimit, arguments: [true, nil], ["sendEmpty", "sendFile"])
+  func aRetryDropsTheTextOfADraftSentEmpty(draft: Bool?, send: String)
     async throws
   {
     let store = try Outlook()
     defer { Task { await store.close() } }
-    try await store.command("unsentPlain")
+    try await store.command("unsent")
     let worker = MailboxWorker(mailbox: store, profile: "personal")
     let inbox = try await worker.open(profile: "personal")
     try await worker.refresh(allowBackfill: { false })
     let row = try #require(try await snapshot(inbox).rows.first { $0.message.subject == "Unsent" })
     var shown = ReaderBody(plainText: "Unsent text", rich: nil)
     shown.isDraft = draft
-    try await store.command("sendEmpty")
+    try await store.command(send)
+    try await store.command("denyFiles")
     let reader = try await worker.presentation(row, in: inbox, keeping: shown) { NoImages() }
-    #expect(reader.body.isEmpty && reader.attachmentListFailure == nil)
+    #expect(reader.body.isEmpty)
+    #expect((reader.attachmentListFailure == nil) == (send == "sendEmpty"))
   }
 
   // #4732: Try Again on a draft that was sent meanwhile shows the sent text, also when its files
-  // still do not load.
-  @Test(.hangLimit, arguments: [true, false]) @MainActor
-  func aRetryShowsTheSentTextWithoutTheFiles(actions: Bool) async throws {
+  // still do not load. The same text comes with the headers of the sent message, for Reply.
+  @Test(.hangLimit, arguments: [true, false], ["send", "sendFile", "sendAttached"]) @MainActor
+  func aRetryShowsTheSentTextWithoutTheFiles(actions: Bool, send: String) async throws {
     let store = try Outlook()
     defer { Task { await store.close() } }
     try await store.command("unsent")
@@ -848,11 +852,14 @@
     try await waitUntil { open.body != nil }
     await open.reading?.value
     #expect(open.body?.plainText == "Unsent text" && model.attachmentFailure(of: open) != nil)
-    try await store.command("send")
+    let draft = open.presentation
+    try await store.command(send)
     try await store.command("denyFiles")
     model.loadAttachments(of: open)
     try await waitUntil { !open.loadingAttachments }
-    #expect(open.body?.plainText == "Sent text" && model.attachmentFailure(of: open) != nil)
+    let text = ["send": "Sent text", "sendFile": "", "sendAttached": "Unsent text"][send]
+    #expect(open.body?.plainText == text && model.attachmentFailure(of: open) != nil)
+    #expect(!actions || open.presentation != nil && open.presentation !== draft)
   }
 
   @Test(.hangLimit, arguments: ["sendEmpty", "sendFile"])
