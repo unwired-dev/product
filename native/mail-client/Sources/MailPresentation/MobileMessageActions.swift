@@ -127,7 +127,8 @@ extension InterfaceCatalog {
       }
       .glassEffect(.regular.tint(colors.glassTint).interactive())
       // The glass casts a shadow of its own, so this adds less than the frames' whole shadow.
-      .shadow(color: colors.smallGlassShadow, radius: 3, y: 1)
+      .shadow(
+        color: colors.smallGlassShadow.opacity(scheme == .light ? 0.7 : 1), radius: 3, y: 1)
     }
 
     private func step(
