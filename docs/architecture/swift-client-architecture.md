@@ -69,7 +69,8 @@ install the [workspace dependencies](../../README.md#local-development) first.
 ```sh
 mise exec -- ruby apps/apple/create-project.rb
 mise exec -- ruby apps/apple/check-graph.rb
-zsh scripts/with-native-build-lock.zsh swift test --package-path native/mail-client --force-resolved-versions
+zsh scripts/with-native-build-lock.zsh swift test --package-path native/mail-client --force-resolved-versions \
+  --experimental-maximum-parallelization-width 12
 zsh scripts/with-native-build-lock.zsh zsh scripts/build-ios-package-tests.zsh
 zsh scripts/with-native-build-lock.zsh ruby apps/apple/check-archives.rb
 

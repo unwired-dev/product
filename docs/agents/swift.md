@@ -185,7 +185,8 @@ API you reach for is the current one.
   Wait for a request counter with `>=`, because a retry can pass an exact value between two checks,
   and then check the exact count.
   In `MailClientTests`, limit a test that could hang with `.hangLimit`, not a
-  shorter time limit: its clock also counts the tests that run beside it. Make
+  shorter time limit: its clock also counts the tests that run beside it. A full
+  run caps those with `--experimental-maximum-parallelization-width 12`. Make
   sure that no slower app timer can pass the test within that limit.
   Run a child process with the helpers in
   [`ChildProcess.swift`](../../native/mail-client/Tests/MailClientTests/ChildProcess.swift),

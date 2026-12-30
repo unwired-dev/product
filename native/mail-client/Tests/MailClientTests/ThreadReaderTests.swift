@@ -2206,7 +2206,7 @@
       await gmail.change(["4"], to: ["INBOX"], event: "messagesAdded")
       let outlasted = [.late, .unread, .stalled, .slow, .overtakenTooLong].contains(commit)
       let opens = !outlasted && commit != .failed
-      message.links.patience = outlasted ? .seconds(1) : .seconds(120)
+      message.links.patience = outlasted ? .seconds(1) : .waitLimit
       let opened = Mutex([String]())
       let proceed = { @MainActor @Sendable in
         message.links.proceed(
@@ -2501,6 +2501,7 @@
       model.select(try #require(model.snapshot?.rows.first).id)
       try await waitUntil { model.body?.rich != nil }
       let message = try #require(model.open)
+      message.links.patience = .waitLimit
       model.approach(message, to: .visible)
       let rich = try #require(message.body?.rich)
       let opened = Mutex(0)
@@ -2850,6 +2851,7 @@
       model.select(try #require(model.snapshot?.rows.first).id)
       let message = model.thread[0]
       model.approach(message, to: .visible)
+      message.links.patience = .waitLimit
       try await waitUntil { message.presentation != nil }
       let rich = try #require(message.body?.rich)
       #expect(await message.links.inspect(0, in: rich) != nil)
@@ -3084,6 +3086,7 @@
       try await waitUntil { model.snapshot != nil }
       model.select(try #require(model.snapshot?.rows.first { $0.message.id == id }).id)
       try await waitUntil { model.thread.count == count }
+      for message in model.thread { message.links.patience = .waitLimit }
       return (model, worker, observing)
     }
   }
