@@ -1619,6 +1619,33 @@ func sessionConfirmationWithoutListIDStaysWithTheMessage(header: String) async t
   #expect(try await outbox.unsubscribe(replacement) { _, _ in false } == .cancelled)
 }
 
+// A mailbox change replaces the Outbox before the first request has its answer.
+@Test @MainActor func aReplacedOutboxStillGuardsAnUnansweredRequest() async throws {
+  let vault = DeliveryFixture()
+  let outbox = vault.reopen(), next = vault.reopen()
+  let click = try await Letters(header: "<https://list.example/leave>", listID: nil).open()
+  vault.duringClick = {
+    next.keepAnswers(of: outbox)
+    await #expect(throws: DraftFailure.busy) {
+      _ = try await next.unsubscribe(click) { _, _ in true }
+    }
+  }
+  #expect(try await outbox.unsubscribe(click) { _, _ in true } == .sent)
+  #expect(try await next.unsubscribe(click) { _, _ in true } == .sent)
+  #expect(vault.clicks.count == 1)
+
+  let letters = Letters(calendar: invitation)
+  let reader = try await letters.open()
+  vault.duringSubmit = {
+    await #expect(throws: DraftFailure.busy) {
+      let record = try #require(try await letters.invitationHistory().1.first)
+      _ = try await next.respond(.accepted, to: letters.open(), again: record)
+    }
+  }
+  _ = try await outbox.respond(.accepted, to: reader)
+  #expect(vault.duringSubmit == nil && vault.submissions.count == 1)
+}
+
 @Test @MainActor func pendingEmailWinsDuringOneClickConfirmation() async throws {
   let vault = DeliveryFixture()
   let outbox = vault.reopen()

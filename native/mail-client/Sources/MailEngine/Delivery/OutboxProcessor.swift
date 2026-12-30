@@ -16,9 +16,14 @@ import MailDomain
   /// False once the account, its mailboxes or their Profiles changed.
   public var isCurrent: Bool { vault.isCurrent }
   let now: () -> Double
-  var confirming = Set<[String]>()
-  var confirmedMessages = Set<[String]>()
-  var responding = Set<[String]>()
+  /// The requests that go out beside the passes. A replacement shares them, so that it neither
+  /// repeats one whose answer is still to come nor misses that answer.
+  @MainActor final class LiveRequests {
+    var confirming = Set<[String]>()
+    var confirmedMessages = Set<[String]>()
+    var responding = Set<[String]>()
+  }
+  private(set) var live = LiveRequests()
   private var running: Task<Void, Never>?
   private var wake: Task<Void, Never>?
   private var nextWake: Double?
@@ -56,7 +61,7 @@ import MailDomain
   func keepAnswers(of previous: OutboxProcessor) {
     guard vault.accountID == previous.vault.accountID else { return }
     answers = previous.answers
-    confirmedMessages = previous.confirmedMessages
+    live = previous.live
     replaced = previous.replaced.filter { $0.value.attempt != nil && $0.value.sent != nil }
   }
 

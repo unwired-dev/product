@@ -20,6 +20,7 @@ import Testing
   var requestsRevision = 0
   var clicks = [URL]()
   var clickResult = UnsubscribeOutcome.sent
+  var duringClick: (() async -> Void)?
   var refuseReceipt = false
   private func current(_ scope: MailboxScope) -> Bool {
     !removed && scope.connection.epoch == epoch && scope.generation == generation
@@ -42,6 +43,9 @@ import Testing
   func oneClick(_ url: URL, scope: MailboxScope) async -> UnsubscribeOutcome {
     guard current(scope) else { return .failed }
     clicks.append(url)
+    let hook = duringClick
+    duringClick = nil
+    await hook?()
     return clickResult
   }
 
