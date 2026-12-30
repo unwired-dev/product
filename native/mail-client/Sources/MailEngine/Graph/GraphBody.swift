@@ -10,7 +10,10 @@ extension GraphReader {
     struct Header: Decodable { let name, value: String }
     var html: String? { body.contentType == "html" ? body.content : nil }
     var text: String? { body.contentType == "html" ? nil : body.content }
-    let hasAttachments, isDraft: Bool?
+    let hasAttachments: Bool?
+    private let isDraft: Bool?
+    /// Only an answer that says so is a sent message, whose text no longer changes.
+    var draft: Bool { isDraft ?? true }
     let type, internetMessageId: String?
     let internetMessageHeaders: [Header]?
     enum CodingKeys: String, CodingKey {
@@ -118,7 +121,7 @@ extension GraphReader {
     let body = CachedBody(
       version: 2, id: id, text: message.text, html: message.html, excluded: nil, images: nil,
       attachments: partial ? nil : [], calendar: nil, headers: headers,
-      listed: partial && message.hasAttachments == false ? [] : nil, draft: message.isDraft)
+      listed: partial && message.hasAttachments == false ? [] : nil, draft: message.draft)
     return (body, read)
   }
 
@@ -202,7 +205,7 @@ extension GraphReader {
     var rendered =
       images.isEmpty
       ? fallback : try await readerBody(html: html, text: text) { images[$0] }
-    rendered.isDraft = message.isDraft
+    rendered.came(fromHTML: html, text: text, draft: message.draft)
     let attachments = metadata.filter { $0.isInline != true }.enumerated().map { $1.descriptor($0) }
     let empty = rendered.plainText.isEmpty && rendered.rich == nil && attachments.isEmpty
     let whole = failure == nil && !calendarFailed && !empty
@@ -211,7 +214,7 @@ extension GraphReader {
         version: 2, id: id, text: text, html: html, excluded: nil,
         images: failure == nil ? resolved : nil,
         attachments: whole ? attachments : nil, calendar: calendar, headers: headers,
-        listed: listed && !whole ? attachments : nil, draft: message.isDraft), whole)
+        listed: listed && !whole ? attachments : nil, draft: message.draft), whole)
     // Nothing to show, but the text of a draft that was saved before is gone.
     if empty { throw failure ?? MailboxFailure.unavailable }
     return (rendered, listed ? attachments : nil, failure, calendar, headers)

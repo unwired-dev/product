@@ -94,7 +94,7 @@ struct CachedBody: Codable {
       }
       return image
     }
-    body.isDraft = draft
+    body.came(fromHTML: html, text: text, draft: draft)
     return (body, complete)
   }
 }
@@ -226,13 +226,6 @@ extension ReaderBody {
   }
   /// Whether Microsoft can have changed this text since, as it was a draft's or does not say.
   package func yields(to next: ReaderBody) -> Bool { next.isDraft != nil && isDraft != false }
-  /// Whether both show the same text, links and images, which can have other sizes.
-  fileprivate func shows(_ other: ReaderBody) -> Bool {
-    plainText == other.plainText && rich?.text == other.rich?.text
-      && rich?.links.map(\.href) == other.rich?.links.map(\.href)
-      && rich?.remoteImages == other.rich?.remoteImages
-      && rich?.inlineImages.keys == other.rich?.inlineImages.keys
-  }
   /// Whether the reader that shows this text stays when a retry could still not list the files.
   package func outlasts(_ next: ReaderBody) -> Bool {
     !yields(to: next) && (!isEmpty || next.isEmpty)
@@ -475,7 +468,8 @@ extension MailboxWorker {
       guard let text, !text.isEmpty, let answer = answer.withLock({ $0 }) else { return nil }
       let current = try await answer.presentation(placeholders: true).body
       var nothing = ReaderBody(plainText: "", rich: nil)
-      if !text.shows(current) || text.isDraft == true && answer.draft == false {
+      let same = text.source != nil && text.source == current.source
+      if !same || text.isDraft == true && answer.draft == false {
         nothing.isDraft = answer.draft
       }
       let yields = text.yields(to: nothing)

@@ -2485,6 +2485,21 @@ export function createInboxStore(
     }
   };
 
+  // A Microsoft draft can become another message under its ID. An open reader keeps the whole copy
+  // that it shows, as its downloads and its permission for remote images belong to that one. The
+  // next open shows the message.
+  const refreshed = (id: string, next: BodyDocument) => {
+    const open = documents.get(id);
+    return provider !== 'microsoft-graph' ||
+      open === undefined ||
+      (open.text === next.text &&
+        open.html === next.html &&
+        (open.headers === undefined ||
+          sameBody(next, { ...next, headers: open.headers })))
+      ? next
+      : open;
+  };
+
   const prepareReaders = (id: string, document: BodyDocument) => {
     discardChangedAttachments(id, document);
     documents.set(id, document);
@@ -3174,7 +3189,13 @@ export function createInboxStore(
           if (owner !== reading || !readable(id) || endedReaders.has(id)) {
             return loadingBody;
           }
-          return { kind: 'ready', presentation: prepareReaders(id, document) };
+          return {
+            kind: 'ready',
+            presentation: prepareReaders(
+              id,
+              refresh ? refreshed(id, document) : document,
+            ),
+          };
         }),
         Effect.catchTags({
           GmailNotFound: () =>

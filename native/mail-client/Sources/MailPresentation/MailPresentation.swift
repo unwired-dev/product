@@ -1491,6 +1491,10 @@ import Observation
     if remoteImages != images { imageConsent = nil }
     remoteImages = images
     recipients = body.recipients
+    // The document that failed was a draft's. What the message shows now can be another one.
+    if let full, full.yields(to: body), full.rich?.document != body.rich?.document {
+      fallback = false
+    }
     full = body
     if fallback { self.body = body } else { admit(within: budget, only: shown) }
     waits = shown != nil && heldBack

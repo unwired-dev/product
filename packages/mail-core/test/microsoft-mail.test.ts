@@ -66,6 +66,9 @@ const deltaReply = (url: string, value: readonly unknown[] | undefined) =>
 const unavailableMetadata = (url: string, status: number) =>
   /\/attachments(?:\?|$)/u.test(url) ? { status, body: '{}' } : undefined;
 
+const unavailableMessage = (id: string) => (url: string) =>
+  url.includes(`/messages/${id}?`) ? { status: 503, body: '{}' } : undefined;
+
 const threadWithAttachments = () => {
   const graph = createSyntheticGraph({ pageSize: 1 });
   const conversation = 'plans';
@@ -1111,6 +1114,53 @@ describe('reading Microsoft mail through Graph', () => {
       inbox.forget();
     },
   );
+
+  it('keeps the draft that an open reader shows until the next open of the sent message', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph();
+    const id = graph.deliver({
+      body: {
+        contentType: 'html',
+        content: '<p>Sent</p><img src="https://sent.example/a">',
+      },
+    });
+    const draft = JSON.stringify({
+      version: 2,
+      id,
+      html: '<p>Unsent</p><img src="https://draft.example/a">',
+    });
+    let saved = () => draft;
+    let answer: Parameters<typeof interceptGraph>[1] = unavailableMessage(id);
+    const native = interceptGraph(graph, (url) => answer(url));
+    const inbox = createInboxStore(
+      {
+        ...native,
+        openMessageBody: async () => ({ document: saved() }),
+      },
+      { provider: 'microsoft-graph' },
+    );
+    const body = () => JSON.stringify(inbox.messageBody(id));
+    await inbox.load();
+    const close = inbox.retainMessage(id);
+    await inbox.readMessage(id);
+    expect(body()).toContain('draft.example');
+
+    answer = () => undefined;
+    await inbox.readMessage(id, { refresh: true });
+    const sent = graph.cachedBodies().get(id)!;
+    expect(sent).toContain('sent.example');
+    saved = () => sent;
+    expect(body()).toContain('draft.example');
+    expect(body()).not.toContain('sent.example');
+    close();
+
+    const reopened = inbox.retainMessage(id);
+    await inbox.readMessage(id);
+    expect(body()).toContain('sent.example');
+    expect(body()).not.toContain('draft.example');
+    reopened();
+    inbox.forget();
+  });
 
   it.each([
     { saved: 'no copy', copy: () => null },

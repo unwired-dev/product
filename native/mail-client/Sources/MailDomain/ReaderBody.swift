@@ -86,6 +86,16 @@ public struct ReaderBody: Sendable {
   /// Whether Microsoft called the message a draft, whose text can change under the same ID. Nil for
   /// Gmail, and for a saved body that does not say.
   package var isDraft: Bool?
+  /// Tells the source of a Microsoft message or a saved body from another one.
+  package private(set) var source: Int?
+
+  package mutating func came(fromHTML html: String?, text: String?, draft: Bool?) {
+    var hasher = Hasher()
+    hasher.combine(html)
+    hasher.combine(text)
+    source = hasher.finalize()
+    isDraft = draft
+  }
 
   package init(plainText: String, rich: Rich?) {
     self.plainText = plainText

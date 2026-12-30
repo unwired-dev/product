@@ -88,7 +88,7 @@
         let failingArchive = false
         let failingTravel = false
         let refuseFiles = false
-        let replaceFile = false
+        let replaceFile = false, omitDraft = false
         let deliverAfterDelta = false
         let purged = false
         let draft = false
@@ -134,6 +134,8 @@
             if (command === 'sendDetached') graph.sendDraft(unsent,{attachments:[]})
             if (command === 'sendLonger') graph.sendDraft(unsent,{bodyPreview:'Sent preview',
               body:{contentType:'text',content:'Provider text and more'}})
+            if (command === 'sendStyled') graph.sendDraft(unsent,{
+              body:{contentType:'html',content:'<p>Sent text</p>'}})
             if (command === 'sendAttached') graph.sendDraft(unsent,{attachments:notes})
             if (['unsent','unsentPlain','unsentInvitation'].includes(command)) {
               unsent = graph.deliver({subject:'Unsent',preview:'Provider text',isDraft:true,
@@ -181,6 +183,7 @@
             if (command === 'refill') {graph.remove(item); deliverAfterDelta = true}
             if (command === 'denyFiles') refuseFiles = true
             if (command === 'replaceFile') replaceFile = true
+            if (command === 'omitDraft') omitDraft = true
             if (refuseFiles && url?.includes('/attachments?')) {
               refuseFiles = false
               console.log(JSON.stringify({status:403,body:''}))
@@ -193,6 +196,9 @@
             }
             const result = url ? await graph.native.graphRequest(url,{})
               : change ? await graph.native.graphModify(change,{}) : {status:200,body:''}
+            if (omitDraft && url?.includes('id,body')) {
+              result.body = JSON.stringify({...JSON.parse(result.body),isDraft:undefined})
+            }
             if (draft && url?.includes('parentFolderId') && url.includes('isDraft')) {
               result.body = JSON.stringify({...JSON.parse(result.body),isDraft:true})
             }
@@ -862,11 +868,30 @@
     #expect(offline.body.plainText == "Unsent text" && offline.attachmentListFailure != nil)
   }
 
+  // #4732: an answer that does not say whether the message is still a draft drops its text too.
+  @Test(.hangLimit) func aRetryDropsTheTextOfADraftThatMayBeSent() async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    try await store.command("unsent")
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let row = try #require(try await snapshot(inbox).rows.first { $0.message.subject == "Unsent" })
+    let shown = try await worker.reader(row, in: inbox)
+    try await store.command("sendFile")
+    try await store.command("omitDraft")
+    let reader = try await worker.presentation(row, in: inbox, keeping: shown) { NoImages() }
+    #expect(reader.body.isEmpty && reader.attachments.count == 1)
+  }
+
   // #4732: a draft that shows only an image does not stay on the screen beside the headers of the
   // message that was sent. Nil is a copy that does not say whether it was a draft's.
   @Test(
     .hangLimit, arguments: [true, nil],
-    [#"<img src="https://images.example/draft.png">"#, #"<img src="cid:picture">"#])
+    [
+      #"<img src="https://images.example/draft.png">"#, #"<img src="cid:picture">"#,
+      #"<img src="cid:earlier">"#,
+    ])
   func aRetryDropsTheImageOfASentDraft(draft: Bool?, html: String) async throws {
     let store = try Outlook()
     defer { Task { await store.close() } }
@@ -878,13 +903,14 @@
     let shown = try await CachedBody(
       version: 2, id: row.message.id, text: nil, html: html, excluded: nil,
       images: .init(admitted: [
-        .init(contentId: "picture", mimeType: "image/png", data: png, width: 2, height: 2)
+        .init(contentId: "picture", mimeType: "image/png", data: png, width: 2, height: 2),
+        .init(contentId: "earlier", mimeType: "image/png", data: png, width: 2, height: 2),
       ]), draft: draft
     ).presentation().body
     await store.raceRead("/attachments?") { throw MailboxFailure.unavailable }
     let reader = try await worker.presentation(row, in: inbox, keeping: shown) { NoImages() }
     #expect(reader.body.isEmpty || reader.messageID == nil && reader.correspondence == nil)
-    #expect(reader.body.isEmpty == (draft == true || !html.contains("cid")))
+    #expect(reader.body.isEmpty == (draft == true || !html.contains("picture")))
   }
 
   // #4732: the text of a draft gives way when the message was sent empty, also without a saved copy,
@@ -937,6 +963,32 @@
     let text = ["send": "Sent text", "sendFile": "", "sendAttached": "Unsent text"][send]
     #expect(open.body?.plainText == text && model.attachmentFailure(of: open) != nil)
     #expect(!actions || open.presentation != nil && open.presentation !== draft)
+  }
+
+  // #4732: the draft's document could not be shown, which says nothing about the one that was sent.
+  @Test(.hangLimit, arguments: ["sendStyled", "sendAttached"]) @MainActor
+  func aRetryShowsTheDocumentOfTheSentMessage(send: String) async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    try await store.command("unsent")
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let model = InboxModel(workers: [worker])
+    let observing = Task { await model.observe(profile: "personal", query: "") }
+    defer { observing.cancel() }
+    try await waitUntil { model.snapshot?.rows.isEmpty == false }
+    try await store.command("denyFiles")
+    model.select(model.snapshot?.rows.first { $0.message.subject == "Unsent" }?.id)
+    let open = try #require(model.open)
+    try await waitUntil { open.body != nil }
+    await open.reading?.value
+    open.fallback = true
+    try await store.command(send)
+    model.loadAttachments(of: open)
+    try await waitUntil { !open.loadingAttachments }
+    #expect(model.attachmentFailure(of: open) == nil)
+    #expect(open.fallback == (send == "sendAttached"))
+    #expect((open.body?.rich != nil) == (send == "sendStyled"))
   }
 
   @Test(.hangLimit, arguments: ["sendEmpty", "sendFile"])
