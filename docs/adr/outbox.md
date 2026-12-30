@@ -41,7 +41,8 @@ alerts: the mailbox (`mailbox.`), its notification switch
 Profile's Inbox preferences (`profile-inbox-preferences.`). The mailbox record
 shows that another device removed or re-added the mailbox. Every other record and
 every write keep their sign-in requirement. The device checks are those of the
-claim, and a removed device stays refused.
+claim, and a removed device stays refused. The Mail Profile capability check of
+the other payload calls still applies.
 
 This adds one exposure: someone who holds a device's credential can read those
 encrypted records without a sign-in. They still need the device's keys to open

@@ -173,6 +173,7 @@ describe('productSync encrypted payloads', () => {
     ).rejects.toThrow('Authentication required');
   });
 
+  /* oxlint-disable vitest/max-expects -- One journey proves the exception's whole contract. */
   it('reads only the notification records with the device credential alone', async () => {
     expect.hasAssertions();
     const { device, t } = await signedInDevice({
@@ -193,10 +194,11 @@ describe('productSync encrypted payloads', () => {
       });
     const read = async (
       payloadIdentifier: string,
-      overrides: Partial<typeof proof> = {},
+      overrides: Partial<typeof proof & { mailProfileCapability: number }> = {},
     ) =>
       t.query(api.productSync.getNotificationPayload, {
         ...proof,
+        mailProfileCapability: mailProfileCapabilityVersion,
         ...overrides,
         payloadIdentifier,
       });
@@ -215,6 +217,13 @@ describe('productSync encrypted payloads', () => {
         payloadIdentifier: `${kind}.${suffix}`,
       });
     }
+
+    // The account holds a Mail Profile record now, so an older client reads nothing.
+    await expect(
+      read(mailbox, { mailProfileCapability: 0 }),
+    ).rejects.toMatchObject({
+      data: { code: mailProfilesUpgradeRequiredErrorCode },
+    });
 
     // Every other record still needs a Product Sign-In.
     for (const other of [
@@ -267,6 +276,8 @@ describe('productSync encrypted payloads', () => {
       data: { code: 'TRUSTED_DEVICE_REVOKED' },
     });
   });
+
+  /* oxlint-enable vitest/max-expects */
 
   it('refuses notification records of a deleted Product Account', async () => {
     expect.hasAssertions();
@@ -1410,6 +1421,8 @@ describe('productSync initialization', () => {
       deviceEncryptionPublicKey: newKey,
     });
   });
+
+  /* oxlint-enable vitest/max-expects */
 
   it('shares the winning recovery envelope with later devices but keeps it out of record writes', async () => {
     expect.assertions(3);

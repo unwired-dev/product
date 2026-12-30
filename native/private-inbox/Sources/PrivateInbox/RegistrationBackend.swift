@@ -154,7 +154,7 @@ import Foundation
       getForNotification: { product, identifier in
         try await optionalResult(
           base: base, identity: nil, path: "productSync:getNotificationPayload",
-          args: RegistrationStore.proof(product).merging([
+          args: payloadProof(product).merging([
             "productAccountId": product.productAccountId, "payloadIdentifier": identifier,
           ]) { $1 },
           function: "query")

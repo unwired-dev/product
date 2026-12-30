@@ -827,19 +827,25 @@ const notificationPayloadPattern =
 // after the sign-in expired, and Sign in with Apple cannot renew one after a relaunch.
 export const getNotificationPayload = query({
   args: {
+    ...mailProfileCapabilityArgs,
     payloadIdentifier: v.string(),
     productAccountId: v.id('productAccounts'),
     trustedDeviceCredential: v.string(),
     trustedDeviceId: v.id('trustedDevices'),
   },
   handler: async (ctx, args) => {
-    const productAccountId = await requireDeviceCredential(ctx, args);
+    const account = await requireDeviceCredential(ctx, args);
+    await requireMailProfileCapability(
+      ctx,
+      account,
+      args.mailProfileCapability,
+    );
     if (!notificationPayloadPattern.test(args.payloadIdentifier)) {
       throw new Error('Not a notification record');
     }
     return getEncryptedPayloadForProductAccount(
       ctx,
-      productAccountId,
+      account.productAccountId,
       args.payloadIdentifier,
     );
   },

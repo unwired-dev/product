@@ -453,7 +453,12 @@ export async function requireDeviceCredential(
     trustedDeviceCredential: string;
     trustedDeviceId: Id<'trustedDevices'>;
   }>,
-): Promise<Id<'productAccounts'>> {
+): Promise<
+  Pick<
+    AuthenticatedProductAccount,
+    'mailProfilesEnabledAt' | 'productAccountId'
+  >
+> {
   const digest = /^[0-9a-f]{64}$/u.test(trustedDeviceCredential)
     ? await sha256Hex(trustedDeviceCredential)
     : undefined;
@@ -472,7 +477,10 @@ export async function requireDeviceCredential(
     throw productAccountDeletedError();
   }
   await requireProductAccountNotDeleted(ctx, account.tokenIdentifier);
-  return accountId;
+  return {
+    mailProfilesEnabledAt: account.mailProfilesEnabledAt,
+    productAccountId: accountId,
+  };
 }
 
 // A missing, foreign, expired or wrongly proven Pending Device fails the same way; the device

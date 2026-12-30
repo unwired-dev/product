@@ -21,7 +21,7 @@ export const claim = mutation({
   },
   handler: async (ctx, args) => {
     const { trustedDeviceId } = args;
-    const productAccountId = await requireDeviceCredential(ctx, args);
+    const { productAccountId } = await requireDeviceCredential(ctx, args);
     if (!claimIdentifierPattern.test(args.claimIdentifier)) {
       throw new Error('Invalid delivery claim');
     }
