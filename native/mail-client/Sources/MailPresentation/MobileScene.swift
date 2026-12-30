@@ -405,41 +405,48 @@ struct InboxFilter: Equatable {
   func removeSearch(_ text: String) { recents.remove(text, in: activeProfile) }
 
   /// The message that Search closed beside the list, whether its opening had marked it, and how far
-  /// back the list went.
-  @ObservationIgnored private var covered: (id: MailboxProjection.ID, settled: Bool, pages: Int)?
+  /// back the list went. It waits while its mailbox cannot be read, unless another one opens.
+  @ObservationIgnored private var covered:
+    (id: MailboxProjection.ID, settled: Bool, pages: Int, waits: Bool)?
   /// A lookup is opening that message again. Search can open once more before it ends.
   @ObservationIgnored private var uncovering = false
 
   /// Beside the list, the reader is empty until a result opens, also after a failed save.
   private func coverReader() {
     guard !compact else { return }
-    if let id = inbox.selection { covered = (id, inbox.settledReader == id, listedPages) }
+    if let id = inbox.selection { covered = (id, inbox.settledReader == id, listedPages, false) }
     inbox.closeReader()
   }
 
   /// Closing Search opens that message again, also one that the list does not show.
   private func uncoverReader() {
     guard !searching, !uncovering, let covered else { return }
-    guard profileMailboxes.contains(where: { $0.worker.scope == covered.id.thread.scope }) else {
+    let inbox = inbox, since = inbox.selections, scope = covered.id.thread.scope
+    guard profileMailboxes.contains(where: { $0.worker.scope == scope }),
+      !covered.waits || inbox.selection == nil
+    else {
       self.covered = nil
       return
     }
-    let inbox = inbox, since = inbox.selections
     if inbox.snapshot?.rows.contains(where: { $0.id == covered.id }) == true {
       self.covered = nil
       inbox.select(covered.id)
       if covered.settled { inbox.endOpening() }
       return
     }
+    if inbox.snapshot?.coverage.contains(where: { $0.scope == scope && $0.unreadable }) == true {
+      self.covered?.waits = true
+      return
+    }
     uncovering = true
     revealTask = Task {
       let found = await inbox.reveal(
-        covered.id.message, thread: false, in: covered.id.thread.scope, since: since)
+        covered.id.message, thread: false, in: scope, since: since)
       // Opening Search again cancels the lookup.
       guard !Task.isCancelled else { return }
       (self.covered, uncovering) = (nil, false)
       if found, covered.settled, let open = inbox.selection,
-        open.message == covered.id.message, open.thread.scope == covered.id.thread.scope
+        open.message == covered.id.message, open.thread.scope == scope
       {
         inbox.endOpening()
       }
@@ -940,6 +947,8 @@ struct InboxFilter: Equatable {
       var learned = mailboxes
       learned.learn(value.coverage + value.otherConnections)
       if learned != mailboxes { mailboxes = learned }
+      // Its mailbox may list it again, which this window shows next.
+      if covered?.waits == true { Task { self.uncoverReader() } }
       // A folder the provider removed lists its mailbox's Inbox, so the window names the Inbox.
       if case .mailbox(let mailbox, let folder?) = destination,
         folder != "ARCHIVED" || !connection.worker.hasGmailArchive,
@@ -1207,6 +1216,8 @@ struct InboxFilter: Equatable {
   private func list(_ next: MailboxDestination) {
     inbox.select(nil)
     covered = nil
+    restored = nil
+    restoredPages = 0
     if next != destination || restoredFolder != nil { switchTo(next) } else { searching = false }
     showsMailboxes = false
   }

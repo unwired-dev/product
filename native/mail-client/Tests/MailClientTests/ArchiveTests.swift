@@ -771,7 +771,7 @@
       connections: [InboxConnection(address: "a@example.org", worker: worker) {}],
       drafts: DraftRepository(DraftFixture()), outbox: nil, catalog: InterfaceCatalog())
     let inbox = scene.inbox
-    let observing = Task { await inbox.observe(profile: "personal") }
+    let observing = Task { await scene.observe() }
     defer { observing.cancel() }
     try await waitUntil { inbox.snapshot != nil }
     let listed = try #require(inbox.snapshot).rows
@@ -860,6 +860,16 @@
     await editor.perform(.save)
     #expect(editor.closed)
     scene.composer = nil
+    // A mailbox that cannot be read as Search closes opens the message once it can be read again.
+    scene.searching = true
+    await store.lock(true)
+    _ = await worker.unreadInbox()
+    try await waitUntil { inbox.snapshot?.coverage.contains(where: \.unreadable) == true }
+    scene.searching = false
+    #expect(inbox.selection == nil && scene.place?.reader != nil)
+    await store.lock(false)
+    _ = await worker.unreadInbox()
+    try await waitUntil { inbox.selected?.message.id == "300" }
     await store.change([listed[0].message.id], to: ["INBOX", "STARRED"], event: "labelsAdded")
     try await worker.refresh()
     try await waitUntil { inbox.snapshot?.rows.contains { $0.message.starred } == true }

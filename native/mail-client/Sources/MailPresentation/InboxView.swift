@@ -911,8 +911,17 @@ struct MailWindow<Document: View, Settings: View>: View {
     #endif
   }
 
+  private var displayed: MailboxProjection? {
+    #if os(iOS)
+      // The recent searches do not wait for the list that they cover.
+      model.displayed ?? (mobile?.startsSearch == true ? MailboxProjection() : nil)
+    #else
+      model.displayed
+    #endif
+  }
+
   @ViewBuilder private var messages: some View {
-    if let snapshot = model.displayed {
+    if let snapshot = displayed {
       #if os(iOS)
         let rows = mobile?.listedRows(snapshot.rows, now: today) ?? snapshot.rows
         let searching = mobile?.searching == true
