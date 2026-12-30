@@ -281,6 +281,9 @@ public actor MailboxWorker {
     var ignoresGone = false
   }
   var changeOrigins = [UUID: RefusalOrigin]()
+  // Changes that may be saved while their Undo and origin are not known yet. The queue stops at
+  // them, and whoever made them sends it again.
+  private var unconfirmed = Set<UUID>()
   private var refusals = Set<UUID>()
   // Who queued each cross-provider move, by the move's ID.
   var transferOrigins = [UUID: RefusalOrigin]()
@@ -1032,10 +1035,13 @@ public actor MailboxWorker {
     let notSpam = change.kind == .restore && change.remove == ["SPAM"]
     // These moves exclude Drafts and report a refusal to the window that asked.
     let reported = change.kind == .spam || change.kind == .restore
-    var attempt = (items: [Undo.Item](), queued: [UUID]())
+    let queued = rows.map { _ in UUID() }
+    var items = [Undo.Item]()
+    unconfirmed.formUnion(queued)
+    defer { unconfirmed.subtract(queued) }
     do {
       try await update(expectedRevision: acknowledged ?? first.searchRevision) { state in
-        attempt = ([], [])
+        items = []
         if graph != nil {
           guard change.graphValid else { throw MailboxFailure.invalidated }
           if let folder = change.destination {
@@ -1050,13 +1056,9 @@ public actor MailboxWorker {
         {
           throw MailboxFailure.invalidated
         }
-        var items = [Undo.Item]()
-        var queued = [UUID]()
         var folderState = state.imap
         var pending = state.pending ?? []
-        for row in rows {
-          let id = UUID()
-          queued.append(id)
+        for (row, id) in zip(rows, queued) {
           guard let message = row.current(in: state) else { throw MailboxFailure.invalidated }
           guard
             !reported
@@ -1100,17 +1102,15 @@ public actor MailboxWorker {
           }
         }
         if let folderState { state = folderState.snapshot() } else { state.pending = pending }
-        attempt = (items, queued)
       }
     } catch {
       // The change may be saved even if its reply was lost.
-      guard !attempt.queued.isEmpty, let (_, state) = try? await read() else { throw error }
+      guard let (base, state) = try await readable() else { throw error }
       let saved = Set(
         (state.pending ?? []).map(\.id.uuidString) + (state.imap?.pending ?? []).map(\.id))
-      guard saved.isSuperset(of: attempt.queued.map(\.uuidString)) else { throw error }
-      _ = await savedInbox()
+      guard saved.isSuperset(of: queued.map(\.uuidString)) else { throw error }
+      publish(state, revision: base.revision, cacheOnly: base.cacheOnly)
     }
-    let (items, queued) = attempt
     if quiet { return nil }
     undoable[inbox.undo] = nil
     if change.destination != nil {
@@ -1377,6 +1377,7 @@ public actor MailboxWorker {
         if waits[scope].unfinished.contains(.queue) { waits.settle(scope, .queue) }
         return
       }
+      guard !unconfirmed.contains(head.id) else { return }
       var observed = state
       let undoSpam = head.action.kind == .restore && head.action.remove == ["SPAM"]
       let fromTrash = head.action.kind == .restore && head.action.remove == ["TRASH"]
@@ -2624,6 +2625,7 @@ extension MailboxWorker {
         categorizeSoon()
         return
       }
+      if let id = UUID(uuidString: head.id), unconfirmed.contains(id) { return }
       // Only a fresh send saves its attempt first. A head already stopped is only reconciled.
       sending = head.blocked ? nil : head.id
       var answered = false

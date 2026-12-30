@@ -58,13 +58,13 @@
     }
 
     @ViewBuilder public func refusal(colors: MailColors) -> some View {
-      if let refusedText, folder == .outbox {
+      if let refused, let refusedText, folder == .outbox {
         HStack(spacing: 28) {
           Label(
             refusedText, systemImage: "exclamationmark.triangle.fill"
           ).labelIconToTitleSpacing(13).font(.title3).lineLimit(1)
           Button(catalog.text("outbox.tryAgain")) {
-            Task { await self.repeatRefused() }
+            Task { await self.again(refused.action, on: refused.entry) }
           }
           .buttonStyle(.plain).font(.title2).fixedSize()
           .foregroundStyle(colors.scheme == .light ? colors.ink : colors.primary)

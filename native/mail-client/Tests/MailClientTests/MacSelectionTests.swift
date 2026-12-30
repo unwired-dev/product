@@ -32,6 +32,7 @@
     /// A window's All Inboxes over two Gmail mailboxes, or its Drafts and Outbox.
     @MainActor private final class Window {
       let gmails: [Gmail]
+      private(set) var workers = [MailboxWorker]()
       let vault = DeliveryFixture()
       let inbox: MacInbox
       let outgoing: Outgoing
@@ -54,6 +55,7 @@
         for gmail in gmails {
           let worker = await gmail.worker()
           try await worker.refresh()
+          workers.append(worker)
           connections.append(InboxConnection(address: "pat@example.org", worker: worker) {})
         }
         var due: () -> [Draft.ID: DraftReminder] = { [:] }
@@ -314,12 +316,18 @@
       await list.close()
     }
 
-    // Storage saves one mailbox's part, but its reply is lost.
-    @Test func undoCoversAPartWhoseReplyWasLost() async throws {
+    // Storage saves one mailbox's part, but its reply is lost. The mailbox can reconnect before the
+    // worker has read what was saved.
+    @Test(arguments: [false, true])
+    func undoCoversAPartWhoseReplyWasLost(reconnects: Bool) async throws {
       let window = try await Window(mailboxes: 2)
       defer { window.close() }
       let inbox = window.inbox, before = await window.labels()
-      await window.gmails[1].loseCommitReply()
+      let gmail = window.gmails[1], worker = window.workers[1]
+      await gmail.loseCommitReply()
+      if reconnects {
+        await gmail.duringCommit { await gmail.duringRead { try? await worker.reconnect() } }
+      }
       window.pickAll(.archive)
       try await waitUntil {
         await window.labels().joined().allSatisfy { !$0.contains("INBOX") } && inbox.allows(.undo)
@@ -559,7 +567,7 @@
       try await waitUntil { !window.announced.isEmpty }
       if refused {
         #expect(outgoing.refused?.entry == failed && outgoing.selecting?.chosen == [failed.id])
-        await outgoing.repeatRefused()
+        await outgoing.again(.retry, on: failed)
       }
       #expect(window.announced.last == "Sending 1 of 1 message again")
       #expect(outgoing.entries.map(\.id) == [failed.id] && outgoing.entries[0].state == .waiting)

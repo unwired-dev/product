@@ -363,12 +363,11 @@ import SwiftUI
 
     /// Try Again beside the action that storage refused. While its message is the one picked, this
     /// also ends selecting, as the pane's button does.
-    func repeatRefused() async {
-      guard let refused else { return }
-      if chosenEntries == [refused.entry], offers(refused.action) {
-        await performSelected(refused.action)
+    func again(_ action: Action, on entry: OutboxEntry) async {
+      if chosenEntries == [entry], offers(action) {
+        await performSelected(action)
       } else {
-        await perform(refused.action, on: refused.entry)
+        await perform(action, on: entry)
       }
     }
 
