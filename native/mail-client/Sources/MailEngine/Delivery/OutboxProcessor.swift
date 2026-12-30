@@ -51,11 +51,13 @@ import MailDomain
     self.now = now
   }
 
-  /// Takes over the answers that `previous` could not save because its access ended first. Each still
-  /// applies only to the exact message that it answered.
+  /// Takes over the answers that `previous` could not save because its access ended first, also those
+  /// that withdraw a Try Again. Each still applies only to the exact message that it answered.
   func keepAnswers(of previous: OutboxProcessor) {
     guard vault.accountID == previous.vault.accountID else { return }
     answers = previous.answers
+    confirmedMessages = previous.confirmedMessages
+    replaced = previous.replaced.filter { $0.value.attempt != nil && $0.value.sent != nil }
   }
 
   // Resolve each sender once for the Profile's saved Drafts, without attempting delivery.

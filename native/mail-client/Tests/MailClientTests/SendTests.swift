@@ -652,7 +652,7 @@ func resumeBeforeClaimOrHandoffSettles(duringClaim: Bool) async throws {
 }
 
 enum RunningCheck: CaseIterable {
-  case inconclusive, receiptRefused, receiptUnacknowledged, attemptEdited
+  case inconclusive, receiptRefused, receiptUnacknowledged, attemptEdited, outboxReplaced
 }
 
 @Test(arguments: RunningCheck.allCases) @MainActor
@@ -660,7 +660,7 @@ func tryAgainKeepsTheOriginalOnlyWhileARunningCheckMatters(_ check: RunningCheck
   let vault = DeliveryFixture()
   vault.answer = .unknown
   vault.time = try await vault.admit().sendAt
-  let processor = vault.reopen()
+  var processor = vault.reopen()
   defer { processor.pause() }
   await processor.resume()
   let unknown = try #require(try await processor.list(profile: "personal").first)
@@ -694,7 +694,15 @@ func tryAgainKeepsTheOriginalOnlyWhileARunningCheckMatters(_ check: RunningCheck
   #expect(processor.replaced.count == 1)
   if check == .attemptEdited { _ = try await processor.undo(next, profile: "personal") }
   vault.time += 30_000
-  await processor.processDue()
+  if check == .outboxReplaced {
+    let previous = processor
+    previous.pause()
+    processor = vault.reopen()
+    processor.keepAnswers(of: previous)
+    await processor.resume()
+  } else {
+    await processor.processDue()
+  }
   #expect(processor.replaced.isEmpty)
   let document = try await processor.repository.read().document
   #expect(try document.entries.isEmpty)

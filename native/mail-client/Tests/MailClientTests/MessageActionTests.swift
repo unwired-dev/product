@@ -1607,6 +1607,10 @@ func sessionConfirmationWithoutListIDStaysWithTheMessage(header: String) async t
       Issue.record("Asked twice"); return true
     } == .sent)
   #expect(vault.submissions.count + vault.clicks.count == 1 && vault.requestsDocument == nil)
+  // A mailbox change replaces the Outbox within the session.
+  let next = vault.reopen()
+  next.keepAnswers(of: outbox)
+  #expect(try await next.unsubscribe(reader) { _, _ in false } == .sent)
   #expect(try await vault.reopen().unsubscribe(reader) { _, _ in false } == .cancelled)
   await letters.newerMessage()
   #expect(try await outbox.unsubscribe(letters.open()) { _, _ in false } == .cancelled)
