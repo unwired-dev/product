@@ -838,6 +838,9 @@ At the end of the list, pass the projection’s `nextPage` back to `showOlder`.
 Each token advances just that subscription once. Each step reads up to one more
 saved segment per routed folder. A segment can overlap the recent list or
 contain no matches. Keep requesting pages while the end remains visible.
+While the list has no rows, `MailWindow` requests pages itself, because SwiftUI does not run the
+task of a zero-height view at the end of an empty list
+([#4906](https://github.com/unwired-dev/product/issues/4906)).
 A new revision rebuilds the revealed range with the latest changes. Gmail and
 Graph keep the displayed pass while its replacement downloads. IMAP checks
 the folder and UIDVALIDITY. Search and Pins scan saved history independently
@@ -1330,6 +1333,9 @@ which opens a mailing list message over the app's own Outbox. Nothing leaves the
 The [invitation test](../../apps/apple/Tests/PilotInvitationTests.swift) runs on an 11-inch
 iPad only. It launches with `-MobileFixture invitation` and checks in both orientations that the organizer's
 time and the response address wrap to a second line under a short message.
+The [folder test](../../apps/apple/Tests/PilotFolderTests.swift) runs on iPhone and iPad.
+It launches with `-MobileFixture folder` and checks that an iCloud folder lists a message that
+only its saved history holds.
 Run one test with `-only-testing:PilotReadingTests/<class>`, the
 [native validation guide](../agents/native-validation.md) and the simulator's
 UDID in `DEVICE_ID`.

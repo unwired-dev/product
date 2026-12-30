@@ -113,6 +113,13 @@ import SwiftUI
       if mode == "move" {
         return try await moveConnections(trace: trace, directory: directory, identifier: identifier)
       }
+      if mode == nil, MobileWindow.mode == "folder" {
+        let name = identifier + ".folder"
+        let folder = URL.applicationSupportDirectory.appending(path: name)
+        try await createDirectory(folder)
+        return try await moveConnections(
+          trace: trace, directory: folder, identifier: name, filed: true)
+      }
     #endif
     #if os(macOS)
       let environment = ProcessInfo.processInfo.environment
@@ -150,10 +157,11 @@ import SwiftUI
 
   #if os(iOS)
     /// The iPhone and iPad Move picker frames' Personal Profile: Gmail with Receipts and Travel,
-    /// and an iCloud mailbox that takes moved messages.
-    private func moveConnections(trace: PilotTrace, directory: URL, identifier: String)
-      async throws -> [InboxConnection]
-    {
+    /// and an iCloud mailbox that takes moved messages. A filed message is in the saved history of
+    /// iCloud's Family folder, as after the app has downloaded it.
+    private func moveConnections(
+      trace: PilotTrace, directory: URL, identifier: String, filed: Bool = false
+    ) async throws -> [InboxConnection] {
       let fixture = MacInboxFixture.personal
       let provider = try fixture.provider(trace: trace, directory: directory)
       let store = PilotMailbox(
@@ -161,9 +169,10 @@ import SwiftUI
       let seed = try fixture.seed(trace: trace)
       try await store.prepare(seed: seed.document, bodies: seed.bodies)
       await store.reconnect()
-      let icloud = DesignICloud(trace: trace)
+      let icloud = DesignICloud(trace: trace, filed: filed)
       let destination = MailboxWorker(mailbox: icloud, profile: fixture.rawValue)
       try await destination.refresh()
+      if filed { while try await destination.backfillStep() {} }
       let worker = MailboxWorker(
         mailbox: DesignGmail(store, scope: provider.scope), profile: fixture.rawValue)
       return [
