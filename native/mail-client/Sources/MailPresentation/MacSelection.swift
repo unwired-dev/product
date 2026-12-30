@@ -88,11 +88,15 @@
           .accessibilityAddTraits(.isHeader)
         ForEach(detail, id: \.self) { Text($0).foregroundStyle(colors.secondary).lineLimit(2) }
         Group(subviews: actions) { actions in
-          if !actions.isEmpty { HStack(spacing: MailSpacing.s) { actions }.padding(.vertical, 6) }
+          if !actions.isEmpty {
+            HStack(spacing: MailSpacing.s) { actions }.padding(.top, MailSpacing.m)
+          }
         }
         Text(catalog.text("selection.hint")).font(.subheadline).foregroundStyle(colors.secondary)
       }
       .multilineTextAlignment(.center).padding(.horizontal, MailSpacing.xxl)
+      // The frames center the pane in the space above the Search bar.
+      .padding(.bottom, 40)
       .frame(maxWidth: .infinity, maxHeight: .infinity).background(colors.content)
       .ignoresSafeArea()
     }
