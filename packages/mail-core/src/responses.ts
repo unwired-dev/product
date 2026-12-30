@@ -412,9 +412,10 @@ export async function forwardedAttachments(
     reading();
   }
   // A Microsoft draft that was sent meanwhile can have another file in the same place, also with the
-  // same name and size.
-  const before = inbox.replacements?.(id);
-  const replaced = () => inbox.replacements?.(id) !== before;
+  // same name and size. An Inbox that replaces this one after authorizing again counts from zero.
+  const counts = new Map([[inbox, inbox.replacements?.(id) ?? 0]]);
+  const replaced = () =>
+    [...counts].some(([each, count]) => (each.replacements?.(id) ?? 0) > count);
   const fetch = async (
     file: (typeof listed)[number],
     progress?: DownloadProgress,
@@ -497,6 +498,7 @@ export async function forwardedAttachments(
     // in its place, with no other file of the same name, type and size, it is not downloaded.
     const again = async (progress?: DownloadProgress) => {
       const current = inboxOf?.() ?? inbox;
+      counts.set(current, counts.get(current) ?? 0);
       const retained = current.retainMessage(id, 'hold');
       try {
         await current.readMessage(id);
@@ -515,7 +517,9 @@ export async function forwardedAttachments(
         await current
           .downloadAttachment(id, locator, { again: true, progress })
           .catch(() => undefined);
-        return downloaded(current.holdAttachmentFile(id, locator));
+        return downloaded(
+          replaced() ? undefined : current.holdAttachmentFile(id, locator),
+        );
       } finally {
         retained();
       }

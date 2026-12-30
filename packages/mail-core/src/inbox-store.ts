@@ -2778,9 +2778,12 @@ export function createInboxStore(
       return { document, changed: false, authentication: false };
     }
     const payload = yield* boundedMessage(scope, document.id);
+    // The text, files and invitation of a message that was not a draft do not change.
+    const unchanging =
+      document.settled === true && document.attachments !== undefined;
     // A Microsoft draft keeps its ID when it is edited and sent, so nothing of its copy goes beside
     // what is read now.
-    if (payload.withoutFiles !== undefined) {
+    if (payload.withoutFiles !== undefined && !unchanging) {
       const current = yield* fetchText(scope, document.id, payload);
       // Without a list, a copy with the same text stays as it is.
       if (
@@ -2797,13 +2800,19 @@ export function createInboxStore(
       return { ...read, changed: !sameBody(read.document, document) };
     }
     // Also a read for the images alone can find that the list lacks files.
-    const invitation = yield* withInvitation(
-      scope,
-      { ...document, headers: responseHeadersOf(payload) },
-      payload,
-    );
+    const invitation = unchanging
+      ? { document, authentication: payload.authentication === true }
+      : yield* withInvitation(
+          scope,
+          { ...document, headers: responseHeadersOf(payload) },
+          payload,
+        );
     const withList = invitation.document;
-    if (!needsImages || invitation.authentication) {
+    if (
+      !needsImages ||
+      invitation.authentication ||
+      payload.attachmentsPending === true
+    ) {
       return {
         document: withList,
         changed: !sameBody(withList, document),

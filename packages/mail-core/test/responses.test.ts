@@ -777,7 +777,9 @@ describe('replying to and forwarding a received message', () => {
   it('downloads a forwarded attachment again from its mailbox Inbox now, never another file in its place', async () => {
     expect.hasAssertions();
     // An Inbox listing `name` at the forwarded attachment's place, with its file saved.
+    let replaced = 0;
     const inboxListing = (name: string, alike = 0) => ({
+      replacements: () => 0,
       messageAttachments: () =>
         Array.from({ length: alike + 1 }, (_, index) => ({
           locator: String(index + 1),
@@ -811,9 +813,13 @@ describe('replying to and forwarding a received message', () => {
     await expect(download()).resolves.toMatchObject({
       source: { kind: 'received', file: 'notes.txt file' },
     });
-    expect(current.downloadAttachment).toHaveBeenCalledWith('message', '1', {
-      again: true,
-    });
+    expect(current.downloadAttachment).toHaveBeenCalledExactlyOnceWith(
+      'message',
+      '1',
+      {
+        again: true,
+      },
+    );
     expect(forgotten.readMessage).not.toHaveBeenCalled();
 
     // Another file listed in its place is not this attachment.
@@ -829,6 +835,21 @@ describe('replying to and forwarding a received message', () => {
       source: { kind: 'unavailable' },
     });
     expect(current.downloadAttachment).not.toHaveBeenCalled();
+
+    // Nor is one alike of a sent draft, which the new Inbox finds during the download.
+    current = {
+      ...inboxListing('notes.txt'),
+      replacements: () => replaced,
+      downloadAttachment: vi.fn<() => Promise<void>>(async () => {
+        replaced += 1;
+      }),
+    };
+    for (const _ of [1, 2]) {
+      await expect(download()).resolves.toMatchObject({
+        source: { kind: 'unavailable' },
+      });
+    }
+    expect(replaced).toBe(1);
   });
 
   it('waits for the Draft to download a file again whose saved copy a renewed mailbox cannot read', async () => {
