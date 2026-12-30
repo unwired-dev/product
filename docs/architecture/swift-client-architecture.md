@@ -1027,7 +1027,10 @@ cannot be read still fails.
 
 [NotificationPolicy](../../native/mail-client/Sources/MailEngine/Background/NotificationPolicy.swift)
 receives unread arrivals after each provider commit. The vault opens the
-connection rule and checks ownership against Private Sync. A hidden mailbox,
+connection rule and checks ownership against Private Sync. The device credential
+alone reads those records, so an alert needs no current Product Sign-In: a warm
+runtime keeps an expired one, and Sign in with Apple has none after a relaunch
+([ADR 0062](../adr/outbox.md#notification-rules-amendment--2026-12-30)). A hidden mailbox,
 unreadable policy or stale generation suppresses the alert. The Profile’s
 Quiet Schedule uses local wall-clock minutes, including the start and
 excluding the end. Equal times quiet the whole day. A quiet period in either

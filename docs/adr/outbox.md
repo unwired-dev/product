@@ -27,13 +27,35 @@ The [launch contract](../product/power-user-launch.md#confirmed-scope-additions-
 owns provider Draft retirement and Undo recovery. These are unimplemented target
 changes, not a global lock on external mail clients.
 
+### Notification rules amendment — 2026-12-30
+
+For [#4895](https://github.com/unwired-dev/product/issues/4895), the product owner
+extended the credential-only exception below to one read-only query,
+`productSync:getNotificationPayload`. A push can arrive after the Google sign-in
+expired, and Sign in with Apple cannot renew one after a relaunch. Requiring a
+Product Sign-In then loses every new-mail alert.
+
+The query returns one still encrypted record of a kind a device reads before it
+alerts: the mailbox (`mailbox.`), its notification switch
+(`mailbox-notifications.`), its Mail Profile assignment (`mailbox-profile.`) or a
+Profile's Inbox preferences (`profile-inbox-preferences.`). The mailbox record
+shows that another device removed or re-added the mailbox. Every other record and
+every write keep their sign-in requirement. The device checks are those of the
+claim, and a removed device stays refused.
+
+This adds one exposure: someone who holds a device's credential can read those
+encrypted records without a sign-in. They still need the device's keys to open
+them. Rules saved on the device were rejected, because a mailbox muted or hidden
+elsewhere could then still notify.
+
 ### Device-credential claim amendment — 2026-10-22
 
 For [#983](https://github.com/unwired-dev/product/issues/983), the product owner
 authorized the content-free delivery claim using the Trusted Device Credential
 alone, without Product Sign-In. Sign in with Apple cannot silently renew a
 Product Sign-In after relaunch; requiring it for every claim strands otherwise
-authorized queued mail. This exception applies only to `draftDelivery:claim`.
+authorized queued mail. This exception applies only to `draftDelivery:claim` and,
+since 2026-12-30, the notification rules above.
 Draft synchronization and other account operations retain their own sign-in
 requirements. The [Outbox guide](../outbox.md#delivery-rules) owns the observable
 contract.

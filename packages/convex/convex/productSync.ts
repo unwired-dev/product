@@ -25,6 +25,7 @@ import {
   recoveryPayloadIdentifier,
   requireCurrentProductSyncKeyEpoch,
   requireAuthenticatedTrustedDevice,
+  requireDeviceCredential,
   requireDeviceEncryptionPublicKey,
   requireProductAccount,
   requireRecoveryVerifier,
@@ -808,6 +809,34 @@ export const getEncryptedPayloadForTrustedDevice = query({
   handler: async (ctx, args) => {
     const account = await requirePayloadAccess(ctx, args);
     const { productAccountId } = account;
+    return getEncryptedPayloadForProductAccount(
+      ctx,
+      productAccountId,
+      args.payloadIdentifier,
+    );
+  },
+  returns: maybeEncryptedProductSyncPayloadValidator,
+});
+
+// The records a device reads before it alerts about new mail: the mailbox, its notification switch and
+// Mail Profile, and that Profile's Inbox preferences.
+const notificationPayloadPattern =
+  /^(?:mailbox|mailbox-notifications|mailbox-profile|profile-inbox-preferences)\.[\da-f]{32}$/u;
+
+// The device's own credential is the proof, without a Product Sign-In (ADR 0062): a push can arrive
+// after the sign-in expired, and Sign in with Apple cannot renew one after a relaunch.
+export const getNotificationPayload = query({
+  args: {
+    payloadIdentifier: v.string(),
+    productAccountId: v.id('productAccounts'),
+    trustedDeviceCredential: v.string(),
+    trustedDeviceId: v.id('trustedDevices'),
+  },
+  handler: async (ctx, args) => {
+    const productAccountId = await requireDeviceCredential(ctx, args);
+    if (!notificationPayloadPattern.test(args.payloadIdentifier)) {
+      throw new Error('Not a notification record');
+    }
     return getEncryptedPayloadForProductAccount(
       ctx,
       productAccountId,

@@ -108,6 +108,17 @@ function requirePayloadPage(
   return response;
 }
 
+// The proof a device presents without a Product Sign-In.
+const credentialProof = ({
+  productAccountId,
+  trustedDeviceCredential = '',
+  trustedDeviceId,
+}: Awaited<ReturnType<typeof connectTrusted>>) => ({
+  productAccountId,
+  trustedDeviceCredential,
+  trustedDeviceId,
+});
+
 describe('productSync encrypted payloads', () => {
   it('stores and returns opaque encrypted payloads for the signed-in Product Account', async () => {
     expect.assertions(2);
@@ -160,6 +171,121 @@ describe('productSync encrypted payloads', () => {
         trustedDeviceId: connect.trustedDeviceId,
       }),
     ).rejects.toThrow('Authentication required');
+  });
+
+  it('reads only the notification records with the device credential alone', async () => {
+    expect.hasAssertions();
+    const { device, t } = await signedInDevice({
+      supportsDeviceCredentials: true,
+    });
+    const proof = credentialProof(device);
+    const suffix = '0123456789abcdef'.repeat(2);
+    const store = async (payloadIdentifier: string) =>
+      t.run(async (ctx) => {
+        await ctx.db.insert('encryptedProductSyncPayloads', {
+          encryptedPayload,
+          payloadIdentifier,
+          productAccountId: proof.productAccountId,
+          trustedDeviceId: proof.trustedDeviceId,
+          updatedAt: 1,
+          writtenAt: 1,
+        });
+      });
+    const read = async (
+      payloadIdentifier: string,
+      overrides: Partial<typeof proof> = {},
+    ) =>
+      t.query(api.productSync.getNotificationPayload, {
+        ...proof,
+        ...overrides,
+        payloadIdentifier,
+      });
+
+    const mailbox = `mailbox.${suffix}`;
+    await expect(read(mailbox)).resolves.toBeNull();
+    for (const kind of [
+      'mailbox',
+      'mailbox-notifications',
+      'mailbox-profile',
+      'profile-inbox-preferences',
+    ]) {
+      await store(`${kind}.${suffix}`);
+      await expect(read(`${kind}.${suffix}`)).resolves.toMatchObject({
+        encryptedPayload,
+        payloadIdentifier: `${kind}.${suffix}`,
+      });
+    }
+
+    // Every other record still needs a Product Sign-In.
+    for (const other of [
+      `draft.${suffix}`,
+      `profile.${suffix}`,
+      `mailbox-alias.${suffix}`,
+    ]) {
+      await store(other);
+      await expect(read(other)).rejects.toThrow('Not a notification record');
+    }
+    for (const other of [
+      'product-account-recovery-v1',
+      'mailbox.',
+      `${mailbox}0`,
+      `profile-${mailbox}`,
+    ]) {
+      await expect(read(other)).rejects.toThrow('Not a notification record');
+    }
+
+    // The credential alone writes nothing.
+    await expect(
+      t.mutation(api.productSync.putEncryptedPayloadIfUnchanged, {
+        encryptedPayload,
+        mailProfileCapability: mailProfileCapabilityVersion,
+        payloadIdentifier: `mailbox-notifications.${suffix}`,
+        trustedDeviceCredential: proof.trustedDeviceCredential,
+        trustedDeviceId: proof.trustedDeviceId,
+      }),
+    ).rejects.toThrow('Authentication required');
+
+    const reconnect = { data: { code: 'TRUSTED_DEVICE_RECONNECT_REQUIRED' } };
+    await expect(
+      read(mailbox, { trustedDeviceCredential: 'f'.repeat(64) }),
+    ).rejects.toMatchObject(reconnect);
+    // A device reads only its own account, even with its own credential.
+    const other = await connectTrusted(t, t.withIdentity(otherAppleIdentity), {
+      deviceIdentifier: 'device-002',
+      platform: 'ios',
+      supportsDeviceCredentials: true,
+    });
+    await expect(
+      read(mailbox, {
+        ...credentialProof(other),
+        productAccountId: proof.productAccountId,
+      }),
+    ).rejects.toMatchObject(reconnect);
+
+    await storeRevocation(t, proof.trustedDeviceId);
+    await expect(read(mailbox)).rejects.toMatchObject({
+      data: { code: 'TRUSTED_DEVICE_REVOKED' },
+    });
+  });
+
+  it('refuses notification records of a deleted Product Account', async () => {
+    expect.hasAssertions();
+    const { device, t } = await signedInDevice({
+      supportsDeviceCredentials: true,
+    });
+    await t.run(async (ctx) => {
+      await ctx.db.insert('productAccountDeletionTombstones', {
+        deletedAt: Date.now(),
+        productAccountId: device.productAccountId,
+        tokenIdentifier: appleIdentity.tokenIdentifier,
+      });
+    });
+    await expect(
+      t.query(api.productSync.getNotificationPayload, {
+        ...credentialProof(device),
+        payloadIdentifier: `mailbox.${'0123456789abcdef'.repeat(2)}`,
+      }),
+    ).rejects.toMatchObject({ data: { code: 'PRODUCT_ACCOUNT_DELETED' } });
   });
 
   it('updates an encrypted payload only when its version is unchanged', async () => {
@@ -1284,8 +1410,6 @@ describe('productSync initialization', () => {
       deviceEncryptionPublicKey: newKey,
     });
   });
-
-  /* oxlint-enable vitest/max-expects */
 
   it('shares the winning recovery envelope with later devices but keeps it out of record writes', async () => {
     expect.assertions(3);
