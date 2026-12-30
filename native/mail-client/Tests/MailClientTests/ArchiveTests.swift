@@ -870,6 +870,31 @@
     await store.lock(false)
     _ = await worker.unreadInbox()
     try await waitUntil { inbox.selected?.message.id == "300" }
+    // So does one whose mailbox locks during the lookup, but not after another message was open.
+    for leaves in [false, true] {
+      scene.searching = true
+      let fourth = await store.holdNextSegment()
+      scene.searching = false
+      let lookup = try #require(scene.revealTask)
+      await fourth.entered()
+      await store.lock(true)
+      fourth.open()
+      await lookup.value
+      #expect(inbox.selection == nil && scene.place?.reader != nil)
+      if leaves {
+        inbox.select(listed[1].id)
+        inbox.select(nil)
+      }
+      await store.lock(false)
+      _ = await worker.unreadInbox()
+      if leaves {
+        try await waitUntil { scene.place?.reader == nil }
+        #expect(inbox.selection == nil)
+      } else {
+        try await waitUntil { inbox.selected?.message.id == "300" }
+      }
+    }
+    try await receive(.link(try #require(URL(string: link))), "300")
     await store.change([listed[0].message.id], to: ["INBOX", "STARRED"], event: "labelsAdded")
     try await worker.refresh()
     try await waitUntil { inbox.snapshot?.rows.contains { $0.message.starred } == true }
