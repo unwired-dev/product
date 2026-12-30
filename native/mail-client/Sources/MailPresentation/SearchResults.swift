@@ -235,6 +235,16 @@ extension SearchStatus {
   }
 #endif
 
+extension VerticalAlignment {
+  private enum FirstLine: AlignmentID {
+    static func defaultValue(in context: ViewDimensions) -> CGFloat {
+      context[VerticalAlignment.center]
+    }
+  }
+  /// The middle of a text's first line.
+  static let firstLine = VerticalAlignment(FirstLine.self)
+}
+
 /// What the list says in place of rows. VoiceOver hears its title once as it appears.
 struct SearchMessage: View {
   let title, detail: String
@@ -254,6 +264,7 @@ struct SearchMessage: View {
           .padding(.bottom, compact ? 26 : 20)
         #endif
       Text(title).accessibilityAddTraits(.isHeader)
+        .alignmentGuide(.firstLine) { $0[VerticalAlignment.center] }
         #if os(macOS)
           .font(MailType.standard.title3Emphasized).padding(.bottom, 6)
         #else
@@ -266,7 +277,7 @@ struct SearchMessage: View {
         #else
           .font(compact ? .subheadline : MailType.ipadList.body)
           .lineHeight(.multiple(factor: compact ? 20 / 15 : 18 / 15))
-          .frame(maxWidth: compact ? 300 : nil)
+          .frame(maxWidth: compact ? 300 : 313)
         #endif
     }
     .foregroundStyle(colors.secondary).padding(.horizontal, compact ? MailSpacing.xl : 32)

@@ -1254,6 +1254,16 @@ decides for what cannot be customized in a provided control:
   Swift client uses the system's segmented control, which is 32pt high, in a
   44pt row. Its right edge follows the result rows at x386, where the frames
   draw it to x390.
+- **Recent Searches swipe action:** SwiftUI's `swipeActions` draws Remove as a capsule 68pt wide and
+  36pt high in a 44pt row, and dims the row while it is open. The iPhone (3711:5053 and 3711:5290)
+  and iPad (3700:10972 and 3700:11393) frames draw a 44pt circle and leave the row's text as it is.
+  The action ignores `buttonBorderShape` and `controlSize`
+  ([#4891](https://github.com/unwired-dev/product/issues/4891)).
+- **Recent Searches context menu:** the system places and draws the menu. It dims the screen without
+  the blur of the iPhone (3711:5570 and 3711:5786) and iPad (3700:11247 and 3700:11664) frames,
+  draws the lifted row at 1/1.1 of its width, and puts the menu 16pt below it with the symbol before
+  **Remove**, where the frames draw it 10pt below with the symbol after the word
+  ([#4891](https://github.com/unwired-dev/product/issues/4891)).
 - **Swift search progress:** the iPhone (1587:580307 and 1587:580405) and iPad (1597:34025 and
   1597:34239) frames draw a spinner with even `text/secondary` spokes above **Searching…**, 16pt
   on iPhone and 20pt on iPad. The app uses the system's `ProgressView` with that tint. It is 20pt

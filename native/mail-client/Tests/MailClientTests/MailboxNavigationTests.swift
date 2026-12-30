@@ -545,6 +545,23 @@
       #expect(mobile.inbox.selection == open)
     }
 
+    @Test func searchKeepsARestoredMessageUntilItCloses() async throws {
+      let store = Gmail(count: 2)
+      let worker = await store.worker()
+      try await worker.refresh(allowBackfill: { false })
+      let mobile = scene([worker])
+      mobile.compact = false
+      let owner = mobile.connections[0]
+      mobile.restore(.init(mailbox: owner.bookmark(), reader: owner.bookmark("2")))
+      mobile.searching = true
+      let watch = Task { await mobile.observe() }
+      defer { watch.cancel() }
+      try await waitUntil { mobile.inbox.snapshot?.rows.count == 2 }
+      #expect(mobile.inbox.selection == nil && mobile.place?.reader == owner.bookmark("2"))
+      mobile.searching = false
+      #expect(mobile.inbox.selection?.message == "2")
+    }
+
     @Test func editingASearchDoesNotReadTheMailboxAgain() async throws {
       let store = Gmail(count: 1)
       let worker = await store.worker()

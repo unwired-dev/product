@@ -644,6 +644,9 @@ struct MailWindow<Document: View, Settings: View>: View {
         .anchorPreference(key: MacCommandAnchor.self, value: .bounds) { $0 }
       #else
         detail()
+          .animation(
+            .search(opening: mobile?.searching == true), value: mobile?.searching == true
+          )
           .onGeometryChange(for: CGFloat.self) {
             $0.size.width
           } action: {
@@ -743,7 +746,15 @@ struct MailWindow<Document: View, Settings: View>: View {
         Text(catalog.text("message.empty")).font(scale == 1 ? .title3 : .body).foregroundStyle(
           colors.secondary
         )
+        .onGeometryChange(for: CGFloat.self) {
+          $0.frame(in: .global).midY
+        } action: {
+          mobile?.emptyReaderLine = $0
+        }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // The frames center it between the status bar and the screen's end or the keyboard.
+        .padding(.top, compact ? 0 : 32)
+        .ignoresSafeArea(.container, edges: compact ? [] : .vertical)
         .background(colors.content.ignoresSafeArea())
       #endif
     }
@@ -837,6 +848,8 @@ struct MailWindow<Document: View, Settings: View>: View {
           }
           .padding(.horizontal, 14 * scale).padding(.top, 14)
           listContents.frame(maxWidth: .infinity, maxHeight: .infinity)
+            // The frames start Search 4pt higher in portrait than in landscape.
+            .padding(.top, narrow && mobile.searching ? -4 : 0)
         }
         .background(colors.content.ignoresSafeArea())
       } else {

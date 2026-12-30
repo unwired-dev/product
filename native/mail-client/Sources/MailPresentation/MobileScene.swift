@@ -361,6 +361,8 @@ struct InboxFilter: Equatable {
   /// The room iPhone's lists leave to end above the search bar and most of its fade. The bar's
   /// inset does not reach into the navigation stack.
   var listEnd: CGFloat = 0
+  /// Where No Thread Selected is in the window, which the title of Search Mail shares on iPad.
+  var emptyReaderLine: CGFloat?
   var searchFocused = false {
     didSet { moveRequests += 1 }
   }
@@ -369,7 +371,10 @@ struct InboxFilter: Equatable {
       if searching {
         cancelReveal()
         showsMailboxes = false
-        if !oldValue { coverReader() }
+        if !oldValue {
+          recents.read()
+          coverReader()
+        }
       } else {
         // The Outbox returns to its place, without a result that the search opened.
         if outgoing?.folder == .outbox { inbox.closeReader() }
@@ -417,7 +422,7 @@ struct InboxFilter: Equatable {
       return
     }
     let inbox = inbox, since = inbox.selections
-    if inbox.snapshot?.row(covered.id) != nil {
+    if inbox.snapshot?.rows.contains(where: { $0.id == covered.id }) == true {
       inbox.select(covered.id)
       if covered.settled { inbox.endOpening() }
       return
@@ -952,7 +957,8 @@ struct InboxFilter: Equatable {
   /// The restored message, once its mailbox lists it. That mailbox may still bring it back if it
   /// could not be read.
   private func reopen(in value: MailboxProjection) -> MailboxProjection.ID? {
-    guard let saved = restored, query.isEmpty else { return nil }
+    // Search leaves the reader empty, and closing it brings the message back.
+    guard let saved = restored, query.isEmpty, !searching else { return nil }
     let owners = profileMailboxes
     let row =
       inbox.selection != nil
@@ -987,6 +993,7 @@ struct InboxFilter: Equatable {
   func loaded() {
     guard inbox.loadedQuery == "", let snapshot = inbox.snapshot else { return }
     uncoverReader()
+    if let id = reopen(in: snapshot) { inbox.select(id) }
     let connection = connection
     if let requested {
       self.requested = nil

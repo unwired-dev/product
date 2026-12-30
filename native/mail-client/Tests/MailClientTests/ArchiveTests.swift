@@ -821,6 +821,16 @@
 
     let link = "unwired-mail://thread/300?mailbox=\(connection.rawValue)&folder=Archive"
     try await receive(.link(try #require(URL(string: link))), "300")
+    // Search beside the list closes it, and closing Search holds it again past the next refresh.
+    scene.compact = false
+    scene.searching = true
+    #expect(inbox.selection == nil)
+    scene.searching = false
+    try await waitUntil { inbox.selected?.message.id == "300" }
+    await store.change([listed[0].message.id], to: ["INBOX", "STARRED"], event: "labelsAdded")
+    try await worker.refresh()
+    try await waitUntil { inbox.snapshot?.rows.contains { $0.message.starred } == true }
+    #expect(inbox.selected?.message.id == "300")
     let archived = try #require(inbox.selected)
     try await waitUntil { inbox.body != nil }
     #expect(!inbox.canArchive && inbox.canMarkRead(archived))
