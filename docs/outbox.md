@@ -377,6 +377,9 @@ sidebar row follows Sent while a message waits, and hides its count while it is 
 (owner decisions of 19 December 2026,
 [#4382](https://github.com/unwired-dev/product/issues/4382)).
 
+On the Mac, **Select** in the list's header picks several messages for one of these actions, as the
+[architecture guide](architecture/swift-client-architecture.md) describes.
+
 When storage refuses an action, its notice offers Try Again only while the message is in a
 list that could be read. If the Outbox cannot be read, the list's own Try Again reads it
 again and never repeats the action.

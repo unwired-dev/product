@@ -186,7 +186,7 @@ extension InterfaceCatalog {
   announce(catalog.text("inbox.changed." + change))
 }
 
-@MainActor func announce(_ message: String) {
+@MainActor public func announce(_ message: String) {
   var text = AttributedString(message)
   text.accessibilitySpeechAnnouncementPriority = .high
   AccessibilityNotification.Announcement(text).post()

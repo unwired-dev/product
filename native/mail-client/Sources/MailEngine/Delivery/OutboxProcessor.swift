@@ -255,10 +255,20 @@ import MailDomain
     guard entry.editable,
       entry.state == .failed || (entry.state == .unknown && acknowledgingUnknown)
     else { throw DraftFailure.unavailable }
-    _ = try await repository.update { document in
-      guard try vault.profile(entry.draft.connection) == profile, !isAccepted(entry)
-      else { throw DraftFailure.stale }
-      try document.replace(entry, with: nil)
+    var attempted = false
+    do {
+      _ = try await repository.update { document in
+        attempted = false
+        guard try vault.profile(entry.draft.connection) == profile, !isAccepted(entry)
+        else { throw DraftFailure.stale }
+        try document.replace(entry, with: nil)
+        attempted = true
+      }
+    } catch {
+      // The deletion may be saved even if its acknowledgement was lost.
+      guard attempted, let document = try? await repository.read().document,
+        (try? document.hasDelivery(entry.id)) == false
+      else { throw error }
     }
     retryAt[entry.id] = nil
     repository.scheduleSync()

@@ -860,8 +860,9 @@ public actor SearchCoordinator {
   /// Changes several messages as one change with one Undo. Each mailbox saves its own messages
   /// together. One that refuses them on a list from before a later commit is asked again on the new
   /// list, as `onCurrentList` does for one message. Once a search has closed this list, the messages
-  /// still to change follow on a new list of the same view. A message that left the list meanwhile,
-  /// or already has the read state asked for, stays as it is.
+  /// still to change follow on all saved mail of the same view, which has the ones that scrolling
+  /// revealed. A message that left the list meanwhile, or already has the read state asked for,
+  /// stays as it is.
   package func apply(
     _ action: Action, to rows: [MailboxProjection.Row],
     report: @escaping @Sendable (MailboxScope) -> Void
@@ -872,7 +873,13 @@ public actor SearchCoordinator {
     // What is saved keeps its Undo if no new list opens.
     while !batch.left.isEmpty, attempts < 4, let list = try? await reopened() {
       attempts += 1
-      do { try await list.advance(&batch, report: report) } catch {
+      do {
+        try await list.showAll(pins: Set(rows.map(\.pin)))
+        try await list.advance(&batch, report: report)
+      } catch MailboxFailure.conflict {
+        // A commit overtook the read.
+        batch.fail(.conflict)
+      } catch {
         await list.close()
         throw error
       }
@@ -890,6 +897,15 @@ public actor SearchCoordinator {
       // A closed list is empty, which says nothing about its messages.
       guard !closed else { return batch.fail(.invalidated) }
       batch.fail(nil)
+      if batch.action == .toggleRead, batch.unread {
+        try await claimReads(&batch, report: report)
+        guard !closed else { continue }
+      }
+      // A mailbox that could not be read says nothing about its messages.
+      for asked in batch.left where current.row(asked.id) == nil {
+        let status = current.coverage.first { $0.scope == asked.id.thread.scope }
+        if let failure = status?.failure { batch.total.failures[asked.id.thread.scope] = failure }
+      }
       batch.left = batch.left.filter {
         guard let row = current.row($0.id) else { return false }
         return batch.action != .toggleRead || row.message.unread == batch.unread
@@ -904,7 +920,8 @@ public actor SearchCoordinator {
         defer { changing = false }
         selection = []
         if batch.change == nil { batch.change = await latest.begin() }
-        let (part, saved) = try await organize(batch.action, kind, selected, report: report)
+        let (part, saved) = try await organize(
+          batch.action, kind, selected, together: true, report: report)
         batch.total.changed += part.changed
         batch.total.saved += part.saved
         batch.receipts.merge(saved) { $1 }
@@ -916,6 +933,44 @@ public actor SearchCoordinator {
       } catch MailboxFailure.invalidated { batch.fail(.invalidated) }
       guard !batch.left.isEmpty, attempts < 4, observer != nil, !closed else { return }
       await settleActions(in: nil)
+    }
+  }
+
+  private func showAll(pins: Set<MailboxProjection.PinID>) async throws {
+    current = try await savedMail(view, pins: pins)
+  }
+
+  /// Mark as Read of a message whose automatic read is still being sent makes that read the
+  /// person's own, as for one message.
+  private func claimReads(
+    _ batch: inout Batch, report: @escaping @Sendable (MailboxScope) -> Void
+  ) async throws {
+    var settling = false
+    for row in batch.left where current.row(row.id)?.message.unread == false {
+      let scope = row.id.thread.scope
+      guard let source = sources[scope] else { continue }
+      do {
+        if try await source.worker.claimRead(
+          row.id.message, in: source.inbox, report: { report(scope) })
+        {
+          batch.left.removeAll { $0.id == row.id }
+        } else {
+          settling = true
+        }
+      } catch MailboxFailure.deviceRevoked {
+        throw await revoke()
+      } catch {
+        batch.total.failures[scope] = error as? MailboxFailure ?? .unavailable
+        batch.left.removeAll { $0.id == row.id }
+      }
+    }
+    // The automatic read has settled, and this list can be older than its refusal.
+    if settling {
+      if observer == nil {
+        try await showAll(pins: Set(batch.left.map(\.pin)))
+      } else {
+        await settleActions(in: nil)
+      }
     }
   }
 
@@ -946,7 +1001,7 @@ public actor SearchCoordinator {
 
   private func organize(
     _ action: Action, _ change: GmailAction, _ selected: [MailboxProjection.Row],
-    report: (@Sendable (MailboxScope) -> Void)?
+    together: Bool = false, report: (@Sendable (MailboxScope) -> Void)?
   ) async throws -> (Outcome, [MailboxScope: WindowUndo.Receipt]) {
     let notSpam = action == .restore && selected.first.flatMap(current.removed) == .spam
     var receipts = [MailboxScope: WindowUndo.Receipt]()
@@ -963,7 +1018,7 @@ public actor SearchCoordinator {
               ? try await source.worker.spamTargets(rows, in: source.inbox, leaving: notSpam)
               : rows.map(\.source)
             let undo = try await source.worker.organize(
-              change, rows: targets, in: source.inbox,
+              change, rows: targets, in: source.inbox, together: together,
               reportSpamFailure: refused)
             let receipt = undo.map {
               WindowUndo.Receipt(worker: source.worker, inbox: source.inbox, undo: $0)

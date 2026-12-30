@@ -23,6 +23,9 @@ import SwiftUI
   /// Opens a Draft that Try Again returned and Send then refused.
   public var openRefused: (Draft, any Error) -> Void = { _, _ in }
   public var confirm: (Question) async -> Bool = { _ in false }
+  /// Tells VoiceOver how an action on picked messages ended. It can name a message, so a window
+  /// that has moved to another Profile stays silent.
+  public var announce: (String) -> Void = { _ in }
   public var openNotificationSettings: () -> Void = {}
   private(set) var drafts = [Draft]()
   private var warnings = Set<Draft.ID>()
@@ -312,7 +315,8 @@ import SwiftUI
       let chosen = chosenEntries, picked = picks
       if let entry = chosen.first, chosen.count == 1, action != .edit || editsOne {
         let changed = await changes(action, on: entry)
-        if picks == picked, chosenEntries.isEmpty { selecting = nil }
+        // A new attempt can keep the ID of the one it repeats.
+        if picks == picked, changed || chosenEntries.isEmpty { selecting = nil }
         // An edited message opens in the composer instead.
         if changed, action != .edit {
           announce(result(of: action, in: .outbox, changed: 1, of: 1))

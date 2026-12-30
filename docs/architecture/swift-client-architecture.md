@@ -1909,17 +1909,22 @@ picked rows, and drops one that leaves its list. The pane in the reader's place,
 menus and the Command Palette all ask `MacInbox.allows`, which offers a change only when every
 picked message takes it. `SearchCoordinator` asks each mailbox once for its own messages and
 offers one Undo for all that changed. A mailbox that refuses leaves the others' changes and their
-Undo. If a search closes the list before a mailbox has saved its part, the change goes on over a
-new list of the same view. Mark as Read skips messages already read and, like Pin, has no Undo; its
-toast says how many messages it changed. VoiceOver hears the count and what the picked messages
-take whenever either changes, and then what the change did or that it failed.
+Undo. If a search closes the list before a mailbox has saved its part, the change goes on over all
+saved mail of the same view. A provider that permanently refuses one of the messages later ends the
+toast and reports its mailbox, except for a message that Delete finds already gone. Mark as Read
+skips messages already read and, like Pin, has no Undo; its toast says how many messages it
+changed. If the automatic read of a picked message is still being sent, Mark as Read takes it over,
+as it does for one message. VoiceOver hears the count and what the picked messages
+take whenever either changes, and then what the change did or that it failed. A window that shows
+another Profile by then stays silent, because that text can name a message.
 
 Deleting several Drafts asks once and removes only those still as they were when the person picked
 them, even if the list has shown a later edit since. The Outbox
 offers what every picked message allows: Move to Drafts, Try Again when all of them failed, and
 Delete. A message whose delivery is unknown can be sent again only by itself, because each needs
 its own check. One question covers the whole selection. If storage refuses some messages, those
-stay picked, and the pane says why. If Send refuses several, the first opens in the composer with
+stay picked, and the pane says why. A deletion whose reply is lost counts once saved storage shows
+it. If Send refuses several, the first opens in the composer with
 the reason, and each of the others gives its own once it opens from Drafts. A selection made while
 an action asks or runs stays as it is.
 

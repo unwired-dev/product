@@ -411,16 +411,25 @@ struct Recovery: Codable {
   /// changed, or that a composer has open or left unsaved text of, stays.
   package func discard(_ drafts: [Draft], profile: String) async throws -> Set<Draft.ID> {
     try await loadRecovery()
-    let (_, deleted) = try await update { document in
-      let open = Set(editors.compactMap(\.value).filter { !$0.closed }.map(\.value.id))
-      let deleted = drafts.filter { draft in
-        (try? vault.profile(draft.connection)) == profile && readers[draft.id] == nil
-          && !open.contains(draft.id)
-          && recovery(of: draft.id)?.version.sameContent(as: draft) != false
-          && document.drafts.contains { $0.id == draft.id && $0.sameContent(as: draft) }
-      }.map(\.id)
-      document.drafts.removeAll { deleted.contains($0.id) }
-      return Set(deleted)
+    var deleted = Set<Draft.ID>()
+    do {
+      _ = try await update { document in
+        let open = Set(editors.compactMap(\.value).filter { !$0.closed }.map(\.value.id))
+        let unchanged = drafts.filter { draft in
+          (try? vault.profile(draft.connection)) == profile && readers[draft.id] == nil
+            && !open.contains(draft.id)
+            && recovery(of: draft.id)?.version.sameContent(as: draft) != false
+            && document.drafts.contains { $0.id == draft.id && $0.sameContent(as: draft) }
+        }
+        deleted = Set(unchanged.map(\.id))
+        document.drafts.removeAll { deleted.contains($0.id) }
+      }
+    } catch {
+      // The deletion may be saved even if its acknowledgement was lost.
+      guard !deleted.isEmpty, let document = try? await read().document,
+        !document.drafts.contains(where: { deleted.contains($0.id) }),
+        try !deleted.contains(where: document.hasDelivery)
+      else { throw error }
     }
     scheduleSync()
     return deleted

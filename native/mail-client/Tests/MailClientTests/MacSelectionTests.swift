@@ -37,6 +37,7 @@
       let outgoing: Outgoing
       var reminders = [Draft.ID: DraftReminder]()
       var questions = [Outgoing.Question](), opened = [Draft](), refused = [Draft]()
+      var announced = [String]()
       var confirms = true
       private let runtime: RefreshCoordinator
       private let suite = UUID().uuidString
@@ -70,6 +71,7 @@
         due = { [weak self] in self?.reminders ?? [:] }
         open = { [weak self] in self?.opened.append($0) }
         outgoing.openRefused = { [weak self] draft, _ in self?.refused.append(draft) }
+        outgoing.announce = { [weak self] in self?.announced.append($0) }
         outgoing.confirm = { [weak self] in
           self?.questions.append($0)
           return self?.confirms == true
@@ -212,6 +214,61 @@
         return !model.saving
       }
       #expect(model.lastSelection?.count == 3 && !model.actionFailed)
+    }
+
+    // The new list has no scrolled pages of its own. A mailbox that it cannot read is not one whose
+    // messages left.
+    @Test(arguments: [false, true])
+    func aClosedListStillChangesEveryPickedMessage(locked: Bool) async throws {
+      let gmails = [Gmail(count: 240), Gmail(count: 1)]
+      var workers = [MailboxWorker]()
+      for gmail in gmails {
+        workers.append(await gmail.worker())
+        try await workers.last?.refresh()
+      }
+      let list = try SearchCoordinator(
+        account: gmails[0].scope.account, profile: "personal", workers: workers)
+      let shown = Set(try await list.project(.inboxes).rows.map(\.id))
+      let saved = try await list.savedMail(.inboxes).rows
+      let older = saved.filter { !shown.contains($0.id) }.suffix(3)
+      try #require(older.count == 3)
+      let rows = Array(older) + saved.filter { $0.id.thread.scope == workers[1].scope }
+      await list.close()
+      if locked { await gmails[1].lock(true) }
+      let outcome = try await list.apply(.archive, to: rows) { _ in }
+      #expect(outcome.changed == (locked ? 3 : 4))
+      #expect(Array(outcome.failures.keys) == (locked ? [workers[1].scope] : []))
+    }
+
+    // The automatic read of one picked message is still being sent, or was refused after this list
+    // was read.
+    @Test(arguments: [false, true])
+    func markAsReadOutlastsARefusedAutomaticRead(settled: Bool) async throws {
+      let gmail = Gmail(count: 2), worker = await gmail.worker()
+      try await worker.refresh()
+      let list = try SearchCoordinator(
+        account: gmail.scope.account, profile: "personal", workers: [worker])
+      let rows = try await list.project(.inboxes).rows
+      let opened = try await list.readOpened(rows[0].id)
+      _ = try await list.project(.inboxes)
+      await gmail.failWrite(GmailReply(status: 400, body: ""))
+      if settled { _ = await list.send(opened) }
+      let outcome = try await list.apply(.toggleRead, to: rows) { _ in }
+      #expect(outcome.changed == (settled ? 2 : 1) && outcome.failures.isEmpty)
+      _ = await list.send(outcome)
+      for id in ["1", "2"] { #expect(await !gmail.state(id).contains("UNREAD")) }
+      await list.close()
+    }
+
+    // Gmail refuses one of the messages only after the change was saved and confirmed.
+    @Test(arguments: [MacInbox.Command.archive, .delete, .toggleRead])
+    func aRefusalByTheProviderEndsTheConfirmation(command: MacInbox.Command) async throws {
+      let window = try await Window(mailboxes: 2)
+      defer { window.close() }
+      await window.gmails[1].failWrite(GmailReply(status: 400, body: ""))
+      window.pickAll(command)
+      try await waitUntil { window.inbox.model.actionFailed && window.settled() }
+      #expect(!window.inbox.model.confirmsChange)
     }
 
     // One mailbox saves its part before the list closes. The other one follows on a new list.
@@ -407,6 +464,54 @@
       #expect(window.refused.last == other && window.opened.isEmpty)
       outgoing.open(other)
       #expect(window.refused.count == 2 && window.opened == [other])
+    }
+
+    // A message that failed before its claim keeps its ID in the next attempt.
+    @Test func sendingOneMessageAgainEndsSelecting() async throws {
+      let window = try await Window()
+      defer { window.close() }
+      window.vault.time = try await window.vault.admit().sendAt
+      window.vault.access = .authorizationRequired
+      _ = try await window.vault.run()
+      window.vault.access = .verified
+      await window.show(.outbox)
+      let outgoing = window.outgoing, failed = try #require(outgoing.entries.first)
+      window.pickAll(.sendAgain)
+      try await waitUntil { !window.announced.isEmpty }
+      #expect(window.announced == ["Sending 1 of 1 message again"])
+      #expect(outgoing.entries.map(\.id) == [failed.id] && outgoing.entries[0].state == .waiting)
+      #expect(outgoing.selecting == nil)
+    }
+
+    // The deletion is saved, but its reply is lost.
+    @Test(arguments: [Outgoing.Folder.drafts, .outbox])
+    func aLostReplyStillCountsWhatWasDeleted(folder: Outgoing.Folder) async throws {
+      let window = try await Window()
+      defer { window.close() }
+      if folder == .outbox {
+        try await window.send(["One", "Two"], .tooLarge)
+      } else {
+        for _ in 0..<2 {
+          var draft = try window.vault.draft()
+          draft.id = .unique()
+          _ = try await DraftRepository(window.vault).create(draft, profile: "personal")
+        }
+      }
+      await window.show(folder)
+      let outgoing = window.outgoing
+      var writes = 0
+      window.vault.lostWrite = true
+      window.vault.interrupt = { _ in
+        writes += 1
+        return writes == 1
+      }
+      window.pickAll(.deleteSelected)
+      try await waitUntil { !window.announced.isEmpty }
+      #expect(
+        window.announced == [
+          folder == .outbox ? "Deleted 2 of 2 messages" : "Deleted 2 of 2 drafts"
+        ])
+      #expect(outgoing.selectable.isEmpty && outgoing.partial == nil && outgoing.selecting == nil)
     }
 
     @Test func severalProvidersAskToCheckEachMailbox() async throws {

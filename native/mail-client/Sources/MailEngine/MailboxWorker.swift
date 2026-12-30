@@ -1018,9 +1018,10 @@ public actor MailboxWorker {
 
   /// Validate and append all intents against one document. Retrying a CAS never sends mail. A
   /// quiet change, as opening marks mail read, announces no refusal and keeps the latest Undo.
+  /// `together` is a change that a person asked for on several messages.
   func organize(
     _ action: GmailAction, rows: [Row], in inbox: Inbox, acknowledged: Int? = nil,
-    quiet: Bool = false, reportSpamFailure: (@Sendable () -> Void)? = nil
+    quiet: Bool = false, together: Bool = false, reportSpamFailure: (@Sendable () -> Void)? = nil
   ) async throws -> Undo? {
     guard let first = rows.first, Set(rows.map { $0.message.id }).count == rows.count,
       rows.allSatisfy({ $0.searchRevision == first.searchRevision })
@@ -1116,10 +1117,12 @@ public actor MailboxWorker {
         }
       }
     }
-    // No list shows the star, so a refusal would otherwise go unseen.
+    // No list shows the star, so a refusal would otherwise go unseen. So would one of many messages.
     let origin =
-      reported || change.kind == .star || change.kind == .unstar
-      ? RefusalOrigin(subscription: inbox.id, report: reportSpamFailure) : nil
+      reported || together || change.kind == .star || change.kind == .unstar
+      ? RefusalOrigin(
+        subscription: inbox.id, report: reportSpamFailure,
+        ignoresGone: together && change.kind == .trash) : nil
     if let origin {
       for id in queued { changeOrigins[id] = origin }
     }

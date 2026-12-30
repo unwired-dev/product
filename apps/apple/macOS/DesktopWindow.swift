@@ -196,6 +196,10 @@ import SwiftUI
       }
     }
     outgoing.confirm = { [weak self] in await self?.confirm($0) == true }
+    outgoing.announce = { [weak self, weak mail] in
+      guard let self, self.mail === mail, profile == id else { return }
+      announce($0)
+    }
     outgoing.openNotificationSettings = {
       let pane = "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id="
       guard let url = URL(string: pane + (Bundle.main.bundleIdentifier ?? "")) else { return }
