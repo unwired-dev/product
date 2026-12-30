@@ -842,50 +842,81 @@ public actor SearchCoordinator {
     }
   }
 
+  /// One change of several messages, on whichever list it has reached.
+  private struct Batch {
+    let action: Action
+    let unread: Bool
+    /// The messages still to change.
+    var left: [MailboxProjection.Row]
+    var total = Outcome()
+    var change: UUID?
+    var receipts = [MailboxScope: WindowUndo.Receipt]()
+
+    mutating func fail(_ failure: MailboxFailure?) {
+      for row in left { total.failures[row.id.thread.scope] = failure }
+    }
+  }
+
   /// Changes several messages as one change with one Undo. Each mailbox saves its own messages
   /// together. One that refuses them on a list from before a later commit is asked again on the new
-  /// list, as `onCurrentList` does for one message. A message that left the list meanwhile, or
-  /// already has the read state asked for, stays as it is.
+  /// list, as `onCurrentList` does for one message. Once a search has closed this list, the messages
+  /// still to change follow on a new list of the same view. A message that left the list meanwhile,
+  /// or already has the read state asked for, stays as it is.
   package func apply(
     _ action: Action, to rows: [MailboxProjection.Row],
     report: @escaping @Sendable (MailboxScope) -> Void
   ) async throws -> Outcome {
-    let unread = rows.contains(where: \.message.unread)
-    var left = rows, total = Outcome(), receipts = [MailboxScope: WindowUndo.Receipt]()
-    var change: UUID?, attempts = 0
-    while true {
-      left = left.filter {
-        guard let row = current.row($0.id) else { return false }
-        return action != .toggleRead || row.message.unread == unread
-      }
-      guard !left.isEmpty else { break }
+    var batch = Batch(action: action, unread: rows.contains(where: \.message.unread), left: rows)
+    try await advance(&batch, report: report)
+    var attempts = 0
+    // What is saved keeps its Undo if no new list opens.
+    while !batch.left.isEmpty, attempts < 4, let list = try? await reopened() {
       attempts += 1
-      var refused = Set(left.map(\.id.thread.scope))
+      do { try await list.advance(&batch, report: report) } catch {
+        await list.close()
+        throw error
+      }
+      await list.close()
+    }
+    if let change = batch.change { await keep(batch.receipts, of: change, in: &batch.total) }
+    return batch.total
+  }
+
+  private func advance(
+    _ batch: inout Batch, report: @escaping @Sendable (MailboxScope) -> Void
+  ) async throws {
+    var attempts = 0
+    while true {
+      // A closed list is empty, which says nothing about its messages.
+      guard !closed else { return batch.fail(.invalidated) }
+      batch.fail(nil)
+      batch.left = batch.left.filter {
+        guard let row = current.row($0.id) else { return false }
+        return batch.action != .toggleRead || row.message.unread == batch.unread
+      }
+      guard !batch.left.isEmpty else { return }
+      attempts += 1
       do {
-        try select(Set(left.map(\.id)))
-        guard let (kind, selected) = plan(action) else { throw MailboxFailure.invalidated }
+        try select(Set(batch.left.map(\.id)))
+        guard let (kind, selected) = plan(batch.action) else { throw MailboxFailure.invalidated }
         changing = true
         if observer == nil { request = UUID() }
         defer { changing = false }
         selection = []
-        if change == nil { change = await latest.begin() }
-        let (part, saved) = try await organize(action, kind, selected, report: report)
-        total.changed += part.changed
-        total.saved += part.saved
-        receipts.merge(saved) { $1 }
-        total.failures.merge(part.failures) { $1 }
-        refused = Set(
-          part.failures.filter { [.invalidated, .conflict].contains($0.value) }.map(\.key))
-        left.removeAll { !refused.contains($0.id.thread.scope) }
-      } catch MailboxFailure.invalidated {
-        for scope in refused { total.failures[scope] = .invalidated }
-      }
-      guard !left.isEmpty, attempts < 4, observer != nil, !closed else { break }
+        if batch.change == nil { batch.change = await latest.begin() }
+        let (part, saved) = try await organize(batch.action, kind, selected, report: report)
+        batch.total.changed += part.changed
+        batch.total.saved += part.saved
+        batch.receipts.merge(saved) { $1 }
+        batch.total.failures.merge(part.failures) { $1 }
+        batch.left.removeAll {
+          let failure = part.failures[$0.id.thread.scope]
+          return failure != .invalidated && failure != .conflict
+        }
+      } catch MailboxFailure.invalidated { batch.fail(.invalidated) }
+      guard !batch.left.isEmpty, attempts < 4, observer != nil, !closed else { return }
       await settleActions(in: nil)
-      for scope in refused { total.failures[scope] = nil }
     }
-    if let change { await keep(receipts, of: change, in: &total) }
-    return total
   }
 
   public func apply(_ action: Action, reportSpamFailure: (@Sendable () -> Void)? = nil) async throws

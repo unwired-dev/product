@@ -295,14 +295,16 @@ extension UnwiredMac: NSMenuItemValidation {
   }
 
   func validateMenuItem(_ item: NSMenuItem) -> Bool {
+    let name = item.representedObject as? String
+    // Setup has text fields too.
+    if name == "selectAll", !selectsMessages { return textSelectsAll }
     #if REGISTRATION
       if MacRuntime.shared.mail == nil {
         if item.action == #selector(showSettings) { return MacRuntime.shared.settingUp }
-        if let command = item.representedObject as? String, command != "showInbox" { return false }
+        if let name, name != "showInbox" { return false }
       }
     #endif
-    guard let name = item.representedObject as? String else { return true }
-    if name == "selectAll", !selectsMessages { return textSelectsAll }
+    guard let name else { return true }
     guard NSApp.modalWindow == nil, NSApp.keyWindow?.sheetParent == nil, key?.blocked != true else {
       return false
     }

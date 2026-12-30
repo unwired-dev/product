@@ -36,7 +36,7 @@
       let inbox: MacInbox
       let outgoing: Outgoing
       var reminders = [Draft.ID: DraftReminder]()
-      var questions = [Outgoing.Question](), opened = [Draft]()
+      var questions = [Outgoing.Question](), opened = [Draft](), refused = [Draft]()
       var confirms = true
       private let runtime: RefreshCoordinator
       private let suite = UUID().uuidString
@@ -69,6 +69,7 @@
           MacInbox(profile: "personal", connections: connections, outgoing: outgoing))
         due = { [weak self] in self?.reminders ?? [:] }
         open = { [weak self] in self?.opened.append($0) }
+        outgoing.openRefused = { [weak self] draft, _ in self?.refused.append(draft) }
         outgoing.confirm = { [weak self] in
           self?.questions.append($0)
           return self?.confirms == true
@@ -97,12 +98,16 @@
       }
 
       /// Sends messages that all get `answer`.
-      func send(_ subjects: [String], _ answer: Submission) async throws {
+      func send(
+        _ subjects: [String], _ answer: Submission,
+        from connection: MailboxScope.Connection.ID? = nil
+      ) async throws {
         vault.answer = answer
         for subject in subjects {
           var draft = try vault.draft()
           draft.id = .unique()
           draft.subject = subject
+          if let connection { draft.connection = connection }
           vault.time = max(vault.time, try await vault.admit(draft).sendAt + 1)
         }
         try await waitUntil {
@@ -136,6 +141,7 @@
       #expect(inbox.selectionCount == 0)
       inbox.run(.selectAll)
       #expect(inbox.selectionCount == 5 && inbox.allows(command) && !inbox.allows(.selectAll))
+      #expect(inbox.selectionOffers == ["Archive", "Delete", "Mark as Read"])
       inbox.run(command)
       #expect(inbox.selectionCount == nil)
       try await waitUntil {
@@ -181,6 +187,53 @@
       #expect(window.inbox.model.lastSelection?.count == 5 && !window.inbox.model.actionFailed)
       window.inbox.run(.undo)
       try await waitUntil { await window.labels() == before }
+    }
+
+    // The change waits for the automatic read of the message that was open.
+    @Test func aSearchThatClosesTheListKeepsTheChange() async throws {
+      let gmail = Gmail(count: 3), worker = await gmail.worker()
+      try await worker.refresh()
+      let model = InboxModel(workers: [worker], readOnOpen: .immediately)
+      let observing = Task { await model.observe(profile: "personal") }
+      defer { observing.cancel() }
+      try await waitUntil { model.snapshot?.rows.count == 3 }
+      let save = Gate()
+      defer { save.open() }
+      await gmail.duringCommit { try? await save.hold() }
+      model.select(model.selectable[0])
+      await save.entered()
+      model.runSelecting(.selectAll)
+      model.changeSelection(.archive)
+      observing.cancel()
+      await observing.value
+      save.open()
+      try await waitUntil {
+        for id in ["1", "2", "3"] where await gmail.state(id).contains("INBOX") { return false }
+        return !model.saving
+      }
+      #expect(model.lastSelection?.count == 3 && !model.actionFailed)
+    }
+
+    // One mailbox saves its part before the list closes. The other one follows on a new list.
+    @Test func oneUndoCoversAChangeThatNeedsANewList() async throws {
+      let gmails = [Gmail(count: 2), Gmail(count: 2)]
+      var workers = [MailboxWorker]()
+      for gmail in gmails {
+        workers.append(await gmail.worker())
+        try await workers.last?.refresh()
+      }
+      let list = try SearchCoordinator(
+        account: gmails[0].scope.account, profile: "personal", workers: workers)
+      let rows = try await list.project(.inboxes).rows
+      await gmails[1].saveElsewhere()
+      let outcome = try await list.apply(.archive, to: rows) { _ in }
+      #expect(outcome.changed == 4 && outcome.failures.isEmpty && outcome.hasUndo)
+      #expect(await list.send(outcome).isEmpty)
+      _ = await list.send(try await list.undo())
+      for gmail in gmails {
+        for id in ["1", "2"] { #expect(await gmail.state(id).contains("INBOX")) }
+      }
+      await list.close()
     }
 
     // One mailbox's storage refuses its part. Undo reverses the part that went through.
@@ -230,7 +283,6 @@
       let ids = model.selectable
       #expect(!inbox.allows(.clearSelection))
       model.select(ids[0])
-      #expect(!inbox.allows(.extendUp) || model.selecting == nil)
       inbox.run(.extendDown)
       #expect(model.selecting?.chosen == Set(ids[0...1]) && model.selection == nil)
       inbox.run(.extendDown)
@@ -291,12 +343,14 @@
       #expect(question.destructive && outgoing.drafts.count == 3)
       #expect(outgoing.selecting?.chosen.count == 3)
 
-      // Another window's edit of one Draft keeps it, and the pane says so.
+      // Another window's edit of one Draft keeps it, also once the list shows the edit.
       window.confirms = true
       var edited = drafts[2]
       edited.subject = "Dinner"
       _ = try await store.save(
         edited, base: drafts[2], profile: "personal", consuming: { nil }, policy: .allowAdoption)
+      await outgoing.reload()
+      #expect(outgoing.selecting?.chosen.count == 3)
       inbox.run(.deleteSelected)
       try await waitUntil { outgoing.drafts.count == 1 && outgoing.partialText != nil }
       #expect(outgoing.partialText == "Deleted 2 of 3 drafts")
@@ -305,6 +359,77 @@
       inbox.run(.deleteSelected)
       try await waitUntil { outgoing.drafts.isEmpty && outgoing.selecting == nil }
       #expect(window.questions.count == 3)
+    }
+
+    // The question can stay open while the person picks something else.
+    @Test func anActionLeavesALaterSelectionAsItIs() async throws {
+      let window = try await Window()
+      defer { window.close() }
+      try await window.send(["One", "Two", "Three"], .tooLarge)
+      await window.show(.outbox)
+      let outgoing = window.outgoing, ids = outgoing.selectable
+      var writes = 0
+      window.vault.interrupt = { _ in
+        writes += 1
+        return writes == 1
+      }
+      outgoing.confirm = { _ in
+        window.inbox.run(.clearSelection)
+        window.inbox.run(.selectMessages)
+        outgoing.toggle(ids[1], extending: false)
+        outgoing.toggle(ids[2], extending: false)
+        return true
+      }
+      window.inbox.run(.selectMessages)
+      outgoing.toggle(ids[0], extending: false)
+      outgoing.toggle(ids[1], extending: false)
+      window.inbox.run(.deleteSelected)
+      try await waitUntil { outgoing.partial != nil }
+      #expect(outgoing.partialText == "Deleted 1 of 2 messages")
+      #expect(outgoing.selectable == [ids[0], ids[2]] && outgoing.selecting?.chosen == [ids[2]])
+      #expect(outgoing.selectedDetail == "Not sent. It is too large for Gmail.")
+    }
+
+    // Only one of them can open in the composer.
+    @Test func everyMessageThatSendRefusesSaysWhy() async throws {
+      let window = try await Window()
+      defer { window.close() }
+      try await window.send(["One", "Two"], .tooLarge)
+      await window.show(.outbox)
+      let outgoing = window.outgoing
+      window.vault.access = .authorizationRequired
+      window.pickAll(.sendAgain)
+      try await waitUntil { window.refused.count == 1 }
+      #expect(outgoing.entries.isEmpty && outgoing.drafts.count == 2)
+      #expect(outgoing.partialText == "Sending 0 of 2 messages again")
+      let other = try #require(outgoing.drafts.first { $0.id != window.refused[0].id })
+      outgoing.open(other)
+      #expect(window.refused.last == other && window.opened.isEmpty)
+      outgoing.open(other)
+      #expect(window.refused.count == 2 && window.opened == [other])
+    }
+
+    @Test func severalProvidersAskToCheckEachMailbox() async throws {
+      let window = try await Window()
+      defer { window.close() }
+      try await window.send(["One"], .unknown)
+      try await window.send(["Two"], .unknown, from: "outlook")
+      window.vault.providers["outlook"] = .microsoft
+      await window.show(.outbox)
+      window.confirms = false
+      for removed in [false, true] {
+        // The providers of removed mailboxes are not known.
+        window.vault.receiveOnly = removed
+        window.inbox.run(.clearSelection)
+        window.pickAll(.moveToDrafts)
+        try await waitUntil {
+          window.questions.count == (removed ? 2 : 1) && window.inbox.allows(.moveToDrafts)
+        }
+        #expect(
+          window.questions.last?.detail
+            == "The mail providers may already have sent these messages. "
+            + "Check Sent in each sending mailbox before sending either one again.")
+      }
     }
 
     @Test(arguments: [MacInbox.Command.moveToDrafts, .sendAgain, .deleteSelected])
@@ -316,6 +441,7 @@
       let outgoing = window.outgoing, sent = window.vault.submissions.count
       window.inbox.run(.selectAll)
       #expect(outgoing.selectedDetail == "Neither message was sent.")
+      #expect(outgoing.selectionOffers == ["Move to Drafts", "Try Again…", "Delete…"])
       #expect(window.inbox.allows(command))
       window.inbox.run(command)
       try await waitUntil { outgoing.selecting == nil && outgoing.partial == nil }

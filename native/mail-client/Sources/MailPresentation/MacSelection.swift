@@ -75,9 +75,12 @@
   struct MacSelectedPane<Actions: View>: View {
     let title: String
     let detail: [String]
+    /// What VoiceOver says when the selection changes: this, then what it can do.
+    let offers: [String]
     let catalog: InterfaceCatalog
     let colors: MailColors
     @ViewBuilder let actions: Actions
+    @Environment(\.controlActiveState) private var active
 
     var body: some View {
       VStack(spacing: 10) {
@@ -107,7 +110,12 @@
       .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
       .background(colors.content)
       .ignoresSafeArea()
+      .onChange(of: spoken, initial: true) {
+        if active == .key { AccessibilityNotification.Announcement(spoken).post() }
+      }
     }
+
+    private var spoken: String { ([title] + detail + offers).joined(separator: "\n") }
   }
 
   /// A button of the pane, no narrower than the frames draw it.
@@ -138,6 +146,42 @@
     }
   }
 
+  extension MacInbox {
+    var readLabel: String {
+      catalog.text(hasUnread ? "message.markRead" : "message.markUnread")
+    }
+    var pinLabel: String { catalog.text(pinned ? "contextMenu.unpin" : "contextMenu.pin") }
+
+    /// The names of what every picked message takes, in the toolbar's order and then the pane's.
+    var selectionOffers: [String] {
+      let offers: [(MacInbox.Command, String)] = [
+        (.archive, catalog.text("contextMenu.archive")),
+        (.delete, catalog.text("native.delete")),
+        (.toggleRead, readLabel), (.pin, pinLabel),
+      ]
+      return offers.filter { allows($0.0) }.map(\.1)
+    }
+  }
+
+  extension Outgoing {
+    /// The name of an action on the picked messages. One that asks first ends in an ellipsis.
+    func label(_ action: Action) -> String {
+      if folder == .drafts {
+        return catalog.text("drafts.selected.deleteAsk", count: chosenDrafts.count)
+      }
+      let key =
+        switch action {
+        case .edit where editsOne: asks(.edit) ? "outbox.selected.editAsk" : "outbox.editDraft"
+        case .edit: asks(.edit) ? "outbox.selected.moveAsk" : "outbox.selected.move"
+        case .retry: asks(.retry) ? "outbox.selected.retryAsk" : "outbox.tryAgain"
+        case .delete: "outbox.selected.deleteAsk"
+        }
+      return catalog.text(key)
+    }
+
+    var selectionOffers: [String] { [.edit, .retry, .delete].filter(takes).map(label) }
+  }
+
   /// What the messages picked in a mailbox's list can do together. The toolbar has the removals.
   struct MacSelectedMessages: View {
     let inbox: MacInbox
@@ -156,17 +200,17 @@
           : catalog.text("selection.selected", count: chosen.count),
         detail: [
           chosen.isEmpty ? catalog.text("selection.clickHint") : senders.joined(separator: ", ")
-        ], catalog: catalog, colors: colors
+        ], offers: inbox.selectionOffers, catalog: catalog, colors: colors
       ) {
         if !chosen.isEmpty {
           let unread = inbox.hasUnread, pinned = inbox.pinned
           MacPaneButton(
             inbox: inbox, command: .toggleRead,
-            title: catalog.text(unread ? "message.markRead" : "message.markUnread"),
+            title: inbox.readLabel,
             symbol: unread ? "envelope.open" : "envelope.badge", width: 130)
           MacPaneButton(
             inbox: inbox, command: .pin,
-            title: catalog.text(pinned ? "contextMenu.unpin" : "contextMenu.pin"),
+            title: inbox.pinLabel,
             symbol: pinned ? "pin.slash" : "pin", width: 130)
         }
       }
@@ -194,37 +238,23 @@
         ? [catalog.text(drafts ? "drafts.selected.click" : "selection.clickHint")]
         : [chosen.map(model.recipients).joined(separator: ", ")]
           + [model.selectedDetail].compactMap(\.self)
-      MacSelectedPane(title: title, detail: detail, catalog: catalog, colors: colors) {
-        if drafts {
-          if !chosen.isEmpty {
-            MacPaneButton(
-              inbox: inbox, command: .deleteSelected,
-              title: catalog.text("drafts.selected.deleteAsk", count: chosen.count), width: 130)
-          }
-        } else {
-          if model.takes(.edit) {
-            let edits = model.editsOne
-            let asks = model.asks(.edit)
-            MacPaneButton(
-              inbox: inbox, command: .moveToDrafts,
-              title: catalog.text(
-                edits
-                  ? asks ? "outbox.selected.editAsk" : "outbox.editDraft"
-                  : asks ? "outbox.selected.moveAsk" : "outbox.selected.move"),
-              width: edits ? 108 : 138)
-          }
-          if model.takes(.retry) {
-            MacPaneButton(
-              inbox: inbox, command: .sendAgain,
-              title: catalog.text(
-                model.asks(.retry) ? "outbox.selected.retryAsk" : "outbox.tryAgain"),
-              width: 108)
-          }
-          if model.takes(.delete) {
-            MacPaneButton(
-              inbox: inbox, command: .deleteSelected,
-              title: catalog.text("outbox.selected.deleteAsk"), width: 108)
-          }
+      MacSelectedPane(
+        title: title, detail: detail, offers: model.selectionOffers, catalog: catalog,
+        colors: colors
+      ) {
+        if model.takes(.edit) {
+          MacPaneButton(
+            inbox: inbox, command: .moveToDrafts, title: model.label(.edit),
+            width: model.editsOne ? 108 : 138)
+        }
+        if model.takes(.retry) {
+          MacPaneButton(
+            inbox: inbox, command: .sendAgain, title: model.label(.retry), width: 108)
+        }
+        if model.takes(.delete) {
+          MacPaneButton(
+            inbox: inbox, command: .deleteSelected, title: model.label(.delete),
+            width: drafts ? 130 : 108)
         }
       }
     }

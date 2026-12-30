@@ -1157,6 +1157,9 @@ struct MailWindow<Document: View, Settings: View>: View {
             .onChange(of: notices, initial: true) {
               if active == .key { desktop?.announceRecoveryChanges() }
             }
+            .onChange(of: model.otherFailure) { _, failed in
+              if failed, active == .key { announce(catalog.text("inbox.updateFailed")) }
+            }
             .onChange(of: model.selection) { if let id = model.selection { proxy.scrollTo(id) } }
             .onChange(of: model.selecting?.last) { _, last in
               if let last { proxy.scrollTo(last) }

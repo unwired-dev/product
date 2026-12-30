@@ -2132,10 +2132,12 @@
       "provider_imap": "The mail server",
       "provider_microsoft": "Microsoft",
       "provider_unlisted": "The mail provider",
+      "provider_several": "The mail providers",
       "place": "Sent in Gmail",
       "place_imap": "your Sent folder",
       "place_microsoft": "Sent Items in Outlook",
       "place_unlisted": "the Sent folder of the mailbox it was sent from",
+      "place_several": "Sent in each sending mailbox",
       "move": "Move to Drafts",
       "moveAsk": "Move to Drafts…",
       "editAsk": "Edit Draft…",
@@ -2774,6 +2776,10 @@
     "changed_archive_one": "Archived {{count}} Message",
     "changed_archive_other": "Archived {{count}} Messages",
     "changed_trash_one": "Moved {{count}} Message to Trash",
-    "changed_trash_other": "Moved {{count}} Messages to Trash"
+    "changed_trash_other": "Moved {{count}} Messages to Trash",
+    "changed_pin_one": "Pinned {{count}} Message",
+    "changed_pin_other": "Pinned {{count}} Messages",
+    "changed_unpin_one": "Unpinned {{count}} Message",
+    "changed_unpin_other": "Unpinned {{count}} Messages"
   }
 }

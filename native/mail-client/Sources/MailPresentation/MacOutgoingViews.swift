@@ -58,13 +58,10 @@
     }
 
     @ViewBuilder public func refusal(colors: MailColors) -> some View {
-      if let refused, folder == .outbox {
+      if let refused, let refusedText, folder == .outbox {
         HStack(spacing: 28) {
           Label(
-            catalog.text(
-              refused.action == .delete ? "outbox.notDeleted" : "outbox.notReturned",
-              values: ["subject": title(refused.entry.draft)]),
-            systemImage: "exclamationmark.triangle.fill"
+            refusedText, systemImage: "exclamationmark.triangle.fill"
           ).labelIconToTitleSpacing(13).font(.title3).lineLimit(1)
           Button(catalog.text("outbox.tryAgain")) {
             Task { await self.perform(refused.action, on: refused.entry) }
@@ -227,6 +224,8 @@
 
     private func row(_ draft: Draft, entry: OutboxEntry? = nil) -> some View {
       let chosen = model.selecting.map { $0.chosen.contains(draft.id) }
+      // The mark is part of the button, but not of the row's fill.
+      let indent = chosen == nil ? 0 : MailSpacing.xxl
       let selected = model.selection == draft.id
       let secondary = selected ? colors.accentOnFill : colors.secondary
       let reminder = entry == nil ? model.reminders[draft.id] : nil
@@ -269,7 +268,8 @@
             }
           }
           .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 8)
-          .contentShape(Rectangle())
+          .padding(.leading, 8).frame(minHeight: 67, alignment: .top)
+          .pickMark(chosen, colors: colors).contentShape(Rectangle())
           .foregroundStyle(selected ? colors.accentOnFill : colors.primary)
         }
         .buttonStyle(.plain)
@@ -285,17 +285,19 @@
             .disabled(model.working.contains(entry.id))
         }
       }
-      .padding(.leading, 8).padding(.trailing, 12).frame(minHeight: 67, alignment: .top)
-      .background(
-        selected ? colors.accent : chosen == true ? colors.selection : .clear,
-        in: .rect(cornerRadius: 7)
-      )
+      .padding(.trailing, 12)
+      .background {
+        RoundedRectangle(cornerRadius: 7)
+          .fill(selected ? colors.accent : chosen == true ? colors.selection : .clear)
+          .padding(.leading, indent)
+      }
       // Neighboring picked rows touch, as the frames draw them.
       .padding(.bottom, chosen == true ? 0 : 1)
       .overlay(alignment: .bottom) {
-        if !selected && chosen != true { colors.rule.frame(height: 1) }
+        if !selected && chosen != true {
+          colors.rule.frame(height: 1).padding(.leading, indent)
+        }
       }
-      .pickMark(chosen, colors: colors)
     }
 
     @ViewBuilder private func preview(
