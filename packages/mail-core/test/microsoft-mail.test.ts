@@ -901,21 +901,30 @@ describe('reading Microsoft mail through Graph', () => {
 
   const html = '<p>Hi</p><img src="cid:logo">';
   it.each([
-    { saved: 'no copy', copy: () => null, key: 'listed' },
+    { saved: 'no copy', copy: () => null },
     {
       saved: 'a copy without a list',
       copy: (id: string) => JSON.stringify({ version: 2, id, html }),
-      key: 'listed',
     },
     {
       saved: 'a copy with a complete list',
       copy: (id: string) =>
         JSON.stringify({ version: 2, id, html, attachments: [] }),
-      key: 'attachments',
+    },
+    {
+      saved: 'a copy with an image that its draft can have had',
+      copy: (id: string) =>
+        JSON.stringify({
+          version: 2,
+          id,
+          html,
+          listed: [],
+          images: { admitted: [], refused: ['logo'] },
+        }),
     },
   ])(
     'keeps that a message has no files when the metadata of its inline image does not load, with $saved',
-    async ({ copy, key }) => {
+    async ({ copy }) => {
       expect.hasAssertions();
       const graph = createSyntheticGraph();
       const id = graph.deliver({
@@ -947,9 +956,8 @@ describe('reading Microsoft mail through Graph', () => {
       const { attachments, listed, images } = saved;
       expect({ attachments, listed, images }).toStrictEqual({
         attachments: undefined,
-        listed: undefined,
+        listed: [],
         images: undefined,
-        [key]: [],
       });
       close();
       inbox.forget();

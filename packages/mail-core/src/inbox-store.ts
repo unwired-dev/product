@@ -1548,29 +1548,19 @@ const withInventory = (
 ): BodyDocument => {
   const saved = attachments ?? listed ?? unconfirmed;
   if (payload.attachmentsPending === true && payload.withoutFiles === true) {
-    // A draft can have lost its files since. Inline images that the text does not show stay listed.
-    const images = (saved ?? []).filter(({ locator }) =>
-      locator.startsWith('0.0.'),
-    );
-    return {
-      ...document,
-      ...(attachments && !pending
-        ? { attachments: images }
-        : { listed: images }),
-    };
+    return { ...document, listed: [] };
   }
   if (payload.attachmentsPending === true || missesAttachments(payload)) {
     return { ...document, ...(saved && { unconfirmed: saved }) };
   }
   // For Gmail, either parser can miss a file that the other one recognizes. A file that both know
-  // keeps this one's metadata, which its download compares. Microsoft lists the files itself, and
-  // those of a draft can change.
+  // keeps this one's metadata, which its download compares. A Microsoft message has no earlier
+  // list here, as its files can have changed.
   const files = attachmentMetadata(payload);
   const locators = new Set(files.map(({ locator }) => locator));
-  const earlier = payload.withoutFiles === undefined ? (saved ?? []) : [];
   const all = [
     ...files,
-    ...earlier.filter(({ locator }) => !locators.has(locator)),
+    ...(saved ?? []).filter(({ locator }) => !locators.has(locator)),
   ];
   return { ...document, ...(pending ? { listed: all } : { attachments: all }) };
 };
@@ -2660,12 +2650,9 @@ export function createInboxStore(
     payload: ProviderPayload,
   ) {
     // The Swift apps keep an earlier invitation beside an incomplete list. It can be out of date,
-    // so only a complete list settles it. That of a Microsoft draft can be gone once it was sent.
-    const immutable = payload.withoutFiles === undefined;
+    // so only a complete list settles it.
     const known =
-      immutable &&
-      document.calendar !== undefined &&
-      document.attachments !== undefined;
+      document.calendar !== undefined && document.attachments !== undefined;
     const fetched = known
       ? undefined
       : yield* fetchCalendar(scope, document.id, payload);
@@ -2675,9 +2662,7 @@ export function createInboxStore(
     const { calendar: earlier, ...rest } = withFiles;
     const calendar =
       fetched?.calendar ??
-      (known || (immutable && withFiles.attachments === undefined)
-        ? earlier
-        : undefined);
+      (known || withFiles.attachments === undefined ? earlier : undefined);
     const completed: BodyDocument = {
       ...rest,
       ...(calendar === undefined ? {} : { calendar }),
@@ -2761,26 +2746,23 @@ export function createInboxStore(
     }
     const payload = yield* boundedMessage(scope, document.id);
     // A Microsoft draft keeps its ID when it is edited and sent, so nothing of its copy goes beside
-    // the recipients or files of the sent message.
+    // what is read now.
     if (payload.withoutFiles !== undefined) {
       const current = yield* fetchText(scope, document.id, payload);
+      // Without a list, a copy with the same text stays as it is.
       if (
-        payload.attachmentsPending !== true ||
-        current.text !== document.text ||
-        current.html !== document.html
+        !payload.withoutFiles &&
+        current.text === document.text &&
+        current.html === document.html
       ) {
-        const read = yield* fetchRest(scope, payload, {
-          id: document.id,
-          ...current,
-        });
-        return { ...read, changed: !sameBody(read.document, document) };
+        yield* requireAttachments(payload);
       }
+      const read = yield* fetchRest(scope, payload, {
+        id: document.id,
+        ...current,
+      });
+      return { ...read, changed: !sameBody(read.document, document) };
     }
-    // That a message has no files is known also when its inline images did not load.
-    if (payload.withoutFiles !== true) {
-      yield* requireAttachments(payload);
-    }
-    const refused = payload.authentication === true;
     // Also a read for the images alone can find that the list lacks files.
     const invitation = yield* withInvitation(
       scope,
@@ -2788,15 +2770,11 @@ export function createInboxStore(
       payload,
     );
     const withList = invitation.document;
-    if (
-      !needsImages ||
-      invitation.authentication ||
-      payload.attachmentsPending === true
-    ) {
+    if (!needsImages || invitation.authentication) {
       return {
         document: withList,
         changed: !sameBody(withList, document),
-        authentication: invitation.authentication || refused,
+        authentication: invitation.authentication,
       };
     }
     const resolved = yield* resolveImages(scope, document.id, {

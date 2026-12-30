@@ -133,22 +133,16 @@ struct BodyAdmission: Sendable {
         // A part of the body must not take the place of a copy that can have the rest.
         if !whole || ahead {
           if saved.draft == false, draft || !learned { return true }
-          if !stale {
-            if learned {
-              saved.listed = body.files
-            } else {
-              let sent = saved.draft == true && !draft
-              guard let files, files == saved.files?.isEmpty || files && sent else { return true }
-              // Its files can have changed with the same text, so an offline Forward must not
-              // trust its list.
-              saved.attachments = body.attachments
-              saved.listed = body.listed
-              if body.attachments != nil { saved.calendar = body.calendar }
-            }
+          if learned, !draft, saved.draft != true {
+            // Without `draft`, the rest can be a draft's, so it does not get these headers.
+            saved.listed = body.files
             saved.unconfirmed = nil
-            saved.headers = body.headers
-            saved.draft = draft
             body = saved
+          } else if !stale, !learned {
+            // A draft's files change under the same text, so nothing of it goes beside this body,
+            // and an offline Forward must not trust its list.
+            let sent = saved.draft == true && !draft
+            guard let files, files == saved.files?.isEmpty || files && sent else { return true }
           }
         }
       } else if !whole {

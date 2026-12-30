@@ -808,6 +808,9 @@
     await store.offline()
     let offline = try await worker.presentation(draft, in: inbox) { NoImages() }
     #expect(offline.body.plainText == "Unsent text" && offline.attachmentListFailure != nil)
+    // A response to the draft's invitation would tell its organizer the ID of the sent message.
+    let copy = try #require(await store.body(id: id, readOnly: true))
+    #expect(!copy.contains("VCALENDAR"))
   }
 
   // #4732: the sent message could not be saved, so the copy of its draft still says that it has no
