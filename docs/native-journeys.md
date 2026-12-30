@@ -2510,7 +2510,9 @@ the right mailbox or message is there. The app checks its own views on every
 frame. These endpoints stand in for what a person sees; they do not observe the
 display itself:
 
-- `shown.switch`: the frame after the list last changed height.
+- `shown.switch`: the frame after the list last changed height within the second.
+  More than one value for a mailbox in `heights` means that a list was still
+  settling. The iPad does this on its first switch to All Inboxes after a launch.
 - `found`: the reader has given the web view its height, and WebKit has answered
   with the message text.
 - `shown` for a message: WebKit's next presentation after `found`.
