@@ -1032,75 +1032,85 @@ public actor MailboxWorker {
     let notSpam = change.kind == .restore && change.remove == ["SPAM"]
     // These moves exclude Drafts and report a refusal to the window that asked.
     let reported = change.kind == .spam || change.kind == .restore
-    let (items, queued) = try await update(
-      expectedRevision: acknowledged ?? first.searchRevision
-    ) { state in
-      if graph != nil {
-        guard change.graphValid else { throw MailboxFailure.invalidated }
-        if let folder = change.destination {
-          guard
-            change.kind == .move
-              ? state.labels?.contains(where: { $0.id == folder }) == true
-              : roles.values.contains(folder)
-          else { throw MailboxFailure.unavailable }
-        }
-      } else if imap == nil
-        && (!change.valid || !change.custom.isSubset(of: (state.labels ?? []).map(\.id)))
-      {
-        throw MailboxFailure.invalidated
-      }
-      var items = [Undo.Item]()
-      var queued = [UUID]()
-      var folderState = state.imap
-      var pending = state.pending ?? []
-      for row in rows {
-        let id = UUID()
-        queued.append(id)
-        guard let message = row.current(in: state) else { throw MailboxFailure.invalidated }
-        guard
-          !reported
-            || (!message.isDraft && !(state.isGraph && message.isLegacySentDraft))
-        else { throw MailboxFailure.invalidated }
-        if let original = row.imap {
-          guard folderState != nil else { throw MailboxFailure.invalidated }
-          try folderState?.enqueue(
-            action, id: id, message: original, owner: owner,
-            choices: imap?.transport.imapChoices ?? [:],
-            protectingDraft: change.kind == .restore,
-            folderRole: notSpam
-              ? "junk" : change.kind == .restore && change.remove == ["TRASH"] ? "trash" : nil,
-            quiet: quiet)
-        } else {
-          guard folderState == nil, change.kind != .archive || message.inView("INBOX")
-          else { throw MailboxFailure.invalidated }
-          try state.validate(message)
-          pending.append(
-            Pending(
-              id: id, owner: owner, message: message, action: change, quiet: quiet ? true : nil,
-              direct: change.kind == .restore && change.remove == ["TRASH"] ? true : nil))
-        }
-        if notSpam {
-          items.append(Undo.Item(id: id, message: message, change: .init(.spam)))
-        } else if change.kind == .spam
-          || (message.inView("INBOX") && change.remove.contains("INBOX"))
+    var attempt = (items: [Undo.Item](), queued: [UUID]())
+    do {
+      try await update(expectedRevision: acknowledged ?? first.searchRevision) { state in
+        attempt = ([], [])
+        if graph != nil {
+          guard change.graphValid else { throw MailboxFailure.invalidated }
+          if let folder = change.destination {
+            guard
+              change.kind == .move
+                ? state.labels?.contains(where: { $0.id == folder }) == true
+                : roles.values.contains(folder)
+            else { throw MailboxFailure.unavailable }
+          }
+        } else if imap == nil
+          && (!change.valid || !change.custom.isSubset(of: (state.labels ?? []).map(\.id)))
         {
-          let original =
-            state.isGraph
-            ? Array(
-              message.labels.filter { $0 != "UNREAD" && !$0.hasPrefix("CATEGORY_") }.prefix(1))
-            : change.remove.filter(message.labels.contains)
-          guard !state.isGraph || !original.isEmpty else { throw MailboxFailure.invalidated }
-          items.append(
-            Undo.Item(
-              id: id, message: message,
-              change: .init(
-                kind: .restore, add: original,
-                remove: change.add.filter { !message.labels.contains($0) })))
+          throw MailboxFailure.invalidated
         }
+        var items = [Undo.Item]()
+        var queued = [UUID]()
+        var folderState = state.imap
+        var pending = state.pending ?? []
+        for row in rows {
+          let id = UUID()
+          queued.append(id)
+          guard let message = row.current(in: state) else { throw MailboxFailure.invalidated }
+          guard
+            !reported
+              || (!message.isDraft && !(state.isGraph && message.isLegacySentDraft))
+          else { throw MailboxFailure.invalidated }
+          if let original = row.imap {
+            guard folderState != nil else { throw MailboxFailure.invalidated }
+            try folderState?.enqueue(
+              action, id: id, message: original, owner: owner,
+              choices: imap?.transport.imapChoices ?? [:],
+              protectingDraft: change.kind == .restore,
+              folderRole: notSpam
+                ? "junk" : change.kind == .restore && change.remove == ["TRASH"] ? "trash" : nil,
+              quiet: quiet)
+          } else {
+            guard folderState == nil, change.kind != .archive || message.inView("INBOX")
+            else { throw MailboxFailure.invalidated }
+            try state.validate(message)
+            pending.append(
+              Pending(
+                id: id, owner: owner, message: message, action: change, quiet: quiet ? true : nil,
+                direct: change.kind == .restore && change.remove == ["TRASH"] ? true : nil))
+          }
+          if notSpam {
+            items.append(Undo.Item(id: id, message: message, change: .init(.spam)))
+          } else if change.kind == .spam
+            || (message.inView("INBOX") && change.remove.contains("INBOX"))
+          {
+            let original =
+              state.isGraph
+              ? Array(
+                message.labels.filter { $0 != "UNREAD" && !$0.hasPrefix("CATEGORY_") }.prefix(1))
+              : change.remove.filter(message.labels.contains)
+            guard !state.isGraph || !original.isEmpty else { throw MailboxFailure.invalidated }
+            items.append(
+              Undo.Item(
+                id: id, message: message,
+                change: .init(
+                  kind: .restore, add: original,
+                  remove: change.add.filter { !message.labels.contains($0) })))
+          }
+        }
+        if let folderState { state = folderState.snapshot() } else { state.pending = pending }
+        attempt = (items, queued)
       }
-      if let folderState { state = folderState.snapshot() } else { state.pending = pending }
-      return (items, queued)
+    } catch {
+      // The change may be saved even if its reply was lost.
+      guard !attempt.queued.isEmpty, let (_, state) = try? await read() else { throw error }
+      let saved = Set(
+        (state.pending ?? []).map(\.id.uuidString) + (state.imap?.pending ?? []).map(\.id))
+      guard saved.isSuperset(of: attempt.queued.map(\.uuidString)) else { throw error }
+      _ = await savedInbox()
     }
+    let (items, queued) = attempt
     if quiet { return nil }
     undoable[inbox.undo] = nil
     if change.destination != nil {

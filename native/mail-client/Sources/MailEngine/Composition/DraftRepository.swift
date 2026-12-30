@@ -411,25 +411,38 @@ struct Recovery: Codable {
   /// changed, or that a composer has open or left unsaved text of, stays.
   package func discard(_ drafts: [Draft], profile: String) async throws -> Set<Draft.ID> {
     try await loadRecovery()
+    return try await delete { document in
+      let open = Set(editors.compactMap(\.value).filter { !$0.closed }.map(\.value.id))
+      let unchanged = drafts.filter { draft in
+        (try? vault.profile(draft.connection)) == profile && readers[draft.id] == nil
+          && !open.contains(draft.id)
+          && recovery(of: draft.id)?.version.sameContent(as: draft) != false
+          && document.drafts.contains { $0.id == draft.id && $0.sameContent(as: draft) }
+      }
+      let deleted = Set(unchanged.map(\.id))
+      document.drafts.removeAll { deleted.contains($0.id) }
+      return deleted
+    }
+  }
+
+  /// Saves the deletion that `change` makes and returns the IDs it deleted. If the reply is lost,
+  /// saved storage tells whether the deletion went through.
+  @discardableResult
+  func delete(_ change: (inout DraftDocument) throws -> Set<Draft.ID>) async throws
+    -> Set<Draft.ID>
+  {
     var deleted = Set<Draft.ID>()
     do {
       _ = try await update { document in
-        let open = Set(editors.compactMap(\.value).filter { !$0.closed }.map(\.value.id))
-        let unchanged = drafts.filter { draft in
-          (try? vault.profile(draft.connection)) == profile && readers[draft.id] == nil
-            && !open.contains(draft.id)
-            && recovery(of: draft.id)?.version.sameContent(as: draft) != false
-            && document.drafts.contains { $0.id == draft.id && $0.sameContent(as: draft) }
-        }
-        deleted = Set(unchanged.map(\.id))
-        document.drafts.removeAll { deleted.contains($0.id) }
+        deleted = []
+        deleted = try change(&document)
       }
     } catch {
-      // The deletion may be saved even if its acknowledgement was lost.
-      guard !deleted.isEmpty, let document = try? await read().document,
-        !document.drafts.contains(where: { deleted.contains($0.id) }),
-        try !deleted.contains(where: document.hasDelivery)
+      guard !deleted.isEmpty, let opened = try? await read(),
+        !opened.document.drafts.contains(where: { deleted.contains($0.id) }),
+        try !deleted.contains(where: opened.document.hasDelivery)
       else { throw error }
+      committed?(opened.revision, opened.document, true)
     }
     scheduleSync()
     return deleted

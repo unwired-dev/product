@@ -361,6 +361,17 @@ import SwiftUI
       if let first = refused.first { openRefused(first.draft, first.reason) }
     }
 
+    /// Try Again beside the action that storage refused. While its message is the one picked, this
+    /// also ends selecting, as the pane's button does.
+    func repeatRefused() async {
+      guard let refused else { return }
+      if chosenEntries == [refused.entry], offers(refused.action) {
+        await performSelected(refused.action)
+      } else {
+        await perform(refused.action, on: refused.entry)
+      }
+    }
+
     private func deleteDrafts(_ drafts: [Draft]) async {
       let ids = Set(drafts.map(\.id)), picked = picks, seen = drafts.map { self.seen[$0.id] ?? $0 }
       working.formUnion(ids)

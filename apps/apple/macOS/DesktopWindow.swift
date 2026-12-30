@@ -197,7 +197,10 @@ import SwiftUI
     }
     outgoing.confirm = { [weak self] in await self?.confirm($0) == true }
     outgoing.announce = { [weak self, weak mail] in
-      guard let self, self.mail === mail, profile == id else { return }
+      // Signing out leaves the Profile as it was.
+      guard let self, let mail, self.mail === mail, mail === MacRuntime.shared.mail, !closed,
+        profile == id
+      else { return }
       announce($0)
     }
     outgoing.openNotificationSettings = {

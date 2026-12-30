@@ -851,6 +851,8 @@ public actor SearchCoordinator {
     var total = Outcome()
     var change: UUID?
     var receipts = [MailboxScope: WindowUndo.Receipt]()
+    /// Why messages that are no longer in `left` were not changed. Asking again changes nothing here.
+    var missed = [MailboxScope: MailboxFailure]()
 
     mutating func fail(_ failure: MailboxFailure?) {
       for row in left { total.failures[row.id.thread.scope] = failure }
@@ -885,6 +887,7 @@ public actor SearchCoordinator {
       }
       await list.close()
     }
+    batch.total.failures.merge(batch.missed) { $1 }
     if let change = batch.change { await keep(batch.receipts, of: change, in: &batch.total) }
     return batch.total
   }
@@ -901,10 +904,12 @@ public actor SearchCoordinator {
         try await claimReads(&batch, report: report)
         guard !closed else { continue }
       }
-      // A mailbox that could not be read says nothing about its messages.
+      // A mailbox or page that could not be read says nothing about its messages.
       for asked in batch.left where current.row(asked.id) == nil {
-        let status = current.coverage.first { $0.scope == asked.id.thread.scope }
-        if let failure = status?.failure { batch.total.failures[asked.id.thread.scope] = failure }
+        let scope = asked.id.thread.scope
+        guard let status = current.coverage.first(where: { $0.scope == scope }) else { continue }
+        batch.missed[scope] =
+          status.failure ?? (status.failedFolders.isEmpty ? batch.missed[scope] : .unavailable)
       }
       batch.left = batch.left.filter {
         guard let row = current.row($0.id) else { return false }
@@ -960,7 +965,7 @@ public actor SearchCoordinator {
       } catch MailboxFailure.deviceRevoked {
         throw await revoke()
       } catch {
-        batch.total.failures[scope] = error as? MailboxFailure ?? .unavailable
+        batch.missed[scope] = error as? MailboxFailure ?? .unavailable
         batch.left.removeAll { $0.id == row.id }
       }
     }
