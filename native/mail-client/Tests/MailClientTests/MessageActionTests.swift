@@ -1170,6 +1170,9 @@ private func consentRepeatsOnlyTheSameMeeting(
   guard case .unknown(let first) = try await scene.outbox?.respond(.accepted, to: reader) else {
     Issue.record("Delivery is known"); return
   }
+  // The card reads again once the Inbox follows this save, which must not be the held read.
+  let saved = await letters.revision
+  try await waitUntil { scene.inbox.snapshot?.coverage.first?.revision == saved }
   let response = InvitationResponse()
   var held = false
   let (gate, release) = AsyncStream.makeStream(of: Void.self)
