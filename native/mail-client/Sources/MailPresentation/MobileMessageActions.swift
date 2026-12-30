@@ -121,12 +121,12 @@ extension InterfaceCatalog {
       // Tinted buttons of a system group part, so this draws the pair's one capsule.
       HStack(spacing: 0) {
         step("native.previousMessage", symbol: "chevron.up", to: \.previous, in: neighbors)
-          .padding(.leading, 5)
+          .buttonStyle(StepStyle(color: colors.primary, outer: .leading))
         step("native.nextMessage", symbol: "chevron.down", to: \.next, in: neighbors)
-          .padding(.trailing, 5)
+          .buttonStyle(StepStyle(color: colors.primary, outer: .trailing))
       }
-      .buttonStyle(StepStyle(color: colors.primary))
       .glassEffect(.regular.tint(colors.glassTint).interactive())
+      .shadow(color: colors.smallGlassShadow, radius: 4, y: 2)
     }
 
     private func step(
@@ -143,13 +143,15 @@ extension InterfaceCatalog {
 
     private struct StepStyle: ButtonStyle {
       let color: Color
+      /// The capsule's end, which its chevron keeps 2pt further from than the button's middle.
+      let outer: Edge.Set
       @Environment(\.isEnabled) private var enabled
 
       func makeBody(configuration: Configuration) -> some View {
         configuration.label.labelStyle(.iconOnly).font(.footnote).foregroundStyle(
           color
         )
-        .frame(width: 40, height: 44).contentShape(.rect)
+        .padding(outer, 4).frame(width: 44, height: 44).contentShape(.rect)
         .opacity(enabled ? configuration.isPressed ? 0.5 : 1 : 0.35)
         .dynamicTypeSize(.large)
       }

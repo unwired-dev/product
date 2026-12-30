@@ -433,9 +433,11 @@ struct Reader<Document: View>: View {
       back.accessibilityLabel = label
       if let count {
         back.image = disk(count, traits: controller.traitCollection)
-        back.setBackButtonBackgroundImage(
-          TopBarGlass.shade(outset: UIEdgeInsets(top: 0, left: 9, bottom: 0, right: 14)),
-          for: .normal, barMetrics: .default)
+        if UIDevice.current.userInterfaceIdiom == .phone {
+          back.setBackButtonBackgroundImage(
+            TopBarGlass.shade(outset: UIEdgeInsets(top: 0, left: 9, bottom: 0, right: 14)),
+            for: .normal, barMetrics: .default)
+        }
       }
       controller.back = back
     }

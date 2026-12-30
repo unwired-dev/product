@@ -2,12 +2,14 @@
   import SwiftUI
   import UIKit
 
-  /// Gives the system bars' buttons `glassTint`, as the glass the app draws has. Nothing tints the
-  /// glass of the system's Back, so Back gets a background image that shades it to the same color.
+  /// Gives the buttons of iPhone's system bars `glassTint`, as the glass the app draws has. Nothing
+  /// tints the glass of the system's Back, so Back gets a background image that shades it to the
+  /// same color. iPad keeps the system's glass.
   public enum TopBarGlass {
     /// Shades every Back that is only a chevron. `UIBarButtonItem.appearance()` would miss a page
     /// that is pushed later.
     public static func install() {
+      guard UIDevice.current.userInterfaceIdiom == .phone else { return }
       let bar = UINavigationBarAppearance()
       bar.backButtonAppearance.normal.backgroundImage = shade()
       UINavigationBar.appearance().standardAppearance = bar
@@ -42,7 +44,11 @@
     @Environment(\.colorScheme) private var scheme
 
     func body(content: Content) -> some View {
-      content.buttonStyle(.glassProminent).tint(MailColors(scheme: scheme).glassTint)
+      if UIDevice.current.userInterfaceIdiom == .phone {
+        content.buttonStyle(.glassProminent).tint(MailColors(scheme: scheme).glassTint)
+      } else {
+        content
+      }
     }
   }
 
