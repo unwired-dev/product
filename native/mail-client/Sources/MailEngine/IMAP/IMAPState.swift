@@ -170,6 +170,12 @@ struct IMAPState: Codable, Sendable {
     let folder: String
     var message: Message
     let id: String?
+
+    /// The new UID, while the folder still counts its UIDs as it did then.
+    func uid(at validity: UInt32) -> UInt32? {
+      let parts = id?.split(separator: ".", maxSplits: 2) ?? []
+      return parts.count == 3 && UInt32(parts[0]) == validity ? UInt32(parts[1]) : nil
+    }
   }
   var version = 1
   var folders = [Folder]()
@@ -225,6 +231,13 @@ struct IMAPState: Codable, Sendable {
       }
     }
     return String(decoding: try JSONSerialization.data(withJSONObject: values), as: UTF8.self)
+  }
+
+  /// The server lists these. Some servers keep a message's UID when it moves, so one that comes back
+  /// to a folder has the ID it had there before.
+  mutating func returned(_ rows: some Sequence<Message>) {
+    let ids = Set(rows.map(\.id))
+    relocations?.removeAll { ids.contains($0.from) }
   }
 
   func cache(_ folder: String) -> Cache? {
