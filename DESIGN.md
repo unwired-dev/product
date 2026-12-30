@@ -1261,6 +1261,10 @@ decides for what cannot be customized in a provided control:
 - **System glass on iPhone and iPad:** toasts, toolbar buttons, the composer's Close,
   the list's Refresh, menus and popovers, such as Message Zoom, keep the system's own
   glass, which Dark draws lighter than the frames' `surface/panel`. Glass the app draws itself takes `material/glass-tint`.
+- **Swift command hint on iPhone:** Dismiss sits inside the card, 8pt from its trailing edge. The
+  frames (114:6859, 114:7641) draw it 8pt past that edge, which the owner reported as a defect
+  ([#4886](https://github.com/unwired-dev/product/issues/4886)). The system also breaks the title
+  before "for" so that no line holds a single word.
 - **Swift Command Palette glass on Mac and iPad:** in Dark, over the same #1E1E1E reader, the
   frames (112:29563, 113:32785) draw the panel #1A1A1A. The system glass makes it #1D1D1D on the
   Mac and #171717 on iPad. In Light, the Mac's is #FAFAFA for #F8F8F8. The panel's 1pt rim is the

@@ -870,14 +870,14 @@ struct MailWindow<Document: View, Settings: View>: View {
         Button {
           hint = "seen"
         } label: {
-          Image(systemName: "xmark").font(.footnote).foregroundStyle(colors.secondary)
+          Image(systemName: "xmark").font(.caption2).foregroundStyle(colors.secondary)
             .frame(width: 44, height: 44).background(colors.quiet, in: Circle()).contentShape(
               Rectangle())
         }
         .buttonStyle(.plain).accessibilityLabel(catalog.text("commands.dismissHint"))
         .frame(maxWidth: stacked ? .infinity : nil, alignment: .trailing)
       }
-      .padding(.leading, MailSpacing.l).padding(.trailing, stacked ? MailSpacing.s : -MailSpacing.s)
+      .padding(.leading, MailSpacing.l).padding(.trailing, MailSpacing.s)
       .padding(.vertical, MailSpacing.m)
       .background(colors.quiet, in: .rect(cornerRadius: MailRadius.card))
       .padding(.bottom, MailSpacing.s)
