@@ -1268,16 +1268,19 @@ decides for what cannot be customized in a provided control:
 - **Swift Inbox title on iPhone:** the system's navigation bar centres the title and its subtitle
   at y84, level with its own buttons, where the frames (39:36, 41:1028) centre them at y87. Both
   lines sit 3pt higher than the frames ([#4695](https://github.com/unwired-dev/product/issues/4695)).
-- **Swift reader toolbar on iPhone and iPad:** the system sets its place, the space between its
+- **Swift reader toolbar on iPad:** the system sets its place, the space between its
   buttons and the size of their symbols; `font`, `imageScale` and extra safe area change none of
   them. On iPad (70:10332, 70:10711) its centre is at y54, where the frames draw it at y68. Its
   first group is 163 × 44pt from x744 for 125 × 42pt from x798, so Move to… is centred at x881 for
-  x900. On iPhone (2758:445, 2758:513) its centre is at y822 for y812, and its group is 224 × 48pt
-  from x28 for 188 × 52pt from x16, so Move to… is centred at x113 for x110. The folder symbol is
-  24 × 20pt on both, for 19 × 15pt on iPad and 20 × 16pt on iPhone. The glass draws the
+  x900. The folder symbol is 24 × 20pt for 19 × 15pt. The glass draws the
   `text/primary` tint as about #323232 in Light and #E4E4E4 in Dark. A color set on the symbol
   itself comes closer (#252525, #E2E2E2), but then the system no longer dims a disabled button.
   The system's bar stays, as decided in [#4655](https://github.com/unwired-dev/product/issues/4655).
+- **Swift reader toolbar on a compact-width iPhone:** the system sets the bar's place, and the app
+  draws its buttons and their `material/glass-tint` glass, so it matches the Inbox's bottom bar
+  ([#4885](https://github.com/unwired-dev/product/issues/4885)). Its centre is at y822, where the
+  frames (2758:445, 2758:513) draw it at y812. Its group is 224 × 48pt from x28 for 188 × 52pt from
+  x16, because it also holds More, and New Message is 48pt wide for 52pt.
 - **Swift iPad More menu:** it opens over More, 224pt wide with 38pt rows, where the frames
   (2551:25951, 2551:26721) hang it below at 290pt with 32pt rows. The system's place and size stay
   too ([#4655](https://github.com/unwired-dev/product/issues/4655)). It leaves out Move to… and its
@@ -1681,7 +1684,7 @@ app follows under the issue named:
   Light, `#FFFFFF` Dark, where the frames draw label at 85%) and draws its own
   Liquid Glass, with a capsule about 100pt wide where the frames draw 88pt
   (#3926). The Swift client's glass draws the chevrons' `text/primary` tint as
-  about `#323232` in Light and `#E5E5E5` in Dark, as in its reader toolbar.
+  about `#323232` in Light and `#E5E5E5` in Dark, as in its iPad reader toolbar.
 - **Slash Command Menu:** iPad and iPhone show its Basic Blocks (#2656) and
   the Insert group's Attach File… and Insert Image… (#2668), then the writing
   tools that apply, with the format bar's symbols (#2687), among them Translate

@@ -129,6 +129,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
 
     private var searchBar: some View {
       let compact = size == .compact
+      let phone = compact && UIDevice.current.userInterfaceIdiom == .phone
       let diameter: CGFloat = compact ? 48 : 46
       let colors = MailColors(scheme: scheme)
       // On iPhone, Gmail's pause takes Filter's place.
@@ -162,6 +163,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         }
       }
       .buttonStyle(.plain).tint(colors.ink).foregroundStyle(colors.ink)
+      .shadow(color: phone ? colors.smallGlassShadow : .clear, radius: 4, y: 2)
       .padding(.leading, compact ? 28 : resting ? MailSpacing.l : centered)
       .padding(.trailing, compact ? 28 : MailSpacing.l)
       .animation(compact ? nil : .search(opening: scene.searching), value: scene.searching)
