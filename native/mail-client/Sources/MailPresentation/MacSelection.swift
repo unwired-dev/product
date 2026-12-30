@@ -8,8 +8,9 @@
         .overlay(alignment: .leading) {
           if let chosen {
             Image(systemName: chosen ? "checkmark.circle.fill" : "circle")
-              .foregroundStyle(chosen ? colors.accentOnFill : colors.ink, colors.accent)
-              .font(.system(size: 13)).frame(width: 18).accessibilityHidden(true)
+              .symbolRenderingMode(.monochrome)
+              .foregroundStyle(chosen ? colors.accent : colors.secondary)
+              .font(.system(size: 16)).frame(width: 18).accessibilityHidden(true)
           }
         }
     }
@@ -89,7 +90,11 @@
         ForEach(detail, id: \.self) { Text($0).foregroundStyle(colors.secondary).lineLimit(2) }
         Group(subviews: actions) { actions in
           if !actions.isEmpty {
-            HStack(spacing: MailSpacing.s) { actions }.padding(.top, MailSpacing.m)
+            ViewThatFits(in: .horizontal) {
+              HStack(spacing: MailSpacing.s) { actions }
+              VStack(spacing: MailSpacing.s) { actions }
+            }
+            .padding(.top, MailSpacing.m)
           }
         }
         Text(catalog.text("selection.hint")).font(.subheadline).foregroundStyle(colors.secondary)
@@ -97,7 +102,10 @@
       .multilineTextAlignment(.center).padding(.horizontal, MailSpacing.xxl)
       // The frames center the pane in the space above the Search bar.
       .padding(.bottom, 40)
-      .frame(maxWidth: .infinity, maxHeight: .infinity).background(colors.content)
+      // Without its own minimum size, the pane cannot fight a small window's split view over the
+      // reader's width, which AppKit ends with a crash.
+      .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+      .background(colors.content)
       .ignoresSafeArea()
     }
   }

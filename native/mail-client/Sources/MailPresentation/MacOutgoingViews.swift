@@ -290,7 +290,8 @@
         selected ? colors.accent : chosen == true ? colors.selection : .clear,
         in: .rect(cornerRadius: 7)
       )
-      .padding(.bottom, 1)
+      // Neighboring picked rows touch, as the frames draw them.
+      .padding(.bottom, chosen == true ? 0 : 1)
       .overlay(alignment: .bottom) {
         if !selected && chosen != true { colors.rule.frame(height: 1) }
       }

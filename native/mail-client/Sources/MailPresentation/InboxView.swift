@@ -1440,9 +1440,7 @@ struct MailWindow<Document: View, Settings: View>: View {
         in: RoundedRectangle(cornerRadius: MailRadius.row * scale)
       )
       .overlay(alignment: .bottom) {
-        if separator && !selected && chosen != true {
-          colors.rule.frame(height: 1).padding(.bottom, separatorInset)
-        }
+        if separator && !selected { colors.rule.frame(height: 1).padding(.bottom, separatorInset) }
       }
       #if os(macOS)
         .pickMark(chosen, colors: colors)

@@ -1,6 +1,7 @@
 #if os(macOS)
   import Foundation
   import MailDomain
+  import SwiftUI
   import Testing
 
   @testable import MailEngine
@@ -376,6 +377,20 @@
       #expect(outgoing.selecting?.chosen == Set(outgoing.entries.map(\.id)))
       #expect(
         outgoing.selectedDetail == "Couldn’t delete this message. It’s still in the Outbox.")
+    }
+
+    /// A pane wider than a small window's reader column made AppKit lay out until it crashed.
+    @Test func thePaneFitsASmallReaderColumn() async throws {
+      let window = try await Window()
+      defer { window.close() }
+      try await window.send(["One", "Two"], .tooLarge)
+      await window.show(.outbox)
+      window.inbox.run(.selectAll)
+      let pane = NSHostingController(
+        rootView: MacSelectedOutgoing(
+          inbox: window.inbox, model: window.outgoing, colors: MailColors(scheme: .light)))
+      let column = CGSize(width: 240, height: 200)
+      #expect(pane.sizeThatFits(in: column) == column)
     }
   }
 #endif
