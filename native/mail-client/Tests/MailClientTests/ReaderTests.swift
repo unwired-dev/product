@@ -72,6 +72,25 @@ func linksKeepWorkingWithUnencodedCharacters(href: String, opened: String?) asyn
   #expect(try #require(body.rich).links.map(\.href) == (opened.map { [$0] } ?? []))
 }
 
+// Foundation gives no host for these, although the reader offers the links.
+@Test(
+  arguments: [
+    ("https://xn--99999999.example/", "bank.example", [.text, .international]),
+    ("https://user@xn--99999999.example/", "Open", [.credentials, .international]),
+    (
+      "https://xn--99999999.example/?u=https%3A%2F%2Fbank.example%2F", "Open",
+      [.forwards, .international]
+    ),
+  ] as [(String, String, Set<LinkInspection.Warning>)])
+func aLinkToAHostThatDoesNotDecodeIsStillChecked(
+  href: String, label: String, warnings: Set<LinkInspection.Warning>
+) async throws {
+  let body = try await readerBody(html: "<a href='\(href)'>\(label)</a>", text: nil)
+  let link = try #require(body.rich?.links.first)
+  #expect(link.href == href)
+  #expect(inspect(link).warnings == warnings)
+}
+
 @Test func htmlOnlyFallbackKeepsTextBeyondTheLinkBudget() async throws {
   let body = try await readerBody(
     html: (0...200).map { "<p><a href='https://example.org/\($0)'>Label \($0)</a></p>" }.joined(),

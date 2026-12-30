@@ -743,5 +743,20 @@
     "href": "https://xn--58d.example/",
     "label": "Ꭰ.example",
     "differs": false
+  },
+  {
+    "href": "https://xn--99999999.example/",
+    "label": "bank.example",
+    "differs": true
+  },
+  {
+    "href": "https://xn--99999999.example/",
+    "label": "Open xn--99999998.example",
+    "differs": true
+  },
+  {
+    "href": "https://xn--99999999.example/",
+    "label": "XN--99999999.example",
+    "differs": false
   }
 ]
