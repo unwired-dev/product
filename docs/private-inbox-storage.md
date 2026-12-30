@@ -687,6 +687,12 @@ the writes this device sent, so they synchronize as `profile-saved-search.` reco
 ([#3884](https://github.com/unwired-dev/product/issues/3884)); see
 [Saved Searches](gmail-inbox.md#saved-searches).
 
+The Swift client keeps the account's **Recent Searches**
+([#4891](https://github.com/unwired-dev/product/issues/4891)) the same way, in their
+own sealed `recent-searches.enc` document: the newest 50 of each Mail Profile. They stay
+on the device ([#1738](https://github.com/unwired-dev/product/issues/1738) plans to
+share them), and every account purge removes the document.
+
 The account's **Send Reminders**
 ([#2074](https://github.com/unwired-dev/product/issues/2074)) are kept like its
 Mail Templates, in their own sealed document that neither the Drafts nor the Mail

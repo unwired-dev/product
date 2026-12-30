@@ -192,6 +192,7 @@ struct InboxFilter: Equatable {
 /// One instance per window. The account owns the workers, Draft repository and delivery processor.
 @Observable public final class MobileScene {
   let pins: MobilePins
+  private let recents: RecentSearches
   var pinError: String?
 
   func setPin(_ row: MailboxProjection.Row, pinned: Bool) {
@@ -368,13 +369,65 @@ struct InboxFilter: Equatable {
       if searching {
         cancelReveal()
         showsMailboxes = false
+        if !oldValue { coverReader() }
       } else {
         // The Outbox returns to its place, without a result that the search opened.
         if outgoing?.folder == .outbox { inbox.closeReader() }
         query = ""
         searchAll = false
+        loaded()
       }
       outgoing?.covered = searching
+    }
+  }
+  /// Search is open with nothing typed, so the recent searches cover the list.
+  var startsSearch: Bool {
+    searching && query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+  }
+  /// The active Profile's searches, newest first. Nil until they are read.
+  var recentSearches: [String]? { recents[activeProfile] }
+
+  /// Keeps the search that the person ran: they pressed Return, opened a result or chose it again.
+  func keepSearch() {
+    if searching { recents.add(query, in: activeProfile) }
+  }
+
+  func runSearch(_ text: String) {
+    query = text
+    keepSearch()
+  }
+
+  func removeSearch(_ text: String) { recents.remove(text, in: activeProfile) }
+
+  /// The message that Search closed beside the list, and whether its opening had marked it.
+  @ObservationIgnored private var covered: (id: MailboxProjection.ID, settled: Bool)?
+
+  /// Beside the list, the reader is empty until a result opens.
+  private func coverReader() {
+    guard !compact, let id = inbox.selection else { return }
+    covered = (id, inbox.settledReader == id)
+    inbox.closeReader()
+  }
+
+  /// Closing Search opens that message again, also one that the list does not show.
+  private func uncoverReader() {
+    guard !searching, let covered else { return }
+    self.covered = nil
+    guard profileMailboxes.contains(where: { $0.worker.scope == covered.id.thread.scope }) else {
+      return
+    }
+    let inbox = inbox, since = inbox.selections
+    if inbox.snapshot?.row(covered.id) != nil {
+      inbox.select(covered.id)
+      if covered.settled { inbox.endOpening() }
+      return
+    }
+    revealTask = Task {
+      let found = await inbox.reveal(
+        covered.id.message, thread: false, in: covered.id.thread.scope, since: since)
+      if found, covered.settled, inbox.selection?.message == covered.id.message {
+        inbox.endOpening()
+      }
     }
   }
   var profileMailboxes: [InboxConnection] { connections(in: activeProfile) }
@@ -614,12 +667,14 @@ struct InboxFilter: Equatable {
     connections: [InboxConnection], drafts: DraftRepository, outbox: OutboxProcessor?,
     defaultSenders: [String: Draft.Sender] = [:], catalog: InterfaceCatalog,
     preferences: PreferenceStore? = nil, writing: WritingSettings? = nil,
-    pins: MobilePins = MobilePins(), settings: Bool = false, savePDF: SavePDF? = nil,
+    pins: MobilePins = MobilePins(), recents: RecentSearches = RecentSearches(),
+    settings: Bool = false, savePDF: SavePDF? = nil,
     transfer: (@Sendable () -> any RemoteImages)? = nil, replacing previous: MobileScene? = nil
   ) {
     precondition(!connections.isEmpty && connections.allSatisfy { $0.workers.count == 1 })
     self.connections = connections
     self.pins = pins
+    self.recents = recents
     self.savePDF = savePDF
     self.preferences = preferences
     self.writing = writing
@@ -748,8 +803,10 @@ struct InboxFilter: Equatable {
   /// Nil once the account's next runtime took over, whose window reads the saved place.
   var place: Place? {
     guard !retired else { return nil }
-    let owner = readerMailbox ?? connection
-    let open = inbox.selection
+    // A relaunch reopens the message that Search covers.
+    let open = inbox.selection ?? covered?.id
+    let owner =
+      profileMailboxes.first { $0.worker.scope == open?.thread.scope } ?? connection
     let outbox = open == nil && outgoing?.folder == .outbox
     let view: String? =
       switch destination {
@@ -758,7 +815,7 @@ struct InboxFilter: Equatable {
       case .unified(let role): role.rawValue
       // A result of a Search in every mailbox reopens in its mailbox's Inbox.
       case .mailbox(_, let folder):
-        searchAll && open != nil ? nil : folder.map { owner.bookmark(folder: $0) }
+        searchAll && inbox.selection != nil ? nil : folder.map { owner.bookmark(folder: $0) }
       }
     return Place(
       mailbox: owner.bookmark(),
@@ -929,6 +986,7 @@ struct InboxFilter: Equatable {
 
   func loaded() {
     guard inbox.loadedQuery == "", let snapshot = inbox.snapshot else { return }
+    uncoverReader()
     let connection = connection
     if let requested {
       self.requested = nil
@@ -964,13 +1022,19 @@ struct InboxFilter: Equatable {
       && (!searching || !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
   }
 
+  /// The recent searches cover the list as it was, so that it is in its place when Search closes.
+  func listedRows(_ rows: [MailboxProjection.Row], now: Date) -> [MailboxProjection.Row] {
+    startsSearch && inbox.loadedQuery == query
+      ? rows.filter { shows($0, now: now) } : visibleRows(rows, now: now)
+  }
+
   func visibleRows(_ rows: [MailboxProjection.Row], now: Date) -> [MailboxProjection.Row] {
     guard showsCurrentResults else { return [] }
     return rows.filter { shows($0, now: now) }
   }
 
   private func shows(_ row: MailboxProjection.Row, now: Date) -> Bool {
-    guard filtering && !searching else { return true }
+    guard filtering && (!searching || startsSearch) else { return true }
     return !filter.excluded.contains(row.id.thread.scope) && filter.includes(row.message, now: now)
   }
 
@@ -1024,6 +1088,7 @@ struct InboxFilter: Equatable {
     restoredFolder = nil
     restoredPages = 0
     reopened = false
+    covered = nil
     searching = false
     showsMailboxes = false
     if target != selection || next != destination || finding {
@@ -1092,8 +1157,8 @@ struct InboxFilter: Equatable {
     case .inbox: list(.mailbox(selection, folder: nil))
     case .list(let next): list(next)
     case .search:
-      inbox.select(nil)
       searching = true
+      inbox.select(nil)
     case .account: account = true
     case .sendingIdentities:
       showSendingIdentities = true
@@ -1108,6 +1173,7 @@ struct InboxFilter: Equatable {
       // A message still being restored must not open over the Outbox.
       restored = nil
       restoredPages = 0
+      covered = nil
       searching = false
       showsMailboxes = false
       showOutbox()
@@ -1117,6 +1183,7 @@ struct InboxFilter: Equatable {
 
   private func list(_ next: MailboxDestination) {
     inbox.select(nil)
+    covered = nil
     if next != destination || restoredFolder != nil { switchTo(next) } else { searching = false }
     showsMailboxes = false
   }

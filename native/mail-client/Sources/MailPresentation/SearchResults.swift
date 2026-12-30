@@ -235,15 +235,13 @@ extension SearchStatus {
   }
 #endif
 
-/// Neither saved mail nor a mail server's answer matches. VoiceOver hears it once as it appears.
-struct NoResults: View {
-  let detail: String
-  let catalog: InterfaceCatalog
+/// What the list says in place of rows. VoiceOver hears its title once as it appears.
+struct SearchMessage: View {
+  let title, detail: String
   let colors: MailColors
   let compact: Bool
 
   var body: some View {
-    let title = catalog.text("search.noResults")
     VStack(spacing: 0) {
       Image(systemName: "magnifyingglass").accessibilityHidden(true)
         #if os(macOS)
@@ -275,3 +273,20 @@ struct NoResults: View {
     .onAppear { AccessibilityNotification.Announcement(title).post() }
   }
 }
+
+#if os(iOS)
+  /// Above Top Results or Recent Searches, which start at the same place.
+  struct SearchHeading: View {
+    let title: String
+    let colors: MailColors
+    let compact: Bool
+
+    var body: some View {
+      Text(title).font(.footnote.weight(.semibold)).foregroundStyle(colors.secondary)
+        .frame(maxWidth: .infinity, minHeight: compact ? 21 : 24, alignment: .leading)
+        .padding(.bottom, compact ? 0 : 7)
+        .padding(.leading, compact ? 18 : 10)
+        .accessibilityAddTraits(.isHeader)
+    }
+  }
+#endif

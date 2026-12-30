@@ -899,14 +899,15 @@ struct MailWindow<Document: View, Settings: View>: View {
   @ViewBuilder private var messages: some View {
     if let snapshot = model.displayed {
       #if os(iOS)
-        let rows = mobile?.visibleRows(snapshot.rows, now: today) ?? snapshot.rows
+        let rows = mobile?.listedRows(snapshot.rows, now: today) ?? snapshot.rows
         let searching = mobile?.searching == true
+        let starting = mobile?.startsSearch == true
         let showHint =
           compact && !searching && mobile != nil && hint != "seen"
           && UIDevice.current.userInterfaceIdiom == .phone
         let showDays = !searching || UIDevice.current.userInterfaceIdiom == .pad
         let search =
-          searching && (model.snapshot == nil || mobile?.showsCurrentResults == true)
+          searching && !starting && (model.snapshot == nil || mobile?.showsCurrentResults == true)
           ? searchStatus : nil
       #else
         let rows = snapshot.rows
@@ -1011,17 +1012,15 @@ struct MailWindow<Document: View, Settings: View>: View {
                 if showHint, let mobile { commandHint(mobile.catalog) }
               #endif
               #if os(iOS)
-                if searching, !rows.isEmpty, let mobile {
-                  Text(mobile.catalog.text("search.topResults"))
-                    .font(.footnote.weight(.semibold)).foregroundStyle(colors.secondary)
-                    .frame(maxWidth: .infinity, minHeight: compact ? 21 : 24, alignment: .leading)
-                    .padding(.bottom, compact ? 0 : 7)
-                    .padding(.leading, compact ? 18 : 10)
-                    .accessibilityAddTraits(.isHeader)
-                    .accessibilityLabel(
-                      mobile.catalog.text(
-                        "search.topResultsLabel", count: rows.count + snapshot.online.count,
-                        values: ["scope": mobile.searchScope]))
+                if searching, !starting, !rows.isEmpty, let mobile {
+                  SearchHeading(
+                    title: mobile.catalog.text("search.topResults"), colors: colors,
+                    compact: compact
+                  )
+                  .accessibilityLabel(
+                    mobile.catalog.text(
+                      "search.topResultsLabel", count: rows.count + snapshot.online.count,
+                      values: ["scope": mobile.searchScope]))
                 } else if rows.isEmpty, let mobile, mobile.showsCurrentResults {
                   if !searching && !snapshot.rows.isEmpty {
                     Text(mobile.catalog.text("filters.emptyDetail")).foregroundStyle(
@@ -1133,6 +1132,21 @@ struct MailWindow<Document: View, Settings: View>: View {
         }
         .refreshable { await refresh() }
         #if os(iOS)
+          // Only the opacity animates, so the list does not slide under the scope control. Typing
+          // changes it at once.
+          .animation(starting || !searching ? .search(opening: searching) : nil) {
+            $0.opacity(starting ? 0 : 1)
+          }
+          .allowsHitTesting(!starting).accessibilityHidden(starting)
+          .overlay {
+            ZStack {
+              if starting, let mobile {
+                SearchStart(scene: mobile, compact: compact, colors: colors)
+                .transition(.opacity)
+              }
+            }
+            .animation(.search(opening: searching), value: searching)
+          }
           // Another mailbox's list starts at its top.
           .id(ObjectIdentifier(model))
           .safeAreaInset(edge: .bottom) {
@@ -1213,12 +1227,13 @@ struct MailWindow<Document: View, Settings: View>: View {
 
   @ViewBuilder private func emptyState(_ search: SearchStatus) -> some View {
     if search.noResults && !model.actionFailed {
-      NoResults(
+      SearchMessage(
+        title: catalog.text("search.noResults"),
         detail: compact
           ? catalog.text("search.empty", values: ["query": shownQuery])
           : catalog.text(
             "search.noResultsDetail", values: ["scope": search.scope, "query": shownQuery]),
-        catalog: catalog, colors: colors, compact: compact
+        colors: colors, compact: compact
       )
       #if os(iOS)
         .padding(.top, compact ? 0 : 136)

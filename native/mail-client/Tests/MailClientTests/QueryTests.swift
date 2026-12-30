@@ -2964,6 +2964,47 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
   }
 }
 
+@MainActor private final class RecentSearchFile: RecentSearchOperations {
+  var stored: StoredPreferences = (0, nil)
+  var refuses = false
+
+  func recentSearches() -> StoredPreferences { stored }
+  func saveRecentSearches(_ document: String, expected: Int) throws -> Int {
+    guard !refuses, stored.revision == expected else { throw SyncFailure.changed }
+    stored = (expected + 1, document)
+    return expected + 1
+  }
+}
+
+@Test @MainActor func recentSearchesKeepTheNewestOfEachProfile() async throws {
+  let file = RecentSearchFile()
+  let searches = RecentSearches(store: file)
+  // A search that runs before the saved ones are read joins them.
+  #expect(searches["personal"] == nil)
+  searches.add("lisbon", in: "personal")
+  searches.add("  invoice ", in: "personal")
+  searches.add("Lisbon", in: "personal")
+  searches.add(" ", in: "personal")
+  searches.add("contracts", in: "work")
+  await searches.work?.value
+  #expect(searches["personal"] == ["Lisbon", "invoice"])
+
+  let relaunched = RecentSearches(store: file)
+  await relaunched.work?.value
+  #expect(relaunched["personal"] == ["Lisbon", "invoice"] && relaunched["work"] == ["contracts"])
+  // A removal shows at once, and returns when it could not be saved.
+  file.refuses = true
+  relaunched.remove("Lisbon", in: "personal")
+  #expect(relaunched["personal"] == ["invoice"])
+  await relaunched.work?.value
+  #expect(relaunched["personal"] == ["Lisbon", "invoice"])
+  file.refuses = false
+  relaunched.remove("Lisbon", in: "personal")
+  for index in 1...RecentSearches.limit { relaunched.add("\(index)", in: "personal") }
+  await relaunched.work?.value
+  #expect(relaunched["personal"] == (1...RecentSearches.limit).reversed().map(String.init))
+}
+
 @Test @MainActor func mobilePinsKeepMatchingThreadKeysSeparateAcrossMailboxes() async throws {
   let first = Offline("one"), second = Offline("two")
   let workers = [first.worker(), second.worker()]

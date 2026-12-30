@@ -1088,7 +1088,7 @@ import Observation
     }
   }
 
-  private func endOpening() {
+  func endOpening() {
     opening?.task?.cancel()
     opening?.ended = true
   }
