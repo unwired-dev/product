@@ -51,6 +51,13 @@ import MailDomain
     self.now = now
   }
 
+  /// Takes over the answers that `previous` could not save because its access ended first. Each still
+  /// applies only to the exact message that it answered.
+  func keepAnswers(of previous: OutboxProcessor) {
+    guard vault.accountID == previous.vault.accountID else { return }
+    answers = previous.answers
+  }
+
   // Resolve each sender once for the Profile's saved Drafts, without attempting delivery.
   package func draftWarnings(_ drafts: [Draft], senders: [Draft.Sender] = []) -> Set<Draft.ID> {
     let connections = Set(drafts.map(\.connection))

@@ -7,7 +7,8 @@ enum SendStart: CaseIterable { case activation, timer, replacement }
 
 // A command can change the mailboxes during an activation, whose runtime then misses the change.
 // The next one waits for the message being sent, but not for a slow mailbox. A poll starts no
-// delivery, so there the Outbox's own timer sends, or a runtime that replaced the poll's.
+// delivery, so there the Outbox's own timer sends, or a runtime that replaced the poll's. The
+// provider's answer comes after the old Outbox lost its access, so only the next one can save it.
 @Test(.hangLimit, arguments: [true, false], SendStart.allCases) @MainActor
 func aMailboxChangedDuringAnActivationAppears(added: Bool, start: SendStart) async throws {
   let vault = DeliveryFixture()
@@ -23,6 +24,7 @@ func aMailboxChangedDuringAnActivationAppears(added: Bool, start: SendStart) asy
   var isSending = false
   func open() throws {
     #expect(!isSending)
+    vault.interrupt = nil
     let kept = runtime?.workers ?? []
     runtime = RefreshCoordinator(
       outbox: try session.outbox { DraftRepository(vault) },
@@ -80,6 +82,7 @@ func aMailboxChangedDuringAnActivationAppears(added: Bool, start: SendStart) asy
   for await _ in submitted {}
 
   vault.isCurrent = false
+  vault.interrupt = { _ in true }
   if added {
     mailboxes.append(other)
   } else {
@@ -91,10 +94,11 @@ func aMailboxChangedDuringAnActivationAppears(added: Bool, start: SendStart) asy
   activation.restart(if: misses)
   activation.start(restoring: true)
   for await _ in waiting {}
-  #expect(vault.checks == 0)
 
   answer.finish()
   try await waitUntil { runtime?.workers.map(\.scope) == mailboxes.map(\.scope) }
   if added { try await waitUntil { await other.labelReads >= 1 } }
-  #expect(vault.submissions.count == 1)
+  // Nothing in Sent shows the message yet.
+  try await waitUntil { try await runtime?.outbox.list(profile: "personal").isEmpty == true }
+  #expect(vault.submissions.count == 1 && vault.checks == 0)
 }

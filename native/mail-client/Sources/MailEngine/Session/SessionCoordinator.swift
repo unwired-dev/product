@@ -39,10 +39,12 @@ extension IMAPLogin {
 
   /// The account's Outbox, which one with the Drafts from `open` replaces only when its access has
   /// ended. A runtime can end before the next one starts, and only this Outbox knows of an answer
-  /// that is still to come or was not saved. Another one would offer Try Again for that message.
+  /// that is still to come. Another one would offer Try Again for that message. It takes over the
+  /// answers that were not saved.
   public func outbox(_ open: () throws -> DraftRepository) throws -> OutboxProcessor {
     if let outbox, outbox.isCurrent { return outbox }
     let opened = try open().outbox()
+    if let outbox { opened.keepAnswers(of: outbox) }
     outbox = opened
     return opened
   }
