@@ -391,6 +391,7 @@ private struct AttachmentNotice: View {
     private var small: Bool { compact }
     private var font: Font { compact ? .footnote : .subheadline }
   #else
+    @Environment(MacInbox.self) private var desktop: MacInbox?
     private let small = true
     private let font = Font.body
   #endif
@@ -445,15 +446,24 @@ private struct AttachmentNotice: View {
   @ViewBuilder private var action: some View {
     #if os(iOS)
       if let mobile, let connection, mobile.offersSignIn(after: failure, to: connection) {
-        button(imap ? "mailboxes.enterPasswordAction" : "mailboxes.signIn") {
-          mobile.signIn(to: connection)
-        }
+        signIn { mobile.signIn(to: connection) }
       } else {
         tryAgain
       }
     #else
-      tryAgain
+      if let connection, let desktop, desktop.offersSignIn(after: failure, to: connection) {
+        let id = connection.worker.scope.connection.id, running = desktop.signIn?.running()
+        signIn { desktop.signIn?.start(id) }
+          .disabled(running != nil)
+          .pending(running == id, label: catalog.text("registration.connecting"))
+      } else {
+        tryAgain
+      }
     #endif
+  }
+
+  private func signIn(action: @escaping () -> Void) -> some View {
+    button(imap ? "mailboxes.enterPasswordAction" : "mailboxes.signIn", action: action)
   }
 
   private var tryAgain: some View {
