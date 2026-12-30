@@ -679,6 +679,7 @@ When Try Again brings no files, the text on the screen stays, and so does its pr
 invitation comes without them. The text also stays when the files come without one,
 or with only images and no plain alternative, also when the images have descriptions or the reader
 refuses the layout. The plain text that shows because a document failed stays too.
+Only the text of a Microsoft draft, or of a saved copy that does not say, gives way to Microsoft's answer.
 The open windows show it at once, also in search results and loaded history. List `Row.preview`:
 the row's message, and every change queued for it, keep the provider's preview. The mailbox document
 keeps it by message ID in `previews` while a cached view lists the message, so a later

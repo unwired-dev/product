@@ -618,6 +618,16 @@ func aRetryKeepsThePlainTextOfADocumentThatFailed(meanwhile: Bool, actions: Bool
   #expect(!shown.stays(insteadOf: shown, listed: true))
 }
 
+// #4858: Microsoft can have changed the text of a draft, or of a copy that does not say, so a retry
+// shows the text that it answered, also without the files.
+@Test(arguments: [true, nil, false]) func aRetryShowsWhatADraftBecame(draft: Bool?) {
+  var shown = ReaderBody(plainText: "Draft", rich: nil)
+  shown.isDraft = draft
+  var sent = ReaderBody(plainText: "Sent", rich: nil)
+  sent.isDraft = false
+  #expect(shown.stays(insteadOf: sent, listed: false) == (draft == false))
+}
+
 // #4732: a partial read found a cancellation, but did not replace the incomplete copy. Try Again
 // must not bring back the older invitation of that copy, or show none: the calendar cannot be
 // fetched, comes without its body, or the whole read fails.

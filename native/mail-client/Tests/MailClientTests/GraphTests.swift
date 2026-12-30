@@ -1238,7 +1238,7 @@
       version: 2, id: id, text: "Join us", html: nil, excluded: nil, images: nil,
       attachments: [
         .init(locator: "0.1", name: "other", mimeType: listed, size: 200)
-      ], calendar: other, headers: ActionHeaders([:]))
+      ], calendar: other, headers: ActionHeaders([:]), draft: false)
     try await store.cache(
       String(decoding: JSONEncoder().encode(older), as: UTF8.self), id: id, protectedIDs: [],
       revision: store.read().revision)
