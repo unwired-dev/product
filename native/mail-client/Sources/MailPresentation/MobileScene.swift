@@ -411,7 +411,6 @@ struct InboxFilter: Equatable {
 
   /// Beside the list, the reader is empty until a result opens, also after a failed save.
   private func coverReader() {
-    uncovering = false
     guard !compact else { return }
     if let id = inbox.selection { covered = (id, inbox.settledReader == id) }
     inbox.closeReader()
@@ -435,7 +434,7 @@ struct InboxFilter: Equatable {
     revealTask = Task {
       let found = await inbox.reveal(
         covered.id.message, thread: false, in: covered.id.thread.scope, since: since)
-      // Opening Search again cancels the lookup and keeps the message.
+      // Opening Search again cancels the lookup.
       guard !Task.isCancelled else { return }
       (self.covered, uncovering) = (nil, false)
       if found, covered.settled, inbox.selection?.message == covered.id.message {
@@ -1131,7 +1130,7 @@ struct InboxFilter: Equatable {
     guard let composer else { show(route); return }
     guard pending == nil, !composer.busy, !composer.question else { return }
     // The list can load while the composer closes, and must not open an earlier destination.
-    cancelReveal()
+    cancelReveal(for: route)
     pending = route
     Task {
       await composer.perform(.close)
@@ -1151,7 +1150,7 @@ struct InboxFilter: Equatable {
   }
 
   private func show(_ route: Route) {
-    cancelReveal()
+    cancelReveal(for: route)
     account = false
     showSendingIdentities = false
     draftList = false
@@ -1238,8 +1237,18 @@ struct InboxFilter: Equatable {
     }
   }
 
-  private func cancelReveal() {
+  private func cancelReveal(for route: Route? = nil) {
     requested = nil
+    if uncovering {
+      switch route {
+      // These only cover the list, so the message that Search closed still opens behind them.
+      case .account, .sendingIdentities, .drafts, .draft, .incoming(.reminder): return
+      // Search keeps the message for its next close.
+      case .search, nil: break
+      default: covered = nil
+      }
+      uncovering = false
+    }
     revealTask?.cancel()
   }
 

@@ -834,8 +834,14 @@
     gate.open()
     await lookup.value
     #expect(inbox.selection == nil)
+    // Drafts that open during the next lookup only cover the list, so the message still opens.
+    let second = await store.holdNextSegment()
     scene.searching = false
+    await second.entered()
+    scene.navigate(.drafts)
+    second.open()
     try await waitUntil { inbox.selected?.message.id == "300" }
+    scene.draftList = false
     await store.change([listed[0].message.id], to: ["INBOX", "STARRED"], event: "labelsAdded")
     try await worker.refresh()
     try await waitUntil { inbox.snapshot?.rows.contains { $0.message.starred } == true }
