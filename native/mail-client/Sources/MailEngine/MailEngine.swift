@@ -465,7 +465,7 @@ extension MailboxWorker {
     // document. Images can change in the same one, so a sent draft goes too, and a text that does
     // not say whether it was a draft's gets no headers of the sent message.
     func retried(after failure: MailboxFailure) async throws -> ReaderContent? {
-      guard let text, !text.isEmpty, let answer = answer.withLock({ $0 }) else { return nil }
+      guard let text, let answer = answer.withLock({ $0 }) else { return nil }
       let current = try await answer.presentation(placeholders: true).body
       var nothing = ReaderBody(plainText: "", rich: nil)
       let same = text.source != nil && text.source == current.source

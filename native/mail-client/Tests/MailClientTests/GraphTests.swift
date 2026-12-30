@@ -88,7 +88,7 @@
         let failingArchive = false
         let failingTravel = false
         let refuseFiles = false
-        let replaceFile = false, omitDraft = false
+        let replaceFile = false, omitDraft = false, attachItem = false
         let deliverAfterDelta = false
         let purged = false
         let draft = false
@@ -189,6 +189,7 @@
             if (command === 'denyFiles') refuseFiles = true
             if (command === 'replaceFile') replaceFile = true
             if (command === 'omitDraft') omitDraft = true
+            if (command === 'attachItem') attachItem = true
             if (refuseFiles && url?.includes('/attachments?')) {
               refuseFiles = false
               console.log(JSON.stringify({status:403,body:''}))
@@ -210,6 +211,11 @@
             if (replaceFile && url?.includes('/attachments?')) {
               const listing = JSON.parse(result.body)
               listing.value[0].id = 'replacement'
+              result.body = JSON.stringify(listing)
+            }
+            if (attachItem && url?.includes('/attachments?')) {
+              const listing = JSON.parse(result.body)
+              listing.value[0]['@odata.type'] = '#microsoft.graph.itemAttachment'
               result.body = JSON.stringify(listing)
             }
             if (deliverAfterDelta && url?.includes('$deltatoken')) {
@@ -941,6 +947,36 @@
     let reader = try await worker.presentation(row, in: inbox, keeping: shown) { NoImages() }
     #expect(reader.body.isEmpty)
     #expect((reader.attachmentListFailure == nil) == (send == "sendEmpty"))
+  }
+
+  // #4732: a sent message with no text and only an attached Outlook item, which is not among the
+  // files, has nothing to show. Its list still loaded, so the notice goes.
+  @Test(.hangLimit, arguments: [true, false]) @MainActor
+  func aLaterRetryClearsTheNoticeOfAnEmptySentDraft(actions: Bool) async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    try await store.command("unsent")
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let model = InboxModel(workers: [worker])
+    if actions { model.transfer = { NoImages() } }
+    let observing = Task { await model.observe(profile: "personal", query: "") }
+    defer { observing.cancel() }
+    try await waitUntil { model.snapshot?.rows.isEmpty == false }
+    try await store.command("denyFiles")
+    model.select(model.snapshot?.rows.first { $0.message.subject == "Unsent" }?.id)
+    let open = try #require(model.open)
+    try await waitUntil { open.body != nil }
+    await open.reading?.value
+    try await store.command("sendFile")
+    try await store.command("attachItem")
+    for fails in [true, false] {
+      if fails { try await store.command("denyFiles") }
+      model.loadAttachments(of: open)
+      try await waitUntil { !open.loadingAttachments }
+      #expect(open.body?.plainText == "")
+      #expect((model.attachmentFailure(of: open) != nil) == fails)
+    }
   }
 
   // #4732: Try Again on a draft that was sent meanwhile shows the sent text, also when its files
