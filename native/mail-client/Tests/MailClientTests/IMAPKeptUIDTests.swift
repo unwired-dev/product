@@ -22,6 +22,7 @@ private actor KeptUIDServer: IMAPTransport, GmailHistoryStore {
   private var readable = true
   // How many of the next segment reads fail.
   var failures = 0
+  func fail(_ count: Int) { failures = count }
   // What happens after each page of the next reread of a folder.
   private var steps: (folder: String, next: [Step]) = ("", [])
   typealias Step = @Sendable (isolated KeptUIDServer) -> Void
@@ -177,8 +178,7 @@ private func imapListsMailThatKeptItsUID(role: MailboxSelection.Role, named: Boo
     #expect(try await worker.uids(view, in: inbox, pages: .max) == (before + [uid]).sorted())
     #expect(try await worker.uids(.inboxes, in: inbox) == others)
 
-    // The first page lists it.
-    let moved = try await worker.saved(view, in: inbox, query: nil, pins: [], pages: 1)
+    let moved = try await worker.saved(view, in: inbox, query: nil, pins: [], pages: .max)
     let source = try #require(moved.rows.first { $0.source.imap?.uid == uid }).source
     try await worker.organize(
       .restore(from: try #require(source.imap?.folder)), source, in: inbox)
@@ -394,4 +394,39 @@ private func imapListsMailThatKeptItsUID(role: MailboxSelection.Role, named: Boo
   #expect(saved.allSatisfy { $0 >= 449 })
   #expect(
     try await worker.uids(.unified(.archive), in: inbox, pages: .max) == Array(1...450) + [1000])
+}
+
+// Once can pass, so the saved folder stays. A page that stays unreadable is downloaded again.
+@Test(arguments: [1, 2])
+private func imapReadsAFolderAgainAfterItsFirstPageFailsToOpen(failures: Int) async throws {
+  let server = KeptUIDServer(["INBOX": [1000], "Archive": Set(2...450)])
+  let worker = MailboxWorker(mailbox: server, profile: "personal")
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  await server.move(1, from: "Elsewhere", to: "Archive")
+  await server.fail(failures)
+  let commits = await server.documents.count
+  try await worker.refresh()
+  #expect(await server.failures == 0)
+  let saved = try await server.documents.dropFirst(commits).map {
+    try IMAPState.decode($0).pass("Archive")?.saved ?? 0
+  }
+  #expect(saved.allSatisfy { $0 >= 449 } == (failures == 1))
+  #expect(try await worker.uids(.unified(.archive), in: inbox, pages: .max) == Array(1...450))
+}
+
+@Test private func imapKeepsTheNewestMailFirstAfterItReadsTheFolderAgain() async throws {
+  let server = KeptUIDServer(["INBOX": [1001], "Archive": Set(501...599)])
+  let worker = MailboxWorker(mailbox: server, profile: "personal")
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  for uid: UInt32 in Array(1...300) + [1000] {
+    await server.move(uid, from: "Elsewhere", to: "Archive")
+  }
+  try await worker.refresh()
+  // It read 1000 before the older ones.
+  #expect(try await worker.uids(.unified(.archive), in: inbox).last == 1000)
+  #expect(
+    try await worker.uids(.unified(.archive), in: inbox, pages: 2).suffix(100)
+      == Array(501...599) + [1000])
 }

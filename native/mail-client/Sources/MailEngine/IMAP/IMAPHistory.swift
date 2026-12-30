@@ -197,17 +197,31 @@ extension IMAPState.History {
 actor SegmentIndex {
   struct UIDs { var listed = Set<UInt32>(), left = Set<UInt32>() }
   private var saved = [String: UIDs]()
+  private var failed = Set<String>()
 
-  func forget(_ name: String) { saved[name] = nil }
+  func failed(_ name: String) {
+    saved[name] = nil
+    failed.insert(name)
+  }
 
-  func uids(of pass: IMAPState.History, from store: any GmailHistoryStore) async throws -> [UIDs] {
+  /// Nil when a segment failed to open for the first time, which can pass.
+  func uids(of pass: IMAPState.History, from store: any GmailHistoryStore) async throws -> [UIDs]? {
     let names = Set(pass.segments.map(\.name))
     saved = saved.filter { names.contains($0.key) }
+    failed.formIntersection(names)
     var result = [UIDs]()
     for (index, segment) in pass.segments.enumerated() {
       var uids = saved[segment.name] ?? .init()
       if saved[segment.name] == nil {
-        for row in try await pass.read(index, from: store) {
+        let rows: [IMAPState.Message]
+        do { rows = try await pass.read(index, from: store) } catch {
+          guard error is DecodingError || error as? MailboxFailure == .unavailable,
+            failed.insert(segment.name).inserted
+          else { throw error }
+          return nil
+        }
+        failed.remove(segment.name)
+        for row in rows {
           if row.left == true { uids.left.insert(row.uid) } else { uids.listed.insert(row.uid) }
         }
         saved[segment.name] = uids
@@ -242,7 +256,10 @@ extension IMAPReader {
         } else if let range = pass.rereading {
           previous?.above = range.above
           previous?.below = range.below
-          reread = try await segments.uids(of: pass, from: store)
+          guard let uids = try await segments.uids(of: pass, from: store) else {
+            return ([:], false)
+          }
+          reread = uids
         }
       } catch MailboxFailure.unavailable, is DecodingError {
         // Replace the broken pass only after the server returns a fresh first page.
@@ -336,7 +353,7 @@ extension IMAPReader {
             is DecodingError
           {
             // The next step reads this segment again before it asks the server.
-            await segments.forget(history.segments[index].name)
+            await segments.failed(history.segments[index].name)
             state = original
             return ([:], false)
           }
@@ -351,10 +368,13 @@ extension IMAPReader {
       let added = Set(rows.map(\.uid))
       history.missed?.removeAll { added.contains($0.uid) }
       if !rows.isEmpty {
+        let segment = try IMAPState.History.segment(rows, files: &files)
         // A list loads the first segment first, and what was missing can be the newest mail.
-        history.segments.insert(
-          try IMAPState.History.segment(rows, files: &files),
-          at: history.rereading != nil ? 0 : history.segments.endIndex)
+        let place =
+          history.rereading == nil
+          ? nil
+          : history.segments.firstIndex { ($0.newest ?? "") < segment.newest ?? "" }
+        history.segments.insert(segment, at: place ?? history.segments.endIndex)
         if rows.first?.recipients != nil { history.addressed = true }
       }
       let below = max(history.above, page.below)
