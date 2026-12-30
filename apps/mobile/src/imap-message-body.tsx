@@ -49,17 +49,16 @@ export function ImapMessageBody({
   // oxlint-disable-next-line react/hook-use-state -- This immutable reader identity has no setter.
   const [own] = useState(() => Symbol('IMAP reader'));
   const reader = held ?? own;
-  const body = useSyncExternalStore(inbox.subscribe, () =>
-    inbox.messageBody(id, reader),
-  );
   const remoteImages = useRemoteImages({
     inbox,
     id,
     reader,
     connection,
-    ready: body?.kind === 'ready',
     current,
   });
+  const body = useSyncExternalStore(inbox.subscribe, () =>
+    inbox.messageBody(id, reader),
+  );
   const showing = useRef<{
     readonly inbox: ImapInbox;
     readonly id: string;

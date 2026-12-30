@@ -62,17 +62,27 @@ export function useRemoteImages({
   id,
   reader,
   connection,
-  ready,
   current,
 }: {
-  readonly inbox: Pick<GmailInbox, 'loadRemoteImages' | 'forgetRemoteImages'>;
+  readonly inbox: Pick<
+    GmailInbox,
+    'subscribe' | 'loadRemoteImages' | 'forgetRemoteImages'
+  > & {
+    readonly messageBody: (
+      id: string,
+      reader: symbol,
+    ) => { readonly kind: string } | undefined;
+  };
   readonly id: string;
   readonly reader: symbol;
   readonly connection: string | undefined;
-  readonly ready: boolean;
   readonly current: () => boolean;
 }) {
   const policy = useRemoteContentPolicy(connection);
+  const ready = useSyncExternalStore(
+    inbox.subscribe,
+    () => inbox.messageBody(id, reader)?.kind === 'ready',
+  );
   const [consent, setConsent] = useState<{
     readonly inbox: typeof inbox;
     readonly id: string;

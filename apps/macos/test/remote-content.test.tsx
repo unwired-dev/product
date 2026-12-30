@@ -395,29 +395,38 @@ describe('remote message content in the reader', () => {
 
   it('requires Load Images again after the body closed and another one came', async () => {
     expect.hasAssertions();
+    let kind = 'ready';
+    let notify: () => void = () => undefined;
     const inbox = {
+      subscribe: (listener: () => void) => {
+        notify = listener;
+        return () => undefined;
+      },
+      messageBody: () => ({ kind }),
       loadRemoteImages: async () => undefined,
       forgetRemoteImages: () => undefined,
     };
+    const show = async (next: string) =>
+      act(() => {
+        kind = next;
+        notify();
+      });
     const reader = Symbol('reader');
-    const images = await renderHook(
-      ({ ready }: { ready: boolean }) =>
-        useRemoteImages({
-          inbox,
-          id: 'draft',
-          reader,
-          connection: undefined,
-          ready,
-          current: () => true,
-        }),
-      { initialProps: { ready: true } },
+    const images = await renderHook(() =>
+      useRemoteImages({
+        inbox,
+        id: 'draft',
+        reader,
+        connection: undefined,
+        current: () => true,
+      }),
     );
     await act(() => {
       images.result.current.handleLoadImages?.();
     });
     expect(images.result.current.handleLoadImages).toBeUndefined();
-    await images.rerender({ ready: false });
-    await images.rerender({ ready: true });
+    await show('unavailable');
+    await show('ready');
     expect(images.result.current.handleLoadImages).toBeDefined();
   });
 
