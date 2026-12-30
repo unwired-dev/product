@@ -94,8 +94,8 @@ installed to preserve local Drafts and Outbox messages.
 
 Deleting the app does not give a clean install on iPhone or iPad. It removes the
 local files, but the [Keychain items stay](private-inbox-storage.md#failure-behavior).
-A device that last ran a development build for another backend or Google client
-therefore opens the TestFlight build with R1, also after a delete and reinstall.
+If the saved registration names another backend or Google client, for example
+from a development build, the TestFlight build opens with R1 even after a reinstall.
 
 Select `ios` or `macos` in place of `both` for one host. Use `--legacy` or
 `client=legacy` to upload the maintained clients, also when `ref` names a
