@@ -14,6 +14,11 @@ export const mailProfileCapabilityArgs = {
   mailProfileCapability: v.optional(v.number()),
 };
 
+type MailProfileAccount = Pick<
+  AuthenticatedProductAccount,
+  'mailProfilesEnabledAt' | 'productAccountId'
+>;
+
 function throwMailProfilesUpgradeRequired(): never {
   throw new ConvexError({
     code: mailProfilesUpgradeRequiredErrorCode,
@@ -28,7 +33,7 @@ const capable = (version: number | undefined) =>
 // nothing: it would show every Profile's connections in its one window.
 export async function requireMailProfileCapability(
   ctx: QueryCtx | MutationCtx,
-  account: AuthenticatedProductAccount,
+  account: MailProfileAccount,
   presented: number | undefined,
 ): Promise<void> {
   if (!capable(presented) && (await mailProfilesEnabled(ctx, account))) {
@@ -80,7 +85,7 @@ export async function admitMailProfileWrites(
 
 async function mailProfilesEnabled(
   ctx: QueryCtx | MutationCtx,
-  account: AuthenticatedProductAccount,
+  account: MailProfileAccount,
 ): Promise<boolean> {
   if (account.mailProfilesEnabledAt !== undefined) {
     return true;

@@ -60,6 +60,10 @@ struct ProductSyncBackend {
   var get:
     (ProductSignInIdentity, ProductRegistrationReceipt, String) async throws -> StoredPayload? =
       { _, _, _ in throw RegistrationError.unavailable }
+  // One record that decides whether new mail alerts, or nil when none is stored. The device
+  // credential alone proves it, without a Product Sign-In, and no other record can be read.
+  var getForNotification: (ProductRegistrationReceipt, String) async throws -> StoredPayload? =
+    { _, _ in throw RegistrationError.unavailable }
   // The stored records among at most 100 identifiers.
   var getAll:
     (ProductSignInIdentity, ProductRegistrationReceipt, [String]) async throws -> [ListedPayload] =

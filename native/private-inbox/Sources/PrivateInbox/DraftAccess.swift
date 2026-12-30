@@ -188,12 +188,10 @@ import Synchronization
       store.mailboxGeneration(connection).uuidString == generation,
       try store.profile(of: mailbox, saved: saved) == profile
     else { throw PrivateInboxError.mailboxInvalidated }
-    // Rules need a current sign-in from this process and published keys. Going without either is
-    // expected, such as after an Apple relaunch, so it posts no alert and isn't a failure.
-    if delivery, try !store.hasCurrentSession || store.loadVault(account)?.published != true {
-      return nil
-    }
-    return try await remote { sync in
+    // Rules need published keys. Going without them is expected, so it posts no alert and isn't a
+    // failure. They need no sign-in: a push can arrive after it expired or after an Apple relaunch.
+    if delivery, try store.loadVault(account)?.published != true { return nil }
+    return try await remote(signedIn: !delivery) { sync in
       try await sync.notificationChoice(
         mailbox: mailbox, epoch: epoch, profile: profile,
         saved: saved.profiles, delivery: delivery, change: change
