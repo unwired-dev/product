@@ -369,7 +369,7 @@ import SwiftUI
           // An open that ended meanwhile settled the storage. Opening again shows its result.
         }
         reactivate()
-        await activation?.value
+        await activation.finish()
       }
     #endif
 
@@ -410,7 +410,19 @@ import SwiftUI
     }
 
     private var restoration: Task<Void, Never>?
-    private var activation: Task<Void, Never>?
+    private lazy var activation = ForegroundActivation(
+      prepare: { [self] in
+        let prepared = await prepare(restoring: $0)
+        #if os(iOS)
+          publish()
+        #else
+          refreshAssistance()
+        #endif
+        return prepared != nil
+      }, runtime: { [self] in refresh },
+      // The vault renews only watches due for refresh, including on the warm poll path.
+      observed: { [self] in await registerPush() },
+      finishSending: { [self] in await coordinator?.finishSending() })
     private var poller: Task<Void, Never>?
     private(set) var active = false
     #if os(iOS)
@@ -603,7 +615,7 @@ import SwiftUI
           if refresh?.outbox.isCurrent == false { refresh?.expire() }
           if active, stale {
             Task {
-              await activation?.value
+              await activation.finish()
               if stale { refreshForeground(restoring: false) }
             }
             continue
@@ -656,8 +668,7 @@ import SwiftUI
 
     /// Replaces an activation that may already have prepared an outdated runtime.
     func reactivate() {
-      activation?.cancel()
-      activation = nil
+      activation.cancel()
       activate()
     }
 
@@ -676,43 +687,20 @@ import SwiftUI
 
     private func refreshForeground(restoring: Bool) {
       guard active, window == nil else { return }
-      guard activation == nil else {
+      guard !activation.isRunning else {
         // It can be waiting for a settings pass that already exchanged the file edited since.
         if restoring, settings != nil { synchronizeSettings() }
         return
       }
       if restoring { Task { await errorReporting.flush() } }
-      activation = Task {
-        defer { if !Task.isCancelled { activation = nil } }
-        let prepared = await prepare(restoring: restoring)
-        #if os(iOS)
-          publish()
-        #else
-          refreshAssistance()
-        #endif
-        guard prepared != nil else { return }
-        while active, !Task.isCancelled, let current = refresh {
-          // Delivery waits for the settings pass. The mailboxes do not.
-          let delivery = restoring || !current.active ? current.startDelivery() : nil
-          _ = await current.handleWake(.foreground)
-          if active, !Task.isCancelled, current === refresh {
-            current.observe()
-            // The vault renews only watches due for refresh, including on the warm poll path.
-            await registerPush()
-          }
-          await delivery?.value
-          // A mailbox's attempt can replace the runtime meanwhile. The next one starts here too.
-          guard current !== refresh else { return }
-        }
-      }
+      activation.start(restoring: restoring)
     }
 
     func suspend(locked: Bool = false) {
       active = false
       poller?.cancel()
       poller = nil
-      activation?.cancel()
-      activation = nil
+      activation.cancel()
       refresh?.suspend()
       if locked { refresh?.expire() }
     }
@@ -780,7 +768,16 @@ import SwiftUI
         refreshAssistance()
         window = nil
         // A running activation can still serve the mailboxes from before the operation.
-        if active { if outdated { reactivate() } else { activate() } }
+        if active {
+          if outdated {
+            reactivate()
+          } else {
+            activation.restart { [self] in
+              active && window == nil && (refresh == nil || stale)
+            }
+            activate()
+          }
+        }
       }
       return try await operation(coordinator)
     }

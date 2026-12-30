@@ -163,7 +163,9 @@ Build both schemes as above. Check each app's Info.plist for the configured
 `<reversed-client-ID>:/oauth2callback` to the SDK for state validation.
 This configuration adds Sign in with Apple entitlements. Each activation
 rechecks the saved session, including after unlocking. An activation during
-another command waits for it to finish. The [mobile host](#iphone-and-ipad-interactions)
+another command waits for it to finish. A command that changes the mailboxes during
+an activation [starts it again](../../native/mail-client/Sources/MailEngine/Background/ForegroundActivation.swift)
+once the messages being sent have their answers. The [mobile host](#iphone-and-ipad-interactions)
 and [Mac host](../../apps/apple/macOS/MacSetup.swift) present registration.
 
 On Mac, [the launch decision](../../native/mail-client/Sources/MailPresentation/MacRegistration.swift)
@@ -1098,8 +1100,10 @@ saved answer goes to [Sent reconciliation](../../native/mail-client/Sources/Mail
 The same processor keeps a live answer in memory after a refused write and
 retries saving it without another submission. `SessionCoordinator.outbox`
 keeps this processor for the next runtime, also after a failed restoration.
-Adding, removing or moving a mailbox ends its access. If the account releases that
-processor, its replacement can only reconcile the durable handoff. Saving
+Adding, removing or moving a mailbox ends its access. Its replacement takes over
+the live answers that it could not save. For an answer that comes after the
+replacement ([#4760](https://github.com/unwired-dev/product/issues/4760)), it can only
+reconcile the durable handoff. Saving
 an unknown outcome also triggers its first Sent check. [Scheduled Send](../adr/outbox.md#adr-0076-deliver-scheduled-sends-from-any-trusted-device-or-the-provider)
 has separate authority and cannot execute this queue.
 

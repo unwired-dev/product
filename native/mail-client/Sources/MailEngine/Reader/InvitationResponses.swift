@@ -228,8 +228,8 @@ extension OutboxProcessor {
     let key = [
       context.scope.connection.id.rawValue, event.uid, String(describing: event.recurrence),
     ]
-    guard responding.insert(key).inserted else { throw DraftFailure.busy }
-    defer { responding.remove(key) }
+    guard live.responding.insert(key).inserted else { throw DraftFailure.busy }
+    defer { live.responding.remove(key) }
     let status = try await invitationStatus(reader)
     if let again, status != .unknown(again) || again.choice != choice { return status }
     var previous: InvitationRecord?
