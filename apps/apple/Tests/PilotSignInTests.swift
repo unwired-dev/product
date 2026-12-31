@@ -77,6 +77,45 @@ final class PilotSignInTests: XCTestCase {
     attach("form-smtp")
   }
 
+  /// Removing a mailbox asks first, and offers to review the messages that it would discard.
+  @MainActor func testRemovingAMailboxAsksFirst() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = [
+      "-AppleLanguages", "(en)", "-interfaceLanguage", "en", "-MobileFixture", "settings",
+    ]
+    app.launch()
+    defer { app.terminate() }
+
+    let accounts = app.descendants(matching: .any)["Email Accounts"].firstMatch
+    XCTAssertTrue(accounts.waitForExistence(timeout: 30))
+    accounts.tap()
+    let empty = app.buttons["Remove mara.novak@icloud.com"]
+    XCTAssertTrue(empty.waitForExistence(timeout: 10))
+    attach("remove-row")
+    empty.tap()
+    let alert = app.alerts.firstMatch
+    XCTAssertTrue(alert.waitForExistence(timeout: 10))
+    XCTAssertTrue(alert.staticTexts["Remove iCloud Mail?"].exists)
+    XCTAssertTrue(alert.buttons["Remove iCloud Mail"].exists)
+    XCTAssertFalse(alert.buttons["Review Work"].exists)
+    attach("remove-plain")
+    alert.buttons["Cancel"].tap()
+    XCTAssertTrue(alert.waitForNonExistence(timeout: 10))
+    XCTAssertTrue(empty.exists)
+
+    app.buttons["Remove mara.novak@gmail.com"].tap()
+    XCTAssertTrue(alert.waitForExistence(timeout: 10))
+    XCTAssertTrue(alert.buttons["Discard and Remove Gmail"].exists)
+    let work = alert.staticTexts.matching(
+      NSPredicate(format: "label CONTAINS %@", "“Re: Invoice 2026-114” may have been sent"))
+    XCTAssertTrue(work.firstMatch.exists)
+    attach("remove-work")
+    alert.buttons["Review Work"].tap()
+    XCTAssertTrue(empty.waitForNonExistence(timeout: 10), "Review Work leaves Settings")
+    attach("remove-review")
+  }
+
   @MainActor private func attach(_ name: String) {
     let capture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
     capture.name = name

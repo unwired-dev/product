@@ -140,6 +140,18 @@ extension DraftDocument {
       values.isEmpty ? nil : try JSONSerialization.jsonObject(with: JSONEncoder().encode(values))
   }
 
+  /// Forgets the messages of a removed mailbox, also those this version cannot read. Their provider
+  /// drafts can no longer be deleted, because that needs the mailbox's access.
+  mutating func discardDeliveries(of connection: MailboxScope.Connection.ID) throws {
+    let kept = try rows.filter {
+      ($0["draft"] as? [String: Any])?["connection"] as? String != connection.rawValue
+    }
+    delivery["outbox"] = kept.isEmpty ? nil : kept
+    for intent in try cleanup where intent.connection == connection {
+      try setCleanup(nil, for: intent.id)
+    }
+  }
+
   func confirmedRetrySource(_ entry: OutboxEntry) throws -> Bool {
     if entry.unsubscribe?.predecessorSentAt != nil { return true }
     guard let ids = entry.unsubscribe?.retries else { return false }

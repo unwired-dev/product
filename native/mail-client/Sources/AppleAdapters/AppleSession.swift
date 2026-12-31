@@ -204,6 +204,9 @@ import PrivateInbox
     }
   }
   public func pauseSetup(_ reason: String) throws { try read { try vault.pauseSetup(reason) } }
+  public func removeMailbox(_ id: MailboxScope.Connection.ID) async throws {
+    try await run { try await vault.removeMailbox(id.rawValue) }
+  }
 
   public func removalIdentity() throws -> (
     provider: ProductProvider, appleLinked: Bool, pending: Bool

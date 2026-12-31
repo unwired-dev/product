@@ -766,6 +766,16 @@ import SwiftUI
       } catch { reporting.record(error) }
     }
 
+    /// The messages that removing the mailbox would discard. Nil when they cannot be read.
+    func unsent(_ connection: MailboxScope.Connection.ID, for account: MailboxScope.Account) async
+      -> UnsentMail?
+    {
+      do { return try await coordinator?.unsent(connection, for: account) } catch {
+        reporting.record(error)
+        return nil
+      }
+    }
+
     func perform(
       in anchor: ASPresentationAnchor,
       _ operation: (SessionCoordinator) async throws -> SessionState

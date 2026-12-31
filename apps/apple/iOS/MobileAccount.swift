@@ -548,6 +548,9 @@
     @State private var emptyRecovery = false
     @AccessibilityFocusState private var recoveryError: Bool
     @State private var deleting = false
+    @State private var removing: MailboxRemoval?
+    /// Why the last mailbox removal changed nothing.
+    @State private var removalFailure: String?
     #if PILOT_TESTING
       @State private var page: Page? = QuietSample.selected == nil ? nil : .notifications
     #else
@@ -672,6 +675,8 @@
         signingOut = false
         unconfirmedKey = nil
         deleting = false
+        removing = nil
+        removalFailure = nil
         trusted = nil
         rosterFailure = nil
         selectedDevice = nil
@@ -2148,23 +2153,59 @@
       #endif
     }
 
-    @ViewBuilder private func enterPassword(_ repair: IMAPRepair) -> some View {
-      let title = text("settings.enterPassword")
-      let open = {
+    private func enterPassword(_ repair: IMAPRepair, inRow: Bool) -> some View {
+      mailboxAction(
+        "settings.enterPassword", label: "mailboxes.enterPassword", address: repair.setup.address,
+        color: colors.ink, inRow: inRow
+      ) {
         imapFailure = nil
         repairingIMAP = repair
       }
+    }
+
+    /// A push button in the mailbox's row, or a row of its own below it.
+    @ViewBuilder private func mailboxAction(
+      _ title: String, label: String, address: String, color: Color, inRow: Bool,
+      action: @escaping () -> Void
+    ) -> some View {
       Group {
-        if regular {
-          quiet(title, action: open)
+        if inRow {
+          quiet(text(title), action: action)
         } else {
-          Button(action: open) {
-            Text(title).foregroundStyle(colors.ink)
+          Button(action: action) {
+            Text(text(title)).foregroundStyle(color)
               .frame(maxWidth: .infinity, alignment: .leading)
               .settingsRow(regular: false).contentShape(.rect)
           }.buttonStyle(.plain)
         }
-      }.accessibilityLabel(text("mailboxes.enterPassword", ["address": repair.setup.address]))
+      }.accessibilityLabel(text(label, ["address": address]))
+    }
+
+    private func askToRemove(_ mailbox: SessionMailbox, _ account: AccountSession) {
+      let data = mailboxDetails(mailbox, account)
+      Task {
+        #if REGISTRATION
+          let unsent = await session.unsent(mailbox.id, for: account.account)
+          let profile = try? session.adapter?.assignedProfile(mailbox.id)
+        #else
+          let unsent = UnsentMail(
+            waiting: mailbox.id == "gmail" ? 2 : 0,
+            uncertain: mailbox.id == "gmail" ? ["Re: Invoice 2026-114"] : [])
+          let profile: String? = "personal"
+        #endif
+        removing = MailboxRemoval(
+          mailbox, address: data.address, provider: data.provider, profile: profile,
+          unsent: unsent, device: UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone",
+          catalog: catalog)
+      }
+    }
+
+    private func remove(_ removal: MailboxRemoval, _ account: AccountSession) {
+      perform({ try await $0.removeMailbox(removal.id, for: account.account) }) { result in
+        if case .success = result { return true }
+        removalFailure = removal.failure
+        return false
+      }
     }
 
     @ViewBuilder private func emailAccounts(_ account: AccountSession) -> some View {
@@ -2173,6 +2214,13 @@
           let data = mailboxDetails(mailbox, account)
           let repair = mailbox.access == .authorizationRequired
           let password = imapRepair(mailbox)
+          // On iPhone a mailbox with more than one action has them in rows of their own, so the
+          // address keeps the row's width.
+          let below = !regular && (mailbox.consent == nil || repair)
+          let remove = mailboxAction(
+            "settings.remove", label: "mailboxes.remove", address: data.address,
+            color: colors.destructive, inRow: !below
+          ) { askToRemove(mailbox, account) }
           HStack(spacing: 12) {
             Image(systemName: "at").font(regular ? .caption : bodyFont).accessibilityHidden(true)
               .frame(minWidth: regular ? 20 : 24)
@@ -2188,15 +2236,19 @@
                 perform { try await $0.authorize(provider, connection: mailbox.id) }
               }.accessibilityHint(data.address)
             } else if regular, let password {
-              enterPassword(password)
+              enterPassword(password, inRow: true)
             } else if regular && !repair {
               Text(data.status).fontWeight(.medium).foregroundStyle(colors.secondary)
             }
+            if !below { remove }
           }
           Divider()
-          // On iPhone the action has a row of its own, so the address keeps the row's width.
-          if !regular, let password {
-            enterPassword(password)
+          if below {
+            if let password {
+              enterPassword(password, inRow: false)
+              colors.separator.frame(height: 1)
+            }
+            remove
             colors.separator.frame(height: 1)
           }
         }
@@ -2216,6 +2268,26 @@
           }
         #endif
       }
+      .alert(
+        removing?.title ?? "",
+        isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+        presenting: removing
+      ) { removal in
+        if removal.discards, let scene, let profile = removal.profile,
+          scene.showsOutbox(in: profile)
+        {
+          Button(text("mailboxes.removal.review")) { scene.showOutbox(in: profile) }
+        }
+        Button(removal.action, role: .destructive) { remove(removal, account) }
+        Button(text("common.cancel"), role: .cancel) {}
+      } message: {
+        Text($0.message)
+      }
+      .alert(
+        removalFailure ?? "",
+        isPresented: Binding(
+          get: { removalFailure != nil }, set: { if !$0 { removalFailure = nil } })
+      ) {}
       if let scene { Observed { sendingSettings(scene, account) } }
     }
 

@@ -141,6 +141,12 @@ import SwiftUI
     }
   }
 
+  public func showOutbox() {
+    folder = .outbox
+    // Its last message may have left meanwhile.
+    Task { await reload() }
+  }
+
   private func leaveOutbox() {
     emptied = false
     // The window leaves its view first, so the reader it had does not come back meanwhile.

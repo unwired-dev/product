@@ -1516,6 +1516,53 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
   #expect(!runtime.active)
 }
 
+@Test @MainActor func aRemovedMailboxLeavesNoMessageInTheOutbox() async throws {
+  let vault = DeliveryFixture()
+  let gmail = try await vault.admit()
+  vault.provider = .imap
+  let other = try await vault.admit()
+  let repository = DraftRepository(vault)
+  let kept = try await repository.create(try vault.draft(), profile: "personal")
+  #expect(gmail.draft.connection != other.draft.connection)
+  _ = try await repository.update {
+    try $0.setCleanup(
+      .init(
+        id: gmail.id, connection: gmail.draft.connection, address: "from@example.org",
+        messageId: "removed@example.org"), for: gmail.id)
+    // A newer version's message, which this one cannot read.
+    var rows = try #require($0.delivery["outbox"] as? [[String: Any]])
+    var opaque = try #require(rows.first { $0["id"] as? String == gmail.id.rawValue })
+    var draft = try #require(opaque["draft"] as? [String: Any])
+    draft["id"] = "opaque"
+    opaque["id"] = "opaque"
+    opaque["draft"] = draft
+    opaque["state"] = "future"
+    rows.append(opaque)
+    $0.delivery["outbox"] = rows
+  }
+
+  _ = try await repository.update { try $0.discardDeliveries(of: gmail.draft.connection) }
+
+  let document = try await repository.read().document
+  #expect(try document.entries.map(\.id) == [other.id])
+  #expect((document.delivery["outbox"] as? [Any])?.count == 1)
+  #expect(document.delivery["deliveryCleanup"] == nil)
+  #expect(document.drafts.map(\.id) == [kept.draft.id])
+  let text = try #require(vault.document)
+  #expect(!text.contains(gmail.draft.connection.rawValue) && !text.contains("removed@example.org"))
+}
+
+@Test @MainActor func unsentMailTellsUncertainMessagesFromWaitingOnes() async throws {
+  var entry = try await DeliveryFixture().admit()
+  let states: [OutboxEntry.State] = [.waiting, .queued, .failed, .sending, .filing, .unknown]
+  let entries = states.map { state in
+    entry.state = state
+    return entry
+  }
+  let unsent = UnsentMail(entries)
+  #expect(unsent.waiting == 3 && unsent.uncertain.count == 3)
+}
+
 @MainActor func syntheticSession() -> SessionCoordinator {
   let store = RegistrationStore(
     keys: DeviceKeychain(service: "dev.unwired.send.tests"), deployment: "", clientID: "",

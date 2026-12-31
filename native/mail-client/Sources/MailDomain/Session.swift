@@ -89,6 +89,9 @@ public enum SessionState: Sendable, Equatable {
   func verify(_ mailbox: SessionMailbox) async throws
   func mark(_ mailbox: SessionMailbox, offline: Bool) throws
   func pauseSetup(_ reason: String) throws
+  /// Deletes the mailbox's credential and saved mail here, and records its removal for the other
+  /// devices until a synchronization publishes it.
+  func removeMailbox(_ id: MailboxScope.Connection.ID) async throws
   func removalIdentity() throws -> (provider: ProductProvider, appleLinked: Bool, pending: Bool)
   func prepareSignOut() async throws
   func renewMissingProof() async throws

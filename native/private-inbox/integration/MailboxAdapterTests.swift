@@ -1227,6 +1227,97 @@ extension PrivateInboxTests {
   #expect(outbox == nil)
 }
 
+@Test @MainActor func removingAMailboxLeavesNothingOfItAndKeepsTheOther() async throws {
+  let fixture = SyncFixture()
+  let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  let service = "dev.unwired.imap.tests.\(UUID().uuidString)"
+  defer {
+    fixture.cleanup()
+    try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+    try? FileManager.default.removeItem(at: folder)
+  }
+  let imap = ControlledImap()
+  imap.sentFolder = true
+  let (store, adapter, session) = fixture.device(
+    cache: PrivateInboxStore(directory: folder, service: service, protectedDataAvailable: { true }),
+    imap: imap, smtp: ControlledSmtp())
+  guard case .account(let signedIn) = try await session.signIn(.google) else {
+    Issue.record("Missing account")
+    return
+  }
+  let account = signedIn.account
+  let recovery = try #require(adapter.backupPrompt(account: account).recovery)
+  _ = try await session.synchronize(.confirmBackup(String(recovery.suffix(4))), for: account)
+  for name in ["alex", "sam"] {
+    let setup = IMAPSetup(
+      address: name + "@example.invalid", host: "imap.example.invalid", port: 993,
+      username: name, smtpHost: "smtp.example.invalid", smtpPort: 465, startTLS: false,
+      smtpUsername: "")
+    _ = try await session.connectIMAP(
+      AppleSession.imapLogin(setup, password: name + "-secret"), for: account)
+  }
+  func mailboxes() throws -> [MailboxScope.Connection.ID] {
+    guard case .account(let current) = try adapter.state() else { throw SessionFailure.unavailable }
+    return current.mailboxes.map(\.id)
+  }
+  func saved(_ id: MailboxScope.Connection.ID) -> Bool {
+    FileManager.default.fileExists(atPath: folder.appending(path: "mailboxes/\(id.rawValue)").path)
+  }
+  let removed = try #require(
+    try mailboxes().first { try adapter.mailboxAddress($0) == "alex@example.invalid" })
+  let kept = try #require(try mailboxes().first { $0 != removed })
+  let runtime = try deliveryRuntime(
+    adapter, session, adapter.mailbox(account: account, connection: removed, profile: "default"),
+    adapter.mailbox(account: account, connection: kept, profile: "default"))
+  defer { runtime.retire() }
+  #expect(await runtime.handleWake(.foreground) == .synchronized)
+  #expect(saved(removed) && saved(kept))
+  for (id, address) in [(removed, "alex@example.invalid"), (kept, "sam@example.invalid")] {
+    var draft = Draft(connection: id, from: address, updatedAt: 1)
+    draft.to = try JSONDecoder().decode(
+      [Draft.Recipient].self, from: Data(#"[{"address":"to@example.invalid"}]"#.utf8))
+    let revision = try await runtime.drafts.create(draft, profile: "default")
+    _ = try await runtime.outbox.admit(revision, profile: "default")
+  }
+  _ = try await runtime.drafts.create(
+    Draft(connection: removed, from: "alex@example.invalid", updatedAt: 2), profile: "default")
+  #expect(try await session.unsent(removed, for: account) == UnsentMail(waiting: 1, uncertain: []))
+
+  // Offline, the mailbox leaves this device at once. The other devices learn of it later.
+  fixture.backend.offline = true
+  guard case .account(let after) = try await session.removeMailbox(removed, for: account) else {
+    Issue.record("Missing account")
+    return
+  }
+  #expect(after.mailboxes.map(\.id) == [kept])
+  #expect(!saved(removed) && saved(kept))
+  let registration = try #require(try store.keys.read("registration"))
+  let record = String(decoding: registration, as: UTF8.self)
+  for secret in ["alex-secret", Data("alex-secret".utf8).base64EncodedString()] {
+    #expect(!record.contains(secret))
+  }
+  #expect(record.contains(Data("sam-secret".utf8).base64EncodedString()))
+  #expect(try store.saved().mailboxCacheRemovals == nil)
+  #expect(try store.saved().mailboxRemovals?.count == 1)
+  let document = try await DraftRepository(adapter.drafts(account: account)).read().document
+  #expect(try document.entries.map(\.draft.connection) == [kept])
+  #expect(document.drafts.map(\.connection) == [removed])
+  await #expect(throws: SessionFailure.invalidIdentity) {
+    try await session.removeMailbox(removed, for: account)
+  }
+
+  fixture.backend.offline = false
+  _ = try await session.synchronize(for: account)
+  #expect(try store.saved().mailboxRemovals == nil)
+  #expect(try mailboxes() == [kept])
+  let next = try deliveryRuntime(
+    adapter, session, adapter.mailbox(account: account, connection: kept, profile: "default"),
+    replacing: runtime)
+  defer { next.retire() }
+  #expect(await next.handleWake(.foreground) == .synchronized)
+  #expect(imap.requests().last?.1 == "sam-secret")
+}
+
 @Test @MainActor func encryptedIMAPRepairAndSMTPFiling() async throws {
   let fixture = SyncFixture()
   let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)

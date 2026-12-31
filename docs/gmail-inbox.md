@@ -154,6 +154,11 @@ waiting changes and synchronization. Adding a mailbox never adds a Product Sign-
   Other devices purge that mailbox on their next synchronization. Nothing is sent to
   Gmail. Failed local cleanup and unfinished private-sync removal stay visible as
   mailbox changes waiting to finish, and retry without reopening the removed mailbox.
+  In the Swift clients, **Remove…** in Settings › Email Accounts also discards the
+  mailbox's messages in this device's [Outbox](outbox.md). It says how many wait to
+  send and names those that may already have been sent, and **Review Work** opens the
+  Outbox instead. Its Drafts stay. Offline, the mailbox leaves this device at once and
+  the other devices after a later synchronization.
 
 Gmail message IDs are unique only within a mailbox, so the Inbox addresses a
 message by its mailbox and ID. Only one recent-body prefetch lane runs per mailbox;

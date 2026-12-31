@@ -768,6 +768,14 @@ private struct DesktopSettings: View {
                 }.accessibilityElement(children: .combine)
                 Spacer(minLength: 0)
                 if refused, signIn.offers(account.id) { signInButton(account) }
+                Button(catalog.text("settings.remove")) { host.removeMailbox(account) }
+                  .buttonStyle(SetupButton(inSheet: true))
+                  .disabled(host.removing != nil || signIn.signingIn != nil)
+                  .accessibilityLabel(
+                    catalog.text("mailboxes.remove", values: ["address": account.address])
+                  )
+                  .pending(
+                    host.removing == account.id, label: catalog.text("mailboxes.removing"))
               }.frame(minHeight: 52)
             }
           }
@@ -781,7 +789,8 @@ private struct DesktopSettings: View {
     return Button(catalog.text(imap ? "mailboxes.enterPasswordAction" : "mailboxes.signIn")) {
       signIn.start(account.id, in: host)
     }
-    .buttonStyle(SetupButton(inSheet: true)).disabled(signIn.signingIn != nil)
+    .buttonStyle(SetupButton(inSheet: true))
+    .disabled(signIn.signingIn != nil || host.removing != nil)
     .accessibilityLabel(
       catalog.text(
         imap ? "mailboxes.enterPasswordFor" : "mailboxes.signInFor",

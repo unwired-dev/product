@@ -358,6 +358,41 @@ extension IMAPLogin {
     return try await synchronizeIfAvailable()
   }
 
+  /// The Outbox messages that removing a mailbox discards.
+  public func unsent(_ connection: MailboxScope.Connection.ID, for account: MailboxScope.Account)
+    async throws -> UnsentMail
+  {
+    let document = try await DraftRepository(vault.drafts(account: account)).read().document
+    return UnsentMail(try document.entries.filter { $0.draft.connection == connection })
+  }
+
+  /// Removes a mailbox from this device, then from the account's other devices. Its Drafts stay.
+  /// Offline, the other devices learn of it at a later synchronization.
+  public func removeMailbox(
+    _ connection: MailboxScope.Connection.ID, for account: MailboxScope.Account
+  ) async throws -> SessionState {
+    let state = try await perform { state in
+      guard case .account(let current) = state, current.account == account, !current.pendingDevice,
+        current.mailboxes.contains(where: { $0.id == connection })
+      else { throw SessionFailure.invalidIdentity }
+      do { try await vault.removeMailbox(connection) } catch {
+        // The removal can be saved before a later step fails.
+        guard case .account(let now) = try vault.state(),
+          !now.mailboxes.contains(where: { $0.id == connection })
+        else { throw error }
+      }
+      return try await synchronizeIfAvailable()
+    }
+    // The command held the installation gate, which the Outbox needs. Messages that stay because
+    // storage refuses this are shown in the Default Profile, where the person can delete them.
+    if case .account = state {
+      _ = try? await DraftRepository(vault.drafts(account: account)).update {
+        try $0.discardDeliveries(of: connection)
+      }
+    }
+    return state
+  }
+
   public func signOut() async throws -> SessionState {
     try await perform(removing: .signOut) { state in
       if case .signedOut = state { return state }

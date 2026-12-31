@@ -9,9 +9,9 @@
     public struct Account: Identifiable {
       public let mailbox: SessionMailbox
       public let address: String
-      let profile: String
+      public let profile: String
       /// The catalog key of the provider's name.
-      let provider: String
+      public let provider: String
       public var id: MailboxScope.Connection.ID { mailbox.id }
 
       public init(mailbox: SessionMailbox, address: String, profile: String, provider: String) {

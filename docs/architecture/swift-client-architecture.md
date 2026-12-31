@@ -1318,7 +1318,8 @@ iPhone and iPad. It returns from Sign In to Welcome, then signs in and checks th
 Add This Device replaces Sign In. It launches with `-MobileFixture signin`, which
 opens the `signin` fixture below without another project. With `-MobileFixture password`
 it also enters a new password for a refused IMAP mailbox. The fixture contacts no server and
-always shows a refusal.
+always shows a refusal. With `-MobileFixture settings` it checks what **Remove…** asks for a mailbox
+with and without unsent messages, and that **Review Work** leaves Settings. The fixture removes nothing.
 The [launch test](../../apps/apple/Tests/PilotLaunchTests.swift) keeps the CPU busy with
 150 threads and checks that the Inbox opens on iPhone within six seconds of the launch.
 The [composer accessibility test](../../apps/apple/Tests/PilotComposerAccessibilityTests.swift)
@@ -2150,7 +2151,11 @@ it. A vanished device
 or a Cancel from an outdated window refreshes the list without removing
 another device or discarding a newer proposal.
 Email Accounts shows mailbox access, verified sending addresses and
-consent actions. The native picker checks the active Profile, mailbox
+consent actions. **Remove…** [removes a mailbox](../gmail-inbox.md#gmail-mailboxes):
+[SessionCoordinator](../../native/mail-client/Sources/MailEngine/Session/SessionCoordinator.swift)
+removes it from the vault, synchronizes when it can, then discards its Outbox messages.
+[MailboxRemoval](../../native/mail-client/Sources/MailPresentation/MailboxRemoval.swift)
+holds the question that every device asks. The native picker checks the active Profile, mailbox
 incarnation, primary address, access and prior choice before committing
 the encrypted default. A conflicting choice is read back for review.
 The Swift alias service reads accepted Gmail Send As addresses. For

@@ -25,6 +25,8 @@ import SwiftUI
     /// Whether Continue left Welcome or Back returned to it. Nil until the person chooses.
     var welcomed: Bool?
   #endif
+  /// The mailbox that is being removed.
+  var removing: MailboxScope.Connection.ID?
   private var working = false
   private(set) var closed = false
   private var preservingPlace = false

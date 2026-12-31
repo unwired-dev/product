@@ -887,7 +887,7 @@ struct InboxFilter: Equatable {
       switchTo(
         place.view == "PINS" ? .pins : role.map { .unified($0) } ?? .allInboxes,
         in: target.worker.scope)
-      if place.view == "OUTBOX" { showOutbox() }
+      if place.view == "OUTBOX" { outgoing?.showOutbox() }
       if owner == nil { return }
     } else if let named {
       switchTo(.mailbox(named.worker.scope, folder: nil))
@@ -898,13 +898,6 @@ struct InboxFilter: Equatable {
     restored = place.reader
     restoredPages = place.reader == nil ? 0 : place.pages
     reopened = true
-  }
-
-  private func showOutbox() {
-    guard let outgoing else { return }
-    outgoing.folder = .outbox
-    // Its last message may have left since the row was chosen or the place was saved.
-    Task { await outgoing.reload() }
   }
 
   /// What the list reads. A new value starts the read again.
@@ -1179,6 +1172,15 @@ struct InboxFilter: Equatable {
     }
   }
 
+  /// A Profile whose mailboxes all wait for sign-in has no Inbox here, and so no Outbox.
+  public func showsOutbox(in profile: String) -> Bool { !connections(in: profile).isEmpty }
+
+  /// Leaves Settings for the Profile's Outbox.
+  public func showOutbox(in profile: String) {
+    navigate(.profile(profile))
+    navigate(.outbox)
+  }
+
   func finishNavigation() {
     guard let pending else { return }
     self.pending = nil
@@ -1231,7 +1233,7 @@ struct InboxFilter: Equatable {
       covered = nil
       searching = false
       showsMailboxes = false
-      showOutbox()
+      outgoing?.showOutbox()
     case .incoming(let destination): handle(destination)
     }
   }
