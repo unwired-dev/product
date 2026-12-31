@@ -213,7 +213,7 @@ extension CalendarSnapshot {
     #expect(try await second.refresh(profile: "default", days: days) == ["grant-0-default"])
     let snapshot = try await second.cached(profile: "default", days: days)
     #expect(snapshot.events.count == 2 && snapshot.missing.isEmpty)
-    #expect(snapshot.parts.values.joined().allSatisfy { $0.read == read })
+    #expect(snapshot.parts.values.joined().allSatisfy { $0.read?.date == read })
     // Days that were never read say so instead of looking free.
     let later = DateInterval(start: days.start + 90 * 86_400, duration: 86_400)
     let unread = try await second.cached(profile: "default", days: later)
@@ -352,7 +352,7 @@ extension CalendarSnapshot {
     #expect(try await library.refresh(profile: "default", days: after) == [id])
     let snapshot = try await library.cached(profile: "default", days: after)
     #expect(snapshot.events.map(\.title) == ["vacation"])
-    #expect(Array(snapshot.reads.values) == [read] && !snapshot.missing.isEmpty)
+    #expect(snapshot.reads.values.map(\.date) == [read] && !snapshot.missing.isEmpty)
   }
 
   @Test func aMovedEventThatIsCancelledDoesNotComeBack() async throws {
@@ -442,7 +442,7 @@ extension CalendarSnapshot {
     #expect(count > 0 && snapshot.events.count == count)
     // The time shown stays the clock's own.
     let read = time.withLock { $0 }
-    #expect(snapshot.reads.values.allSatisfy { $0 == read })
+    #expect(snapshot.reads.values.allSatisfy { $0.date == read })
   }
 
   @Test func aCalendarChosenAgainStartsEmptyThoughNothingCouldBeLookedUp() async throws {

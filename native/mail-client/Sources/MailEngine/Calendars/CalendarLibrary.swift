@@ -12,10 +12,19 @@ public struct CalendarSnapshot: Sendable, Equatable {
     public var id: String { connection.id }
   }
 
+  /// When something was read. The older of two reads is the one that was made first, also where the
+  /// clock was set back between them.
+  public struct Read: Sendable, Equatable, Comparable {
+    /// The time on the clock then.
+    public let date: Date
+    fileprivate let order: Date
+    public static func < (first: Read, second: Read) -> Bool { first.order < second.order }
+  }
+
   /// Some of the days, and when a calendar's events in them were read. Nil when they never were.
   public struct Part: Sendable, Equatable {
     public let days: DateInterval
-    public let read: Date?
+    public let read: Read?
   }
 
   public let sources: [Source]
@@ -23,7 +32,7 @@ public struct CalendarSnapshot: Sendable, Equatable {
   /// What is known of the days for each selected calendar.
   public let parts: [PersonalCalendar.ID: [Part]]
   /// When each event was read, which can be with other days than its own.
-  public let reads: [CalendarEvent.ID: Date]
+  public let reads: [CalendarEvent.ID: Read]
 }
 
 /// Reads the selected calendars and keeps what it read for use offline. Events are kept in blocks of
@@ -36,6 +45,7 @@ public actor CalendarLibrary {
     /// set back.
     var order: Date
     var events: [CalendarEvent]
+    var shown: CalendarSnapshot.Read { .init(date: read, order: order) }
   }
 
   private struct Account: Codable {
@@ -84,20 +94,20 @@ public actor CalendarLibrary {
     }
     var events: [CalendarEvent] = []
     var parts: [PersonalCalendar.ID: [CalendarSnapshot.Part]] = [:]
-    var reads: [CalendarEvent.ID: Date] = [:]
+    var reads: [CalendarEvent.ID: CalendarSnapshot.Read] = [:]
     let sources = connections.filter { $0.profile == profile }.map { connection in
       let account = accounts[connection.id]
       for calendar in connection.selected {
         guard let shown else { continue }
         let kept = account?.events[calendar] ?? [:]
         parts[.init(connection: connection.id, calendar: calendar)] = blocks.map {
-          .init(days: Self.span($0, margin: 0), read: kept[$0]?.read)
+          .init(days: Self.span($0, margin: 0), read: kept[$0]?.shown)
         }
         // An event can be kept with another block than its day's, and is as old as that block.
         for block in kept.values {
           for event in block.events where Self.holds(shown, event) {
             events.append(event)
-            reads[event.id] = block.read
+            reads[event.id] = block.shown
           }
         }
       }

@@ -11,7 +11,7 @@ public typealias CalendarSignIn =
 /// One account's calendars on this device, shared by its windows and Settings.
 @Observable public final class Calendars {
   /// How long events stay current while a window shows them.
-  static let lifetime: TimeInterval = 300
+  static let lifetime = Duration.seconds(300)
 
   private struct Read: Hashable {
     let profile: String
@@ -30,7 +30,8 @@ public typealias CalendarSignIn =
   }
 
   private let library: CalendarLibrary
-  private let now: () -> Date
+  /// Tells how long ago a read was, whatever the device's clock is set to.
+  private let instant: () -> ContinuousClock.Instant
   /// Moves when what this device holds changed, so every window reads it again.
   private(set) var revision = 0
   /// Moves when a connection or its chosen calendars changed. A read from before misses them.
@@ -42,7 +43,7 @@ public typealias CalendarSignIn =
   private var reading: [Read: Task<Void, Never>] = [:]
   /// Who shows the days of a read or waits for it. It ends when the last of them goes.
   @ObservationIgnored private var watching: [Read: Set<UUID>] = [:]
-  @ObservationIgnored private var attempts: [Read: Date] = [:]
+  @ObservationIgnored private var attempts: [Read: ContinuousClock.Instant] = [:]
   /// What each connection's last saved choice was, and the changes that show before they are saved.
   private var saved: [String: Set<String>] = [:]
   private var edits: [String: [Edit]] = [:]
@@ -53,10 +54,12 @@ public typealias CalendarSignIn =
   /// before, even when it is chosen again.
   private(set) var dropped: [PersonalCalendar.ID: Int] = [:]
 
-  public init(_ operations: any CalendarOperations, now: @escaping @Sendable () -> Date = { .now })
-  {
+  public init(
+    _ operations: any CalendarOperations, now: @escaping @Sendable () -> Date = { .now },
+    instant: @escaping () -> ContinuousClock.Instant = { .now }
+  ) {
     library = CalendarLibrary(operations, now: now)
-    self.now = now
+    self.instant = instant
     clean()
   }
 
@@ -81,15 +84,13 @@ public typealias CalendarSignIn =
   }
 
   /// How long until the days are due again. Another window or the person can have read them since.
-  func remaining(profile: String, days: DateInterval?) -> TimeInterval {
+  func remaining(profile: String, days: DateInterval?) -> Duration {
     let read = Read(profile: profile, days: days, choice: choice)
-    guard attempts[read] != nil else { return Self.lifetime }
-    return max(Self.lifetime - (elapsed(since: read) ?? Self.lifetime), 1)
+    return max(Self.lifetime - (elapsed(since: read) ?? .zero), .seconds(1))
   }
 
-  /// Nil where nothing says how long ago it was, also after the clock was set back.
-  private func elapsed(since read: Read) -> TimeInterval? {
-    attempts[read].map { now().timeIntervalSince($0) }.flatMap { $0 < 0 ? nil : $0 }
+  private func elapsed(since read: Read) -> Duration? {
+    attempts[read]?.duration(to: instant())
   }
 
   /// Reads the days again, or only the lists of calendars without days, unless they were asked for a
@@ -108,7 +109,7 @@ public typealias CalendarSignIn =
           if let days { failed[profile, default: [:]][days] = failures.isEmpty ? nil : failures }
           unopened.subtract([read, Read(profile: profile, days: nil, choice: choice)])
         }
-        attempts[read] = now()
+        attempts[read] = instant()
         reading[read] = nil
         revision += 1
       }
@@ -423,8 +424,7 @@ public typealias CalendarSignIn =
       }
       do {
         try await Task.sleep(
-          for: .seconds(
-            calendars.remaining(profile: profile, days: showsEvents ? days : nil)))
+          for: calendars.remaining(profile: profile, days: showsEvents ? days : nil))
       } catch { return }
     }
   }
@@ -601,7 +601,7 @@ public typealias CalendarSignIn =
         let connection = source.connection
         let refused = connection.needsSignIn
         guard refused || failures.contains(connection.id) else { return nil }
-        let updated = updated(connection, on: days).map(time)
+        let updated = (updated(connection, on: days)?.date).map(time)
         let missing = incomplete(on: days).contains { $0.id == connection.id }
         let detail =
           if let updated {
@@ -627,7 +627,9 @@ public typealias CalendarSignIn =
 
   /// When the oldest of what the account shows on some days was read. A long event can be older than
   /// its days.
-  private func updated(_ connection: CalendarConnection, on days: [CalendarDate]) -> Date? {
+  private func updated(
+    _ connection: CalendarConnection, on days: [CalendarDate]
+  ) -> CalendarSnapshot.Read? {
     let events = days.flatMap(events(on:)).filter { $0.id.calendar.connection == connection.id }
     return
       (parts(connection, on: days).compactMap(\.read) + events.compactMap { shown?.reads[$0.id] })
@@ -636,12 +638,12 @@ public typealias CalendarSignIn =
 
   /// When the events on some days were read, for the calendar that waited longest.
   func freshness(on days: [CalendarDate], now: Date) -> String? {
-    let reads = sources.compactMap { updated($0.connection, on: days) }
-    // The clock was set back since, so only the time it showed then is known.
-    if let last = reads.max(), last.timeIntervalSince(now) >= 60 {
-      return catalog.text("calendar.updated", values: ["time": time(last)])
-    }
-    return reads.min().map { catalog.updated($0, now: now) }
+    guard let read = sources.compactMap({ updated($0.connection, on: days) }).min()?.date
+    else { return nil }
+    // Where the clock was set back since, only the time it showed then is known.
+    return read.timeIntervalSince(now) < 60
+      ? catalog.updated(read, now: now)
+      : catalog.text("calendar.updated", values: ["time": time(read)])
   }
 
   // MARK: Actions

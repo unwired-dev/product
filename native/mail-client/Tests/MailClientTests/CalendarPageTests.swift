@@ -16,7 +16,13 @@ extension CalendarConnection {
 @Suite @MainActor final class CalendarPageTests {
   private let google = SyntheticCalendars()
   private nonisolated let clock = Mutex(Date(timeIntervalSince1970: 1_793_800_000))
-  private nonisolated var now: Date { clock.withLock { $0 } }
+  /// What setting the device's clock adds to it, without any time passing.
+  private nonisolated let correction = Mutex<TimeInterval>(0)
+  private nonisolated let start = ContinuousClock.now
+  private nonisolated var now: Date { clock.withLock { $0 } + correction.withLock { $0 } }
+  private nonisolated var instant: ContinuousClock.Instant {
+    start + .seconds(clock.withLock { $0 }.timeIntervalSince1970 - 1_793_800_000)
+  }
   private var today: CalendarDate { CalendarDate(now, in: .current) }
 
   private func event(_ id: String, _ hours: ClosedRange<Double>, _ more: String = "") -> String {
@@ -40,7 +46,7 @@ extension CalendarConnection {
         event("Party", 10...11, #","attendees":[{"self":true,"responseStatus":"declined"}]"#),
       ]
     }
-    let page = another(Calendars(google, now: { self.now }))
+    let page = another(Calendars(google, now: { self.now }, instant: { self.instant }))
     await page.refresh()
     return page
   }
@@ -67,6 +73,10 @@ extension CalendarConnection {
       }
       observing?.cancel()
     }
+  }
+
+  private func clock(_ time: Date, on page: CalendarPage) -> String {
+    page.catalog.clock(time, zone: .current)
   }
 
   private var requested: Int { google.state.withLock { $0.requested.count } }
@@ -261,9 +271,9 @@ extension CalendarConnection {
   @Test func aReadIsDueFiveMinutesAfterTheLast() async throws {
     let page = await page(), days = page.reading.week
     clock.withLock { $0 += 200 }
-    #expect(page.calendars.remaining(profile: "personal", days: days) == 100)
+    #expect(page.calendars.remaining(profile: "personal", days: days) == .seconds(100))
     await page.refresh()
-    #expect(page.calendars.remaining(profile: "personal", days: days) == 300)
+    #expect(page.calendars.remaining(profile: "personal", days: days) == .seconds(300))
   }
 
   @Test func aReadEndsWithTheLastWindowThatWaitsForIt() async throws {
@@ -427,18 +437,34 @@ extension CalendarConnection {
 
   @Test func aClockThatIsSetBackStillRefreshesAndClaimsNoAge() async {
     let page = await page()
-    let days = DateInterval(start: now, duration: 86_400)
-    await page.calendars.refresh(profile: "personal", days: days)
     let read = now, requests = requested
-    clock.withLock { $0 -= 120 }
+    clock.withLock { $0 += 300 }
+    correction.withLock { $0 = -420 }
     #expect(
       page.freshness(on: [page.day], now: now)
-        == page.catalog.text(
-          "calendar.updated", values: ["time": page.catalog.clock(read, zone: .current)]))
-    #expect(page.calendars.remaining(profile: "personal", days: days) == 1)
+        == page.catalog.text("calendar.updated", values: ["time": clock(read, on: page)]))
+    let days = page.reading.week
+    #expect(page.calendars.remaining(profile: "personal", days: days) == .seconds(1))
     await page.calendars.refresh(profile: "personal", days: days)
     #expect(requested > requests)
-    #expect(page.calendars.remaining(profile: "personal", days: days) == 300)
+    #expect(page.calendars.remaining(profile: "personal", days: days) == .seconds(300))
+  }
+
+  @Test func theOldestReadIsTheFirstOneThoughTheClockWasSetBack() async {
+    let page = await page()
+    google.state.withLock {
+      $0.connections[0] = $0.connections[0].selecting(["mara@example.invalid", "family"])
+    }
+    await page.refresh()
+    let read = now
+    google.state.withLock { $0.failures["family"] = SessionFailure.offline }
+    correction.withLock { $0 = -120 }
+    await page.refresh()
+    let time = ["time": clock(read, on: page)]
+    #expect(
+      page.freshness(on: [page.day], now: now)
+        == page.catalog.text("calendar.updated", values: time))
+    #expect(page.notices.first?.detail == page.catalog.text("calendar.showing", values: time))
   }
 
   @Test func aCalendarThatIsUnselectedTakesItsAgeWithIt() async throws {
