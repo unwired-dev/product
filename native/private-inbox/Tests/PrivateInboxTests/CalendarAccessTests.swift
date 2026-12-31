@@ -1,0 +1,150 @@
+import Foundation
+import Testing
+
+@testable import PrivateInbox
+
+@MainActor struct CalendarAccessTests {
+  private let google = SyntheticGoogleRegistrationProvider()
+  private let directory = FileManager.default.temporaryDirectory.appending(
+    path: UUID().uuidString)
+  private let service = "dev.unwired.calendar.tests.\(UUID().uuidString)"
+
+  // A registration with one Gmail connection, whose Google account may have calendar scopes.
+  private func registered(_ body: (RegistrationStore, CalendarAccess) async throws -> Void)
+    async throws
+  {
+    let keys = DeviceKeychain(service: service, items: .init(RecordingKeychain()))
+    defer { try? FileManager.default.removeItem(at: directory) }
+    google.scopes = [RegistrationStore.gmailScope]
+    google.gmailReply = { url, _ in
+      url.path().hasSuffix("/calendarList/primary")
+        ? (200, Data(#"{"id":"mara@example.invalid"}"#.utf8))
+        : (200, Data(#"{"items":[]}"#.utf8))
+    }
+    let store = google.store(
+      keys: keys, mailCache: PrivateInboxStore(
+        directory: directory, service: service, items: .init(RecordingKeychain()),
+        protectedDataAvailable: { true }))
+    store.stopErrorReporting = {}
+    _ = try await store.signIn()
+    _ = try await store.authorizeGmail()
+    let account = try #require(try store.saved().product?.productAccountId)
+    try await body(store, SessionVault(store).calendars(account: account))
+  }
+
+  @Test func aMailboxGrantNeverOpensCalendars() async throws {
+    try await registered { store, access in
+      // Google merges scopes, so the mailbox's own token could read calendars.
+      google.scopes.formUnion(RegistrationStore.calendarScopes)
+      _ = try await store.authorizeGmail()
+      #expect(try await access.connections().isEmpty)
+    }
+  }
+
+  @Test func decliningCalendarAccessKeepsGmail() async throws {
+    try await registered { store, access in
+      let mailbox = try #require(try store.saved().connections.first)
+      google.calendarScopes = ["https://www.googleapis.com/auth/calendar.calendarlist.readonly"]
+      await #expect(throws: RegistrationError.declined) {
+        _ = try await access.connect(profile: "default", suggesting: nil)
+      }
+      google.outcome = .cancelled
+      await #expect(throws: RegistrationError.cancelled) {
+        _ = try await access.connect(profile: "default", suggesting: nil)
+      }
+      #expect(try await access.connections().isEmpty)
+      let kept = try #require(try store.saved().connections.first)
+      #expect(kept.credential == mailbox.credential && kept.authorizationNeeded != true)
+    }
+  }
+
+  @Test func aConnectionReadsOnlySelectedCalendarsInItsProfile() async throws {
+    try await registered { store, access in
+      let id = try await access.connect(profile: "default", suggesting: "mara@example.invalid")
+      #expect(google.hints.last == "mara@example.invalid")
+      let connection = try #require(try await access.connections().first)
+      #expect(connection.selected == ["mara@example.invalid"])
+      #expect(connection.profile == "default")
+      let span = DateInterval(start: Date(timeIntervalSince1970: 0), duration: 86400)
+      _ = try await access.events(id, calendar: "mara@example.invalid", in: span, page: nil)
+      let request = try #require(google.gmailRequests.last)
+      #expect(request.host() == "www.googleapis.com")
+      #expect(request.path().contains("/calendars/mara%40example%2Einvalid/events"))
+      let sent = google.gmailRequests.count
+      await #expect(throws: CalendarAccess.Failure.removed) {
+        _ = try await access.events(id, calendar: "family", in: span, page: nil)
+      }
+      #expect(google.gmailRequests.count == sent)
+      try await access.select(["family"], connection: id)
+      _ = try await access.events(id, calendar: "family", in: span, page: nil)
+      #expect(google.gmailBodies.allSatisfy { $0 == nil })
+      _ = store
+    }
+  }
+
+  @Test func onlyARefusedGrantAsksToSignInAgain() async throws {
+    try await registered { store, access in
+      let id = try await access.connect(profile: "default", suggesting: nil)
+      try await access.select(["mara@example.invalid", "family"], connection: id)
+      func needed() async throws -> Bool? {
+        try await access.connections().first?.authorizationNeeded
+      }
+      for failure in [URLError(.notConnectedToInternet) as any Error, URLError(.badServerResponse)] {
+        google.refreshFailure = failure
+        await #expect(throws: (any Error).self) { _ = try await access.calendars(id, page: nil) }
+        #expect(try await needed() == false)
+      }
+      google.refreshFailure = nil
+      google.gmailReply = { _, _ in
+        (403, Data(#"{"error":{"errors":[{"reason":"rateLimitExceeded"}]}}"#.utf8))
+      }
+      await #expect(throws: URLError.self) { _ = try await access.calendars(id, page: nil) }
+      #expect(try await needed() == false)
+      google.refreshFailure = NSError(domain: "org.openid.appauth.oauth_token", code: -10)
+      await #expect(throws: CalendarAccess.Failure.authorizationRequired) {
+        _ = try await access.calendars(id, page: nil)
+      }
+      #expect(try await needed() == true)
+      #expect(try store.saved().connections.first?.authorizationNeeded != true)
+
+      google.refreshFailure = nil
+      google.gmailReply = { _, _ in (200, Data(#"{"id":"mara@example.invalid"}"#.utf8)) }
+      let subject = google.subject
+      google.subject = "another-account"
+      await #expect(throws: CalendarAccess.Failure.accountChanged) {
+        _ = try await access.connect(profile: "default", renewing: id, suggesting: nil)
+      }
+      google.subject = subject
+      #expect(
+        try await access.connect(profile: "default", renewing: id, suggesting: nil) == id)
+      let renewed = try #require(try await access.connections().first)
+      #expect(!renewed.authorizationNeeded)
+      #expect(renewed.selected == ["mara@example.invalid", "family"])
+    }
+  }
+
+  @Test func disconnectingWhileReadingKeepsGmailAndAnswersNothing() async throws {
+    try await registered { store, access in
+      let mailbox = try #require(try store.saved().connections.first)
+      let id = try await access.connect(profile: "default", suggesting: nil)
+      google.beforeGmail = { try? await access.disconnect(id) }
+      await #expect(throws: CalendarAccess.Failure.removed) {
+        _ = try await access.calendars(id, page: nil)
+      }
+      #expect(try await access.connections().isEmpty)
+      #expect(try store.saved().connections.first?.credential == mailbox.credential)
+    }
+  }
+
+  @Test func theCacheIsEncryptedAndLeavesWithTheAccount() async throws {
+    try await registered { store, access in
+      #expect(try await access.cache().document == nil)
+      #expect(try await access.saveCache(#"{"title":"Private event"}"#, expected: 0) == 1)
+      let file = directory.appending(path: "calendars.enc")
+      #expect(try Data(contentsOf: file).range(of: Data("Private event".utf8)) == nil)
+      try await store.purge(notice: "signed-out")
+      #expect(!FileManager.default.fileExists(atPath: file.path))
+      await #expect(throws: PrivateInboxError.mailboxInvalidated) { _ = try await access.cache() }
+    }
+  }
+}

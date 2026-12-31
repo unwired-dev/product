@@ -44,6 +44,16 @@ import Testing
       scopes: grantsSettings ? scopes.union([RegistrationStore.gmailSettingsScope]) : scopes,
       tokenExpiresAt: tokenExpiresAt)
   }
+  // What Google answers to Connect Calendar; it merges Gmail's scopes into the same grant.
+  var calendarScopes = RegistrationStore.calendarScopes
+  func signInCalendar(hint: String?) async throws -> GoogleRegistrationIdentity {
+    hints.append(hint)
+    if let outcome { throw outcome }
+    return GoogleRegistrationIdentity(
+      subject: subject, credential: Data("\(subject)#calendar".utf8),
+      idToken: "synthetic-id-token-" + subject, accessToken: "synthetic-access-token",
+      scopes: scopes.union(calendarScopes), tokenExpiresAt: tokenExpiresAt)
+  }
   func refresh(_ credential: Data) async throws -> GoogleRegistrationIdentity {
     refreshed.append(credential)
     guard let saved = String(data: credential, encoding: .utf8)?.split(separator: "#").first

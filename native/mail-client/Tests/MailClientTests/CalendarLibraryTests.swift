@@ -1,0 +1,232 @@
+import Foundation
+import MailDomain
+import Synchronization
+import Testing
+
+@testable import MailEngine
+
+/// Answers like Google Calendar and keeps the connections and the cache of one device.
+final class SyntheticCalendars: CalendarOperations {
+  struct State {
+    var connections: [CalendarConnection] = []
+    var lists: [String: [String]] = [:]
+    var events: [String: [String]] = [:]
+    var failures: [String: any Error] = [:]
+    var requested: [String] = []
+    var document: String?
+    var revision = 0
+    var beforeEvents: (@Sendable (borrowing Mutex<State>) -> Void)?
+  }
+  let state = Mutex(State())
+
+  func connections() async throws -> [CalendarConnection] { state.withLock { $0.connections } }
+
+  func connect(profile: String, renewing: String?, suggesting address: String?) async throws
+    -> String
+  {
+    let address = address ?? "mara@example.invalid"
+    return state.withLock {
+      let id = renewing ?? "grant-\($0.connections.count)-\(profile)"
+      let selected = $0.connections.first { $0.id == id }?.selected ?? [address]
+      $0.connections.removeAll { $0.id == id }
+      $0.connections.append(
+        CalendarConnection(
+          id: id, profile: profile, address: address, selected: selected, needsSignIn: false))
+      return id
+    }
+  }
+
+  func disconnect(_ connection: String) async throws {
+    state.withLock { $0.connections.removeAll { $0.id == connection } }
+  }
+
+  func select(_ calendars: Set<String>, connection: String) async throws {
+    state.withLock {
+      $0.connections = $0.connections.map {
+        $0.id == connection
+          ? CalendarConnection(
+            id: $0.id, profile: $0.profile, address: $0.address, selected: calendars,
+            needsSignIn: $0.needsSignIn) : $0
+      }
+    }
+  }
+
+  func calendars(_ connection: String, page: String?) async throws -> Data {
+    try state.withLock {
+      if let failure = $0.failures[connection] { throw failure }
+      return Self.page($0.lists[connection] ?? [], page)
+    }
+  }
+
+  func events(_ calendar: PersonalCalendar.ID, in span: DateInterval, page: String?) async throws
+    -> Data
+  {
+    let before = state.withLock { state in
+      state.requested.append(calendar.calendar)
+      defer { state.beforeEvents = nil }
+      return state.beforeEvents
+    }
+    before?(state)
+    return try state.withLock {
+      if let failure = $0.failures[calendar.calendar] { throw failure }
+      return Self.page($0.events[calendar.calendar] ?? [], page)
+    }
+  }
+
+  func cache() async throws -> StoredPreferences {
+    state.withLock { ($0.revision, $0.document) }
+  }
+
+  func saveCache(_ document: String, expected: Int) async throws -> Int {
+    try state.withLock {
+      guard expected == $0.revision else { throw SessionFailure.unavailable }
+      $0.document = document
+      $0.revision += 1
+      return $0.revision
+    }
+  }
+
+  // One item a page, so every read has to follow the page tokens.
+  private static func page(_ items: [String], _ page: String?) -> Data {
+    let index = page.flatMap { Int($0) } ?? 0
+    let next = index + 1 < items.count ? #","nextPageToken":"\#(index + 1)""# : ""
+    let item = items.indices.contains(index) ? items[index] : ""
+    return Data(#"{"items":[\#(item)]\#(next)}"#.utf8)
+  }
+}
+
+@Suite final class CalendarLibraryTests {
+  private let google = SyntheticCalendars()
+  private let clock = Mutex(Date(timeIntervalSince1970: 1_793_800_000))
+  private let prague = TimeZone(identifier: "Europe/Prague")!
+  private let friday = CalendarDate(year: 2026, month: 11, day: 6)
+  private var days: DateInterval { friday.interval(in: prague)! }
+
+  private func library() -> CalendarLibrary {
+    let time = clock.withLock { $0 }
+    return CalendarLibrary(google) { time }
+  }
+
+  private func event(_ id: String, _ start: String, _ end: String, _ more: String = "") -> String {
+    let key = start.contains("T") ? "dateTime" : "date"
+    return
+      #"{"id":"\#(id)","summary":"\#(id)","start":{"\#(key)":"\#(start)"},"end":{"\#(key)":"\#(end)"}\#(more)}"#
+  }
+
+  private func connect(profile: String = "default", _ library: CalendarLibrary) async throws
+    -> String
+  {
+    let id = try await library.connect(profile: profile, suggesting: nil)
+    google.state.withLock {
+      $0.lists[id] = [
+        ##"{"id":"mara@example.invalid","summary":"Mara","backgroundColor":"#4986e7"}"##,
+        #"{"id":"family","summary":"F","summaryOverride":"Family"}"#,
+      ]
+      $0.events = [
+        "mara@example.invalid": [
+          event("standup", "2026-11-06T09:00:00+01:00", "2026-11-06T09:15:00+01:00"),
+          event(
+            "review", "2026-11-06T14:00:00+01:00", "2026-11-06T15:00:00+01:00",
+            #","attendees":[{"email":"mara@example.invalid","self":true,"responseStatus":"declined"},{"displayName":"Lena","organizer":true},{"email":"room","resource":true}]"#
+          ),
+          #"{"id":"gone","status":"cancelled"}"#,
+        ],
+        "family": [event("trip", "2026-11-06", "2026-11-08")],
+      ]
+    }
+    return id
+  }
+
+  @Test func onlySelectedCalendarsAreReadAcrossPages() async throws {
+    let library = library()
+    let id = try await connect(library)
+    try await library.refresh(profile: "default", days: days)
+    var snapshot = try await library.cached(profile: "default", days: days)
+    #expect(snapshot.sources.first?.calendars?.map(\.name) == ["Mara", "Family"])
+    #expect(snapshot.events.events(on: friday, in: prague).map(\.title) == ["standup", "review"])
+    let review = try #require(snapshot.events.first { $0.title == "review" })
+    #expect(review.attendees == ["Lena", "mara@example.invalid"])
+    #expect(review.organized && review.declined)
+    #expect(google.state.withLock { !$0.requested.contains("family") })
+
+    try await library.select(["mara@example.invalid", "family"], connection: id)
+    snapshot = try await library.cached(profile: "default", days: days)
+    #expect(snapshot.missing.map(\.calendar) == ["family"])
+    try await library.refresh(profile: "default", days: days)
+    snapshot = try await library.cached(profile: "default", days: days)
+    #expect(snapshot.missing.isEmpty)
+    #expect(
+      snapshot.events.events(on: friday, in: prague).map(\.title) == ["trip", "standup", "review"])
+
+    // An unselected calendar leaves the device at once.
+    try await library.select(["family"], connection: id)
+    #expect(google.state.withLock { $0.document?.contains("standup") } == false)
+  }
+
+  @Test func offlineShowsSavedEventsWithTheTimeTheyWereRead() async throws {
+    let first = library()
+    _ = try await connect(first)
+    try await first.refresh(profile: "default", days: days)
+    let read = clock.withLock { $0 }
+    clock.withLock { $0 += 3600 }
+    google.state.withLock {
+      for name in ["grant-0-default", "mara@example.invalid"] {
+        $0.failures[name] = SessionFailure.offline
+      }
+    }
+    // A new process, still offline.
+    let second = library()
+    await #expect(throws: SessionFailure.offline) {
+      try await second.refresh(profile: "default", days: days)
+    }
+    let snapshot = try await second.cached(profile: "default", days: days)
+    #expect(snapshot.events.count == 2)
+    #expect(snapshot.updated == read)
+    // Days that were never read say so instead of looking free.
+    let later = DateInterval(start: days.start + 90 * 86_400, duration: 86_400)
+    let unread = try await second.cached(profile: "default", days: later)
+    #expect(unread.events.isEmpty && unread.updated == nil && unread.missing.count == 1)
+  }
+
+  @Test func oneCalendarsFailureLeavesTheOthersRead() async throws {
+    let library = library()
+    let id = try await connect(library)
+    try await library.select(["mara@example.invalid", "family"], connection: id)
+    google.state.withLock { $0.failures["family"] = SessionFailure.unavailable }
+    await #expect(throws: SessionFailure.unavailable) {
+      try await library.refresh(profile: "default", days: days)
+    }
+    let snapshot = try await library.cached(profile: "default", days: days)
+    #expect(snapshot.events.count == 2)
+    #expect(snapshot.missing.map(\.calendar) == ["family"])
+  }
+
+  @Test func aProfileSeesOnlyItsOwnConnections() async throws {
+    let library = library()
+    _ = try await connect(profile: "work", library)
+    try await library.refresh(profile: "work", days: days)
+    let other = try await library.cached(profile: "default", days: days)
+    #expect(other.sources.isEmpty && other.events.isEmpty)
+  }
+
+  @Test func anAnswerAfterRemovalBringsNothingBack() async throws {
+    let library = library()
+    _ = try await connect(library)
+    google.state.withLock {
+      $0.beforeEvents = { state in state.withLock { $0.connections = [] } }
+    }
+    try await library.refresh(profile: "default", days: days)
+    let snapshot = try await library.cached(profile: "default", days: days)
+    #expect(snapshot.sources.isEmpty && snapshot.events.isEmpty)
+    #expect(google.state.withLock { $0.document?.contains("standup") } != true)
+  }
+
+  @Test func disconnectingDeletesWhatWasSaved() async throws {
+    let library = library()
+    let id = try await connect(library)
+    try await library.refresh(profile: "default", days: days)
+    #expect(google.state.withLock { $0.document?.contains("standup") } == true)
+    try await library.disconnect(id)
+    #expect(google.state.withLock { $0.document?.contains("standup") } == false)
+  }
+}
