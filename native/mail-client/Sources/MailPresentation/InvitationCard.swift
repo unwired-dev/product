@@ -382,7 +382,8 @@ extension InboxConnection {
       let notice = notice(reader: reader, in: host)
     else { return }
     if acted || said != nil && said != notice,
-      host.outbox?.claim(announcement: [notice.title, notice.detail], about: reader) != false
+      host.outbox?.claim(
+        announcement: [notice.title, notice.detail], about: reader, acted: acted) != false
     {
       announce(notice.spoken(host.catalog))
     }
@@ -395,7 +396,8 @@ extension InboxConnection {
     host.outbox?.renewAnnouncement(about: reader)
     actions += 1
     busy = true
-    if !outgoing.entries.contains(entry) { await outgoing.reload() }
+    // The card can read the response before this window's list does.
+    outgoing.admitted(entry)
     await outgoing.perform(.undo, on: entry)
     let next = await Result { try await current(reader: reader, in: host) }
     busy = false

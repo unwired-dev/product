@@ -235,7 +235,7 @@ import SwiftUI
       if action == .undo {
         await reload()
         // One that has left meanwhile was not refused.
-        if entries.contains(entry) {
+        if failed || entries.contains(entry) {
           outbox.undoRefused.insert(entry.id)
           // The card says it in its own words.
           if folder == .outbox { say(status(entry)) }

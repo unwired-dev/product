@@ -142,8 +142,8 @@ extension OutboxProcessor {
     else { return .unavailable }
     if try vault.sender(context.scope.connection.id) == nil {
       try await reader.requireCurrent()
-      _ = try vault.receivingAddress(context.scope)
-      return .receiveOnly
+      // Settings cannot help an address that was not invited.
+      return event.invites(try vault.receivingAddress(context.scope)) ? .receiveOnly : .unavailable
     }
     let sender: DeliveryMailbox
     do { sender = try mailbox(of: context) } catch {
@@ -225,10 +225,16 @@ extension OutboxProcessor {
   }
 
   /// Whether VoiceOver still has to hear this about the meeting. Every window shows each change,
-  /// and the first one to find it says it.
-  package func claim(announcement text: [String], about reader: MessageReader) -> Bool {
+  /// and the first one to find it says it. Actions that end alike are each heard.
+  package func claim(
+    announcement text: [String], about reader: MessageReader, acted: Bool
+  ) -> Bool {
     guard let context = reader.context, let event = reader.invitation else { return true }
-    return live.spoken.updateValue(text, forKey: key(event, in: context)) != text
+    let key = key(event, in: context)
+    let last = live.spoken[key]
+    guard acted || last?.text != text else { return false }
+    live.spoken[key] = (text, acted)
+    return last?.text != text || last?.acted == true
   }
 
   /// The person acts on the meeting, so they hear how that ends, also when it changes nothing.

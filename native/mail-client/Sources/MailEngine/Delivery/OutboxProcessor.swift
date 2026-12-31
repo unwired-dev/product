@@ -26,7 +26,7 @@ import Observation
     var undoRefused = Set<Draft.ID>()
     var unconfirmed = Set<Draft.ID>()
     var checking = Set<Draft.ID>()
-    @ObservationIgnored var spoken = [[String]: [String]]()
+    @ObservationIgnored var spoken = [[String]: (text: [String], acted: Bool)]()
   }
   private(set) var live = LiveRequests()
   /// The requests that storage refused to take back, while they still wait. Every window shows them.

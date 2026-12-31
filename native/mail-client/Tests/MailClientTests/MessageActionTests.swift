@@ -769,6 +769,55 @@ func undoTakesAWaitingInvitationResponseBackAndSaysWhenItCannot() async throws {
   #expect(response.status == .unanswered && vault.submissions.isEmpty)
   try await waitUntil { elsewhere.status == .unanswered }
   #expect(zip(spoken, spoken.dropFirst()).allSatisfy { $0 != $1 })
+
+  // The card offers Undo before this window's list has the response, and a newer read of the list
+  // replaces any other.
+  await response.update(reader: reader, in: scene, choice: .declined)
+  guard case .pending(let next) = response.status else { Issue.record("Not queued"); return }
+  #expect(outgoing.entries.isEmpty)
+  // Storage that cannot even be read refuses it too.
+  func refuseReads() {
+    vault.beforeRead = {
+      refuseReads()
+      throw DraftFailure.unavailable
+    }
+  }
+  refuseReads()
+  await response.undo(next, reader: reader, in: scene)
+  #expect(response.notice(reader: reader, in: scene)?.title == "Couldn’t undo your response")
+  let gate = AsyncStream.makeStream(of: Void.self)
+  var newer: Task<Void, Never>?
+  vault.beforeRead = {
+    var reading = false
+    vault.beforeRead = {
+      reading = true
+      for await _ in gate.stream {}
+    }
+    newer = Task { await outgoing.reload() }
+    try await waitUntil { reading }
+  }
+  await response.undo(next, reader: reader, in: scene)
+  gate.continuation.finish()
+  await newer?.value
+  #expect(response.status == .unanswered && outgoing.entries.isEmpty)
+}
+
+// Each window's own check is heard, also when both leave delivery unknown.
+@Test(.hangLimit) @MainActor func overlappingChecksAreEachHeard() async throws {
+  let vault = DeliveryFixture()
+  vault.answer = .unknown
+  let worker = MailboxWorker(mailbox: Letters(calendar: invitation), profile: "personal")
+  let (scene, observing) = try await openFirst(worker, vault: vault, catalog: InterfaceCatalog())
+  defer { observing.cancel() }
+  let reader = try #require(scene.inbox.presentation)
+  var spoken = [String]()
+  let windows = [0, 1].map { _ in InvitationResponse { spoken.append($0) } }
+  await windows[0].update(reader: reader, in: scene, choice: .accepted)
+  #expect(spoken.count == 1)
+  async let first: Void = windows[0].update(reader: reader, in: scene, check: true)
+  async let second: Void = windows[1].update(reader: reader, in: scene, check: true)
+  _ = await (first, second)
+  #expect(spoken.count == 3 && Set(spoken).count == 1)
 }
 
 @Test(.hangLimit) @MainActor
@@ -2184,6 +2233,10 @@ extension IMAPFixture: CachedBodyStore {
   vault.removed = false
   vault.receiveOnly = true
   #expect(try await vault.reopen().respond(.accepted, to: reader) == .receiveOnly)
+  // Sending would not help an address that was not invited.
+  vault.primaryAddress = "forwarded@example.org"
+  #expect(try await vault.reopen().respond(.accepted, to: reader) == .unavailable)
+  vault.primaryAddress = "from@example.org"
   vault.receiveOnly = false
   vault.preflightDelay = 15_000
   let result = try await vault.reopen().respond(.accepted, to: reader)

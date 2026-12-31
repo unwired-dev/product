@@ -352,7 +352,8 @@ mail server** for a reviewed provider, **The mail server** for any other.
 - VoiceOver hears each status change once, since iOS ignores live regions. In the
   Swift client it hears how each action ends, also when delivery stays unknown, and
   any later change that the card shows, but not the status that the card opens with.
-  When two windows show the same invitation, only one of them announces each change.
+  When two windows show the same invitation, only one of them announces each change,
+  but the end of each window's own action is heard.
 
 ## Validation
 
@@ -436,10 +437,11 @@ mail server** for a reviewed provider, **The mail server** for any other.
   through live mail servers, without the app or its storage. An iCloud Mail mailbox answered a
   Seznam Email organizer, and a Seznam mailbox an iCloud organizer; each received one
   `METHOD:REPLY`. In the second run the test removed the Seznam mailbox between the server's
-  acceptance and the Outbox's record, and connecting it again sent nothing more. iCloud's server
-  also took a response for a Gmail organizer, whose Inbox was not checked.
+  acceptance and the Outbox's record, and connecting it again sent nothing more. Two
+  responses from iCloud reached a Gmail organizer, whose mailbox lists them as calendar mail
+  reading "Accepted". Gmail filed both in Spam.
 - A mailbox removed in the app while its response is sending on the Mac, iPhone and iPad,
-  and a real Gmail
-  organizer receiving the response remain required before release. Only revoking
+  and a meeting that a Gmail organizer made in Google Calendar showing the response, remain
+  required before release. Only revoking
   the device removes a mailbox mid-send, and that also removes the Mail Profile's
   mail, so no Mock Mail journey can show it.

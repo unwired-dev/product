@@ -27,7 +27,7 @@ import Testing
   }
   func receivingAddress(_ scope: MailboxScope) throws -> String {
     guard current(scope) else { throw DeliveryFailure.mailbox }
-    return "from@example.org"
+    return primaryAddress
   }
   func requests() -> (revision: Int, document: String?) { (requestsRevision, requestsDocument) }
   var beforeSaveRequests: (() -> Void)?
