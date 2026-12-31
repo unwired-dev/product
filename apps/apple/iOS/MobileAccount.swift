@@ -2430,7 +2430,7 @@
             if first {
               // Its touch target must not make the framed row taller.
               setupPrivacy.padding(.vertical, -6)
-              setupCalendar(account).padding(.vertical, -6)
+              setupCalendar(account).padding(.vertical, -6).padding(.leading, MailSpacing.s)
               Spacer(minLength: 0)
               quiet(text("common.cancel")) { signingOut = true }.modifier(signOutDialog)
             }

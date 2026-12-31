@@ -1661,6 +1661,8 @@ app follows under the issue named:
   - The Mac's toolbar places its buttons 4pt higher and 9pt further right than the frames, on its
     own glass, which is #3B3B3B in Dark. The Mac popover's shadow is the system's, which is fainter.
     The Mac consent sheet has no Close, because Not Now and Escape cancel it.
+  - After the last mailbox is removed, iPhone and iPad have no Settings to open, so Add a Mailbox
+    adds a plain Calendar link with Privacy & Data. It opens the Settings page over the step.
 - **Mail Views:** the row of Mail View chips in the Inbox list waits for #2131;
   in the Swift clients it also waits for System Categorization (#4469). The
   approved frames select All Messages.
