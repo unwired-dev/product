@@ -198,6 +198,7 @@ public actor CalendarLibrary {
           id: .init(connection: connection.id, calendar: id), name: id,
           account: connection.address, color: nil)
     }
+    guard document?.accounts[connection.id]?.calendars != calendars + unlisted else { return }
     document?.accounts[connection.id, default: Account(calendars: [])].calendars =
       calendars + unlisted
     unsaved = true

@@ -449,13 +449,10 @@ struct DayGrid: View {
             .padding(.top, scale == 1 ? 7 : 10).padding(.bottom, MailSpacing.s)
         }
         .scrollPosition($position).refreshable { await page.refresh() }
-        .onChange(of: page.day, initial: true) {
-          // The day opens at the working hours, or at an earlier event.
-          let first = events.compactMap { event -> Date? in
-            if case .timed(let start, _) = event.time { start } else { nil }
-          }.min()
-          let earliest = first.map { max(0, $0.timeIntervalSince(interval.start)) / 3600 } ?? 8
-          position.scrollTo(y: min(8, earliest).rounded(.down) * hour)
+        .onChange(of: page.day, initial: true) { position.scrollTo(y: page.opening * hour) }
+        .onChange(of: page.opening) {
+          // The day's events can arrive after it opened, and leave alone what the person scrolled.
+          if !position.isPositionedByUser { position.scrollTo(y: page.opening * hour) }
         }
       }
     }

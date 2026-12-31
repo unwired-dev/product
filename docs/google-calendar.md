@@ -41,8 +41,8 @@ read 28-day blocks of each calendar, and an open app also those it read before.
 Blocks overlap by two days, where the newest read decides which events still
 exist. A damaged cache is removed and read again. Windows that show the same week share one
 read, which stops when the last of them closes, moves on or changes its Profile.
-That includes a read that the person asked for. Settings reads only the lists of
-calendars, never events, not even those on the device. When an account's list,
+That includes a read that the person asked for in one of them. Settings reads only the lists of
+calendars, never events. When an account's list,
 or this device's own record of the accounts, cannot be read, Settings says so and
 offers Retry.
 

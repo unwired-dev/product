@@ -87,7 +87,8 @@ final class SyntheticCalendars: CalendarOperations {
     await before?()
     return try state.withLock {
       if let failure = $0.failures[calendar.calendar] { throw failure }
-      return Self.page($0.events[calendar.calendar] ?? [], page)
+      return Self.page(
+        ($0.events[calendar.calendar] ?? []).filter { Self.overlaps($0, span) }, page)
     }
   }
 
@@ -102,6 +103,15 @@ final class SyntheticCalendars: CalendarOperations {
       $0.revision += 1
       return $0.revision
     }
+  }
+
+  /// Google returns a timed event only for a span that it overlaps.
+  private static func overlaps(_ event: String, _ span: DateInterval) -> Bool {
+    let item = try? JSONSerialization.jsonObject(with: Data(event.utf8)) as? [String: Any]
+    let times = ["start", "end"].compactMap { key in
+      ((item?[key] as? [String: String])?["dateTime"]).flatMap { try? Date($0, strategy: .iso8601) }
+    }
+    return times.count < 2 || (times[0] < span.end && times[1] > span.start)
   }
 
   // One item a page, so every read has to follow the page tokens.

@@ -20,12 +20,6 @@ public typealias CalendarSignIn =
     let choice: Int
   }
 
-  /// A read ends when the last window that waits for it goes.
-  private struct Running {
-    let task: Task<Void, Never>
-    var readers = 0
-  }
-
   private struct Edit {
     let calendar: String
     let selected: Bool
@@ -44,7 +38,11 @@ public typealias CalendarSignIn =
   /// The accounts whose last read of some days failed, by Mail Profile. Windows show other days, and
   /// Settings none.
   private var failed: [String: [DateInterval?: Set<String>]] = [:]
-  private var reading: [Read: Running] = [:]
+  /// Whether the last read could not even open this device's connections.
+  private(set) var unopened = false
+  private var reading: [Read: Task<Void, Never>] = [:]
+  /// Who shows the days of a read or waits for it. It ends when the last of them goes.
+  @ObservationIgnored private var watching: [Read: Set<UUID>] = [:]
   @ObservationIgnored private var attempts: [Read: Date] = [:]
   /// What each connection's last saved choice was, and the changes that show before they are saved.
   private var saved: [String: Set<String>] = [:]
@@ -90,36 +88,46 @@ public typealias CalendarSignIn =
     let read = Read(profile: profile, days: days, choice: choice)
     if reading[read] == nil {
       if !force, let last = attempts[read], now().timeIntervalSince(last) < Self.lifetime { return }
-      reading[read] = Running(
-        task: Task {
-          let failures = try? await library.refresh(profile: profile, days: days)
-          // Nobody waits for it, and another read may have taken its place.
-          guard !Task.isCancelled else { return }
-          if let failures, read.choice == choice {
-            failed[profile, default: [:]][days] = failures.isEmpty ? nil : failures
-            // It read the lists as well.
-            if days != nil { failed[profile]?[nil]?.formIntersection(failures) }
-          }
-          attempts[read] = now()
-          reading[read] = nil
-          revision += 1
-        })
+      reading[read] = Task {
+        let failures = try? await library.refresh(profile: profile, days: days)
+        // Nobody waits for it, and another read may have taken its place.
+        guard !Task.isCancelled else { return }
+        unopened = failures == nil
+        if let failures, read.choice == choice {
+          failed[profile, default: [:]][days] = failures.isEmpty ? nil : failures
+          // It read the lists as well.
+          if days != nil { failed[profile]?[nil]?.formIntersection(failures) }
+        }
+        attempts[read] = now()
+        reading[read] = nil
+        revision += 1
+      }
     }
-    reading[read]?.readers += 1
-    guard let task = reading[read]?.task else { return }
+    guard let task = reading[read] else { return }
+    let leave = watch(read)
     await withTaskCancellationHandler {
       await task.value
     } onCancel: {
-      Task { @MainActor in leave(read, task) }
+      Task { @MainActor in leave() }
     }
+    leave()
   }
 
-  private func leave(_ read: Read, _ task: Task<Void, Never>) {
-    guard reading[read]?.task == task else { return }
-    reading[read]?.readers -= 1
-    guard reading[read]?.readers == 0 else { return }
-    reading[read] = nil
-    task.cancel()
+  /// Keeps the reads of the days running, whoever asks for them, until the returned action.
+  func watch(profile: String, days: DateInterval?) -> @MainActor () -> Void {
+    watch(Read(profile: profile, days: days, choice: choice))
+  }
+
+  private func watch(_ read: Read) -> @MainActor () -> Void {
+    let id = UUID()
+    watching[read, default: []].insert(id)
+    return { [self] in
+      guard watching[read]?.remove(id) != nil, watching[read]?.isEmpty == true else { return }
+      watching[read] = nil
+      guard let task = reading[read] else { return }
+      reading[read] = nil
+      task.cancel()
+    }
   }
 
   private func chosen() {
@@ -272,9 +280,10 @@ public typealias CalendarSignIn =
   private(set) var snapshot: CalendarSnapshot?
   /// The week that the snapshot is of. Another week can be on screen before its own arrives.
   private var held: DateInterval?
+  private var unheld = false
   /// Whether this device could not say what it holds, or which accounts are connected. What was
   /// shown before stays.
-  public private(set) var unreadable = false
+  public var unreadable: Bool { unheld || calendars.unopened }
   /// The read that the person asked for.
   @ObservationIgnored private var asked: Task<Void, Never>?
   /// The event whose details are open.
@@ -362,12 +371,16 @@ public typealias CalendarSignIn =
   // MARK: Reading
 
   /// Shows what this device holds and reads it again while the window shows it. A read that the
-  /// person asked for ends with it.
+  /// person asked for ends with it, unless another window shows the same days.
   func observe() async {
+    let leave = calendars.watch(profile: profile, days: span)
     await withTaskCancellationHandler {
       await follow()
     } onCancel: {
-      Task { @MainActor [weak self] in self?.asked?.cancel() }
+      Task { @MainActor [weak self] in
+        self?.asked?.cancel()
+        leave()
+      }
     }
   }
 
@@ -403,11 +416,11 @@ public typealias CalendarSignIn =
       guard !Task.isCancelled, days == week(of: day) else { return }
       snapshot = value
       held = days
-      unreadable = false
+      unheld = false
       if let open, !value.events.contains(where: { $0.id == open }) { self.open = nil }
     } catch {
       guard !Task.isCancelled, !(error is CancellationError) else { return }
-      unreadable = true
+      unheld = true
     }
   }
 
@@ -460,6 +473,16 @@ public typealias CalendarSignIn =
     // An event that the person declined stays out, as the approved display settings start.
     (snapshot?.events ?? []).filter { !$0.declined && isSelected($0.id.calendar) }
       .events(on: day, in: zone)
+  }
+
+  /// The hour that a day opens at: the working hours, or an earlier event.
+  var opening: Double {
+    let start = date(day)
+    let hours = events(on: day).compactMap { event -> Double? in
+      guard case .timed(let time, _) = event.time else { return nil }
+      return max(0, time.timeIntervalSince(start) / 3600).rounded(.down)
+    }
+    return min(8, hours.min() ?? 8)
   }
 
   func calendar(of event: CalendarEvent) -> PersonalCalendar? {

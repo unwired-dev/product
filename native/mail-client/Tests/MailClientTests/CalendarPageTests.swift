@@ -152,6 +152,34 @@ extension CalendarConnection {
     #expect(page.notices.isEmpty && !page.unreadable)
   }
 
+  @Test func aReadThatCouldNotOpenTheConnectionsIsSaid() async throws {
+    let page = await page()
+    // Only the read fails: what this device holds can be shown right after it.
+    google.state.withLock { $0.failures["connections"] = SessionFailure.unavailable }
+    await page.calendars.refresh(profile: "personal", days: page.reading.week, force: true)
+    google.state.withLock { $0.failures = [:] }
+    await page.reload()
+    #expect(page.events(on: today).count == 1)
+    await page.resolve(try #require(page.notices.first))
+    #expect(page.notices.isEmpty && !page.unreadable)
+  }
+
+  @Test func aDayOpensAtAnEarlierEventOnceItIsKnown() async {
+    let page = await page()
+    #expect(page.opening == 8)
+    page.day = page.day(70, from: today)
+    let start = page.date(page.day)
+    func time(_ hour: Double) -> String { (start + hour * 3_600).formatted(.iso8601) }
+    google.state.withLock {
+      $0.events["mara@example.invalid"] = [
+        #"{"id":"run","start":{"dateTime":"\#(time(6.5))"},"end":{"dateTime":"\#(time(7))"}}"#
+      ]
+    }
+    #expect(page.opening == 8)
+    await page.refresh()
+    #expect(page.opening == 6)
+  }
+
   @Test func aReadIsDueFiveMinutesAfterTheLast() async throws {
     let page = await page(), days = page.reading.week
     clock.withLock { $0 += 200 }
@@ -166,8 +194,8 @@ extension CalendarConnection {
     let windows = [show(first), show(second)]
     let release = hold()
     defer { release.finish() }
-    // Refresh and Retry start in tasks of their own.
-    let asked = [first, second].map { page in Task { await page.refresh() } }
+    // Refresh and Retry start in tasks of their own. The other window only shows the same days.
+    let asked = Task { await first.refresh() }
     try await until { requested == 1 }
     windows[0].cancel()
     try await Task.sleep(for: .milliseconds(50))
@@ -177,7 +205,7 @@ extension CalendarConnection {
     try await until { !first.isReading }
     windows[1].cancel()
     release.finish()
-    for task in asked { await task.value }
+    await asked.value
     #expect(requested == 1)
     #expect(google.state.withLock { $0.revision } == saved)
   }
