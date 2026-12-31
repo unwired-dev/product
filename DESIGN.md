@@ -1258,9 +1258,10 @@ decides for what cannot be customized in a provided control:
   1597:34239) frames draw a spinner with even `text/secondary` spokes above **Searching…**, 16pt
   on iPhone and 20pt on iPad. The app uses the system's `ProgressView` with that tint. It is 20pt
   on both, and its spokes fade as it spins.
-- **System glass on iPhone and iPad:** toasts, toolbar buttons, the composer's Close,
+- **System glass on iPhone and iPad:** toasts, toolbar buttons,
   the list's Refresh, menus and popovers, such as Message Zoom, keep the system's own
-  glass, which Dark draws lighter than the frames' `surface/panel`. Glass the app draws itself takes `material/glass-tint`.
+  glass, which Dark draws lighter than the frames' `surface/panel`. Glass the app draws itself, such as
+  the composer's Close, takes `material/glass-tint`.
 - **Swift Command Palette glass on Mac and iPad:** in Dark, over the same #1E1E1E reader, the
   frames (112:29563, 113:32785) draw the panel #1A1A1A. The system glass makes it #1D1D1D on the
   Mac and #171717 on iPad. In Light, the Mac's is #FAFAFA for #F8F8F8. The panel's 1pt rim is the

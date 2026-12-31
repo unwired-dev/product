@@ -279,7 +279,8 @@
       Image(systemName: symbol).font(.system(size: 17)).accessibilityHidden(true)
         .foregroundStyle(MailColors(scheme: scheme).primary)
         .frame(width: diameter, height: diameter).contentShape(.circle)
-        .glassEffect(.regular.interactive(), in: .circle)
+        .glassEffect(.regular.tint(MailColors(scheme: scheme).glassTint).interactive(), in: .circle)
+        .shadow(color: MailColors(scheme: scheme).smallGlassShadow, radius: 4, y: 2)
         .touchTarget(width: diameter, height: diameter)
     }
   }
@@ -893,7 +894,8 @@
       }
       .buttonStyle(.plain).foregroundStyle(MailColors(scheme: scheme).primary)
       .padding(.horizontal, MailSpacing.xs).frame(height: 52)
-      .glassEffect(.regular.interactive(), in: .capsule)
+      .glassEffect(.regular.tint(MailColors(scheme: scheme).glassTint).interactive(), in: .capsule)
+      .shadow(color: MailColors(scheme: scheme).smallGlassShadow, radius: 4, y: 2)
     }
   }
 
