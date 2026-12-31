@@ -1279,7 +1279,6 @@ public actor MailboxWorker {
     defer {
       recovering[id] = nil
       republish()
-      readMovedInto()
     }
     do {
       try await ActionQueue.shared.drain(self, recovery: (id, action))
@@ -1297,8 +1296,6 @@ public actor MailboxWorker {
 
   /// Called by the connection after intake and on reconnect, including without a window.
   public func reconnect() async throws {
-    // Also when a change after the move fails.
-    defer { readMovedInto() }
     try await ActionQueue.shared.drain(self)
   }
 
@@ -1666,7 +1663,7 @@ public actor MailboxWorker {
     if let imap {
       settled.removeAll()
       failedFolders.removeAll()
-      let (_, state) = try await synchronizeIMAP(imap, folder: "INBOX", started: started)
+      let state = try await synchronizeIMAP(imap, folder: "INBOX", started: started)
       // History lists new mail below the newest messages of a folder, where an open list misses it.
       // The list of folders above can be the first, or give a role to another folder.
       let open = shownViews.values.map {
@@ -2608,19 +2605,9 @@ extension MailboxWorker {
     // A move during this read needs another one.
     let moved = movedInto.remove(folder) != nil
     do {
-      let (before, after) = try await synchronizeIMAP(imap, folder: folder, started: timestamp())
+      try await synchronizeIMAP(imap, folder: folder, started: timestamp())
       if failedFolders.remove(folder) != nil { republish() }
       categorizeSoon()
-      if let cache = after.cache(folder), cache.whole != true,
-        before.arrivals?.contains(where: { arrival in
-          let uid = arrival.uid(at: cache.uidValidity)
-          return arrival.folder.utf8.elementsEqual(folder.utf8)
-            && !cache.messages.contains { $0.uid == uid }
-        }) == true
-      {
-        settled.remove(folder)
-        historyDue.insert(folder)
-      }
       if historyDue.contains(folder) { readHistory(of: folder) }
     } catch {
       if moved { movedInto.insert(folder) }
@@ -2667,7 +2654,7 @@ extension MailboxWorker {
 
   /// Lists moved mail where it went. Neither the queue nor the next change waits for it, and its
   /// failure is not one of the move. It retries on reconnect without replaying the move.
-  private func readMovedInto() {
+  func readMovedInto() {
     guard let imap else { return }
     for folder in movedInto where awaitingRead.insert(folder).inserted {
       Task {
@@ -2683,8 +2670,13 @@ extension MailboxWorker {
   // Reads also when another read has listed the move meanwhile: a person who opened the folder can
   // have joined this one.
   private func readDestination(_ imap: IMAPReader, _ folder: String) async throws {
-    awaitingRead.remove(folder)
-    let (base, state) = try await read(displayOnly: true)
+    let base: MailboxDocument
+    let state: InboxState
+    do {
+      // Until this ends, the read still lists every move, so none needs another.
+      defer { awaitingRead.remove(folder) }
+      (base, state) = try await read(displayOnly: true)
+    }
     guard !base.cacheOnly else { return }
     // The folder can be gone since.
     guard
@@ -2706,11 +2698,10 @@ extension MailboxWorker {
     readMovedInto()
   }
 
-  /// Without a folder, only the list of folders. Returns the saved state that this replaced, and
-  /// the new one.
+  /// Without a folder, only the list of folders. Returns the new saved state.
   @discardableResult
   private func synchronizeIMAP(_ imap: IMAPReader, folder: String?, started: String) async throws
-    -> (before: IMAPState, after: IMAPState)
+    -> IMAPState
   {
     for attempt in 0...2 {
       do {
@@ -2734,8 +2725,19 @@ extension MailboxWorker {
           Set(state.folders.filter(\.selectable).map { Data($0.name.utf8) })
         }
         if !readable(current).isSubset(of: readable(next)) { followable = latest.revision }
+        // The new state no longer names an arrival whose UID the server did not give.
+        if let folder, let cache = next.cache(folder), cache.whole != true,
+          current.arrivals?.contains(where: { arrival in
+            let uid = arrival.uid(at: cache.uidValidity)
+            return arrival.folder.utf8.elementsEqual(folder.utf8)
+              && !cache.messages.contains { $0.uid == uid }
+          }) == true
+        {
+          settled.remove(folder)
+          historyDue.insert(folder)
+        }
         await report(arrivals)
-        return (current, next)
+        return next
       } catch MailboxFailure.conflict where attempt < 2 { continue }
     }
     throw MailboxFailure.conflict

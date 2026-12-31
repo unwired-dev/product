@@ -60,6 +60,11 @@ private actor KeptUIDServer: IMAPTransport, GmailHistoryStore {
     unread = (folder, gate, failure)
   }
   func readHistory() { unread = nil }
+  private var heldMove: (uid: UInt32, gate: Gate)?
+  func hold(_ gate: Gate, moving uid: UInt32) { heldMove = (uid, gate) }
+  private var lookup: Gate?
+  /// Holds the next read of the saved mailbox.
+  func holdLookup(_ gate: Gate) { lookup = gate }
   private var lost: UInt32?
   func loseMove(of uid: UInt32) { lost = uid }
   private var offline = false
@@ -71,7 +76,15 @@ private actor KeptUIDServer: IMAPTransport, GmailHistoryStore {
 
   func setReadable(_ value: Bool) { readable = value }
 
-  func read() throws(MailboxFailure) -> MailboxDocument {
+  func read() async throws(MailboxFailure) -> MailboxDocument {
+    if let gate = lookup {
+      lookup = nil
+      do { try await gate.hold() } catch { throw .cancelled }
+    }
+    return try stored()
+  }
+
+  private func stored() throws(MailboxFailure) -> MailboxDocument {
     if locked { throw .locked }
     return .init(
       revision: .init(scope: scope, number: saved.revision), document: saved.document,
@@ -81,10 +94,10 @@ private actor KeptUIDServer: IMAPTransport, GmailHistoryStore {
   func commit(document: String, expectedRevision: MailboxRevision) throws(MailboxFailure)
     -> MailboxRevision
   {
-    guard expectedRevision == (try read()).revision else { throw .conflict }
+    guard expectedRevision == (try stored()).revision else { throw .conflict }
     saved = (saved.revision + 1, document)
     documents.append(document)
-    return try read().revision
+    return try stored().revision
   }
 
   func segment(_ name: String) throws(MailboxFailure) -> String {
@@ -154,6 +167,7 @@ private actor KeptUIDServer: IMAPTransport, GmailHistoryStore {
       ])
     case .move(let uid, let destination, _):
       if uid == lost { throw MailboxFailure.unavailable }
+      if let heldMove, heldMove.uid == uid { try await heldMove.gate.hold() }
       move(uid, from: selected[try #require(session)] ?? "", to: destination)
       return try json(names ? ["uidValidity": 7, "uid": uid] : [:])
     case .history(let folder, let above, let below, let known):
@@ -713,6 +727,70 @@ extension InboxModel {
       (try? await worker.uids(.unified(.archive), in: inbox, pages: .max)) == Array(1...450)
     }
     #expect(await server.opened == (checked ? ["INBOX"] : []) + ["INBOX", "Archive"])
+  }
+
+  // The synchronization finds the Inbox changed, but not where the mail is.
+  @Test func mailRestoredWithAnUnnamedOldUIDShowsAlsoAfterASynchronization() async throws {
+    let (server, worker) = try await synchronized(
+      ["INBOX": Set(2...450), "Archive": [1], "Spam": [500]], names: false)
+    let inbox = try await worker.open(profile: "personal")
+    let row = try #require(
+      try await worker.saved(.unified(.archive), in: inbox, query: nil, pins: [], pages: .max)
+        .rows.first)
+    let gate = Gate()
+    defer { gate.open() }
+    await server.hold(gate)
+    let opening = Task { try await worker.openView(.unified(.spam), in: inbox) }
+    await gate.entered()
+    // In line behind it: the synchronization, then the read of the move.
+    let refresh = Task { try await worker.refresh(allowBackfill: { false }) }
+    try await waitUntil { await worker.reads.requests != nil }
+    try await worker.organize(.restore(from: "Archive"), row.source, in: inbox)
+    try await worker.reconnect()
+    try await waitUntil { await worker.reads.joinable["INBOX"] != nil }
+    gate.open()
+    try await opening.value
+    try await refresh.value
+    try await waitUntil {
+      (try? await worker.uids(.inboxes, in: inbox, pages: .max)) == Array(1...450)
+    }
+  }
+
+  @Test func reconnectsDoNotRepeatTheReadOfABatch() async throws {
+    let (server, worker) = try await synchronized(["INBOX": [1, 4, 5], "Archive": [2]])
+    let inbox = try await worker.open(profile: "personal")
+    let rows = try await worker.saved(.inboxes, in: inbox, query: nil, pins: [], pages: 1).rows
+    let moved = [4, 5].compactMap { uid in rows.first { $0.source.imap?.uid == uid }?.source }
+    try #require(moved.count == 2)
+    _ = try await worker.organize(.archive, rows: moved, in: inbox)
+    let move = Gate(), earlier = Gate(), lookup = Gate()
+    defer { for gate in [move, earlier, lookup] { gate.open() } }
+    await server.hold(move, moving: 5)
+    let batch = Task { try await worker.reconnect() }
+    await move.entered()
+    // One that never had its turn in the queue.
+    let cancelled = Task { try await worker.reconnect() }
+    cancelled.cancel()
+    _ = await cancelled.result
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(await server.opened == ["INBOX"])
+
+    let reading = Task { try await worker.reads.refresh { _ in try await earlier.hold() } }
+    await earlier.entered()
+    move.open()
+    try await batch.value
+    try await waitUntil { await worker.reads.joinable["Archive"] != nil }
+    // One that comes while the read of the batch looks up what is saved.
+    await server.holdLookup(lookup)
+    earlier.open()
+    await lookup.entered()
+    try await worker.reconnect()
+    try await Task.sleep(for: .milliseconds(200))
+    lookup.open()
+    try await reading.value
+    try await waitUntil { await worker.reads.joinable["Archive"] == nil }
+    #expect(try await worker.uids(.unified(.archive), in: inbox) == [2, 4, 5])
+    #expect(await server.opened == ["INBOX", "Archive"])
   }
 
   // The server does not name the new UIDs, so nothing but the pass that failed knows of the mail.
