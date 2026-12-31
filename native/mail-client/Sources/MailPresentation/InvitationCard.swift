@@ -824,15 +824,15 @@ struct InvitationCard: View {
     switch (response.failure, response.status) {
     case (.mailbox, _) where response.choice != nil: EmptyView()
     case (.authorization, _) where imap && host.showsSignIn(to: mailbox): signInChoices
-    case (.offline, _), (.authorization, _): Button(catalog.text("common.retry")) { update() }
+    case (.offline, _), (.authorization, _): retry
     case (.some, _) where response.choice != nil: choices(nil)
-    case (.some, _): Button(catalog.text("common.retry")) { update() }
+    case (.some, _): retry
     case (_, .unanswered), (_, .updated): choices(nil)
     case (_, .sent(let answer)): choices(answer.choice)
     case (_, .pending(let entry)): pending(entry)
     case (_, .unknown(let answer)): unknown(answer)
     case (_, .unknownElsewhere): unknown(nil)
-    // Its password sets up sending.
+    // Settings is where the mailbox gets its server for sending.
     case (_, .receiveOnly) where host.hasSettings: mailboxSettings
     default: EmptyView()
     }
@@ -844,6 +844,10 @@ struct InvitationCard: View {
   @ViewBuilder private var signInChoices: some View {
     choices(nil)
     mailboxSettings
+  }
+
+  private var retry: some View {
+    row { Button(catalog.text("common.retry")) { update() } }
   }
 
   private var mailboxSettings: some View {
