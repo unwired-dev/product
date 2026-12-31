@@ -580,7 +580,10 @@ public typealias CalendarSignIn =
       "calendar.loading", values: ["address": catalog.source(waiting.address)])
   }
 
-  public var notices: [Notice] {
+  public var notices: [Notice] { notices(on: [day]) }
+
+  /// The accounts that need attention in this week, with what that means for the days on screen.
+  func notices(on days: [CalendarDate]) -> [Notice] {
     // Without anything to show, that is the page's whole message.
     let own =
       unreadable && snapshot != nil
@@ -593,8 +596,8 @@ public typealias CalendarSignIn =
         let connection = source.connection
         let refused = connection.needsSignIn
         guard refused || failures.contains(connection.id) else { return nil }
-        let updated = updated(connection, on: days(inWeekOf: day)).map(time)
-        let missing = incomplete().contains { $0.id == connection.id }
+        let updated = updated(connection, on: days).map(time)
+        let missing = incomplete(on: days).contains { $0.id == connection.id }
         let detail =
           if let updated {
             catalog.text(
@@ -732,10 +735,21 @@ public typealias CalendarSignIn =
       ])
   }
 
-  func attendees(_ event: CalendarEvent) -> [String] {
-    event.attendees.enumerated().map { index, name in
-      index == 0 && event.organized
-        ? catalog.text("calendar.organizer", values: ["name": name]) : name
+  /// Namesakes are told apart by how many came before.
+  struct Attendee: Identifiable {
+    struct ID: Hashable { let name: String, namesakes: Int }
+    let id: ID
+    let text: String
+  }
+
+  func attendees(_ event: CalendarEvent) -> [Attendee] {
+    var names: [String: Int] = [:]
+    return event.attendees.enumerated().map { index, name in
+      defer { names[name, default: 0] += 1 }
+      return Attendee(
+        id: .init(name: name, namesakes: names[name, default: 0]),
+        text: index == 0 && event.organized
+          ? catalog.text("calendar.organizer", values: ["name": name]) : name)
     }
   }
 }

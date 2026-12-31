@@ -407,7 +407,14 @@ extension CalendarConnection {
     #expect(!page.isIncomplete && page.notices.count == 1)
     #expect(page.emptyDay == page.catalog.text("calendar.noEvents"))
     #expect(page.freshness(on: [page.day], now: now) != nil)
+    let time = page.catalog.clock(now, zone: .current)
+    #expect(
+      page.notices.first?.detail == page.catalog.text("calendar.showing", values: ["time": time]))
+    #expect(
+      page.notices(on: page.agenda).first?.detail
+        == page.catalog.text("calendar.showingPartly", values: ["time": time]))
     page.day = page.day(1, from: boundary)
+    #expect(page.notices.first?.detail == page.catalog.text("calendar.notLoaded"))
     // Another day of the week was read, and does not lend this one its age.
     #expect(page.freshness(on: [page.day], now: now) == nil)
     #expect(page.isIncomplete && !page.isLookingUp)

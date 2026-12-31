@@ -32,6 +32,9 @@ public struct CalendarSnapshot: Sendable, Equatable {
 public actor CalendarLibrary {
   private struct Block: Codable {
     var read: Date
+    /// Tells which of two reads is newer: `read`, or just after the one before it where the clock was
+    /// set back.
+    var order: Date
     var events: [CalendarEvent]
   }
 
@@ -54,12 +57,12 @@ public actor CalendarLibrary {
   private var revision = 0
   private var unsaved = false
   private var saving = false
-  private var requests = 0
-  /// The newest request whose answer each block holds, by calendar.
-  private var answered: [PersonalCalendar.ID: [Int: Int]] = [:]
-  /// When the newest answer that had each event was asked for, wherever the event was then.
+  /// The order of the newest read of events.
+  private var latest = Date.distantPast
+  /// The order of the newest read that had each event, wherever the event was then.
   private var seen: [CalendarEvent.ID: Date] = [:]
-  /// The same for each connection's list of calendars.
+  private var requests = 0
+  /// The newest request that answered with each connection's list of calendars.
   private var listed: [String: Int] = [:]
   /// How the newest request for each connection's list ended.
   private var listings: [String: (request: Int, failed: Bool)] = [:]
@@ -148,13 +151,38 @@ public actor CalendarLibrary {
   /// Removes the permission from this device and everything read with it.
   public func disconnect(_ connection: String) async throws {
     try await operations.disconnect(connection)
-    // It is done. What cannot be cleaned now does not show, and goes with the next change.
-    try? await clean()
+    await drop(from: connection, except: nil)
   }
 
   public func select(_ calendars: Set<String>, connection: String) async throws {
     try await operations.select(calendars, connection: connection)
-    try? await clean()
+    await drop(from: connection, except: calendars)
+  }
+
+  // Needs no other lookup, so that a calendar that is chosen again starts empty. What cannot be saved
+  // now is saved with the next change.
+  private func drop(from connection: String, except selected: Set<String>?) async {
+    try? await open()
+    keep(selected, of: connection)
+    await save()
+  }
+
+  /// Drops what was kept for calendars that are not selected, or for a connection that is gone.
+  private func keep(_ selected: Set<String>?, of connection: String) {
+    seen = seen.filter { event, _ in
+      event.calendar.connection != connection
+        || selected?.contains(event.calendar.calendar) == true
+    }
+    guard let account = document?.accounts[connection] else { return }
+    guard let selected else {
+      document?.accounts[connection] = nil
+      unsaved = true
+      return
+    }
+    let kept = account.events.filter { selected.contains($0.key) }
+    guard kept.count != account.events.count else { return }
+    document?.accounts[connection]?.events = kept
+    unsaved = true
   }
 
   // The connections, after dropping what was kept for removed ones and unselected calendars.
@@ -162,21 +190,7 @@ public actor CalendarLibrary {
     try await open()
     let connections = try await operations.connections()
     let known = Dictionary(uniqueKeysWithValues: connections.map { ($0.id, $0.selected) })
-    seen = seen.filter { event, _ in
-      known[event.calendar.connection]?.contains(event.calendar.calendar) == true
-    }
-    for (id, account) in document?.accounts ?? [:] {
-      if let selected = known[id] {
-        let kept = account.events.filter { selected.contains($0.key) }
-        if kept.count != account.events.count {
-          document?.accounts[id]?.events = kept
-          unsaved = true
-        }
-      } else {
-        document?.accounts[id] = nil
-        unsaved = true
-      }
-    }
+    for id in document?.accounts.keys.map(\.self) ?? [] { keep(known[id], of: id) }
     return connections
   }
 
@@ -184,14 +198,19 @@ public actor CalendarLibrary {
     guard document == nil else { return }
     let stored = try await operations.cache()
     guard document == nil else { return }
-    revision = stored.revision
-    document = Self.document(stored)
+    document = saved(stored)
   }
 
   // The cache only repeats what Google holds, so an unreadable one is read again.
-  private static func document(_ stored: StoredPreferences) -> Document {
-    stored.document.flatMap { try? JSONDecoder().decode(Document.self, from: Data($0.utf8)) }
+  private func saved(_ stored: StoredPreferences) -> Document {
+    revision = stored.revision
+    let document =
+      stored.document.flatMap { try? JSONDecoder().decode(Document.self, from: Data($0.utf8)) }
       ?? Document()
+    for block in document.accounts.values.flatMap(\.events.values).flatMap(\.values) {
+      latest = max(latest, block.order)
+    }
+    return document
   }
 
   private func list(_ connection: CalendarConnection) async throws {
@@ -233,20 +252,19 @@ public actor CalendarLibrary {
   private func read(_ calendar: PersonalCalendar.ID, _ days: DateInterval) async throws {
     for block in Self.blocks(days) {
       let started = now()
-      requests += 1
-      let request = requests
+      latest = max(started, latest + 0.001)
+      let order = latest
       let span = Self.span(block)
       let events = try await pages {
         try GoogleCalendarPages.events(
           try await operations.events(calendar, in: span, page: $0), calendar: calendar)
       }
       try await requireCurrent(calendar.connection, selecting: calendar.calendar)
-      for event in events { seen[event.id] = max(started, seen[event.id] ?? started) }
+      for event in events { seen[event.id] = max(order, seen[event.id] ?? order) }
       var blocks = document?.accounts[calendar.connection]?.events[calendar.calendar] ?? [:]
       // Another week's read shares the block, and its later request can be answered first.
-      if request > answered[calendar]?[block] ?? 0 {
-        answered[calendar, default: [:]][block] = request
-        blocks[block] = Block(read: started, events: events)
+      if order > blocks[block]?.order ?? .distantPast {
+        blocks[block] = Block(read: started, order: order, events: events)
       }
       document?.accounts[calendar.connection]?.events[calendar.calendar] = reconciled(blocks)
       unsaved = true
@@ -260,9 +278,9 @@ public actor CalendarLibrary {
     var blocks = blocks
     var known: Set<CalendarEvent.ID> = []
     var newer: [DateInterval] = []
-    for (block, copy) in blocks.sorted(by: { $0.value.read > $1.value.read }) {
+    for (block, copy) in blocks.sorted(by: { $0.value.order > $1.value.order }) {
       blocks[block]?.events.removeAll { event in
-        known.contains(event.id) || copy.read < seen[event.id] ?? copy.read
+        known.contains(event.id) || copy.order < seen[event.id] ?? copy.order
           || newer.contains { Self.holds($0, event) }
       }
       known.formUnion(copy.events.map(\.id))
@@ -272,7 +290,7 @@ public actor CalendarLibrary {
   }
 
   private static func newest(_ blocks: [Int: Block]) -> [Int: Block] {
-    let kept = blocks.sorted { $0.value.read > $1.value.read }.prefix(keptBlocks)
+    let kept = blocks.sorted { $0.value.order > $1.value.order }.prefix(keptBlocks)
     return Dictionary(uniqueKeysWithValues: kept.map { ($0.key, $0.value) })
   }
 
@@ -285,7 +303,7 @@ public actor CalendarLibrary {
       }
       for (calendar, blocks) in theirs.events {
         mine.events[calendar] = reconciled(
-          blocks.merging(mine.events[calendar] ?? [:]) { $0.read > $1.read ? $0 : $1 })
+          blocks.merging(mine.events[calendar] ?? [:]) { $0.order > $1.order ? $0 : $1 })
       }
       document?.accounts[id] = mine
     }
@@ -335,8 +353,7 @@ public actor CalendarLibrary {
         unsaved = true
         do {
           let stored = try await operations.cache()
-          revision = stored.revision
-          merge(Self.document(stored))
+          merge(saved(stored))
           _ = try await connections()
         } catch { return }
       } catch {

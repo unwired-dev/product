@@ -271,12 +271,14 @@ struct CalendarMessage: View {
 /// The accounts whose events may be out of date, each with what can bring them back.
 struct CalendarNotices: View {
   let page: CalendarPage
+  /// The days on screen.
+  let days: [CalendarDate]
   @Environment(\.colorScheme) private var scheme
   @Environment(\.dynamicTypeSize) private var type
 
   var body: some View {
     let colors = MailColors(scheme: scheme)
-    ForEach(page.notices) { notice in
+    ForEach(page.notices(on: days)) { notice in
       let layout =
         type.isAccessibilitySize
         ? AnyLayout(VStackLayout(alignment: .leading, spacing: MailSpacing.s))
@@ -561,13 +563,20 @@ struct DayGrid: View {
         }
       }
       // A short event also takes touches from the free space around it.
-      let boxes = blocks.map(box)
-      let targets = boxes.extended(to: touch, within: interval.duration / 3600 * hour)
-      ForEach(blocks.indices.filter { boxes[$0].height < touch }, id: \.self) { index in
-        let block = blocks[index], box = targets[index]
-        Color.clear.contentShape(.rect).frame(width: box.width, height: box.height)
-          .onTapGesture { page.open = block.event.id }
-          .offset(x: box.minX, y: box.minY).accessibilityHidden(true)
+      let targets = Dictionary(
+        zip(
+          blocks.map(\.id),
+          blocks.map(box).extended(to: touch, within: interval.duration / 3600 * hour)),
+        uniquingKeysWith: { first, _ in first })
+      ForEach(blocks.filter { box($0).height < touch }) { block in
+        let box = targets[block.id] ?? .zero
+        Button {
+          page.open = block.event.id
+        } label: {
+          Color.clear.contentShape(.rect)
+        }
+        .buttonStyle(.plain).frame(width: box.width, height: box.height)
+        .offset(x: box.minX, y: box.minY).accessibilityHidden(true)
       }
       ForEach(blocks) { block in
         let box = box(block)
@@ -717,7 +726,7 @@ struct EventDetails: View {
         VStack(alignment: .leading, spacing: lines) {
           Text(page.catalog.text("calendar.attendees")).font(note).foregroundStyle(colors.secondary)
             .accessibilityAddTraits(.isHeader).padding(.bottom, below - lines)
-          ForEach(attendees.enumerated(), id: \.offset) { Text($1).font(line) }
+          ForEach(attendees) { Text($0.text).font(line) }
         }
         .padding(.top, above)
       }
@@ -817,7 +826,7 @@ struct CalendarPane<Content: View>: View {
   var body: some View {
     VStack(spacing: 0) {
       ScrollView {
-        VStack(spacing: MailSpacing.s) { CalendarNotices(page: page) }
+        VStack(spacing: MailSpacing.s) { CalendarNotices(page: page, days: [page.day]) }
           .padding(.horizontal, MailSpacing.l)
           .onGeometryChange(for: CGFloat.self) {
             $0.size.height

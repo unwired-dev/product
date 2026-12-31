@@ -374,16 +374,13 @@ extension CalendarSnapshot {
 
   /// The event moved to days in another block and was cancelled there, while an answer from before
   /// both was on its way. The answer with the move comes before that one, or as the last of all.
-  @Test(arguments: [false, true])
+  @Test(.hangLimit, arguments: [false, true])
   func anOlderAnswerDoesNotBringBackAnEventThatMovedAndWasCancelled(last: Bool) async throws {
     let far = DateInterval(start: days.start + 2 * CalendarLibrary.blockLength, duration: 86_400)
     let old = event("review", "2026-11-06T10:00:00+01:00", "2026-11-06T11:00:00+01:00")
     let moved = event(
       "review", (far.start + 36_000).formatted(.iso8601), (far.start + 39_600).formatted(.iso8601))
-    // Every request is made later than the one before it.
-    let library = CalendarLibrary(google) { [google] in
-      Date(timeIntervalSince1970: Double(google.state.withLock { $0.requested.count }))
-    }
+    let library = library()
     _ = try await connect(library)
     let (cancelled, sawCancelled) = AsyncStream<Void>.makeStream()
     let (kept, keptOld) = AsyncStream<Void>.makeStream()
@@ -391,7 +388,12 @@ extension CalendarSnapshot {
     let answer: @Sendable ([String]) -> Void = { [google] events in
       google.state.withLock { $0.events["mara@example.invalid"] = events }
     }
-    @Sendable func read() async { _ = try? await library.refresh(profile: "default", days: far) }
+    defer { keptOld.finish() }
+    @Sendable func read() async {
+      do { #expect(try await library.refresh(profile: "default", days: far).isEmpty) } catch {
+        Issue.record(error)
+      }
+    }
     google.state.withLock {
       $0.beforeEvents = { [google] in
         google.state.withLock {
@@ -405,7 +407,11 @@ extension CalendarSnapshot {
             answer([moved])
           }
         }
-        let moving = Task { await read() }
+        let moving = Task {
+          await read()
+          // Also where the read ended before it was held.
+          sawCancelled.finish()
+        }
         move.withLock { $0 = moving }
         if last {
           for await _ in cancelled {}
@@ -422,6 +428,35 @@ extension CalendarSnapshot {
     await move.withLock { $0 }?.value
     let snapshot = try await library.cached(profile: "default", days: days)
     #expect(snapshot.events.isEmpty && snapshot.missing.isEmpty)
+  }
+
+  @Test func aClockThatIsSetBackLosesNoEvents() async throws {
+    let time = Mutex(clock.withLock { $0 })
+    let library = CalendarLibrary(google) { time.withLock { $0 } }
+    _ = try await connect(library)
+    #expect(try await library.refresh(profile: "default", days: days).isEmpty)
+    let count = try await library.cached(profile: "default", days: days).events.count
+    time.withLock { $0 -= 120 }
+    #expect(try await library.refresh(profile: "default", days: days).isEmpty)
+    let snapshot = try await library.cached(profile: "default", days: days)
+    #expect(count > 0 && snapshot.events.count == count)
+    // The time shown stays the clock's own.
+    let read = time.withLock { $0 }
+    #expect(snapshot.reads.values.allSatisfy { $0 == read })
+  }
+
+  @Test func aCalendarChosenAgainStartsEmptyThoughNothingCouldBeLookedUp() async throws {
+    let library = library()
+    let id = try await connect(library)
+    #expect(try await library.refresh(profile: "default", days: days).isEmpty)
+    google.state.withLock { $0.failures["connections"] = SessionFailure.unavailable }
+    try await library.select([], connection: id)
+    google.state.withLock { $0.failures = [:] }
+    try await library.select(["mara@example.invalid"], connection: id)
+    for library in [library, self.library()] {
+      let snapshot = try await library.cached(profile: "default", days: days)
+      #expect(snapshot.events.isEmpty && snapshot.missing == ["mara@example.invalid"])
+    }
   }
 
   @Test func anOlderListDoesNotReplaceANewerOne() async throws {
