@@ -827,17 +827,35 @@ extension InboxModel {
   }
 
   @Test func anOpenListKeepsItsMailWhileOtherFoldersAreRead() async throws {
-    let others = (1...9).map { "Folder \($0)" }
+    let others = (1...10).map { "Folder \($0)" }
     let (server, worker) = try await synchronized(
       ["INBOX": [1, 4], "Archive": []].merging(others.map { ($0, []) }) { $1 })
     await server.move(4, from: "INBOX", to: "Archive")
+    await server.move(1, from: "INBOX", to: "Folder 3")
     let archive = try await worker.open(profile: "personal")
     let window = try await worker.open(profile: "personal")
     try await worker.openView(.unified(.archive), in: archive)
-    for folder in others {
-      try await worker.openView(.folder(connection: worker.scope.connection.id, name: folder), in: window)
+    func view(_ folder: String) -> MailboxSelection {
+      .folder(connection: worker.scope.connection.id, name: folder)
+    }
+    for folder in others.dropLast() {
+      try await worker.openView(view(folder), in: window)
       #expect(try await worker.uids(.unified(.archive), in: archive) == [4])
     }
+
+    // The window changes to the folder read longest ago, during a read that needs its place.
+    let gate = Gate()
+    defer { gate.open() }
+    await server.hold(gate, of: "Folder 10")
+    let opening = Task { try await worker.openView(view("Folder 10"), in: window) }
+    await gate.entered()
+    await server.fail("Folder 3")
+    let changing = Task { try await worker.openView(view("Folder 3"), in: archive) }
+    try await waitUntil { await worker.reads.joinable["Folder 3"] != nil }
+    gate.open()
+    try await opening.value
+    try await changing.value
+    #expect(try await worker.uids(view("Folder 3"), in: archive) == [1])
   }
 
   // The server does not name the new UIDs, so nothing but the pass that failed knows of the mail.

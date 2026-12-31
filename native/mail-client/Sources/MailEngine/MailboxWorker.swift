@@ -2735,7 +2735,7 @@ extension MailboxWorker {
         let (base, state) = try await read()
         guard let current = state.imap, !base.cacheOnly else { throw MailboxFailure.unavailable }
         var (next, arrivals, changes) = try await imap.synchronize(
-          current, folder: folder, started: started, shown: shownFolders(imap, current))
+          current, folder: folder, started: started)
         var files: [String: String]?
         if let store = mailbox as? any GmailHistoryStore {
           // Even without new files, this commit deletes those of a folder that is gone.
@@ -2746,6 +2746,12 @@ extension MailboxWorker {
           }
         }
         try Task.checkCancellation()
+        // The folder read longest ago gives up its place, but not while a window lists it.
+        if next.mailboxes.count > 9 {
+          let kept = shownFolders(imap, next).union(["INBOX", folder ?? "INBOX"])
+          let hidden = next.mailboxes.lastIndex { !kept.contains($0.name) }
+          next.mailboxes.remove(at: hidden ?? next.mailboxes.count - 1)
+        }
         try await commit(next.snapshot(), over: base, files: files)
         // Nothing names the mail that went with a folder that is gone or can no longer be opened.
         func readable(_ state: IMAPState) -> Set<Data> {
