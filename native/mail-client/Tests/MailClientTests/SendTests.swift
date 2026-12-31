@@ -92,6 +92,7 @@ import Testing
   var sentDrafts = [String]()
   var discards = [String]()
   var discarded = true
+  var duringDiscard: (() async -> Void)?
   var access = SessionMailbox.Access.verified
   var epoch = "original"
   var removed = false
@@ -179,6 +180,7 @@ import Testing
 
   func discard(_ messageId: String, from mailbox: DeliveryMailbox) async throws -> Bool {
     discards.append(messageId)
+    await duringDiscard?()
     return discarded
   }
 
@@ -1568,6 +1570,84 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
   #expect(document.drafts.map(\.id) == [kept.draft.id])
   let text = try #require(vault.document)
   #expect(!text.contains(gmail.draft.connection.rawValue) && !text.contains("removed@example.org"))
+}
+
+// Another window can send while the removal waits for Outlook or for the registration.
+@Test @MainActor func aMailboxAdmitsNoMessageOnceItsRemovalIsConfirmed() async throws {
+  let vault = DeliveryFixture()
+  let entry = try await vault.admit()
+  let outbox = vault.reopen()
+  let repository = outbox.repository
+  let late = try await repository.create(try vault.draft(), profile: "personal")
+  let removal = ConfirmedRemoval(connection: entry.draft.connection, epoch: vault.epoch)
+  _ = try await repository.update {
+    try $0.discardDeliveries(of: removal.connection, $0.unsent(of: removal.connection))
+    try $0.setRemovals([removal])
+  }
+  await #expect(throws: DraftFailure.stale) {
+    try await outbox.admit(late, profile: "personal")
+  }
+  // Invitation answers and unsubscribe requests are admitted by the same write.
+  await #expect(throws: DraftFailure.stale) {
+    var request = entry
+    request.unsubscribe = ListRequest(
+      account: vault.accountID, profile: "personal", list: "list", message: "1", identity: nil)
+    _ = try await repository.update { try $0.replace(nil, with: request) }
+  }
+  #expect(try await repository.read().document.entries.isEmpty)
+  #expect(try await repository.list(profile: "personal").map(\.draft) == [late.draft])
+
+  // The same mailbox, connected again.
+  vault.epoch = "again"
+  #expect(try await outbox.admit(late, profile: "personal").draft == late.draft)
+}
+
+@Test(.hangLimit) @MainActor func outlookCannotHoldUpARemoval() async throws {
+  let vault = DeliveryFixture()
+  vault.provider = .microsoft
+  let connection = try vault.draft().connection
+  let outbox = vault.reopen()
+  _ = try await outbox.repository.update {
+    for id in ["first", "second"] as [Draft.ID] {
+      try $0.setCleanup(
+        .init(
+          id: id, connection: connection, address: "from@example.org",
+          messageId: id.rawValue + "@example.org"), for: id)
+    }
+  }
+  let (answers, answer) = AsyncStream.makeStream(of: Void.self)
+  vault.duringDiscard = { for await _ in answers {} }
+  vault.discarded = false
+  await outbox.cleanPrepared(of: connection, within: .milliseconds(20))
+  #expect(vault.discards == ["first@example.org"])
+
+  vault.removed = true
+  answer.finish()
+  vault.duringDiscard = nil
+  try await waitUntil { !OutboxProcessor.preparing.contains("first@example.org") }
+  #expect(vault.discards == ["first@example.org"])
+  #expect(try await outbox.repository.read().document.abandoned.count == 2)
+
+  // Connected again, the mailbox deletes both.
+  vault.removed = false
+  vault.epoch = "again"
+  vault.discarded = true
+  await vault.reopen().cleanPrepared(of: connection)
+  #expect(try await outbox.repository.read().document.abandoned.isEmpty)
+}
+
+@Test @MainActor func theMacKeepsAnUnfinishedRemovalAfterTheLastMailbox() {
+  func registration(pending: Bool) -> MacRegistration {
+    MacRegistration {
+      .account(
+        AccountSession(
+          id: "account", provider: .google, providers: [.google], pendingDevice: false,
+          mailboxes: [], lastMailboxRemoved: true, mailboxRemovalPending: pending,
+          setupReason: nil))
+    }
+  }
+  #expect(registration(pending: true).unfinishedRemoval?.id == "account")
+  #expect(registration(pending: false).unfinishedRemoval == nil)
 }
 
 @Test @MainActor func aMessageSentAgainIsNotTheReviewedOne() async throws {

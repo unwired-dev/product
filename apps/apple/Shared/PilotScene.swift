@@ -135,7 +135,10 @@ import SwiftUI
       // Xcode previews take no launch settings, so they show the design's mail.
       let previewing = environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1"
       if let design = environment["UNWIRED_MAC_DESIGN"] ?? (previewing ? "1" : nil),
-        ["1", "sign-in", "thread", "empty", "no-mail", "delivery", "original-offline"].contains(
+        [
+          "1", "sign-in", "removal-pending", "thread", "empty", "no-mail", "delivery",
+          "original-offline",
+        ].contains(
           design)
           || MacRecoveryFixture(rawValue: design) != nil
       {

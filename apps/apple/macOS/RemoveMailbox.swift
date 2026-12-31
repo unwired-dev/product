@@ -69,9 +69,21 @@ extension DesktopWindow {
     }
   }
 
-  #if REGISTRATION
-    /// Tries the rest of an earlier removal again. Settings says so until it has finished.
-    func finishRemoval(of account: MailboxScope.Account) {
+  var unfinishedRemoval: MailboxScope.Account? {
+    #if REGISTRATION
+      MacRuntime.shared.registration.unfinishedRemoval
+    #else
+      ProcessInfo.processInfo.environment["UNWIRED_MAC_DESIGN"] == "removal-pending"
+        ? AccountSession(
+          id: "pilot", provider: .google, providers: [], pendingDevice: false, mailboxes: [],
+          setupReason: nil
+        ).account : nil
+    #endif
+  }
+
+  /// Tries the rest of an earlier removal again. Settings says so until it has finished.
+  func finishRemoval(of account: MailboxScope.Account) {
+    #if REGISTRATION
       guard !blocked, !registering else { return }
       registering = true
       Task {
@@ -82,8 +94,8 @@ extension DesktopWindow {
           }
         } catch { ApplicationSession.shared.reporting.record(error) }
       }
-    }
-  #endif
+    #endif
+  }
 
   private func explainRemoval(_ failure: String) async {
     guard !closed, window.attachedSheet == nil else { return }
@@ -97,10 +109,11 @@ extension DesktopWindow {
     let target = app.inboxes.first { $0.profile == profile } ?? app.showInbox()
     target.show()
     Task {
-      if target.profile != profile {
+      let covered = target.composer.map { $0.placement(compact: false) != .dock } ?? false
+      if target.profile != profile || covered {
         guard await target.finishDraft(), target.mail === mail else { return }
-        target.select(profile)
       }
+      if target.profile != profile { target.select(profile) }
       guard target.profile == profile else { return }
       target.inbox?.outgoing?.showOutbox()
     }

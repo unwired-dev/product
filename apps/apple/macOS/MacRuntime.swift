@@ -141,6 +141,9 @@ import Observation
     private var designAccounts: [MacProfiles.Account] {
       let refused = ProcessInfo.processInfo.environment["UNWIRED_MAC_DESIGN"] == "sign-in"
       let imap = refused ? SessionMailbox.Access.authorizationRequired : .verified
+      if ProcessInfo.processInfo.environment["UNWIRED_MAC_DESIGN"] == "removal-pending" {
+        return []
+      }
       return [
         .init(
           mailbox: .init(id: "personal", consent: .gmail, access: .verified),

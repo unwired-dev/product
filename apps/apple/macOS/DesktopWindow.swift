@@ -20,8 +20,8 @@ import SwiftUI
   private var catalog: InterfaceCatalog { app.catalog }
   private weak var origin: DesktopWindow?
   private(set) var profile: String?
+  var registering = false
   #if REGISTRATION
-    var registering = false
     /// Whether Continue left Welcome or Back returned to it. Nil until the person chooses.
     var welcomed: Bool?
   #endif

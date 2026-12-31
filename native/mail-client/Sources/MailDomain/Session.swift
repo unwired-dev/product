@@ -25,11 +25,16 @@ public struct SessionMailbox: Sendable, Equatable {
   // IMAP has no interactive OAuth consent here.
   public let consent: ConsentProvider?
   public let access: Access
+  /// A mailbox that is removed and connected again gets the same ID and another epoch.
+  public let epoch: String?
 
-  public init(id: MailboxScope.Connection.ID, consent: ConsentProvider?, access: Access) {
+  public init(
+    id: MailboxScope.Connection.ID, consent: ConsentProvider?, access: Access, epoch: String? = nil
+  ) {
     self.id = id
     self.consent = consent
     self.access = access
+    self.epoch = epoch
   }
 }
 

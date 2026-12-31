@@ -752,7 +752,8 @@ private struct DesktopSettings: View {
         readingGroups(mail)
       } else {
         let accounts = mail.profiles.mailboxes
-        if !accounts.isEmpty {
+        let unfinished = host.unfinishedRemoval
+        if !accounts.isEmpty || unfinished != nil {
           group(catalog.text("settings.sections.accounts")) {
             ForEach(accounts) { account in
               let refused = mail.profiles.needsSignIn(account)
@@ -778,19 +779,15 @@ private struct DesktopSettings: View {
                     host.removing == account.id, label: catalog.text("mailboxes.removing"))
               }.frame(minHeight: 52)
             }
-            #if REGISTRATION
-              if case .inbox(let account) = MacRuntime.shared.registration,
-                account.mailboxRemovalPending
-              {
-                HStack(spacing: 10) {
-                  Text(catalog.text("mailboxes.removal.pending")).foregroundStyle(colors.warning)
-                  Spacer(minLength: 0)
-                  Button(catalog.text("common.retry")) { host.finishRemoval(of: account.account) }
-                    .buttonStyle(SetupButton(inSheet: true))
-                    .disabled(host.registering || signIn.signingIn != nil)
-                }.frame(minHeight: 52)
-              }
-            #endif
+            if let unfinished {
+              HStack(spacing: 10) {
+                Text(catalog.text("mailboxes.removal.pending")).foregroundStyle(colors.warning)
+                Spacer(minLength: 0)
+                Button(catalog.text("common.retry")) { host.finishRemoval(of: unfinished) }
+                  .buttonStyle(SetupButton(inSheet: true))
+                  .disabled(host.registering || signIn.signingIn != nil)
+              }.frame(minHeight: 52)
+            }
           }
         }
       }

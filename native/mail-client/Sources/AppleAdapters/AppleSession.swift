@@ -143,7 +143,8 @@ import PrivateInbox
         }
         return SessionMailbox(
           id: try Self.connection(mailbox.id),
-          consent: ConsentProvider(rawValue: mailbox.provider.rawValue), access: access)
+          consent: ConsentProvider(rawValue: mailbox.provider.rawValue), access: access,
+          epoch: mailbox.epoch)
       }
       return .account(
         AccountSession(

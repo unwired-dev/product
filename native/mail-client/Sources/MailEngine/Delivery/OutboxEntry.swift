@@ -76,6 +76,13 @@ struct DeliveryCleanup: Codable, Equatable {
   let address, messageId: String
 }
 
+/// A mailbox's removal that the person confirmed, saved with the loss of its messages. Until the
+/// removal ends, the mailbox admits no message, and restoration finishes what was interrupted.
+struct ConfirmedRemoval: Codable, Equatable {
+  let connection: MailboxScope.Connection.ID
+  let epoch: String?
+}
+
 extension DraftDocument {
   private var rows: [[String: Any]] {
     get throws {
@@ -137,6 +144,19 @@ extension DraftDocument {
     var values = try cleanup.filter { $0.id != id }
     if let intent { values.append(intent) }
     delivery["deliveryCleanup"] =
+      values.isEmpty ? nil : try JSONSerialization.jsonObject(with: JSONEncoder().encode(values))
+  }
+
+  var removals: [ConfirmedRemoval] {
+    get throws {
+      guard let values = delivery["mailboxRemovals"] else { return [] }
+      return try decodeDraftValue(
+        [ConfirmedRemoval].self, JSONSerialization.data(withJSONObject: values))
+    }
+  }
+
+  mutating func setRemovals(_ values: [ConfirmedRemoval]) throws {
+    delivery["mailboxRemovals"] =
       values.isEmpty ? nil : try JSONSerialization.jsonObject(with: JSONEncoder().encode(values))
   }
 
@@ -203,6 +223,9 @@ extension DraftDocument {
       else { throw DraftFailure.stale }
       position = index
       values.remove(at: index)
+    } else if let next {
+      let removal = ConfirmedRemoval(connection: next.draft.connection, epoch: next.epoch)
+      guard try !removals.contains(removal) else { throw DraftFailure.stale }
     }
     if let next {
       guard

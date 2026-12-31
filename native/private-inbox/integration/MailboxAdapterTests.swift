@@ -1239,12 +1239,16 @@ extension PrivateInboxTests {
   let keychain = InterruptedKeychain()
   fixture.items = DeviceKeychain.Items(keychain)
   let failing = Mutex<String?>(nil)
+  let stopsAfterDiscard = Mutex(false)
   let imap = ControlledImap()
   imap.sentFolder = true
   let (store, adapter, session) = fixture.device(
     cache: PrivateInboxStore(
       directory: folder, service: service, protectedDataAvailable: { true },
       sync: { url in
+        if url.lastPathComponent == "drafts.enc", stopsAfterDiscard.withLock({ $0 }) {
+          keychain.stopped.withLock { $0 = true }
+        }
         let interrupted = failing.withLock { target in
           guard target == url.lastPathComponent else { return false }
           target = nil
@@ -1340,6 +1344,7 @@ extension PrivateInboxTests {
   let document = try await DraftRepository(adapter.drafts(account: account)).read().document
   #expect(try document.entries.map(\.draft.connection) == [kept])
   #expect(document.drafts.map(\.connection) == [removed])
+  #expect(try document.removals.isEmpty)
   // A second window's confirmation arrives late.
   #expect(
     try await session.removeMailbox(removed, discarding: reviewed, for: account) == .account(after))
@@ -1376,6 +1381,35 @@ extension PrivateInboxTests {
   #expect(try await session.unsent(elsewhere, for: account).messages == open.messages)
   _ = try await session.removeMailbox(elsewhere, discarding: more, for: account)
   #expect(try await session.unsent(elsewhere, for: account).messages.isEmpty)
+
+  // The app ends after it discarded the messages and before it removes the mailbox.
+  try await connect("lee")
+  let interrupted = try #require(try mailboxes().first { $0 != kept })
+  let before = try deliveryRuntime(
+    adapter, session,
+    adapter.mailbox(account: account, connection: interrupted, profile: "default"),
+    replacing: added)
+  defer { before.retire() }
+  try await send(interrupted, from: "lee@example.invalid", in: before)
+  let discarded = try await session.unsent(interrupted, for: account)
+  stopsAfterDiscard.withLock { $0 = true }
+  await #expect(throws: (any Error).self) {
+    try await session.removeMailbox(interrupted, discarding: discarded, for: account)
+  }
+  stopsAfterDiscard.withLock { $0 = false }
+  keychain.stopped.withLock { $0 = false }
+  #expect(try mailboxes().contains(interrupted) && saved(kept))
+  #expect(try await session.unsent(interrupted, for: account).messages.isEmpty)
+  await #expect(throws: DraftFailure.stale) {
+    try await send(interrupted, from: "lee@example.invalid", in: before)
+  }
+  guard case .account(let resumed) = try await SessionCoordinator(adapter).restore() else {
+    Issue.record("Missing account")
+    return
+  }
+  #expect(resumed.mailboxes.map(\.id) == [kept] && !saved(interrupted) && saved(kept))
+  let rest = try await DraftRepository(adapter.drafts(account: account)).read().document
+  #expect(try rest.removals.isEmpty)
 
   // The Keychain fails right after it stored the removal, so nothing may claim a connected mailbox.
   let last = try await session.unsent(kept, for: account)
@@ -1484,7 +1518,7 @@ private final class InterruptedKeychain: DeviceKeychain.Store {
     Issue.record("Missing repaired account")
     return
   }
-  #expect(repaired.mailboxes == [.init(id: connection, consent: nil, access: .verified)])
+  #expect(repaired.mailboxes.map(\.id) == [connection] && repaired.mailboxes[0].access == .verified)
   #expect(smtp.logins().last?.1 == "replacement")
   await #expect(throws: MailboxFailure.invalidated) { try await stale.read() }
   let mailbox = try adapter.mailbox(account: account, connection: connection, profile: "default")

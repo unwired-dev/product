@@ -9,6 +9,8 @@ import Foundation
     public let authorizationNeeded: Bool
     public let verified: Bool
     public let cached: Bool
+    /// A new one for each connection, also when the same mailbox is connected again.
+    public let epoch: String
   }
 
   public struct Account {
@@ -140,7 +142,8 @@ import Foundation
               id: $0.id, provider: $0.receipt.mailProvider,
               authorizationNeeded: $0.authorizationNeeded == true,
               verified: store.verifiedMailboxes.contains($0.id),
-              cached: store.cacheOnlyMailboxes.contains($0.id))
+              cached: store.cacheOnlyMailboxes.contains($0.id),
+              epoch: $0.epoch ?? "legacy")
           },
         // The first grant creates the list. Removing its last connection persists an empty list.
         lastMailboxRemoved: saved.mailboxes?.isEmpty == true,

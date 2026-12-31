@@ -10,7 +10,7 @@ import MailDomain
   private static var filing = Set<String>()
   // Keep a second account lifetime from replacing a prepared Outlook
   // draft between the native upload and the durable handoff.
-  private static var preparing = Set<String>()
+  private(set) static var preparing = Set<String>()
   public let repository: DraftRepository
   let vault: any DeliveryOperations
   /// False once the account, its mailboxes or their Profiles changed.
@@ -583,9 +583,23 @@ import MailDomain
   }
 
   /// Deletes the provider drafts of a mailbox's discarded messages, which only its access allows.
-  /// One that stays is deleted once the mailbox is connected again.
-  func cleanPrepared(of connection: MailboxScope.Connection.ID) async {
-    try? await cleanPrepared(of: connection) { [self] in isCurrent }
+  /// One that stays is deleted once the mailbox is connected again. Returns after `limit` at the
+  /// latest, because a provider that does not answer must not hold up the removal.
+  func cleanPrepared(
+    of connection: MailboxScope.Connection.ID, within limit: Duration = .seconds(5)
+  ) async {
+    let (ended, end) = AsyncStream.makeStream(of: Void.self)
+    let cleanup = Task {
+      try? await cleanPrepared(of: connection) { [self] in isCurrent && !Task.isCancelled }
+      end.finish()
+    }
+    let deadline = Task {
+      try? await Task.sleep(for: limit)
+      end.finish()
+    }
+    for await _ in ended {}
+    cleanup.cancel()
+    deadline.cancel()
   }
 
   private func cleanPrepared(
