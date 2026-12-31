@@ -228,6 +228,23 @@ import Testing
     OutboxProcessor(DraftRepository(self), delivery: self, now: { self.time })
   }
 
+  /// Another access to the same stored Drafts and Outbox, as after a relaunch.
+  func reopenedStore() -> DeliveryFixture {
+    let next = DeliveryFixture()
+    next.provider = provider
+    (next.revision, next.document) = (revision, document)
+    return next
+  }
+
+  /// Adding, removing or moving a mailbox ends this access. The next one opens the same store.
+  func changeMailboxes() -> DeliveryFixture {
+    isCurrent = false
+    invalidated = true
+    removed = true
+    interrupt = { _ in true }
+    return reopenedStore()
+  }
+
   func draft() throws -> Draft {
     var draft = Draft(
       connection: .init(stringLiteral: provider.rawValue), from: "from@example.org", updatedAt: 1)
@@ -1617,6 +1634,130 @@ func aReplacedRuntimeKeepsAnUnansweredSubmission(dropped: Bool) async throws {
   let next = try await vault.admit()
   await second.outbox.processDue()
   #expect(vault.submissions == [entry.message, next.message])
+}
+
+enum LateAnswer: CaseIterable {
+  case sent, accepted, notSent, refused, unknown
+
+  var submission: Submission {
+    switch self {
+    case .sent, .accepted: .response(GmailReply(status: 200, body: #"{"id":"sent"}"#))
+    case .notSent: .unavailable
+    case .refused: .response(GmailReply(status: 400, body: "{}"))
+    case .unknown: .unknown
+    }
+  }
+}
+
+enum MailboxChange: CaseIterable { case once, twice, whilePaused }
+
+// A mailbox change replaces the Outbox while the provider holds its answer. Only the replacement
+// can store that answer. Offering Try Again before it comes could send the message twice.
+@Test(.hangLimit, arguments: LateAnswer.allCases, MailboxChange.allCases) @MainActor
+func aMailboxChangeKeepsAnUnansweredMessageSending(late: LateAnswer, change: MailboxChange)
+  async throws
+{
+  let vault = DeliveryFixture()
+  if late == .accepted { vault.provider = .imap }
+  vault.answer = late.submission
+  let entry = try await vault.admit()
+  let session = syntheticSession()
+  let (submitted, submit) = AsyncStream.makeStream(of: Void.self)
+  let (answered, answer) = AsyncStream.makeStream(of: Void.self)
+  defer { answer.finish() }
+  vault.duringSubmit = {
+    submit.finish()
+    for await _ in answered {}
+  }
+  let first = try session.outbox { DraftRepository(vault) }
+  let sending = Task { await first.resume() }
+  for await _ in submitted {}
+
+  var current = vault, outbox = first
+  defer { outbox.pause() }
+  for _ in 0..<(change == .twice ? 2 : 1) {
+    let next = current.changeMailboxes()
+    outbox.pause()
+    outbox = try session.outbox { DraftRepository(next) }
+    current = next
+    await outbox.resume()
+  }
+  #expect(outbox !== first)
+  let shown = try #require(try await outbox.list(profile: "personal").first)
+  #expect(shown.state == .sending && current.checks == 0)
+  await #expect(throws: DraftFailure.unavailable) {
+    try await outbox.retry(shown, profile: "personal", acknowledgingUnknown: true)
+  }
+  // An app that quit has no answer to wait for.
+  #expect(try await vault.reopenedStore().run()?.state == .unknown)
+
+  if change == .whilePaused { outbox.pause() }
+  answer.finish()
+  await sending.value
+  if change == .whilePaused {
+    #expect(try await outbox.list(profile: "personal") == [shown])
+    await outbox.resume()
+  }
+  func waitFor(_ state: OutboxEntry.State?) async throws {
+    try await waitUntil {
+      try await outbox.list(profile: "personal").first?.state == state
+    }
+  }
+  switch late {
+  case .sent: try await waitFor(nil)
+  case .accepted:
+    try await waitUntil { current.appended == [entry.message] }
+    // The fixture loses the append's reply. The next pass finds the copy.
+    await outbox.finishPass()
+    await outbox.resume()
+    try await waitFor(nil)
+  case .notSent:
+    // Nothing left the device, so the replacement sends the message.
+    try await waitFor(.queued)
+    await outbox.resume()
+    try await waitFor(nil)
+  case .refused: try await waitFor(.failed)
+  case .unknown: try await waitFor(.unknown)
+  }
+  await outbox.finishPass()
+  #expect(vault.submissions == [entry.message])
+  #expect(current.submissions == (late == .notSent ? [entry.message] : []))
+  let isSent = [.sent, .accepted, .notSent].contains(late)
+  #expect(try await outbox.repository.read().document.sent.map(\.id) == (isSent ? [entry.id] : []))
+  if late != .accepted { #expect(current.checks == (late == .unknown ? 1 : 0)) }
+}
+
+// The replacement can read the Outbox just before the message is stored as sending, and get the
+// answer before that read returns.
+@Test(.hangLimit) @MainActor func anAnswerDuringTheReplacementsReadIsStored() async throws {
+  let vault = DeliveryFixture()
+  let entry = try await vault.admit()
+  let session = syntheticSession()
+  let next = vault.reopenedStore()
+  let (submitted, submit) = AsyncStream.makeStream(of: Void.self)
+  let (answered, answer) = AsyncStream.makeStream(of: Void.self)
+  defer { answer.finish() }
+  vault.duringSubmit = {
+    submit.finish()
+    for await _ in answered {}
+  }
+  let first = try session.outbox { DraftRepository(vault) }
+  let sending = Task { await first.resume() }
+  for await _ in submitted {}
+  let stored = vault.changeMailboxes()
+  first.pause()
+  let outbox = try session.outbox { DraftRepository(next) }
+  defer { outbox.pause() }
+  next.beforeRead = {
+    (next.revision, next.document) = (stored.revision, stored.document)
+    answer.finish()
+    await sending.value
+  }
+  await outbox.resume()
+  await outbox.resume()
+  #expect(try await outbox.list(profile: "personal").isEmpty)
+  #expect(vault.submissions == [entry.message])
+  #expect(next.submissions.isEmpty && next.claims.isEmpty && next.checks == 0)
 }
 
 @Test(.hangLimit) @MainActor func backgroundDeliveryOutlastsAFailedOutboxRead()
