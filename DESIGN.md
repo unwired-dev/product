@@ -1254,13 +1254,26 @@ decides for what cannot be customized in a provided control:
   Swift client uses the system's segmented control, which is 32pt high, in a
   44pt row. Its right edge follows the result rows at x386, where the frames
   draw it to x390.
+- **Recent Searches swipe action:** SwiftUI's `swipeActions` draws Remove as a capsule 68pt wide and
+  36pt high in a 44pt row, and dims the row while it is open. The iPhone (3711:5053 and 3711:5290)
+  and iPad (3700:10972 and 3700:11393) frames draw a 44pt circle and leave the row's text as it is.
+  The action ignores `buttonBorderShape` and `controlSize`
+  ([#4891](https://github.com/unwired-dev/product/issues/4891)).
+- **Recent Searches context menu:** the system places and draws the menu. It dims the screen without
+  the blur of the iPhone (3711:5570 and 3711:5786) and iPad (3700:11247 and 3700:11664) frames,
+  draws the lifted row at 1/1.1 of its width, and puts the menu 16pt (iPhone) or 20pt (iPad) below it with the
+  symbol before **Remove**, where the frames draw it 10pt below with the symbol after the word.
+  The symbol is the frames' `status/destructive`, but the system draws the word #F43034 in Light
+  and #FF6164 in Dark, for #D70015 and #FF6961, whatever tint it gets
+  ([#4891](https://github.com/unwired-dev/product/issues/4891)).
 - **Swift search progress:** the iPhone (1587:580307 and 1587:580405) and iPad (1597:34025 and
   1597:34239) frames draw a spinner with even `text/secondary` spokes above **Searching…**, 16pt
   on iPhone and 20pt on iPad. The app uses the system's `ProgressView` with that tint. It is 20pt
   on both, and its spokes fade as it spins.
-- **System glass on iPhone and iPad:** toasts, iPad's toolbar buttons, the composer's Close,
-  iPad's Refresh, menus and popovers, such as Message Zoom, keep the system's own
-  glass, which Dark draws lighter than the frames' `surface/panel`. Glass the app draws itself takes `material/glass-tint`.
+- **System glass on iPhone and iPad:** toasts, iPad's toolbar buttons, iPad's Refresh, menus and
+  popovers, such as Message Zoom, keep the system's own
+  glass, which Dark draws lighter than the frames' `surface/panel`. Glass the app draws itself, such as
+  the composer's Close, takes `material/glass-tint`.
 - **Swift top bars on iPhone:** their buttons take `material/glass-tint` too
   ([#4888](https://github.com/unwired-dev/product/issues/4888)). No API tints the glass of the
   system's Back, which also carries the swipe back, so a background image shades it to the same
@@ -1277,16 +1290,19 @@ decides for what cannot be customized in a provided control:
 - **Swift Inbox title on iPhone:** the system's navigation bar centres the title and its subtitle
   at y84, level with its own buttons, where the frames (39:36, 41:1028) centre them at y87. Both
   lines sit 3pt higher than the frames ([#4695](https://github.com/unwired-dev/product/issues/4695)).
-- **Swift reader toolbar on iPhone and iPad:** the system sets its place, the space between its
+- **Swift reader toolbar on iPad:** the system sets its place, the space between its
   buttons and the size of their symbols; `font`, `imageScale` and extra safe area change none of
   them. On iPad (70:10332, 70:10711) its centre is at y54, where the frames draw it at y68. Its
   first group is 163 × 44pt from x744 for 125 × 42pt from x798, so Move to… is centred at x881 for
-  x900. On iPhone (2758:445, 2758:513) its centre is at y822 for y812, and its group is 224 × 48pt
-  from x28 for 188 × 52pt from x16, so Move to… is centred at x113 for x110. The folder symbol is
-  24 × 20pt on both, for 19 × 15pt on iPad and 20 × 16pt on iPhone. The glass draws the
+  x900. The folder symbol is 24 × 20pt for 19 × 15pt. The glass draws the
   `text/primary` tint as about #323232 in Light and #E4E4E4 in Dark. A color set on the symbol
   itself comes closer (#252525, #E2E2E2), but then the system no longer dims a disabled button.
   The system's bar stays, as decided in [#4655](https://github.com/unwired-dev/product/issues/4655).
+- **Swift reader toolbar on a compact-width iPhone:** the system sets the bar's place, and the app
+  draws its buttons and their `material/glass-tint` glass, so it matches the Inbox's bottom bar
+  ([#4885](https://github.com/unwired-dev/product/issues/4885)). Its centre is at y822, where the
+  frames (2758:445, 2758:513) draw it at y812. Its group is 224 × 48pt from x28 for 188 × 52pt from
+  x16, because it also holds More, and New Message is 48pt wide for 52pt.
 - **Swift iPad More menu:** it opens over More, 224pt wide with 38pt rows, where the frames
   (2551:25951, 2551:26721) hang it below at 290pt with 32pt rows. The system's place and size stay
   too ([#4655](https://github.com/unwired-dev/product/issues/4655)). It leaves out Move to… and its

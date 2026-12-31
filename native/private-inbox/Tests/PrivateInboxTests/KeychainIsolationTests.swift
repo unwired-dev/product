@@ -71,12 +71,13 @@ final class RecordingKeychain: DeviceKeychain.Store {
 }
 
 extension PrivateInboxTests {
-  // A Sign in with Apple relaunch verifies no sign-in, and its token expires without renewal.
-  // Neither may count as a failure.
-  @Test @MainActor func notificationRulesAreOffWithoutACurrentSignIn() async throws {
+  // A Google sign-in expires while the app waits in memory, and a Sign in with Apple relaunch
+  // verifies none. The device credential reads the rules in both, so neither turns alerts off.
+  @Test @MainActor func notificationRulesNeedNoCurrentSignIn() async throws {
     let google = SyntheticGoogleRegistrationProvider()
     google.scopes = [RegistrationStore.gmailScope]
-    let store = SyntheticProductSyncBackend().store(
+    let backend = SyntheticProductSyncBackend()
+    let store = backend.store(
       keys: DeviceKeychain(
         service: "dev.unwired.rules.tests.\(UUID().uuidString)", items: .init(RecordingKeychain())),
       google: google)
@@ -87,18 +88,30 @@ extension PrivateInboxTests {
     let epoch = try #require(mailbox.epoch)
     let generation = store.mailboxGeneration(mailbox.id).uuidString
     let drafts = try SessionVault(store).drafts(account: account)
-    #expect(store.hasCurrentSession)
+    func enabled() async throws -> Bool {
+      try await drafts.notificationRules(
+        connection: mailbox.id, epoch: epoch, generation: generation, profile: "default"
+      ).enabled
+    }
+    // Keys that aren't published yet leave the alert off, which isn't a failure.
+    var vault = try #require(try store.loadVault(account))
+    vault.published = false
+    try store.saveVault(vault)
+    #expect(try await !enabled())
+    vault.published = true
+    try store.saveVault(vault)
+    // Rules that can't be read are a failure, not a mailbox that is off.
+    backend.offline = true
     store.session?.tokenExpiresAt = Date().timeIntervalSince1970 - 1
     #expect(!store.hasCurrentSession)
+    await #expect(throws: RegistrationError.unavailable) { try await enabled() }
     store.session = nil
-    #expect(!store.hasCurrentSession)
-
-    let rules = try await drafts.notificationRules(
-      connection: mailbox.id, epoch: epoch, generation: generation, profile: "default")
-    #expect(!rules.enabled)
-    // Settings still says that it cannot read the choice.
+    await #expect(throws: RegistrationError.unavailable) { try await enabled() }
+    backend.offline = false
+    #expect(try await !enabled())
+    // Settings still needs a sign-in.
     await #expect(throws: RegistrationError.unavailable) {
-      _ = try await drafts.notificationChoice(
+      try await drafts.notificationChoice(
         connection: mailbox.id, epoch: epoch, generation: generation, profile: "default",
         change: nil)
     }

@@ -244,6 +244,17 @@ import Foundation
         try beforeGet?()
         return records[product.productAccountId]?[identifier]
       },
+      getForNotification: { [self] product, identifier in
+        try trusted(product)
+        let kinds = [
+          "mailbox", "mailbox-notifications", "mailbox-profile", "profile-inbox-preferences",
+        ]
+        guard kinds.contains(where: { identifier.hasPrefix($0 + ".") }) else {
+          throw RegistrationError.unavailable
+        }
+        try beforeGet?()
+        return records[product.productAccountId]?[identifier]
+      },
       getAll: { [self] _, product, identifiers in
         try beforeGet?()
         try trusted(product)

@@ -544,6 +544,8 @@ import Observation
 
   /// Counts selections, including clearing one, so a pending reveal yields to newer navigation.
   @ObservationIgnored private(set) var selections = 0
+  /// Counts only the messages opened.
+  @ObservationIgnored var openings = 0
 
   func step(to id: MailboxProjection.ID) {
     guard let ids = nearest(to: id) else { return }
@@ -616,6 +618,7 @@ import Observation
       opening = nil
       return
     }
+    openings += 1
     // Trying the reader again keeps its opening, which may have marked the message already.
     if opening?.id != id { open(id) }
     let message = again ? open! : ThreadMessage(row, in: self)
@@ -1088,7 +1091,7 @@ import Observation
     }
   }
 
-  private func endOpening() {
+  func endOpening() {
     opening?.task?.cancel()
     opening?.ended = true
   }

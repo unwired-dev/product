@@ -150,7 +150,10 @@ extension IMAPState {
     // Only Sent keeps these.
     message.recipients = nil
     message.sentAt = nil
-    if id != nil { arrivals?.removeAll { $0.id == id } }
+    if let id {
+      arrivals?.removeAll { $0.id == id }
+      relocations?.removeAll { $0.from == id }
+    }
     arrivals = (arrivals ?? []) + [.init(folder: folder, message: message, id: id)]
   }
 

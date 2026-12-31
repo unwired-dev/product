@@ -22,6 +22,7 @@
         didSet {
           guard runtime !== oldValue else { return }
           pins = nil
+          recents = nil
           replacements += 1
           scenes.retire(for: runtime?.drafts)
           runtime?.outgoingChanged = { [scenes] in scenes.outgoingChanged() }
@@ -60,6 +61,7 @@
       private(set) var storage: StorageModel?
       private var storageAccount: MailboxScope.Account?
       private var pins: MobilePins?
+      private var recents: RecentSearches?
       private(set) var revision = 0
       private var waiting: [String: MailDestination] = [:]
 
@@ -155,6 +157,18 @@
         return opened
       }
 
+      func recents(for account: MailboxScope.Account, using adapter: AppleSession) throws
+        -> RecentSearches
+      {
+        guard let runtime, account == runtime.workers.first?.scope.account else {
+          throw SessionFailure.unavailable
+        }
+        if let recents { return recents }
+        let opened = RecentSearches(store: try adapter.collections(account: account))
+        recents = opened
+        return opened
+      }
+
       func enqueue(_ destination: MailDestination, for scene: UIScene?) {
         waiting[scene?.session.persistentIdentifier ?? ""] = destination
         revision += 1
@@ -245,6 +259,15 @@
       private static let store = ScenarioDrafts()
       private static let drafts = DraftRepository(store)
       private static let pins = MobilePins()
+      private static let recents = RecentSearches(
+        mode == "search"
+          ? [
+            "personal": [
+              "lisbon", "lisbon ferry", "Jonas Weber", "boarding pass", "invoice october",
+              "terrace alfama", "vinohrady flat handover date", "is:unread", "parking permit",
+              "Mum birthday dinner", "car insurance renewal", "subject:receipt",
+            ]
+          ] : [:])
       private static let scenes = MobileScenes()
       /// Sends the messages of the `outbox` and `unsubscribe` fixtures. The others cannot send.
       private static var runtime: RefreshCoordinator?
@@ -528,6 +551,7 @@
             preferences: PreferenceStore(adapter, account: first.scope.account),
             writing: session.writingSettings(for: active.account, adapter: adapter),
             pins: try installation.pins(for: first.scope.account, using: adapter),
+            recents: try installation.recents(for: first.scope.account, using: adapter),
             savePDF: saveMessagePDF, transfer: { AppleRemoteImages() }, replacing: previous)
           next.authorize = authorize
           next.updateDefaults(
@@ -546,7 +570,8 @@
             guard !mailboxes.isEmpty else { throw MailboxFailure.unavailable }
             let next = MobileScene(
               connections: mailboxes, drafts: Self.drafts, outbox: Self.runtime?.outbox,
-              catalog: catalog, writing: sampleWriting, pins: Self.pins, settings: true,
+              catalog: catalog, writing: sampleWriting, pins: Self.pins, recents: Self.recents,
+              settings: true,
               savePDF: saveMessagePDF, transfer: { OfflineImages() })
             Self.scenes.insert(next)
             scene = next

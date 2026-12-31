@@ -1607,12 +1607,43 @@ func sessionConfirmationWithoutListIDStaysWithTheMessage(header: String) async t
       Issue.record("Asked twice"); return true
     } == .sent)
   #expect(vault.submissions.count + vault.clicks.count == 1 && vault.requestsDocument == nil)
+  // A mailbox change replaces the Outbox within the session.
+  let next = vault.reopen()
+  next.keepAnswers(of: outbox)
+  #expect(try await next.unsubscribe(reader) { _, _ in false } == .sent)
   #expect(try await vault.reopen().unsubscribe(reader) { _, _ in false } == .cancelled)
   await letters.newerMessage()
   #expect(try await outbox.unsubscribe(letters.open()) { _, _ in false } == .cancelled)
   vault.epoch = "replacement"
   let replacement = try await Letters(header: header, listID: "invalid", epoch: vault.epoch).open()
   #expect(try await outbox.unsubscribe(replacement) { _, _ in false } == .cancelled)
+}
+
+// A mailbox change replaces the Outbox before the first request has its answer.
+@Test @MainActor func aReplacedOutboxStillGuardsAnUnansweredRequest() async throws {
+  let vault = DeliveryFixture()
+  let outbox = vault.reopen(), next = vault.reopen()
+  let click = try await Letters(header: "<https://list.example/leave>", listID: nil).open()
+  vault.duringClick = {
+    next.keepAnswers(of: outbox)
+    await #expect(throws: DraftFailure.busy) {
+      _ = try await next.unsubscribe(click) { _, _ in true }
+    }
+  }
+  #expect(try await outbox.unsubscribe(click) { _, _ in true } == .sent)
+  #expect(try await next.unsubscribe(click) { _, _ in true } == .sent)
+  #expect(vault.clicks.count == 1)
+
+  let letters = Letters(calendar: invitation)
+  let reader = try await letters.open()
+  vault.duringSubmit = {
+    await #expect(throws: DraftFailure.busy) {
+      let record = try #require(try await letters.invitationHistory().1.first)
+      _ = try await next.respond(.accepted, to: letters.open(), again: record)
+    }
+  }
+  _ = try await outbox.respond(.accepted, to: reader)
+  #expect(vault.duringSubmit == nil && vault.submissions.count == 1)
 }
 
 @Test @MainActor func pendingEmailWinsDuringOneClickConfirmation() async throws {

@@ -59,6 +59,11 @@ nonisolated `async` function runs on its caller's actor
 `PrivateInbox` included, is nonisolated by default. Before you move code
 between targets or act on a concurrency error, check which default applies.
 
+A closure passed in a property's initial value, `lazy` ones included, can lose
+the main actor even in a `@MainActor` type, without a compiler error. Build the
+value in a method. A package API that takes a closure for main-actor state
+marks the closure's type `@MainActor`.
+
 Fix a concurrency error at its cause. Make shared data `Sendable` with value
 types and `let`, run the work on the isolation that owns the state, or pass
 values rather than references.
