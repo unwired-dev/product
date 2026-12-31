@@ -630,7 +630,8 @@
       "checkSent": "Check Sent before trying again.",
       "signIn": "To review them in the Outbox first, sign in to {{address}} again.",
       "discarded": "Its messages may already be gone from the Outbox.",
-      "unchecked": "This {{device}} couldn’t check the Outbox for messages from {{address}}, so nothing was removed. Try again."
+      "unchecked": "This {{device}} couldn’t check the Outbox for messages from {{address}}, so nothing was removed. Try again.",
+      "pending": "A removed mailbox is still being removed from this device or your other devices."
     },
     "removing": "Removing…",
     "removeFailed": "Couldn’t remove {{address}}. It is still connected here and on your other devices. Try again.",

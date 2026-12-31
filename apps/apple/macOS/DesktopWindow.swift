@@ -355,7 +355,7 @@ import SwiftUI
 
   var blocked: Bool {
     closed || working || composer?.busy == true || composer?.question == true
-      || shortcuts || window.attachedSheet != nil || printing != nil
+      || shortcuts || window.attachedSheet != nil || printing != nil || removing != nil
   }
 
   func allows(_ command: MacInbox.Command) -> Bool {

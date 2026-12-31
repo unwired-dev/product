@@ -1529,6 +1529,11 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
       .init(
         id: gmail.id, connection: gmail.draft.connection, address: "from@example.org",
         messageId: "removed@example.org"), for: gmail.id)
+    // It may be the message that a newer version is sending.
+    try $0.setCleanup(
+      .init(
+        id: "opaque", connection: gmail.draft.connection, address: "from@example.org",
+        messageId: "opaque@example.org"), for: "opaque")
     // A newer version's message, which this one cannot read.
     var rows = try #require($0.delivery["outbox"] as? [[String: Any]])
     var opaque = try #require(rows.first { $0["id"] as? String == gmail.id.rawValue })
@@ -1547,6 +1552,14 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
   _ = try await repository.update {
     try $0.discardDeliveries(of: gmail.draft.connection, unsent.messages)
   }
+  // The provider refuses at first, which keeps what a later attempt needs.
+  vault.provider = .microsoft
+  vault.discarded = false
+  try await repository.outbox().cleanPrepared(of: gmail.draft.connection)
+  #expect(vault.discards == ["removed@example.org"])
+  #expect(try await repository.read().document.abandoned.map(\.id) == [gmail.id])
+  vault.discarded = true
+  try await repository.outbox().cleanPrepared(of: gmail.draft.connection)
 
   let document = try await repository.read().document
   #expect(try document.entries.map(\.id) == [other.id])

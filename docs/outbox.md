@@ -286,7 +286,11 @@ it.
 - A message whose mailbox is no longer connected, as after its removal, names no
   provider: it asks to check the Sent folder of the mailbox it was sent from.
   Removing a mailbox in the Swift clients [asks first](gmail-inbox.md#gmail-mailboxes)
-  and then discards its messages. Their delivery claims stay with the backend.
+  and then discards its messages. Their delivery claims stay with the backend. Before
+  the mailbox's access goes, it tries once to delete the Outlook drafts of messages
+  that were certainly not sent. When that fails, the mailbox is still removed, and
+  this device keeps each draft's ID and address, encrypted, to delete it once the
+  mailbox is connected again.
 - **Edit** on an unknown message first warns that Gmail may already have sent it,
   and asks to check Sent in Gmail, only in the window where it was pressed.
   **Edit Anyway** returns it to the Drafts; sending it again is the person's

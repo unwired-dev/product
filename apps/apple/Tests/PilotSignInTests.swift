@@ -120,6 +120,25 @@ final class PilotSignInTests: XCTestCase {
     attach("remove-review")
   }
 
+  /// A removal that could not finish offline, or left saved mail, stays visible with its retry.
+  @MainActor func testAnUnfinishedRemovalSaysSo() {
+    let app = XCUIApplication()
+    app.launchArguments = [
+      "-AppleLanguages", "(en)", "-interfaceLanguage", "en", "-MobileFixture", "removal-pending",
+    ]
+    app.launch()
+    defer { app.terminate() }
+
+    let accounts = app.descendants(matching: .any)["Email Accounts"].firstMatch
+    XCTAssertTrue(accounts.waitForExistence(timeout: 30))
+    accounts.tap()
+    let notice = app.staticTexts[
+      "A removed mailbox is still being removed from this device or your other devices."]
+    XCTAssertTrue(notice.waitForExistence(timeout: 10))
+    XCTAssertTrue(app.buttons["Try Again"].isHittable)
+    attach("removal-pending")
+  }
+
   @MainActor private func attach(_ name: String) {
     let capture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
     capture.name = name

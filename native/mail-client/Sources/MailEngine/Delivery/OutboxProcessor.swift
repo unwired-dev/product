@@ -582,10 +582,22 @@ import MailDomain
     }
   }
 
-  private func cleanPrepared(permitted: @escaping @MainActor () -> Bool) async throws {
-    for intent in try await repository.read().document.abandoned {
+  /// Deletes the provider drafts of a mailbox's discarded messages, which only its access allows.
+  /// One that stays is deleted once the mailbox is connected again.
+  func cleanPrepared(of connection: MailboxScope.Connection.ID) async {
+    try? await cleanPrepared(of: connection) { [self] in isCurrent }
+  }
+
+  private func cleanPrepared(
+    of connection: MailboxScope.Connection.ID? = nil,
+    permitted: @escaping @MainActor () -> Bool
+  ) async throws {
+    for intent in try await repository.read().document.abandoned
+    where connection == nil || intent.connection == connection {
       guard permitted() else { return }
-      if let date = retryAt[intent.id], date > now() {
+      // Nothing can delete the draft of a removed mailbox.
+      guard try vault.sender(intent.connection) != nil else { continue }
+      if connection == nil, let date = retryAt[intent.id], date > now() {
         schedule(at: date)
         continue
       }

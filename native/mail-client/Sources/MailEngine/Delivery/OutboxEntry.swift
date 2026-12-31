@@ -162,8 +162,8 @@ extension DraftDocument {
   }
 
   /// Forgets the `reviewed` messages of a mailbox that is being removed, and keeps those that are
-  /// new or changed since. Their provider drafts are not deleted, because that needs the mailbox's
-  /// access.
+  /// new or changed since. The provider draft of one that was certainly not sent becomes
+  /// `abandoned`. Another's may be the message itself, so it is left alone.
   mutating func discardDeliveries(
     of connection: MailboxScope.Connection.ID, _ reviewed: [UnsentMail.Message]
   ) throws {
@@ -171,9 +171,9 @@ extension DraftDocument {
     let discarded = Set(unsent.filter { reviewed.contains($0.message) }.map(\.id))
     let kept = try rows.filter { !discarded.contains($0["id"] as? String ?? "") }
     delivery["outbox"] = kept.isEmpty ? nil : kept
-    let remaining = Set(unsent.map(\.id)).subtracting(discarded)
+    let uncertain = Set(unsent.filter { $0.message.outcome != .waiting }.map(\.id))
     for intent in try cleanup
-    where intent.connection == connection && !remaining.contains(intent.id.rawValue) {
+    where discarded.intersection(uncertain).contains(intent.id.rawValue) {
       try setCleanup(nil, for: intent.id)
     }
   }

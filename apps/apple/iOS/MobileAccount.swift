@@ -692,13 +692,18 @@
 
     // Restoration and renewal update mailbox access and sign-in providers. That must not close
     // a page, hide its failure or refuse a command.
-    private func sameAccount(_ before: SessionState?, _ now: SessionState?) -> Bool {
+    // Another device may have removed the mailbox that `removing` names, which finishes the same way.
+    private func sameAccount(
+      _ before: SessionState?, _ now: SessionState?,
+      removing: MailboxScope.Connection.ID? = nil
+    ) -> Bool {
       guard case .account(let before) = before, case .account(let now) = now else {
         return before == now
       }
       return before.account == now.account && before.pendingDevice == now.pendingDevice
         && before.setupReason == now.setupReason
-        && before.mailboxes.map(\.id) == now.mailboxes.map(\.id)
+        && before.mailboxes.map(\.id).filter { $0 != removing }
+          == now.mailboxes.map(\.id).filter { $0 != removing }
     }
 
     private func imapSheet(_ provider: Provider) -> some View {
@@ -956,7 +961,7 @@
         }
         let mailboxes: [SessionMailbox] =
           switch mode {
-          case "settings":
+          case "settings", "removal-pending":
             [
               .init(id: "gmail", consent: .gmail, access: .verified),
               .init(id: "icloud", consent: nil, access: .verified),
@@ -976,7 +981,8 @@
         let provider: ProductProvider = pending ? .google : .apple
         let account = AccountSession(
           id: "pilot", provider: provider, providers: [.apple, .google],
-          pendingDevice: pending, mailboxes: mailboxes, setupReason: nil)
+          pendingDevice: pending, mailboxes: mailboxes,
+          mailboxRemovalPending: mode == "removal-pending", setupReason: nil)
         return MobileAccount(
           state: mode == "signin" ? .signedOut(nil) : .account(account),
           firstMailbox: { _ in }, retry: retry)
@@ -2213,9 +2219,11 @@
     }
 
     private func remove(_ removal: MailboxRemoval, _ account: AccountSession) {
-      perform({
-        try await $0.removeMailbox(removal.id, discarding: removal.unsent, for: account.account)
-      }) { result in
+      perform(
+        {
+          try await $0.removeMailbox(removal.id, discarding: removal.unsent, for: account.account)
+        }, removing: removal.id
+      ) { result in
         guard case .failure(let error) = result else { return true }
         removalFailure = removal.failure(error)
         // Its messages changed while the question was open.
@@ -2310,7 +2318,22 @@
         isPresented: Binding(
           get: { removalFailure != nil }, set: { if !$0 { removalFailure = nil } })
       ) {}
+      if account.mailboxRemovalPending {
+        group {
+          Text(text("mailboxes.removal.pending")).foregroundStyle(colors.warning)
+            .settingsRow(regular: regular)
+          Divider()
+          finishRemoval(account).foregroundStyle(colors.ink).settingsRow(regular: regular)
+        }
+      }
       if let scene { Observed { sendingSettings(scene, account) } }
+    }
+
+    private func finishRemoval(_ account: AccountSession) -> some View {
+      Button(text("common.retry")) {
+        // The notice stays until the removal has finished.
+        perform({ try await $0.synchronize(for: account.account) }) { _ in false }
+      }
     }
 
     @ViewBuilder private func sendingSettings(_ scene: MobileScene, _ account: AccountSession)
@@ -2431,6 +2454,11 @@
           let key = "registration.mailboxNeeded." + reason
           let detail = text(key, ["provider": text("providers." + account.provider.rawValue)])
           Text(detail == key ? text("registration.setupFailed") : detail).font(.callout)
+        }
+        // The last mailbox leaves no Email Accounts page to say it.
+        if first && account.mailboxRemovalPending {
+          Text(text("mailboxes.removal.pending")).font(.callout).foregroundStyle(colors.warning)
+          finishRemoval(account).frame(minHeight: 44)
         }
         VStack(spacing: 0) {
           provider(.gmail)
@@ -2628,6 +2656,7 @@
 
     private func perform(
       _ operation: @escaping (SessionCoordinator) async throws -> SessionState,
+      removing: MailboxScope.Connection.ID? = nil,
       settled: ((Result<SessionState, any Error>) -> Bool)? = nil,
       unreadable: (() -> Void)? = nil
     ) {
@@ -2640,7 +2669,7 @@
           do {
             let result = try await session.perform(in: window) { coordinator in
               // Another window may have changed accounts while restoration was finishing.
-              guard sameAccount(try session.adapter?.state(), state) else {
+              guard sameAccount(try session.adapter?.state(), state, removing: removing) else {
                 throw SessionFailure.invalidIdentity
               }
               return try await operation(coordinator)

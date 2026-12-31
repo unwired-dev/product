@@ -778,6 +778,19 @@ private struct DesktopSettings: View {
                     host.removing == account.id, label: catalog.text("mailboxes.removing"))
               }.frame(minHeight: 52)
             }
+            #if REGISTRATION
+              if case .inbox(let account) = MacRuntime.shared.registration,
+                account.mailboxRemovalPending
+              {
+                HStack(spacing: 10) {
+                  Text(catalog.text("mailboxes.removal.pending")).foregroundStyle(colors.warning)
+                  Spacer(minLength: 0)
+                  Button(catalog.text("common.retry")) { host.finishRemoval(of: account.account) }
+                    .buttonStyle(SetupButton(inSheet: true))
+                    .disabled(host.registering || signIn.signingIn != nil)
+                }.frame(minHeight: 52)
+              }
+            #endif
           }
         }
       }

@@ -69,6 +69,22 @@ extension DesktopWindow {
     }
   }
 
+  #if REGISTRATION
+    /// Tries the rest of an earlier removal again. Settings says so until it has finished.
+    func finishRemoval(of account: MailboxScope.Account) {
+      guard !blocked, !registering else { return }
+      registering = true
+      Task {
+        defer { registering = false }
+        do {
+          _ = try await ApplicationSession.shared.perform(in: window) {
+            try await $0.synchronize(for: account)
+          }
+        } catch { ApplicationSession.shared.reporting.record(error) }
+      }
+    }
+  #endif
+
   private func explainRemoval(_ failure: String) async {
     guard !closed, window.attachedSheet == nil else { return }
     let failed = NSAlert()

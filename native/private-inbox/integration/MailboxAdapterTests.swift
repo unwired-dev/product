@@ -1286,15 +1286,17 @@ extension PrivateInboxTests {
   defer { runtime.retire() }
   #expect(await runtime.handleWake(.foreground) == .synchronized)
   #expect(saved(removed) && saved(kept))
-  func send(_ id: MailboxScope.Connection.ID, from address: String) async throws {
+  func send(
+    _ id: MailboxScope.Connection.ID, from address: String, in runtime: RefreshCoordinator
+  ) async throws {
     var draft = Draft(connection: id, from: address, updatedAt: 1)
     draft.to = try JSONDecoder().decode(
       [Draft.Recipient].self, from: Data(#"[{"address":"to@example.invalid"}]"#.utf8))
     let revision = try await runtime.drafts.create(draft, profile: "default")
     _ = try await runtime.outbox.admit(revision, profile: "default")
   }
-  try await send(removed, from: "alex@example.invalid")
-  try await send(kept, from: "sam@example.invalid")
+  try await send(removed, from: "alex@example.invalid", in: runtime)
+  try await send(kept, from: "sam@example.invalid", in: runtime)
   _ = try await runtime.drafts.create(
     Draft(connection: removed, from: "alex@example.invalid", updatedAt: 2), profile: "default")
   let reviewed = try await session.unsent(removed, for: account)
@@ -1325,7 +1327,7 @@ extension PrivateInboxTests {
     Issue.record("Missing account")
     return
   }
-  #expect(after.mailboxes.map(\.id) == [kept])
+  #expect(after.mailboxes.map(\.id) == [kept] && after.mailboxRemovalPending)
   #expect(!saved(removed) && saved(kept))
   let registration = try #require(try store.keys.read("registration"))
   let record = String(decoding: registration, as: UTF8.self)
@@ -1343,7 +1345,11 @@ extension PrivateInboxTests {
     try await session.removeMailbox(removed, discarding: reviewed, for: account) == .account(after))
 
   fixture.backend.offline = false
-  _ = try await session.synchronize(for: account)
+  guard case .account(let settled) = try await session.synchronize(for: account) else {
+    Issue.record("Missing account")
+    return
+  }
+  #expect(!settled.mailboxRemovalPending)
   #expect(try store.saved().mailboxRemovals == nil)
   #expect(try mailboxes() == [kept])
   let next = try deliveryRuntime(
@@ -1356,7 +1362,11 @@ extension PrivateInboxTests {
   // Another device's removal arrives while the question is open. Confirming still discards.
   try await connect("kim")
   let elsewhere = try #require(try mailboxes().first { $0 != kept })
-  try await send(elsewhere, from: "kim@example.invalid")
+  let added = try deliveryRuntime(
+    adapter, session, adapter.mailbox(account: account, connection: elsewhere, profile: "default"),
+    replacing: next)
+  defer { added.retire() }
+  try await send(elsewhere, from: "kim@example.invalid", in: added)
   let open = try await session.unsent(elsewhere, for: account)
   try await store.purgeMailbox(elsewhere.rawValue)
   #expect(try await session.unsent(elsewhere, for: account) == open && open.messages.count == 1)

@@ -2156,6 +2156,8 @@ consent actions. **Remove…** [removes a mailbox](../gmail-inbox.md#gmail-mailb
 discards its Outbox messages, removes it from the vault, then synchronizes when it can. It changes
 nothing when those messages are not the ones that the person was told of, and the app asks again.
 When another device removed the mailbox meanwhile, it discards only the messages the person was told of.
+Between the two it deletes their Outlook drafts, as [Outbox](../outbox.md) says. `AccountSession.mailboxRemovalPending`
+stays true until the saved mail is deleted and the other devices can learn of the removal.
 [MailboxRemoval](../../native/mail-client/Sources/MailPresentation/MailboxRemoval.swift)
 holds the question that every device asks. The native picker checks the active Profile, mailbox
 incarnation, primary address, access and prior choice before committing

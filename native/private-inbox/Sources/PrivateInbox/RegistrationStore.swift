@@ -297,6 +297,11 @@ struct SavedRegistration: Codable {
 
   var provider: SignInProvider { signInProvider ?? .google }
 
+  /// Whether a removed mailbox still has mail here, or is still listed for the other devices.
+  var mailboxRemovalPending: Bool {
+    !(mailboxRemovals ?? []).isEmpty || !(mailboxCacheRemovals ?? []).isEmpty
+  }
+
   // In the order they were added, which the unified Inbox keeps.
   var connections: [MailboxConnection] {
     get {
@@ -592,8 +597,7 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
         }
         return entry
       },
-      "mailboxRemovalPending": !(saved.mailboxRemovals ?? []).isEmpty
-        || !(saved.mailboxCacheRemovals ?? []).isEmpty,
+      "mailboxRemovalPending": saved.mailboxRemovalPending,
       "session": session != nil,
     ]
     if let email = saved.contactEmail { result["contactEmail"] = email }

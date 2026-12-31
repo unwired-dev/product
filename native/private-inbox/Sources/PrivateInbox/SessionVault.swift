@@ -18,6 +18,7 @@ import Foundation
     public let pending: Bool
     public let mailboxes: [Mailbox]
     public let lastMailboxRemoved: Bool
+    public let mailboxRemovalPending: Bool
     public let setupReason: String?
   }
 
@@ -142,7 +143,8 @@ import Foundation
               cached: store.cacheOnlyMailboxes.contains($0.id))
           },
         // The first grant creates the list. Removing its last connection persists an empty list.
-        lastMailboxRemoved: saved.mailboxes?.isEmpty == true, setupReason: saved.mailboxSetupReason)
+        lastMailboxRemoved: saved.mailboxes?.isEmpty == true,
+        mailboxRemovalPending: saved.mailboxRemovalPending, setupReason: saved.mailboxSetupReason)
     )
   }
 

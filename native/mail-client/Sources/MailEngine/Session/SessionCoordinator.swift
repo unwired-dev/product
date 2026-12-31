@@ -404,7 +404,8 @@ extension IMAPLogin {
   ) async throws -> SessionState {
     // Before the removal, so an interruption leaves a mailbox to remove again and not messages
     // without one. The write needs the installation gate, which the command below holds.
-    _ = try await deliveries(of: account).update {
+    let deliveries = try deliveries(of: account)
+    _ = try await deliveries.update {
       // Another device's removal may have arrived while the person was asked. Settings then offers
       // no second attempt, so what they reviewed goes now and the rest stays.
       let connected = try connects(connection, for: account)
@@ -413,6 +414,7 @@ extension IMAPLogin {
       }
       try $0.discardDeliveries(of: connection, reviewed.messages)
     }
+    try await deliveries.outbox().cleanPrepared(of: connection)
     return try await perform(queued: true) { _ in
       guard try connects(connection, for: account) else { return try vault.state() }
       do { try await vault.removeMailbox(connection) } catch {

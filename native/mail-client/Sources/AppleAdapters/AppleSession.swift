@@ -150,6 +150,7 @@ import PrivateInbox
           id: value.id, provider: product(value.provider),
           providers: Set(value.providers.map(product)), pendingDevice: value.pending,
           mailboxes: mailboxes, lastMailboxRemoved: value.lastMailboxRemoved,
+          mailboxRemovalPending: value.mailboxRemovalPending,
           setupReason: value.setupReason))
     }
   }

@@ -40,12 +40,14 @@ public struct AccountSession: Sendable, Equatable {
   public let pendingDevice: Bool
   public let mailboxes: [SessionMailbox]
   public let lastMailboxRemoved: Bool
+  /// Whether a removed mailbox still has mail on this device, or the other devices still list it.
+  public let mailboxRemovalPending: Bool
   public let setupReason: String?
 
   public init(
     id: String, provider: ProductProvider, providers: Set<ProductProvider>,
     pendingDevice: Bool, mailboxes: [SessionMailbox], lastMailboxRemoved: Bool = false,
-    setupReason: String?
+    mailboxRemovalPending: Bool = false, setupReason: String?
   ) {
     account = .init(id: id)
     self.provider = provider
@@ -53,6 +55,7 @@ public struct AccountSession: Sendable, Equatable {
     self.pendingDevice = pendingDevice
     self.mailboxes = mailboxes
     self.lastMailboxRemoved = lastMailboxRemoved
+    self.mailboxRemovalPending = mailboxRemovalPending
     self.setupReason = setupReason
   }
 }

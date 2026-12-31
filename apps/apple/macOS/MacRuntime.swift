@@ -250,6 +250,7 @@ import Observation
           // A grant publishes the new account before activation creates its workers.
           if UnwiredMac.shared.inboxes.first?.registering == true
             || MailboxSignIn.shared.signingIn != nil
+            || UnwiredMac.shared.windows.contains(where: { $0.removing != nil })
           {
             registration = .opening
           }
