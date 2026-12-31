@@ -32,7 +32,8 @@ struct IMAPState: Codable, Sendable {
     var sentAt: String?
     var draft: Bool?
     var messageID: String?
-    // The server answered that it has no usable Message-ID. Older apps save neither.
+    // Whether the server answered that it has no usable Message-ID. False: it was asked and did not
+    // answer. Older apps save neither.
     var nameless: Bool?
     var thread: String?
     var attachment: Bool?

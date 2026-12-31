@@ -676,6 +676,21 @@ private func imapKeepsTheNewestMailFirstAfterItReadsTheFolderAgain(limit: Int) a
     #expect(await server.ranges.dropFirst(ranges.count) == [5..<6, 2..<3])
   }
 
+  // The window has a message without a Message-ID between two that only history has, or the reverse.
+  @Test(.hangLimit, arguments: [false, true])
+  private func imapReadsNoOtherMessageWithOneThatHasLeft(swapped: Bool) async throws {
+    let gone: [UInt32] = [2, 5, 10, 11], held: [UInt32] = [1, 3, 10, 11]
+    let old = try await savedByReactNative(
+      ["INBOX": [1000], "Archive": swapped ? held : gone], nameless: [3],
+      window: swapped ? gone : held)
+    let server = KeptUIDServer(["INBOX": [1000], "Archive": Set(held)], limit: 500)
+    await server.open(old.document, files: old.files, nameless: [3])
+    try await launch(server)
+    let first = await server.ranges.count
+    for _ in 1...2 { try await launch(server) }
+    #expect(await server.ranges.dropFirst(first) == [5..<6, 2..<3, 5..<6, 2..<3])
+  }
+
   // Each synchronization of the Inbox checks every folder again, which takes more than one step.
   @Test(.hangLimit) private func imapNamesMailBetweenFrequentInboxSynchronizations() async throws {
     let old = try await savedByReactNative(["INBOX": [1000], "Archive": Array(1...20)])
@@ -703,6 +718,29 @@ private func imapKeepsTheNewestMailFirstAfterItReadsTheFolderAgain(limit: Int) a
     try await launch(server)
     let (windows, history, marked) = try await server.rows()
     #expect(marked && history.count == 22 && !(windows + history).contains(where: \.unidentified))
+  }
+
+  // Two steps are what one check of both folders takes.
+  @Test(.hangLimit) private func imapReadsNewMailBetweenSynchronizationsWhenItCannotNameTheOld()
+    async throws
+  {
+    let old = try await savedByReactNative(["INBOX": [1000], "Archive": Array(1...20)])
+    let server = KeptUIDServer(["INBOX": [1000], "Archive": Set(1...20).union([1001])], limit: 500)
+    await server.open(old.document, files: old.files, nameless: [])
+    await server.refuse(below: 1000)
+    let worker = MailboxWorker(mailbox: server, profile: "personal")
+    func synchronize() async throws {
+      for _ in 1...8 {
+        try await worker.refresh(allowBackfill: { false })
+        for _ in 1...2 { try await worker.backfillStep() }
+      }
+    }
+    try await synchronize()
+    #expect(try await server.rows().history.contains { $0.uid == 1001 })
+    // It still asks for the old mail now and then.
+    await server.refuse(below: 0)
+    try await synchronize()
+    #expect(try await !server.rows().history.contains(where: \.unidentified))
   }
 
   // The folder is as large as before and its UIDNEXT is the same, so history does not read it again.

@@ -497,18 +497,17 @@ extension IMAPReader {
     return .read([:])
   }
 
-  /// Asks for the newest unidentified rows, down to one that already has its answer. A row without
-  /// one, as when its message left the folder, can still have a Message-ID. False if the server
-  /// numbered the folder anew.
+  /// Asks for the newest unidentified rows. One without an answer, as when its message left the
+  /// folder, can still have a Message-ID. It is asked for alone from then on, so that no other
+  /// message is read again with it. False if the server numbered the folder anew.
   private func identify(
     _ rows: inout [IMAPState.Message], in folder: String, validity: UInt32,
     skipping skipped: inout Set<String>
   ) async throws -> Bool {
-    let unknown = rows.filter { $0.unidentified && !skipped.contains($0.id) }.map(\.uid)
-    guard let last = unknown.max() else { return true }
-    let answered = rows.filter { !$0.unidentified && $0.left != true && $0.uid < last }
-      .map(\.uid).max()
-    guard let first = unknown.filter({ $0 > answered ?? 0 }).min() else { return true }
+    let unknown = rows.filter { $0.unidentified && !skipped.contains($0.id) }
+    let unasked = unknown.filter { $0.nameless == nil }.map(\.uid)
+    guard let last = unasked.max() ?? unknown.map(\.uid).max() else { return true }
+    let first = unasked.min() ?? last
     let below = last == .max ? last : last + 1
     let data = try await transport.imap(
       .history(folder, above: first, below: below, known: []), session: nil)
@@ -520,7 +519,8 @@ extension IMAPReader {
       if let answer = answers[rows[index].uid] {
         rows[index].messageID = answer.validMessageID
         rows[index].nameless = answer.validMessageID == nil ? true : nil
-      } else if rows[index].uid >= page.below {
+      } else if (max(first, page.below)..<below).contains(rows[index].uid) {
+        rows[index].nameless = false
         skipped.insert(rows[index].id)
       }
     }

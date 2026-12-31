@@ -110,9 +110,9 @@ public actor MailboxWorker {
   // Saved IMAP mail whose missing Message-IDs could not all be read. The next launch asks again.
   private var unidentified = Set<String>()
   // Reading them takes turns with history, also across Inbox synchronizations, which check every
-  // folder again. After a failure it waits for all folders or the next synchronization.
-  private var identifiesNext = false
-  private var identificationFailed = false
+  // folder again. This many history steps come first, twice as many after each failure in a row.
+  private var identificationWait = 1
+  private var identificationFailures = 0
   private var blockedMove: (id: String, token: UUID)?
   private struct RecoveryAttempt {
     let action: Recovery
@@ -1663,7 +1663,6 @@ public actor MailboxWorker {
     if let imap {
       settled.removeAll()
       failedFolders.removeAll()
-      identificationFailed = false
       return try await synchronizeIMAP(imap, folder: "INBOX", started: started)
     }
     if let graph {
@@ -1785,7 +1784,7 @@ public actor MailboxWorker {
           let unread = folders.first { !settled.contains($0.name) }
           // The first history page of a folder also names its window.
           let unnamed =
-            unread == nil || identifiesNext && !identificationFailed
+            unread == nil || identificationWait == 0
             ? folders.first {
               (unread == nil || current.pass($0.name) != nil)
                 && current.unidentified($0.name, skipping: unidentified)
@@ -1803,7 +1802,8 @@ public actor MailboxWorker {
               case .read(let files): step = (files, false)
               case .unchanged:
                 unidentified = skipped
-                identifiesNext = false
+                identificationWait = 1
+                identificationFailures = 0
                 return true
               case .renumbered:
                 // A history read discards what is saved of it.
@@ -1824,8 +1824,8 @@ public actor MailboxWorker {
             where error != .cancelled && unnamed != nil && unread != nil
           {
             // New mail does not wait for it. If the connection failed, so does the next read.
-            identificationFailed = true
-            identifiesNext = false
+            identificationFailures = min(identificationFailures + 1, 20)
+            identificationWait = 1 << identificationFailures
             return true
           }
           try Task.checkCancellation()
@@ -1833,7 +1833,12 @@ public actor MailboxWorker {
           try await commit(current.snapshot(), over: base, files: step.files)
           // Only now, so that a conflict above does not lose the answers for the other rows.
           unidentified = skipped
-          identifiesNext = unnamed == nil
+          if unnamed == nil {
+            identificationWait = max(0, identificationWait - 1)
+          } else {
+            identificationWait = 1
+            identificationFailures = 0
+          }
           if step.settled { settled.insert(folder.name) }
           return true
         }
