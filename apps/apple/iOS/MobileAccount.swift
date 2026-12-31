@@ -2249,6 +2249,8 @@
           // On iPhone an IMAP mailbox, or one that waits for sign-in, has its actions in rows of
           // their own, so the address keeps the row's width.
           let below = !regular && (mailbox.consent == nil || repair)
+          // Beside the button there is no room for a status that asks for nothing.
+          let quietStatus = regular ? !repair : !below && mailbox.access == .verified
           let remove = mailboxAction(
             "settings.remove", label: "mailboxes.remove", address: data.address,
             color: colors.destructive, inRow: !below
@@ -2260,9 +2262,9 @@
             caption(
               // Break a long address after the @ instead of hyphenating its domain.
               data.address.replacing("@", with: "@\u{200B}"),
-              [data.provider, data.profile, regular && !repair ? "" : data.status]
-                .filter { !$0.isEmpty }.joined(separator: " · "), warning: repair)
-            Spacer(minLength: 0)
+              [data.provider, data.profile, quietStatus ? "" : data.status]
+                .filter { !$0.isEmpty }.joined(separator: " · "), warning: repair
+            ).frame(maxWidth: .infinity, alignment: .leading)
             if repair, let provider = mailbox.consent, provider != .microsoft || microsoft {
               quiet(text("mailboxes.signIn")) {
                 perform { try await $0.authorize(provider, connection: mailbox.id) }
@@ -2274,7 +2276,7 @@
             }
             if !below { remove }
           }
-          Divider()
+          colors.separator.frame(height: 1)
           if below {
             if let password {
               enterPassword(password, inRow: false)
@@ -2322,7 +2324,7 @@
         group {
           Text(text("mailboxes.removal.pending")).foregroundStyle(colors.warning)
             .settingsRow(detail: true, regular: regular)
-          Divider()
+          colors.separator.frame(height: 1)
           finishRemoval(account).foregroundStyle(colors.ink).settingsRow(regular: regular)
         }
       }
