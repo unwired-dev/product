@@ -2359,8 +2359,8 @@ Pin edits and share a sync pass. An edit during that pass requests another
 pass, and foreground polling retries offline edits across all Profiles.
 The synthetic pilot keeps
 Pins in memory. On iPhone and iPad the reader's toolbar and Commands open the same
-Move picker, as V does on iPad. The open message's row menu offers it too, while the
-button is enabled. The button is disabled while a Draft is open, or when
+Move picker, as V does on iPad. Where the list shows beside the reader, the open
+message's row menu offers it too, while the button is enabled. The button is disabled while a Draft is open, or when
 the message has no folder or Archive and its mailbox cannot give it to another
 connection. Snooze remains unavailable.
 The pilot has no delivery service or access to personal files.
