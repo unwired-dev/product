@@ -172,13 +172,40 @@ struct Reader<Document: View>: View {
         if let page = steps?.readerNeighbors.older { await model.showOlder(page) }
       }
       .toolbar {
-        ToolbarItem(placement: compact ? .bottomBar : narrow ? .topBarLeading : .topBarTrailing) {
-          archive
+        if !phoneBar {
+          ToolbarItem(placement: compact ? .bottomBar : narrow ? .topBarLeading : .topBarTrailing) {
+            archive
+          }
         }
         if let steps {
           ToolbarItemGroup(placement: .topBarTrailing) { ReaderSteps(scene: steps) }
         }
-        if let mobile {
+        if phoneBar, let mobile {
+          // The system's own glass takes no tint, so the bar draws the Inbox bar's glass. The
+          // negative padding undoes the system's item inset, so both bars share their edges.
+          ToolbarItem(placement: .bottomBar) {
+            HStack(spacing: MailSpacing.s) {
+              archive
+              ReaderMove(scene: mobile)
+              response(mobile)
+              more(mobile)
+            }
+            .menuStyle(.button).buttonStyle(ReaderBarStyle())
+            .padding(.horizontal, MailSpacing.xs)
+            .glassEffect(.regular.tint(colors.glassTint).interactive())
+            .shadow(color: colors.smallGlassShadow, radius: 4, y: 2)
+            .padding(.leading, -MailSpacing.xs)
+          }
+          .sharedBackgroundVisibility(.hidden)
+          ToolbarSpacer(.flexible, placement: .bottomBar)
+          ToolbarItem(placement: .bottomBar) {
+            NewMessage(scene: mobile).buttonStyle(ReaderBarStyle())
+            .glassEffect(.regular.tint(colors.glassTint).interactive(), in: .circle)
+            .shadow(color: colors.smallGlassShadow, radius: 4, y: 2)
+            .padding(.trailing, -MailSpacing.xs)
+          }
+          .sharedBackgroundVisibility(.hidden)
+        } else if let mobile {
           if compact || narrow || UIDevice.current.userInterfaceIdiom == .phone {
             ToolbarItem(
               placement: compact ? .bottomBar : narrow ? .topBarLeading : .topBarTrailing
@@ -191,19 +218,7 @@ struct Reader<Document: View>: View {
               }
             }
             ToolbarItem(placement: compact ? .bottomBar : .topBarTrailing) {
-              if UIDevice.current.userInterfaceIdiom == .phone, let reader = model.presentation {
-                MobileMessageActions(
-                  scene: mobile, reader: reader, fallback: $open.fallback,
-                  showsDelete: true, anchor: actionAnchor)
-              } else {
-                let pin =
-                  UIDevice.current.userInterfaceIdiom == .phone ? ReaderPin(scene: mobile) : nil
-                Menu(catalog.text("message.reply"), systemImage: "arrowshape.turn.up.left") {
-                  ReaderResponses(scene: mobile)
-                  pin
-                }
-                .disabled(!mobile.canRespond && pin == nil)
-              }
+              response(mobile)
             }
           } else {
             if let row = model.selected, !model.readOnly, model.snapshot?.canTrash(row) == true {
@@ -226,23 +241,9 @@ struct Reader<Document: View>: View {
             }
           }
           ToolbarItem(placement: compact ? .bottomBar : .topBarTrailing) {
-            if UIDevice.current.userInterfaceIdiom == .pad, let reader = model.presentation {
-              MobileMessageActions(
-                scene: mobile, reader: reader, fallback: $open.fallback,
-                showsDelete: compact || narrow,
-                anchor: actionAnchor)
-            } else {
-              ReaderMore(
-                scene: mobile, anchor: actionAnchor,
-                formatted: model.body?.rich != nil && !open.fallback
-              ) {
-                if UIDevice.current.userInterfaceIdiom == .pad {
-                  MessagePrintActions(scene: mobile, print: nil, export: nil)
-                }
-              }
-            }
+            more(mobile)
           }
-          if compact && (!mobile.searching || UIDevice.current.userInterfaceIdiom == .phone) {
+          if compact && !mobile.searching {
             ToolbarSpacer(.flexible, placement: .bottomBar)
             ToolbarItem(placement: .bottomBar) { NewMessage(scene: mobile) }
           }
@@ -319,6 +320,42 @@ struct Reader<Document: View>: View {
   }
 
   #if os(iOS)
+    private var phoneBar: Bool { compact && UIDevice.current.userInterfaceIdiom == .phone }
+
+    @ViewBuilder private func response(_ mobile: MobileScene) -> some View {
+      if UIDevice.current.userInterfaceIdiom == .phone, let reader = model.presentation {
+        MobileMessageActions(
+          scene: mobile, reader: reader, fallback: $open.fallback,
+          showsDelete: true, anchor: actionAnchor)
+      } else {
+        let pin =
+          UIDevice.current.userInterfaceIdiom == .phone ? ReaderPin(scene: mobile) : nil
+        Menu(catalog.text("message.reply"), systemImage: "arrowshape.turn.up.left") {
+          ReaderResponses(scene: mobile)
+          pin
+        }
+        .disabled(!mobile.canRespond && pin == nil)
+      }
+    }
+
+    @ViewBuilder private func more(_ mobile: MobileScene) -> some View {
+      if UIDevice.current.userInterfaceIdiom == .pad, let reader = model.presentation {
+        MobileMessageActions(
+          scene: mobile, reader: reader, fallback: $open.fallback,
+          showsDelete: compact || narrow,
+          anchor: actionAnchor)
+      } else {
+        ReaderMore(
+          scene: mobile, anchor: actionAnchor,
+          formatted: model.body?.rich != nil && !open.fallback
+        ) {
+          if UIDevice.current.userInterfaceIdiom == .pad {
+            MessagePrintActions(scene: mobile, print: nil, export: nil)
+          }
+        }
+      }
+    }
+
     @ViewBuilder private var archive: some View {
       if let row = model.selected, model.snapshot?.removed(row) == .trash {
         Button(catalog.text("contextMenu.restore"), systemImage: "tray.and.arrow.down") {
@@ -332,6 +369,21 @@ struct Reader<Document: View>: View {
     }
   #endif
 }
+
+#if os(iOS)
+  private struct ReaderBarStyle: ButtonStyle {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+      configuration.label.labelStyle(.iconOnly).font(.system(size: 19)).imageScale(.medium)
+        .foregroundStyle(MailColors(scheme: scheme).primary)
+        .frame(width: 48, height: 48).contentShape(Rectangle())
+        .opacity(enabled ? configuration.isPressed ? 0.5 : 1 : 0.35)
+        .dynamicTypeSize(.large)
+    }
+  }
+#endif
 
 /// Keeps the message a person reads in place while the messages above it change.
 @Observable final class ReadingPlace {
