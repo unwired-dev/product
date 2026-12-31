@@ -40,7 +40,7 @@ final class PilotInvitationTests: XCTestCase {
   }
 
   /// #1279: a response from an IMAP mailbox waits in the Outbox, on iPhone and iPad.
-  @MainActor func testAResponseCanBeUndoneFromTheCardAndTheOutbox() throws {
+  @MainActor func testAResponseWaitsInTheOutbox() throws {
     continueAfterFailure = false
     let app = XCUIApplication()
     app.launchArguments = [
@@ -70,17 +70,37 @@ final class PilotInvitationTests: XCTestCase {
     undo.tap()
     XCTAssertTrue(app.staticTexts["Not answered yet"].waitForExistence(timeout: 5))
 
+    let view = app.buttons["View in Outbox"], open = app.buttons["Open Invitation"]
+    func status(_ words: String) -> XCUIElement {
+      app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch
+    }
     accept.tap()
-    XCTAssertTrue(app.buttons["View in Outbox"].waitForExistence(timeout: 5))
-    app.buttons["View in Outbox"].tap()
-    let open = app.buttons["Open Invitation"]
+    XCTAssertTrue(view.waitForExistence(timeout: 5))
+    view.tap()
     XCTAssertTrue(open.waitForExistence(timeout: 5))
-    XCTAssertTrue(undo.exists)
     capture("Outbox")
-    open.tap()
+    undo.tap()
+    XCTAssertTrue(open.waitForNonExistence(timeout: 5))
+    // The emptied Outbox gives way to the list, beside the message on iPad.
+    if !accept.waitForExistence(timeout: 3) { message.tap() }
+
     // The mail server takes the response once the time to undo is over.
-    let accepted = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Accepted"))
-    XCTAssertTrue(accepted.firstMatch.waitForExistence(timeout: 20))
+    accept.tap()
+    XCTAssertTrue(view.waitForExistence(timeout: 5))
+    view.tap()
+    open.tap()
+    XCTAssertTrue(status("Accepted").waitForExistence(timeout: 20))
     capture("Accepted")
+    app.buttons["Decline"].tap()
+    XCTAssertTrue(status("Not sent").waitForExistence(timeout: 20))
+    app.buttons["Maybe"].tap()
+    XCTAssertTrue(view.waitForExistence(timeout: 5))
+    view.tap()
+    let check = app.buttons["Check Again"]
+    XCTAssertTrue(check.waitForExistence(timeout: 20))
+    check.tap()
+    XCTAssertTrue(status("did not confirm").waitForExistence(timeout: 5))
+    open.tap()
+    XCTAssertTrue(status("Delivery unknown").waitForExistence(timeout: 5))
   }
 }

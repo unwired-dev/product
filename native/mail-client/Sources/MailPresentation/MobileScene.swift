@@ -776,10 +776,10 @@ struct InboxFilter: Equatable {
       }
     }
     next.isCurrent = { [weak self, weak next] in self?.outgoing === next }
-    next.openInvitation = { [weak self] connection, message in
+    next.openInvitation = { [weak self] entry, message in
       guard let self,
         let mailbox = connections.first(where: {
-          $0.worker.scope.connection.id == connection && $0.profile == self.activeProfile
+          entry.belongs(to: $0.worker.scope) && $0.profile == self.activeProfile
         })
       else { self?.failure = true; return }
       // An Outbox that empties while still open would close the message.

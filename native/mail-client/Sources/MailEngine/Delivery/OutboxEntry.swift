@@ -22,6 +22,11 @@ public struct OutboxEntry: Codable, Equatable, Sendable {
   var claim: Claim?
   public internal(set) var problem: DeliveryFailure?
 
+  /// Whether it was sent from this mailbox, and not from one that the same connection held before.
+  package func belongs(to scope: MailboxScope) -> Bool {
+    draft.connection == scope.connection.id && epoch == (scope.connection.epoch ?? "legacy")
+  }
+
   func matches(_ other: Self) -> Bool {
     // Either side of a retry chain can be confirmed while the other is in flight.
     var request = unsubscribe

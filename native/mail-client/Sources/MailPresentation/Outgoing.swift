@@ -25,7 +25,7 @@ import SwiftUI
   public var confirm: (Question) async -> Bool = { _ in false }
   public var openNotificationSettings: () -> Void = {}
   /// Opens the message whose invitation a response answers.
-  var openInvitation: (MailboxScope.Connection.ID, String) -> Void = { _, _ in }
+  var openInvitation: (OutboxEntry, String) -> Void = { _, _ in }
   /// Whether the window still shows this Profile. One it left says nothing more.
   public var isCurrent: () -> Bool = { true }
   private(set) var drafts = [Draft]()
@@ -59,10 +59,7 @@ import SwiftUI
   var refused: (entry: OutboxEntry, action: Action)? {
     refusal.flatMap { entries.contains($0.entry) ? $0 : nil }
   }
-  /// The requests that storage refused to take back, while they still wait.
-  private(set) var undoRefused = Set<Draft.ID>()
-  /// The requests that Sent did not confirm when the person last checked.
-  private var unconfirmed = Set<Draft.ID>()
+  var undoRefused: Set<Draft.ID> { outbox.undoRefused }
   private(set) var working = Set<Draft.ID>()
   private(set) var failed = false
   /// Whether a read has settled. Nothing can be counted before.
@@ -130,8 +127,8 @@ import SwiftUI
       nextReminder = self.reminders.values.filter { !overdue($0) }.map(\.due).min()
       notificationsOff = !allowed
       entries = pending
-      undoRefused.formIntersection(pending.filter { $0.state == .waiting }.map(\.id))
-      unconfirmed.formIntersection(pending.filter { $0.state == .unknown }.map(\.id))
+      outbox.undoRefused.subtract(pending.filter { $0.state != .waiting }.map(\.id))
+      outbox.unconfirmed.subtract(pending.filter { $0.state != .unknown }.map(\.id))
       if refused == nil { refusal = nil }
       if pending.isEmpty && folder == .outbox && !outbox.retrying {
         if covered { emptied = true } else { leaveOutbox() }
@@ -145,8 +142,6 @@ import SwiftUI
       reminders = [:]
       nextReminder = nil
       entries = []
-      undoRefused = []
-      unconfirmed = []
       refusal = nil
       failed = true
       settled = true
@@ -216,19 +211,21 @@ import SwiftUI
       case .delete:
         try await outbox.delete(
           entry, profile: profile, acknowledgingUnknown: uncertain)
-      case .undo: try await outbox.undoRequest(entry, profile: profile)
+      case .undo:
+        try await outbox.undoRequest(entry, profile: profile)
+        outbox.undoRefused.remove(entry.id)
       case .check:
-        let sent = await outbox.check(entry)
+        let result = await outbox.check(entry)
         await reload()
-        if sent {
+        if result == .confirmed {
           say(catalog.text("outbox.inSent", values: ["subject": title(entry)]))
-        } else if entries.contains(where: { $0.id == entry.id && $0.state == .unknown }) {
-          unconfirmed.insert(entry.id)
-          say(status(entry))
+        } else if let left = entries.first(where: { $0.id == entry.id }) {
+          if result == .inconclusive { outbox.unconfirmed.insert(entry.id) }
+          say(status(left))
         }
       case .open:
         if let message = entry.invitation?.message {
-          openInvitation(entry.draft.connection, message)
+          openInvitation(entry, message)
         }
       }
     } catch {
@@ -236,7 +233,7 @@ import SwiftUI
         await reload()
         // One that has left meanwhile was not refused.
         if entries.contains(entry) {
-          undoRefused.insert(entry.id)
+          outbox.undoRefused.insert(entry.id)
           // The card says it in its own words.
           if folder == .outbox { say(status(entry)) }
         }
@@ -290,7 +287,7 @@ import SwiftUI
   /// Where a message stands, in the words every client shares (`outbox-copy.ts`).
   func status(_ entry: OutboxEntry) -> String {
     if undoRefused.contains(entry.id) { return catalog.text("outbox.invitation.undoRefused") }
-    if unconfirmed.contains(entry.id) {
+    if outbox.unconfirmed.contains(entry.id) {
       return catalog.text("outbox.unknown.unconfirmed" + suffix(entry))
     }
     if entry.invitation != nil {

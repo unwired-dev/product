@@ -221,14 +221,25 @@ extension MobileScene: InvitationHost {
     func startSignIn(to mailbox: InboxConnection) {
       signIn?.start(mailbox.worker.scope.connection.id)
     }
-    func openOutbox() { outgoing?.folder = .outbox }
+    func openOutbox() {
+      outgoing?.folder = .outbox
+      search("")
+    }
   }
 #endif
 
 extension InboxConnection {
+  /// The reviewed provider whose mail server the card names.
+  var reviewedProvider: String? {
+    if isICloud { return "icloud" }
+    let domain = address.split(separator: "@").last?.lowercased() ?? ""
+    return workers.first?.provider == "imap" && ["fastmail.com", "fastmail.fm"].contains(domain)
+      ? "fastmail" : nil
+  }
   /// The provider as the invitation card names it.
   fileprivate func invitationProvider(_ catalog: InterfaceCatalog) -> String {
-    isICloud ? providerName(catalog) : providerLabel ?? providerName(catalog)
+    reviewedProvider.map { catalog.text("invitation.providers." + $0) }
+      ?? providerLabel ?? providerName(catalog)
   }
 }
 
@@ -441,13 +452,13 @@ extension InboxConnection {
     guard let mailbox = host.readerMailbox, let event = reader.invitation else { return nil }
     return notice(
       event, summary: InvitationSummary(event, catalog: host.catalog), mailbox: mailbox.address,
-      provider: mailbox.invitationProvider(host.catalog), iCloud: mailbox.isICloud,
+      provider: mailbox.invitationProvider(host.catalog), reviewed: mailbox.reviewedProvider != nil,
       undoRefused: host.outgoing?.undoRefused ?? [], catalog: host.catalog)
   }
 
   func notice(
     _ event: MessageReader.Event, summary: InvitationSummary, mailbox: String, provider: String,
-    iCloud: Bool = false, undoRefused: Set<Draft.ID> = [], catalog: InterfaceCatalog
+    reviewed: Bool = false, undoRefused: Set<Draft.ID> = [], catalog: InterfaceCatalog
   ) -> InvitationNotice? {
     func text(_ key: String, _ values: [String: String] = [:]) -> String {
       catalog.text("invitation." + key, values: values)
@@ -463,7 +474,7 @@ extension InboxConnection {
     }
     let imap = self.provider == .imap
     let server = [
-      "server": iCloud
+      "server": reviewed
         ? text("providerMailServer", ["provider": provider]) : text("mailServer")
     ]
     let variant = self.provider == .microsoft ? "_microsoft" : ""

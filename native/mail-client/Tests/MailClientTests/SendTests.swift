@@ -1165,7 +1165,7 @@ enum MalformedSent: CaseIterable { case graph, gmailList, gmailMessage }
   await processor.resume()
   let unknown = try #require(try await processor.list(profile: "personal").first)
   processor.pause()
-  #expect(await !processor.check(unknown))
+  #expect(await processor.check(unknown) == .deferred)
   #expect(vault.checks == 1)
   await processor.resume()
   // Another message, which the provider did not take, waits for its next attempt.
@@ -1173,10 +1173,13 @@ enum MalformedSent: CaseIterable { case graph, gmailList, gmailMessage }
   vault.time = try await vault.admit().sendAt
   await processor.processDue()
   #expect(vault.submissions.count == 2 && vault.checks == 2)
-  #expect(await !processor.check(unknown))
+  #expect(await processor.check(unknown) == .inconclusive)
+  // A Sent folder that cannot be read says nothing about the message.
+  vault.duringCheck = { throw MailboxFailure.unavailable }
+  #expect(await processor.check(unknown) == .deferred)
   vault.evidence = [try #require(unknown.boundary)]
-  #expect(await processor.check(unknown))
-  #expect(vault.submissions.count == 2 && vault.checks == 4)
+  #expect(await processor.check(unknown) == .confirmed)
+  #expect(vault.submissions.count == 2 && vault.checks == 5)
   #expect(try await processor.list(profile: "personal").map(\.state) == [.queued])
 }
 

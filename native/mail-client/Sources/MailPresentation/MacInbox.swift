@@ -222,7 +222,7 @@
     private(set) var model: InboxModel
     // A search replaces the list and its model, but the window already spoke these states.
     @ObservationIgnored var announcedRecoveries = [BlockedChange.ID: String]()
-    private(set) var query = ""
+    public private(set) var query = ""
     public private(set) var searchRequest = 0
     public var updatedAt: Date?
     public var profiles: MacProfiles?
@@ -490,13 +490,12 @@
       model.readerCovered = outgoing?.folder != nil
       outgoing?.coversReader = { [weak self] in self?.model.readerCovered = $0 }
       outgoing?.outboxEmptied = { [weak self] in self?.choose(nil) }
-      outgoing?.openInvitation = { [weak self] in self?.open($1, in: $0) }
+      outgoing?.openInvitation = { [weak self] in self?.open($1, of: $0) }
     }
 
     /// Opens a message in its mailbox's Inbox, or from saved mail once it has left the Inbox.
-    private func open(_ message: String, in connection: MailboxScope.Connection.ID) {
-      guard
-        let scope = connections.compactMap(\.id).first(where: { $0.connection.id == connection })
+    private func open(_ message: String, of entry: OutboxEntry) {
+      guard let scope = connections.compactMap(\.id).first(where: entry.belongs(to:))
       else { return openFailed() }
       go(.mailbox(scope, folder: nil))
       opening?.cancel()

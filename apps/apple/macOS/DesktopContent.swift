@@ -321,6 +321,8 @@ private struct InboxBar: View {
         }
         if !Task.isCancelled { inbox.search(query) }
       }
+      // The invitation card ends the search when it opens the Outbox.
+      .onChange(of: inbox.query) { if inbox.query.isEmpty { query = "" } }
       if !query.isEmpty {
         Button(catalog.text("search.clear"), systemImage: "xmark.circle.fill") { query = "" }
           .labelStyle(.iconOnly).buttonStyle(.plain)

@@ -1325,20 +1325,34 @@
     ) { _ in }
     let window = try #require(
       MacInbox(profile: "personal", connections: accounts, outgoing: outgoing))
-    window.openFailed = { Issue.record("The invitation did not open") }
+    var missed = 0
+    window.openFailed = { missed += 1 }
+    func response(_ connection: String, epoch: String) -> OutboxEntry {
+      let draft = Draft(connection: .init(stringLiteral: connection), from: "", updatedAt: 0)
+      return OutboxEntry(
+        id: draft.id, draft: draft, message: .init(segments: [], size: 0, threadId: nil),
+        sendAt: 0, epoch: epoch, state: .failed)
+    }
     let first = try #require(rows.first { $0.id.thread.scope == one }?.id)
     for (connection, message) in [("two", "132"), ("one", first.message)] {
       let before = Task { await window.observe() }
       defer { before.cancel() }
       try await waitUntil { window.model.snapshot != nil }
-      outgoing.folder = .outbox
-      outgoing.openInvitation(.init(stringLiteral: connection), message)
+      window.search("plan")
+      window.openOutbox()
+      #expect(outgoing.folder == .outbox && window.query.isEmpty)
+      // The same connection held another mailbox before.
+      outgoing.openInvitation(response(connection, epoch: "old"), message)
+      #expect(outgoing.folder == .outbox && missed == 1)
+      missed = 0
+      outgoing.openInvitation(response(connection, epoch: "1"), message)
       #expect(outgoing.folder == nil)
       let after = Task { await window.observe() }
       defer { after.cancel() }
       try await waitUntil { window.selectedID != nil }
       #expect(window.selectedID?.message == message)
       #expect(window.selectedID?.thread.scope.connection.id.rawValue == connection)
+      #expect(missed == 0)
     }
 
     // A restored Pins window whose Pins cannot be read offers Try Again.

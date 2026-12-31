@@ -1,6 +1,7 @@
 import Foundation
 import MailContent
 import MailDomain
+import Observation
 
 // One account lifetime, independent of windows. The repository owns the only
 // writable document. A pass holds snapshots, never a queue to flush back.
@@ -18,12 +19,24 @@ import MailDomain
   let now: () -> Double
   /// The requests that go out beside the passes. A replacement shares them, so that it neither
   /// repeats one whose answer is still to come nor misses that answer.
-  @MainActor final class LiveRequests {
+  @Observable @MainActor final class LiveRequests {
     var confirming = Set<[String]>()
     var confirmedMessages = Set<[String]>()
     var responding = Set<[String]>()
+    var undoRefused = Set<Draft.ID>()
+    var unconfirmed = Set<Draft.ID>()
   }
   private(set) var live = LiveRequests()
+  /// The requests that storage refused to take back, while they still wait. Every window shows them.
+  package var undoRefused: Set<Draft.ID> {
+    get { live.undoRefused }
+    set { if newValue != live.undoRefused { live.undoRefused = newValue } }
+  }
+  /// The requests that Sent did not confirm when the person last checked.
+  package var unconfirmed: Set<Draft.ID> {
+    get { live.unconfirmed }
+    set { if newValue != live.unconfirmed { live.unconfirmed = newValue } }
+  }
   private var running: Task<Void, Never>?
   private var wake: Task<Void, Never>?
   private var nextWake: Double?
@@ -283,14 +296,20 @@ import MailDomain
   // Expiry fences even a pause/resume during a claim, disk write or token refresh.
   public func resume() async { await resume(coalescing: false) }
 
-  /// Check Again. Looks in Sent for one message whose delivery is unknown, and returns whether the
-  /// provider is known to have it. A paused Outbox stays paused, and others keep their deadlines.
-  package func check(_ entry: OutboxEntry) async -> Bool {
-    guard active, entry.state == .unknown else { return false }
+  /// `deferred` says nothing about the message: Sent could not be read, or the answer not saved.
+  package enum SentCheck { case confirmed, inconclusive, deferred }
+
+  /// Check Again. Looks in Sent for one message whose delivery is unknown. A paused Outbox stays
+  /// paused, and others keep their deadlines.
+  package func check(_ entry: OutboxEntry) async -> SentCheck {
+    guard active, entry.state == .unknown else { return .deferred }
     retryAt[entry.id] = nil
     needsPass = true
     await processDue()
-    return (try? await repository.read().document.sent.contains { $0.id == entry.id }) == true
+    if (try? await repository.read().document.sent.contains { $0.id == entry.id }) == true {
+      return .confirmed
+    }
+    return retryAt[entry.id] == .infinity ? .inconclusive : .deferred
   }
 
   func resume(coalescing: Bool) async {

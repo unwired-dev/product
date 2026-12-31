@@ -689,6 +689,10 @@ func followedInvitationReportsARefusedMailbox() async throws {
   let response = InvitationResponse { spoken.append($0) }
   await response.update(reader: reader, in: scene, choice: .accepted)
   #expect(response.underWay && spoken.count == 1)
+  for (address, name) in [("a@fastmail.com", "fastmail"), ("a@me.com", "icloud"), ("a@b.org", nil)]
+  {
+    #expect(InboxConnection(address: address, worker: worker) {}.reviewedProvider == name)
+  }
   let following = Task { await response.follow(reader: reader, in: scene) }
   vault.access = .authorizationRequired
   vault.time += 10_000
@@ -731,6 +735,9 @@ func undoTakesAWaitingInvitationResponseBackAndSaysWhenItCannot() async throws {
   #expect(outgoing.status(entry) == "Couldn’t undo. Still waiting to send.")
   #expect(response.notice(reader: reader, in: scene)?.title == "Couldn’t undo your response")
   #expect(spoken.last?.hasPrefix("Couldn’t undo your response.") == true)
+  let other = Outgoing(profile: "personal", outbox: outgoing.outbox, catalog: catalog) { _ in }
+  await other.reload()
+  #expect(other.status(entry) == "Couldn’t undo. Still waiting to send.")
   // A card opened from the Outbox says so too.
   let reopened = InvitationResponse()
   await reopened.update(reader: reader, in: scene)
@@ -2125,6 +2132,38 @@ extension IMAPFixture: CachedBodyStore {
     _ = try await vault.reopen().respond(.declined, to: reader)
   }
   #expect(vault.claims.count == 2 && vault.submissions.count == 2 && vault.appended.count == 1)
+}
+
+// #1279: the response goes out once, from the invited mailbox, or not at all.
+@Test(arguments: [false, true]) @MainActor
+func removingTheMailboxNeverSendsItsResponseAgain(handedOver: Bool) async throws {
+  let vault = DeliveryFixture()
+  vault.provider = .imap
+  let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await snapshots.next()?.rows.first)
+  let reader = try await worker.presentation(row, in: inbox) { Letters() }
+  guard case .pending(let entry) = try await vault.reopen().respond(.accepted, to: reader) else {
+    Issue.record("No IMAP response"); return
+  }
+  vault.answer = .unknown
+  vault.duringSubmit = { vault.removed = true }
+  vault.removed = !handedOver
+  vault.time = entry.sendAt
+  let left = try #require(try await vault.run())
+  #expect(left.state == (handedOver ? .unknown : .failed))
+  #expect(left.problem == (handedOver ? nil : .mailbox))
+  // The same address connected again is another mailbox.
+  vault.removed = false
+  vault.epoch = "replacement"
+  let processor = vault.reopen()
+  await processor.resume()
+  defer { processor.pause() }
+  #expect(await processor.check(left) == .deferred)
+  #expect(try await processor.list(profile: "personal").map(\.state) == [left.state])
+  #expect(vault.submissions.count == (handedOver ? 1 : 0) && vault.appended.isEmpty)
 }
 
 @Test @MainActor func messageOutputTracksFallbackAndExcludesOtherWindows() async throws {
