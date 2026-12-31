@@ -1321,6 +1321,8 @@ it also enters a new password for a refused IMAP mailbox. The fixture contacts n
 always shows a refusal.
 The [launch test](../../apps/apple/Tests/PilotLaunchTests.swift) keeps the CPU busy with
 150 threads and checks that the Inbox opens on iPhone within six seconds of the launch.
+It also checks that the iPhone command hint keeps its close button 8pt inside its card, at the default
+and the largest text size.
 The [composer accessibility test](../../apps/apple/Tests/PilotComposerAccessibilityTests.swift)
 audits the composer for controls without a name, before and after it has a recipient.
 The [Settings text size test](../../apps/apple/Tests/PilotSettingsTextSizeTests.swift) checks
