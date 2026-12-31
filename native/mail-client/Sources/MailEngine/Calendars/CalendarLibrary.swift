@@ -10,6 +10,8 @@ public struct CalendarSnapshot: Sendable, Equatable {
     /// When the least recently read of its selected calendars was read. Nil when none covers the
     /// days.
     public let updated: Date?
+    /// Whether the newest try to list the account's calendars failed.
+    public let isUnlisted: Bool
     public var id: String { connection.id }
   }
 
@@ -25,14 +27,6 @@ public struct CalendarSnapshot: Sendable, Equatable {
 /// 28 days, each with the time it was read. Only the newest blocks are saved, but a window keeps
 /// what this process read.
 public actor CalendarLibrary {
-  /// The accounts that a read left out: whose calendars it could not list, and of whose selected
-  /// calendars it could not read every event.
-  public struct Failures: Sendable, Equatable {
-    public var lists: Set<String> = []
-    public var events: Set<String> = []
-    public var isEmpty: Bool { lists.isEmpty && events.isEmpty }
-  }
-
   private struct Block: Codable {
     var read: Date
     var events: [CalendarEvent]
@@ -62,6 +56,8 @@ public actor CalendarLibrary {
   private var answered: [PersonalCalendar.ID: [Int: Int]] = [:]
   /// The same for each connection's list of calendars.
   private var listed: [String: Int] = [:]
+  /// How the newest request for each connection's list ended.
+  private var listings: [String: (request: Int, failed: Bool)] = [:]
 
   public init(
     _ operations: any CalendarOperations, now: @escaping @Sendable () -> Date = { Date() }
@@ -96,36 +92,33 @@ public actor CalendarLibrary {
         }
       }
       return CalendarSnapshot.Source(
-        connection: connection, calendars: account?.calendars, updated: updated)
+        connection: connection, calendars: account?.calendars, updated: updated,
+        isUnlisted: listings[connection.id]?.failed == true)
     }
     return CalendarSnapshot(sources: sources, events: events, missing: missing)
   }
 
   /// Reads the calendar lists and the selected calendars' events for some days, or only the lists
-  /// without days. One account's or calendar's failure leaves the others read.
-  public func refresh(profile: String, days: DateInterval?) async throws -> Failures {
-    var failed = Failures()
+  /// without days. One account's or calendar's failure leaves the others read. Returns the accounts
+  /// that could not be read fully.
+  public func refresh(profile: String, days: DateInterval?) async throws -> Set<String> {
+    var failed: Set<String> = []
     for connection in try await connections()
     where connection.profile == profile && !connection.needsSignIn {
-      do { try await list(connection) } catch is CancellationError {
-        throw CancellationError()
-      } catch CalendarFailure.removed { continue } catch {
-        failed.lists.insert(connection.id)
-        continue
-      }
-      guard let days else { continue }
       do {
+        try await list(connection)
+        guard let days else { continue }
         for calendar in connection.selected.sorted() {
           do {
             try await read(.init(connection: connection.id, calendar: calendar), days)
           } catch CalendarFailure.removed { continue } catch let error as CalendarFailure {
             throw error
-          } catch { failed.events.insert(connection.id) }
+          } catch { failed.insert(connection.id) }
           try Task.checkCancellation()
         }
       } catch is CancellationError {
         throw CancellationError()
-      } catch CalendarFailure.removed { continue } catch { failed.events.insert(connection.id) }
+      } catch CalendarFailure.removed { continue } catch { failed.insert(connection.id) }
     }
     try Task.checkCancellation()
     await save()
@@ -194,11 +187,22 @@ public actor CalendarLibrary {
   private func list(_ connection: CalendarConnection) async throws {
     requests += 1
     let request = requests
-    let calendars = try await pages {
-      try GoogleCalendarPages.calendars(
-        try await operations.calendars(connection.id, page: $0), connection: connection)
+    func settle(failed: Bool) {
+      guard request > listings[connection.id]?.request ?? 0 else { return }
+      listings[connection.id] = (request, failed)
     }
-    try await requireCurrent(connection.id)
+    let calendars: [PersonalCalendar]
+    do {
+      calendars = try await pages {
+        try GoogleCalendarPages.calendars(
+          try await operations.calendars(connection.id, page: $0), connection: connection)
+      }
+      try await requireCurrent(connection.id)
+    } catch {
+      if !Task.isCancelled { settle(failed: true) }
+      throw error
+    }
+    settle(failed: false)
     guard request > listed[connection.id] ?? 0 else { return }
     listed[connection.id] = request
     // A selected calendar that the account stopped listing stays, so that it can be unselected.

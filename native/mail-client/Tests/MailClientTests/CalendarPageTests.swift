@@ -138,7 +138,24 @@ extension CalendarConnection {
     // Even where one of its events does not arrive.
     google.state.withLock { $0.failures["mara@example.invalid"] = SessionFailure.offline }
     await window.refresh()
+    await settings.reload()
     #expect(settings.notices.isEmpty && window.notices.count == 1)
+  }
+
+  @Test func anEarlierListDoesNotSettleALaterFailure() async throws {
+    let window = await page(), settings = another(window.calendars, showsEvents: false)
+    let release = hold()
+    defer { release.finish() }
+    // It has listed the calendars and waits for their events.
+    let earlier = Task { await window.refresh() }
+    try await until { requested == 1 }
+    google.state.withLock { $0.failures["grant"] = SessionFailure.offline }
+    await settings.refresh()
+    #expect(settings.notices.count == 1)
+    release.finish()
+    await earlier.value
+    await settings.reload()
+    #expect(settings.notices.count == 1)
   }
 
   @Test func aLaterFailureToOpenTheCalendarsIsSaid() async throws {
@@ -215,6 +232,13 @@ extension CalendarConnection {
     let calendar = PersonalCalendar(
       id: .init(connection: "grant", calendar: "family"), name: "Family", account: "", color: color)
     #expect(calendar.takesWhite == white)
+    for colors in [MailColors(scheme: .light), MailColors(scheme: .dark)] {
+      let time = colors.eventTime(calendar.tint)
+      // The primary color lets the fill through.
+      let fill = colors.eventFill(calendar.tint)
+      let drawn = time == colors.primary ? fill.mix(with: .white, by: 0.85, in: .device) : time
+      #expect(drawn.contrast(with: fill) >= 4.5)
+    }
   }
 
   @Test func aDayOpensAtAnEarlierEventOnceItIsKnown() async {

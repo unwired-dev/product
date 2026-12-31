@@ -1089,6 +1089,7 @@
     "nextDay": "Next Day",
     "connect": "Connect Calendar",
     "connectDetail": "Connect a calendar to see events.",
+    "noMailbox": "Add an email account to {{profile}} to open its calendar.",
     "chooseDetail": "Choose a calendar to see its events.",
     "choose": "Choose Calendars",
     "unreadable": "Couldn’t open your calendars.",

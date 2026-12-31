@@ -9,6 +9,8 @@
       let id, name: String
       /// The Google address that sign-in suggests.
       let address: String?
+      /// False where nothing opens the Profile's calendar until it has a mailbox.
+      var opens = true
     }
     let calendars: Calendars
     let profiles: [Profile]
@@ -23,6 +25,8 @@
             calendars, profile: profile.id, name: { profile.name }, suggesting: profile.address,
             catalog: catalog, showsEvents: false, present: present),
           title: profiles.count > 1 ? profile.name : catalog.text("calendar.calendars"),
+          note: profile.opens
+            ? nil : catalog.text("calendar.noMailbox", values: ["profile": profile.name]),
           catalog: catalog, regular: regular
         )
         .id([profile.id, profile.name])
@@ -33,13 +37,17 @@
   private struct ProfileCalendars: View {
     @State private var page: CalendarPage
     let title: String
+    let note: String?
     let catalog: InterfaceCatalog
     let regular: Bool
     @Environment(\.colorScheme) private var scheme
 
-    init(page: CalendarPage, title: String, catalog: InterfaceCatalog, regular: Bool) {
+    init(
+      page: CalendarPage, title: String, note: String?, catalog: InterfaceCatalog, regular: Bool
+    ) {
       _page = State(initialValue: page)
       self.title = title
+      self.note = note
       self.catalog = catalog
       self.regular = regular
     }
@@ -56,8 +64,9 @@
     var body: some View {
       Card(
         title: title, regular: regular,
-        footer: catalog.text(
-          page.sources.isEmpty ? "calendar.connectDetail" : "calendar.colors")
+        footer: note
+          ?? catalog.text(
+            page.sources.isEmpty ? "calendar.connectDetail" : "calendar.colors")
       ) {
         ForEach(page.sources) { source in
           ForEach(source.calendars ?? []) { calendar in

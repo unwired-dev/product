@@ -35,9 +35,8 @@ public typealias CalendarSignIn =
   private(set) var revision = 0
   /// Moves when a connection or its chosen calendars changed. A read from before misses them.
   private(set) var choice = 0
-  /// The accounts whose last read of some days failed, by Mail Profile. Windows show other days, and
-  /// Settings none.
-  private var failed: [String: [DateInterval?: Set<String>]] = [:]
+  /// The accounts whose last read of some days failed, by Mail Profile.
+  private var failed: [String: [DateInterval: Set<String>]] = [:]
   /// The reads that last failed before they could open this device's connections.
   private var unopened: Set<Read> = []
   private var reading: [Read: Task<Void, Never>] = [:]
@@ -66,7 +65,7 @@ public typealias CalendarSignIn =
     reading.keys.contains { $0.profile == profile && $0.days == days }
   }
 
-  func failures(_ profile: String, _ days: DateInterval?) -> Set<String> {
+  func failures(_ profile: String, _ days: DateInterval) -> Set<String> {
     failed[profile]?[days] ?? []
   }
 
@@ -98,10 +97,7 @@ public typealias CalendarSignIn =
         guard !Task.isCancelled else { return }
         if failures == nil { unopened.insert(read) }
         if let failures, read.choice == choice {
-          let all = failures.lists.union(failures.events)
-          failed[profile, default: [:]][days] = all.isEmpty ? nil : all
-          // It read the lists as well. Settings needs no events.
-          if days != nil { failed[profile]?[nil]?.formIntersection(failures.lists) }
+          if let days { failed[profile, default: [:]][days] = failures.isEmpty ? nil : failures }
           unopened.subtract([read, Read(profile: profile, days: nil, choice: choice)])
         }
         attempts[read] = now()
@@ -528,7 +524,10 @@ public typealias CalendarSignIn =
     catalog.text(shown == nil || isIncomplete ? "calendar.notLoaded" : "calendar.noEvents")
   }
 
-  private var failures: Set<String> { calendars.failures(profile, span) }
+  private var failures: Set<String> {
+    guard let span else { return Set(sources.filter(\.isUnlisted).map(\.id)) }
+    return calendars.failures(profile, span)
+  }
   public var isReading: Bool { calendars.isReading(profile, span) }
 
   /// An account whose events for these days are missing without a failure that explains it.

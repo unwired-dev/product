@@ -3,23 +3,42 @@ import MailEngine
 import SwiftUI
 
 extension PersonalCalendar {
-  private nonisolated var channels: [Double]? {
-    guard let color, color.count == 7, let rgb = Int(color.dropFirst(), radix: 16) else {
-      return nil
-    }
-    return [rgb >> 16, (rgb >> 8) & 255, rgb & 255].map { Double($0) / 255 }
-  }
-
   /// Google's own color for the calendar.
   nonisolated var tint: Color {
-    channels.map { Color(red: $0[0], green: $0[1], blue: $0[2]) } ?? .gray
+    guard let color, color.count == 7, let rgb = Int(color.dropFirst(), radix: 16) else {
+      return .gray
+    }
+    return Color(
+      red: Double(rgb >> 16) / 255, green: Double((rgb >> 8) & 255) / 255,
+      blue: Double(rgb & 255) / 255)
   }
 
   /// Whether white on the color reaches 3:1, the least contrast of a control's mark.
-  nonisolated var takesWhite: Bool {
-    guard let channels else { return true }
-    let light = channels.map { $0 <= 0.04045 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4) }
-    return 1.05 / (0.2126 * light[0] + 0.7152 * light[1] + 0.0722 * light[2] + 0.05) >= 3
+  nonisolated var takesWhite: Bool { Color.white.contrast(with: tint) >= 3 }
+}
+
+extension MailColors {
+  /// Behind an event of a calendar with this color.
+  nonisolated func eventFill(_ tint: Color) -> Color {
+    content.mix(with: tint, by: scheme == .light ? 0.16 : 0.3, in: .device)
+  }
+
+  /// An event's time. Many of Google's colors leave the secondary color too faint in Dark.
+  nonisolated func eventTime(_ tint: Color) -> Color {
+    secondary.contrast(with: eventFill(tint)) >= 4.5 ? secondary : primary
+  }
+}
+
+extension Color {
+  /// The contrast ratio of two opaque colors.
+  nonisolated func contrast(with other: Color) -> Double {
+    func light(_ color: Color) -> Double {
+      let color = color.resolve(in: EnvironmentValues())
+      return 0.05 + 0.2126 * Double(color.linearRed) + 0.7152 * Double(color.linearGreen)
+        + 0.0722 * Double(color.linearBlue)
+    }
+    let (first, second) = (light(self), light(other))
+    return max(first, second) / min(first, second)
   }
 }
 
@@ -604,7 +623,7 @@ struct DayGrid: View {
         VStack(alignment: .leading, spacing: 0) {
           Text(page.title(event)).foregroundStyle(colors.primary)
           if size >= 34 * scale {
-            Text(page.time(event, on: page.day)).foregroundStyle(colors.secondary)
+            Text(page.time(event, on: page.day)).foregroundStyle(colors.eventTime(tint))
           }
         }
         .font(small).lineLimit(1).padding(.leading, height == nil ? MailSpacing.xs : 0)
@@ -613,8 +632,7 @@ struct DayGrid: View {
         Spacer(minLength: 0)
       }
       .frame(maxWidth: .infinity, minHeight: size, maxHeight: size, alignment: .topLeading)
-      .background(tint.opacity(colors.scheme == .light ? 0.16 : 0.3))
-      .background(colors.content)
+      .background(colors.eventFill(tint))
       .clipShape(.rect(cornerRadius: 3 * scale))
       .padding(.top, above).padding(.bottom, below).contentShape(.rect)
       .padding(.top, -above).padding(.bottom, -below)

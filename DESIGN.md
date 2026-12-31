@@ -1650,7 +1650,8 @@ app follows under the issue named:
     above the hours.
   - A chosen calendar's checkmark is white only where that reaches 3:1 on Google's color.
     Otherwise it is black, inside the outline of an unselected box: the frames' white
-    reaches 2.4:1 on their green, and less on the paler colors that Google offers.
+    reaches 2.4:1 on their green, and less on the paler colors that Google offers. In Dark,
+    an event's time takes `text/primary` where `text/secondary` misses 4.5:1 on its fill.
   - iPhone's list draws its text in `text/primary` and `text/secondary` and its lines in the
     separator token. The frames' #3D3D42 at 60% reaches only 3.3:1 on the group in Light, and
     their other text and Dark lines differ from the tokens by a few percent.

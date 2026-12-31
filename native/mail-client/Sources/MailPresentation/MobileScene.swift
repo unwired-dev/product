@@ -619,7 +619,7 @@ struct InboxFilter: Equatable {
   }
 
   /// The Profiles with a mailbox to show, in the account's order.
-  var openProfiles: [String] {
+  public var openProfiles: [String] {
     let account = connection.worker.scope.account
     let own = connections.filter { $0.worker.scope.account == account }.map(\.profile)
     let known = profiles.map(\.id).filter(own.contains)

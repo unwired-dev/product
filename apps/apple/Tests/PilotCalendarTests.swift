@@ -49,10 +49,12 @@ final class PilotCalendarTests: XCTestCase {
       ? app.staticTexts.matching(NSPredicate(format: "label MATCHES '[A-Z][a-z]+ 20[0-9][0-9]'"))
         .firstMatch : app.navigationBars.staticTexts["Calendar"].firstMatch
     let start = title.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-    start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 120)))
+    start.press(
+      forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 120)),
+      withVelocity: .slow, thenHoldForDuration: 0.2)
     let query = app.textFields["Type a command"].firstMatch
     XCTAssertTrue(query.waitForExistence(timeout: 5))
-    app.typeKey(.escape, modifierFlags: [])
+    app.buttons[UIDevice.current.userInterfaceIdiom == .pad ? "Close" : "Cancel"].firstMatch.tap()
     XCTAssertTrue(query.waitForNonExistence(timeout: 5))
     app.typeKey("n", modifierFlags: .command)
     XCTAssertTrue(app.textFields["To"].firstMatch.waitForExistence(timeout: 10))

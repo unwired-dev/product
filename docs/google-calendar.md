@@ -71,7 +71,8 @@ one day; Mac keeps the month and the calendars in the middle column, and iPad
 opens them from the button beside the month. On iPad an event shorter than 44pt
 also takes touches from the free space around it, and the small month keeps the
 37pt days of its frame. Settings › Calendar connects,
-selects and disconnects calendars for every Mail Profile.
+selects and disconnects calendars for every Mail Profile. iPhone and iPad open a
+Profile's calendar once it has a mailbox, and Settings says so where it has none.
 
 [#1745](https://github.com/unwired-dev/product/issues/1745) owns the Mac week view,
 [#1746](https://github.com/unwired-dev/product/issues/1746) the multi-day and month views on

@@ -1592,7 +1592,9 @@
         CalendarSettings(
           calendars: calendars,
           profiles: templateProfiles(account).map {
-            .init(id: $0.id, name: $0.name, address: scene?.calendarAddress(in: $0.id))
+            .init(
+              id: $0.id, name: $0.name, address: scene?.calendarAddress(in: $0.id),
+              opens: scene?.openProfiles.contains($0.id) != false)
           }, catalog: catalog, regular: regular, present: signInCalendar)
       }
     }
