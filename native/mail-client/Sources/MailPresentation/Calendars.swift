@@ -38,8 +38,8 @@ public typealias CalendarSignIn =
   /// The accounts whose last read of some days failed, by Mail Profile. Windows show other days, and
   /// Settings none.
   private var failed: [String: [DateInterval?: Set<String>]] = [:]
-  /// Whether the last read could not even open this device's connections.
-  private(set) var unopened = false
+  /// The reads that last failed before they could open this device's connections.
+  private var unopened: Set<Read> = []
   private var reading: [Read: Task<Void, Never>] = [:]
   /// Who shows the days of a read or waits for it. It ends when the last of them goes.
   @ObservationIgnored private var watching: [Read: Set<UUID>] = [:]
@@ -70,6 +70,10 @@ public typealias CalendarSignIn =
     failed[profile]?[days] ?? []
   }
 
+  func couldNotOpen(_ profile: String, _ days: DateInterval?) -> Bool {
+    unopened.contains(Read(profile: profile, days: days, choice: choice))
+  }
+
   func snapshot(profile: String, days: DateInterval?) async throws -> CalendarSnapshot {
     try await library.cached(profile: profile, days: days)
   }
@@ -92,11 +96,12 @@ public typealias CalendarSignIn =
         let failures = try? await library.refresh(profile: profile, days: days)
         // Nobody waits for it, and another read may have taken its place.
         guard !Task.isCancelled else { return }
-        unopened = failures == nil
+        if failures == nil { unopened.insert(read) }
         if let failures, read.choice == choice {
           failed[profile, default: [:]][days] = failures.isEmpty ? nil : failures
           // It read the lists as well.
           if days != nil { failed[profile]?[nil]?.formIntersection(failures) }
+          unopened.subtract([read, Read(profile: profile, days: nil, choice: choice)])
         }
         attempts[read] = now()
         reading[read] = nil
@@ -132,6 +137,7 @@ public typealias CalendarSignIn =
 
   private func chosen() {
     choice += 1
+    unopened = []
     attempts = [:]
     revision += 1
   }
@@ -283,7 +289,7 @@ public typealias CalendarSignIn =
   private var unheld = false
   /// Whether this device could not say what it holds, or which accounts are connected. What was
   /// shown before stays.
-  public var unreadable: Bool { unheld || calendars.unopened }
+  public var unreadable: Bool { unheld || calendars.couldNotOpen(profile, span) }
   /// The read that the person asked for.
   @ObservationIgnored private var asked: Task<Void, Never>?
   /// The event whose details are open.
@@ -475,14 +481,21 @@ public typealias CalendarSignIn =
       .events(on: day, in: zone)
   }
 
-  /// The hour that a day opens at: the working hours, or an earlier event.
-  var opening: Double {
-    let start = date(day)
-    let hours = events(on: day).compactMap { event -> Double? in
-      guard case .timed(let time, _) = event.time else { return nil }
-      return max(0, time.timeIntervalSince(start) / 3600).rounded(.down)
+  /// The line that a day opens at: 8:00, or an earlier event.
+  var opening: Double { Self.opening(day, events(on: day), in: calendar) }
+
+  /// Counts the hours that really pass, as the day's lines do when clocks change.
+  static func opening(_ day: CalendarDate, _ events: [CalendarEvent], in calendar: Calendar)
+    -> Double
+  {
+    guard let start = day.interval(in: calendar.timeZone)?.start,
+      let eight = calendar.date(bySettingHour: 8, minute: 0, second: 0, of: start)
+    else { return 8 }
+    let times = events.compactMap { event -> Date? in
+      if case .timed(let time, _) = event.time { max(time, start) } else { nil }
     }
-    return min(8, hours.min() ?? 8)
+    let first = times.reduce(eight, min)
+    return (first.timeIntervalSince(start) / 3600).rounded(.down)
   }
 
   func calendar(of event: CalendarEvent) -> PersonalCalendar? {

@@ -164,6 +164,33 @@ extension CalendarConnection {
     #expect(page.notices.isEmpty && !page.unreadable)
   }
 
+  @Test func aFailedReadStaysSaidUntilItsOwnDaysAreRead() async throws {
+    let page = await page(), settings = another(page.calendars, showsEvents: false)
+    google.state.withLock { $0.failures["connections"] = SessionFailure.unavailable }
+    await page.calendars.refresh(profile: "personal", days: page.reading.week, force: true)
+    google.state.withLock { $0.failures = [:] }
+    // Settings reads only the lists.
+    await settings.refresh()
+    await page.reload()
+    #expect(page.unreadable && !settings.unreadable)
+    await page.refresh()
+    #expect(!page.unreadable)
+  }
+
+  @Test(arguments: [(3, 29, 7.0), (10, 25, 9.0), (11, 6, 8.0)])
+  func aDayOpensAtEightWhenClocksChange(month: Int, day: Int, line: Double) throws {
+    var prague = Calendar(identifier: .gregorian)
+    prague.timeZone = try #require(TimeZone(identifier: "Europe/Prague"))
+    let day = CalendarDate(year: 2026, month: month, day: day)
+    #expect(CalendarPage.opening(day, [], in: prague) == line)
+    let start = try #require(day.interval(in: prague.timeZone)).start
+    let early = CalendarEvent(
+      id: .init(calendar: .init(connection: "grant", calendar: "mara"), event: "early"),
+      title: "early", location: nil,
+      time: .timed(start: start + 6.5 * 3_600, end: start + 7 * 3_600))
+    #expect(CalendarPage.opening(day, [early], in: prague) == 6)
+  }
+
   @Test func aDayOpensAtAnEarlierEventOnceItIsKnown() async {
     let page = await page()
     #expect(page.opening == 8)

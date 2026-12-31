@@ -572,8 +572,8 @@ struct InboxFilter: Equatable {
   var newMessageSender: Draft.Sender? {
     if compact, let readerMailbox {
       if readerMailbox.canSend { return readerMailbox.sender }
-    } else if destination.scope != nil, !(compact && showsMailboxes) {
-      // iPhone's Mailboxes page shows no mailbox of its own.
+    } else if destination.scope != nil, !showsCalendar, !(compact && showsMailboxes) {
+      // The calendar and iPhone's Mailboxes page show no mailbox of their own.
       return connection.canSend ? connection.sender : nil
     }
     return profileSender

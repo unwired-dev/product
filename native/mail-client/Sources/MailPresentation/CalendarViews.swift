@@ -547,7 +547,7 @@ struct DayGrid: View {
         Text(loading).font(small).foregroundStyle(colors.secondary).multilineTextAlignment(.center)
           .padding(.horizontal, MailSpacing.l).padding(.vertical, MailSpacing.s)
           .background(colors.content, in: .capsule)
-          .frame(maxWidth: .infinity).padding(.leading, gutter).offset(y: 8 * hour + 18)
+          .frame(maxWidth: .infinity).padding(.leading, gutter).offset(y: page.opening * hour + 18)
       }
     }
     .frame(height: interval.duration / 3600 * hour, alignment: .top)
