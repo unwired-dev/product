@@ -1199,7 +1199,8 @@
     }
 
     private enum Page: String, Hashable {
-      case account, mailboxes, profiles, reading, signatures, templates, notifications, appearance,
+      case account, mailboxes, profiles, reading, calendar, signatures, templates, notifications,
+        appearance,
         privacy, language
       var title: String { text("settings.destinations." + rawValue) }
       var icon: String {
@@ -1208,6 +1209,7 @@
         case .mailboxes: "at"
         case .profiles: "person.crop.rectangle.stack"
         case .reading: "text.book.closed"
+        case .calendar: "calendar"
         case .signatures: "signature"
         case .templates: "doc.on.doc"
         case .appearance: "paintbrush"
@@ -1433,7 +1435,7 @@
 
     private func destinations(_ account: AccountSession) -> some View {
       let sections: [(String, [Page])] = [
-        ("accounts", [.mailboxes, .profiles]), ("mail", [.reading]),
+        ("accounts", [.mailboxes, .profiles]), ("mail", [.reading, .calendar]),
         ("composing", [.signatures, .templates]),
         ("automation", [.notifications]),
         ("application", [.appearance, .language, .privacy]),
@@ -1518,6 +1520,7 @@
                   profiles: templateProfiles(account)
                 ).id(ObjectIdentifier(model))
               }
+            case .calendar: calendars(account)
             case .reading:
               #if REGISTRATION
                 let model = session.markReadSettings(for: account.account)
@@ -1575,6 +1578,23 @@
       #else
         return sampleWriting
       #endif
+    }
+
+    @ViewBuilder private func calendars(_ account: AccountSession) -> some View {
+      #if REGISTRATION
+        let calendars = session.adapter.flatMap {
+          try? session.mobile.calendars(for: account.account, using: $0)
+        }
+      #else
+        let calendars: Calendars? = MobileWindow.calendars
+      #endif
+      if let calendars {
+        CalendarSettings(
+          calendars: calendars,
+          profiles: templateProfiles(account).map {
+            .init(id: $0.id, name: $0.name, address: scene?.calendarAddress(in: $0.id))
+          }, catalog: catalog, regular: regular)
+      }
     }
 
     private func templateProfiles(_ account: AccountSession) -> [(id: String, name: String)] {

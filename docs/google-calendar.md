@@ -1,0 +1,70 @@
+# Google Calendar
+
+The Swift apps for iPhone, iPad and Mac read Google calendars beside mail
+([#1703](https://github.com/unwired-dev/product/issues/1703)). Access is
+read-only: nothing here adds, changes or answers an event. The Expo and React
+Native clients have no calendar.
+
+## Permission
+
+Connect Calendar asks Google for its own permission, with the two scopes in the
+[authorization inventory](google-registration.md#what-the-hosts-request). It
+suggests the Mail Profile's Gmail address, but any Google account can connect.
+
+- A **Calendar grant** belongs to one Google account in one Mail Profile. Other
+  Profiles do not see its calendars or events. Removing the Profile removes it.
+- The grant is separate from the mailbox. Declining it, disconnecting it or
+  losing it leaves Gmail as it was, and removing the mailbox leaves the calendar.
+  Google merges the permissions of one account, so a Gmail credential can carry
+  Calendar scopes; the apps still read calendars only with a Calendar grant.
+- Disconnecting forgets the grant and everything read with it on this device.
+  The apps do not revoke it at Google, because Google revokes an account's
+  permissions together and Gmail would end too. The person can remove both in
+  their Google Account.
+- A new grant selects the account's own calendar. The person chooses the others.
+  The apps read events only for selected calendars, and drop the events of a
+  calendar that is no longer selected.
+
+## Reading and freshness
+
+The device talks to Google directly. The grant, the calendar list and the events
+stay on the device, encrypted as [storage](private-inbox-storage.md) describes,
+and do not synchronize to the person's other devices.
+
+While a window shows the calendar, it reads the shown week again every five
+minutes, and at once on Refresh or pull to refresh. Moving to another week shows
+what the device holds, then reads it. The device keeps the four most recently
+read 28-day blocks of each calendar.
+
+Each account reports its own state, and its cached events stay visible:
+
+| State                           | What the calendar says                                        |
+| ------------------------------- | ------------------------------------------------------------- |
+| Read successfully               | How long ago the oldest shown account was read                |
+| Offline or a failed read        | That the account could not be updated, and the time it shows  |
+| Permission expired or removed   | Sign In for that account; no request until the person does so |
+| Days that were never read       | That they are not loaded, never that the day is free          |
+| No connection, or none selected | Connect Calendar, or Choose Calendars                         |
+
+One calendar's failure does not hide the others. Events that the person declined
+do not show. Times use the device's time zone; an all-day event keeps its dates.
+
+## Where it is
+
+Calendar follows Pins in the sidebar and in iPhone's Mailboxes. iPhone shows a
+week to choose a day from and the rest of that week as a list. iPad and Mac show
+one day; Mac keeps the month and the calendars in the middle column, and iPad
+opens them from the button beside the month. Settings › Calendar connects,
+selects and disconnects calendars for every Mail Profile.
+
+[#1745](https://github.com/unwired-dev/product/issues/1745) owns the week view,
+[#1749](https://github.com/unwired-dev/product/issues/1749) creating events, and
+[#1754](https://github.com/unwired-dev/product/issues/1754) the display settings.
+
+## Checks
+
+The pilot's fixture answers like Google and contacts no server. Launch it with
+`-CalendarFixture` and `connected`, `unconnected`, `expired` or `offline`. It does
+not show that Google accepts the scopes. Check that with a
+[test account](gmail-provider-test-tenant.md) and the testing project. Those
+grants expire after seven days.

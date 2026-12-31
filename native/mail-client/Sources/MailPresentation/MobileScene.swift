@@ -193,6 +193,11 @@ struct InboxFilter: Equatable {
 @Observable public final class MobileScene {
   let pins: MobilePins
   private let recents: RecentSearches
+  private let calendars: Calendars?
+  /// The active Profile's calendar. Nil where the account has no calendar access to offer.
+  private(set) var calendar: CalendarPage?
+  /// Whether the calendar stands in for the list and the reader.
+  var showsCalendar = false
   var pinError: String?
 
   func setPin(_ row: MailboxProjection.Row, pinned: Bool) {
@@ -351,6 +356,7 @@ struct InboxFilter: Equatable {
       showsMailboxes = false
       // The filter is of the list that the Outbox stands in for.
       outgoing?.folder = nil
+      showsCalendar = false
     }
   }
   var editingFilters = false
@@ -371,6 +377,7 @@ struct InboxFilter: Equatable {
       if searching {
         cancelReveal()
         showsMailboxes = false
+        showsCalendar = false
         if !oldValue {
           recents.read()
           coverReader()
@@ -713,13 +720,14 @@ struct InboxFilter: Equatable {
     defaultSenders: [String: Draft.Sender] = [:], catalog: InterfaceCatalog,
     preferences: PreferenceStore? = nil, writing: WritingSettings? = nil,
     pins: MobilePins = MobilePins(), recents: RecentSearches = RecentSearches(),
-    settings: Bool = false, savePDF: SavePDF? = nil,
+    calendars: Calendars? = nil, settings: Bool = false, savePDF: SavePDF? = nil,
     transfer: (@Sendable () -> any RemoteImages)? = nil, replacing previous: MobileScene? = nil
   ) {
     precondition(!connections.isEmpty && connections.allSatisfy { $0.workers.count == 1 })
     self.connections = connections
     self.pins = pins
     self.recents = recents
+    self.calendars = calendars
     self.savePDF = savePDF
     self.preferences = preferences
     self.writing = writing
@@ -754,6 +762,21 @@ struct InboxFilter: Equatable {
     updateDefaults(defaultSenders, revisions: [:])
     readProfiles()
     followOutbox()
+    followCalendar()
+  }
+
+  /// Shows the active Profile's calendars from here on.
+  private func followCalendar() {
+    guard let calendars else { return }
+    let id = activeProfile
+    calendar = CalendarPage(
+      calendars, profile: id, name: { [weak self] in self?.profile(id).name ?? "" },
+      suggesting: calendarAddress(in: id), catalog: catalog)
+  }
+
+  /// The Google address that a Profile's calendar sign-in suggests.
+  public func calendarAddress(in profile: String) -> String? {
+    connections(in: profile).first { $0.worker.provider == "gmail" }?.address
   }
 
   /// Lists the active Profile's Outbox from here on.
@@ -864,8 +887,11 @@ struct InboxFilter: Equatable {
       }
     return Place(
       mailbox: owner.bookmark(),
-      unifiedProfile: outbox || destination.scope == nil ? connection.profileBookmark : nil,
-      view: outbox ? (outgoing?.emptied == true ? nil : "OUTBOX") : view ?? restoredFolder,
+      unifiedProfile: outbox || showsCalendar || destination.scope == nil
+        ? connection.profileBookmark : nil,
+      view: showsCalendar
+        ? "CALENDAR"
+        : outbox ? (outgoing?.emptied == true ? nil : "OUTBOX") : view ?? restoredFolder,
       reader: open.map { owner.bookmark($0.message) } ?? restored,
       pages: inbox.selection == nil ? pagesBehindSearch : listedPages)
   }
@@ -888,6 +914,7 @@ struct InboxFilter: Equatable {
         place.view == "PINS" ? .pins : role.map { .unified($0) } ?? .allInboxes,
         in: target.worker.scope)
       if place.view == "OUTBOX" { showOutbox() }
+      showsCalendar = place.view == "CALENDAR" && calendar != nil
       if owner == nil { return }
     } else if let named {
       switchTo(.mailbox(named.worker.scope, folder: nil))
@@ -1151,12 +1178,15 @@ struct InboxFilter: Equatable {
       selection = target
       destination = next
       replaceInbox()
-      if moved { followOutbox() }
+      if moved {
+        followOutbox()
+        followCalendar()
+      }
     }
   }
 
   enum Route {
-    case list(MailboxDestination), profile(String), incoming(MailDestination)
+    case list(MailboxDestination), calendar, profile(String), incoming(MailDestination)
     case draft(Draft.ID, refused: (any Error)?)
     case inbox, allInboxes, search, outbox, drafts, account, sendingIdentities
   }
@@ -1197,8 +1227,11 @@ struct InboxFilter: Equatable {
     draftList = false
     switch route {
     // These cover the list or leave it as it is.
-    case .search, .outbox, .drafts, .draft, .account, .sendingIdentities: break
-    case .list, .profile, .incoming, .inbox, .allInboxes: outgoing?.folder = nil
+    case .drafts, .draft, .account, .sendingIdentities: break
+    case .search, .outbox: showsCalendar = false
+    case .list, .calendar, .profile, .incoming, .inbox, .allInboxes:
+      outgoing?.folder = nil
+      showsCalendar = false
     }
     switch route {
     case .profile(let id):
@@ -1223,17 +1256,25 @@ struct InboxFilter: Equatable {
       drafts.requestSync()
     case .draft(let id, let refused): open(id: id, refused: refused)
     case .outbox:
-      inbox.closeReader()
+      leaveList()
       applyFilter(InboxFilter(unread: false))
-      // A message still being restored must not open over the Outbox.
-      restored = nil
-      restoredPages = 0
-      covered = nil
-      searching = false
-      showsMailboxes = false
       showOutbox()
+    case .calendar:
+      leaveList()
+      showsCalendar = calendar != nil
     case .incoming(let destination): handle(destination)
     }
+  }
+
+  /// Closes the reader for a page that stands in for the list. A message still being restored must
+  /// not open over it.
+  private func leaveList() {
+    inbox.closeReader()
+    restored = nil
+    restoredPages = 0
+    covered = nil
+    searching = false
+    showsMailboxes = false
   }
 
   private func list(_ next: MailboxDestination) {

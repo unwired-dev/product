@@ -50,14 +50,16 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
   }
 
   extension MobileScene {
-    enum Page { case list, reader, settings }
+    enum Page { case list, reader, calendar, settings }
 
-    /// The pages over Mailboxes in iPhone's one stack: the list and the reader, or Settings over
-    /// either.
+    /// The pages over Mailboxes in iPhone's one stack: the list and the reader or the calendar, or
+    /// Settings over any of them.
     var pages: [Page] {
       get {
         var pages = [Page]()
-        if !showsMailboxes {
+        if showsCalendar {
+          pages.append(.calendar)
+        } else if !showsMailboxes {
           pages.append(.list)
           if inbox.selected != nil { pages.append(.reader) }
         }
@@ -70,6 +72,10 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         if left.contains(.settings) { account = false }
         if left.contains(.reader) { inbox.select(nil) }
         if left.contains(.list) { showsMailboxes = true }
+        if left.contains(.calendar) {
+          showsMailboxes = true
+          showsCalendar = false
+        }
       }
     }
   }
@@ -310,7 +316,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         }
       }
       .safeAreaInset(edge: .bottom, spacing: 0) {
-        if !scene.account, showsWholeWindow,
+        if !scene.account, !scene.showsCalendar, showsWholeWindow,
           scene.composer?.placement(compact: scene.compact) == .card
             || (scene.composer == nil && (size != .compact || scene.inbox.selection == nil))
         {
@@ -915,6 +921,9 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
       }
       add(go, text("commands.inbox"), "tray") { scene.navigate(.inbox) }
       add(go, text("inbox.allInboxes"), "tray.2") { scene.navigate(.allInboxes) }
+      if scene.calendar != nil {
+        add(go, text("calendar.title"), "calendar") { scene.navigate(.calendar) }
+      }
       add(go, text("drafts.heading"), "doc") { scene.navigate(.drafts) }
       if scene.hasSettings && !scene.account {
         add(go, text("settings.title"), "gearshape") { scene.navigate(.account) }

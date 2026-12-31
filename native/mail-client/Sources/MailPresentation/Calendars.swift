@@ -1,0 +1,509 @@
+import Foundation
+import MailDomain
+import MailEngine
+
+/// One account's calendars on this device, shared by its windows and Settings.
+@Observable public final class Calendars {
+  /// How long events stay current while a window shows them.
+  static let lifetime: TimeInterval = 300
+
+  private struct Read: Hashable {
+    let profile: String
+    let days: DateInterval
+  }
+
+  private let library: CalendarLibrary
+  private let now: () -> Date
+  /// Moves when what this device holds changed, so every window reads it again.
+  private(set) var revision = 0
+  /// The accounts whose last read failed, by Mail Profile.
+  private(set) var failed: [String: Set<String>] = [:]
+  private var reading: [Read: Task<Void, Never>] = [:]
+  @ObservationIgnored private var attempts: [Read: Date] = [:]
+  /// Choices that show before they are saved, by connection.
+  private var choices: [String: Set<String>] = [:]
+  @ObservationIgnored private var saving: Task<Void, Never>?
+
+  public init(_ operations: any CalendarOperations, now: @escaping @Sendable () -> Date = { .now })
+  {
+    library = CalendarLibrary(operations, now: now)
+    self.now = now
+  }
+
+  func isReading(_ profile: String) -> Bool { reading.keys.contains { $0.profile == profile } }
+
+  func snapshot(profile: String, days: DateInterval) async throws -> CalendarSnapshot {
+    try await library.cached(profile: profile, days: days)
+  }
+
+  /// Reads the days again, unless they were asked for a moment ago. The read outlives the window
+  /// that asked, because another one may wait for it.
+  func refresh(profile: String, days: DateInterval, force: Bool = false) async {
+    let read = Read(profile: profile, days: days)
+    if let task = reading[read] { return await task.value }
+    if !force, let last = attempts[read], now().timeIntervalSince(last) < Self.lifetime { return }
+    let task = Task {
+      let failures = try? await library.refresh(profile: profile, days: days)
+      if let failures { failed[profile] = failures }
+      attempts[read] = now()
+      reading[read] = nil
+      revision += 1
+    }
+    reading[read] = task
+    await task.value
+  }
+
+  /// Asks Google for permission and returns the connection's ID.
+  @discardableResult func connect(
+    profile: String, renewing connection: String? = nil, suggesting address: String?
+  ) async throws -> String {
+    let id = try await library.connect(
+      profile: profile, renewing: connection, suggesting: address)
+    attempts = [:]
+    revision += 1
+    return id
+  }
+
+  func disconnect(_ connection: CalendarConnection) async throws {
+    defer { revision += 1 }
+    try await library.disconnect(connection.id)
+  }
+
+  func selection(_ connection: CalendarConnection) -> Set<String> {
+    choices[connection.id] ?? connection.selected
+  }
+
+  /// Shows the choice at once and then saves it. A choice that cannot be saved is undone.
+  func select(
+    _ calendar: PersonalCalendar.ID, _ selected: Bool, in connection: CalendarConnection,
+    refused: @escaping () -> Void
+  ) {
+    var choice = selection(connection)
+    if selected {
+      choice.insert(calendar.calendar)
+    } else {
+      choice.remove(calendar.calendar)
+    }
+    choices[connection.id] = choice
+    let previous = saving
+    saving = Task {
+      await previous?.value
+      do {
+        try await library.select(choice, connection: connection.id)
+        attempts = [:]
+      } catch {
+        choices[connection.id] = nil
+        refused()
+      }
+      revision += 1
+    }
+  }
+}
+
+/// One request for Google's permission, from its explanation to its outcome.
+@Observable final class CalendarRequest: Identifiable {
+  let profile: String
+  let address: String?
+  private let renewing: String?
+  private let calendars: Calendars
+  private(set) var asking = false
+  /// The catalog key of what went wrong. Closing Google's page is no failure.
+  private(set) var refusal: String?
+
+  init(
+    _ calendars: Calendars, profile: String, address: String?, renewing connection: String? = nil
+  ) {
+    self.calendars = calendars
+    self.profile = profile
+    self.address = address
+    renewing = connection
+  }
+
+  /// Returns whether the calendars are connected.
+  func ask() async -> Bool {
+    guard !asking else { return false }
+    asking = true
+    defer { asking = false }
+    refusal = nil
+    do {
+      try await calendars.connect(profile: profile, renewing: renewing, suggesting: address)
+      return true
+    } catch SessionFailure.cancelled { return false } catch is CancellationError {
+      return false
+    } catch {
+      let reason =
+        switch error {
+        case SessionFailure.declined, CalendarFailure.signInRequired: "declined"
+        case SessionFailure.offline: "offline"
+        case CalendarFailure.accountChanged: "otherAccount"
+        default: "failed"
+        }
+      refusal = "calendar.consent." + reason
+      return false
+    }
+  }
+
+  func message(_ catalog: InterfaceCatalog) -> String? {
+    refusal.map { catalog.text($0, values: ["address": address ?? ""]) }
+  }
+}
+
+/// The calendar of one window and Mail Profile: the day it shows and what it says about its events.
+@Observable public final class CalendarPage {
+  /// One account that needs attention, over the events that this device holds.
+  struct Notice: Identifiable, Equatable {
+    let connection: CalendarConnection
+    let title, detail: String
+    let signIn: Bool
+    var id: String { connection.id }
+  }
+
+  enum Content: Equatable { case loading, unreadable, unconnected, unselected, events }
+
+  struct Reading: Equatable {
+    let week: DateInterval
+    let revision: Int
+  }
+
+  let calendars: Calendars
+  let catalog: InterfaceCatalog
+  let profile: String
+  private let name: () -> String
+  var profileName: String { name() }
+  /// The Google address that sign-in suggests.
+  let suggested: String?
+  private let now: () -> Date
+  var zone: TimeZone { calendar.timeZone }
+
+  var day: CalendarDate
+  private(set) var snapshot: CalendarSnapshot?
+  private var unreadable = false
+  /// The event whose details are open.
+  var open: CalendarEvent.ID?
+  var request: CalendarRequest?
+  /// What an alert says about a change that failed.
+  var refusal: String?
+  /// The account that the person is asked about before it is disconnected.
+  public var disconnecting: CalendarConnection?
+
+  public init(
+    _ calendars: Calendars, profile: String, name: @escaping () -> String,
+    suggesting address: String?, catalog: InterfaceCatalog, now: @escaping () -> Date = { .now }
+  ) {
+    self.calendars = calendars
+    self.profile = profile
+    self.name = name
+    suggested = address
+    self.catalog = catalog
+    self.now = now
+    day = CalendarDate(now(), in: .current)
+  }
+
+  // MARK: Dates
+
+  /// Google's dates are Gregorian. The week starts where the region starts it.
+  var calendar: Calendar {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.locale = catalog.locale
+    calendar.timeZone = .current
+    calendar.firstWeekday = Calendar.current.firstWeekday
+    return calendar
+  }
+  var today: CalendarDate { CalendarDate(now(), in: zone) }
+
+  func date(_ day: CalendarDate) -> Date { day.interval(in: zone)?.start ?? now() }
+
+  func day(_ offset: Int, from day: CalendarDate) -> CalendarDate {
+    let start = date(day)
+    return CalendarDate(calendar.date(byAdding: .day, value: offset, to: start) ?? start, in: zone)
+  }
+
+  private func week(of day: CalendarDate) -> DateInterval {
+    calendar.dateInterval(of: .weekOfYear, for: date(day))
+      ?? DateInterval(start: date(day), duration: 7 * 86_400)
+  }
+  var reading: Reading { Reading(week: week(of: day), revision: calendars.revision) }
+
+  func days(inWeekOf day: CalendarDate) -> [CalendarDate] {
+    let first = CalendarDate(week(of: day).start, in: zone)
+    return (0..<7).map { self.day($0, from: first) }
+  }
+
+  /// The weeks that show the day's month, which can begin and end in its neighbours.
+  var month: [[CalendarDate]] {
+    let first = CalendarDate(year: day.year, month: day.month, day: 1)
+    return (0..<6).map { days(inWeekOf: self.day($0 * 7, from: first)) }
+  }
+
+  func format(_ day: CalendarDate, _ style: (Date.FormatStyle) -> Date.FormatStyle) -> String {
+    date(day).formatted(
+      style(Date.FormatStyle(locale: catalog.locale, calendar: calendar, timeZone: zone)))
+  }
+  var monthTitle: String { format(day) { $0.month(.wide).year() } }
+  func spoken(_ day: CalendarDate) -> String {
+    format(day) { $0.weekday(.wide).month(.wide).day().year() }
+  }
+
+  // MARK: Reading
+
+  /// Shows what this device holds and reads it again while the window shows it.
+  func observe() async {
+    let days = week(of: day)
+    await load(days)
+    while !Task.isCancelled {
+      // Moving quickly through the weeks asks Google only for the last one.
+      do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+      if snapshot?.sources.isEmpty == false {
+        await calendars.refresh(profile: profile, days: days)
+        guard !Task.isCancelled else { return }
+        await load(days)
+      }
+      do { try await Task.sleep(for: .seconds(Calendars.lifetime)) } catch { return }
+    }
+  }
+
+  private func load(_ days: DateInterval) async {
+    do {
+      let value = try await calendars.snapshot(profile: profile, days: days)
+      guard !Task.isCancelled else { return }
+      snapshot = value
+      unreadable = false
+      if let open, !value.events.contains(where: { $0.id == open }) { self.open = nil }
+    } catch {
+      guard !Task.isCancelled, !(error is CancellationError) else { return }
+      unreadable = snapshot == nil
+    }
+  }
+
+  func refresh() async {
+    let days = week(of: day)
+    if snapshot == nil { await load(days) }
+    await calendars.refresh(profile: profile, days: days, force: true)
+    await load(days)
+  }
+
+  // MARK: Content
+
+  public var sources: [CalendarSnapshot.Source] { snapshot?.sources ?? [] }
+
+  var content: Content {
+    guard snapshot != nil else { return unreadable ? .unreadable : .loading }
+    if sources.isEmpty { return .unconnected }
+    let selected = sources.contains { !calendars.selection($0.connection).isEmpty }
+    return selected ? .events : .unselected
+  }
+
+  public func isSelected(_ calendar: PersonalCalendar.ID) -> Bool {
+    sources.first { $0.id == calendar.connection }
+      .map { calendars.selection($0.connection).contains(calendar.calendar) } ?? false
+  }
+
+  func events(on day: CalendarDate) -> [CalendarEvent] {
+    // An event that the person declined stays out, as the approved display settings start.
+    (snapshot?.events ?? []).filter { !$0.declined && isSelected($0.id.calendar) }
+      .events(on: day, in: zone)
+  }
+
+  func calendar(of event: CalendarEvent) -> PersonalCalendar? {
+    sources.first { $0.id == event.id.calendar.connection }?.calendars?
+      .first { $0.id == event.id.calendar }
+  }
+
+  /// The accounts with a chosen calendar whose events for these days are not on this device.
+  private var incomplete: [CalendarConnection] {
+    let missing = Set((snapshot?.missing ?? []).filter(isSelected).map(\.connection))
+    return sources.map(\.connection).filter { missing.contains($0.id) }
+  }
+  var isIncomplete: Bool { !incomplete.isEmpty }
+
+  /// Names an account whose first read of these days still runs.
+  var loading: String? {
+    guard calendars.isReading(profile),
+      let waiting = incomplete.first(where: {
+        !$0.needsSignIn && calendars.failed[profile]?.contains($0.id) != true
+      })
+    else { return nil }
+    return catalog.text(
+      "calendar.loading", values: ["address": catalog.source(waiting.address)])
+  }
+
+  var notices: [Notice] {
+    sources.compactMap { source in
+      let connection = source.connection
+      let refused = connection.needsSignIn
+      guard refused || calendars.failed[profile]?.contains(connection.id) == true else {
+        return nil
+      }
+      let missing = incomplete.contains { $0.id == connection.id }
+      var detail = [String]()
+      if let updated = source.updated {
+        detail.append(catalog.text("calendar.showing", values: ["time": time(updated)]))
+      }
+      if missing {
+        detail.append(
+          catalog.text(source.updated == nil ? "calendar.notLoaded" : "calendar.partly"))
+      }
+      return Notice(
+        connection: connection,
+        title: catalog.text(
+          refused ? "calendar.signInDetail" : "calendar.refreshFailed",
+          values: ["address": connection.address]),
+        detail: detail.joined(separator: " "), signIn: refused)
+    }
+  }
+
+  /// A time today, or with its date.
+  private func time(_ date: Date) -> String {
+    CalendarDate(date, in: zone) == today
+      ? catalog.clock(date, zone: zone)
+      : catalog.clock(
+        date, on: Date.FormatStyle(calendar: calendar, timeZone: zone).month(.abbreviated).day())
+  }
+
+  /// When the events shown were read, for the account that waited longest.
+  func freshness(now: Date) -> String? {
+    snapshot?.updated.map { catalog.updated($0, now: now) }
+  }
+
+  // MARK: Actions
+
+  public func select(
+    _ calendar: PersonalCalendar.ID, _ selected: Bool, in connection: CalendarConnection
+  ) {
+    calendars.select(calendar, selected, in: connection) { [weak self] in
+      guard let self else { return }
+      refusal = catalog.text("calendar.saveFailed")
+    }
+  }
+
+  func disconnect(_ connection: CalendarConnection) async {
+    do { try await calendars.disconnect(connection) } catch {
+      refusal = catalog.text("calendar.disconnectFailed")
+    }
+  }
+
+  public func connect() {
+    request = CalendarRequest(calendars, profile: profile, address: suggested)
+  }
+
+  public func signIn(to connection: CalendarConnection) async {
+    let request = CalendarRequest(
+      calendars, profile: profile, address: connection.address, renewing: connection.id)
+    if await !request.ask() { refusal = request.message(catalog) }
+  }
+
+  // MARK: Events
+
+  func title(_ event: CalendarEvent) -> String {
+    let title = event.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    return title.isEmpty ? catalog.text("calendar.untitled") : title
+  }
+
+  /// The event's time as one of its days shows it.
+  func time(_ event: CalendarEvent, on day: CalendarDate) -> String {
+    guard case .timed(let start, let end) = event.time, let interval = day.interval(in: zone) else {
+      return catalog.text("calendar.allDayEvent")
+    }
+    let from = catalog.clock(start, zone: zone), to = catalog.clock(end, zone: zone)
+    switch (start < interval.start, end > interval.end) {
+    case (true, true): return catalog.text("calendar.allDayEvent")
+    case (true, false): return catalog.text("calendar.ends", values: ["time": to])
+    case (false, true): return catalog.text("calendar.starts", values: ["time": from])
+    case (false, false):
+      return start == end
+        ? from : catalog.text("invitation.dateRange", values: ["start": from, "end": to])
+    }
+  }
+
+  /// The event's whole time, with its date or dates.
+  func when(_ event: CalendarEvent) -> String {
+    func long(_ day: CalendarDate) -> String {
+      format(day) { $0.weekday(.wide).day().month(.wide) }
+    }
+    func range(_ start: String, _ end: String) -> String {
+      catalog.text("invitation.dateRange", values: ["start": start, "end": end])
+    }
+    switch event.time {
+    case .allDay(let start, let end):
+      let last = max(start, day(-1, from: end))
+      return catalog.text(
+        "calendar.when",
+        values: [
+          "date": start == last ? long(start) : range(long(start), long(last)),
+          "time": catalog.text("calendar.allDayEvent"),
+        ])
+    case .timed(let start, let end):
+      let first = CalendarDate(start, in: zone), last = CalendarDate(end, in: zone)
+      let from = catalog.clock(start, zone: zone), to = catalog.clock(end, zone: zone)
+      func at(_ day: CalendarDate, _ time: String) -> String {
+        catalog.text("calendar.when", values: ["date": long(day), "time": time])
+      }
+      if first != last { return range(at(first, from), at(last, to)) }
+      return at(
+        first,
+        start == end ? from : catalog.text("invitation.times", values: ["start": from, "end": to]))
+    }
+  }
+
+  func spoken(_ event: CalendarEvent, on day: CalendarDate) -> String {
+    catalog.text(
+      "calendar.spokenEvent",
+      values: [
+        "title": title(event), "time": time(event, on: day),
+        "calendar": calendar(of: event)?.name ?? "",
+      ])
+  }
+
+  func attendees(_ event: CalendarEvent) -> [String] {
+    event.attendees.enumerated().map { index, name in
+      index == 0 && event.organized
+        ? catalog.text("calendar.organizer", values: ["name": name]) : name
+    }
+  }
+}
+
+extension InterfaceCatalog {
+  /// Where a calendar comes from: its provider and account.
+  public func source(_ address: String) -> String {
+    text("calendar.source", values: ["address": address])
+  }
+}
+
+/// Where a day's timed events stand beside each other. Offsets are seconds from the day's start.
+nonisolated struct DayBlock: Identifiable, Equatable {
+  /// A shorter event is drawn this long, so that its title fits.
+  static let shortest: TimeInterval = 900
+
+  let event: CalendarEvent
+  let start, end: TimeInterval
+  var column = 0
+  var columns = 1
+  var id: CalendarEvent.ID { event.id }
+
+  /// Events that overlap, also through others, share the width equally.
+  static func blocks(_ events: [CalendarEvent], in day: DateInterval) -> [DayBlock] {
+    var blocks = events.compactMap { event -> DayBlock? in
+      guard case .timed(let start, let end) = event.time else { return nil }
+      let from = max(0, start.timeIntervalSince(day.start))
+      let to = min(day.duration, max(end.timeIntervalSince(day.start), from + shortest))
+      return DayBlock(event: event, start: min(from, day.duration - shortest), end: to)
+    }.sorted { ($0.start, $1.end) < ($1.start, $0.end) }
+    var group = 0..<0
+    var ends = [TimeInterval]()
+    func close() { for index in group { blocks[index].columns = ends.count } }
+    for index in blocks.indices {
+      if ends.allSatisfy({ $0 <= blocks[index].start }) {
+        close()
+        group = index..<index
+        ends = []
+      }
+      let column = ends.firstIndex { $0 <= blocks[index].start } ?? ends.count
+      if column == ends.count { ends.append(0) }
+      ends[column] = blocks[index].end
+      blocks[index].column = column
+      group = group.lowerBound..<index + 1
+    }
+    close()
+    return blocks
+  }
+}

@@ -41,7 +41,8 @@ final class SyntheticCalendars: CalendarOperations {
   }
 
   func select(_ calendars: Set<String>, connection: String) async throws {
-    state.withLock {
+    try state.withLock {
+      if let failure = $0.failures["select"] { throw failure }
       $0.connections = $0.connections.map {
         $0.id == connection
           ? CalendarConnection(

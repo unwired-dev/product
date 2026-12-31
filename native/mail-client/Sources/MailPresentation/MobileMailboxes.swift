@@ -107,6 +107,12 @@
             item.symbol, item.title, count: item.count, failed: item.failure != nil,
             label: item.label, value: item.value(scene.catalog), separated: true
           ) { scene.navigate(.list(item.destination)) }
+          if item.destination == .pins, scene.calendar != nil {
+            colors.separator.frame(height: 1).padding(.horizontal, MailSpacing.l)
+            row("calendar", scene.catalog.text("calendar.title"), separated: true) {
+              scene.navigate(.calendar)
+            }
+          }
           if item.destination == .unified(.sent), let outbox = scene.outgoing, outbox.offersOutbox {
             colors.separator.frame(height: 1).padding(.horizontal, MailSpacing.l)
             row(
@@ -167,8 +173,13 @@
         SidebarList(
           mailboxes: scene.mailboxes, connections: scene.profileMailboxes,
           collapsed: $scene.collapsed, catalog: scene.catalog, scale: MailScale.ipadList,
-          shows: { scene.outgoing?.folder != .outbox && scene.destination == $0 },
+          shows: {
+            scene.outgoing?.folder != .outbox && !scene.showsCalendar && scene.destination == $0
+          },
           open: { scene.navigate(.list($0)) },
+          calendar: scene.calendar.map { _ in
+            SidebarCalendar(shown: scene.showsCalendar) { scene.navigate(.calendar) }
+          },
           profile: { ProfileSwitcher(scene: scene) },
           outbox: {
             if let outbox = scene.outgoing, outbox.offersOutbox {

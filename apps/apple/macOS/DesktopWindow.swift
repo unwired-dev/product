@@ -204,6 +204,9 @@ import SwiftUI
     guard
       let next = MacInbox(
         profile: id, connections: connections, senders: mail.senders, outgoing: outgoing,
+        calendar: CalendarPage(
+          mail.calendars, profile: id, name: { [weak mail] in mail?.profiles.name(id) ?? "" },
+          suggesting: mail.calendarAddress(in: id), catalog: catalog),
         restoring: place)
     else { return }
     next.share(notices)

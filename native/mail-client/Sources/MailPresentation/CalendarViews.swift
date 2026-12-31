@@ -1,0 +1,672 @@
+import MailDomain
+import MailEngine
+import SwiftUI
+
+extension PersonalCalendar {
+  /// Google's own color for the calendar.
+  nonisolated var tint: Color {
+    guard let color, color.count == 7, let rgb = Int(color.dropFirst(), radix: 16) else {
+      return .gray
+    }
+    return Color(
+      red: Double(rgb >> 16) / 255, green: Double((rgb >> 8) & 255) / 255,
+      blue: Double(rgb & 255) / 255)
+  }
+}
+
+/// The calendar's filled buttons, in the size of the window that holds them.
+struct CalendarButton: ButtonStyle {
+  enum Tone { case primary, quiet }
+  let tone: Tone
+  let colors: MailColors
+  var wide = false
+  @Environment(\.isEnabled) private var enabled
+
+  func makeBody(configuration: Configuration) -> some View {
+    #if os(macOS)
+      let height: CGFloat = 28
+      let shape = AnyShape(.rect(cornerRadius: MailRadius.control))
+    #else
+      let height: CGFloat = 44
+      let shape = AnyShape(.capsule)
+    #endif
+    configuration.label.fontWeight(.semibold).multilineTextAlignment(.center)
+      .foregroundStyle(tone == .primary ? colors.accentOnFill : colors.primary)
+      .padding(.horizontal, MailSpacing.l)
+      .frame(maxWidth: wide ? .infinity : nil, minHeight: height)
+      .background(tone == .primary ? colors.accent : colors.quiet, in: shape)
+      .contentShape(shape)
+      .opacity(!enabled ? 0.4 : configuration.isPressed ? 0.7 : 1)
+  }
+}
+
+/// Everything a window presents over its calendar: Google's permission, failures and removal.
+private struct CalendarPresentation: ViewModifier {
+  @Bindable var page: CalendarPage
+
+  func body(content: Content) -> some View {
+    content
+      .sheet(item: $page.request) { CalendarConsent(request: $0, page: page) }
+      .alert(
+        page.refusal ?? "",
+        isPresented: Binding(get: { page.refusal != nil }, set: { if !$0 { page.refusal = nil } })
+      ) {
+        Button(page.catalog.text("common.ok")) {}
+      }
+      .alert(
+        page.catalog.text("calendar.disconnectTitle"),
+        isPresented: Binding(
+          get: { page.disconnecting != nil }, set: { if !$0 { page.disconnecting = nil } }),
+        presenting: page.disconnecting
+      ) { connection in
+        Button(page.catalog.text("calendar.disconnect"), role: .destructive) {
+          Task { await page.disconnect(connection) }
+        }
+        Button(page.catalog.text("common.cancel"), role: .cancel) {}
+      } message: {
+        Text(
+          page.catalog.text(
+            "calendar.disconnectDetail",
+            values: ["address": $0.address, "profile": page.profileName]))
+      }
+  }
+}
+
+extension View {
+  /// Reads the page's days while the view shows them, and presents what the page asks.
+  public func calendarPage(_ page: CalendarPage) -> some View {
+    task(id: page.reading) { await page.observe() }.modifier(CalendarPresentation(page: page))
+  }
+}
+
+/// Explains what the separate permission does before Google asks for it.
+struct CalendarConsent: View {
+  let request: CalendarRequest
+  let page: CalendarPage
+  @Environment(\.colorScheme) private var scheme
+  @Environment(\.dismiss) private var dismiss
+
+  private var colors: MailColors { MailColors(scheme: scheme) }
+  private var catalog: InterfaceCatalog { page.catalog }
+  private var body15: Font {
+    #if os(macOS)
+      .body
+    #else
+      .subheadline
+    #endif
+  }
+
+  var body: some View {
+    let profile = ["profile": page.profileName]
+    ScrollView {
+      VStack(alignment: .leading, spacing: MailSpacing.m) {
+        Text(catalog.text("calendar.consent.title")).font(.headline)
+          .frame(maxWidth: .infinity, minHeight: 44).accessibilityAddTraits(.isHeader)
+          #if os(iOS)
+            .overlay(alignment: .leading) {
+              Button {
+                dismiss()
+              } label: {
+                GlassSymbol(symbol: "xmark", diameter: 44)
+              }
+              .buttonStyle(.plain).disabled(request.asking)
+              .accessibilityLabel(catalog.text("calendar.close"))
+            }
+          #endif
+        Text(
+          request.address.map {
+            catalog.text(
+              "calendar.consent.intro", values: profile.merging(["address": $0]) { $1 })
+          } ?? catalog.text("calendar.consent.introAny", values: profile)
+        )
+        .font(body15).foregroundStyle(colors.secondary).padding(.horizontal, MailSpacing.l)
+        VStack(alignment: .leading, spacing: 0) {
+          row("calendar", "read")
+          colors.separator.frame(height: 1)
+          row("envelope.open", "mail")
+          colors.separator.frame(height: 1)
+          row("person.crop.rectangle.stack", "profile", values: profile)
+        }
+        .padding(.horizontal, MailSpacing.l)
+        .background(colors.quiet, in: .rect(cornerRadius: MailRadius.window))
+        Text(request.message(catalog) ?? catalog.text("calendar.consent.footer"))
+          .foregroundStyle(request.refusal == nil ? colors.secondary : colors.destructive)
+          .font(body15).padding(.horizontal, MailSpacing.l)
+        VStack(spacing: MailSpacing.s) {
+          Button {
+            Task { if await request.ask() { dismiss() } }
+          } label: {
+            ZStack {
+              Text(catalog.text("calendar.consent.continue")).opacity(request.asking ? 0 : 1)
+              if request.asking { ProgressView().controlSize(.small) }
+            }
+          }
+          .buttonStyle(CalendarButton(tone: .primary, colors: colors, wide: true))
+          .keyboardShortcut(.defaultAction).disabled(request.asking)
+          Button(catalog.text("calendar.consent.notNow")) { dismiss() }
+            .buttonStyle(CalendarButton(tone: .quiet, colors: colors, wide: true))
+            .keyboardShortcut(.cancelAction).disabled(request.asking)
+        }
+        .padding(.top, MailSpacing.xs)
+      }
+      .padding(MailSpacing.l)
+    }
+    .scrollBounceBehavior(.basedOnSize)
+    .foregroundStyle(colors.primary)
+    .interactiveDismissDisabled(request.asking)
+    .onChange(of: request.refusal) {
+      if let message = request.message(catalog) {
+        AccessibilityNotification.Announcement(message).post()
+      }
+    }
+    #if os(macOS)
+      .frame(width: 370).fixedSize(horizontal: false, vertical: true)
+    #else
+      .presentationDragIndicator(.visible)
+    #endif
+  }
+
+  private func row(_ symbol: String, _ key: String, values: [String: String] = [:]) -> some View {
+    HStack(alignment: .firstTextBaseline, spacing: MailSpacing.m) {
+      Image(systemName: symbol).foregroundStyle(colors.ink).frame(width: 22)
+        .accessibilityHidden(true)
+      VStack(alignment: .leading, spacing: 2) {
+        Text(catalog.text("calendar.consent." + key, values: values))
+        Text(catalog.text("calendar.consent.\(key)Detail")).font(.footnote)
+          .foregroundStyle(colors.secondary)
+      }
+      .fixedSize(horizontal: false, vertical: true)
+    }
+    .padding(.vertical, MailSpacing.m).accessibilityElement(children: .combine)
+  }
+}
+
+/// Stands in for the events while there are none to list.
+struct CalendarMessage: View {
+  let page: CalendarPage
+  /// Opens the list of calendars. Nil where that list is on screen.
+  let choose: (() -> Void)?
+  @Environment(\.colorScheme) private var scheme
+
+  var body: some View {
+    let colors = MailColors(scheme: scheme)
+    let catalog = page.catalog
+    VStack(spacing: MailSpacing.l) {
+      switch page.content {
+      case .loading: ProgressView()
+      case .unreadable:
+        text("calendar.unreadable")
+        Button(catalog.text("common.retry")) { Task { await page.refresh() } }
+          .buttonStyle(CalendarButton(tone: .quiet, colors: colors))
+      case .unconnected:
+        text("calendar.connectDetail")
+        Button(catalog.text("calendar.connect"), action: page.connect)
+          .buttonStyle(CalendarButton(tone: .primary, colors: colors))
+      case .unselected:
+        text("calendar.chooseDetail")
+        if let choose {
+          Button(catalog.text("calendar.choose"), action: choose)
+            .buttonStyle(CalendarButton(tone: .quiet, colors: colors))
+        }
+      case .events: EmptyView()
+      }
+    }
+    .foregroundStyle(colors.secondary).padding(MailSpacing.l)
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+  }
+
+  private func text(_ key: String) -> some View {
+    Text(page.catalog.text(key)).multilineTextAlignment(.center)
+  }
+}
+
+/// The accounts whose events may be out of date, each with what can bring them back.
+struct CalendarNotices: View {
+  let page: CalendarPage
+  @Environment(\.colorScheme) private var scheme
+  @Environment(\.dynamicTypeSize) private var type
+
+  var body: some View {
+    let colors = MailColors(scheme: scheme)
+    ForEach(page.notices) { notice in
+      let layout =
+        type.isAccessibilitySize
+        ? AnyLayout(VStackLayout(alignment: .leading, spacing: MailSpacing.s))
+        : AnyLayout(HStackLayout(spacing: MailSpacing.m))
+      layout {
+        Label {
+          VStack(alignment: .leading, spacing: 2) {
+            Text(notice.title).fontWeight(.semibold).foregroundStyle(colors.primary)
+            if !notice.detail.isEmpty {
+              Text(notice.detail).foregroundStyle(colors.secondary)
+            }
+          }
+          .fixedSize(horizontal: false, vertical: true)
+        } icon: {
+          Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(colors.warning)
+            .accessibilityHidden(true)
+        }
+        .font(.subheadline).frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        Button(page.catalog.text(notice.signIn ? "calendar.signIn" : "common.retry")) {
+          Task {
+            if notice.signIn {
+              await page.signIn(to: notice.connection)
+            } else {
+              await page.refresh()
+            }
+          }
+        }
+        .buttonStyle(CalendarButton(tone: .quiet, colors: colors))
+        .disabled(page.calendars.isReading(page.profile))
+      }
+      .padding(.horizontal, MailSpacing.m).padding(.vertical, 6)
+      .background(colors.warning.opacity(0.14), in: .rect(cornerRadius: MailRadius.card))
+      .transition(.opacity)
+    }
+  }
+}
+
+/// The accounts' calendars, each with a checkbox in Google's color, and how fresh they are.
+struct CalendarSources: View {
+  let page: CalendarPage
+  var scale: CGFloat = 1
+  @Environment(\.colorScheme) private var scheme
+
+  var body: some View {
+    let colors = MailColors(scheme: scheme)
+    let text = scale == 1 ? MailType.standard : .ipadList
+    VStack(alignment: .leading, spacing: MailSpacing.l) {
+      ForEach(page.sources) { source in
+        VStack(alignment: .leading, spacing: 0) {
+          HStack(spacing: MailSpacing.xs) {
+            Text(page.catalog.source(source.connection.address))
+              .lineLimit(1).truncationMode(.middle)
+            Spacer(minLength: 0)
+            if let notice = page.notices.first(where: { $0.id == source.id }) {
+              Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(colors.warning)
+                .accessibilityLabel(notice.title)
+            }
+          }
+          .font(scale == 1 ? .caption.weight(.medium) : .caption2.weight(.medium))
+          .foregroundStyle(colors.secondary).padding(.bottom, MailSpacing.xs)
+          .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
+          ForEach(source.calendars ?? []) { calendar in
+            Toggle(
+              isOn: Binding(
+                get: { page.isSelected(calendar.id) },
+                set: { page.select(calendar.id, $0, in: source.connection) })
+            ) {
+              Text(calendar.name).font(text.body).lineLimit(2)
+            }
+            .toggleStyle(CalendarCheckbox(tint: calendar.tint, scale: scale, colors: colors))
+          }
+        }
+      }
+    }
+  }
+}
+
+private struct CalendarCheckbox: ToggleStyle {
+  let tint: Color
+  let scale: CGFloat
+  let colors: MailColors
+
+  func makeBody(configuration: Configuration) -> some View {
+    Button {
+      configuration.isOn.toggle()
+    } label: {
+      HStack(spacing: MailSpacing.s * scale) {
+        RoundedRectangle(cornerRadius: 4 * scale)
+          .fill(configuration.isOn ? tint : .clear)
+          .strokeBorder(configuration.isOn ? .clear : colors.secondary)
+          .overlay {
+            if configuration.isOn {
+              Image(systemName: "checkmark").font(.system(size: 8 * scale, weight: .bold))
+                .foregroundStyle(.white)
+            }
+          }
+          .frame(width: 14 * scale, height: 14 * scale)
+        configuration.label.foregroundStyle(colors.primary)
+        Spacer(minLength: 0)
+      }
+      .frame(minHeight: scale == 1 ? 26 : 44).contentShape(.rect)
+    }
+    .buttonStyle(.plain)
+    .accessibilityRepresentation {
+      Toggle(isOn: configuration.$isOn) { configuration.label }
+    }
+  }
+}
+
+/// A month whose days open in the window.
+struct MiniMonth: View {
+  let page: CalendarPage
+  var scale: CGFloat = 1
+  @Environment(\.colorScheme) private var scheme
+
+  var body: some View {
+    let colors = MailColors(scheme: scheme)
+    let touch = scale != 1
+    VStack(alignment: .leading, spacing: MailSpacing.s) {
+      Text(page.monthTitle).font(touch ? .subheadline.weight(.semibold) : .subheadline.bold())
+        .accessibilityAddTraits(.isHeader)
+      Grid(horizontalSpacing: 0, verticalSpacing: 0) {
+        GridRow {
+          ForEach(page.month[0], id: \.self) { day in
+            Text(page.format(day) { $0.weekday(.narrow) })
+              .font(touch ? .caption2 : .caption).foregroundStyle(colors.secondary)
+              .frame(maxWidth: .infinity, minHeight: 21 * scale).accessibilityHidden(true)
+          }
+        }
+        ForEach(page.month, id: \.first) { week in
+          GridRow {
+            ForEach(week, id: \.self) { day in cell(day, touch: touch, colors: colors) }
+          }
+        }
+      }
+    }
+    .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+  }
+
+  private func cell(_ day: CalendarDate, touch: Bool, colors: MailColors) -> some View {
+    let selected = day == page.day
+    return Button {
+      page.day = day
+    } label: {
+      Text(page.format(day) { $0.day() })
+        .font(touch ? .subheadline.weight(.medium) : .caption.weight(.medium))
+        .foregroundStyle(
+          selected
+            ? colors.accentOnFill
+            : day.month == page.day.month ? colors.primary : colors.secondary
+        )
+        .frame(maxWidth: .infinity, minHeight: touch ? 37 : 21)
+        .background { DayMark(selected: selected, today: day == page.today, colors: colors) }
+        .contentShape(.rect)
+    }
+    .buttonStyle(.plain).accessibilityLabel(page.spoken(day))
+    .accessibilityAddTraits(selected ? .isSelected : [])
+  }
+}
+
+/// The disc behind the shown day, or the ring around today.
+struct DayMark: View {
+  let selected, today: Bool
+  let colors: MailColors
+
+  var body: some View {
+    if selected {
+      Circle().fill(colors.accent)
+    } else if today {
+      Circle().strokeBorder(colors.accent)
+    }
+  }
+}
+
+/// One day by the hour, for iPad and the Mac.
+struct DayGrid: View {
+  @Bindable var page: CalendarPage
+  var scale: CGFloat = 1
+  @State private var position = ScrollPosition()
+  @State private var width: CGFloat = 0
+  @Environment(\.colorScheme) private var scheme
+
+  private var colors: MailColors { MailColors(scheme: scheme) }
+  private var hour: CGFloat { 60 * scale }
+  private var gutter: CGFloat { 52 * scale }
+  private var small: Font { scale == 1 ? .caption.weight(.medium) : .caption2.weight(.medium) }
+
+  var body: some View {
+    let events = page.events(on: page.day)
+    let allDay = events.filter { if case .allDay = $0.time { true } else { false } }
+    VStack(spacing: 0) {
+      header(allDay)
+      colors.separator.frame(height: 1)
+      if let interval = page.day.interval(in: page.zone) {
+        ScrollView {
+          hours(interval, DayBlock.blocks(events, in: interval))
+            .padding(.vertical, MailSpacing.s)
+        }
+        .scrollPosition($position)
+        .onChange(of: page.day, initial: true) {
+          // The day opens at the working hours, or at an earlier event.
+          let first = events.compactMap { event -> Date? in
+            if case .timed(let start, _) = event.time { start } else { nil }
+          }.min()
+          let earliest = first.map { max(0, $0.timeIntervalSince(interval.start)) / 3600 } ?? 8
+          position.scrollTo(y: min(8, earliest).rounded(.down) * hour)
+        }
+      }
+    }
+    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+  }
+
+  private func header(_ allDay: [CalendarEvent]) -> some View {
+    VStack(spacing: MailSpacing.s) {
+      HStack(spacing: MailSpacing.s) {
+        Text(page.format(page.day) { $0.weekday(.abbreviated) }).foregroundStyle(colors.secondary)
+        Text(page.format(page.day) { $0.day() }).fontWeight(.semibold)
+      }
+      .font(scale == 1 ? .subheadline : .footnote)
+      .frame(maxWidth: .infinity).padding(.leading, gutter)
+      .accessibilityElement().accessibilityLabel(page.spoken(page.day))
+      .accessibilityAddTraits(.isHeader)
+      HStack(alignment: .firstTextBaseline, spacing: 0) {
+        Text(page.catalog.text("calendar.allDay")).font(small).foregroundStyle(colors.secondary)
+          .frame(width: gutter - MailSpacing.s, alignment: .trailing)
+          .padding(.trailing, MailSpacing.s).accessibilityHidden(true)
+        VStack(spacing: 2) {
+          ForEach(allDay) { chip($0) }
+        }
+        .frame(maxWidth: .infinity, minHeight: 22 * scale, alignment: .top)
+        .padding(.trailing, 2)
+      }
+    }
+    .padding(.vertical, MailSpacing.s)
+  }
+
+  private func hours(_ interval: DateInterval, _ blocks: [DayBlock]) -> some View {
+    // On the days when clocks change, 23 or 25 lines name the hours that really pass.
+    let count = Int((interval.duration / 3600).rounded(.up))
+    return ZStack(alignment: .topLeading) {
+      if page.isIncomplete {
+        colors.quiet.padding(.leading, gutter)
+      }
+      VStack(spacing: 0) {
+        ForEach(0..<count, id: \.self) { index in
+          HStack(alignment: .top, spacing: 0) {
+            Text(
+              page.catalog.clock(
+                interval.start.addingTimeInterval(TimeInterval(index) * 3600), zone: page.zone)
+            )
+            .font(small).foregroundStyle(colors.secondary)
+            .frame(width: gutter - MailSpacing.s, height: 14, alignment: .trailing)
+            .padding(.trailing, MailSpacing.s).offset(y: -7).accessibilityHidden(true)
+            colors.separator.frame(height: 1)
+          }
+          .frame(height: hour, alignment: .top)
+        }
+      }
+      ForEach(blocks) { block in
+        let part = max(0, width - gutter - 2) / CGFloat(block.columns)
+        chip(block.event, height: (block.end - block.start) / 3600 * hour - 1)
+          .frame(width: max(0, part - 2))
+          .offset(x: gutter + 2 + part * CGFloat(block.column), y: block.start / 3600 * hour + 1)
+          .accessibilitySortPriority(-block.start)
+      }
+      if page.day == page.today { now(interval) }
+      if let loading = page.loading {
+        Text(loading).font(small).foregroundStyle(colors.secondary).multilineTextAlignment(.center)
+          .padding(.horizontal, MailSpacing.l).padding(.vertical, MailSpacing.s)
+          .background(colors.content, in: .capsule)
+          .frame(maxWidth: .infinity).padding(.leading, gutter).offset(y: 8 * hour + 18)
+      }
+    }
+    .frame(height: interval.duration / 3600 * hour, alignment: .top)
+    .onGeometryChange(for: CGFloat.self) {
+      $0.size.width
+    } action: {
+      width = $0
+    }
+    .accessibilityElement(children: .contain)
+  }
+
+  private func now(_ interval: DateInterval) -> some View {
+    TimelineView(.everyMinute) { context in
+      HStack(spacing: 0) {
+        Circle().frame(width: 8, height: 8)
+        Rectangle().frame(height: 2)
+      }
+      .foregroundStyle(.red)
+      .padding(.leading, gutter - 4)
+      .offset(y: context.date.timeIntervalSince(interval.start) / 3600 * hour - 4)
+    }
+    .allowsHitTesting(false).accessibilityHidden(true)
+  }
+
+  /// An event, by its length or as an all-day chip.
+  private func chip(_ event: CalendarEvent, height: CGFloat? = nil) -> some View {
+    let tint = page.calendar(of: event)?.tint ?? .gray
+    let size = height ?? 22 * scale
+    return Button {
+      page.open = event.id
+    } label: {
+      HStack(alignment: .top, spacing: MailSpacing.xs) {
+        if height != nil { tint.frame(width: 3 * scale) }
+        VStack(alignment: .leading, spacing: 0) {
+          Text(page.title(event)).foregroundStyle(colors.primary)
+          if size >= 34 * scale {
+            Text(page.time(event, on: page.day)).foregroundStyle(colors.secondary)
+          }
+        }
+        .font(small).lineLimit(1).padding(.leading, height == nil ? MailSpacing.xs : 0)
+        .padding(.top, size < 20 * scale ? 0 : 3)
+        .frame(maxHeight: height == nil || size < 20 * scale ? .infinity : nil)
+        Spacer(minLength: 0)
+      }
+      .frame(maxWidth: .infinity, minHeight: size, maxHeight: size, alignment: .topLeading)
+      .background(tint.opacity(colors.scheme == .light ? 0.16 : 0.3))
+      .background(colors.content)
+      .clipShape(.rect(cornerRadius: 3 * scale)).contentShape(.rect)
+    }
+    .buttonStyle(.plain)
+    .overlay {
+      if page.open == event.id {
+        RoundedRectangle(cornerRadius: 4 * scale).strokeBorder(colors.ink, lineWidth: 2)
+      }
+    }
+    .accessibilityLabel(page.spoken(event, on: page.day))
+    .popover(
+      isPresented: Binding(
+        get: { page.open == event.id }, set: { if !$0, page.open == event.id { page.open = nil } })
+    ) {
+      EventDetails(page: page, event: event, scale: scale)
+        .padding(MailSpacing.l).frame(width: 360)
+    }
+  }
+}
+
+/// An event's time, place, calendar and people. Nothing here changes the event.
+struct EventDetails: View {
+  let page: CalendarPage
+  let event: CalendarEvent
+  var scale: CGFloat = 1
+  /// iPhone's sheet names the event in its own title.
+  var titled = true
+  @Environment(\.colorScheme) private var scheme
+
+  var body: some View {
+    let colors = MailColors(scheme: scheme)
+    #if os(macOS)
+      let strong = Font.title3.weight(.semibold), line = Font.subheadline, note = Font.caption
+    #else
+      let strong = Font.headline, line = Font.subheadline, note = Font.footnote
+    #endif
+    VStack(alignment: .leading, spacing: MailSpacing.m) {
+      if titled {
+        Text(page.title(event)).font(strong).accessibilityAddTraits(.isHeader)
+      }
+      Text(page.when(event)).font(titled ? line : .body)
+        .foregroundStyle(titled ? colors.secondary : colors.primary)
+      if let place = event.location, !place.isEmpty {
+        Text(place).font(line).foregroundStyle(colors.secondary).textSelection(.enabled)
+      }
+      if let calendar = page.calendar(of: event) {
+        HStack(spacing: MailSpacing.s) {
+          Circle().fill(calendar.tint).frame(width: 10 * scale, height: 10 * scale)
+            .accessibilityHidden(true)
+          VStack(alignment: .leading, spacing: 2) {
+            Text(calendar.name).font(titled ? line : .body)
+            Text(page.catalog.source(calendar.account)).font(titled ? line : .subheadline)
+              .foregroundStyle(colors.secondary)
+          }
+        }
+        .accessibilityElement(children: .combine)
+        .padding(titled ? 0 : MailSpacing.m)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(titled ? .clear : colors.quiet, in: .rect(cornerRadius: MailRadius.window))
+      }
+      let attendees = page.attendees(event)
+      if !attendees.isEmpty {
+        if titled { colors.separator.frame(height: 1) }
+        VStack(alignment: .leading, spacing: MailSpacing.xs) {
+          Text(page.catalog.text("calendar.attendees")).font(note).foregroundStyle(colors.secondary)
+            .accessibilityAddTraits(.isHeader)
+          ForEach(attendees.enumerated(), id: \.offset) { Text($1).font(line) }
+        }
+      }
+    }
+    .foregroundStyle(colors.primary).fixedSize(horizontal: false, vertical: true)
+    .frame(maxWidth: .infinity, alignment: .leading)
+  }
+}
+
+/// The previous and the next day.
+struct DayStep: View {
+  let page: CalendarPage
+
+  var body: some View {
+    Button(page.catalog.text("calendar.previousDay"), systemImage: "chevron.left") {
+      page.day = page.day(-1, from: page.day)
+    }
+    Button(page.catalog.text("calendar.nextDay"), systemImage: "chevron.right") {
+      page.day = page.day(1, from: page.day)
+    }
+  }
+}
+
+/// How old the events are, which the account that waited longest decides.
+struct CalendarFreshness: View {
+  let page: CalendarPage
+  @Environment(\.colorScheme) private var scheme
+
+  var body: some View {
+    TimelineView(.everyMinute) { context in
+      if let freshness = page.freshness(now: context.date) {
+        Text(freshness).foregroundStyle(MailColors(scheme: scheme).secondary)
+      }
+    }
+  }
+}
+
+/// The hours of one day with whatever needs the person's attention above them, or the message that
+/// stands in for them.
+struct CalendarDay: View {
+  let page: CalendarPage
+  var scale: CGFloat = 1
+  let choose: (() -> Void)?
+
+  var body: some View {
+    VStack(spacing: MailSpacing.s) {
+      VStack(spacing: MailSpacing.s) { CalendarNotices(page: page) }
+        .padding(.horizontal, MailSpacing.l)
+      if page.content == .events {
+        DayGrid(page: page, scale: scale)
+      } else {
+        CalendarMessage(page: page, choose: choose)
+      }
+    }
+    .animation(.default, value: page.notices)
+  }
+}

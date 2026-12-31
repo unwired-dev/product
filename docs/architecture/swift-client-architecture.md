@@ -1752,6 +1752,16 @@ unknown retry as optional `predecessorSentAt`. Both runtimes use it for the
 14-day window after the original leaves Sent history. The retry stays available
 for Check Again.
 
+[Google calendars](../google-calendar.md) follow the mail layers.
+[CalendarAccess](../../native/private-inbox/Sources/PrivateInbox/CalendarAccess.swift)
+owns the grants inside the vault and returns only Google's answers.
+[CalendarLibrary](../../native/mail-client/Sources/MailEngine/Calendars/CalendarLibrary.swift)
+decodes them and keeps the cache. All windows of an account share one
+[Calendars](../../native/mail-client/Sources/MailPresentation/Calendars.swift), so
+they show one selection and run one read of the same days. Each window has its own
+`CalendarPage` for its Profile and day. While the calendar shows, the window treats
+its reader as covered, as for the Outbox.
+
 [Swift replays](../../native/mail-client/Tests/MailClientTests/MessageActionTests.swift)
 exercise these operations with synthetic providers. Native panels, signed
 live-account journeys and upgrade and rollback qualification remain separate
