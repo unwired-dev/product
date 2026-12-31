@@ -1117,9 +1117,10 @@ public actor MailboxWorker {
         }
       }
     }
-    // No list shows the star, so a refusal would otherwise go unseen.
+    // No list shows the star, so a refusal would otherwise go unseen. A move can have no Undo whose
+    // toast a refusal ends.
     let origin =
-      reported || change.kind == .star || change.kind == .unstar
+      reported || [.star, .unstar, .move].contains(change.kind)
       ? RefusalOrigin(subscription: inbox.id, report: reportSpamFailure) : nil
     if let origin {
       for id in queued { changeOrigins[id] = origin }

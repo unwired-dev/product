@@ -543,6 +543,11 @@
       let id = try #require(mobile.inbox.snapshot?.rows.first?.id)
       mobile.inbox.select(id)
       #expect(mobile.offersMove && mobile.inbox.destinations.map(\.id) == ["Label_1"])
+      await store.failWrite(GmailReply(status: 400, body: ""))
+      mobile.inbox.change(.move("Label_1"), id)
+      try await waitUntil { mobile.inbox.actionFailed && !mobile.inbox.saving }
+      #expect(!mobile.inbox.confirmsChange && mobile.inbox.selected?.id == id)
+
       mobile.inbox.change(.move("Label_1"), id)
       try await waitUntil {
         await Set(store.state("1")) == ["UNREAD", "Label_1", "Label_2"]
