@@ -388,8 +388,9 @@ mail server** for a reviewed provider, **The mail server** for any other.
   unknown, and none once the message is closed. It also drives IMAP responses through the
   Outbox: each state's words on the card, **Undo**, and a refused Undo with **Try Again**.
 - `apps/apple/Tests/PilotInvitationTests.swift` answers an iCloud Mail invitation in the Swift
-  iPhone and iPad app against an in-memory mail server: **Undo** on the card, **View in
-  Outbox**, **Open Invitation** and the accepted response on the message left open.
+  iPhone and iPad app against an in-memory mail server: **Undo** on the card and in the
+  Outbox, **Open Invitation**, and an accepted, a refused and an unknown response with
+  **Check Again**.
 - The iPhone and iPad `registration-invitation`
   [Mock Mail journey](mock-mail-sessions.md) opens a Gmail invitation and accepts
   it, keeping captures of the card before and after. It also captures an invitation
