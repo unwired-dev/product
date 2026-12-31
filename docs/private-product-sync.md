@@ -667,6 +667,10 @@ interactive sign-in for Private Sync, and keeps its local state after relaunch.
 Backend reads and writes resume after the next interactive sign-in. The mailbox list last decrypted stays visible, and a mailbox descriptor is marked saved only after this device reads it back. A mailbox connected without a session is
 therefore reported as unsaved until then.
 
+The Swift clients read the records that decide a new-mail alert with the Trusted
+Device Credential alone, so alerts continue meanwhile
+([ADR 0062](adr/outbox.md#notification-rules-amendment--2026-12-30)).
+
 Convex reads and writes require the Trusted Device Credential and remain fenced to
 its Product Account, as before. A Private Sync failure is logged with its error
 domain and code only, and leaves registration and the mailbox usable. When this

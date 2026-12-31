@@ -39,12 +39,24 @@ extension IMAPLogin {
 
   /// The account's Outbox, which one with the Drafts from `open` replaces only when its access has
   /// ended. A runtime can end before the next one starts, and only this Outbox knows of an answer
-  /// that is still to come or was not saved. Another one would offer Try Again for that message.
+  /// that is still to come. Another one would offer Try Again for that message. It takes over the
+  /// answers that were not saved.
   public func outbox(_ open: () throws -> DraftRepository) throws -> OutboxProcessor {
     if let outbox, outbox.isCurrent { return outbox }
     let opened = try open().outbox()
+    if let outbox { opened.keepAnswers(of: outbox) }
     outbox = opened
     return opened
+  }
+
+  /// Waits for the answers to the messages that the account's Outbox is sending, whatever started
+  /// that, also after its runtime ended or another Outbox replaced it meanwhile.
+  public func finishSending() async {
+    var finished: OutboxProcessor?
+    while let outbox, outbox !== finished {
+      await outbox.finishPass()
+      finished = outbox
+    }
   }
 
   /// Forgets what belongs to an account that ended, also when it ended outside a command.

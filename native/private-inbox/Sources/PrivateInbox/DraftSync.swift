@@ -196,7 +196,7 @@ struct SavedSearchRecord: SyncedRecord, Equatable {
   static let chunkSize = 512 * 1024
   static let chunkSchemaVersion = 1
   let backend: ProductSyncBackend
-  // Nil for a delivery claim or a local manual alias check. Sign in with Apple
+  // Nil for a delivery claim, notification rules or a local manual alias check. Sign in with Apple
   // cannot renew a Product Sign-In after a relaunch, and queued mail must still send.
   let session: ProductSignInIdentity?
   let product: ProductRegistrationReceipt
@@ -373,7 +373,7 @@ struct SavedSearchRecord: SyncedRecord, Equatable {
 
 extension RegistrationStore {
   // Only a Trusted Device holding the account's published keys and, unless `signedIn` is false for
-  // a device-proven delivery operation, a Product Sign-In session synchronizes Drafts, and only for the account
+  // a device-proven operation, a Product Sign-In session synchronizes Drafts, and only for the account
   // signed in now.
   func draftSync(owner: String, signedIn: Bool = true) throws -> DraftSync {
     guard let backend = productSync, !signedIn || session != nil, let saved = try load(),

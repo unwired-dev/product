@@ -537,9 +537,11 @@ error from the previous generation leaves the reopened Inbox unchanged.
 Opening a message downloads its source (up to 40 MiB). After checking
 UIDVALIDITY, UID and advertised size, the vault reads the whole-message section
 in ranges of at most 1 MiB. It checks each response UID, section and offset
-and probes one byte beyond the advertised end. Only a source matching the
-advertised length reaches MIME parsing. Inconsistent ranges leave the read
-unavailable without invalidating the folder.
+and reads until a range comes back short. The advertised size is a minimum,
+because Seznam Email reports 2 bytes too few for each multipart section nested
+in another ([#4902](https://github.com/unwired-dev/product/issues/4902)). A source
+shorter than advertised or over 40 MiB never reaches MIME parsing. Inconsistent
+ranges leave the read unavailable without invalidating the folder.
 
 SwiftMail limits each FETCH group separately. The parser refuses declarations
 above 1 MiB before buffering them. The ranged fetch rejects duplicate literals

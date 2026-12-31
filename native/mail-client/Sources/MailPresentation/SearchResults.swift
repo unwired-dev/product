@@ -235,15 +235,23 @@ extension SearchStatus {
   }
 #endif
 
-/// Neither saved mail nor a mail server's answer matches. VoiceOver hears it once as it appears.
-struct NoResults: View {
-  let detail: String
-  let catalog: InterfaceCatalog
+extension VerticalAlignment {
+  private enum FirstLine: AlignmentID {
+    static func defaultValue(in context: ViewDimensions) -> CGFloat {
+      context[VerticalAlignment.center]
+    }
+  }
+  /// The middle of a text's first line.
+  static let firstLine = VerticalAlignment(FirstLine.self)
+}
+
+/// What the list says in place of rows. VoiceOver hears its title once as it appears.
+struct SearchMessage: View {
+  let title, detail: String
   let colors: MailColors
   let compact: Bool
 
   var body: some View {
-    let title = catalog.text("search.noResults")
     VStack(spacing: 0) {
       Image(systemName: "magnifyingglass").accessibilityHidden(true)
         #if os(macOS)
@@ -256,6 +264,7 @@ struct NoResults: View {
           .padding(.bottom, compact ? 26 : 20)
         #endif
       Text(title).accessibilityAddTraits(.isHeader)
+        .alignmentGuide(.firstLine) { $0[VerticalAlignment.center] }
         #if os(macOS)
           .font(MailType.standard.title3Emphasized).padding(.bottom, 6)
         #else
@@ -268,10 +277,27 @@ struct NoResults: View {
         #else
           .font(compact ? .subheadline : MailType.ipadList.body)
           .lineHeight(.multiple(factor: compact ? 20 / 15 : 18 / 15))
-          .frame(maxWidth: compact ? 300 : nil)
+          .frame(maxWidth: compact ? 300 : 313)
         #endif
     }
     .foregroundStyle(colors.secondary).padding(.horizontal, compact ? MailSpacing.xl : 32)
     .onAppear { AccessibilityNotification.Announcement(title).post() }
   }
 }
+
+#if os(iOS)
+  /// Above Top Results or Recent Searches, which start at the same place.
+  struct SearchHeading: View {
+    let title: String
+    let colors: MailColors
+    let compact: Bool
+
+    var body: some View {
+      Text(title).font(.footnote.weight(.semibold)).foregroundStyle(colors.secondary)
+        .frame(maxWidth: .infinity, minHeight: compact ? 21 : 24, alignment: .leading)
+        .padding(.bottom, compact ? 0 : 7)
+        .padding(.leading, compact ? 18 : 10)
+        .accessibilityAddTraits(.isHeader)
+    }
+  }
+#endif

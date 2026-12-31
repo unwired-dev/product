@@ -4,9 +4,8 @@ extension DraftSync {
   private func openNotificationRecord<T: Decodable>(
     _ type: T.Type, _ kind: String, _ key: String, _ version: Int
   ) async throws -> (value: T, revision: Double)? {
-    guard let session else { throw RegistrationError.unavailable }
     let id = try ring.identifier(kind, key)
-    guard let row = try await backend.get(session, product, id) else { return nil }
+    guard let row = try await backend.getForNotification(product, id) else { return nil }
     guard row.payloadIdentifier == id else { throw RegistrationError.unavailable }
     let data = try ring.open(
       record: row.encryptedPayload, account: owner, identifier: id,

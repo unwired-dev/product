@@ -163,7 +163,9 @@ Build both schemes as above. Check each app's Info.plist for the configured
 `<reversed-client-ID>:/oauth2callback` to the SDK for state validation.
 This configuration adds Sign in with Apple entitlements. Each activation
 rechecks the saved session, including after unlocking. An activation during
-another command waits for it to finish. The [mobile host](#iphone-and-ipad-interactions)
+another command waits for it to finish. A command that changes the mailboxes during
+an activation [starts it again](../../native/mail-client/Sources/MailEngine/Background/ForegroundActivation.swift)
+once the messages being sent have their answers. The [mobile host](#iphone-and-ipad-interactions)
 and [Mac host](../../apps/apple/macOS/MacSetup.swift) present registration.
 
 On Mac, [the launch decision](../../native/mail-client/Sources/MailPresentation/MacRegistration.swift)
@@ -580,6 +582,16 @@ The encrypted [v1 mailbox](../../packages/mail-core/src/imap-model.ts) retains
 the Inbox and eight recent folder windows of up to 200 envelopes each.
 [History](../../native/mail-client/Sources/MailEngine/IMAP/IMAPHistory.swift)
 commits up to 500 rows with each cursor and checks saved UIDs for expunges.
+Some servers, such as Seznam, count UIDs once for the whole account, so a moved
+message keeps its UID and arrives below the UIDNEXT its new folder last reported.
+History therefore reads the UID that COPYUID names, and reads the folder again,
+newest UID first, when the server counts more messages than were saved. It
+remembers a count that the server never lists, unless the folder changed during
+the reread. The
+reread keeps its range apart from the shared cursor, so the maintained client,
+which reads only above UIDNEXT, does not download the folder twice after a
+rollback. Counts cannot show another client's move into a folder that lost as
+many messages since its last read.
 A UIDVALIDITY change retires that folder’s old windows and history. Online
 search reads pages of at most 50 matches in each of 50 selectable folders outside
 Junk and Trash. The next page takes the folders left out first, then the older
@@ -838,6 +850,9 @@ At the end of the list, pass the projection’s `nextPage` back to `showOlder`.
 Each token advances just that subscription once. Each step reads up to one more
 saved segment per routed folder. A segment can overlap the recent list or
 contain no matches. Keep requesting pages while the end remains visible.
+While the list has no rows, `MailWindow` requests pages itself, because SwiftUI does not run the
+task of a zero-height view at the end of an empty list
+([#4906](https://github.com/unwired-dev/product/issues/4906)).
 A new revision rebuilds the revealed range with the latest changes. Gmail and
 Graph keep the displayed pass while its replacement downloads. IMAP checks
 the folder and UIDVALIDITY. Search and Pins scan saved history independently
@@ -1027,7 +1042,10 @@ cannot be read still fails.
 
 [NotificationPolicy](../../native/mail-client/Sources/MailEngine/Background/NotificationPolicy.swift)
 receives unread arrivals after each provider commit. The vault opens the
-connection rule and checks ownership against Private Sync. A hidden mailbox,
+connection rule and checks ownership against Private Sync. The device credential
+alone reads those records, so an alert needs no current Product Sign-In: a warm
+runtime keeps an expired one, and Sign in with Apple has none after a relaunch
+([ADR 0062](../adr/outbox.md#notification-rules-amendment--2026-12-30)). A hidden mailbox,
 unreadable policy or stale generation suppresses the alert. The Profile’s
 Quiet Schedule uses local wall-clock minutes, including the start and
 excluding the end. Equal times quiet the whole day. A quiet period in either
@@ -1095,8 +1113,10 @@ saved answer goes to [Sent reconciliation](../../native/mail-client/Sources/Mail
 The same processor keeps a live answer in memory after a refused write and
 retries saving it without another submission. `SessionCoordinator.outbox`
 keeps this processor for the next runtime, also after a failed restoration.
-Adding, removing or moving a mailbox ends its access. If the account releases that
-processor, its replacement can only reconcile the durable handoff. Saving
+Adding, removing or moving a mailbox ends its access. Its replacement takes over
+the live answers that it could not save. For an answer that comes after the
+replacement ([#4760](https://github.com/unwired-dev/product/issues/4760)), it can only
+reconcile the durable handoff. Saving
 an unknown outcome also triggers its first Sent check. [Scheduled Send](../adr/outbox.md#adr-0076-deliver-scheduled-sends-from-any-trusted-device-or-the-provider)
 has separate authority and cannot execute this queue.
 
@@ -1324,6 +1344,12 @@ The [unsubscribe test](../../apps/apple/Tests/PilotUnsubscribeTests.swift) runs 
 and iPad. It chooses Undo eleven seconds after an unsubscribe request and checks that an alert
 reports the failure, in portrait and on iPad also in landscape. It launches with `-MobileFixture unsubscribe`,
 which opens a mailing list message over the app's own Outbox. Nothing leaves the process.
+The [invitation test](../../apps/apple/Tests/PilotInvitationTests.swift) runs on an 11-inch
+iPad only. It launches with `-MobileFixture invitation` and checks in both orientations that the organizer's
+time and the response address wrap to a second line under a short message.
+The [folder test](../../apps/apple/Tests/PilotFolderTests.swift) runs on iPhone and iPad.
+It launches with `-MobileFixture folder` and checks that an iCloud folder lists a message that
+only its saved history holds.
 Run one test with `-only-testing:PilotReadingTests/<class>`, the
 [native validation guide](../agents/native-validation.md) and the simulator's
 UDID in `DEVICE_ID`.
@@ -1495,9 +1521,10 @@ For IMAP, obtain an `AppleMessageSource` from the
 session for the assigned Profile. The [vault handle](../../native/private-inbox/Sources/PrivateInbox/IMAPMailboxAccess.swift)
 checks the account, device, connection incarnation, generation and Profile
 before and after the provider wait. The [existing transport](../../native/private-inbox/Sources/PrivateInbox/ImapMailbox.swift)
-checks the selected folder's UIDVALIDITY, the UID, advertised size, literal
-limit and actual bytes. Only the maintained bridge converts the result to
-base64. The engine rechecks the reference before parsing.
+checks the selected folder's UIDVALIDITY, the UID, literal limit and actual
+bytes, which may exceed the advertised size but not fall short of it. Only the
+maintained bridge converts the result to base64. The engine rechecks the
+reference before parsing.
 
 [MailContent](../../native/mail-client/Sources/MailContent/MIMEMessage.swift)
 walks slices of the original bytes. It refuses messages above 40 MiB, depth
@@ -2227,8 +2254,9 @@ an interrupted sign-in open Sign In over Welcome.
 
 Filter starts with unread mail. Tap **Filtered by** to edit Unread and Only
 Mail from Today, then apply the choices or dismiss to cancel. The list uses
-the device’s local day. Search starts with an empty list in Current Mailbox
-or across the visible mailboxes when opened from All Inboxes.
+the device’s local day. Search starts with the device's Recent Searches, or
+**Search Mail** while there are none, in Current Mailbox or across the visible
+mailboxes when opened from All Inboxes.
 All Mailboxes reads the Profile’s Inbox preferences before searching saved
 mail in its visible connections. Results name their mailbox, appear newest
 first and bypass the filter. Replies use the mailbox that owns the result.
@@ -2540,7 +2568,7 @@ notification service. Internal feature helpers need no protocol.
 
 For a [scoped IMAP read](#bounded-message-reads), `MIMEInput` holds the message
 reference and its original, untrusted bytes. Preserve the [native read checks](../../native/private-inbox/Sources/PrivateInbox/ImapMailbox.swift)
-on UIDVALIDITY, UID, advertised size and actual byte count. `AppleAdapters`
+on UIDVALIDITY, UID, advertised minimum size and actual byte count. `AppleAdapters`
 returns `MIMEInput` only if the bytes fit the 40 MiB limit. `MailEngine`
 rechecks the active scope and passes the input to `MailContent` for bounded
 parsing, as in the [maintained reader](../../packages/mail-core/src/imap-inbox.ts).

@@ -349,9 +349,9 @@ approved on 23 December 2026 for [iPhone](https://www.figma.com/design/d1mHEaUNm
 **Search** (approved on 23 December 2026 for
 [iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3776-22305),
 [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3773-17494) and
-[Mac](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3776-11499)). The Swift iPad
-app has the portrait motion without Recent Searches
-([#4836](https://github.com/unwired-dev/product/issues/4836)); the rest is not built yet:
+[Mac](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3776-11499)). The Swift iPhone
+and iPad app has it ([#4836](https://github.com/unwired-dev/product/issues/4836),
+[#4891](https://github.com/unwired-dev/product/issues/4891)); the Mac does not yet:
 
 - On iPhone the system runs the search field's motion with the keyboard, and Filter
   fades as the field widens into its place. On iPad and Mac opening takes 200 ms and

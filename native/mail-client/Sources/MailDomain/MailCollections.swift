@@ -12,3 +12,9 @@ public typealias CollectionRecord = (id: String, version: Int, updatedAt: Double
   func push(_ file: MailCollection, id: String, version: Int, content: String, expected: Double?)
     async throws -> Double?
 }
+
+/// The account's recent searches in one encrypted document, which stays on this device.
+@MainActor public protocol RecentSearchOperations: Sendable {
+  func recentSearches() async throws -> StoredPreferences
+  func saveRecentSearches(_ document: String, expected: Int) async throws -> Int
+}
