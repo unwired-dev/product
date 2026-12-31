@@ -49,6 +49,11 @@ extension PrivateInboxTests {
     _ = try cache.commitMessageBody(
       connection: id, address: google.address, subject: google.subject,
       id: "102", document: "excluded", tier: .excluded, protectedIds: [])
+    // A search lists the saved bodies and reads them with one question about this device.
+    let asked = queries.withLock { $0 }
+    #expect(try await access.savedBodies(["102", "101", "missing"]) == ["101"])
+    #expect(try await access.bodies(["missing", "101"]) == [nil, "contents"])
+    #expect(queries.withLock { $0 } == asked + 1)
     let active = try await access.save(
       name: "open", bytes: Data("presentation".utf8), message: "101", protecting: [])
     let url = try await access.exportURL(active)

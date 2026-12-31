@@ -582,6 +582,30 @@
     #expect(await store.bodyReads == reads)
   }
 
+  // A search keeps the text it has read, but Microsoft changes a draft's under the same ID.
+  @Test(.hangLimit, arguments: SavedDraft.allCases)
+  func aSearchReadsTheTextOfASentDraftAgain(saved: SavedDraft) async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    try await store.command("unsent")
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let draft = try #require(try await worker.search("Unsent", in: inbox).first)
+    _ = try await worker.reader(draft, in: inbox)
+    if saved == .unmarked { try await unmark(draft.message.id, in: store) }
+    func finds(_ text: String) async throws -> Bool {
+      try await worker.readTexts([draft.message.id])
+      guard case .read(let read, _) = worker.texts[draft.message.id] else { return false }
+      return read.contains(text)
+    }
+    #expect(try await finds("UNSENT TEXT"))
+    try await store.command("send")
+    _ = try await worker.reader(draft, in: inbox)
+    #expect(try await finds("SENT TEXT"))
+    #expect(try await !finds("UNSENT TEXT"))
+  }
+
   @Test(.hangLimit, arguments: SavedDraft.allCases)
   func aPartialReadOfASentDraftIsReadOffline(saved: SavedDraft) async throws {
     let store = try Outlook()

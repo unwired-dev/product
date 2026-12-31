@@ -6,6 +6,19 @@ import Testing
 
 // Replay the page offsets and lost writes from gmail-history.test.ts. Only the
 // transport and disk are substituted. A new worker sees only committed bytes.
+// Most fixtures have a body for every message they are asked about.
+extension CachedBodyStore {
+  func savedBodies(_ ids: [String]) async throws -> Set<String> {
+    let bodies = try await bodies(ids)
+    return Set(zip(ids, bodies).filter { $1 != nil }.map(\.0))
+  }
+  func bodies(_ ids: [String]) async throws -> [String?] {
+    var bodies = [String?]()
+    for id in ids { bodies.append(try await body(id: id, readOnly: true)) }
+    return bodies
+  }
+}
+
 actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync, MailExportSource,
   RevocationSource
 {
@@ -100,6 +113,9 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   }
   func exportBody(id: String) -> String? { savedBodies[id] }
   func evictBody(_ id: String) { savedBodies[id] = nil }
+  func saveBody(_ id: String, text: String) {
+    savedBodies[id] = #"{"version":2,"id":"\#(id)","text":"\#(text)"}"#
+  }
   func body(id: String, readOnly: Bool) async throws -> String? {
     checkedBodyReads += 1
     deviceChecks += 1
@@ -108,6 +124,29 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
     onBody = nil
     try await action?()
     return savedBodies[id]
+  }
+  private(set) var bodyBatches = [[String]]()
+  private var bodyListFailures = 0
+  private var bodyListFailure = MailboxFailure.unavailable
+  func failBodyLists(_ count: Int, with failure: MailboxFailure = .unavailable) {
+    (bodyListFailures, bodyListFailure) = (count, failure)
+  }
+  func savedBodies(_ ids: [String]) throws -> Set<String> {
+    deviceChecks += 1
+    guard !locked else { throw MailboxFailure.locked }
+    guard bodyListFailures == 0 else {
+      bodyListFailures -= 1
+      throw bodyListFailure
+    }
+    return Set(ids).intersection(savedBodies.keys)
+  }
+  func bodies(_ ids: [String]) async throws -> [String?] {
+    guard !locked else { throw MailboxFailure.locked }
+    bodyBatches.append(ids)
+    let action = onBody
+    onBody = nil
+    try await action?()
+    return ids.map { savedBodies[$0] }
   }
   @discardableResult func cache(
     _ document: String, id: String, preflight: Bool = true, protectedIDs: [String],

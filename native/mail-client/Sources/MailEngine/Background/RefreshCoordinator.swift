@@ -186,6 +186,13 @@ import Synchronization
     finishHold()
   }
 
+  /// The device locked, so nothing keeps the text of saved bodies in memory. Called synchronously
+  /// before the app can be suspended.
+  public func lock() {
+    expire()
+    for worker in all { worker.forgetTexts() }
+  }
+
   private func finishHold() {
     let ending = held
     held = false

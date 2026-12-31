@@ -709,19 +709,34 @@ ID when it is [edited and sent](#bounded-message-reads).
 [Saved mail](../../native/mail-client/Sources/MailEngine/Queries/SavedMail.swift)
 checks cached views, downloaded segments, the replacement pass and pending
 changes without fetching bodies or changing cache eviction order. It searches
-readable text from both alternatives in memory. Pass connectivity with the query.
+readable text from both alternatives in memory. It asks Unwired's server about this device once to
+list the saved bodies, then `readTexts` reads those of the messages that do not match by sender,
+address or subject, 50 at a time and without asking again. Never read one body per message there:
+each separate read asks the server ([#4927](https://github.com/unwired-dev/product/issues/4927)).
+The worker keeps the readable text in memory for the next search until the mailbox or the device
+locks, this device is removed or the session ends. `RefreshCoordinator.lock` drops it synchronously,
+because iOS can suspend the app right after. The text of a Microsoft draft is read again after a
+body was saved. Pass connectivity with the query.
 Online, the saved callback precedes the separate provider results. Another request supersedes the earlier one.
 A window's list observes its search instead, and `observe` asks each shown mailbox's server itself
 once half a second passes after the last edit
-([#4504](https://github.com/unwired-dev/product/issues/4504)). Until the saved mail is read,
-`InboxModel.displayed` stands in for the list, which then already reads as Searching. `MailboxProjection.online` holds the
-server's matches that saved mail does not list, and each connection's `server` coverage says whether
-its answer is still to come, complete, limited or failed. The answers stay in memory, follow each
-mailbox commit and leave with a query change, a closed search or a mailbox that locks. A reply to an
-earlier request is discarded. Such a match opens in the reader, but offers actions and automatic
-reading only through a saved copy. Show **No Results** only when `SearchStatus.noResults` is true:
-nothing saved matches, every server has answered that nothing does, and every mailbox has listed its
-mail once (`Coverage.listed`). Until that first listing arrives the search reads as Searching, and
+([#4504](https://github.com/unwired-dev/product/issues/4504)). Every mailbox first lists what
+matches by sender, address and subject in its cached views, with the changes that its history has
+recorded. Only then does each search its downloaded history, whose matches join newest first, and
+read its saved bodies, newest first and beside the window's updates, so that a server's answer does
+not wait for them. What the bodies add moves no listed match: it joins below the other saved ones,
+in place of the same match from a server, or, once servers' matches show, below them under **Saved
+on this device** (`Row.belowServers`). Until all is read `Coverage.searchPending` keeps the search
+reading as Searching. Before the first matches, `InboxModel.displayed` stands in for the list, which
+then already reads as Searching. `MailboxProjection.online` holds the server's matches that saved
+mail does not list and the saved ones listed among them, and each connection's `server` coverage
+says whether its answer is still to come, complete, limited or failed. The answers stay in memory,
+follow each mailbox commit and leave with a query change, a closed search or a mailbox that locks. A
+reply to an earlier request is discarded. Such a match opens in the reader, but offers actions and
+automatic reading only through a saved copy. Show **No Results** only when `SearchStatus.noResults`
+is true: nothing saved matches, no history or saved body is still to be read, every server has
+answered that nothing does, and every mailbox has listed its mail once (`Coverage.listed`). Until
+that first listing arrives the search reads as Searching, and
 when it fails the mailbox offers Try Again, also while other servers have still to answer. `searchAgain` asks the servers that failed, and each one
 that ended its answer early without a next page while none of that mailbox's mail is shown.
 `searchMore`, behind **More from Mail Servers**, asks each server with another page for it, one

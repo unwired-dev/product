@@ -1089,7 +1089,16 @@ struct MailWindow<Document: View, Settings: View>: View {
                   more: { Task { await model.searchMore() } },
                   retry: { Task { await model.searchAgain(connections) } }
                 ) {
-                  ForEach(snapshot.online) { messageRow($0, separator: true) }
+                  let below = snapshot.online.filter(\.belowServers)
+                  ForEach(snapshot.online.filter { !$0.belowServers }) {
+                    messageRow($0, separator: true)
+                  }
+                  if !below.isEmpty {
+                    ResultsHeading(
+                      title: catalog.text("search.saved"), colors: colors, compact: compact,
+                      scale: scale, spaced: true)
+                    ForEach(below) { messageRow($0, separator: true) }
+                  }
                 }
               }
               if !searching, !rows.isEmpty, let page = snapshot.nextPage {

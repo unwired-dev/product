@@ -495,10 +495,28 @@ extension GmailMailboxAccess {
 
 extension GmailMailboxAccess {
   private func savedBody(_ id: String) async throws -> String? {
+    try await readBodies([id]).first ?? nil
+  }
+
+  private func readBodies(_ ids: [String]) async throws -> [String?] {
     let reply = try await store.readMessageBodies(
       connection: connection, address: owner.address,
-      generation: generation, ids: [id])
-    return (reply["documents"] as? [Any])?.first as? String
+      generation: generation, ids: ids)
+    return (reply["documents"] as? [Any] ?? []).map { $0 as? String }
+  }
+
+  /// Which messages have a saved body. It asks about this device, so that `bodies` need not.
+  public func savedBodies(_ ids: [String]) async throws -> Set<String> {
+    try await perform(preflight: true) {
+      let reply = try await store.listMessageBodies(
+        connection: connection, address: owner.address, generation: generation, ids: ids)
+      return Set(reply["stored"] as? [String] ?? [])
+        .subtracting(reply["excluded"] as? [String] ?? [])
+    }
+  }
+
+  public func bodies(_ ids: [String]) async throws -> [String?] {
+    try await perform(preflight: false) { try await readBodies(ids) }
   }
 
   public func body(id: String, readOnly: Bool = false) async throws -> String? {

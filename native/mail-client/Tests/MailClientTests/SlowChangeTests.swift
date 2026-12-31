@@ -813,7 +813,9 @@ import Testing
       }
     }
     defer { observing.cancel() }
-    try await waitUntil { shown?.rows.count == 3 }
+    try await waitUntil {
+      shown?.rows.count == 3 && shown?.coverage.first?.searchPending == false
+    }
     let inbox = try await worker.open(profile: "personal")
     var updates = inbox.snapshots.makeAsyncIterator()
     let other = try #require(await updates.next()?.rows.first { $0.message.id == "2" })

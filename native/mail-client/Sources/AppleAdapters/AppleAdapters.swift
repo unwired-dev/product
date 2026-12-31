@@ -209,6 +209,14 @@ extension AppleMailbox: WritableBodyStore {
     do { return try await access.body(id: id, readOnly: readOnly) } catch { throw failure(error) }
   }
 
+  public func savedBodies(_ ids: [String]) async throws(MailboxFailure) -> Set<String> {
+    do { return try await access.savedBodies(ids) } catch { throw failure(error) }
+  }
+
+  public func bodies(_ ids: [String]) async throws(MailboxFailure) -> [String?] {
+    do { return try await access.bodies(ids) } catch { throw failure(error) }
+  }
+
   public func cache(
     _ document: String, id: String, preflight: Bool, protectedIDs: [String],
     revision: MailboxRevision

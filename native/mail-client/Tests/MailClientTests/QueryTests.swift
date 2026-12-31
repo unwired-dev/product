@@ -65,6 +65,9 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
     return String(decoding: data, as: UTF8.self)
   }
 
+  func savedBodies(_ ids: [String]) -> Set<String> {
+    Set(ids).intersection(["old", "returned"])
+  }
   func body(id: String, readOnly: Bool) throws -> String? {
     if id == "old" { throw MailboxFailure.unavailable }
     if id == "older" { return nil }
@@ -104,11 +107,12 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   #expect(Set(result.rows.map(\.message.id)) == ["old", "older", "new", "returned"])
   let coverage = try #require(result.coverage.first)
   #expect(!coverage.complete && coverage.total == 100 && coverage.downloaded == 1)
-  #expect(
-    coverage.bodyFailure && coverage.failedFolders == ["ALL_MAIL"] && coverage.savedBodies == 1)
+  #expect(coverage.failedFolders == ["ALL_MAIL"] && coverage.savedBodies == 2)
   let match = try await window.project(
     .folder(connection: "a", name: "INBOX"), query: "from:oliver invoice", online: true)
   #expect(match.rows.map(\.message.id) == ["returned"])
+  // One body that cannot be read does not hide the others.
+  #expect(match.coverage.first?.bodyFailure == true)
   try await window.select(Set(match.rows.map(\.id)))
   #expect(await !window.offers(.archive))
   #expect(match.rows.first?.savedBody == true && match.coverage.first?.server == .offline)
@@ -253,7 +257,9 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   let browsing = Task { await list.observe(profile: "personal") }
   let searching = Task { await search.observe(profile: "personal", query: "is:unread") }
   defer { browsing.cancel(); searching.cancel() }
-  try await waitFor { list.snapshot != nil && search.snapshot != nil }
+  try await waitFor {
+    list.snapshot != nil && search.snapshot?.coverage.allSatisfy { !$0.searchPending } == true
+  }
   let results = try #require(search.snapshot)
   #expect(results.nextPage == nil && results.syncStatus == .attention(count: 2))
   #expect(
@@ -1525,6 +1531,9 @@ func closingDuringPeerOpenStillRevokesOtherWindows() async throws {
     account: store.scope.account, profile: "personal", workers: [worker])
   let listed = try #require(try await other.project(.inboxes).rows.first?.id)
   let transient = try #require(result.online.first?.id)
+  // This device has not saved it.
+  try await window.select([transient])
+  #expect(await !window.offers(.archive))
   #expect(try await window.reader(transient).plainText == "Invoice 2")
   let (pending, started) = AsyncStream.makeStream(of: Void.self)
   let (gate, release) = AsyncStream.makeStream(of: Void.self)
@@ -2677,7 +2686,8 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
     let model = InboxModel(workers: [worker])
     let search = Task { await model.observe(profile: "personal", query: "subject:Styled") }
     defer { search.cancel() }
-    try await waitFor { model.snapshot != nil }
+    // The subject matches before the search knows which bodies are saved.
+    try await waitFor { model.snapshot?.rows.first?.savedBody != nil }
     let first = try #require(model.snapshot?.rows.first)
     try #require(first.savedBody == false)
     let other = try SearchCoordinator(
@@ -2881,6 +2891,11 @@ private func open(_ role: MailboxSelection.Role, on worker: MailboxWorker) async
       #"{"version":1,"since":"2026","messages":{},"pages":[],"moved":{}}"#, expectedRevision: 0)
     let window = try SearchCoordinator(
       account: store.scope.account, profile: "personal", workers: [worker])
+    let inbox = try await worker.open(profile: "personal")
+    let first = try await worker.saved(
+      .inboxes, in: inbox, query: SavedQuery("Trip"), pins: [], bodies: .none)
+    #expect(first.rows.isEmpty)
+    await worker.close(inbox)
     let search = try await window.project(.inboxes, query: "Trip")
     // Mail that left is not categorized, before or after its change is folded.
     await worker.categorize()

@@ -9,7 +9,7 @@ struct SearchStatus {
     let text: String
   }
 
-  /// Whether a mail server has still to answer.
+  /// Whether a mail server has still to answer, or saved mail still to be searched.
   private(set) var searching = false
   /// The mailboxes that were not searched, or not completely.
   private(set) var notes = [Note]()
@@ -21,6 +21,7 @@ struct SearchStatus {
   /// Whether saved mail matches.
   let matches: Bool
   private let found: Bool
+  private let foundByServers: Bool
   private let asksServers: Bool
   // A server has more matches than it can send.
   private var partial = false
@@ -31,7 +32,7 @@ struct SearchStatus {
   var nothingFound: Bool {
     asksServers && matches && !found && !searching && !hasMore && !partial && notes.isEmpty
   }
-  var hasHeading: Bool { found || !notes.isEmpty }
+  var hasHeading: Bool { foundByServers || !notes.isEmpty }
 
   init(
     _ snapshot: MailboxProjection, asking: Set<MailboxScope> = [], in view: String? = nil,
@@ -39,6 +40,7 @@ struct SearchStatus {
   ) {
     matches = !snapshot.rows.isEmpty
     found = !snapshot.online.isEmpty
+    foundByServers = snapshot.online.contains { !$0.belowServers }
     asksServers = snapshot.searchesServers
     let several = snapshot.coverage.count > 1
     let only = connections.first { $0.id == snapshot.coverage.first?.scope }
@@ -50,6 +52,7 @@ struct SearchStatus {
     #endif
     scope =
       view ?? (several ? catalog.text(all) : only?.address ?? catalog.text("inbox.allInboxes"))
+    searching = snapshot.coverage.contains { $0.failure == nil && $0.searchPending }
     guard asksServers else { return }
     let shown = Set((snapshot.rows + snapshot.online).map(\.id.thread.scope))
     for status in snapshot.coverage {
@@ -121,7 +124,9 @@ struct ServerResults<Rows: View>: View {
   var body: some View {
     Group {
       if status.hasHeading {
-        heading
+        ResultsHeading(
+          title: catalog.text("search.onlineHeading"), colors: colors, compact: compact,
+          scale: scale, spaced: status.matches)
         ForEach(status.notes) {
           Text($0.text).font(compact ? .footnote : text.subheadline)
             // The iPad list draws the Mac recipe larger, so its lines are closer than iPhone's.
@@ -170,27 +175,35 @@ struct ServerResults<Rows: View>: View {
     .padding(.vertical, compact ? MailSpacing.s : MailSpacing.m)
   }
 
-  // Styled as Top Results on iPhone, and as a day elsewhere.
-  @ViewBuilder private var heading: some View {
-    let title = catalog.text("search.onlineHeading")
-    if compact {
-      Text(title).font(.footnote.weight(.semibold)).foregroundStyle(colors.secondary)
-        .frame(maxWidth: .infinity, minHeight: 21, alignment: .leading).padding(.leading, 18)
-        .padding(.top, status.matches ? MailSpacing.s : 0).accessibilityAddTraits(.isHeader)
-    } else {
-      ListDivider(title: title, colors: colors, compact: false, scale: scale)
-        .padding(.top, status.matches ? 5 * scale : 0)
-    }
-  }
-
   private var text: MailType { scale == 1 ? .standard : .ipadList }
   /// Where a row's text starts.
   private var inset: CGFloat { compact ? 18 : 22 * scale }
 }
 
+/// Styled as Top Results on iPhone, and as a day elsewhere.
+struct ResultsHeading: View {
+  let title: String
+  let colors: MailColors
+  let compact: Bool
+  let scale: CGFloat
+  /// Whether results show above it.
+  let spaced: Bool
+
+  var body: some View {
+    if compact {
+      Text(title).font(.footnote.weight(.semibold)).foregroundStyle(colors.secondary)
+        .frame(maxWidth: .infinity, minHeight: 21, alignment: .leading).padding(.leading, 18)
+        .padding(.top, spaced ? MailSpacing.s : 0).accessibilityAddTraits(.isHeader)
+    } else {
+      ListDivider(title: title, colors: colors, compact: false, scale: scale)
+        .padding(.top, spaced ? 5 * scale : 0)
+    }
+  }
+}
+
 extension SearchStatus {
   /// Whether the list holds anything that Searching goes below.
-  var hasRows: Bool { matches || hasHeading || hasMore }
+  var hasRows: Bool { matches || found || hasHeading || hasMore }
 }
 
 #if os(iOS)

@@ -292,6 +292,38 @@ extension MailboxWorker {
     }
   }
 
+  /// Which of these messages have a saved body. Nil when that could not be read twice.
+  func savedBodies(_ ids: [String]) async throws -> Set<String>? {
+    guard !ids.isEmpty, let store = mailbox as? any CachedBodyStore else { return [] }
+    for _ in 0...1 {
+      if let saved = try await readable({ try await store.savedBodies(ids) }) { return saved }
+    }
+    return nil
+  }
+
+  /// Nil when they could not be read, and nil for each one that is no longer there or not valid.
+  func readBodies(_ ids: [String]) async throws -> [CachedBody?]? {
+    guard let store = mailbox as? any CachedBodyStore else { return nil }
+    return try await readable {
+      zip(ids, try await store.bodies(ids)).map { CachedBody.decode($1, id: $0) }
+    }
+  }
+
+  /// Nil when saved bodies cannot be read. A lock or a removed device ends the caller's work.
+  private func readable<Value: Sendable>(_ read: @Sendable () async throws -> Value) async throws
+    -> Value?
+  {
+    do {
+      return try await BodyReads.shared.load(scope, operation: read)
+    } catch let error as MailboxFailure where error != .unavailable {
+      // The next search can still use what was read before one stopped or was overtaken.
+      if error != .cancelled && error != .conflict { forgetTexts() }
+      throw error
+    } catch is CancellationError {
+      throw CancellationError()
+    } catch { return nil }
+  }
+
   private func content(
     _ row: Row, in inbox: Inbox, actions: Bool = false, calendar shown: String? = nil,
     keeping text: ReaderBody? = nil

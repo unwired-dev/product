@@ -364,7 +364,10 @@ Servers** and **Try Again** are system buttons
   as they were. Each mailbox returns 20 results per page, newest first across
   mailboxes, and **More from Mail Servers** asks every mailbox with another page for it. The Swift
   client asks for 50 results per page
-  ([#4574](https://github.com/unwired-dev/product/issues/4574)).
+  ([#4574](https://github.com/unwired-dev/product/issues/4574)). It lists saved matches before it
+  has read the saved bodies. A match in a body that it reads once server results show goes below
+  them, under **Saved on this device**, so that no listed row moves
+  ([#4927](https://github.com/unwired-dev/product/issues/4927)).
   When a complete search finds no matches below saved results, the list shows **Mail servers
   found no mail matching “…”**; when no saved mail matches either, **No Results** alone says so,
   as the frames draw it. On iPhone and iPad the heading appears only above mail server rows, a mailbox it could

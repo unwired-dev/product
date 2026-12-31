@@ -715,7 +715,7 @@ import SwiftUI
       poller = nil
       activation.cancel()
       refresh?.suspend()
-      if locked { refresh?.expire() }
+      if locked { refresh?.lock() }
     }
 
     func wake(route: String?) async -> RefreshCoordinator.Result {

@@ -27,6 +27,8 @@ public actor SearchCoordinator {
   private enum Update: Sendable {
     case subscribe(Source)
     case rescan(MailboxScope)
+    // A search can list what it finds in the saved bodies it has read. It can still read `more`.
+    case bodies(MailboxScope, more: Bool)
     case settled(UUID, [MailboxScope: Int])
     case snapshot(MailboxWorker.Snapshot)
     case observePeers
@@ -146,6 +148,7 @@ public actor SearchCoordinator {
     revoked = true
     _ = await latest.begin()
     await close()
+    for worker in workers + peers { worker.forgetTexts() }
   }
 
   /// A list of the same view, read from saved mail, once a search has closed this one. A command
@@ -324,6 +327,7 @@ public actor SearchCoordinator {
     _ view: MailboxSelection, source: Source, filter: SavedQuery?,
     pins: Set<MailboxProjection.PinID>,
     token: UUID, pages: Int = 0, previous: MailboxProjection? = nil,
+    bodies: MailboxWorker.BodySearch = .all,
     openResult: @MainActor @Sendable () async -> MailboxProjection.ID? = { nil }
   ) async throws -> MailboxProjection {
     let scope = source.worker.scope
@@ -339,7 +343,7 @@ public actor SearchCoordinator {
         }
         return try await source.worker.saved(
           view, in: source.inbox, query: query, pins: threads,
-          pages: pages, previous: previous)
+          pages: pages, previous: previous, bodies: bodies)
       } catch MailboxFailure.conflict where attempt == 0 { continue }
     }
     throw MailboxFailure.conflict
@@ -431,7 +435,7 @@ public actor SearchCoordinator {
           result.coverage[index].complete = false
         }
         for row in rows {
-          let entry = MailboxProjection.Row(row, scope: scope, profile: profile)
+          let entry = MailboxProjection.Row(row, scope: scope, profile: profile, found: true)
           if seen.insert(entry.id).inserted { result.online.append(entry) }
         }
       }
@@ -631,7 +635,7 @@ public actor SearchCoordinator {
 
   private func plan(_ action: Action) -> (GmailAction, [MailboxProjection.Row])? {
     guard !changing, !closed, !selection.isEmpty else { return nil }
-    var selected = (current.rows + current.held).filter { selection.contains($0.id) }
+    var selected = current.savedRows.filter { selection.contains($0.id) }
     guard selected.count == selection.count else { return nil }
     if action == .toggleRead, selected.contains(where: \.message.unread) {
       selected.removeAll { !$0.message.unread }
@@ -675,7 +679,7 @@ public actor SearchCoordinator {
     while true {
       // The list can lose the message meanwhile, as when its reader closes, or show only the mail
       // server's match. The command follows the saved copy.
-      func saved() -> Bool { (current.rows + current.held).contains { $0.id == id } }
+      func saved() -> Bool { current.savedRows.contains { $0.id == id } }
       // Read first, so that a commit which overtakes that search is not missed.
       var revision = await savedRevision(in: scope)
       if !saved(), let source = sources[scope],
@@ -785,7 +789,7 @@ public actor SearchCoordinator {
 
   private func moving() -> (MailboxProjection.Row, Source)? {
     guard !changing, !closed, selection.count == 1,
-      let row = (current.rows + current.held).first(where: { selection.contains($0.id) }),
+      let row = current.savedRows.first(where: { selection.contains($0.id) }),
       !row.found, row.message.draft != true,
       row.message.inView("INBOX"),
       let status = current.coverage.first(where: { $0.scope == row.id.thread.scope }),
@@ -1131,6 +1135,12 @@ extension SearchCoordinator {
       // A commit's snapshot can arrive after the request to settle it, and a later commit can
       // overtake the read of its rows or matches. An unreadable mailbox has nothing to wait for.
       var shownRevisions = [MailboxScope: Int](), settling = [UUID: [MailboxScope: Int]]()
+      // Whether this search has listed anything, the mailboxes whose bodies it reads or has read
+      // once, and what it found there, in the order it was listed.
+      var listed = false, readingBodies = Set<MailboxScope>(), searched = Set<MailboxScope>()
+      var bodyMatches = [MailboxProjection.ID: Int]()
+      // Of those, the ones a server had found, and the others listed once servers' matches showed.
+      var besideServers = Set<MailboxProjection.ID>(), belowServers = Set<MailboxProjection.ID>()
       func shows(_ scope: MailboxScope, _ revision: Int) -> Bool {
         guard let shown = shownRevisions[scope] else { return true }
         if holding?.scope == scope, let heldRevision, heldRevision < revision { return false }
@@ -1214,6 +1224,9 @@ extension SearchCoordinator {
             }
           }
           continue
+        case .bodies(let scope, let more):
+          if !more { readingBodies.remove(scope) }
+          reload = [scope]
         case .rescan(let scope):
           changed = scope
           answers[scope]?.bodiesChanged = true
@@ -1306,9 +1319,17 @@ extension SearchCoordinator {
           for scope in reload {
             guard let source = sources[scope] else { continue }
             do {
+              // Every mailbox lists what matches by sender, address and subject in its cached views
+              // before one reads its history or bodies. Later it reads the few bodies that were
+              // saved since at once.
+              let read = parts[scope].map { $0.coverage.first?.failure == nil } ?? false
+              // A mailbox that locked has forgotten the bodies.
+              if !read { searched.remove(scope) }
+              let bodies: MailboxWorker.BodySearch =
+                !listed || !read ? .none : searched.contains(scope) ? .all : .known
               parts[scope] = try await localMail(
                 view, source: source, filter: filter, pins: await pins(), token: token,
-                pages: pages, previous: parts[scope], openResult: openResult)
+                pages: pages, previous: parts[scope], bodies: bodies, openResult: openResult)
               shownRevisions[scope] = parts[scope]?.coverage.first?.revision
               if searchesServers, let part = parts[scope], let status = part.coverage.first {
                 for row in part.rows where places[scope]?[row.message.id] == nil {
@@ -1364,9 +1385,26 @@ extension SearchCoordinator {
         // The reader and the actions read `current` meanwhile, so replace it only once complete.
         var next = MailboxProjection(
           parts: shown.compactMap { parts[$0.scope] }, subscription: token, pages: pages)
+        // No match moves while the bodies are read: what they add goes below all that is listed, or
+        // takes the place of the same match from the server.
+        let inBodies = next.rows.filter(\.matchedBody)
+        for row in inBodies where bodyMatches[row.id] == nil {
+          bodyMatches[row.id] = bodyMatches.count
+          guard !searched.contains(row.id.thread.scope), !current.online.isEmpty else { continue }
+          if current.online.contains(where: { $0.id == row.id }) {
+            besideServers.insert(row.id)
+          } else {
+            belowServers.insert(row.id)
+          }
+        }
+        let saved = Set(next.rows.map(\.id))
+        next.rows.removeAll(where: \.matchedBody)
+        let added = inBodies.filter { !besideServers.contains($0.id) }
+          .sorted { bodyMatches[$0.id, default: 0] < bodyMatches[$1.id, default: 0] }
+        next.rows += added.filter { !belowServers.contains($0.id) }
+        next.online = inBodies.filter { besideServers.contains($0.id) }
         if searchesServers {
           next.searchesServers = true
-          let saved = Set(next.rows.map(\.id))
           for index in next.coverage.indices {
             let scope = next.coverage[index].scope
             let answer = answers[scope]
@@ -1389,13 +1427,53 @@ extension SearchCoordinator {
           }
           next.online.sort(by: MailboxProjection.Row.newer)
         }
+        var below = added.filter { belowServers.contains($0.id) }
+        if next.online.isEmpty {
+          next.rows += below
+        } else {
+          for index in below.indices { below[index].belowServers = true }
+          next.online += below
+        }
+        // A failed list of the saved bodies does not end a read that has begun.
+        for index in next.coverage.indices
+        where next.coverage[index].failure == nil
+          && readingBodies.contains(next.coverage[index].scope)
+        {
+          next.coverage[index].searchPending = true
+        }
         next.otherConnections = unlisted.compactMap { others[$0.scope] }
         // Paging can bring the open message into the list, which then publishes it. A server's
         // match offers the actions of the saved copy held here.
-        next.held = held.filter { message in !next.rows.contains { $0.id == message.id } }
+        next.held = held.filter { !saved.contains($0.id) }
         next.refused = refused
         current = next
         await show(next, ready)
+        listed = true
+        guard let filter else { continue }
+        for part in parts.values {
+          guard let status = part.coverage.first, status.failure == nil else { continue }
+          guard !readingBodies.contains(status.scope) else { continue }
+          guard status.searchPending else { searched.insert(status.scope); continue }
+          guard let worker = sources[status.scope]?.worker else { continue }
+          readingBodies.insert(status.scope)
+          group.addTask {
+            let ids = part.unreadBodies ?? []
+            do {
+              try await worker.readTexts(ids, for: filter) {
+                sink.yield(.bodies(status.scope, more: true))
+              }
+            } catch MailboxFailure.deviceRevoked {
+              // This search may have ended while the read was in flight.
+              _ = await self.revoke()
+              return
+            } catch {
+              // The next list shows why, such as a mailbox that has locked.
+              try Task.checkCancellation()
+              await worker.skipTexts(ids)
+            }
+            sink.yield(.bodies(status.scope, more: false))
+          }
+        }
       }
     }
     try check(token)

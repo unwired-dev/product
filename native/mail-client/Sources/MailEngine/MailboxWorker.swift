@@ -137,6 +137,11 @@ public actor MailboxWorker {
   // hold it, until another body is saved.
   var awaitingBody = Set<String>()
   private(set) var bodySaves = 0
+  // Not isolated, because a device that locks can suspend the app before this actor runs again.
+  private let savedTexts = Mutex((texts: [String: BodyText](), forgotten: 0))
+  /// What searches have read of the saved bodies, until the mailbox locks or this session ends.
+  nonisolated var texts: [String: BodyText] { savedTexts.withLock { $0.texts } }
+  nonisolated var textsForgotten: Int { savedTexts.withLock { $0.forgotten } }
   // When the last synchronization ended, whose recent bodies are read until none is left or a read
   // failed.
   var bodiesDue: Int64?
@@ -481,6 +486,9 @@ public actor MailboxWorker {
     status.failure = error as? MailboxFailure ?? .unavailable
     status.syncFailure = reportedFailure
     status.limits = waits[scope].limits.count
+    if !(error is CancellationError), status.failure != .cancelled, status.failure != .conflict {
+      forgetTexts()
+    }
     return status
   }
 
@@ -553,8 +561,27 @@ public actor MailboxWorker {
   func bodiesChanged() {
     awaitingBody = []
     bodySaves += 1
+    keepTexts { if case .read(_, final: true) = $0 { true } else { false } }
     // Admission may evict other bodies without changing the mailbox revision.
     for changed in bodyObservers.values { changed() }
+  }
+
+  /// A read of bodies that is still running then keeps none of them.
+  nonisolated func forgetTexts() {
+    savedTexts.withLock { $0 = ([:], $0.forgotten + 1) }
+  }
+
+  func keepTexts(where keeps: (BodyText) -> Bool) {
+    savedTexts.withLock { saved in saved.texts = saved.texts.filter { keeps($1) } }
+  }
+
+  /// Returns false when they were forgotten after `forgotten` was read, and then keeps none.
+  func keep(_ read: [String: BodyText], unlessForgottenSince forgotten: Int) -> Bool {
+    savedTexts.withLock { saved in
+      guard saved.forgotten == forgotten else { return false }
+      saved.texts.merge(read) { $1 }
+      return true
+    }
   }
 
   func validateScan(_ base: MailboxDocument) async throws {
@@ -2418,14 +2445,8 @@ extension MailboxWorker {
     let missed = found.revision.number < followable
     found.revision = base.revision
     var bodies = [String: Bool]()
-    for (message, _) in rows {
-      do {
-        bodies[message.id] = try await cachedBody(message.id, readOnly: true) != nil
-      } catch let error as MailboxFailure where error != .unavailable {
-        throw error
-      } catch is CancellationError {
-        throw CancellationError()
-      } catch {}
+    if let saved = try await savedBodies(rows.map(\.message.id)) {
+      for (message, _) in rows { bodies[message.id] = saved.contains(message.id) }
     }
     return (
       found, rows.map { row(for: $0, in: inbox, revision: revision) }, bodies, revision, missed
