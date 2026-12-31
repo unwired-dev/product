@@ -1469,6 +1469,12 @@ struct MailWindow<Document: View, Settings: View>: View {
               model.change(.archive, row.id)
             }
           }
+          // Only the open message's row offers it, as the reader does.
+          if let mobile, model.selected?.id == row.id, mobile.offersMove {
+            Button(mobile.catalog.text("commands.move"), systemImage: "folder") {
+              if model.selected?.id == row.id { mobile.openMovePicker() }
+            }
+          }
         }
       }
       .accessibilityAction(named: catalog.text("commands.openPalette")) { mobile?.palette = true }
