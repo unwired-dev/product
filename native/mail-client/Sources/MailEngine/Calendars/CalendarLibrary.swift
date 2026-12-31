@@ -7,29 +7,18 @@ public struct CalendarSnapshot: Sendable, Equatable {
     public let connection: CalendarConnection
     /// Nil until the account's calendars were listed once.
     public let calendars: [PersonalCalendar]?
+    /// When the least recently read of its selected calendars was read. Nil when none covers the
+    /// days.
+    public let updated: Date?
     public var id: String { connection.id }
-
-    public init(connection: CalendarConnection, calendars: [PersonalCalendar]?) {
-      self.connection = connection
-      self.calendars = calendars
-    }
   }
 
   public let sources: [Source]
   public let events: [CalendarEvent]
-  /// When the least recently read selected calendar was read. Nil when none covers the days.
-  public let updated: Date?
   /// Selected calendars whose events for these days were never read.
   public let missing: Set<PersonalCalendar.ID>
-
-  public init(
-    sources: [Source], events: [CalendarEvent], updated: Date?, missing: Set<PersonalCalendar.ID>
-  ) {
-    self.sources = sources
-    self.events = events
-    self.updated = updated
-    self.missing = missing
-  }
+  /// When the least recently read selected calendar was read. Nil when none covers the days.
+  public var updated: Date? { sources.compactMap(\.updated).min() }
 }
 
 /// Reads the selected calendars and keeps what it read for use offline. Events are kept in blocks of
@@ -74,8 +63,8 @@ public actor CalendarLibrary {
     let blocks = Self.blocks(days)
     var events: [CalendarEvent.ID: (read: Date, event: CalendarEvent)] = [:]
     var missing: Set<PersonalCalendar.ID> = []
-    var updated: Date?
     let sources = connections.filter { $0.profile == profile }.map { connection in
+      var updated: Date?
       let account = accounts[connection.id]
       for calendar in connection.selected {
         for block in blocks {
@@ -89,16 +78,17 @@ public actor CalendarLibrary {
           }
         }
       }
-      return CalendarSnapshot.Source(connection: connection, calendars: account?.calendars)
+      return CalendarSnapshot.Source(
+        connection: connection, calendars: account?.calendars, updated: updated)
     }
     return CalendarSnapshot(
-      sources: sources, events: events.values.map(\.event), updated: updated, missing: missing)
+      sources: sources, events: events.values.map(\.event), missing: missing)
   }
 
   /// Reads the calendar lists and the selected calendars' events for some days. One account's or
-  /// calendar's failure leaves the others read; the first one is thrown at the end.
-  public func refresh(profile: String, days: DateInterval) async throws {
-    var failure: (any Error)?
+  /// calendar's failure leaves the others read. Returns the accounts that could not be read fully.
+  public func refresh(profile: String, days: DateInterval) async throws -> Set<String> {
+    var failed: Set<String> = []
     for connection in try await connections()
     where connection.profile == profile && !connection.needsSignIn {
       do {
@@ -108,15 +98,15 @@ public actor CalendarLibrary {
             try await read(.init(connection: connection.id, calendar: calendar), days)
           } catch CalendarFailure.removed { continue } catch let error as CalendarFailure {
             throw error
-          } catch { failure = failure ?? error }
+          } catch { failed.insert(connection.id) }
           try Task.checkCancellation()
         }
-      } catch is CancellationError { throw CancellationError() } catch {
-        failure = failure ?? error
-      }
+      } catch is CancellationError {
+        throw CancellationError()
+      } catch CalendarFailure.removed { continue } catch { failed.insert(connection.id) }
     }
     await save()
-    if let failure { throw failure }
+    return failed
   }
 
   /// Returns the connection's ID.

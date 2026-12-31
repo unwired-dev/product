@@ -140,7 +140,7 @@ final class SyntheticCalendars: CalendarOperations {
   @Test func onlySelectedCalendarsAreReadAcrossPages() async throws {
     let library = library()
     let id = try await connect(library)
-    try await library.refresh(profile: "default", days: days)
+    #expect(try await library.refresh(profile: "default", days: days).isEmpty)
     var snapshot = try await library.cached(profile: "default", days: days)
     #expect(snapshot.sources.first?.calendars?.map(\.name) == ["Mara", "Family"])
     #expect(snapshot.events.events(on: friday, in: prague).map(\.title) == ["standup", "review"])
@@ -152,7 +152,7 @@ final class SyntheticCalendars: CalendarOperations {
     try await library.select(["mara@example.invalid", "family"], connection: id)
     snapshot = try await library.cached(profile: "default", days: days)
     #expect(snapshot.missing.map(\.calendar) == ["family"])
-    try await library.refresh(profile: "default", days: days)
+    #expect(try await library.refresh(profile: "default", days: days).isEmpty)
     snapshot = try await library.cached(profile: "default", days: days)
     #expect(snapshot.missing.isEmpty)
     #expect(
@@ -166,7 +166,7 @@ final class SyntheticCalendars: CalendarOperations {
   @Test func offlineShowsSavedEventsWithTheTimeTheyWereRead() async throws {
     let first = library()
     _ = try await connect(first)
-    try await first.refresh(profile: "default", days: days)
+    #expect(try await first.refresh(profile: "default", days: days).isEmpty)
     let read = clock.withLock { $0 }
     clock.withLock { $0 += 3600 }
     google.state.withLock {
@@ -176,9 +176,7 @@ final class SyntheticCalendars: CalendarOperations {
     }
     // A new process, still offline.
     let second = library()
-    await #expect(throws: SessionFailure.offline) {
-      try await second.refresh(profile: "default", days: days)
-    }
+    #expect(try await second.refresh(profile: "default", days: days) == ["grant-0-default"])
     let snapshot = try await second.cached(profile: "default", days: days)
     #expect(snapshot.events.count == 2)
     #expect(snapshot.updated == read)
@@ -193,9 +191,7 @@ final class SyntheticCalendars: CalendarOperations {
     let id = try await connect(library)
     try await library.select(["mara@example.invalid", "family"], connection: id)
     google.state.withLock { $0.failures["family"] = SessionFailure.unavailable }
-    await #expect(throws: SessionFailure.unavailable) {
-      try await library.refresh(profile: "default", days: days)
-    }
+    #expect(try await library.refresh(profile: "default", days: days) == [id])
     let snapshot = try await library.cached(profile: "default", days: days)
     #expect(snapshot.events.count == 2)
     #expect(snapshot.missing.map(\.calendar) == ["family"])
@@ -204,7 +200,7 @@ final class SyntheticCalendars: CalendarOperations {
   @Test func aProfileSeesOnlyItsOwnConnections() async throws {
     let library = library()
     _ = try await connect(profile: "work", library)
-    try await library.refresh(profile: "work", days: days)
+    #expect(try await library.refresh(profile: "work", days: days).isEmpty)
     let other = try await library.cached(profile: "default", days: days)
     #expect(other.sources.isEmpty && other.events.isEmpty)
   }
@@ -215,7 +211,7 @@ final class SyntheticCalendars: CalendarOperations {
     google.state.withLock {
       $0.beforeEvents = { state in state.withLock { $0.connections = [] } }
     }
-    try await library.refresh(profile: "default", days: days)
+    #expect(try await library.refresh(profile: "default", days: days).isEmpty)
     let snapshot = try await library.cached(profile: "default", days: days)
     #expect(snapshot.sources.isEmpty && snapshot.events.isEmpty)
     #expect(google.state.withLock { $0.document?.contains("standup") } != true)
@@ -224,7 +220,7 @@ final class SyntheticCalendars: CalendarOperations {
   @Test func disconnectingDeletesWhatWasSaved() async throws {
     let library = library()
     let id = try await connect(library)
-    try await library.refresh(profile: "default", days: days)
+    #expect(try await library.refresh(profile: "default", days: days).isEmpty)
     #expect(google.state.withLock { $0.document?.contains("standup") } == true)
     try await library.disconnect(id)
     #expect(google.state.withLock { $0.document?.contains("standup") } == false)
