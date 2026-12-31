@@ -1,18 +1,19 @@
 /// Opens the mailboxes of an app in the foreground, one activation at a time.
 @MainActor public final class ForegroundActivation {
-  private let prepare: (_ restoring: Bool) async -> Bool
-  private let runtime: () -> RefreshCoordinator?
-  private let observed: () async -> Void
-  private let finishSending: () async -> Void
+  private let prepare: @MainActor (_ restoring: Bool) async -> Bool
+  private let runtime: @MainActor () -> RefreshCoordinator?
+  private let observed: @MainActor () async -> Void
+  private let finishSending: @MainActor () async -> Void
   private var running: Task<Void, Never>?
 
   /// `prepare` brings `runtime` up to date with the saved mailboxes, and returns whether there is
   /// one. `observed` runs after its mailboxes synchronized and are being watched.
   /// `finishSending` waits for the answers to the messages being sent.
   public init(
-    prepare: @escaping (_ restoring: Bool) async -> Bool,
-    runtime: @escaping () -> RefreshCoordinator?, observed: @escaping () async -> Void,
-    finishSending: @escaping () async -> Void
+    prepare: @escaping @MainActor (_ restoring: Bool) async -> Bool,
+    runtime: @escaping @MainActor () -> RefreshCoordinator?,
+    observed: @escaping @MainActor () async -> Void,
+    finishSending: @escaping @MainActor () async -> Void
   ) {
     self.prepare = prepare
     self.runtime = runtime
@@ -46,7 +47,7 @@
   /// Replaces a running activation whose runtime `misses` a change of the mailboxes, because
   /// `start` does nothing until it ends. Messages being sent get their answers first. A slow
   /// mailbox is not waited for.
-  public func restart(if misses: @escaping () -> Bool) {
+  public func restart(if misses: @escaping @MainActor () -> Bool) {
     guard let running else { return }
     Task {
       await finishSending()
