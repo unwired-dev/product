@@ -481,6 +481,75 @@
       await window.close()
     }
 
+    // #4926: only mail in the Inbox could move, and an IMAP move named the Inbox as its source.
+    @Test(arguments: [false, true])
+    func archivedIMAPMailMovesToAnyOtherFolderAndBack(unified: Bool) async throws {
+      let store = IMAPFixture(account: UUID().uuidString)
+      await store.allowMoves()
+      let worker = MailboxWorker(mailbox: store, profile: "personal")
+      try await worker.refresh(allowBackfill: { false })
+      let browsing = try await worker.open(profile: "personal")
+      for name in ["Saved", "Bin"] { _ = try await worker.folder(name, in: browsing) }
+      let mac = try #require(
+        MacInbox(
+          profile: "personal",
+          connections: [InboxConnection(address: "a@example.org", worker: worker) {}]))
+      let mobile = scene([worker])
+      var watch: Task<Void, Never>?
+      defer { watch?.cancel() }
+      func open(_ next: MailboxDestination) async throws {
+        watch?.cancel()
+        mobile.navigate(.list(next))
+        watch = Task { await mobile.observe() }
+        try await waitUntil { mobile.inbox.snapshot?.rows.count == 1 }
+        mobile.inbox.select(mobile.inbox.snapshot?.rows.first?.id)
+      }
+
+      // Move to Inbox takes mail out of Trash.
+      try await open(.unified(.trash))
+      #expect(!mobile.offersMove && mobile.inbox.destinations.isEmpty)
+
+      mac.go(unified ? .unified(.archive) : .mailbox(worker.scope, folder: "Saved"))
+      let macWatch = Task { await mac.observe() }
+      defer { macWatch.cancel() }
+      try await waitUntil { mac.model.snapshot?.rows.first?.folder == "Saved" }
+      mac.model.select(mac.model.snapshot?.rows.first?.id)
+      #expect(mac.allows(.moveTo))
+      #expect(mac.destinations.map(\.id) == ["INBOX", "Filed", "Bin"])
+
+      try await open(unified ? .unified(.archive) : .mailbox(worker.scope, folder: "Saved"))
+      #expect(mobile.offersMove)
+      #expect(mobile.inbox.destinations.map(\.id) == ["INBOX", "Filed", "Bin"])
+      mobile.inbox.change(.move("INBOX"), try #require(mobile.inbox.selection))
+      #expect(mobile.inbox.snapshot?.rows.isEmpty == true)
+      try await waitUntil { await store.moved == ["3 Saved -> INBOX"] && mobile.inbox.canUndo }
+      mobile.inbox.restore()
+      try await waitUntil { await store.moved == ["3 Saved -> INBOX", "4 INBOX -> Saved"] }
+      #expect(!mobile.inbox.actionFailed)
+      await worker.close(browsing)
+    }
+
+    @Test(arguments: [MailboxSelection.Role.archive, .all])
+    func archivedGmailMovesToALabel(view: MailboxSelection.Role) async throws {
+      let store = Gmail(count: 1)
+      await store.change(["1"], to: ["UNREAD", "Label_2"], event: "labelsRemoved")
+      let worker = await store.worker()
+      try await worker.refresh(allowBackfill: { false })
+      let mobile = scene([worker])
+      mobile.navigate(.list(.unified(view)))
+      let watch = Task { await mobile.observe() }
+      defer { watch.cancel() }
+      try await waitUntil { mobile.inbox.snapshot?.rows.count == 1 }
+      let id = try #require(mobile.inbox.snapshot?.rows.first?.id)
+      mobile.inbox.select(id)
+      #expect(mobile.offersMove && mobile.inbox.destinations.map(\.id) == ["Label_1"])
+      mobile.inbox.change(.move("Label_1"), id)
+      try await waitUntil {
+        await Set(store.state("1")) == ["UNREAD", "Label_1", "Label_2"]
+      }
+      #expect(!mobile.inbox.actionFailed)
+    }
+
     @Test func aResultFromAnotherMailboxReopensInItsInbox() async throws {
       let stores = [Gmail(count: 1), Gmail(count: 2)]
       var workers = [MailboxWorker]()

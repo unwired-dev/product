@@ -1917,7 +1917,11 @@ requires a complete attachment list and is unavailable for messages with
 resolved inline images. The reader checks again after loading response
 metadata so a newly resolved image cannot disappear from the forwarded copy.
 Move checks the destination against the receiving mailbox again before
-enqueueing. Draft commands use the window’s active editor.
+enqueueing. A message outside the Inbox can move too, except from Drafts, Spam
+and Trash. An IMAP message is offered every other selectable folder, including the
+Inbox, and leaves its own. Gmail and Microsoft offer their own labels and folders, not
+the Inbox ([#4926](https://github.com/unwired-dev/product/issues/4926)). A move to
+another connection is still offered only in the Inbox. Draft commands use the window’s active editor.
 
 A docked composer covers the Search bar, which keeps its text. Search from the
 Command Palette or ⌘F closes the Draft first, with the same question as a mailbox change.

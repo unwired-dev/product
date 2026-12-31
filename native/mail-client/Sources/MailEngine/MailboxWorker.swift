@@ -1082,6 +1082,7 @@ public actor MailboxWorker {
           items.append(Undo.Item(id: id, message: message, change: .init(.spam)))
         } else if change.kind == .spam
           || (message.inView("INBOX") && change.remove.contains("INBOX"))
+          || (row.imap != nil && change.kind == .move)
         {
           let original =
             state.isGraph

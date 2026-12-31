@@ -1,0 +1,5 @@
+---
+'@private-email/apple': patch
+---
+
+**Move to…** now works for a message outside the Inbox, such as one in Archive, on iPhone, iPad and Mac (#4926). It used to be unavailable there. On IMAP mail, such as iCloud, the message can go to any other folder, including back to the Inbox, and Undo returns it. A Gmail message can go to another label, and a Microsoft message to another folder.

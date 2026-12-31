@@ -764,7 +764,9 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
       else { return [] }
       var rows = [Command]()
       let inboxTitle = scene.catalog.text("commands.inbox")
-      if mailbox.worker.provider == "gmail" {
+      if mailbox.worker.provider == "gmail",
+        inbox.selected?.message.labels.contains("INBOX") == true
+      {
         rows.append(
           Command(
             group: own, title: inboxTitle, symbol: "tray", shortcut: nil, action: nil,
@@ -772,9 +774,11 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
               scene.compact ? "commands.currentMailbox" : "commands.currentFolder")))
       }
       for label in inbox.destinations {
+        let isInbox = label.id == "INBOX"
         rows.append(
           Command(
-            group: own, title: label.name, symbol: "folder", shortcut: nil,
+            group: own, title: isInbox ? inboxTitle : label.name,
+            symbol: isInbox ? "tray" : "folder", shortcut: nil,
             action: { inbox.change(.move(label.id), target) }, id: "folder:" + label.id))
       }
       if inbox.canArchive {
