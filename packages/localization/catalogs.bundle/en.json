@@ -1096,6 +1096,7 @@
     "refreshFailed": "{{address}} couldn’t refresh",
     "signIn": "Sign In",
     "signInDetail": "Sign in to Google to update {{address}}.",
+    "updated": "Updated {{time}}",
     "showing": "Showing its events from {{time}}.",
     "showingPartly": "Showing its events from {{time}}. Some haven’t loaded yet.",
     "notLoaded": "Its events haven’t loaded yet.",

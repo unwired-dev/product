@@ -129,6 +129,24 @@ final class PilotCalendarTests: XCTestCase {
     XCTAssertTrue(app.buttons["Connect Calendar"].firstMatch.exists)
   }
 
+  /// The grant outlives the last mailbox, and Settings opens only with one.
+  @MainActor func testCalendarCanBeDisconnectedWithoutAMailbox() throws {
+    let app = launch("connected", over: "removed")
+    defer { app.terminate() }
+    let calendar = app.buttons["Calendar"].firstMatch
+    XCTAssertTrue(calendar.waitForExistence(timeout: 60))
+    capture("removed")
+    calendar.tap()
+    let disconnect = app.buttons["Disconnect mara.novak@gmail.com…"].firstMatch
+    XCTAssertTrue(disconnect.waitForExistence(timeout: 10))
+    capture("removed-settings")
+    disconnect.tap()
+    app.alerts.buttons["Disconnect Google"].firstMatch.tap()
+    XCTAssertTrue(disconnect.waitForNonExistence(timeout: 10))
+    app.buttons["Back"].firstMatch.tap()
+    XCTAssertTrue(calendar.waitForExistence(timeout: 5))
+  }
+
   @MainActor private func event(_ app: XCUIApplication) -> XCUIElement {
     app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Q4 roadmap review'")).firstMatch
   }
@@ -149,14 +167,16 @@ final class PilotCalendarTests: XCTestCase {
     XCTAssertTrue(element.waitForExistence(timeout: 10))
   }
 
-  @MainActor private func launch(_ calendars: String) -> XCUIApplication {
+  @MainActor private func launch(
+    _ calendars: String, over fixture: String = "inbox"
+  ) -> XCUIApplication {
     continueAfterFailure = false
     if UIDevice.current.userInterfaceIdiom == .pad {
       XCUIDevice.shared.orientation = .landscapeLeft
     }
     let app = XCUIApplication()
     app.launchArguments = [
-      "-AppleLanguages", "(en)", "-interfaceLanguage", "en", "-MobileFixture", "inbox",
+      "-AppleLanguages", "(en)", "-interfaceLanguage", "en", "-MobileFixture", fixture,
       "-CalendarFixture", calendars, "-dev.unwired.preference.command-palette-hint", "seen",
     ]
     app.launch()

@@ -82,9 +82,14 @@ public typealias CalendarSignIn =
 
   /// How long until the days are due again. Another window or the person can have read them since.
   func remaining(profile: String, days: DateInterval?) -> TimeInterval {
-    let last = attempts[Read(profile: profile, days: days, choice: choice)]
-    let left = Self.lifetime - (last.map { now().timeIntervalSince($0) } ?? 0)
-    return min(max(left, 1), Self.lifetime)
+    let read = Read(profile: profile, days: days, choice: choice)
+    guard attempts[read] != nil else { return Self.lifetime }
+    return max(Self.lifetime - (elapsed(since: read) ?? Self.lifetime), 1)
+  }
+
+  /// Nil where nothing says how long ago it was, also after the clock was set back.
+  private func elapsed(since read: Read) -> TimeInterval? {
+    attempts[read].map { now().timeIntervalSince($0) }.flatMap { $0 < 0 ? nil : $0 }
   }
 
   /// Reads the days again, or only the lists of calendars without days, unless they were asked for a
@@ -93,7 +98,7 @@ public typealias CalendarSignIn =
     guard !Task.isCancelled else { return }
     let read = Read(profile: profile, days: days, choice: choice)
     if reading[read] == nil {
-      if !force, let last = attempts[read], now().timeIntervalSince(last) < Self.lifetime { return }
+      if !force, let elapsed = elapsed(since: read), elapsed < Self.lifetime { return }
       reading[read] = Task {
         let failures = try? await library.refresh(profile: profile, days: days)
         // Nobody waits for it, and another read may have taken its place.
@@ -631,8 +636,12 @@ public typealias CalendarSignIn =
 
   /// When the events on some days were read, for the calendar that waited longest.
   func freshness(on days: [CalendarDate], now: Date) -> String? {
-    sources.compactMap { updated($0.connection, on: days) }.min()
-      .map { catalog.updated($0, now: now) }
+    let reads = sources.compactMap { updated($0.connection, on: days) }
+    // The clock was set back since, so only the time it showed then is known.
+    if let last = reads.max(), last.timeIntervalSince(now) >= 60 {
+      return catalog.text("calendar.updated", values: ["time": time(last)])
+    }
+    return reads.min().map { catalog.updated($0, now: now) }
   }
 
   // MARK: Actions

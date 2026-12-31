@@ -410,15 +410,35 @@ extension CalendarConnection {
     let time = page.catalog.clock(now, zone: .current)
     #expect(
       page.notices.first?.detail == page.catalog.text("calendar.showing", values: ["time": time]))
+    // A region can start its week on the day that was not read.
+    let partly = page.agenda.contains(boundary)
     #expect(
       page.notices(on: page.agenda).first?.detail
-        == page.catalog.text("calendar.showingPartly", values: ["time": time]))
+        == page.catalog.text(
+          partly ? "calendar.showingPartly" : "calendar.showing", values: ["time": time]))
     page.day = page.day(1, from: boundary)
+    await page.refresh()
     #expect(page.notices.first?.detail == page.catalog.text("calendar.notLoaded"))
     // Another day of the week was read, and does not lend this one its age.
     #expect(page.freshness(on: [page.day], now: now) == nil)
     #expect(page.isIncomplete && !page.isLookingUp)
     #expect(page.emptyDay == page.catalog.text("calendar.notLoaded"))
+  }
+
+  @Test func aClockThatIsSetBackStillRefreshesAndClaimsNoAge() async {
+    let page = await page()
+    let days = DateInterval(start: now, duration: 86_400)
+    await page.calendars.refresh(profile: "personal", days: days)
+    let read = now, requests = requested
+    clock.withLock { $0 -= 120 }
+    #expect(
+      page.freshness(on: [page.day], now: now)
+        == page.catalog.text(
+          "calendar.updated", values: ["time": page.catalog.clock(read, zone: .current)]))
+    #expect(page.calendars.remaining(profile: "personal", days: days) == 1)
+    await page.calendars.refresh(profile: "personal", days: days)
+    #expect(requested > requests)
+    #expect(page.calendars.remaining(profile: "personal", days: days) == 300)
   }
 
   @Test func aCalendarThatIsUnselectedTakesItsAgeWithIt() async throws {

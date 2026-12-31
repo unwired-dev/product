@@ -568,6 +568,7 @@
     @State private var storagePage: StoragePage?
     /// Error Reporting is open, in Settings or from Welcome.
     @State private var reporting = false
+    @State private var managingCalendar = false
     @State private var signingIn = false
     #if PILOT_TESTING
       @State private var sampleStorage = ScenarioStorage.model()
@@ -896,6 +897,24 @@
       }.buttonStyle(.plain)
     }
 
+    /// A Calendar grant outlives the last mailbox, and Settings opens only with one.
+    @ViewBuilder private func setupCalendar(_ account: AccountSession) -> some View {
+      if account.lastMailboxRemoved {
+        Button {
+          managingCalendar = true
+        } label: {
+          Text(Page.calendar.title).foregroundStyle(colors.ink)
+            .frame(minHeight: 44).contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .sheet(isPresented: $managingCalendar) {
+          SetupPage(title: Page.calendar.title, catalog: catalog, regular: regular) {
+            calendars(account)
+          }
+        }
+      }
+    }
+
     /// Privacy & Data before Settings has a Product Account's pages.
     @ViewBuilder private func installationPrivacy(signedOut: Bool) -> some View {
       let title = Page.privacy.title
@@ -971,7 +990,8 @@
         let provider: ProductProvider = pending ? .google : .apple
         let account = AccountSession(
           id: "pilot", provider: provider, providers: [.apple, .google],
-          pendingDevice: pending, mailboxes: mailboxes, setupReason: nil)
+          pendingDevice: pending, mailboxes: mailboxes, lastMailboxRemoved: mode == "removed",
+          setupReason: nil)
         return MobileAccount(
           state: mode == "signin" ? .signedOut(nil) : .account(account),
           firstMailbox: { _ in }, retry: retry)
@@ -2410,6 +2430,7 @@
             if first {
               // Its touch target must not make the framed row taller.
               setupPrivacy.padding(.vertical, -6)
+              setupCalendar(account).padding(.vertical, -6)
               Spacer(minLength: 0)
               quiet(text("common.cancel")) { signingOut = true }.modifier(signOutDialog)
             }
@@ -2424,6 +2445,7 @@
           .font(.subheadline).padding(.top, 7)
           .frame(maxWidth: .infinity, alignment: .trailing)
         } else if first {
+          setupCalendar(account)
           setupPrivacy
         }
       }.tint(colors.ink)

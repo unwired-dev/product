@@ -59,6 +59,9 @@ Each account reports its own state, and its cached events stay visible:
 | Days that were never read       | That they are not loaded, never that the day is free                       |
 | No connection, or none selected | Connect Calendar, or Choose Calendars                                      |
 
+If the device's clock is set back, the calendar says at what time it was read, not
+how long ago, until the next read.
+
 Notices take at most two fifths of the pane and scroll beyond that. One calendar's
 failure does not hide the others. Events that the person declined
 do not show. Times use the device's time zone; an all-day event keeps its dates.
@@ -73,6 +76,8 @@ also takes touches from the free space around it, and the small month keeps the
 37pt days of its frame. Settings › Calendar connects,
 selects and disconnects calendars for every Mail Profile. iPhone and iPad open a
 Profile's calendar once it has a mailbox, and Settings says so where it has none.
+After the last mailbox is removed they open Settings no more, so the page that adds
+one offers Calendar, which selects and disconnects calendars as Settings does.
 
 [#1745](https://github.com/unwired-dev/product/issues/1745) owns the Mac week view,
 [#1746](https://github.com/unwired-dev/product/issues/1746) the multi-day and month views on
