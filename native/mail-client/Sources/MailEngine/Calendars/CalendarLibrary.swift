@@ -96,7 +96,10 @@ public actor CalendarLibrary {
         for block in kept.values {
           let near = block.events.filter { Self.holds(shown, $0) }
           events += near
-          if near.contains(where: { event in dates.contains { event.occurs(on: $0, in: zone) } }) {
+          // An event that the person declined does not show, so its age says nothing.
+          if near.contains(where: { event in
+            !event.declined && dates.contains { event.occurs(on: $0, in: zone) }
+          }) {
             updated = min(updated ?? block.read, block.read)
           }
         }

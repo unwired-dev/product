@@ -481,7 +481,8 @@ public typealias CalendarSignIn =
 
   func events(on day: CalendarDate) -> [CalendarEvent] {
     // An event that the person declined stays out, as the approved display settings start.
-    (snapshot?.events ?? []).filter { !$0.declined && isSelected($0.id.calendar) }
+    // Another week's events stay out too: how old they are here is not known yet.
+    (shown?.events ?? []).filter { !$0.declined && isSelected($0.id.calendar) }
       .events(on: day, in: zone)
   }
 

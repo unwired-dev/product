@@ -389,6 +389,20 @@ extension CalendarConnection {
     #expect(page.isIncomplete && page.emptyDay == page.catalog.text("calendar.notLoaded"))
   }
 
+  @Test func anEventShowsInAnotherWeekOnlyWithItsAge() async {
+    let page = await page()
+    google.state.withLock { $0.events["mara@example.invalid"] = [event("Trip", 9...240)] }
+    await page.refresh()
+    #expect(page.events(on: today).count == 1)
+    google.state.withLock { $0.failures["connections"] = SessionFailure.unavailable }
+    page.day = page.day(7, from: today)
+    await page.reload()
+    #expect(page.unreadable && page.events(on: page.day).isEmpty)
+    google.state.withLock { $0.failures = [:] }
+    await page.reload()
+    #expect(page.events(on: page.day).count == 1 && page.freshness(now: now) != nil)
+  }
+
   @Test func aCalendarThatFailedDoesNotKeepAnotherFromBeingRead() async throws {
     let page = await page()
     let connection = try #require(page.sources.first).connection

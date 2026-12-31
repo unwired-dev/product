@@ -352,8 +352,8 @@ final class SyntheticCalendars: CalendarOperations {
     #expect(try await library.cached(profile: "default", days: later).updated == nil)
   }
 
-  @Test(arguments: ["Pacific/Honolulu", "Europe/Prague", "Pacific/Kiritimati"])
-  func anAllDayEventsLastDateSaysHowOldItIs(zone: String) async throws {
+  @Test(arguments: ["Pacific/Honolulu", "Europe/Prague", "Pacific/Kiritimati"], [false, true])
+  func anAllDayEventsLastDateSaysHowOldItIs(zone: String, declined: Bool) async throws {
     let zone = try #require(TimeZone(identifier: zone))
     func week(_ day: Int) throws -> DateInterval {
       let first = CalendarDate(year: 2026, month: 11, day: day)
@@ -365,14 +365,17 @@ final class SyntheticCalendars: CalendarOperations {
     google.state.withLock {
       $0.events["mara@example.invalid"] = [
         #"{"id":"vacation","summary":"vacation","start":{"date":"2026-11-09"},"#
-          + #""end":{"date":"2026-11-24"}}"#
+          + #""end":{"date":"2026-11-24"},"attendees":[{"self":true,"responseStatus":""#
+          + (declined ? "declined" : "accepted") + #""}]}"#
       ]
     }
     let read = clock.withLock { $0 }
     #expect(try await library.refresh(profile: "default", days: week(9)).isEmpty)
     clock.withLock { $0 += 3_600 }
     let last = try await library.cached(profile: "default", days: week(23), in: zone)
-    #expect(last.events.count == 1 && last.updated == read && !last.missing.isEmpty)
+    // The calendar leaves a declined event out, so nothing there has an age.
+    #expect(last.events.count == 1 && last.updated == (declined ? nil : read))
+    #expect(!last.missing.isEmpty)
     // The next week shows none of it.
     #expect(try await library.cached(profile: "default", days: week(30), in: zone).updated == nil)
   }
