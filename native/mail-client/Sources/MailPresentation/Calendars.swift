@@ -264,7 +264,8 @@ public typealias CalendarSignIn =
   private(set) var snapshot: CalendarSnapshot?
   /// The week that the snapshot is of. Another week can be on screen before its own arrives.
   private var held: DateInterval?
-  private var unreadable = false
+  /// Whether this device could not say what it holds, or which accounts are connected.
+  public private(set) var unreadable = false
   /// The read that the person asked for.
   @ObservationIgnored private var asked: Task<Void, Never>?
   /// The event whose details are open.
@@ -368,7 +369,7 @@ public typealias CalendarSignIn =
       // Moving quickly through the weeks asks Google only for the last one.
       do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
       if snapshot?.sources.isEmpty == false {
-        // Days that were read a moment ago can have made room for others since.
+        // Days that are still missing are asked for again, however recent the last try.
         await calendars.refresh(
           profile: profile, days: showsEvents ? days : nil,
           force: incomplete.contains { !$0.needsSignIn })
@@ -398,7 +399,7 @@ public typealias CalendarSignIn =
   }
 
   /// Reads the days again now, for as long as the window shows them.
-  func refresh() async {
+  public func refresh() async {
     asked?.cancel()
     let task = Task { await read() }
     asked = task

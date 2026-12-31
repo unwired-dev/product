@@ -223,6 +223,10 @@ import Testing
       #expect(try await access.saveCache(#"{"title":"Private event"}"#, expected: 0) == 1)
       let file = directory.appending(path: "calendars.enc")
       #expect(try Data(contentsOf: file).range(of: Data("Private event".utf8)) == nil)
+      // A damaged cache is read again from Google.
+      try Data("damaged".utf8).write(to: file)
+      #expect(try await access.cache() == (0, nil))
+      #expect(try await access.saveCache(#"{"title":"Private event"}"#, expected: 0) == 1)
       try await store.purge(notice: "signed-out")
       #expect(!FileManager.default.fileExists(atPath: file.path))
       await #expect(throws: PrivateInboxError.mailboxInvalidated) { _ = try await access.cache() }

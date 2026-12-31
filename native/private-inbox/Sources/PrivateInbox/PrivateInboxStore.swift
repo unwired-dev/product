@@ -772,8 +772,15 @@ public final class PrivateInboxStore: Sendable {
   }
 
   // The calendars and events read for the account's calendar grants. They never leave this device.
+  // They only repeat what Google holds, so a damaged document is removed and read again.
   func openCalendarDocument(owner: String) throws -> (revision: Int, document: String?) {
-    try openDocument("calendars.enc", authenticating: calendarsAssociatedData, owner: owner)
+    let file = "calendars.enc"
+    do {
+      return try openDocument(file, authenticating: calendarsAssociatedData, owner: owner)
+    } catch PrivateInboxError.invalidStore {
+      try transaction { try removeURLs([directory.appending(path: file)]) }
+      return (0, nil)
+    }
   }
 
   func commitCalendarDocument(owner: String, expectedRevision: Int, document: String) throws -> Int

@@ -22,7 +22,8 @@ public struct CalendarSnapshot: Sendable, Equatable {
 }
 
 /// Reads the selected calendars and keeps what it read for use offline. Events are kept in blocks of
-/// 28 days, each with the time it was read.
+/// 28 days, each with the time it was read. Only the newest blocks are saved, but a window keeps
+/// what this process read.
 public actor CalendarLibrary {
   private struct Block: Codable {
     var read: Date
@@ -70,26 +71,33 @@ public actor CalendarLibrary {
       var updated: Date?
       let account = accounts[connection.id]
       for calendar in connection.selected {
-        let kept = (account?.events[calendar] ?? [:]).filter { blocks.contains($0.key) }
-        if kept.count < blocks.count {
+        let kept = account?.events[calendar] ?? [:]
+        let reads = blocks.compactMap { kept[$0]?.read }
+        if reads.count < blocks.count {
           missing.insert(.init(connection: connection.id, calendar: calendar))
         }
-        // Blocks overlap by two days, where the newest read decides. What it no longer holds is gone.
-        var newer: [Int] = []
+        updated = (reads + [updated].compactMap(\.self)).min()
+        // An event can be in several blocks, where the newest read decides. What it no longer holds
+        // is gone.
+        var newer: [DateInterval] = []
         for (block, copy) in kept.sorted(by: { $0.value.read > $1.value.read }) {
-          updated = min(updated ?? copy.read, copy.read)
           for event in copy.events
           where events[event.id] == nil && !newer.contains(where: { Self.holds($0, event) }) {
             events[event.id] = event
           }
-          newer.append(block)
+          newer.append(Self.span(block))
         }
       }
       return CalendarSnapshot.Source(
         connection: connection, calendars: account?.calendars, updated: updated)
     }
+    let shown = days.map {
+      DateInterval(start: $0.start - 86_400, duration: $0.duration + 2 * 86_400)
+    }
     return CalendarSnapshot(
-      sources: sources, events: Array(events.values), missing: missing)
+      sources: sources,
+      events: events.values.filter { event in shown.map { Self.holds($0, event) } ?? false },
+      missing: missing)
   }
 
   /// Reads the calendar lists and the selected calendars' events for some days, or only the lists
@@ -212,9 +220,8 @@ public actor CalendarLibrary {
       // Another week's read shares the block, and its later request can be answered first.
       guard request > answered[calendar]?[block] ?? 0 else { continue }
       answered[calendar, default: [:]][block] = request
-      var blocks = document?.accounts[calendar.connection]?.events[calendar.calendar] ?? [:]
-      blocks[block] = Block(read: started, events: events)
-      document?.accounts[calendar.connection]?.events[calendar.calendar] = Self.newest(blocks)
+      document?.accounts[calendar.connection]?.events[calendar.calendar, default: [:]][block] =
+        Block(read: started, events: events)
       unsaved = true
     }
   }
@@ -232,8 +239,9 @@ public actor CalendarLibrary {
         continue
       }
       for (calendar, blocks) in theirs.events {
-        mine.events[calendar] = Self.newest(
-          blocks.merging(mine.events[calendar] ?? [:]) { $0.read > $1.read ? $0 : $1 })
+        mine.events[calendar] = blocks.merging(mine.events[calendar] ?? [:]) {
+          $0.read > $1.read ? $0 : $1
+        }
       }
       document?.accounts[id] = mine
     }
@@ -269,8 +277,11 @@ public actor CalendarLibrary {
     saving = true
     defer { saving = false }
     var conflicts = 0
-    while unsaved, let document {
+    while unsaved, var document {
       unsaved = false
+      document.accounts = document.accounts.mapValues {
+        Account(calendars: $0.calendars, events: $0.events.mapValues(Self.newest))
+      }
       do {
         let data = try JSONEncoder().encode(document)
         revision = try await operations.saveCache(
@@ -299,9 +310,8 @@ public actor CalendarLibrary {
       duration: blockLength + 2 * 86_400)
   }
 
-  /// Whether Google's answer for the block surely has the event, if it still exists.
-  private static func holds(_ block: Int, _ event: CalendarEvent) -> Bool {
-    let span = span(block)
+  /// Whether Google's answer for the span surely has the event, if it still exists.
+  private static func holds(_ span: DateInterval, _ event: CalendarEvent) -> Bool {
     switch event.time {
     case .timed(let start, let end): return start < span.end && end > span.start
     case .allDay(let first, let end):

@@ -296,6 +296,36 @@ final class SyntheticCalendars: CalendarOperations {
     #expect(try await relaunched.refresh(profile: "default", days: after).isEmpty)
     let snapshot = try await relaunched.cached(profile: "default", days: both)
     #expect(snapshot.events.map(\.title) == ["early"])
+    // Days that end before the later block starts know it as well.
+    let before = DateInterval(start: boundary - 3 * 86_400, duration: 3 * 86_400 - 1)
+    google.state.withLock {
+      $0.events["mara@example.invalid"] = [event("long", hour(-30), hour(2))]
+    }
+    #expect(try await relaunched.refresh(profile: "default", days: both).isEmpty)
+    google.state.withLock { $0.events["mara@example.invalid"] = [] }
+    clock.withLock { $0 += 60 }
+    let later = self.library()
+    #expect(try await later.cached(profile: "default", days: before).events.count == 1)
+    #expect(try await later.refresh(profile: "default", days: after).isEmpty)
+    #expect(try await later.cached(profile: "default", days: before).events.isEmpty)
+  }
+
+  @Test func onlyTheNewestBlocksAreSaved() async throws {
+    var library = library()
+    _ = try await connect(library)
+    let weeks = (0...CalendarLibrary.keptBlocks).map {
+      DateInterval(start: days.start + Double($0) * CalendarLibrary.blockLength, duration: 86_400)
+    }
+    for week in weeks {
+      clock.withLock { $0 += 1 }
+      library = self.library()
+      #expect(try await library.refresh(profile: "default", days: week).isEmpty)
+    }
+    // The process that read the last one still has the first.
+    #expect(try await library.cached(profile: "default", days: weeks[0]).missing.isEmpty)
+    library = self.library()
+    #expect(try await library.cached(profile: "default", days: weeks[0]).missing.count == 1)
+    #expect(try await library.cached(profile: "default", days: weeks[1]).missing.isEmpty)
   }
 
   @Test func aSelectedCalendarThatIsNoLongerListedCanBeUnselected() async throws {

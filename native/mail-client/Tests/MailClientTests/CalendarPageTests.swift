@@ -176,21 +176,16 @@ extension CalendarConnection {
     await earlier.value
   }
 
-  @Test func aWeekThatMadeRoomForOthersIsReadAgain() async throws {
-    let page = await page()
-    for week in 1...4 {
+  @Test func aWindowKeepsItsWeekWhileAnotherReadsManyOthers() async throws {
+    let page = await page(), other = another(page.calendars)
+    page.open = try #require(page.events(on: today).first).id
+    for week in 1...5 {
       clock.withLock { $0 += 1 }
-      page.day = page.day(70 * week, from: today)
-      await page.refresh()
+      other.day = other.day(70 * week, from: today)
+      await other.refresh()
     }
-    google.state.withLock { $0.requested = [] }
-    page.day = today
     await page.reload()
-    #expect(page.isIncomplete)
-    let window = show(page)
-    defer { window.cancel() }
-    try await until { !page.isIncomplete }
-    #expect(requested > 0)
+    #expect(!page.isIncomplete && page.opened != nil)
   }
 
   @Test func aFailureStaysWithItsWeek() async throws {

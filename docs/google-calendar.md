@@ -37,12 +37,14 @@ and do not synchronize to the person's other devices.
 While a window shows the calendar, it reads the shown week again every five
 minutes, and at once on Refresh or pull to refresh. Moving to another week shows
 what the device holds, then reads it. The device keeps the four most recently
-read 28-day blocks of each calendar. Blocks overlap by two days, where the newest
-read decides which events still exist. Windows that show the same week share one
+read 28-day blocks of each calendar, and an open app also those it read before.
+Blocks overlap by two days, where the newest read decides which events still
+exist. A damaged cache is removed and read again. Windows that show the same week share one
 read, which stops when the last of them closes, moves on or changes its Profile.
 That includes a read that the person asked for. Settings reads only the lists of
-calendars, never events, not even those on the device. When an account's list
-cannot be read, Settings says so and offers Retry.
+calendars, never events, not even those on the device. When an account's list,
+or this device's own record of the accounts, cannot be read, Settings says so and
+offers Retry.
 
 A selected calendar that its account no longer lists keeps its last name in the
 lists of calendars until the person unselects it.

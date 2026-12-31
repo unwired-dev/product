@@ -65,16 +65,9 @@
             CardDivider()
           }
           if let notice = page.notices.first(where: { $0.id == source.id }) {
-            HStack {
-              Text(notice.title).foregroundStyle(colors.warning)
-              Spacer(minLength: MailSpacing.s)
-              Button(catalog.text(notice.signIn ? "calendar.signIn" : "common.retry")) {
-                Task { await page.resolve(notice) }
-              }
-              .buttonStyle(.plain).fontWeight(.semibold).foregroundStyle(colors.ink)
-              .disabled(page.isReading)
+            attention(notice.title, notice.signIn ? "calendar.signIn" : "common.retry") {
+              await page.resolve(notice)
             }
-            .frame(minHeight: height)
             CardDivider()
           }
           action(
@@ -84,7 +77,11 @@
           ) { page.disconnecting = source.connection }
           CardDivider()
         }
-        action(catalog.text("calendar.connect"), color: colors.ink) { page.connect() }
+        if page.unreadable, page.sources.isEmpty {
+          attention(catalog.text("calendar.unreadable"), "common.retry") { await page.refresh() }
+        } else {
+          action(catalog.text("calendar.connect"), color: colors.ink) { page.connect() }
+        }
       }
       .calendarPage(page)
     }
@@ -112,6 +109,19 @@
       }
       .toggleStyle(.switch).tint(colors.accent)
       .padding(.vertical, MailSpacing.s).frame(minHeight: rowHeight)
+    }
+
+    private func attention(
+      _ text: String, _ key: String, run: @escaping () async -> Void
+    ) -> some View {
+      HStack {
+        Text(text).foregroundStyle(colors.warning)
+        Spacer(minLength: MailSpacing.s)
+        Button(catalog.text(key)) { Task { await run() } }
+          .buttonStyle(.plain).fontWeight(.semibold).foregroundStyle(colors.ink)
+          .disabled(page.isReading)
+      }
+      .frame(minHeight: height)
     }
 
     private func action(_ title: String, color: Color, run: @escaping () -> Void) -> some View {
