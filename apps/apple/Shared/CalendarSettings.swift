@@ -69,7 +69,7 @@
             page.sources.isEmpty ? "calendar.connectDetail" : "calendar.colors")
       ) {
         ForEach(page.sources) { source in
-          ForEach(source.calendars ?? []) { calendar in
+          ForEach(source.calendars) { calendar in
             row(calendar, in: source.connection)
             CardDivider()
           }

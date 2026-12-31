@@ -177,7 +177,7 @@ extension CalendarSnapshot {
     let id = try await connect(library)
     #expect(try await library.refresh(profile: "default", days: days).isEmpty)
     var snapshot = try await library.cached(profile: "default", days: days)
-    #expect(snapshot.sources.first?.calendars?.map(\.name) == ["Mara", "Family"])
+    #expect(snapshot.sources.first?.calendars.map(\.name) == ["Mara", "Family"])
     #expect(snapshot.events.events(on: friday, in: prague).map(\.title) == ["standup", "review"])
     let review = try #require(snapshot.events.first { $0.title == "review" })
     #expect(review.attendees == ["Lena", "mara@example.invalid"])
@@ -275,7 +275,7 @@ extension CalendarSnapshot {
     _ = try await connect(library)
     #expect(try await library.refresh(profile: "default", days: nil).isEmpty)
     let snapshot = try await library.cached(profile: "default", days: days)
-    #expect(snapshot.sources.first?.calendars?.count == 2 && snapshot.missing.count == 1)
+    #expect(snapshot.sources.first?.calendars.count == 2 && snapshot.missing.count == 1)
     #expect(google.state.withLock { $0.requested.isEmpty })
   }
 
@@ -496,7 +496,7 @@ extension CalendarSnapshot {
     }
     #expect(try await library.refresh(profile: "default", days: nil).isEmpty)
     let snapshot = try await library.cached(profile: "default", days: nil)
-    #expect(snapshot.sources.first?.calendars?.count == 2)
+    #expect(snapshot.sources.first?.calendars.count == 2)
   }
 
   @Test func onlyTheNewestBlocksAreSaved() async throws {
@@ -528,12 +528,25 @@ extension CalendarSnapshot {
     }
     #expect(try await library.refresh(profile: "default", days: days) == [id])
     var snapshot = try await library.cached(profile: "default", days: days)
-    #expect(snapshot.sources.first?.calendars?.map(\.name) == ["Mara", "Family"])
+    #expect(snapshot.sources.first?.calendars.map(\.name) == ["Mara", "Family"])
     #expect(snapshot.events.count == 3)
     try await library.select(["mara@example.invalid"], connection: id)
     #expect(try await library.refresh(profile: "default", days: days).isEmpty)
     snapshot = try await library.cached(profile: "default", days: days)
-    #expect(snapshot.sources.first?.calendars?.map(\.name) == ["Mara"])
+    #expect(snapshot.sources.first?.calendars.map(\.name) == ["Mara"])
+  }
+
+  @Test func aSelectedCalendarCanBeUnselectedBeforeTheFirstList() async throws {
+    let library = library()
+    let id = try await connect(library)
+    google.state.withLock { $0.failures[id] = SessionFailure.offline }
+    #expect(try await library.refresh(profile: "default", days: days) == [id])
+    var source = try await library.cached(profile: "default", days: days).sources.first
+    #expect(source?.calendars.map(\.name) == ["mara@example.invalid"])
+    #expect(source?.isUnlisted == true)
+    try await library.select([], connection: id)
+    source = try await library.cached(profile: "default", days: days).sources.first
+    #expect(source?.calendars.isEmpty == true)
   }
 
   @Test func twoLibrariesKeepWhatBothRead() async throws {

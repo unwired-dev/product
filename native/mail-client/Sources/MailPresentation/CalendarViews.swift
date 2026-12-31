@@ -339,7 +339,7 @@ struct CalendarSources: View {
           .font(.caption.weight(.medium)).foregroundStyle(colors.secondary)
           .padding(.bottom, scale == 1 ? MailSpacing.xs : MailSpacing.s)
           .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
-          ForEach(source.calendars ?? []) { calendar in
+          ForEach(source.calendars) { calendar in
             Toggle(
               isOn: Binding(
                 get: { page.isSelected(calendar.id) },

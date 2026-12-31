@@ -126,7 +126,7 @@ extension CalendarConnection {
     google.state.withLock { $0.requested = [] }
     let settings = another(window.calendars, showsEvents: false)
     await settings.refresh()
-    #expect(settings.sources.first?.calendars?.count == 1)
+    #expect(settings.sources.first?.calendars.count == 1)
     #expect(settings.snapshot?.events.isEmpty == true && window.snapshot?.events.isEmpty == false)
     #expect(google.state.withLock { $0.requested.isEmpty })
   }
@@ -347,7 +347,7 @@ extension CalendarConnection {
 
   @Test func aChoiceShowsAtOnceAndIsUndoneWhenItCannotBeSaved() async throws {
     let page = await page()
-    let source = try #require(page.sources.first), calendar = try #require(source.calendars?.first)
+    let source = try #require(page.sources.first), calendar = try #require(source.calendars.first)
     google.state.withLock { $0.failures["select"] = SessionFailure.offline }
     page.select(calendar.id, false, in: source.connection)
     #expect(!page.isSelected(calendar.id) && page.events(on: today).isEmpty)
@@ -515,7 +515,7 @@ extension CalendarConnection {
     let page = await page(), settings = another(page.calendars, showsEvents: false)
     await settings.reload()
     let connection = try #require(settings.sources.first).connection
-    let calendar = try #require(settings.sources.first?.calendars?.first).id
+    let calendar = try #require(settings.sources.first?.calendars.first).id
     for selected in [false, true] {
       let choice = page.calendars.choice
       settings.select(calendar, selected, in: connection)
@@ -612,7 +612,7 @@ extension CalendarConnection {
 
   @Test func aCalendarJustChosenIsNotShownAsFree() async throws {
     let page = await page()
-    let source = try #require(page.sources.first), calendar = try #require(source.calendars?.first)
+    let source = try #require(page.sources.first), calendar = try #require(source.calendars.first)
     google.state.withLock { $0.connections[0] = source.connection.selecting([]) }
     await page.reload()
     #expect(page.content == .unselected)

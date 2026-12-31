@@ -60,7 +60,6 @@ public typealias CalendarSignIn =
   ) {
     library = CalendarLibrary(operations, now: now, instant: instant)
     self.instant = instant
-    clean()
   }
 
   /// Deletes what this device still holds of connections that are gone, such as those of a removed
@@ -536,7 +535,7 @@ public typealias CalendarSignIn =
   }
 
   func calendar(of event: CalendarEvent) -> PersonalCalendar? {
-    sources.first { $0.id == event.id.calendar.connection }?.calendars?
+    sources.first { $0.id == event.id.calendar.connection }?.calendars
       .first { $0.id == event.id.calendar }
   }
 

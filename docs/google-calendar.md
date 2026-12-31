@@ -48,7 +48,9 @@ or this device's own record of the accounts, cannot be read, Settings says so an
 offers Retry.
 
 A selected calendar that its account no longer lists keeps its last name in the
-lists of calendars until the person unselects it.
+lists of calendars until the person unselects it. Before the first list arrives,
+the lists show the selected calendars by their Google ID, which for an account's
+own calendar is its address.
 
 Each account reports its own state, and its cached events stay visible:
 

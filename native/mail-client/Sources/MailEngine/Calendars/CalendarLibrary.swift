@@ -5,8 +5,8 @@ public import MailDomain
 public struct CalendarSnapshot: Sendable, Equatable {
   public struct Source: Sendable, Equatable, Identifiable {
     public let connection: CalendarConnection
-    /// Nil until the account's calendars were listed once.
-    public let calendars: [PersonalCalendar]?
+    /// Only the selected ones until the account's calendars were listed once.
+    public let calendars: [PersonalCalendar]
     /// Whether the newest try to list the account's calendars failed.
     public let isUnlisted: Bool
     public var id: String { connection.id }
@@ -124,7 +124,8 @@ public actor CalendarLibrary {
         }
       }
       return CalendarSnapshot.Source(
-        connection: connection, calendars: account?.calendars,
+        connection: connection,
+        calendars: account?.calendars ?? Self.unlisted(connection.selected, of: connection),
         isUnlisted: listings[connection.id]?.failed == true)
     }
     return CalendarSnapshot(sources: sources, events: events, parts: parts, reads: reads)
@@ -275,17 +276,25 @@ public actor CalendarLibrary {
     listed[connection.id] = request
     // A selected calendar that the account stopped listing stays, so that it can be unselected.
     let known = document?.accounts[connection.id]?.calendars ?? []
-    let unlisted = connection.selected.subtracting(calendars.map(\.id.calendar)).sorted().map {
-      id in
-      known.first { $0.id.calendar == id }
-        ?? PersonalCalendar(
-          id: .init(connection: connection.id, calendar: id), name: id,
-          account: connection.address, color: nil)
+    let missing = connection.selected.subtracting(calendars.map(\.id.calendar))
+    let unlisted = Self.unlisted(missing, of: connection).map { calendar in
+      known.first { $0.id == calendar.id } ?? calendar
     }
     guard document?.accounts[connection.id]?.calendars != calendars + unlisted else { return }
     document?.accounts[connection.id, default: Account(calendars: [])].calendars =
       calendars + unlisted
     unsaved = true
+  }
+
+  /// Selected calendars that Google gave no name for. Its ID for an account's own is the address.
+  private static func unlisted(_ calendars: Set<String>, of connection: CalendarConnection)
+    -> [PersonalCalendar]
+  {
+    calendars.sorted().map {
+      PersonalCalendar(
+        id: .init(connection: connection.id, calendar: $0), name: $0,
+        account: connection.address, color: nil)
+    }
   }
 
   private func read(_ calendar: PersonalCalendar.ID, _ days: DateInterval) async throws {
