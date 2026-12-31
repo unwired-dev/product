@@ -832,7 +832,6 @@ struct InvitationCard: View {
     case (_, .pending(let entry)): pending(entry)
     case (_, .unknown(let answer)): unknown(answer)
     case (_, .unknownElsewhere): unknown(nil)
-    // Settings is where the mailbox gets its server for sending.
     case (_, .receiveOnly) where host.hasSettings: mailboxSettings
     default: EmptyView()
     }

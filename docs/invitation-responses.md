@@ -220,6 +220,9 @@ mailbox can’t send** with **{address} has no outgoing server, so Unwired can�
 respond from it. It won’t use another address.** It offers no response;
 **Mailbox Settings…** opens Settings at the mailboxes, where entering the password
 again sets up sending. Nothing is sent.
+The Swift clients show the same card, but their Settings cannot give such a mailbox an
+outgoing server yet. It affects only mailboxes saved before Unwired could send from IMAP,
+because connecting one now always sets up both servers.
 
 [#2439](https://github.com/unwired-dev/product/issues/2439) adds the shared
 (`mail-core`) path that the card for a sending IMAP mailbox uses;
@@ -349,7 +352,7 @@ mail server** for a reviewed provider, **The mail server** for any other.
 - VoiceOver hears each status change once, since iOS ignores live regions. In the
   Swift client it hears how each action ends, also when delivery stays unknown, and
   any later change that the card shows, but not the status that the card opens with.
-  Two iPad windows that show the same invitation can both announce one change.
+  When two windows show the same invitation, only one of them announces each change.
 
 ## Validation
 
