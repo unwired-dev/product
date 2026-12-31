@@ -41,8 +41,9 @@ public typealias CalendarSignIn =
   private(set) var revision = 0
   /// Moves when a connection or its chosen calendars changed. A read from before misses them.
   private(set) var choice = 0
-  /// The accounts whose last read of some days failed, by Mail Profile. Windows show other days.
-  private var failed: [String: [DateInterval: Set<String>]] = [:]
+  /// The accounts whose last read of some days failed, by Mail Profile. Windows show other days, and
+  /// Settings none.
+  private var failed: [String: [DateInterval?: Set<String>]] = [:]
   private var reading: [Read: Running] = [:]
   @ObservationIgnored private var attempts: [Read: Date] = [:]
   /// What each connection's last saved choice was, and the changes that show before they are saved.
@@ -63,11 +64,11 @@ public typealias CalendarSignIn =
   /// Mail Profile. What fails is tried again with the next change or launch.
   public func clean() { Task { try? await library.clean() } }
 
-  func isReading(_ profile: String, _ days: DateInterval) -> Bool {
+  func isReading(_ profile: String, _ days: DateInterval?) -> Bool {
     reading.keys.contains { $0.profile == profile && $0.days == days }
   }
 
-  func failures(_ profile: String, _ days: DateInterval) -> Set<String> {
+  func failures(_ profile: String, _ days: DateInterval?) -> Set<String> {
     failed[profile]?[days] ?? []
   }
 
@@ -87,8 +88,10 @@ public typealias CalendarSignIn =
           let failures = try? await library.refresh(profile: profile, days: days)
           // Nobody waits for it, and another read may have taken its place.
           guard !Task.isCancelled else { return }
-          if let failures, let days, read.choice == choice {
+          if let failures, read.choice == choice {
             failed[profile, default: [:]][days] = failures.isEmpty ? nil : failures
+            // It read the lists as well.
+            if days != nil { failed[profile]?[nil]?.formIntersection(failures) }
           }
           attempts[read] = now()
           reading[read] = nil
@@ -222,11 +225,13 @@ public typealias CalendarSignIn =
 /// The calendar of one window and Mail Profile: the day it shows and what it says about its events.
 @Observable public final class CalendarPage {
   /// One account that needs attention, over the events that this device holds.
-  struct Notice: Identifiable, Equatable {
+  public struct Notice: Identifiable, Equatable {
     let connection: CalendarConnection
-    let title, detail: String
-    let signIn: Bool
-    var id: String { connection.id }
+    public let title: String
+    let detail: String
+    /// Signing in brings its events back. Otherwise reading them again may.
+    public let signIn: Bool
+    public var id: String { connection.id }
   }
 
   enum Content: Equatable { case loading, unreadable, unconnected, unselected, events }
@@ -313,6 +318,8 @@ public typealias CalendarSignIn =
   var reading: Reading {
     Reading(page: ObjectIdentifier(self), week: week(of: day), choice: calendars.choice)
   }
+  /// The days to read. Without events there are none.
+  private var span: DateInterval? { showsEvents ? week(of: day) : nil }
   var holding: Holding { Holding(page: ObjectIdentifier(self), revision: calendars.revision) }
 
   func days(inWeekOf day: CalendarDate) -> [CalendarDate] {
@@ -461,8 +468,8 @@ public typealias CalendarSignIn =
     catalog.text(shown == nil || isIncomplete ? "calendar.notLoaded" : "calendar.noEvents")
   }
 
-  private var failures: Set<String> { calendars.failures(profile, week(of: day)) }
-  var isReading: Bool { calendars.isReading(profile, week(of: day)) }
+  private var failures: Set<String> { calendars.failures(profile, span) }
+  public var isReading: Bool { calendars.isReading(profile, span) }
 
   /// An account whose events for these days are missing without a failure that explains it.
   private var waiting: CalendarConnection? {
@@ -476,7 +483,7 @@ public typealias CalendarSignIn =
       "calendar.loading", values: ["address": catalog.source(waiting.address)])
   }
 
-  var notices: [Notice] {
+  public var notices: [Notice] {
     sources.compactMap { source in
       let connection = source.connection
       let refused = connection.needsSignIn
@@ -536,11 +543,16 @@ public typealias CalendarSignIn =
       calendars, profile: profile, address: suggested, present: present)
   }
 
-  public func signIn(to connection: CalendarConnection) async {
+  func signIn(to connection: CalendarConnection) async {
     let request = CalendarRequest(
       calendars, profile: profile, address: connection.address, renewing: connection.id,
       present: present)
     if await !request.ask() { refusal = request.message(catalog) }
+  }
+
+  /// Does what can bring the account's events back.
+  public func resolve(_ notice: Notice) async {
+    if notice.signIn { await signIn(to: notice.connection) } else { await refresh() }
   }
 
   // MARK: Events

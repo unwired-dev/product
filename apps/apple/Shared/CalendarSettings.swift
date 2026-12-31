@@ -64,18 +64,15 @@
             row(calendar, in: source.connection)
             CardDivider()
           }
-          if source.connection.needsSignIn {
+          if let notice = page.notices.first(where: { $0.id == source.id }) {
             HStack {
-              Text(
-                catalog.text(
-                  "calendar.signInDetail", values: ["address": source.connection.address])
-              )
-              .foregroundStyle(colors.warning)
+              Text(notice.title).foregroundStyle(colors.warning)
               Spacer(minLength: MailSpacing.s)
-              Button(catalog.text("calendar.signIn")) {
-                Task { await page.signIn(to: source.connection) }
+              Button(catalog.text(notice.signIn ? "calendar.signIn" : "common.retry")) {
+                Task { await page.resolve(notice) }
               }
               .buttonStyle(.plain).fontWeight(.semibold).foregroundStyle(colors.ink)
+              .disabled(page.isReading)
             }
             .frame(minHeight: height)
             CardDivider()

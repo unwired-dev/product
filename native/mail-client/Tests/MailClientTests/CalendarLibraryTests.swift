@@ -275,6 +275,29 @@ final class SyntheticCalendars: CalendarOperations {
     #expect(snapshot.events.map(\.title) == ["moved"])
   }
 
+  @Test func aCancelledEventStaysGoneWhereTwoBlocksOverlap() async throws {
+    let boundary = Date(
+      timeIntervalSince1970: (days.start.timeIntervalSince1970 / CalendarLibrary.blockLength)
+        .rounded(.up) * CalendarLibrary.blockLength)
+    func hour(_ offset: Double) -> String { (boundary + offset * 3_600).formatted(.iso8601) }
+    let library = library()
+    _ = try await connect(library)
+    let both = DateInterval(start: boundary - 3 * 86_400, duration: 6 * 86_400)
+    let early = event("early", hour(-48), hour(-47)), last = event("last", hour(2), hour(3))
+    google.state.withLock { $0.events["mara@example.invalid"] = [early, last] }
+    #expect(try await library.refresh(profile: "default", days: both).isEmpty)
+    #expect(try await library.cached(profile: "default", days: both).events.count == 2)
+
+    // Only the later block is read after the event was cancelled.
+    google.state.withLock { $0.events["mara@example.invalid"] = [] }
+    clock.withLock { $0 += 60 }
+    let after = DateInterval(start: boundary + 5 * 86_400, duration: 86_400)
+    let relaunched = self.library()
+    #expect(try await relaunched.refresh(profile: "default", days: after).isEmpty)
+    let snapshot = try await relaunched.cached(profile: "default", days: both)
+    #expect(snapshot.events.map(\.title) == ["early"])
+  }
+
   @Test func aSelectedCalendarThatIsNoLongerListedCanBeUnselected() async throws {
     let library = library()
     let id = try await connect(library)

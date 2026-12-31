@@ -269,13 +269,7 @@ struct CalendarNotices: View {
         .font(.subheadline).frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
         Button(page.catalog.text(notice.signIn ? "calendar.signIn" : "common.retry")) {
-          Task {
-            if notice.signIn {
-              await page.signIn(to: notice.connection)
-            } else {
-              await page.refresh()
-            }
-          }
+          Task { await page.resolve(notice) }
         }
         .buttonStyle(CalendarButton(tone: .quiet, colors: colors))
         .disabled(page.isReading)
@@ -767,9 +761,7 @@ struct CalendarDay: View {
   let choose: (() -> Void)?
 
   var body: some View {
-    VStack(spacing: 0) {
-      VStack(spacing: MailSpacing.s) { CalendarNotices(page: page) }
-        .padding(.horizontal, MailSpacing.l)
+    CalendarPane(page: page) {
       if page.content == .events {
         // The frames' iPad pane ends before the window does.
         DayGrid(page: page, scale: scale).padding(.trailing, scale == 1 ? 0 : MailSpacing.s)
@@ -777,6 +769,37 @@ struct CalendarDay: View {
         CalendarMessage(page: page, choose: choose)
       }
     }
-    .animation(.default, value: page.notices)
+  }
+}
+
+/// The accounts' notices, which scroll when they would take more than two fifths of the pane, above
+/// the rest of it.
+struct CalendarPane<Content: View>: View {
+  let page: CalendarPage
+  @ViewBuilder let content: Content
+  @State private var height: CGFloat = 0
+  @State private var notices: CGFloat = 0
+
+  var body: some View {
+    VStack(spacing: 0) {
+      ScrollView {
+        VStack(spacing: MailSpacing.s) { CalendarNotices(page: page) }
+          .padding(.horizontal, MailSpacing.l)
+          .onGeometryChange(for: CGFloat.self) {
+            $0.size.height
+          } action: {
+            notices = $0
+          }
+      }
+      .scrollBounceBehavior(.basedOnSize).frame(height: min(notices, height * 0.4))
+      content
+    }
+    .frame(maxHeight: .infinity, alignment: .top)
+    .onGeometryChange(for: CGFloat.self) {
+      $0.size.height
+    } action: {
+      height = $0
+    }
+    .animation(.default, value: page.notices).animation(.default, value: notices)
   }
 }

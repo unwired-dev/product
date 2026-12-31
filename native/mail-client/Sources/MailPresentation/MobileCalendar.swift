@@ -19,8 +19,7 @@
           WeekStrip(page: page)
           agenda
         } else {
-          VStack { CalendarNotices(page: page) }.padding(.horizontal, MailSpacing.l)
-          CalendarMessage(page: page) { choosing = true }
+          CalendarPane(page: page) { CalendarMessage(page: page) { choosing = true } }
         }
       }
       .foregroundStyle(colors.primary).background(colors.content.ignoresSafeArea())

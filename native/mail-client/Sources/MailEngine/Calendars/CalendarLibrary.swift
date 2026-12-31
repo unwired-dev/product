@@ -64,28 +64,32 @@ public actor CalendarLibrary {
     let connections = try await connections()
     let accounts = document?.accounts ?? [:]
     let blocks = days.map { Array(Self.blocks($0)) } ?? []
-    var events: [CalendarEvent.ID: (read: Date, event: CalendarEvent)] = [:]
+    var events: [CalendarEvent.ID: CalendarEvent] = [:]
     var missing: Set<PersonalCalendar.ID> = []
     let sources = connections.filter { $0.profile == profile }.map { connection in
       var updated: Date?
       let account = accounts[connection.id]
       for calendar in connection.selected {
-        for block in blocks {
-          guard let kept = account?.events[calendar]?[block] else {
-            missing.insert(.init(connection: connection.id, calendar: calendar))
-            continue
+        let kept = (account?.events[calendar] ?? [:]).filter { blocks.contains($0.key) }
+        if kept.count < blocks.count {
+          missing.insert(.init(connection: connection.id, calendar: calendar))
+        }
+        // Blocks overlap by two days, where the newest read decides. What it no longer holds is gone.
+        var newer: [Int] = []
+        for (block, copy) in kept.sorted(by: { $0.value.read > $1.value.read }) {
+          updated = min(updated ?? copy.read, copy.read)
+          for event in copy.events
+          where events[event.id] == nil && !newer.contains(where: { Self.holds($0, event) }) {
+            events[event.id] = event
           }
-          updated = min(updated ?? kept.read, kept.read)
-          for event in kept.events where kept.read > events[event.id]?.read ?? .distantPast {
-            events[event.id] = (kept.read, event)
-          }
+          newer.append(block)
         }
       }
       return CalendarSnapshot.Source(
         connection: connection, calendars: account?.calendars, updated: updated)
     }
     return CalendarSnapshot(
-      sources: sources, events: events.values.map(\.event), missing: missing)
+      sources: sources, events: Array(events.values), missing: missing)
   }
 
   /// Reads the calendar lists and the selected calendars' events for some days, or only the lists
@@ -199,9 +203,7 @@ public actor CalendarLibrary {
       let started = now()
       requests += 1
       let request = requests
-      // Google places an all-day event by the calendar's own time zone, up to 14 hours away.
-      let span = DateInterval(
-        start: Self.start(block) - 86_400, duration: Self.blockLength + 2 * 86_400)
+      let span = Self.span(block)
       let events = try await pages {
         try GoogleCalendarPages.events(
           try await operations.events(calendar, in: span, page: $0), calendar: calendar)
@@ -289,8 +291,25 @@ public actor CalendarLibrary {
     }
   }
 
-  private static func start(_ block: Int) -> Date {
-    Date(timeIntervalSince1970: TimeInterval(block) * blockLength)
+  /// What a block asks Google for. Google places an all-day event by the calendar's own time zone,
+  /// up to 14 hours away.
+  private static func span(_ block: Int) -> DateInterval {
+    DateInterval(
+      start: Date(timeIntervalSince1970: TimeInterval(block) * blockLength - 86_400),
+      duration: blockLength + 2 * 86_400)
+  }
+
+  /// Whether Google's answer for the block surely has the event, if it still exists.
+  private static func holds(_ block: Int, _ event: CalendarEvent) -> Bool {
+    let span = span(block)
+    switch event.time {
+    case .timed(let start, let end): return start < span.end && end > span.start
+    case .allDay(let first, let end):
+      let zones: TimeInterval = 14 * 3_600
+      guard let start = first.interval(in: .gmt)?.start, let end = end.interval(in: .gmt)?.start
+      else { return false }
+      return start + zones < span.end && end - zones > span.start
+    }
   }
 
   private static func blocks(_ days: DateInterval) -> ClosedRange<Int> {

@@ -116,6 +116,29 @@ extension CalendarConnection {
     #expect(google.state.withLock { $0.requested.isEmpty })
   }
 
+  @Test func settingsOffersToListCalendarsAgain() async throws {
+    let window = await page()
+    let settings = another(window.calendars, showsEvents: false)
+    google.state.withLock { $0.failures["grant"] = SessionFailure.offline }
+    await settings.refresh()
+    #expect(window.notices.isEmpty)
+    let notice = try #require(settings.notices.first)
+    #expect(!notice.signIn)
+    // Another Settings window says so too, without asking again.
+    let another = another(window.calendars, showsEvents: false)
+    await another.reload()
+    #expect(another.notices.count == 1)
+    google.state.withLock { $0.failures = [:] }
+    await settings.resolve(notice)
+    #expect(settings.notices.isEmpty)
+    // A window's read lists the calendars as well.
+    google.state.withLock { $0.failures["grant"] = SessionFailure.offline }
+    await settings.refresh()
+    google.state.withLock { $0.failures = [:] }
+    await window.refresh()
+    #expect(settings.notices.isEmpty)
+  }
+
   @Test func aReadEndsWithTheLastWindowThatWaitsForIt() async throws {
     let first = await page(), second = another(first.calendars)
     let saved = google.state.withLock { $0.revision }
