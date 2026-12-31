@@ -158,7 +158,7 @@
             }
           content
         }
-        .padding(MailSpacing.l).padding(.top, MailSpacing.xs)
+        .padding(MailSpacing.l).padding(.top, 13)
         .onGeometryChange(for: CGFloat.self) {
           $0.size.height
         } action: {
@@ -222,7 +222,7 @@
         page.day = day
       } label: {
         VStack(spacing: 2) {
-          Text(page.format(day) { $0.weekday(.narrow) }).font(.caption)
+          Text(page.format(day) { $0.weekday(.narrow) }).font(.footnote.weight(.semibold))
             .foregroundStyle(colors.secondary)
           Text(page.format(day) { $0.day() }).font(.body.weight(selected ? .semibold : .regular))
             .foregroundStyle(selected ? colors.accentOnFill : colors.primary)

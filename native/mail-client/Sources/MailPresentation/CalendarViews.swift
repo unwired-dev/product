@@ -26,11 +26,16 @@ struct CalendarButton: ButtonStyle {
     #if os(macOS)
       let height: CGFloat = 28
       let shape = AnyShape(.rect(cornerRadius: MailRadius.control))
+      let font = Font.body.weight(.semibold)
     #else
-      let height: CGFloat = 44
+      let height: CGFloat = wide ? 50 : 44
       let shape = AnyShape(.capsule)
+      let font =
+        wide
+        ? Font.footnote.weight(tone == .primary ? .semibold : .regular)
+        : .body.weight(.semibold)
     #endif
-    configuration.label.fontWeight(.semibold).multilineTextAlignment(.center)
+    configuration.label.font(font).multilineTextAlignment(.center)
       .foregroundStyle(tone == .primary ? colors.accentOnFill : colors.primary)
       .padding(.horizontal, MailSpacing.l)
       .frame(maxWidth: wide ? .infinity : nil, minHeight: height)
@@ -90,13 +95,13 @@ struct CalendarConsent: View {
 
   private var colors: MailColors { MailColors(scheme: scheme) }
   private var catalog: InterfaceCatalog { page.catalog }
-  private var body15: Font {
-    #if os(macOS)
-      .body
-    #else
-      .subheadline
-    #endif
-  }
+  #if os(macOS)
+    private let body15 = Font.body
+    private var card: Color { colors.quiet }
+  #else
+    private let body15 = Font.subheadline
+    private var card: Color { colors.content }
+  #endif
 
   var body: some View {
     let profile = ["profile": page.profileName]
@@ -130,11 +135,11 @@ struct CalendarConsent: View {
           row("person.crop.rectangle.stack", "profile", values: profile)
         }
         .padding(.horizontal, MailSpacing.l)
-        .background(colors.quiet, in: .rect(cornerRadius: MailRadius.window))
+        .background(card, in: .rect(cornerRadius: MailRadius.window))
         Text(request.message(catalog) ?? catalog.text("calendar.consent.footer"))
           .foregroundStyle(request.refusal == nil ? colors.secondary : colors.destructive)
           .font(body15).padding(.horizontal, MailSpacing.l)
-        VStack(spacing: MailSpacing.s) {
+        VStack(spacing: 10) {
           Button {
             Task { if await request.ask() { dismiss() } }
           } label: {
@@ -149,9 +154,12 @@ struct CalendarConsent: View {
             .buttonStyle(CalendarButton(tone: .quiet, colors: colors, wide: true))
             .keyboardShortcut(.cancelAction).disabled(request.asking)
         }
-        .padding(.top, MailSpacing.xs)
+        .padding(.top, 10)
       }
       .padding(MailSpacing.l)
+      #if os(iOS)
+        .padding(.top, 13)
+      #endif
     }
     .scrollBounceBehavior(.basedOnSize)
     .foregroundStyle(colors.primary)
@@ -165,12 +173,15 @@ struct CalendarConsent: View {
       .frame(width: 370).fixedSize(horizontal: false, vertical: true)
     #else
       .presentationDragIndicator(.visible)
+      .presentationBackground {
+        Color.clear.glassEffect(.regular.tint(colors.glassTint), in: .rect)
+      }
     #endif
   }
 
   private func row(_ symbol: String, _ key: String, values: [String: String] = [:]) -> some View {
-    HStack(alignment: .firstTextBaseline, spacing: MailSpacing.m) {
-      Image(systemName: symbol).foregroundStyle(colors.ink).frame(width: 22)
+    HStack(spacing: MailSpacing.m) {
+      Image(systemName: symbol).foregroundStyle(colors.ink).frame(width: 24)
         .accessibilityHidden(true)
       VStack(alignment: .leading, spacing: 2) {
         Text(catalog.text("calendar.consent." + key, values: values))
@@ -179,7 +190,7 @@ struct CalendarConsent: View {
       }
       .fixedSize(horizontal: false, vertical: true)
     }
-    .padding(.vertical, MailSpacing.m).accessibilityElement(children: .combine)
+    .padding(.vertical, 13).accessibilityElement(children: .combine)
   }
 }
 
@@ -625,8 +636,9 @@ struct EventDetails: View {
         Text(place).font(line).foregroundStyle(colors.secondary).textSelection(.enabled)
       }
       if let calendar = page.calendar(of: event) {
-        HStack(spacing: MailSpacing.s) {
-          Circle().fill(calendar.tint).frame(width: 10 * scale, height: 10 * scale)
+        let dot = titled ? 10 * scale : 12
+        HStack(spacing: titled ? MailSpacing.s : MailSpacing.m) {
+          Circle().fill(calendar.tint).frame(width: dot, height: dot)
             .accessibilityHidden(true)
           VStack(alignment: .leading, spacing: 2) {
             Text(calendar.name).font(titled ? line : .body)
@@ -635,7 +647,8 @@ struct EventDetails: View {
           }
         }
         .accessibilityElement(children: .combine)
-        .padding(titled ? 0 : MailSpacing.m)
+        .padding(.horizontal, titled ? 0 : MailSpacing.l)
+        .padding(.vertical, titled ? 0 : MailSpacing.m)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(titled ? .clear : colors.quiet, in: .rect(cornerRadius: MailRadius.window))
       }
@@ -644,7 +657,8 @@ struct EventDetails: View {
         if titled { colors.separator.frame(height: 1) }
         VStack(alignment: .leading, spacing: 0) {
           Text(page.catalog.text("calendar.attendees")).font(note).foregroundStyle(colors.secondary)
-            .accessibilityAddTraits(.isHeader).padding(.bottom, MailSpacing.xs)
+            .accessibilityAddTraits(.isHeader)
+            .padding(.bottom, titled ? MailSpacing.xs : MailSpacing.m)
           ForEach(attendees.enumerated(), id: \.offset) { Text($1).font(line) }
         }
       }
