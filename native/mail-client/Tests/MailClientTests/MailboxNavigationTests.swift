@@ -547,6 +547,8 @@
       try await waitUntil {
         await Set(store.state("1")) == ["UNREAD", "Label_1", "Label_2"]
       }
+      // The Mac's toast says so, without an Undo.
+      #expect(mobile.inbox.confirmsChange && !mobile.inbox.canUndo)
       #expect(!mobile.inbox.actionFailed)
     }
 
