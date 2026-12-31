@@ -1784,16 +1784,23 @@ public actor MailboxWorker {
               ?? folders.first(where: { current.unidentified($0.name, skipping: unidentified) })
           else { return finished() }
           let step: (files: [String: String], settled: Bool)
+          var skipped = unidentified
           do {
             if unread != nil {
               step = try await imap.backfill(&current, folder: folder.name, store: store)
             } else {
-              var skipped = unidentified
-              let files = try await imap.identify(
+              switch try await imap.identify(
                 &current, folder: folder.name, skipping: &skipped, store: store)
-              unidentified = skipped
-              guard let files else { return true }
-              step = (files, false)
+              {
+              case .read(let files): step = (files, false)
+              case .unchanged:
+                unidentified = skipped
+                return true
+              case .renumbered:
+                // Its next history read replaces what is saved of it.
+                settled.remove(folder.name)
+                return true
+              }
             }
           } catch IMAPFailure.missingFolder {
             // Listing the folders again drops this one's mail, also from an open search. The limit
@@ -1808,6 +1815,8 @@ public actor MailboxWorker {
           try Task.checkCancellation()
           paused = false
           try await commit(current.snapshot(), over: base, files: step.files)
+          // Only now, so that a conflict above does not lose the answers for the other rows.
+          unidentified = skipped
           if step.settled { settled.insert(folder.name) }
           return true
         }

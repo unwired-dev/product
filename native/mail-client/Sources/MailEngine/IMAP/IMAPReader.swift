@@ -284,8 +284,6 @@ struct IMAPReader: Sendable {
         messages: messages, whole: whole ? true : nil,
         synchronizedAt: max(started, priorTime ?? started))
       cache.flagsRead = true
-      cache.identified =
-        previous?.uidValidity == selected.uidValidity ? previous?.identified : true
       state.returned(messages)
       if folder == "INBOX", let previous, previous.uidValidity == selected.uidValidity {
         cache.departures = previous.departures

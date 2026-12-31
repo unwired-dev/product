@@ -7,13 +7,8 @@ extension IMAPState {
       let name: String
       let count: Int
       let newest: String?
-      // The server answered for every Message-ID that these rows lacked, so one still without it has
-      // none. Older apps save no such mark and drop it from what they write.
+      // No row is `unidentified`. Older apps save no such mark and drop it from what they write.
       var identified: Bool?
-
-      func unidentified(_ skipped: Set<String>) -> Bool {
-        identified != true && !skipped.contains(name)
-      }
     }
     let folder: String
     let uidValidity: UInt32
@@ -445,78 +440,87 @@ extension IMAPReader {
     return (files, settled)
   }
 
-  /// Reads the Message-IDs that the next saved segment of the folder lacks, or then its window, as
-  /// the React Native app saved none. One commit keeps them with a mark, so an interruption repeats
-  /// only that segment. What cannot be read or is not answered in full stays unmarked and goes to
-  /// `skipped`. Nil without anything to commit.
+  enum Identification {
+    case read([String: String]), unchanged, renumbered
+  }
+
+  /// Reads Message-IDs that the folder's saved segments lack, or then its window, as the React
+  /// Native app saved none. One bounded read and one commit, so an interruption repeats only that
+  /// read. `skipped` gets the segments that cannot be read and the rows that got no answer.
   func identify(
     _ state: inout IMAPState, folder: String, skipping skipped: inout Set<String>,
     store: any GmailHistoryStore
-  ) async throws -> [String: String]? {
+  ) async throws -> Identification {
     if let place = state.history?.firstIndex(where: { $0.folder.utf8.elementsEqual(folder.utf8) }),
-      var pass = state.history?[place]
+      var pass = state.history?[place],
+      let index = pass.segments.firstIndex(where: {
+        $0.identified != true && !skipped.contains($0.name)
+      })
     {
-      for index in pass.segments.indices where pass.segments[index].unidentified(skipped) {
-        let saved: [IMAPState.Message]
-        do { saved = try await pass.read(index, from: store) } catch MailboxFailure.unavailable,
-          is DecodingError
-        {
-          skipped.insert(pass.segments[index].name)
-          continue
-        }
-        var rows = saved
-        let complete = try await identify(&rows, in: folder, validity: pass.uidValidity)
-        var files = [String: String]()
-        if rows != saved {
-          pass.segments[index] = try IMAPState.History.segment(rows, files: &files)
-        }
-        pass.segments[index].identified = complete ? true : nil
-        if !complete { skipped.insert(pass.segments[index].name) }
-        state.history?[place] = pass
-        state.identifyWindow(folder, validity: pass.uidValidity, from: rows)
-        return files
+      let saved: [IMAPState.Message]
+      do { saved = try await pass.read(index, from: store) } catch MailboxFailure.unavailable,
+        is DecodingError
+      {
+        skipped.insert(pass.segments[index].name)
+        return .unchanged
       }
+      var rows = saved
+      guard
+        try await identify(&rows, in: folder, validity: pass.uidValidity, skipping: &skipped)
+      else { return .renumbered }
+      var files = [String: String]()
+      if rows != saved {
+        pass.segments[index] = try IMAPState.History.segment(rows, files: &files)
+      }
+      let rest = rows.filter(\.unidentified)
+      if rest.isEmpty {
+        pass.segments[index].identified = true
+      } else if rest.allSatisfy({ skipped.contains($0.id) }) {
+        skipped.insert(pass.segments[index].name)
+      }
+      guard rows != saved || rest.isEmpty else { return .unchanged }
+      state.history?[place] = pass
+      state.identifyWindow(folder, validity: pass.uidValidity, from: rows)
+      return .read(files)
     }
-    guard
-      let box = state.mailboxes.firstIndex(where: { $0.name.utf8.elementsEqual(folder.utf8) }),
-      state.mailboxes[box].unidentified(skipped)
-    else { return nil }
     // History can lack a row of the window when another took its place in the folder.
-    var rows = state.mailboxes[box].cache.messages
-    let complete = try await identify(
-      &rows, in: folder, validity: state.mailboxes[box].cache.uidValidity)
-    if !complete { skipped.insert(state.mailboxes[box].key) }
+    guard
+      let box = state.mailboxes.firstIndex(where: { $0.name.utf8.elementsEqual(folder.utf8) })
+    else { return .unchanged }
+    let cache = state.mailboxes[box].cache
+    var rows = cache.messages
+    guard
+      try await identify(&rows, in: folder, validity: cache.uidValidity, skipping: &skipped)
+    else { return .renumbered }
+    guard rows != cache.messages else { return .unchanged }
     state.mailboxes[box].cache.messages = rows
-    state.mailboxes[box].cache.identified = complete ? true : nil
-    return [:]
+    return .read([:])
   }
 
-  /// Gives the rows the Message-IDs that they lack. False if the server did not answer for each, as
-  /// for a message that left the folder. That does not say that it has none.
+  /// Asks for the newest unidentified rows. One without an answer, as when its message left the
+  /// folder, can still have a Message-ID. False if the server numbered the folder anew.
   private func identify(
-    _ rows: inout [IMAPState.Message], in folder: String, validity: UInt32
+    _ rows: inout [IMAPState.Message], in folder: String, validity: UInt32,
+    skipping skipped: inout Set<String>
   ) async throws -> Bool {
-    let unknown = Set(rows.filter { $0.messageID == nil && $0.left != true }.map(\.uid))
+    let unknown = rows.filter { $0.unidentified && !skipped.contains($0.id) }.map(\.uid)
     guard let first = unknown.min(), let last = unknown.max() else { return true }
-    var answers = [UInt32: String?]()
-    var below = last == .max ? last : last + 1
-    // The rows of a segment came from one such page, so there is seldom a second.
-    while below > first {
-      let data = try await transport.imap(
-        .history(folder, above: first, below: below, known: []), session: nil)
-      guard let page = try? JSONDecoder().decode(Page.self, from: data), page.below < below
-      else { throw MailboxFailure.unavailable }
-      // The next history read settles a folder whose messages the server numbered anew.
-      guard page.uidValidity == validity else { return false }
-      for envelope in page.messages where unknown.contains(envelope.uid) {
-        answers.updateValue(envelope.validMessageID, forKey: envelope.uid)
+    let below = last == .max ? last : last + 1
+    let data = try await transport.imap(
+      .history(folder, above: first, below: below, known: []), session: nil)
+    guard let page = try? JSONDecoder().decode(Page.self, from: data), page.below < below
+    else { throw MailboxFailure.unavailable }
+    guard page.uidValidity == validity else { return false }
+    let answers = Dictionary(page.messages.map { ($0.uid, $0) }, uniquingKeysWith: { $1 })
+    for index in rows.indices where rows[index].unidentified {
+      if let answer = answers[rows[index].uid] {
+        rows[index].messageID = answer.validMessageID
+        rows[index].nameless = answer.validMessageID == nil ? true : nil
+      } else if rows[index].uid >= page.below {
+        skipped.insert(rows[index].id)
       }
-      below = page.below
     }
-    for index in rows.indices where rows[index].messageID == nil {
-      rows[index].messageID = answers[rows[index].uid] ?? nil
-    }
-    return answers.count == unknown.count
+    return true
   }
 }
 

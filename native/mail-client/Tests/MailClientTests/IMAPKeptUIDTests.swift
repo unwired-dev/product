@@ -37,6 +37,16 @@ private actor KeptUIDServer: IMAPTransport, GmailHistoryStore {
   // The first page of this folder finds it deleted.
   private var deleted: String?
   func delete(_ folder: String) { deleted = folder }
+  // The first page of this folder finds its messages numbered anew.
+  private var renumbered: String?
+  func renumber(_ folder: String) { renumbered = folder }
+  private var validities = [String: UInt32]()
+  // How many UIDs a page covers at most.
+  private var reach = UInt32.max
+  func reach(_ count: UInt32) { reach = count }
+  // Whether another commit comes before the one after the next page.
+  private var contested = false
+  func contest() { contested = true }
   // The UIDs that each answered page was asked for.
   private(set) var ranges = [Range<UInt32>]()
   // How many more pages are answered.
@@ -158,6 +168,14 @@ private actor KeptUIDServer: IMAPTransport, GmailHistoryStore {
         guard answers > 0 else { throw MailboxFailure.unavailable }
         answers -= 1
         ranges.append(above..<(below ?? next))
+        if folder == renumbered {
+          validities[folder] = 8
+          renumbered = nil
+        }
+        if contested {
+          contested = false
+          saved.revision += 1
+        }
       }
       defer {
         if folder == steps.folder, above < below ?? next, !steps.next.isEmpty {
@@ -165,11 +183,12 @@ private actor KeptUIDServer: IMAPTransport, GmailHistoryStore {
         }
       }
       let held = folders[folder] ?? []
-      let found = held.filter { $0 >= above && $0 < below ?? next }.sorted().suffix(limit)
+      let end = below ?? next, start = max(above, end - min(end, reach))
+      let found = held.filter { $0 >= start && $0 < end }.sorted().suffix(limit)
       return try json([
-        "uidValidity": 7, "uidNext": next, "total": held.count + unlisted,
+        "uidValidity": validities[folder] ?? 7, "uidNext": next, "total": held.count + unlisted,
         "messages": rows(found.filter { !withheld.contains($0) }),
-        "below": found.count == limit ? found.first ?? above : above,
+        "below": found.count == limit ? found.first ?? start : start,
         "present": known.filter(held.contains),
       ])
     default: throw MailboxFailure.unavailable
@@ -577,9 +596,8 @@ private func imapKeepsTheNewestMailFirstAfterItReadsTheFolderAgain(limit: Int) a
     try await MailboxWorker(mailbox: server, profile: "personal").refresh()
   }
 
-  // Three segments take a page each, and so do the two windows with a message without the header.
-  // The first launch can stop after any of them.
-  @Test(.hangLimit, arguments: [Int.max, 0, 1, 2, 3, 4])
+  // Each segment takes one page, which also names the windows. The first launch can stop after any.
+  @Test(.hangLimit, arguments: [Int.max, 0, 1, 2])
   private func imapNamesTheMailThatTheReactNativeAppSaved(answers: Int) async throws {
     let inbox = Array(UInt32(1001)...1210), archive = Array(UInt32(1)...450)
     let nameless: Set<UInt32> = [3, 440, 1100]
@@ -615,7 +633,7 @@ private func imapKeepsTheNewestMailFirstAfterItReadsTheFolderAgain(limit: Int) a
     try await check()
     // Nothing is asked for twice, also by a later launch.
     try await launch(server)
-    #expect(await server.ranges.count == 5)
+    #expect(await server.ranges.count == 3)
 
     // The React Native app opens it and drops the IDs with their marks. The next upgrade reads them.
     let older = try await rewrittenByReactNative(server.contents())
@@ -623,29 +641,34 @@ private func imapKeepsTheNewestMailFirstAfterItReadsTheFolderAgain(limit: Int) a
     await server.open(older.document, files: older.files, nameless: nameless)
     try await launch(server)
     try await check()
-    #expect(await server.ranges.count == 10)
+    #expect(await server.ranges.count == 6)
   }
 
-  @Test(.hangLimit) private func imapAsksAgainForAMessageIDThatTheServerDidNotAnswer() async throws
-  {
-    let old = try await savedByReactNative(["INBOX": [1000], "Archive": Array(1...20)])
+  // Another commit can win while the server answers.
+  @Test(.hangLimit, arguments: [false, true])
+  private func imapAsksAgainForAMessageIDThatTheServerDidNotAnswer(contested: Bool) async throws {
+    let old = try await savedByReactNative(
+      ["INBOX": [1000], "Archive": Array(1...20)], nameless: [3])
     let server = KeptUIDServer(["INBOX": [1000], "Archive": Set(1...20)], limit: 500)
-    await server.open(old.document, files: old.files, nameless: [])
+    await server.open(old.document, files: old.files, nameless: [3])
     await server.withhold([5])
+    if contested { await server.contest() }
     let worker = MailboxWorker(mailbox: server, profile: "personal")
     try await worker.refresh()
     var (windows, history, marked) = try await server.rows()
     #expect(!marked)
-    #expect((windows + history).filter { $0.messageID == nil }.map(\.uid) == [5, 5])
+    #expect((windows + history).filter(\.unidentified).map(\.uid) == [5, 5])
     // Not over and over by the same launch.
     let ranges = await server.ranges
+    #expect(ranges.count == (contested ? 3 : 2))
     try await worker.refresh()
     #expect(await server.ranges == ranges)
 
     await server.withhold([])
     try await launch(server)
     (windows, history, marked) = try await server.rows()
-    #expect(marked && (windows + history).allSatisfy { $0.messageID != nil })
+    #expect(marked && !(windows + history).contains(where: \.unidentified))
+    #expect((windows + history).filter { $0.messageID == nil }.map(\.uid) == [3, 3])
     #expect(await server.ranges.dropFirst(ranges.count) == [5..<6])
   }
 
@@ -659,6 +682,31 @@ private func imapKeepsTheNewestMailFirstAfterItReadsTheFolderAgain(limit: Int) a
     let (windows, history, _) = try await server.rows()
     #expect(windows.contains { $0.uid == 2 } && !history.contains { $0.uid == 2 })
     #expect(windows.allSatisfy { $0.messageID == "<\($0.uid)@example.org>" })
+  }
+
+  @Test(.hangLimit) private func imapNamesWindowRowsThatAreFarApart() async throws {
+    let old = try await savedByReactNative(
+      ["INBOX": [6_000_000], "Archive": [1, 10]], window: [2, 5_000_000])
+    let server = KeptUIDServer(["INBOX": [6_000_000], "Archive": [2, 5_000_000]], limit: 500)
+    await server.open(old.document, files: old.files, nameless: [])
+    await server.reach(300_000)
+    try await launch(server)
+    #expect(try await server.rows().windows.allSatisfy { $0.messageID != nil })
+    // It skips what lies between them.
+    #expect(
+      await server.ranges == [6_000_000..<6_000_001, 1..<11, 2..<5_000_001, 2..<3])
+  }
+
+  @Test(.hangLimit) private func imapReadsAFolderAgainThatWasNumberedAnew() async throws {
+    let old = try await savedByReactNative(["INBOX": [1000], "Archive": Array(1...20)])
+    let server = KeptUIDServer(["INBOX": [1000], "Archive": Set(1...20)], limit: 500)
+    await server.open(old.document, files: old.files, nameless: [])
+    await server.renumber("Archive")
+    try await launch(server)
+    let (windows, history, marked) = try await server.rows()
+    let archive = (windows + history).filter { $0.folder == "Archive" }
+    #expect(marked && archive.count == 20)
+    #expect(archive.allSatisfy { $0.uidValidity == 8 && $0.messageID != nil })
   }
 
   @Test(.hangLimit) private func imapNamesOtherMailWhenAFolderIsGone() async throws {
