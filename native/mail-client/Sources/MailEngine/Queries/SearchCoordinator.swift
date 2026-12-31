@@ -1072,6 +1072,7 @@ extension SearchCoordinator {
     _ view: MailboxSelection, pins: @MainActor @Sendable () -> Set<MailboxProjection.PinID>,
     query: String = "",
     initialPages: Int = 0, observeOthers: Bool = false, automatic: Bool = false,
+    openAgain: Bool = false,
     openResult: @MainActor @Sendable () async -> MailboxProjection.ID?,
     show: @MainActor @Sendable (MailboxProjection, Bool) -> Void
   ) async throws {
@@ -1110,6 +1111,7 @@ extension SearchCoordinator {
     }
     try check(token)
     guard !sources.isEmpty || shown.isEmpty else { throw MailboxFailure.unavailable }
+    if openAgain { sink.yield(.openAgain) }
     try await withThrowingTaskGroup(of: Void.self) { group in
       defer { group.cancelAll() }
       if searchesServers {

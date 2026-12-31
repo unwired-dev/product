@@ -668,11 +668,16 @@ private func imapLinkSurvivesPruningOlderInboxDepartures(source: DepartureSource
   await store.interruptRefresh()
   // The move itself did not fail.
   try await worker.reconnect()
-  let saved = try await worker.saved(.inboxes, in: inbox, query: nil, pins: [])
-  #expect(saved.coverage.first?.failedFolders == ["INBOX"])
+  try await waitUntil {
+    try await worker.saved(.inboxes, in: inbox, query: nil, pins: []).coverage.first?.failedFolders
+      == ["INBOX"]
+  }
   #expect(try IMAPState.decode(await store.read().document).pending?.isEmpty == true)
   try await worker.reconnect()
-  #expect(await updates.next()?.rows.first?.message.id == "7.5.INBOX")
+  try await waitUntil {
+    try await worker.saved(.inboxes, in: inbox, query: nil, pins: []).rows.first?.message.id
+      == "7.5.INBOX"
+  }
   #expect(await store.changes == ["move", "move"])
 }
 
