@@ -123,7 +123,7 @@ public actor MailboxWorker {
   private var awaitingRead = Set<String>()
   // Folders whose history has to be read for mail that moved there, and those being read now.
   private var historyDue = Set<String>()
-  private var readingHistory = Set<String>()
+  private(set) var readingHistory = Set<String>()
   private let watches = WaitLine()
   public private(set) var searchLimited = false
   // A search that last looked before this revision can have missed a change: saved mail was listed
@@ -2638,8 +2638,8 @@ extension MailboxWorker {
           let more = try await reads.background(scope.account.id, folder: folder) {
             try await self.download(folder)
           }
-          // The folder is listed but cannot be opened.
-          guard more else { throw MailboxFailure.unavailable }
+          // The folder is listed but cannot be opened, unless another pass finished it meanwhile.
+          guard more || !historyDue.contains(folder) else { throw MailboxFailure.unavailable }
           conflicts = 0
         } catch MailboxFailure.conflict where conflicts < 5 {
           conflicts += 1
@@ -2683,6 +2683,7 @@ extension MailboxWorker {
       }) == true
     else {
       movedInto.remove(folder)
+      historyDue.remove(folder)
       return
     }
     try await readFolder(imap, folder)

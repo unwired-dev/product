@@ -648,6 +648,7 @@ extension InboxModel {
     }
     gate.open()
     try await waitUntil { await listed(.spam) == [2] + Array(500...950) }
+    try await waitUntil { await !worker.readingHistory.contains("Archive") }
     #expect(await listed(.archive) == Array(3...450))
     #expect(await worker.savedCoverage().failedFolders == ["Archive"])
     await server.readHistory()
