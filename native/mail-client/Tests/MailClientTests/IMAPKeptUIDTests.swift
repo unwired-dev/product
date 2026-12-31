@@ -623,14 +623,16 @@ extension InboxModel {
     }
     try await worker.reconnect()
     await gate.entered()
-    // Long enough for the other folder to wait behind it.
-    try await Task.sleep(for: .milliseconds(50))
+    // The other folder waits behind it.
+    try await waitUntil { await worker.reads.speculative?.folder == "Spam" }
     gate.open()
     try await waitUntil { await listed(.spam) == [2] + Array(500...950) }
     #expect(await listed(.archive) == Array(3...450))
+    #expect(await worker.savedCoverage().failedFolders == ["Archive"])
     await server.readHistory()
     try await worker.reconnect()
     try await waitUntil { await listed(.archive) == [1] + Array(3...450) }
+    #expect(await worker.savedCoverage().failedFolders.isEmpty)
   }
 
   @Test func storageThatLocksDuringAReadWithdrawsTheMail() async throws {

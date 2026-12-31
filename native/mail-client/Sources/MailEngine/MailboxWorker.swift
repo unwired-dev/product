@@ -1666,7 +1666,8 @@ public actor MailboxWorker {
     if let imap {
       settled.removeAll()
       failedFolders.removeAll()
-      return try await synchronizeIMAP(imap, folder: "INBOX", started: started)
+      try await synchronizeIMAP(imap, folder: "INBOX", started: started)
+      return
     }
     if let graph {
       historyRun = .init()
@@ -1721,14 +1722,9 @@ public actor MailboxWorker {
   /// One opportunity advances one page or fold. Let foreground work run between steps.
   /// Throws `.conflict` when other saves kept coming first. That is no failure: wait, then step again.
   @discardableResult
-  public func backfillStep() async throws -> Bool { try await backfillStep(of: nil) }
-
-  // Of one IMAP folder, or of the next one that needs it.
-  private func backfillStep(of folder: String?) async throws -> Bool {
+  public func backfillStep() async throws -> Bool {
     try checkHistoryLimit()
-    return try await reads.background(scope.account.id, folder: folder) {
-      try await self.backfill(folder)
-    }
+    return try await reads.background(scope.account.id) { try await self.backfill() }
   }
 
   private func checkHistoryLimit() throws {
@@ -1738,11 +1734,11 @@ public actor MailboxWorker {
     }
   }
 
-  private func backfill(_ folder: String?) async throws -> Bool {
+  private func backfill() async throws -> Bool {
     let previous = gmailPause?.id
     try checkHistoryLimit()
     do {
-      let more = try await download(folder)
+      let more = try await download()
       historyStopped = paused
       endGmailPause(previous)
       if !more && !paused { waits.settle(scope, .history) }
@@ -1771,7 +1767,8 @@ public actor MailboxWorker {
     }
   }
 
-  private func download(_ wanted: String?) async throws -> Bool {
+  // A step of one IMAP folder says nothing about the rest of the history, so it leaves `paused`.
+  private func download(_ wanted: String? = nil) async throws -> Bool {
     guard let store = mailbox as? any GmailHistoryStore else { throw MailboxFailure.unavailable }
     for attempt in 0...2 {
       do {
@@ -1809,7 +1806,7 @@ public actor MailboxWorker {
             return true
           }
           try Task.checkCancellation()
-          paused = false
+          if wanted == nil { paused = false }
           try await commit(current.snapshot(), over: base, files: step.files)
           if step.settled {
             settled.insert(folder.name)
@@ -2018,7 +2015,7 @@ actor ReadScheduler {
   var requests: Requests? { joinable[nil]?.requests }
   // The last read in line.
   private var current: SharedWork<Void>?
-  private var speculative: (work: SharedWork<Bool>, folder: String?)?
+  private(set) var speculative: (work: SharedWork<Bool>, folder: String?)?
   private struct BodyLoad {
     let task: Task<CachedBody?, Error>
     var readers = Set<UUID>()
@@ -2601,17 +2598,15 @@ extension MailboxWorker {
     // A move during this read needs another one.
     let moved = movedInto.remove(folder) != nil
     do {
-      let expected = try await read(displayOnly: true).1.imap?.arrivals?
-        .filter { $0.folder.utf8.elementsEqual(folder.utf8) }
-      try await synchronizeIMAP(imap, folder: folder, started: timestamp())
+      let (before, after) = try await synchronizeIMAP(imap, folder: folder, started: timestamp())
       if failedFolders.remove(folder) != nil { republish() }
       categorizeSoon()
-      if let expected, let cache = try await read(displayOnly: true).1.imap?.cache(folder),
-        cache.whole != true,
-        expected.contains(where: { arrival in
+      if let cache = after.cache(folder), cache.whole != true,
+        before.arrivals?.contains(where: { arrival in
           let uid = arrival.uid(at: cache.uidValidity)
-          return !cache.messages.contains { $0.uid == uid }
-        })
+          return arrival.folder.utf8.elementsEqual(folder.utf8)
+            && !cache.messages.contains { $0.uid == uid }
+        }) == true
       {
         settled.remove(folder)
         historyDue.insert(folder)
@@ -2640,16 +2635,22 @@ extension MailboxWorker {
       var conflicts = 0
       while historyDue.contains(folder) {
         do {
-          guard try await backfillStep(of: folder) else { return }
+          let more = try await reads.background(scope.account.id, folder: folder) {
+            try await self.download(folder)
+          }
+          guard more else { return }
           conflicts = 0
         } catch MailboxFailure.conflict where conflicts < 5 {
           conflicts += 1
           try? await Task.sleep(for: .seconds(1))
         } catch {
           movedInto.insert(folder)
-          return
+          if error as? MailboxFailure == .authorizationRequired { await needsAuthorization() }
+          failedFolders.insert(folder)
+          return await showSaved()
         }
       }
+      categorizeSoon()
     }
   }
 
@@ -2693,8 +2694,12 @@ extension MailboxWorker {
     readMovedInto()
   }
 
-  // Without a folder, only the list of folders.
-  private func synchronizeIMAP(_ imap: IMAPReader, folder: String?, started: String) async throws {
+  /// Without a folder, only the list of folders. Returns the saved state that this replaced, and
+  /// the new one.
+  @discardableResult
+  private func synchronizeIMAP(_ imap: IMAPReader, folder: String?, started: String) async throws
+    -> (before: IMAPState, after: IMAPState)
+  {
     for attempt in 0...2 {
       do {
         let (base, state) = try await read()
@@ -2718,9 +2723,10 @@ extension MailboxWorker {
         }
         if !readable(current).isSubset(of: readable(next)) { followable = latest.revision }
         await report(arrivals)
-        return
+        return (current, next)
       } catch MailboxFailure.conflict where attempt < 2 { continue }
     }
+    throw MailboxFailure.conflict
   }
 
   private func dispatchIMAP(_ imap: IMAPReader, _ recovery: (UUID, Recovery)?) async throws {
