@@ -2638,7 +2638,8 @@ extension MailboxWorker {
           let more = try await reads.background(scope.account.id, folder: folder) {
             try await self.download(folder)
           }
-          guard more else { return }
+          // The folder is listed but cannot be opened.
+          guard more else { throw MailboxFailure.unavailable }
           conflicts = 0
         } catch MailboxFailure.conflict where conflicts < 5 {
           conflicts += 1

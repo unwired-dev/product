@@ -54,9 +54,11 @@ private actor KeptUIDServer: IMAPTransport, GmailHistoryStore {
   func fail(_ folder: String?) { unavailable = folder }
   private var opening: Gate?
   func hold(_ gate: Gate?) { opening = gate }
-  private var unread: (folder: String, gate: Gate)?
+  private var unread: (folder: String, gate: Gate, failure: any Error)?
   /// The history of a folder fails once the gate opens.
-  func failHistory(of folder: String, after gate: Gate) { unread = (folder, gate) }
+  func failHistory(of folder: String, after gate: Gate, with failure: any Error) {
+    unread = (folder, gate, failure)
+  }
   func readHistory() { unread = nil }
   private var lost: UInt32?
   func loseMove(of uid: UInt32) { lost = uid }
@@ -157,7 +159,7 @@ private actor KeptUIDServer: IMAPTransport, GmailHistoryStore {
     case .history(let folder, let above, let below, let known):
       if let unread, unread.folder == folder {
         try await unread.gate.hold()
-        throw MailboxFailure.unavailable
+        throw unread.failure
       }
       pages += 1
       defer {
@@ -606,7 +608,9 @@ extension InboxModel {
   }
 
   // The server does not name the new UIDs, so nothing but the pass that failed knows of the mail.
-  @Test func historyThatFailsIsReadOnReconnectAndDoesNotHoldUpAnotherFolder() async throws {
+  // A folder can be listed and still not open.
+  @Test(arguments: [false, true])
+  func historyThatFailsIsReadOnReconnectAndDoesNotHoldUpAnotherFolder(missing: Bool) async throws {
     let (server, worker) = try await synchronized(
       ["INBOX": [1, 2, 1000], "Archive": Set(3...450), "Spam": Set(500...950)], names: false)
     let inbox = try await worker.open(profile: "personal")
@@ -622,7 +626,9 @@ extension InboxModel {
       gate.open()
     }
     await server.hold(reads)
-    await server.failHistory(of: "Archive", after: gate)
+    await server.failHistory(
+      of: "Archive", after: gate,
+      with: missing ? IMAPFailure.missingFolder : MailboxFailure.unavailable)
     func listed(_ role: MailboxSelection.Role) async -> [UInt32]? {
       try? await worker.uids(.unified(role), in: inbox, pages: .max)
     }
