@@ -240,6 +240,13 @@ import MailEngine
       style(Date.FormatStyle(locale: catalog.locale, calendar: calendar, timeZone: zone)))
   }
   var monthTitle: String { format(day) { $0.month(.wide).year() } }
+  /// A line of the day: 14:00, or 2 PM where a clock has twelve hours and the minutes do not fit.
+  func hour(_ date: Date) -> String {
+    let twelve = [.oneToTwelve, .zeroToEleven].contains(catalog.locale.hourCycle)
+    guard twelve else { return catalog.clock(date, zone: zone) }
+    return date.formatted(
+      Date.FormatStyle(locale: catalog.locale, calendar: calendar, timeZone: zone).hour())
+  }
   func spoken(_ day: CalendarDate) -> String {
     format(day) { $0.weekday(.wide).month(.wide).day().year() }
   }

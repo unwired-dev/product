@@ -24,6 +24,13 @@
       }
       .foregroundStyle(colors.primary).background(colors.content.ignoresSafeArea())
       .navigationSplitViewColumnWidth(220)
+      .toolbar {
+        // Without an item of its own, this column's part of the toolbar takes the day's title.
+        ToolbarItem(placement: .navigation) {
+          Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
+        }
+        .sharedBackgroundVisibility(.hidden)
+      }
     }
   }
 
@@ -39,16 +46,15 @@
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(colors.content.ignoresSafeArea())
         .toolbar {
-          ToolbarItem(placement: .navigation) {
+          ToolbarItem {
             Text(page.monthTitle).font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
-              .padding(.leading, MailSpacing.s)
+              .padding(.leading, MailSpacing.m)
           }
           .sharedBackgroundVisibility(.hidden)
-          ToolbarItemGroup(placement: .primaryAction) { DayStep(page: page) }
-          ToolbarSpacer(.fixed, placement: .primaryAction)
-          ToolbarItem(placement: .primaryAction) {
-            Button(page.catalog.text("calendar.today")) { page.day = page.today }
-          }
+          ToolbarSpacer(.flexible)
+          ToolbarItemGroup { DayStep(page: page) }
+          ToolbarSpacer(.fixed)
+          ToolbarItem { Button(page.catalog.text("calendar.today")) { page.day = page.today } }
         }
     }
   }

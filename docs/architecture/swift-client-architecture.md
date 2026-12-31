@@ -1350,6 +1350,9 @@ time and the response address wrap to a second line under a short message.
 The [folder test](../../apps/apple/Tests/PilotFolderTests.swift) runs on iPhone and iPad.
 It launches with `-MobileFixture folder` and checks that an iCloud folder lists a message that
 only its saved history holds.
+The [calendar test](../../apps/apple/Tests/PilotCalendarTests.swift) runs on iPhone and iPad.
+It opens an event from Calendar and returns to the Inbox, connects a first calendar, and signs in
+again for an expired one. `-CalendarFixture` chooses the [state](../google-calendar.md#checks).
 Run one test with `-only-testing:PilotReadingTests/<class>`, the
 [native validation guide](../agents/native-validation.md) and the simulator's
 UDID in `DEVICE_ID`.

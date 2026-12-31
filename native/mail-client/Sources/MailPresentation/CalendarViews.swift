@@ -446,7 +446,13 @@ struct DayGrid: View {
     VStack(spacing: MailSpacing.s) {
       HStack(spacing: MailSpacing.s) {
         Text(page.format(page.day) { $0.weekday(.abbreviated) }).foregroundStyle(colors.secondary)
+        let today = page.day == page.today
         Text(page.format(page.day) { $0.day() }).fontWeight(.semibold)
+          .foregroundStyle(today ? colors.accentOnFill : colors.primary)
+          .background {
+            DayMark(selected: today, today: today, colors: colors)
+              .frame(width: 24 * scale, height: 24 * scale)
+          }
       }
       .font(scale == 1 ? .subheadline : .footnote)
       .frame(maxWidth: .infinity).padding(.leading, gutter)
@@ -476,13 +482,10 @@ struct DayGrid: View {
       VStack(spacing: 0) {
         ForEach(0..<count, id: \.self) { index in
           HStack(alignment: .top, spacing: 0) {
-            Text(
-              page.catalog.clock(
-                interval.start.addingTimeInterval(TimeInterval(index) * 3600), zone: page.zone)
-            )
-            .font(small).foregroundStyle(colors.secondary)
-            .frame(width: gutter - MailSpacing.s, height: 14, alignment: .trailing)
-            .padding(.trailing, MailSpacing.s).offset(y: -7).accessibilityHidden(true)
+            Text(page.hour(interval.start.addingTimeInterval(TimeInterval(index) * 3600)))
+              .font(small).foregroundStyle(colors.secondary)
+              .frame(width: gutter - MailSpacing.s, height: 14, alignment: .trailing)
+              .padding(.trailing, MailSpacing.s).offset(y: -7).accessibilityHidden(true)
             colors.separator.frame(height: 1)
           }
           .frame(height: hour, alignment: .top)
@@ -610,9 +613,9 @@ struct EventDetails: View {
       let attendees = page.attendees(event)
       if !attendees.isEmpty {
         if titled { colors.separator.frame(height: 1) }
-        VStack(alignment: .leading, spacing: MailSpacing.xs) {
+        VStack(alignment: .leading, spacing: 0) {
           Text(page.catalog.text("calendar.attendees")).font(note).foregroundStyle(colors.secondary)
-            .accessibilityAddTraits(.isHeader)
+            .accessibilityAddTraits(.isHeader).padding(.bottom, MailSpacing.xs)
           ForEach(attendees.enumerated(), id: \.offset) { Text($1).font(line) }
         }
       }

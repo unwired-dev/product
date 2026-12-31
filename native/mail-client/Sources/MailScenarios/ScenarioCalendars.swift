@@ -146,7 +146,7 @@ public actor ScenarioCalendars: CalendarOperations {
     Sample(calendar: "mara", title: "Dentist", weekdays: [2, 4, 6], start: 630),
     Sample(calendar: "mara", title: "Lunch with Petra", weekdays: [3, 5], start: 750),
     Sample(
-      calendar: "work", title: "Q4 roadmap review", weekdays: [2, 3, 4, 5, 6], start: 840,
+      calendar: "work", title: "Q4 roadmap review", weekdays: Set(1...7), start: 840,
       more: #"""
         ,"location":"Room 3, Northwind Prague office","attendees":[
         {"displayName":"Lena Fischer","email":"lena@northwind.example","organizer":true},
