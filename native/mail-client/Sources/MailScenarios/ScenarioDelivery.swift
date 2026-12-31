@@ -66,9 +66,15 @@ extension ScenarioDrafts: UnsubscribeOperations, SMTPDelivery {
     // Long enough to see the response being sent.
     try? await Task.sleep(for: .seconds(2))
     guard permitted() else { return .unavailable }
-    let text = message.segments.compactMap(\.text).joined()
-    if text.contains("Tentative") { return .unknown }
-    return .response(GmailReply(status: text.contains("Declined") ? 400 : 200, body: ""))
+    // Each part of the message is Base64 text after its headers, and calendar lines are folded.
+    let answers = message.segments.compactMap(\.text).joined().split(separator: "\r\n\r\n")
+      .compactMap { part in
+        let lines = part.split(separator: "\r\n").prefix { !$0.hasPrefix("--") }
+        return Data(base64Encoded: lines.joined()).map { String(decoding: $0, as: UTF8.self) }
+      }.joined().replacing("\r\n ", with: "")
+    if answers.contains("PARTSTAT=TENTATIVE") { return .unknown }
+    let refused = answers.contains("PARTSTAT=DECLINED")
+    return .response(GmailReply(status: refused ? 400 : 200, body: ""))
   }
   public func imap(_ mailbox: DeliveryMailbox) throws -> any IMAPTransport {
     guard let store = senders.first(where: { $0.scope.connection.id == mailbox.connection }) else {

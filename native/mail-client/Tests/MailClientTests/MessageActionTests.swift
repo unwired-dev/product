@@ -731,6 +731,10 @@ func undoTakesAWaitingInvitationResponseBackAndSaysWhenItCannot() async throws {
   #expect(outgoing.status(entry) == "Couldn’t undo. Still waiting to send.")
   #expect(response.notice(reader: reader, in: scene)?.title == "Couldn’t undo your response")
   #expect(spoken.last?.hasPrefix("Couldn’t undo your response.") == true)
+  // A card opened from the Outbox says so too.
+  let reopened = InvitationResponse()
+  await reopened.update(reader: reader, in: scene)
+  #expect(reopened.notice(reader: reader, in: scene)?.title == "Couldn’t undo your response")
 
   vault.beforeCommit = nil
   await response.undo(entry, reader: reader, in: scene)

@@ -415,6 +415,8 @@
     }
     /// Says that a message could not be opened.
     public var openFailed: () -> Void = {}
+    // The message to open once its mailbox's list is read.
+    @ObservationIgnored private var requested: String?
     @ObservationIgnored private var opening: Task<Void, Never>?
     public var printMessage: () -> Void = {}
     public var exportMessage: () -> Void = {}
@@ -497,21 +499,28 @@
         let scope = connections.compactMap(\.id).first(where: { $0.connection.id == connection })
       else { return openFailed() }
       go(.mailbox(scope, folder: nil))
-      let model = model, since = model.selections
       opening?.cancel()
+      requested = message
+      if model.loadedQuery != nil, let listed = model.snapshot, let row = takeRequested(in: listed)
+      {
+        model.select(row)
+      }
+    }
+
+    /// The requested message's row. One that is not listed is looked up in saved mail.
+    private func takeRequested(in listed: MailboxProjection) -> MailboxProjection.ID? {
+      guard let message = requested, let scope = destination.scope else { return nil }
+      requested = nil
+      if let row = listed.rows.first(where: { $0.id.message == message }) { return row.id }
+      let model = model, since = model.selections
       opening = Task { [weak self] in
-        for await listed in Observations({ model.snapshot != nil && model.loadedQuery != nil }) {
-          if listed { break }
-        }
-        guard !Task.isCancelled, self?.model === model, model.selections == since else { return }
-        if let row = model.snapshot?.rows.first(where: { $0.id.message == message }) {
-          model.select(row.id)
-        } else if await !model.reveal(message, thread: false, in: scope, since: since),
+        if await !model.reveal(message, thread: false, in: scope, since: since),
           !Task.isCancelled, self?.model === model, model.selections == since
         {
           self?.openFailed()
         }
       }
+      return nil
     }
 
     public var place: MacPlace? {
@@ -597,6 +606,7 @@
         var learned = mailboxes
         learned.learn(value.coverage + value.otherConnections)
         if learned != mailboxes { mailboxes = learned }
+        if let row = takeRequested(in: value) { return row }
         guard let restored = pending else { return nil }
         guard current.selection == nil else { pending = nil; return nil }
         let row = value.rows.first {
@@ -654,6 +664,7 @@
 
     private func reload(keepingPending: Bool = false) {
       opening?.cancel()
+      requested = nil
       if !keepingPending { pending = nil }
       reopened = false
       // Leaving the view forgets its summary before the next render.

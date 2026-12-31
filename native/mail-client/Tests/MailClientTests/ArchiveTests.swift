@@ -1319,6 +1319,28 @@
     try await waitUntil { removed.place != nil }
     #expect(removed.destination == .mailbox(one, folder: nil) && removed.place?.view.folder == nil)
 
+    // The Outbox opens an invitation from any view: one that has left the Inbox, then a listed one.
+    let outgoing = Outgoing(
+      profile: "personal", outbox: DeliveryFixture().reopen(), catalog: InterfaceCatalog()
+    ) { _ in }
+    let window = try #require(
+      MacInbox(profile: "personal", connections: accounts, outgoing: outgoing))
+    window.openFailed = { Issue.record("The invitation did not open") }
+    let first = try #require(rows.first { $0.id.thread.scope == one }?.id)
+    for (connection, message) in [("two", "132"), ("one", first.message)] {
+      let before = Task { await window.observe() }
+      defer { before.cancel() }
+      try await waitUntil { window.model.snapshot != nil }
+      outgoing.folder = .outbox
+      outgoing.openInvitation(.init(stringLiteral: connection), message)
+      #expect(outgoing.folder == nil)
+      let after = Task { await window.observe() }
+      defer { after.cancel() }
+      try await waitUntil { window.selectedID != nil }
+      #expect(window.selectedID?.message == message)
+      #expect(window.selectedID?.thread.scope.connection.id.rawValue == connection)
+    }
+
     // A restored Pins window whose Pins cannot be read offers Try Again.
     let vault = PinsVault(account: try #require(accounts.first?.workers.first).scope.account)
     let pinsWindow = try #require(

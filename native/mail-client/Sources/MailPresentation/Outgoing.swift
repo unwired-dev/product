@@ -26,6 +26,8 @@ import SwiftUI
   public var openNotificationSettings: () -> Void = {}
   /// Opens the message whose invitation a response answers.
   var openInvitation: (MailboxScope.Connection.ID, String) -> Void = { _, _ in }
+  /// Whether the window still shows this Profile. One it left says nothing more.
+  public var isCurrent: () -> Bool = { true }
   private(set) var drafts = [Draft]()
   private var warnings = Set<Draft.ID>()
   private(set) var reminders = [Draft.ID: DraftReminder]()
@@ -216,13 +218,13 @@ import SwiftUI
           entry, profile: profile, acknowledgingUnknown: uncertain)
       case .undo: try await outbox.undoRequest(entry, profile: profile)
       case .check:
-        await outbox.resume()
+        let sent = await outbox.check(entry)
         await reload()
-        if entries.contains(where: { $0.id == entry.id && $0.state == .unknown }) {
+        if sent {
+          say(catalog.text("outbox.inSent", values: ["subject": title(entry)]))
+        } else if entries.contains(where: { $0.id == entry.id && $0.state == .unknown }) {
           unconfirmed.insert(entry.id)
           say(status(entry))
-        } else if !failed, !entries.contains(where: { $0.id == entry.id }) {
-          say(catalog.text("outbox.inSent", values: ["subject": title(entry)]))
         }
       case .open:
         if let message = entry.invitation?.message {
@@ -247,6 +249,7 @@ import SwiftUI
   }
 
   private func say(_ text: String) {
+    guard isCurrent() else { return }
     // The pressed button changes, and VoiceOver's new focus would cut this short.
     var text = AttributedString(text)
     text.accessibilitySpeechAnnouncementPriority = .high

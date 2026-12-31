@@ -1156,6 +1156,30 @@ enum MalformedSent: CaseIterable { case graph, gmailList, gmailMessage }
   #expect(lookups() == 2 && vault.submissions == [entry.message])
 }
 
+@Test @MainActor func checkAgainLooksUpOnlyItsOwnMessage() async throws {
+  let vault = DeliveryFixture()
+  vault.time = try await vault.admit().sendAt
+  vault.answer = .unknown
+  let processor = vault.reopen()
+  defer { processor.pause() }
+  await processor.resume()
+  let unknown = try #require(try await processor.list(profile: "personal").first)
+  processor.pause()
+  #expect(await !processor.check(unknown))
+  #expect(vault.checks == 1)
+  await processor.resume()
+  // Another message, which the provider did not take, waits for its next attempt.
+  vault.answer = .unavailable
+  vault.time = try await vault.admit().sendAt
+  await processor.processDue()
+  #expect(vault.submissions.count == 2 && vault.checks == 2)
+  #expect(await !processor.check(unknown))
+  vault.evidence = [try #require(unknown.boundary)]
+  #expect(await processor.check(unknown))
+  #expect(vault.submissions.count == 2 && vault.checks == 4)
+  #expect(try await processor.list(profile: "personal").map(\.state) == [.queued])
+}
+
 @Test @MainActor func graphLostReplyRequiresOneCompleteSentItemsMatch() async throws {
   let vault = DeliveryFixture()
   vault.provider = .microsoft

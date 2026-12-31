@@ -283,6 +283,16 @@ import MailDomain
   // Expiry fences even a pause/resume during a claim, disk write or token refresh.
   public func resume() async { await resume(coalescing: false) }
 
+  /// Check Again. Looks in Sent for one message whose delivery is unknown, and returns whether the
+  /// provider is known to have it. A paused Outbox stays paused, and others keep their deadlines.
+  package func check(_ entry: OutboxEntry) async -> Bool {
+    guard active, entry.state == .unknown else { return false }
+    retryAt[entry.id] = nil
+    needsPass = true
+    await processDue()
+    return (try? await repository.read().document.sent.contains { $0.id == entry.id }) == true
+  }
+
   func resume(coalescing: Bool) async {
     if coalescing, active, let running { return await running.value }
     active = true

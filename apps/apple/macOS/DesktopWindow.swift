@@ -196,6 +196,7 @@ import SwiftUI
       }
     }
     outgoing.confirm = { [weak self] in await self?.confirm($0) == true }
+    outgoing.isCurrent = { [weak self, weak outgoing] in self?.inbox?.outgoing === outgoing }
     outgoing.openNotificationSettings = {
       let pane = "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id="
       guard let url = URL(string: pane + (Bundle.main.bundleIdentifier ?? "")) else { return }

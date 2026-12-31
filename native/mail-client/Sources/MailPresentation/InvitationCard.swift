@@ -240,8 +240,6 @@ extension InboxConnection {
   private(set) var choice: InvitationChoice?
   // Gmail, Microsoft and IMAP mailboxes describe some outcomes differently.
   private(set) var provider: DeliveryProvider?
-  // The waiting response that storage refused to take back.
-  private var refusedUndo: Draft.ID?
   // The unknown response an open alert asks to send again.
   var asking: InvitationRecord?
   // What the card said when it was last read, so that VoiceOver hears each change once.
@@ -275,8 +273,6 @@ extension InboxConnection {
     guard failure == nil, case .pending(let entry) = status else { return false }
     return entry.state == .sending || entry.state == .filing
   }
-
-  func undoRefused(_ entry: OutboxEntry) -> Bool { refusedUndo == entry.id }
 
   // A response keeps its own outcome, and a read must not replace the card under its open alert.
   private var free: Bool { !busy && choice == nil && asking == nil }
@@ -365,14 +361,11 @@ extension InboxConnection {
     guard !busy, let outgoing = host.outgoing else { return }
     actions += 1
     busy = true
-    refusedUndo = nil
     if !outgoing.entries.contains(entry) { await outgoing.reload() }
     await outgoing.perform(.undo, on: entry)
-    let refused = outgoing.undoRefused.contains(entry.id)
     let next = await Result { try await current(reader: reader, in: host) }
     busy = false
     guard host.inbox.presentation === reader.current else { return }
-    refusedUndo = refused ? entry.id : nil
     if case .success(let next) = next { status = next }
     speak(reader: reader, in: host, acted: true)
   }
@@ -449,12 +442,12 @@ extension InboxConnection {
     return notice(
       event, summary: InvitationSummary(event, catalog: host.catalog), mailbox: mailbox.address,
       provider: mailbox.invitationProvider(host.catalog), iCloud: mailbox.isICloud,
-      catalog: host.catalog)
+      undoRefused: host.outgoing?.undoRefused ?? [], catalog: host.catalog)
   }
 
   func notice(
     _ event: MessageReader.Event, summary: InvitationSummary, mailbox: String, provider: String,
-    iCloud: Bool = false, catalog: InterfaceCatalog
+    iCloud: Bool = false, undoRefused: Set<Draft.ID> = [], catalog: InterfaceCatalog
   ) -> InvitationNotice? {
     func text(_ key: String, _ values: [String: String] = [:]) -> String {
       catalog.text("invitation." + key, values: values)
@@ -526,7 +519,7 @@ extension InboxConnection {
     case .pending(let entry):
       let choice = entry.invitation.map { label($0.choice) } ?? ""
       switch entry.state {
-      case .waiting where undoRefused(entry):
+      case .waiting where undoRefused.contains(entry.id):
         return .init(
           warning, .warning, text("undoRefused"), text("undoRefusedDetail", ["choice": choice]))
       case .waiting:
@@ -812,7 +805,9 @@ struct InvitationCard: View {
         // Try Again takes Undo's place once storage refused it.
         if entry.state == .waiting {
           Button(
-            catalog.text(response.undoRefused(entry) ? "outbox.tryAgain" : "outbox.undo")
+            catalog.text(
+              host.outgoing?.undoRefused.contains(entry.id) == true
+                ? "outbox.tryAgain" : "outbox.undo")
           ) { Task { await response.undo(entry, reader: reader, in: host) } }
         }
         viewInOutbox

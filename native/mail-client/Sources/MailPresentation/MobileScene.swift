@@ -775,6 +775,7 @@ struct InboxFilter: Equatable {
         self.question = question
       }
     }
+    next.isCurrent = { [weak self, weak next] in self?.outgoing === next }
     next.openInvitation = { [weak self] connection, message in
       guard let self,
         let mailbox = connections.first(where: {
