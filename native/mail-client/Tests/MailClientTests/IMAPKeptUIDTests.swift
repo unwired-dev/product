@@ -890,6 +890,32 @@ extension InboxModel {
     #expect(await worker.savedCoverage().failedFolders.isEmpty)
   }
 
+  @Test func aReconnectWhileFailedHistoryIsShownReadsItAgain() async throws {
+    let (server, worker) = try await synchronized(
+      ["INBOX": [1, 1000], "Archive": Set(3...450)], names: false)
+    let inbox = try await worker.open(profile: "personal")
+    let row = try #require(
+      try await worker.saved(.inboxes, in: inbox, query: nil, pins: [], pages: 1).rows
+        .first { $0.source.imap?.uid == 1 })
+    try await worker.organize(.archive, row.source, in: inbox)
+    let history = Gate(), shown = Gate()
+    defer { for gate in [history, shown] { gate.open() } }
+    await server.failHistory(of: "Archive", after: history, with: MailboxFailure.unavailable)
+    try await worker.reconnect()
+    await history.entered()
+    await server.holdLookup(shown)
+    history.open()
+    await shown.entered()
+    await server.readHistory()
+    try await worker.reconnect()
+    try await waitUntil { await server.opened == ["INBOX", "Archive", "Archive"] }
+    try await waitUntil { await worker.reads.joinable["Archive"] == nil }
+    shown.open()
+    try await waitUntil {
+      (try? await worker.uids(.unified(.archive), in: inbox, pages: .max)) == [1] + Array(3...450)
+    }
+  }
+
   @Test func storageThatLocksDuringAReadWithdrawsTheMail() async throws {
     let (server, worker) = try await synchronized(
       ["INBOX": [1], "Archive": [2]], saving: "Archive")

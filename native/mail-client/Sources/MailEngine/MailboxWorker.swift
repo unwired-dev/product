@@ -2653,7 +2653,6 @@ extension MailboxWorker {
   private func readHistory(of folder: String) {
     guard readingHistory.insert(folder).inserted else { return }
     Task(priority: .utility) {
-      defer { readingHistory.remove(folder) }
       var conflicts = 0
       while historyDue.contains(folder) {
         do {
@@ -2667,12 +2666,15 @@ extension MailboxWorker {
           conflicts += 1
           try? await Task.sleep(for: .seconds(1))
         } catch {
+          // A reconnect can start it again while the failure below is shown.
+          readingHistory.remove(folder)
           movedInto.insert(folder)
           if error as? MailboxFailure == .authorizationRequired { await needsAuthorization() }
           failedFolders.insert(folder)
           return await showSaved()
         }
       }
+      readingHistory.remove(folder)
       categorizeSoon()
     }
   }
