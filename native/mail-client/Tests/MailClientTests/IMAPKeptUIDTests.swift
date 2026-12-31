@@ -627,8 +627,8 @@ extension InboxModel {
     #expect(try await worker.uids(.unified(.archive), in: inbox) == [2])
   }
 
-  // The synchronization read the folder after the move, so the move's own read has nothing left to
-  // do but for the person who opened the folder while it waits.
+  // The synchronization read the folder after the move. The move's own read still asks the server,
+  // for the person who opened the folder while it waits.
   @Test func anOpeningThatJoinsTheReadOfAMoveReadsTheServer() async throws {
     let (server, worker) = try await synchronized([
       "INBOX": [1, 4, 5], "Archive": [2], "Spam": [6], "Trash": [3],

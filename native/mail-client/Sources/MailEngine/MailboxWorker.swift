@@ -2672,19 +2672,18 @@ extension MailboxWorker {
     for folder in movedInto where awaitingRead.insert(folder).inserted {
       Task {
         do {
-          try await reads.refresh(joining: false, folder: folder) { opened in
-            try await self.readDestination(imap, folder, opened: opened())
+          try await reads.refresh(joining: false, folder: folder) { _ in
+            try await self.readDestination(imap, folder)
           }
         } catch { await showSaved() }
       }
     }
   }
 
-  private func readDestination(_ imap: IMAPReader, _ folder: String, opened: Bool) async throws {
+  // Reads also when another read has listed the move meanwhile: a person who opened the folder can
+  // have joined this one.
+  private func readDestination(_ imap: IMAPReader, _ folder: String) async throws {
     awaitingRead.remove(folder)
-    // A read that began after this move has listed it already. A person who opened the folder
-    // meanwhile waits for this one.
-    guard opened || movedInto.contains(folder) else { return }
     let (base, state) = try await read(displayOnly: true)
     guard !base.cacheOnly else { return }
     // The folder can be gone since.
