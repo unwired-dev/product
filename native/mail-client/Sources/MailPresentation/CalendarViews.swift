@@ -292,6 +292,7 @@ struct CalendarSources: View {
   let page: CalendarPage
   var scale: CGFloat = 1
   @Environment(\.colorScheme) private var scheme
+  @Environment(\.dynamicTypeSize) private var typeSize
 
   var body: some View {
     let colors = MailColors(scheme: scheme)
@@ -301,7 +302,7 @@ struct CalendarSources: View {
         VStack(alignment: .leading, spacing: 0) {
           HStack(spacing: MailSpacing.xs) {
             Text(page.catalog.source(source.connection.address))
-              .lineLimit(1).truncationMode(.middle)
+              .lineLimit(typeSize.isAccessibilitySize ? nil : 1).truncationMode(.middle)
             Spacer(minLength: 0)
             if let notice = page.notices.first(where: { $0.id == source.id }) {
               Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(colors.warning)
@@ -490,13 +491,12 @@ struct DayGrid: View {
         Text(page.catalog.text("calendar.allDay")).font(small).foregroundStyle(colors.secondary)
           .frame(width: gutter - MailSpacing.s, height: 22 * scale, alignment: .trailing)
           .padding(.trailing, MailSpacing.s).accessibilityHidden(true)
-        VStack(spacing: 2) {
-          ForEach(allDay) { event in
-            // The outer chips take touches from the free space around them.
-            let free = max(0, touch - 22 * scale) / (allDay.count == 1 ? 2 : 1)
-            chip(
-              event, above: event.id == allDay.first?.id ? free : 0,
-              below: event.id == allDay.last?.id ? free : 0)
+        Group {
+          if allDay.count > 4 {
+            // Half a chip shows that more follow, and the hours keep their place.
+            ScrollView { chips(allDay) }.frame(height: 4.5 * (22 * scale + 2))
+          } else {
+            chips(allDay)
           }
         }
         .frame(maxWidth: .infinity, minHeight: 22 * scale, alignment: .top)
@@ -504,6 +504,18 @@ struct DayGrid: View {
       }
     }
     .padding(.top, 7 * scale).padding(.bottom, 10 * scale)
+  }
+
+  private func chips(_ allDay: [CalendarEvent]) -> some View {
+    VStack(spacing: 2) {
+      ForEach(allDay) { event in
+        // The outer chips take touches from the free space around them.
+        let free = max(0, touch - 22 * scale) / (allDay.count == 1 ? 2 : 1)
+        chip(
+          event, above: event.id == allDay.first?.id ? free : 0,
+          below: event.id == allDay.last?.id ? free : 0)
+      }
+    }
   }
 
   private func hours(_ interval: DateInterval, _ blocks: [DayBlock]) -> some View {
