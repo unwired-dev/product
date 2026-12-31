@@ -41,14 +41,10 @@
       }
       .sheet(isPresented: $choosing) { calendars }
       .sheet(
-        isPresented: Binding(get: { opened != nil }, set: { if !$0 { page.open = nil } })
+        isPresented: Binding(get: { page.opened != nil }, set: { if !$0 { page.open = nil } })
       ) {
-        if let opened { details(opened) }
+        if let opened = page.opened { details(opened) }
       }
-    }
-
-    private var opened: CalendarEvent? {
-      page.open.flatMap { id in page.snapshot?.events.first { $0.id == id } }
     }
 
     private var agenda: some View {

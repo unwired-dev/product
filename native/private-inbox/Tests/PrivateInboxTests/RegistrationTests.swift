@@ -46,8 +46,10 @@ import Testing
   }
   // What Google answers to Connect Calendar; it merges Gmail's scopes into the same grant.
   var calendarScopes = RegistrationStore.calendarScopes
+  var beforeCalendarSignIn: (() -> Void)?
   func signInCalendar(hint: String?) async throws -> GoogleRegistrationIdentity {
     hints.append(hint)
+    beforeCalendarSignIn?()
     if let outcome { throw outcome }
     return GoogleRegistrationIdentity(
       subject: subject, credential: Data("\(subject)#calendar".utf8),

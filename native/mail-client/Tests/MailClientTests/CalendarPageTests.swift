@@ -5,6 +5,13 @@ import Testing
 
 @testable import MailPresentation
 
+extension CalendarConnection {
+  fileprivate func selecting(_ calendars: Set<String>) -> CalendarConnection {
+    CalendarConnection(
+      id: id, profile: profile, address: address, selected: calendars, needsSignIn: needsSignIn)
+  }
+}
+
 @Suite @MainActor final class CalendarPageTests {
   private let google = SyntheticCalendars()
   private nonisolated let clock = Mutex(Date(timeIntervalSince1970: 1_793_800_000))
@@ -236,6 +243,65 @@ import Testing
     google.state.withLock { $0.failures["connections"] = SessionFailure.unavailable }
     await page.reload()
     #expect(page.isIncomplete && page.emptyDay == page.catalog.text("calendar.notLoaded"))
+  }
+
+  @Test func aCalendarThatFailedDoesNotKeepAnotherFromBeingRead() async throws {
+    let page = await page()
+    let connection = try #require(page.sources.first).connection
+    page.select(.init(connection: connection.id, calendar: "family"), true, in: connection)
+    try await until { google.state.withLock { $0.connections[0].selected.count == 2 } }
+    google.state.withLock { $0.failures["family"] = SessionFailure.offline }
+    for week in 0...4 {
+      clock.withLock { $0 += 1 }
+      page.day = page.day(70 * week, from: today)
+      await page.refresh()
+    }
+    google.state.withLock { $0.requested = [] }
+    page.day = today
+    let window = show(page)
+    defer { window.cancel() }
+    try await until { google.state.withLock { $0.requested.contains("mara@example.invalid") } }
+  }
+
+  @Test func aCalendarJustChosenIsNotShownAsFree() async throws {
+    let page = await page()
+    let source = try #require(page.sources.first), calendar = try #require(source.calendars?.first)
+    google.state.withLock { $0.connections[0] = source.connection.selecting([]) }
+    await page.reload()
+    #expect(page.content == .unselected)
+    google.state.withLock { $0.failures["connections"] = SessionFailure.unavailable }
+    page.select(calendar.id, true, in: try #require(page.sources.first).connection)
+    #expect(page.content == .events)
+    #expect(page.emptyDay == page.catalog.text("calendar.notLoaded"))
+    await page.reload()
+    #expect(page.emptyDay == page.catalog.text("calendar.notLoaded"))
+  }
+
+  @Test func aDisconnectedAccountLeavesEvenWhenTheDeviceCannotBeRead() async throws {
+    let page = await page(), window = another(page.calendars)
+    await window.reload()
+    window.open = try #require(window.events(on: today).first).id
+    #expect(window.opened != nil)
+    google.state.withLock { $0.failures["connections"] = SessionFailure.unavailable }
+    await page.disconnect(try #require(page.sources.first).connection)
+    await window.reload()
+    #expect(page.refusal == nil && page.content == .unconnected)
+    #expect(window.events(on: today).isEmpty && window.opened == nil && window.sources.isEmpty)
+  }
+
+  @Test func aShortEventReachesTowardFreeSpace() {
+    let short = CGRect(x: 0, y: 100, width: 50, height: 16)
+    let next = CGRect(x: 0, y: 117, width: 50, height: 60)
+    let beside = CGRect(x: 60, y: 90, width: 50, height: 60)
+    func reach(_ box: CGRect, _ others: [CGRect]) -> ClosedRange<CGFloat> {
+      let box = box.extended(to: 44, among: others, within: 1_000)
+      return box.minY...box.maxY
+    }
+    #expect(reach(short, [short, beside]) == 86...130)
+    #expect(reach(short, [short, next, beside]) == 73...117)
+    #expect(reach(CGRect(x: 0, y: 1, width: 50, height: 16), []) == 0...44)
+    let previous = CGRect(x: 0, y: 40, width: 50, height: 59)
+    #expect(reach(short, [previous, short, next]) == 99...117)
   }
 
   @Test func overlappingEventsShareTheWidth() {

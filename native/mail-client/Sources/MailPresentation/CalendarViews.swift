@@ -515,12 +515,13 @@ struct DayGrid: View {
           .frame(height: hour, alignment: .top)
         }
       }
-      // A short event also takes touches from the free space around it, beneath its neighbours.
+      // A short event also takes touches from the free space around it.
       ForEach(blocks.filter { box($0).height < touch }) { block in
-        let box = box(block)
-        Color.clear.contentShape(.rect).frame(width: box.width, height: touch)
+        let box = box(block).extended(
+          to: touch, among: blocks.map(box), within: interval.duration / 3600 * hour)
+        Color.clear.contentShape(.rect).frame(width: box.width, height: box.height)
           .onTapGesture { page.open = block.event.id }
-          .offset(x: box.minX, y: box.midY - touch / 2).accessibilityHidden(true)
+          .offset(x: box.minX, y: box.minY).accessibilityHidden(true)
       }
       ForEach(blocks) { block in
         let box = box(block)

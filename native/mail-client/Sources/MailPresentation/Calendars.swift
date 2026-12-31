@@ -49,6 +49,8 @@ public typealias CalendarSignIn =
   private var saved: [String: Set<String>] = [:]
   private var edits: [String: [Edit]] = [:]
   @ObservationIgnored private var saving: Task<Void, Never>?
+  /// Disconnected here. No window shows them, even while what this device holds cannot be read.
+  private(set) var removed: Set<String> = []
 
   public init(_ operations: any CalendarOperations, now: @escaping @Sendable () -> Date = { .now })
   {
@@ -122,6 +124,7 @@ public typealias CalendarSignIn =
   ) async throws -> String {
     let id = try await library.connect(
       profile: profile, renewing: connection, suggesting: address)
+    removed.remove(id)
     chosen()
     return id
   }
@@ -129,6 +132,7 @@ public typealias CalendarSignIn =
   func disconnect(_ connection: CalendarConnection) async throws {
     defer { chosen() }
     try await library.disconnect(connection.id)
+    removed.insert(connection.id)
   }
 
   func selection(_ connection: CalendarConnection) -> Set<String> {
@@ -359,7 +363,8 @@ public typealias CalendarSignIn =
       if snapshot?.sources.isEmpty == false {
         // Days that were read a moment ago can have made room for others since.
         await calendars.refresh(
-          profile: profile, days: showsEvents ? days : nil, force: waiting != nil)
+          profile: profile, days: showsEvents ? days : nil,
+          force: incomplete.contains { !$0.needsSignIn })
         guard !Task.isCancelled else { return }
         await load(days)
       }
@@ -406,7 +411,9 @@ public typealias CalendarSignIn =
 
   // MARK: Content
 
-  public var sources: [CalendarSnapshot.Source] { snapshot?.sources ?? [] }
+  public var sources: [CalendarSnapshot.Source] {
+    (snapshot?.sources ?? []).filter { !calendars.removed.contains($0.id) }
+  }
 
   /// What this device holds of the week on screen. Nil until it was looked up.
   private var shown: CalendarSnapshot? { held == week(of: day) ? snapshot : nil }
@@ -423,6 +430,11 @@ public typealias CalendarSignIn =
       .map { calendars.selection($0.connection).contains(calendar.calendar) } ?? false
   }
 
+  /// The event whose details are open, while its calendar shows.
+  var opened: CalendarEvent? {
+    snapshot?.events.first { $0.id == open && isSelected($0.id.calendar) }
+  }
+
   func events(on day: CalendarDate) -> [CalendarEvent] {
     // An event that the person declined stays out, as the approved display settings start.
     (snapshot?.events ?? []).filter { !$0.declined && isSelected($0.id.calendar) }
@@ -436,8 +448,12 @@ public typealias CalendarSignIn =
 
   /// The accounts with a chosen calendar whose events for these days are not on this device.
   private var incomplete: [CalendarConnection] {
-    let missing = Set((shown?.missing ?? []).filter(isSelected).map(\.connection))
-    return sources.map(\.connection).filter { missing.contains($0.id) }
+    guard let shown else { return [] }
+    let missing = Set(shown.missing.filter(isSelected).map(\.connection))
+    return sources.map(\.connection).filter {
+      // What this device holds says nothing yet about a calendar that was only just chosen.
+      missing.contains($0.id) || !calendars.selection($0).isSubset(of: $0.selected)
+    }
   }
   var isIncomplete: Bool { shown == nil ? unreadable : !incomplete.isEmpty }
   /// What a day without events says. Only a day that was read is free.
@@ -494,7 +510,8 @@ public typealias CalendarSignIn =
 
   /// When the events shown were read, for the account that waited longest.
   func freshness(now: Date) -> String? {
-    shown?.updated.map { catalog.updated($0, now: now) }
+    guard shown != nil else { return nil }
+    return sources.compactMap(\.updated).min().map { catalog.updated($0, now: now) }
   }
 
   // MARK: Actions
@@ -600,6 +617,22 @@ extension InterfaceCatalog {
   /// Where a calendar comes from: its provider and account.
   public func source(_ address: String) -> String {
     text("calendar.source", values: ["address": address])
+  }
+}
+
+extension CGRect {
+  /// The rectangle made `reach` tall where the others beside or around it leave space, equally above
+  /// and below or toward the free side. A day's hours end it as well.
+  nonisolated func extended(to reach: CGFloat, among others: [CGRect], within height: CGFloat)
+    -> CGRect
+  {
+    let near = others.filter { $0.minX < maxX && $0.maxX > minX }
+    let above = max(0, minY - (near.map(\.maxY).filter { $0 <= minY }.max() ?? 0))
+    let below = max(0, (near.map(\.minY).filter { $0 >= maxY }.min() ?? height) - maxY)
+    let missing = max(0, reach - self.height)
+    let down = min(below, max(missing / 2, missing - above))
+    let up = min(above, missing - down)
+    return CGRect(x: minX, y: minY - up, width: width, height: self.height + up + down)
   }
 }
 

@@ -165,7 +165,23 @@ import Testing
       await #expect(throws: PrivateInboxError.mailboxInvalidated) {
         _ = try await access.calendars(id, page: nil)
       }
+      await #expect(throws: PrivateInboxError.mailboxInvalidated) {
+        _ = try await access.connect(profile: "default", suggesting: nil)
+      }
       #expect(google.gmailRequests.count == sent)
+    }
+  }
+
+  @Test func aDeviceRemovedDuringSignInSendsNoRequest() async throws {
+    try await registered { store, access in
+      let device = try #require(try store.saved().product?.trustedDeviceId)
+      let sent = google.gmailRequests.count
+      google.beforeCalendarSignIn = { store.rememberRemoval(of: device) }
+      await #expect(throws: PrivateInboxError.mailboxInvalidated) {
+        _ = try await access.connect(profile: "default", suggesting: nil)
+      }
+      #expect(google.gmailRequests.count == sent)
+      #expect(try store.saved().calendars == nil)
     }
   }
 

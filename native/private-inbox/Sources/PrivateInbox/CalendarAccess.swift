@@ -87,12 +87,15 @@ struct CalendarGrant: Codable {
     async throws -> String
   {
     try await gate.perform {
+      _ = try saved()
       let hint = try id.map { try grant($0).subject } ?? address
       let (identity, address) = try await gate.released {
         let identity = try await store.provider.signInCalendar(hint: hint)
         guard identity.scopes.isSuperset(of: RegistrationStore.calendarScopes) else {
           throw RegistrationError.declined
         }
+        // The device can have been removed while Google asked.
+        _ = try saved()
         let (status, data) = try await store.provider.gmail(
           identity, url: Self.url("users/me/calendarList/primary"), body: nil)
         guard status == 200 else { throw Self.failure(status, data) }

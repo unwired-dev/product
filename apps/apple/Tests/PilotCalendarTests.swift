@@ -90,6 +90,17 @@ final class PilotCalendarTests: XCTestCase {
     let family = app.switches.matching(NSPredicate(format: "label BEGINSWITH 'Family'")).firstMatch
     XCTAssertTrue(family.waitForExistence(timeout: 10))
     capture("settings")
+    // The switch is at the row's end.
+    family.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+    if UIDevice.current.userInterfaceIdiom == .pad {
+      app.buttons["Swipes"].firstMatch.tap()
+    } else {
+      app.navigationBars.buttons.firstMatch.tap()
+    }
+    XCTAssertTrue(family.waitForNonExistence(timeout: 10))
+    page.tap()
+    XCTAssertTrue(family.waitForExistence(timeout: 10))
+    XCTAssertEqual(family.value as? String, "0")
     app.buttons["Disconnect mara.novak@gmail.com…"].firstMatch.tap()
     app.alerts.buttons["Disconnect Google"].firstMatch.tap()
     XCTAssertTrue(family.waitForNonExistence(timeout: 10))
