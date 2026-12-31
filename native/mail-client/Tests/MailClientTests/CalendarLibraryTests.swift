@@ -327,6 +327,31 @@ final class SyntheticCalendars: CalendarOperations {
     #expect(try await later.cached(profile: "default", days: before).events.isEmpty)
   }
 
+  @Test func aLongEventInAWeekThatWasNeverReadSaysHowOldItIs() async throws {
+    let boundary = Date(
+      timeIntervalSince1970: (days.start.timeIntervalSince1970 / CalendarLibrary.blockLength)
+        .rounded(.up) * CalendarLibrary.blockLength)
+    func day(_ offset: Double) -> String { (boundary + offset * 86_400).formatted(.iso8601) }
+    let library = library()
+    let id = try await connect(library)
+    google.state.withLock {
+      $0.events["mara@example.invalid"] = [event("vacation", day(-3), day(9))]
+    }
+    let read = clock.withLock { $0 }
+    let before = DateInterval(start: boundary - 7 * 86_400, duration: 7 * 86_400 - 1)
+    #expect(try await library.refresh(profile: "default", days: before).isEmpty)
+    clock.withLock { $0 += 3_600 }
+    google.state.withLock { $0.failures["mara@example.invalid"] = SessionFailure.offline }
+    let after = DateInterval(start: boundary + 86_400, duration: 7 * 86_400)
+    #expect(try await library.refresh(profile: "default", days: after) == [id])
+    let snapshot = try await library.cached(profile: "default", days: after)
+    #expect(snapshot.events.map(\.title) == ["vacation"])
+    #expect(snapshot.updated == read && !snapshot.missing.isEmpty)
+    // A week that holds none of it stays without a time.
+    let later = DateInterval(start: boundary + 14 * 86_400, duration: 7 * 86_400)
+    #expect(try await library.cached(profile: "default", days: later).updated == nil)
+  }
+
   @Test func aMovedEventThatIsCancelledDoesNotComeBack() async throws {
     let far = DateInterval(start: days.start + 2 * CalendarLibrary.blockLength, duration: 86_400)
     func at(_ day: DateInterval) -> String {

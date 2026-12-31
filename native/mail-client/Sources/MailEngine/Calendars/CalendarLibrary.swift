@@ -7,8 +7,7 @@ public struct CalendarSnapshot: Sendable, Equatable {
     public let connection: CalendarConnection
     /// Nil until the account's calendars were listed once.
     public let calendars: [PersonalCalendar]?
-    /// When the least recently read of its selected calendars was read. Nil when none covers the
-    /// days.
+    /// When the oldest of what it shows for the days was read. Nil when nothing of them was.
     public let updated: Date?
     /// Whether the newest try to list the account's calendars failed.
     public let isUnlisted: Bool
@@ -19,7 +18,7 @@ public struct CalendarSnapshot: Sendable, Equatable {
   public let events: [CalendarEvent]
   /// Selected calendars whose events for these days were never read.
   public let missing: Set<PersonalCalendar.ID>
-  /// When the least recently read selected calendar was read. Nil when none covers the days.
+  /// When the oldest of what shows was read. Nil when nothing of the days was.
   public var updated: Date? { sources.compactMap(\.updated).min() }
 }
 
@@ -86,9 +85,13 @@ public actor CalendarLibrary {
           missing.insert(.init(connection: connection.id, calendar: calendar))
         }
         updated = (reads + [updated].compactMap(\.self)).min()
-        // An event can be kept with another block than its day's.
-        if let shown {
-          events += kept.values.flatMap(\.events).filter { Self.holds(shown, $0) }
+        guard let days, let shown else { continue }
+        // An event can be kept with another block than its day's, and is as old as that block.
+        for block in kept.values {
+          events += block.events.filter { Self.holds(shown, $0) }
+          if block.events.contains(where: { Self.holds(days, $0) }) {
+            updated = min(updated ?? block.read, block.read)
+          }
         }
       }
       return CalendarSnapshot.Source(

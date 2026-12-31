@@ -1585,8 +1585,14 @@
         let calendars = session.adapter.flatMap {
           try? session.mobile.calendars(for: account.account, using: $0)
         }
+        // Mailboxes that need sign-in have no window, and still belong to their Profile. Nil when
+        // that cannot be read.
+        let assigned = session.adapter.flatMap { adapter in
+          try? account.mailboxes.map { try adapter.assignedProfile($0.id) }
+        }
       #else
         let calendars: Calendars? = MobileWindow.calendars
+        let assigned = scene?.openProfiles
       #endif
       if let calendars {
         CalendarSettings(
@@ -1594,7 +1600,7 @@
           profiles: templateProfiles(account).map {
             .init(
               id: $0.id, name: $0.name, address: scene?.calendarAddress(in: $0.id),
-              opens: scene?.openProfiles.contains($0.id) != false)
+              opens: assigned?.contains($0.id) != false)
           }, catalog: catalog, regular: regular, present: signInCalendar)
       }
     }
