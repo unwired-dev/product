@@ -579,7 +579,7 @@ struct DayGrid: View {
         ProgressView().frame(maxWidth: .infinity).padding(.leading, gutter)
           .offset(y: page.opening * hour + 18).transition(late)
       }
-      if let loading = page.loading(on: page.day) {
+      if let loading = page.loading(on: [page.day]) {
         Text(loading).font(small).foregroundStyle(colors.secondary).multilineTextAlignment(.center)
           .padding(.horizontal, MailSpacing.l).padding(.vertical, MailSpacing.s)
           .background(colors.content, in: .capsule)
@@ -774,11 +774,13 @@ struct DayStep: View {
 /// How old the events are, which the account that waited longest decides.
 struct CalendarFreshness: View {
   let page: CalendarPage
+  /// The days on screen.
+  let days: [CalendarDate]
   @Environment(\.colorScheme) private var scheme
 
   var body: some View {
     TimelineView(.everyMinute) { context in
-      if let freshness = page.freshness(now: context.date) {
+      if let freshness = page.freshness(on: days, now: context.date) {
         Text(freshness).foregroundStyle(MailColors(scheme: scheme).secondary)
       }
     }

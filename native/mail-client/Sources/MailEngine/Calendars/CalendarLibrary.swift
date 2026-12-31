@@ -12,12 +12,18 @@ public struct CalendarSnapshot: Sendable, Equatable {
     public var id: String { connection.id }
   }
 
+  /// Some of the days, and when a calendar's events in them were read. Nil when they never were.
+  public struct Part: Sendable, Equatable {
+    public let days: DateInterval
+    public let read: Date?
+  }
+
   public let sources: [Source]
   public let events: [CalendarEvent]
-  /// When the oldest of what a selected calendar shows for the days was read, where any of it was.
-  public let updated: [PersonalCalendar.ID: Date]
-  /// The parts of the days for which a selected calendar's events were never read.
-  public let missing: [PersonalCalendar.ID: [DateInterval]]
+  /// What is known of the days for each selected calendar.
+  public let parts: [PersonalCalendar.ID: [Part]]
+  /// When each event was read, which can be with other days than its own.
+  public let reads: [CalendarEvent.ID: Date]
 }
 
 /// Reads the selected calendars and keeps what it read for use offline. Events are kept in blocks of
@@ -51,8 +57,8 @@ public actor CalendarLibrary {
   private var requests = 0
   /// The newest request whose answer each block holds, by calendar.
   private var answered: [PersonalCalendar.ID: [Int: Int]] = [:]
-  /// The newest request whose answer had each event, wherever the event was then.
-  private var seen: [CalendarEvent.ID: Int] = [:]
+  /// When the newest answer that had each event was asked for, wherever the event was then.
+  private var seen: [CalendarEvent.ID: Date] = [:]
   /// The same for each connection's list of calendars.
   private var listed: [String: Int] = [:]
   /// How the newest request for each connection's list ended.
@@ -66,50 +72,37 @@ public actor CalendarLibrary {
   }
 
   /// What is already on this device, without days only its calendars. Reading it needs no connection.
-  public func cached(profile: String, days: DateInterval?, in zone: TimeZone = .current)
-    async throws -> CalendarSnapshot
-  {
+  public func cached(profile: String, days: DateInterval?) async throws -> CalendarSnapshot {
     let connections = try await connections()
     let accounts = document?.accounts ?? [:]
     let blocks = days.map { Array(Self.blocks($0)) } ?? []
     let shown = days.map {
       DateInterval(start: $0.start - 86_400, duration: $0.duration + 2 * 86_400)
     }
-    // Half days reach every date, also where clocks change.
-    let dates = Set(
-      days.map { stride(from: $0.start, to: $0.end, by: 43_200) }?
-        .map { CalendarDate($0, in: zone) } ?? [])
     var events: [CalendarEvent] = []
-    var updated: [PersonalCalendar.ID: Date] = [:]
-    var missing: [PersonalCalendar.ID: [DateInterval]] = [:]
+    var parts: [PersonalCalendar.ID: [CalendarSnapshot.Part]] = [:]
+    var reads: [CalendarEvent.ID: Date] = [:]
     let sources = connections.filter { $0.profile == profile }.map { connection in
       let account = accounts[connection.id]
       for calendar in connection.selected {
         guard let shown else { continue }
-        let id = PersonalCalendar.ID(connection: connection.id, calendar: calendar)
         let kept = account?.events[calendar] ?? [:]
-        let unread = blocks.filter { kept[$0] == nil }
-        if !unread.isEmpty { missing[id] = unread.map { Self.span($0, margin: 0) } }
-        var reads = blocks.compactMap { kept[$0]?.read }
+        parts[.init(connection: connection.id, calendar: calendar)] = blocks.map {
+          .init(days: Self.span($0, margin: 0), read: kept[$0]?.read)
+        }
         // An event can be kept with another block than its day's, and is as old as that block.
         for block in kept.values {
-          let near = block.events.filter { Self.holds(shown, $0) }
-          events += near
-          // An event that the person declined does not show, so its age says nothing.
-          if near.contains(where: { event in
-            !event.declined && dates.contains { event.occurs(on: $0, in: zone) }
-          }) {
-            reads.append(block.read)
+          for event in block.events where Self.holds(shown, event) {
+            events.append(event)
+            reads[event.id] = block.read
           }
         }
-        updated[id] = reads.min()
       }
       return CalendarSnapshot.Source(
         connection: connection, calendars: account?.calendars,
         isUnlisted: listings[connection.id]?.failed == true)
     }
-    return CalendarSnapshot(
-      sources: sources, events: events, updated: updated, missing: missing)
+    return CalendarSnapshot(sources: sources, events: events, parts: parts, reads: reads)
   }
 
   /// Reads the calendar lists and the selected calendars' events for some days, or only the lists
@@ -169,6 +162,9 @@ public actor CalendarLibrary {
     try await open()
     let connections = try await operations.connections()
     let known = Dictionary(uniqueKeysWithValues: connections.map { ($0.id, $0.selected) })
+    seen = seen.filter { event, _ in
+      known[event.calendar.connection]?.contains(event.calendar.calendar) == true
+    }
     for (id, account) in document?.accounts ?? [:] {
       if let selected = known[id] {
         let kept = account.events.filter { selected.contains($0.key) }
@@ -240,37 +236,37 @@ public actor CalendarLibrary {
       requests += 1
       let request = requests
       let span = Self.span(block)
-      var events = try await pages {
+      let events = try await pages {
         try GoogleCalendarPages.events(
           try await operations.events(calendar, in: span, page: $0), calendar: calendar)
       }
       try await requireCurrent(calendar.connection, selecting: calendar.calendar)
-      // A later request can be answered first. An event that it had has a newer time since, and may
-      // even be gone from there.
-      events.removeAll { request < seen[$0.id] ?? 0 }
-      for event in events { seen[event.id] = request }
-      // Another week's read shares the block.
-      guard request > answered[calendar]?[block] ?? 0 else { continue }
-      answered[calendar, default: [:]][block] = request
+      for event in events { seen[event.id] = max(started, seen[event.id] ?? started) }
       var blocks = document?.accounts[calendar.connection]?.events[calendar.calendar] ?? [:]
-      blocks[block] = Block(read: started, events: events)
-      document?.accounts[calendar.connection]?.events[calendar.calendar] = Self.reconciled(blocks)
+      // Another week's read shares the block, and its later request can be answered first.
+      if request > answered[calendar]?[block] ?? 0 {
+        answered[calendar, default: [:]][block] = request
+        blocks[block] = Block(read: started, events: events)
+      }
+      document?.accounts[calendar.connection]?.events[calendar.calendar] = reconciled(blocks)
       unsaved = true
     }
   }
 
-  /// Keeps each event only with the newest read that has it. An older copy also goes where a newer
-  /// read covers its time without it: the event was cancelled or moved.
-  private static func reconciled(_ blocks: [Int: Block]) -> [Int: Block] {
+  /// Keeps each event only with the newest read that has it, even one whose answer was replaced since.
+  /// An older copy also goes where a newer read covers its time without it: the event was cancelled
+  /// or moved.
+  private func reconciled(_ blocks: [Int: Block]) -> [Int: Block] {
     var blocks = blocks
     var known: Set<CalendarEvent.ID> = []
     var newer: [DateInterval] = []
     for (block, copy) in blocks.sorted(by: { $0.value.read > $1.value.read }) {
       blocks[block]?.events.removeAll { event in
-        known.contains(event.id) || newer.contains { holds($0, event) }
+        known.contains(event.id) || copy.read < seen[event.id] ?? copy.read
+          || newer.contains { Self.holds($0, event) }
       }
       known.formUnion(copy.events.map(\.id))
-      newer.append(span(block))
+      newer.append(Self.span(block))
     }
     return blocks
   }
@@ -288,7 +284,7 @@ public actor CalendarLibrary {
         continue
       }
       for (calendar, blocks) in theirs.events {
-        mine.events[calendar] = Self.reconciled(
+        mine.events[calendar] = reconciled(
           blocks.merging(mine.events[calendar] ?? [:]) { $0.read > $1.read ? $0 : $1 })
       }
       document?.accounts[id] = mine

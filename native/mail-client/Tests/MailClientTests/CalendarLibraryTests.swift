@@ -123,6 +123,12 @@ final class SyntheticCalendars: CalendarOperations {
   }
 }
 
+extension CalendarSnapshot {
+  fileprivate var missing: [String] {
+    parts.filter { $0.value.contains { $0.read == nil } }.map(\.key.calendar)
+  }
+}
+
 @Suite final class CalendarLibraryTests {
   private let google = SyntheticCalendars()
   private let clock = Mutex(Date(timeIntervalSince1970: 1_793_800_000))
@@ -179,7 +185,7 @@ final class SyntheticCalendars: CalendarOperations {
 
     try await library.select(["mara@example.invalid", "family"], connection: id)
     snapshot = try await library.cached(profile: "default", days: days)
-    #expect(snapshot.missing.keys.map(\.calendar) == ["family"])
+    #expect(snapshot.missing == ["family"])
     #expect(try await library.refresh(profile: "default", days: days).isEmpty)
     snapshot = try await library.cached(profile: "default", days: days)
     #expect(snapshot.missing.isEmpty)
@@ -206,12 +212,12 @@ final class SyntheticCalendars: CalendarOperations {
     let second = library()
     #expect(try await second.refresh(profile: "default", days: days) == ["grant-0-default"])
     let snapshot = try await second.cached(profile: "default", days: days)
-    #expect(snapshot.events.count == 2)
-    #expect(snapshot.updated.values.min() == read)
+    #expect(snapshot.events.count == 2 && snapshot.missing.isEmpty)
+    #expect(snapshot.parts.values.joined().allSatisfy { $0.read == read })
     // Days that were never read say so instead of looking free.
     let later = DateInterval(start: days.start + 90 * 86_400, duration: 86_400)
     let unread = try await second.cached(profile: "default", days: later)
-    #expect(unread.events.isEmpty && unread.updated.isEmpty && unread.missing.count == 1)
+    #expect(unread.events.isEmpty && unread.missing.count == 1)
   }
 
   @Test func oneCalendarsFailureLeavesTheOthersRead() async throws {
@@ -222,7 +228,7 @@ final class SyntheticCalendars: CalendarOperations {
     #expect(try await library.refresh(profile: "default", days: days) == [id])
     let snapshot = try await library.cached(profile: "default", days: days)
     #expect(snapshot.events.count == 2)
-    #expect(snapshot.missing.keys.map(\.calendar) == ["family"])
+    #expect(snapshot.missing == ["family"])
   }
 
   @Test func aProfileSeesOnlyItsOwnConnections() async throws {
@@ -346,38 +352,7 @@ final class SyntheticCalendars: CalendarOperations {
     #expect(try await library.refresh(profile: "default", days: after) == [id])
     let snapshot = try await library.cached(profile: "default", days: after)
     #expect(snapshot.events.map(\.title) == ["vacation"])
-    #expect(snapshot.updated.values.min() == read && !snapshot.missing.isEmpty)
-    // A week that holds none of it stays without a time.
-    let later = DateInterval(start: boundary + 14 * 86_400, duration: 7 * 86_400)
-    #expect(try await library.cached(profile: "default", days: later).updated.isEmpty)
-  }
-
-  @Test(arguments: ["Pacific/Honolulu", "Europe/Prague", "Pacific/Kiritimati"], [false, true])
-  func anAllDayEventsLastDateSaysHowOldItIs(zone: String, declined: Bool) async throws {
-    let zone = try #require(TimeZone(identifier: zone))
-    func week(_ day: Int) throws -> DateInterval {
-      let first = CalendarDate(year: 2026, month: 11, day: day)
-      return DateInterval(
-        start: try #require(first.interval(in: zone)).start, duration: 7 * 86_400)
-    }
-    let library = library()
-    _ = try await connect(library)
-    google.state.withLock {
-      $0.events["mara@example.invalid"] = [
-        #"{"id":"vacation","summary":"vacation","start":{"date":"2026-11-09"},"#
-          + #""end":{"date":"2026-11-24"},"attendees":[{"self":true,"responseStatus":""#
-          + (declined ? "declined" : "accepted") + #""}]}"#
-      ]
-    }
-    let read = clock.withLock { $0 }
-    #expect(try await library.refresh(profile: "default", days: week(9)).isEmpty)
-    clock.withLock { $0 += 3_600 }
-    let last = try await library.cached(profile: "default", days: week(23), in: zone)
-    // The calendar leaves a declined event out, so nothing there has an age.
-    #expect(last.events.count == 1 && last.updated.values.min() == (declined ? nil : read))
-    #expect(!last.missing.isEmpty)
-    // The next week shows none of it.
-    #expect(try await library.cached(profile: "default", days: week(30), in: zone).updated.isEmpty)
+    #expect(Array(snapshot.reads.values) == [read] && !snapshot.missing.isEmpty)
   }
 
   @Test func aMovedEventThatIsCancelledDoesNotComeBack() async throws {
@@ -397,23 +372,54 @@ final class SyntheticCalendars: CalendarOperations {
     }
   }
 
-  @Test func anOlderAnswerDoesNotBringBackAnEventThatMovedAndWasCancelled() async throws {
+  /// The event moved to days in another block and was cancelled there, while an answer from before
+  /// both was on its way. The answer with the move comes before that one, or as the last of all.
+  @Test(arguments: [false, true])
+  func anOlderAnswerDoesNotBringBackAnEventThatMovedAndWasCancelled(last: Bool) async throws {
     let far = DateInterval(start: days.start + 2 * CalendarLibrary.blockLength, duration: 86_400)
     let old = event("review", "2026-11-06T10:00:00+01:00", "2026-11-06T11:00:00+01:00")
     let moved = event(
       "review", (far.start + 36_000).formatted(.iso8601), (far.start + 39_600).formatted(.iso8601))
-    let library = library()
+    // Every request is made later than the one before it.
+    let library = CalendarLibrary(google) { [google] in
+      Date(timeIntervalSince1970: Double(google.state.withLock { $0.requested.count }))
+    }
     _ = try await connect(library)
+    let (cancelled, sawCancelled) = AsyncStream<Void>.makeStream()
+    let (kept, keptOld) = AsyncStream<Void>.makeStream()
+    let move = Mutex<Task<Void, Never>?>(nil)
+    let answer: @Sendable ([String]) -> Void = { [google] events in
+      google.state.withLock { $0.events["mara@example.invalid"] = events }
+    }
+    @Sendable func read() async { _ = try? await library.refresh(profile: "default", days: far) }
     google.state.withLock {
       $0.beforeEvents = { [google] in
-        for events in [[moved], []] {
-          google.state.withLock { $0.events["mara@example.invalid"] = events }
-          _ = try? await library.refresh(profile: "default", days: far)
+        google.state.withLock {
+          $0.beforeEvents = {
+            answer([])
+            if last {
+              await read()
+              sawCancelled.finish()
+              for await _ in kept {}
+            }
+            answer([moved])
+          }
         }
-        google.state.withLock { $0.events["mara@example.invalid"] = [old] }
+        let moving = Task { await read() }
+        move.withLock { $0 = moving }
+        if last {
+          for await _ in cancelled {}
+        } else {
+          await moving.value
+          answer([])
+          await read()
+        }
+        answer([old])
       }
     }
     #expect(try await library.refresh(profile: "default", days: days).isEmpty)
+    keptOld.finish()
+    await move.withLock { $0 }?.value
     let snapshot = try await library.cached(profile: "default", days: days)
     #expect(snapshot.events.isEmpty && snapshot.missing.isEmpty)
   }

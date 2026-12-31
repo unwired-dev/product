@@ -1097,7 +1097,7 @@
     "signIn": "Sign In",
     "signInDetail": "Sign in to Google to update {{address}}.",
     "showing": "Showing its events from {{time}}.",
-    "partly": "Some of its events haven’t loaded yet.",
+    "showingPartly": "Showing its events from {{time}}. Some haven’t loaded yet.",
     "notLoaded": "Its events haven’t loaded yet.",
     "loading": "{{address}} is still loading. Other calendars are shown.",
     "saveFailed": "Couldn’t save your calendars. Try again.",

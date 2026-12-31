@@ -53,11 +53,11 @@
       ScrollView {
         LazyVStack(alignment: .leading, spacing: 0) {
           CalendarNotices(page: page).padding(.top, MailSpacing.s)
-          if let loading = page.loading() {
+          if let loading = page.loading(on: page.agenda) {
             Text(loading).font(.footnote).foregroundStyle(colors.secondary)
               .padding(.vertical, MailSpacing.s)
           }
-          ForEach(page.days(inWeekOf: page.day).filter { $0 >= page.day }, id: \.self) { day in
+          ForEach(page.agenda, id: \.self) { day in
             let events = page.events(on: day)
             // The chosen day answers even when it is free.
             if day == page.day || !events.isEmpty {
@@ -72,7 +72,8 @@
               }
             }
           }
-          CalendarFreshness(page: page).font(.footnote).padding(.top, MailSpacing.l)
+          CalendarFreshness(page: page, days: page.agenda).font(.footnote).padding(
+            .top, MailSpacing.l)
         }
         .padding(.horizontal, MailSpacing.l).padding(.bottom, end + MailSpacing.l)
       }
@@ -120,7 +121,7 @@
     private var calendars: some View {
       CalendarSheet(title: catalog.text("calendar.calendars"), catalog: catalog) {
         CalendarSources(page: page, scale: MailScale.ipadList)
-        CalendarFreshness(page: page).font(.caption.weight(.medium))
+        CalendarFreshness(page: page, days: page.agenda).font(.caption.weight(.medium))
       }
     }
 
@@ -296,7 +297,7 @@
             .accessibilityAddTraits(.isHeader)
           MiniMonth(page: page, scale: MailScale.ipadList)
           CalendarSources(page: page, scale: MailScale.ipadList).padding(.vertical, MailSpacing.m)
-          CalendarFreshness(page: page).font(.caption.weight(.medium))
+          CalendarFreshness(page: page, days: [page.day]).font(.caption.weight(.medium))
         }
         .padding([.horizontal, .bottom], MailSpacing.l).padding(.top, 14)
       }

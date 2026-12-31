@@ -17,7 +17,7 @@
         .padding(.horizontal, MailSpacing.l).padding(.vertical, MailSpacing.xs)
       }
       .safeAreaInset(edge: .bottom, spacing: 0) {
-        CalendarFreshness(page: page).font(.caption.weight(.medium))
+        CalendarFreshness(page: page, days: [page.day]).font(.caption.weight(.medium))
           .frame(maxWidth: .infinity, alignment: .leading)
           .padding(.horizontal, MailSpacing.l).padding(.top, MailSpacing.m).padding(.bottom, 19)
           .background(colors.content)

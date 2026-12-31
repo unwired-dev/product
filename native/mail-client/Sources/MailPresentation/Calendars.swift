@@ -49,6 +49,9 @@ public typealias CalendarSignIn =
   @ObservationIgnored private var saving: Task<Void, Never>?
   /// Disconnected here. No window shows them, even while what this device holds cannot be read.
   private(set) var removed: Set<String> = []
+  /// The choice that last left each calendar out. Its events are gone, also from what a window showed
+  /// before, even when it is chosen again.
+  private(set) var dropped: [PersonalCalendar.ID: Int] = [:]
 
   public init(_ operations: any CalendarOperations, now: @escaping @Sendable () -> Date = { .now })
   {
@@ -178,6 +181,7 @@ public typealias CalendarSignIn =
         saved[id] = choice
         edits[id]?.removeFirst()
         chosen()
+        if !selected { dropped[calendar] = self.choice }
       } catch {
         edits[id]?.removeFirst()
         refused()
@@ -286,8 +290,9 @@ public typealias CalendarSignIn =
     set { chosen = newValue }
   }
   private(set) var snapshot: CalendarSnapshot?
-  /// The week that the snapshot is of. Another week can be on screen before its own arrives.
-  private var held: DateInterval?
+  /// The week and the choice that the snapshot is of. Others can be on screen before their own
+  /// arrives.
+  private var held: Reading?
   private var unheld = false
   /// Whether this device could not say what it holds, or which accounts are connected. What was
   /// shown before stays.
@@ -352,6 +357,9 @@ public typealias CalendarSignIn =
     let first = CalendarDate(week(of: day).start, in: zone)
     return (0..<7).map { self.day($0, from: first) }
   }
+
+  /// What iPhone shows: the day and the rest of its week.
+  var agenda: [CalendarDate] { days(inWeekOf: day).filter { $0 >= day } }
 
   /// The weeks that show the day's month, which can begin and end in its neighbours.
   var month: [[CalendarDate]] {
@@ -420,12 +428,13 @@ public typealias CalendarSignIn =
   func reload() async { await load(week(of: day)) }
 
   private func load(_ days: DateInterval) async {
+    let reading = reading
     do {
       let value = try await calendars.snapshot(
         profile: profile, days: showsEvents ? days : nil)
       guard !Task.isCancelled, days == week(of: day) else { return }
       snapshot = value
-      held = days
+      held = reading
       unheld = false
       if let open, !value.events.contains(where: { $0.id == open && !$0.declined }) {
         self.open = nil
@@ -462,7 +471,21 @@ public typealias CalendarSignIn =
   }
 
   /// What this device holds of the week on screen. Nil until it was looked up.
-  private var shown: CalendarSnapshot? { held == week(of: day) ? snapshot : nil }
+  private var shown: CalendarSnapshot? { held?.week == week(of: day) ? snapshot : nil }
+
+  /// The account's chosen calendars that the snapshot tells about. One that was chosen since, even
+  /// again, was not looked up yet.
+  private func known(_ connection: CalendarConnection) -> Set<String> {
+    calendars.selection(connection).intersection(connection.selected).filter {
+      let id = PersonalCalendar.ID(connection: connection.id, calendar: $0)
+      return calendars.dropped[id, default: 0] <= held?.choice ?? 0
+    }
+  }
+
+  private func isKnown(_ calendar: PersonalCalendar.ID) -> Bool {
+    sources.first { $0.id == calendar.connection }
+      .map { known($0.connection).contains(calendar.calendar) } ?? false
+  }
 
   var content: Content {
     guard snapshot != nil else { return unreadable ? .unreadable : .loading }
@@ -478,13 +501,13 @@ public typealias CalendarSignIn =
 
   /// The event whose details are open, while its calendar shows.
   var opened: CalendarEvent? {
-    snapshot?.events.first { $0.id == open && isSelected($0.id.calendar) }
+    snapshot?.events.first { $0.id == open && isKnown($0.id.calendar) }
   }
 
   func events(on day: CalendarDate) -> [CalendarEvent] {
     // An event that the person declined stays out, as the approved display settings start.
     // Another week's events stay out too: how old they are here is not known yet.
-    (shown?.events ?? []).filter { !$0.declined && isSelected($0.id.calendar) }
+    (shown?.events ?? []).filter { !$0.declined && isKnown($0.id.calendar) }
       .events(on: day, in: zone)
   }
 
@@ -512,22 +535,27 @@ public typealias CalendarSignIn =
       .first { $0.id == event.id.calendar }
   }
 
-  /// The accounts with a chosen calendar whose events for a day, or else for the week on screen, are
-  /// not on this device.
-  private func incomplete(on day: CalendarDate? = nil) -> [CalendarConnection] {
-    guard let shown else { return [] }
-    let days = day?.interval(in: zone) ?? week(of: self.day)
-    let missing = Set(
-      shown.missing.filter { calendar, parts in
-        isSelected(calendar) && parts.contains { $0.start < days.end && $0.end > days.start }
-      }.map(\.key.connection))
+  /// What is known of some days for the account's chosen calendars.
+  private func parts(_ connection: CalendarConnection, on days: [CalendarDate])
+    -> [CalendarSnapshot.Part]
+  {
+    let spans = days.compactMap { $0.interval(in: zone) }
+    return known(connection).flatMap {
+      shown?.parts[.init(connection: connection.id, calendar: $0)] ?? []
+    }.filter { part in spans.contains { $0.start < part.days.end && $0.end > part.days.start } }
+  }
+
+  /// The accounts with a chosen calendar whose events for some days, or else for the week on screen,
+  /// are not on this device.
+  private func incomplete(on days: [CalendarDate]? = nil) -> [CalendarConnection] {
+    guard shown != nil else { return [] }
+    let days = days ?? self.days(inWeekOf: day)
     return sources.map(\.connection).filter {
-      // What this device holds says nothing yet about a calendar that was only just chosen.
-      missing.contains($0.id) || !calendars.selection($0).isSubset(of: $0.selected)
+      known($0) != calendars.selection($0) || parts($0, on: days).contains { $0.read == nil }
     }
   }
   /// Whether events of the day can be missing from it.
-  var isIncomplete: Bool { shown == nil || !incomplete(on: day).isEmpty }
+  var isIncomplete: Bool { shown == nil || !incomplete(on: [day]).isEmpty }
   /// Whether this device still looks up what it holds of the week on screen.
   var isLookingUp: Bool { shown == nil && !unreadable }
   /// What a day without events says. Only a day that was read is free.
@@ -541,10 +569,10 @@ public typealias CalendarSignIn =
   }
   public var isReading: Bool { calendars.isReading(profile, span) }
 
-  /// Names an account whose first read of the day, or else of the week, still runs.
-  func loading(on day: CalendarDate? = nil) -> String? {
+  /// Names an account whose first read of the days still runs.
+  func loading(on days: [CalendarDate]) -> String? {
     guard isReading,
-      let waiting = incomplete(on: day).first(where: {
+      let waiting = incomplete(on: days).first(where: {
         !$0.needsSignIn && !failures.contains($0.id)
       })
     else { return nil }
@@ -565,22 +593,19 @@ public typealias CalendarSignIn =
         let connection = source.connection
         let refused = connection.needsSignIn
         guard refused || failures.contains(connection.id) else { return nil }
-        let updated = updated(connection)
+        let updated = updated(connection, on: days(inWeekOf: day)).map(time)
         let missing = incomplete().contains { $0.id == connection.id }
-        var detail = [String]()
-        if let updated {
-          detail.append(catalog.text("calendar.showing", values: ["time": time(updated)]))
-        }
-        if missing {
-          detail.append(
-            catalog.text(updated == nil ? "calendar.notLoaded" : "calendar.partly"))
-        }
+        let detail =
+          if let updated {
+            catalog.text(
+              missing ? "calendar.showingPartly" : "calendar.showing", values: ["time": updated])
+          } else { missing ? catalog.text("calendar.notLoaded") : "" }
         return Notice(
           connection: connection,
           title: catalog.text(
             refused ? "calendar.signInDetail" : "calendar.refreshFailed",
             values: ["address": connection.address]),
-          detail: detail.joined(separator: " "), signIn: refused)
+          detail: detail, signIn: refused)
       }
   }
 
@@ -592,16 +617,19 @@ public typealias CalendarSignIn =
         date, on: Date.FormatStyle(calendar: calendar, timeZone: zone).month(.abbreviated).day())
   }
 
-  /// When the oldest of what the account's chosen calendars show was read.
-  private func updated(_ connection: CalendarConnection) -> Date? {
-    calendars.selection(connection).compactMap {
-      shown?.updated[.init(connection: connection.id, calendar: $0)]
-    }.min()
+  /// When the oldest of what the account shows on some days was read. A long event can be older than
+  /// its days.
+  private func updated(_ connection: CalendarConnection, on days: [CalendarDate]) -> Date? {
+    let events = days.flatMap(events(on:)).filter { $0.id.calendar.connection == connection.id }
+    return
+      (parts(connection, on: days).compactMap(\.read) + events.compactMap { shown?.reads[$0.id] })
+      .min()
   }
 
-  /// When the events shown were read, for the calendar that waited longest.
-  func freshness(now: Date) -> String? {
-    sources.compactMap { updated($0.connection) }.min().map { catalog.updated($0, now: now) }
+  /// When the events on some days were read, for the calendar that waited longest.
+  func freshness(on days: [CalendarDate], now: Date) -> String? {
+    sources.compactMap { updated($0.connection, on: days) }.min()
+      .map { catalog.updated($0, now: now) }
   }
 
   // MARK: Actions
