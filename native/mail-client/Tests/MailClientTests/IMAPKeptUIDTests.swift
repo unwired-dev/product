@@ -616,15 +616,30 @@ extension InboxModel {
           .first { $0.source.imap?.uid == uid })
       try await worker.organize(action, row.source, in: inbox)
     }
-    let gate = Gate()
+    let reads = Gate(), gate = Gate()
+    defer {
+      reads.open()
+      gate.open()
+    }
+    await server.hold(reads)
     await server.failHistory(of: "Archive", after: gate)
     func listed(_ role: MailboxSelection.Role) async -> [UInt32]? {
       try? await worker.uids(.unified(role), in: inbox, pages: .max)
     }
     try await worker.reconnect()
+    // Both folders are in line before either has history to read.
+    try await waitUntil {
+      let line = await worker.reads.joinable
+      return line["Archive"] != nil && line["Spam"] != nil
+    }
+    reads.open()
     await gate.entered()
-    // The other folder waits behind it.
-    try await waitUntil { await worker.reads.speculative?.folder == "Spam" }
+    // The other folder waits behind it, or was first.
+    try await waitUntil {
+      let waits = await worker.reads.speculative?.folder == "Spam"
+      let listed = await listed(.spam) == [2] + Array(500...950)
+      return waits || listed
+    }
     gate.open()
     try await waitUntil { await listed(.spam) == [2] + Array(500...950) }
     #expect(await listed(.archive) == Array(3...450))
