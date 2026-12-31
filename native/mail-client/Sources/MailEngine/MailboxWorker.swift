@@ -174,8 +174,6 @@ public actor MailboxWorker {
   let now: @Sendable () -> Int64
   private var windows: [UUID: AsyncStream<Snapshot>.Continuation] = [:]
   private var shownViews = [UUID: MailboxSelection]()
-  // The IMAP folder that each window lists, other than the Inbox.
-  private var openFolders = [UUID: String]()
   private let viewOpenings = WaitLine()
   private var bodyObservers = [UUID: @Sendable () -> Void]()
   private var searches = [UUID: UUID]()
@@ -543,7 +541,6 @@ public actor MailboxWorker {
   private func close(_ id: UUID) {
     refusals.remove(id)
     shownViews[id] = nil
-    openFolders[id] = nil
     bodyObservers[id] = nil
     searches[id] = nil
     undoable[id] = nil
@@ -1671,10 +1668,12 @@ public actor MailboxWorker {
       failedFolders.removeAll()
       let (_, state) = try await synchronizeIMAP(imap, folder: "INBOX", started: started)
       // History lists new mail below the newest messages of a folder, where an open list misses it.
-      for folder in state.folders where folder.selectable {
-        guard openFolders.values.contains(where: { $0.utf8.elementsEqual(folder.name.utf8) })
-        else { continue }
-        try await readFolder(imap, folder.name)
+      // The list of folders above can be the first, or give a role to another folder.
+      let open = shownViews.values.map {
+        state.snapshot().route($0, roles: [], choices: imap.transport.imapChoices)
+      }
+      for folder in Set(open.filter { $0.count == 1 }.joined()).sorted() where folder != "INBOX" {
+        try await readFolder(imap, folder)
       }
       return
     }
@@ -2383,12 +2382,12 @@ extension MailboxWorker {
   private func openFolder(
     _ view: MailboxSelection, _ imap: IMAPReader, in inbox: Inbox, automatic: Bool
   ) async throws {
+    guard windows[inbox.id] != nil else { throw MailboxFailure.invalidated }
+    shownViews[inbox.id] = view
     let (base, saved, coverage) = try await savedState(view, in: inbox)
-    guard !coverage.dropped, coverage.folders.count == 1,
+    guard !base.cacheOnly, !coverage.dropped, coverage.folders.count == 1,
       let folder = coverage.folders.first, folder != "INBOX"
     else { return }
-    if windows[inbox.id] != nil { openFolders[inbox.id] = folder }
-    guard !base.cacheOnly else { return }
     if automatic {
       guard reportedFailure == nil, !paused, failedFolders.isEmpty,
         saved.imap?.cache(folder) == nil
@@ -2668,23 +2667,24 @@ extension MailboxWorker {
 
   /// Lists moved mail where it went. Neither the queue nor the next change waits for it, and its
   /// failure is not one of the move. It retries on reconnect without replaying the move.
-  func readMovedInto() {
+  private func readMovedInto() {
     guard let imap else { return }
     for folder in movedInto where awaitingRead.insert(folder).inserted {
       Task {
         do {
-          try await reads.refresh(joining: false, folder: folder) { _ in
-            try await self.readDestination(imap, folder)
+          try await reads.refresh(joining: false, folder: folder) { opened in
+            try await self.readDestination(imap, folder, opened: opened())
           }
         } catch { await showSaved() }
       }
     }
   }
 
-  private func readDestination(_ imap: IMAPReader, _ folder: String) async throws {
+  private func readDestination(_ imap: IMAPReader, _ folder: String, opened: Bool) async throws {
     awaitingRead.remove(folder)
-    // A read that began after this move has listed it already.
-    guard movedInto.contains(folder) else { return }
+    // A read that began after this move has listed it already. A person who opened the folder
+    // meanwhile waits for this one.
+    guard opened || movedInto.contains(folder) else { return }
     let (base, state) = try await read(displayOnly: true)
     guard !base.cacheOnly else { return }
     // The folder can be gone since.
@@ -2700,9 +2700,11 @@ extension MailboxWorker {
     try await readFolder(imap, folder)
   }
 
-  /// Another connection copied a message here. The caller reads the folder once it has no more.
-  func received(in folder: String) {
-    if imap != nil { movedInto.insert(folder) }
+  /// Lists what another connection copied here.
+  func received(in folders: Set<String>) {
+    guard imap != nil else { return }
+    movedInto.formUnion(folders)
+    readMovedInto()
   }
 
   /// Without a folder, only the list of folders. Returns the saved state that this replaced, and

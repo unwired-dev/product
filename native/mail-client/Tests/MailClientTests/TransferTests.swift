@@ -90,8 +90,11 @@ private func firstRow(_ worker: MailboxWorker) async throws -> (
     switch request {
     case .examine("Saved"): reads.withLock { $0.append(copies.withLock { $0 }) }
     case .append:
-      // A read after the first copy would start meanwhile.
-      if copies.withLock({ $0 }) == 1 { try await Task.sleep(for: .milliseconds(200)) }
+      // A read after the first copy would start meanwhile, also from the destination's own queue.
+      if copies.withLock({ $0 }) == 1 {
+        try await target.reconnect()
+        try await Task.sleep(for: .milliseconds(200))
+      }
       copies.withLock { $0 += 1 }
     default: break
     }

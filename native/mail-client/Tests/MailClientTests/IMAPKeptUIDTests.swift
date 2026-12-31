@@ -52,8 +52,8 @@ private actor KeptUIDServer: IMAPTransport, GmailHistoryStore {
   private(set) var opened = [String]()
   private var unavailable: String?
   func fail(_ folder: String?) { unavailable = folder }
-  private var opening: Gate?
-  func hold(_ gate: Gate?) { opening = gate }
+  private var opening: Gate?, held: String?
+  func hold(_ gate: Gate?, of folder: String? = nil) { (opening, held) = (gate, folder) }
   private var unread: (folder: String, gate: Gate, failure: any Error)?
   /// The history of a folder fails once the gate opens.
   func failHistory(of folder: String, after gate: Gate, with failure: any Error) {
@@ -135,7 +135,7 @@ private actor KeptUIDServer: IMAPTransport, GmailHistoryStore {
     case .examine(let folder), .select(let folder):
       if case .examine = request {
         opened.append(folder)
-        if folder != "INBOX" { try await opening?.hold() }
+        if folder != "INBOX", held == nil || held == folder { try await opening?.hold() }
         if folder == unavailable { throw MailboxFailure.unavailable }
       }
       selected[try #require(session)] = folder
@@ -614,6 +614,62 @@ extension InboxModel {
     let reads = await server.opened
     try await worker.refresh(allowBackfill: { false })
     #expect(await server.opened == reads + ["INBOX"])
+  }
+
+  @Test func aFolderOpenedBeforeTheFirstSynchronizationIsReadByIt() async throws {
+    let server = KeptUIDServer(["INBOX": [1], "Archive": [2]])
+    let worker = MailboxWorker(mailbox: server, profile: "personal")
+    let inbox = try await worker.open(profile: "personal")
+    try? await worker.openView(.unified(.archive), in: inbox)
+    #expect(await server.opened.isEmpty)
+    try await worker.refresh(allowBackfill: { false })
+    #expect(await server.opened == ["INBOX", "Archive"])
+    #expect(try await worker.uids(.unified(.archive), in: inbox) == [2])
+  }
+
+  // The synchronization read the folder after the move, so the move's own read has nothing left to
+  // do but for the person who opened the folder while it waits.
+  @Test func anOpeningThatJoinsTheReadOfAMoveReadsTheServer() async throws {
+    let (server, worker) = try await synchronized([
+      "INBOX": [1, 4, 5], "Archive": [2], "Spam": [6], "Trash": [3],
+    ])
+    let archive = try await worker.open(profile: "personal")
+    let spam = try await worker.open(profile: "personal")
+    let trash = try await worker.open(profile: "personal")
+    try await worker.openView(.unified(.archive), in: archive)
+    try await worker.openView(.unified(.trash), in: trash)
+    let first = Gate(), second = Gate()
+    defer {
+      first.open()
+      second.open()
+    }
+    await server.hold(first)
+    let opening = Task { try await worker.openView(.unified(.spam), in: spam) }
+    await first.entered()
+    // In line behind it: the synchronization, then the read of the move.
+    let refresh = Task { try await worker.refresh(allowBackfill: { false }) }
+    try await waitUntil { await worker.reads.requests != nil }
+    let row = try #require(
+      try await worker.saved(.inboxes, in: archive, query: nil, pins: [], pages: 1).rows
+        .first { $0.source.imap?.uid == 4 })
+    try await worker.organize(.archive, row.source, in: archive)
+    try await worker.reconnect()
+    try await waitUntil { await worker.reads.joinable["Archive"] != nil }
+    await server.hold(second, of: "Trash")
+    first.open()
+    // The synchronization has read Archive and now reads Trash.
+    await second.entered()
+    await server.move(5, from: "INBOX", to: "Archive")
+    let again = Task { try await worker.openView(.unified(.archive), in: archive) }
+    try await waitUntil {
+      await worker.reads.joinable["Archive"]?.requests.callers.withLock { $0.count } ?? 0 >= 2
+    }
+    second.open()
+    try await opening.value
+    try await refresh.value
+    try await again.value
+    #expect(try await worker.uids(.unified(.archive), in: archive) == [2, 4, 5])
+    #expect(await server.opened.suffix(5) == ["INBOX", "Archive", "Spam", "Trash", "Archive"])
   }
 
   // Its synchronizations keep the label current.

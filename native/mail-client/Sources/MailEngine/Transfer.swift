@@ -489,7 +489,7 @@ extension MailboxWorker {
       throw MailboxFailure.unavailable
     }
     try await run(item, into: target, manual: true)
-    await target.readMovedInto()
+    if moved[item.id] != nil { await target.received(in: [item.destination.folder]) }
     if try await readAgain().1.transfers?.contains(where: { $0.id == item.id }) == true {
       throw MailboxFailure.unavailable
     }
@@ -498,8 +498,10 @@ extension MailboxWorker {
   func dispatchTransfers() async throws {
     guard readsSource else { return }
     // Each destination reads its folders once, also when a later move fails.
-    var received = [MailboxScope: MailboxWorker]()
-    defer { for target in received.values { Task { await target.readMovedInto() } } }
+    var received = [MailboxScope: (target: MailboxWorker, folders: Set<String>)]()
+    defer {
+      for (target, folders) in received.values { Task { await target.received(in: folders) } }
+    }
     for item in try await readAgain().1.transfers ?? [] where !item.isBlocked {
       guard let target = TransferPeers.shared.worker(item.destination) else {
         // An unreachable destination counts as a failed attempt, so the move can block for the
@@ -511,9 +513,11 @@ extension MailboxWorker {
         { throw failure } catch is CancellationError { throw CancellationError() } catch {}
         continue
       }
-      received[target.scope] = target
       do {
         try await run(item, into: target)
+        if moved[item.id] != nil {
+          received[target.scope, default: (target, [])].folders.insert(item.destination.folder)
+        }
       } catch let failure as MailboxFailure where [.deviceRevoked, .cancelled].contains(failure) {
         throw failure
       } catch is CancellationError {
@@ -638,7 +642,6 @@ extension MailboxWorker {
     }
     moved[item.id] = .init(transfer: item, copy: copy, trash: trash)
     transferOrigins[item.id] = nil
-    await target.received(in: folder)
   }
 
   // Exactly one Message-ID that a provider search can carry; otherwise no copy can be proven ours.
