@@ -54,6 +54,10 @@ private actor KeptUIDServer: IMAPTransport, GmailHistoryStore {
   func fail(_ folder: String?) { unavailable = folder }
   private var opening: Gate?
   func hold(_ gate: Gate?) { opening = gate }
+  private var unread: (folder: String, gate: Gate)?
+  /// The history of a folder fails once the gate opens.
+  func failHistory(of folder: String, after gate: Gate) { unread = (folder, gate) }
+  func readHistory() { unread = nil }
   private var lost: UInt32?
   func loseMove(of uid: UInt32) { lost = uid }
   private var offline = false
@@ -151,6 +155,10 @@ private actor KeptUIDServer: IMAPTransport, GmailHistoryStore {
       move(uid, from: selected[try #require(session)] ?? "", to: destination)
       return try json(names ? ["uidValidity": 7, "uid": uid] : [:])
     case .history(let folder, let above, let below, let known):
+      if let unread, unread.folder == folder {
+        try await unread.gate.hold()
+        throw MailboxFailure.unavailable
+      }
       pages += 1
       defer {
         if folder == steps.folder, above < below ?? next, !steps.next.isEmpty {
@@ -462,10 +470,10 @@ extension InboxModel {
 // Each test lists a folder as a window does. Nothing refreshes the mailbox after the first
 // synchronization, so only the opening or the move can show the new mail.
 @Suite(.hangLimit) @MainActor struct IMAPOpenedFolderTests {
-  private func synchronized(_ folders: [String: Set<UInt32>], saving folder: String? = nil)
-    async throws -> (KeptUIDServer, MailboxWorker)
-  {
-    let server = KeptUIDServer(folders)
+  private func synchronized(
+    _ folders: [String: Set<UInt32>], names: Bool = true, saving folder: String? = nil
+  ) async throws -> (KeptUIDServer, MailboxWorker) {
+    let server = KeptUIDServer(folders, names: names)
     let worker = MailboxWorker(mailbox: server, profile: "personal")
     try await worker.refresh()
     if let folder {
@@ -597,6 +605,34 @@ extension InboxModel {
     #expect(await server.opened == (checked ? ["INBOX"] : []) + ["INBOX", "Archive"])
   }
 
+  // The server does not name the new UIDs, so nothing but the pass that failed knows of the mail.
+  @Test func historyThatFailsIsReadOnReconnectAndDoesNotHoldUpAnotherFolder() async throws {
+    let (server, worker) = try await synchronized(
+      ["INBOX": [1, 2, 1000], "Archive": Set(3...450), "Spam": Set(500...950)], names: false)
+    let inbox = try await worker.open(profile: "personal")
+    for (uid, action) in [(UInt32(1), GmailAction.archive), (2, .spam)] {
+      let row = try #require(
+        try await worker.saved(.inboxes, in: inbox, query: nil, pins: [], pages: 1).rows
+          .first { $0.source.imap?.uid == uid })
+      try await worker.organize(action, row.source, in: inbox)
+    }
+    let gate = Gate()
+    await server.failHistory(of: "Archive", after: gate)
+    func listed(_ role: MailboxSelection.Role) async -> [UInt32]? {
+      try? await worker.uids(.unified(role), in: inbox, pages: .max)
+    }
+    try await worker.reconnect()
+    await gate.entered()
+    // Long enough for the other folder to wait behind it.
+    try await Task.sleep(for: .milliseconds(50))
+    gate.open()
+    try await waitUntil { await listed(.spam) == [2] + Array(500...950) }
+    #expect(await listed(.archive) == Array(3...450))
+    await server.readHistory()
+    try await worker.reconnect()
+    try await waitUntil { await listed(.archive) == [1] + Array(3...450) }
+  }
+
   @Test func storageThatLocksDuringAReadWithdrawsTheMail() async throws {
     let (server, worker) = try await synchronized(
       ["INBOX": [1], "Archive": [2]], saving: "Archive")
@@ -673,10 +709,8 @@ extension InboxModel {
     #expect(try await window.apply(.archive).changed == 1)
     #expect(try await window.reconnect().isEmpty)
     // The read after the move fails too.
-    try await waitUntil {
-      let ended = await worker.reads.joinable["Archive"] == nil
-      return await server.opened.count > failed && ended
-    }
+    try await waitUntil { await server.opened.count > failed }
+    try await waitUntil { await worker.reads.joinable["Archive"] == nil }
     #expect(archive.uids == [2])
 
     // The next reconnect reads the folder without repeating the move.

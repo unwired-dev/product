@@ -121,7 +121,8 @@ public actor MailboxWorker {
   private var movedInto = Set<String>()
   // Those whose read has not begun.
   private var awaitingRead = Set<String>()
-  // Folders whose history is read now for mail that moved there.
+  // Folders whose history has to be read for mail that moved there, and those being read now.
+  private var historyDue = Set<String>()
   private var readingHistory = Set<String>()
   private let watches = WaitLine()
   public private(set) var searchLimited = false
@@ -1725,7 +1726,9 @@ public actor MailboxWorker {
   // Of one IMAP folder, or of the next one that needs it.
   private func backfillStep(of folder: String?) async throws -> Bool {
     try checkHistoryLimit()
-    return try await reads.background(scope.account.id) { try await self.backfill(folder) }
+    return try await reads.background(scope.account.id, folder: folder) {
+      try await self.backfill(folder)
+    }
   }
 
   private func checkHistoryLimit() throws {
@@ -1791,7 +1794,7 @@ public actor MailboxWorker {
               !settled.contains($0.name) && !failedFolders.contains($0.name)
                 && wanted?.utf8.elementsEqual($0.name.utf8) != false
             })
-          else { return finished() }
+          else { return wanted == nil ? finished() : false }
           let step: (files: [String: String], settled: Bool)
           do {
             step = try await imap.backfill(&current, folder: folder.name, store: store)
@@ -1808,7 +1811,10 @@ public actor MailboxWorker {
           try Task.checkCancellation()
           paused = false
           try await commit(current.snapshot(), over: base, files: step.files)
-          if step.settled { settled.insert(folder.name) }
+          if step.settled {
+            settled.insert(folder.name)
+            historyDue.remove(folder.name)
+          }
           return true
         }
         if let graph {
@@ -2012,7 +2018,7 @@ actor ReadScheduler {
   var requests: Requests? { joinable[nil]?.requests }
   // The last read in line.
   private var current: SharedWork<Void>?
-  private var speculative: SharedWork<Bool>?
+  private var speculative: (work: SharedWork<Bool>, folder: String?)?
   private struct BodyLoad {
     let task: Task<CachedBody?, Error>
     var readers = Set<UUID>()
@@ -2072,7 +2078,7 @@ actor ReadScheduler {
     let requests = Requests(manual)
     // Abandoned work can still be committing. Never run beside it.
     let abandoned = current?.task
-    let active = speculative?.task
+    let active = speculative?.work.task
     let work = SharedWork(
       Task {
         _ = await abandoned?.result
@@ -2099,23 +2105,27 @@ actor ReadScheduler {
     }
   }
 
-  func background(_ account: String, _ operation: @escaping @Sendable () async throws -> Bool)
-    async throws -> Bool
-  {
+  /// Joins the step under way if it is for the same `folder`. Otherwise this one follows it.
+  func background(
+    _ account: String, folder: String? = nil,
+    _ operation: @escaping @Sendable () async throws -> Bool
+  ) async throws -> Bool {
     try await afterRefresh()
     try await BodyReads.shared.idle(account)
     try await afterRefresh()
     try Task.checkCancellation()
-    if let speculative, speculative.join() { return try await speculative.value() }
-    let abandoned = speculative?.task
+    if let (work, joined) = speculative, joined == folder, work.join() {
+      return try await work.value()
+    }
+    let abandoned = speculative?.work.task
     let work = SharedWork(
       Task(priority: .utility) {
         _ = await abandoned?.result
         try Task.checkCancellation()
         return try await operation()
       })
-    speculative = work
-    defer { if speculative === work { speculative = nil } }
+    speculative = (work, folder)
+    defer { if speculative?.work === work { speculative = nil } }
     return try await work.value()
   }
 }
@@ -2603,8 +2613,10 @@ extension MailboxWorker {
           return !cache.messages.contains { $0.uid == uid }
         })
       {
-        readHistory(of: folder)
+        settled.remove(folder)
+        historyDue.insert(folder)
       }
+      if historyDue.contains(folder) { readHistory(of: folder) }
     } catch {
       if moved { movedInto.insert(folder) }
       if error as? MailboxFailure == .authorizationRequired { await needsAuthorization() }
@@ -2622,12 +2634,11 @@ extension MailboxWorker {
   // Mail that kept an old UID when it moved is below the newest messages. Only history lists it, and
   // no other pass may be under way. One that fails is tried again with the folder.
   private func readHistory(of folder: String) {
-    settled.remove(folder)
     guard readingHistory.insert(folder).inserted else { return }
     Task(priority: .utility) {
       defer { readingHistory.remove(folder) }
       var conflicts = 0
-      while !settled.contains(folder) {
+      while historyDue.contains(folder) {
         do {
           guard try await backfillStep(of: folder) else { return }
           conflicts = 0
