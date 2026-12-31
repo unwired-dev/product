@@ -349,8 +349,11 @@ import Observation
   func pinsChanged() async { await window?.pinsChanged() }
   /// The person chose the listed view again. The next list does it if one is about to replace this.
   func openAgain(relisting: Bool = false) {
-    opensAgain = relisting
-    if !relisting { Task { [window] in await window?.openAgain() } }
+    if relisting || window == nil {
+      opensAgain = true
+    } else {
+      Task { [window] in await window?.openAgain() }
+    }
   }
 
   func canMarkRead(_ row: MailboxProjection.Row) -> Bool {

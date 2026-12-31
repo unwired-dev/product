@@ -174,6 +174,8 @@ public actor MailboxWorker {
   let now: @Sendable () -> Int64
   private var windows: [UUID: AsyncStream<Snapshot>.Continuation] = [:]
   private var shownViews = [UUID: MailboxSelection]()
+  // The IMAP folder that each window lists, other than the Inbox.
+  private var openFolders = [UUID: String]()
   private let viewOpenings = WaitLine()
   private var bodyObservers = [UUID: @Sendable () -> Void]()
   private var searches = [UUID: UUID]()
@@ -541,6 +543,7 @@ public actor MailboxWorker {
   private func close(_ id: UUID) {
     refusals.remove(id)
     shownViews[id] = nil
+    openFolders[id] = nil
     bodyObservers[id] = nil
     searches[id] = nil
     undoable[id] = nil
@@ -1666,7 +1669,13 @@ public actor MailboxWorker {
     if let imap {
       settled.removeAll()
       failedFolders.removeAll()
-      try await synchronizeIMAP(imap, folder: "INBOX", started: started)
+      let (_, state) = try await synchronizeIMAP(imap, folder: "INBOX", started: started)
+      // History lists new mail below the newest messages of a folder, where an open list misses it.
+      for folder in state.folders where folder.selectable {
+        guard openFolders.values.contains(where: { $0.utf8.elementsEqual(folder.name.utf8) })
+        else { continue }
+        try await readFolder(imap, folder.name)
+      }
       return
     }
     if let graph {
@@ -2369,15 +2378,17 @@ extension MailboxWorker {
     }
   }
 
-  // A synchronization reads only the Inbox, so each opening reads its folder. The backfill reads
-  // the folders of All Mail.
+  // A synchronization reads only the Inbox and the open folders, so each opening reads its folder.
+  // The backfill reads the folders of All Mail.
   private func openFolder(
     _ view: MailboxSelection, _ imap: IMAPReader, in inbox: Inbox, automatic: Bool
   ) async throws {
     let (base, saved, coverage) = try await savedState(view, in: inbox)
-    guard !base.cacheOnly, !coverage.dropped, coverage.folders.count == 1,
+    guard !coverage.dropped, coverage.folders.count == 1,
       let folder = coverage.folders.first, folder != "INBOX"
     else { return }
+    if windows[inbox.id] != nil { openFolders[inbox.id] = folder }
+    guard !base.cacheOnly else { return }
     if automatic {
       guard reportedFailure == nil, !paused, failedFolders.isEmpty,
         saved.imap?.cache(folder) == nil
@@ -2657,7 +2668,7 @@ extension MailboxWorker {
 
   /// Lists moved mail where it went. Neither the queue nor the next change waits for it, and its
   /// failure is not one of the move. It retries on reconnect without replaying the move.
-  private func readMovedInto() {
+  func readMovedInto() {
     guard let imap else { return }
     for folder in movedInto where awaitingRead.insert(folder).inserted {
       Task {
@@ -2689,11 +2700,9 @@ extension MailboxWorker {
     try await readFolder(imap, folder)
   }
 
-  /// Lists what another connection copied here.
+  /// Another connection copied a message here. The caller reads the folder once it has no more.
   func received(in folder: String) {
-    guard imap != nil else { return }
-    movedInto.insert(folder)
-    readMovedInto()
+    if imap != nil { movedInto.insert(folder) }
   }
 
   /// Without a folder, only the list of folders. Returns the saved state that this replaced, and

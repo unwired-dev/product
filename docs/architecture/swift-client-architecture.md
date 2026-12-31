@@ -634,7 +634,8 @@ Folder refresh and queue settlement update affected history segments in
 the same commit as the cache. A refresh carries read, star and `\Draft` changes
 into history and retires confirmed departures. When a segment is unavailable,
 the folder checkpoint keeps the departed UIDs hidden until the worker can
-rewrite that segment. A synchronization reads the Inbox, so the worker reads
+rewrite that segment. A synchronization reads the Inbox and the folders that
+windows list, which history alone would not keep current. The worker also reads
 another folder each time a person opens it, also when they choose the open
 folder again. After a move it reads the destination, whether or not that folder
 was opened before, so the message shows there and Undo has the new UID. These

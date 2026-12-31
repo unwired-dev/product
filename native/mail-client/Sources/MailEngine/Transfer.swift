@@ -489,6 +489,7 @@ extension MailboxWorker {
       throw MailboxFailure.unavailable
     }
     try await run(item, into: target, manual: true)
+    await target.readMovedInto()
     if try await readAgain().1.transfers?.contains(where: { $0.id == item.id }) == true {
       throw MailboxFailure.unavailable
     }
@@ -496,6 +497,9 @@ extension MailboxWorker {
 
   func dispatchTransfers() async throws {
     guard readsSource else { return }
+    // Each destination reads its folders once, also when a later move fails.
+    var received = [MailboxScope: MailboxWorker]()
+    defer { for target in received.values { Task { await target.readMovedInto() } } }
     for item in try await readAgain().1.transfers ?? [] where !item.isBlocked {
       guard let target = TransferPeers.shared.worker(item.destination) else {
         // An unreachable destination counts as a failed attempt, so the move can block for the
@@ -507,6 +511,7 @@ extension MailboxWorker {
         { throw failure } catch is CancellationError { throw CancellationError() } catch {}
         continue
       }
+      received[target.scope] = target
       do {
         try await run(item, into: target)
       } catch let failure as MailboxFailure where [.deviceRevoked, .cancelled].contains(failure) {

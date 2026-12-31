@@ -564,6 +564,58 @@ extension InboxModel {
     #expect(await server.opened == ["INBOX", "Archive", "Archive"])
   }
 
+  @Test func choosingAFolderWhileItsListIsReplacedStillReadsIt() async throws {
+    let (server, worker) = try await synchronized(
+      ["INBOX": [1, 4, 5], "Archive": [2]], saving: "Archive")
+    let archive = InboxModel(workers: [worker])
+    func observe() -> Task<Void, Never> {
+      Task {
+        await archive.observe(profile: "personal", view: .unified(.archive), automatic: true)
+      }
+    }
+    // No list shows yet.
+    await server.move(4, from: "INBOX", to: "Archive")
+    archive.openAgain()
+    let first = observe()
+    try await waitUntil { archive.uids == [2, 4] }
+    first.cancel()
+    await first.value
+    // The second choice comes before the next list has seen the first.
+    await server.move(5, from: "INBOX", to: "Archive")
+    archive.openAgain(relisting: true)
+    archive.openAgain()
+    let second = observe()
+    defer { second.cancel() }
+    try await waitUntil { archive.uids == [2, 4, 5] }
+  }
+
+  // As Refresh and Try Again do. History alone does not put new mail in the open list.
+  @Test func aSynchronizationReadsAnOpenFolderAlsoAfterItFailed() async throws {
+    let (server, worker) = try await synchronized(
+      ["INBOX": [1, 4, 5], "Archive": [2]], saving: "Archive")
+    await server.move(4, from: "INBOX", to: "Archive")
+    await server.fail("Archive")
+    let archive = InboxModel(workers: [worker])
+    let watch = Task { await archive.observe(profile: "personal", view: .unified(.archive)) }
+    defer { watch.cancel() }
+    try await waitUntil { archive.snapshot?.coverage.first?.failedFolders == ["Archive"] }
+    #expect(archive.uids == [2])
+    await server.fail(nil)
+    try await worker.refresh(allowBackfill: { false })
+    try await waitUntil {
+      archive.uids == [2, 4] && archive.snapshot?.coverage.first?.failedFolders.isEmpty == true
+    }
+    await server.move(5, from: "INBOX", to: "Archive")
+    try await worker.refresh(allowBackfill: { false })
+    try await waitUntil { archive.uids == [2, 4, 5] }
+    // A closed list asks for nothing.
+    watch.cancel()
+    await watch.value
+    let reads = await server.opened
+    try await worker.refresh(allowBackfill: { false })
+    #expect(await server.opened == reads + ["INBOX"])
+  }
+
   // Its synchronizations keep the label current.
   @Test func leavingASearchDoesNotReadAGmailLabelAgain() async throws {
     let gmail = Gmail(count: 2)
@@ -697,14 +749,16 @@ extension InboxModel {
     // Its folder was never opened.
     inbox.select(inbox.snapshot?.rows.first { $0.source.imap?.uid == 4 }?.id)
     inbox.archive()
-    try await waitUntil { await server.opened == ["INBOX", "Archive"] }
+    try await waitUntil { await server.opened.count >= 2 }
+    #expect(await server.opened == ["INBOX", "Archive"])
     try await waitUntil { try await worker.read().1.imap?.cache("Archive")?.messages.count == 3 }
 
     let archive = InboxModel(workers: [worker])
     let list = Task { await archive.observe(profile: "personal", view: .unified(.archive)) }
     defer { list.cancel() }
     try await waitUntil { archive.uids == [2, 4, 9] }
-    try await waitUntil { await server.opened.count == 3 }
+    try await waitUntil { await server.opened.count >= 3 }
+    #expect(await server.opened.count == 3)
     try await waitUntil { inbox.uids == [1, 5] && !inbox.saving }
     inbox.select(inbox.snapshot?.rows.first { $0.source.imap?.uid == 5 }?.id)
     inbox.archive()
@@ -769,18 +823,21 @@ extension InboxModel {
     func waiting(for folder: String?) async -> Int? {
       await worker.reads.joinable[folder]?.requests.callers.withLock { $0.count }
     }
-    try await waitUntil { await waiting(for: "Archive") == 8 }
+    try await waitUntil { await waiting(for: "Archive") ?? 0 >= 8 }
+    #expect(await waiting(for: "Archive") == 8)
     // The mailbox's own check does not take the folder's read for its own.
     let refresh = Task { try await worker.refresh(allowBackfill: { false }) }
-    try await waitUntil { await waiting(for: nil) == 1 }
+    try await waitUntil { await waiting(for: nil) ?? 0 >= 1 }
+    #expect(await waiting(for: nil) == 1)
     // Its place in line does not start another read of the folder.
     windows[0].openAgain()
-    try await waitUntil { await waiting(for: "Archive") == 9 }
+    try await waitUntil { await waiting(for: "Archive") ?? 0 >= 9 }
+    #expect(await waiting(for: "Archive") == 9)
     gate.open()
     await server.hold(nil)
     try await refresh.value
     try await waitUntil { windows.allSatisfy { $0.uids == [2, 4] } }
-    #expect(await server.opened == ["INBOX", "Archive", "Archive", "INBOX"])
+    #expect(await server.opened == ["INBOX", "Archive", "Archive", "INBOX", "Archive"])
 
     // An edited query lists saved mail.
     let again = Task {
@@ -795,6 +852,15 @@ extension InboxModel {
     try await waitUntil { offline.uids == [2, 4] }
     // Nothing is asked.
     try await Task.sleep(for: .milliseconds(200))
-    #expect(await server.opened == ["INBOX", "Archive", "Archive", "INBOX"])
+    #expect(await server.opened == ["INBOX", "Archive", "Archive", "INBOX", "Archive"])
+    // The next synchronization reads what was opened meanwhile.
+    for watch in watches + [again] {
+      watch.cancel()
+      await watch.value
+    }
+    await server.setOffline(false)
+    await server.move(1, from: "INBOX", to: "Archive")
+    try await worker.refresh(allowBackfill: { false })
+    try await waitUntil { offline.uids == [1, 2, 4] }
   }
 }
