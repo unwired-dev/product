@@ -41,7 +41,7 @@ struct OutboxResponseRow: View {
       ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
       : AnyLayout(HStackLayout(spacing: MailSpacing.s))
     VStack(alignment: .leading, spacing: compact ? 10 : 6 * scale) {
-      VStack(alignment: .leading, spacing: compact ? 0 : 2 * scale) {
+      VStack(alignment: .leading, spacing: 2 * scale) {
         heading {
           Text(model.title(entry)).font(compact ? .headline : font.weight(.semibold))
             .lineLimit(type.isAccessibilitySize ? nil : 1)
@@ -59,6 +59,9 @@ struct OutboxResponseRow: View {
           .fixedSize(horizontal: false, vertical: true)
       }
       .frame(maxWidth: .infinity, alignment: .leading)
+      #if os(iOS)
+        .lineHeight(.multiple(factor: 18 / 15))
+      #endif
       .accessibilityElement(children: .ignore)
       .accessibilityLabel(
         catalog.text(
@@ -74,11 +77,11 @@ struct OutboxResponseRow: View {
               .fontWeight(.semibold)
               .buttonStyle(
                 OutboxCapsule(
-                  height: height, inset: compact ? MailSpacing.l : MailSpacing.m * scale,
+                  height: height, inset: compact ? MailSpacing.l : MailSpacing.m,
                   ink: colors.primary, fill: colors.quiet))
           }
         }
-        .disabled(model.working.contains(entry.id))
+        .disabled(model.busy(entry))
       }
     }
     .font(font).foregroundStyle(colors.primary)
@@ -93,7 +96,7 @@ struct OutboxResponseRow: View {
       catalog.text(model.undoRefused.contains(entry.id) ? "outbox.tryAgain" : "outbox.undo")
     case .check:
       catalog.text(
-        model.working.contains(entry.id) ? "outbox.unknown.checking" : "outbox.unknown.check")
+        model.busy(entry) ? "outbox.unknown.checking" : "outbox.unknown.check")
     default: catalog.text("outbox.invitation.open")
     }
   }
@@ -108,7 +111,7 @@ struct OutboxCapsule: ButtonStyle {
     configuration.label.foregroundStyle(ink)
       .padding(.horizontal, inset).padding(.vertical, MailSpacing.xs)
       .frame(minHeight: height).background(fill, in: .capsule)
-      .opacity(!enabled ? 0.4 : configuration.isPressed ? 0.6 : 1)
+      .compositingGroup().opacity(!enabled ? 0.4 : configuration.isPressed ? 0.6 : 1)
       #if os(iOS)
         .touchTarget(height: height)
       #else

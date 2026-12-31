@@ -25,6 +25,7 @@ import Observation
     var responding = Set<[String]>()
     var undoRefused = Set<Draft.ID>()
     var unconfirmed = Set<Draft.ID>()
+    var checking = Set<Draft.ID>()
   }
   private(set) var live = LiveRequests()
   /// The requests that storage refused to take back, while they still wait. Every window shows them.
@@ -37,6 +38,8 @@ import Observation
     get { live.unconfirmed }
     set { if newValue != live.unconfirmed { live.unconfirmed = newValue } }
   }
+  /// The messages that Check Again looks for now.
+  package var checking: Set<Draft.ID> { live.checking }
   private var running: Task<Void, Never>?
   private var wake: Task<Void, Never>?
   private var nextWake: Double?
@@ -302,7 +305,11 @@ import Observation
   /// Check Again. Looks in Sent for one message whose delivery is unknown. A paused Outbox stays
   /// paused, and others keep their deadlines.
   package func check(_ entry: OutboxEntry) async -> SentCheck {
+    // This check answers for itself, whatever the last one found.
+    unconfirmed.remove(entry.id)
     guard active, entry.state == .unknown else { return .deferred }
+    live.checking.insert(entry.id)
+    defer { live.checking.remove(entry.id) }
     retryAt[entry.id] = nil
     needsPass = true
     await processDue()
@@ -650,10 +657,14 @@ import Observation
   func requireSent(_ mailbox: DeliveryMailbox) async throws {
     guard let smtp = vault as? any SMTPDelivery else { throw DeliveryFailure.mailbox }
     let imap = IMAPReader(transport: try smtp.imap(mailbox))
-    try await imap.session { session in
-      guard try await session.listing().folders.unique("sent") != nil else {
-        throw DeliveryFailure.sentFolder
+    do {
+      try await imap.session { session in
+        guard try await session.listing().folders.unique("sent") != nil else {
+          throw DeliveryFailure.sentFolder
+        }
       }
+    } catch MailboxFailure.authorizationRequired {
+      throw DeliveryFailure.authorization
     }
   }
 
@@ -665,10 +676,10 @@ import Observation
       throw DraftFailure.stale
     }
     if mailbox.provider == .imap {
-      do { try await requireSent(mailbox) } catch DeliveryFailure.sentFolder {
-        return try await transition(entry, to: entry.moving(to: .failed, .sentFolder))
-      } catch MailboxFailure.authorizationRequired {
-        return try await transition(entry, to: entry.moving(to: .failed, .authorization))
+      do {
+        try await requireSent(mailbox)
+      } catch let reason as DeliveryFailure where [.sentFolder, .authorization].contains(reason) {
+        return try await transition(entry, to: entry.moving(to: .failed, reason))
       }
       guard permitted(), try vault.sender(mailbox.connection) == mailbox else {
         throw DraftFailure.stale

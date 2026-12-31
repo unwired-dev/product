@@ -429,7 +429,13 @@ mail server** for a reviewed provider, **The mail server** for any other.
   cover Outlook.com's confirmation and refused permission, the synthetic Graph
   mailbox test covers **Delivery unknown** and **Check Again**, and the shared Gmail
   tests cover the other states.
-- A mailbox removed while its response is sending on the Mac, iPhone and iPad,
+- On 31 December 2026 test code sent the Swift Outbox's answers to synthetic meeting requests
+  through live mail servers, without the app or its storage. An iCloud Mail mailbox answered a
+  Seznam Email organizer, and a Seznam mailbox an iCloud organizer; each received one
+  `METHOD:REPLY`. In the second run the test removed the Seznam mailbox between the server's
+  acceptance and the Outbox's record, and connecting it again sent nothing more. iCloud's server
+  also took a response for a Gmail organizer, whose Inbox was not checked.
+- A mailbox removed in the app while its response is sending on the Mac, iPhone and iPad,
   and a real Gmail
   organizer receiving the response remain required before release. Only revoking
   the device removes a mailbox mid-send, and that also removes the Mail Profile's

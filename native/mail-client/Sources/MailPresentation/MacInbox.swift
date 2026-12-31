@@ -222,8 +222,10 @@
     private(set) var model: InboxModel
     // A search replaces the list and its model, but the window already spoke these states.
     @ObservationIgnored var announcedRecoveries = [BlockedChange.ID: String]()
-    public private(set) var query = ""
+    private(set) var query = ""
     public private(set) var searchRequest = 0
+    /// Counts the searches that the window ended, also one still being typed.
+    public private(set) var searchEnds = 0
     public var updatedAt: Date?
     public var profiles: MacProfiles?
     /// Opens the Profile menu below the switcher's frame in the window.
@@ -629,6 +631,11 @@
     // Replacing results must not disable the active field and drop keyboard focus.
     public func canEditSearch(focused: Bool) -> Bool {
       outgoing?.folder == nil && !noMailboxes && (focused || model.snapshot != nil)
+    }
+
+    func endSearch() {
+      searchEnds += 1
+      search("")
     }
 
     public func search(_ text: String) {

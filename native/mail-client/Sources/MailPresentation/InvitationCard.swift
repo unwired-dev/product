@@ -223,7 +223,9 @@ extension MobileScene: InvitationHost {
     }
     func openOutbox() {
       outgoing?.folder = .outbox
-      search("")
+      endSearch()
+      // Its last message may have left since the card was read.
+      Task { await outgoing?.reload() }
     }
   }
 #endif
@@ -231,10 +233,11 @@ extension MobileScene: InvitationHost {
 extension InboxConnection {
   /// The reviewed provider whose mail server the card names.
   var reviewedProvider: String? {
-    if isICloud { return "icloud" }
-    let domain = address.split(separator: "@").last?.lowercased() ?? ""
-    return workers.first?.provider == "imap" && ["fastmail.com", "fastmail.fm"].contains(domain)
-      ? "fastmail" : nil
+    switch imapHost {
+    case "imap.mail.me.com": "icloud"
+    case "imap.fastmail.com": "fastmail"
+    default: isICloud ? "icloud" : nil
+    }
   }
   /// The provider as the invitation card names it.
   fileprivate func invitationProvider(_ catalog: InterfaceCatalog) -> String {
@@ -288,20 +291,32 @@ extension InboxConnection {
   // A response keeps its own outcome, and a read must not replace the card under its open alert.
   private var free: Bool { !busy && choice == nil && asking == nil }
 
-  /// Reads the status, and again after each commit to the mailbox and each action. One read ends
-  /// before the next begins. A read stays due until one that began later reaches the card, so what
-  /// changes while the card is not free is read as soon as it is.
+  /// What the status was read from.
+  private struct Reading: Equatable {
+    let counts: [Int?]
+    let answers: [OutboxEntry]
+  }
+
+  /// Reads the status, and again after each commit to the mailbox, change to an answer in the
+  /// Outbox and action. One read ends before the next begins. A read stays due until one that
+  /// began later reaches the card, so what changes while the card is not free is read as soon as
+  /// it is.
   func refresh(reader: MessageReader, in host: any InvitationHost) async {
-    let changes = Observations { () -> [Int?]? in
+    let changes = Observations { () -> Reading? in
       guard self.free else { return nil }
+      // Another window can answer, or take the answer back.
+      let answers = host.outgoing?.entries.filter { $0.invitation != nil } ?? []
       // A row with a revision refuses reads until its reader has followed the commit. The Inbox's
       // first page lists rows without one, whose reader follows nothing.
       let inbox = host.inbox, row = inbox.selected
-      guard let row, row.readerRevision == nil else { return [self.actions, inbox.readings] }
+      guard let row, row.readerRevision == nil else {
+        return Reading(counts: [self.actions, inbox.readings], answers: answers)
+      }
       let coverage = inbox.snapshot?.coverage.first { $0.scope == row.id.thread.scope }
-      return [self.actions, inbox.readings, coverage?.revision]
+      return Reading(
+        counts: [self.actions, inbox.readings, coverage?.revision], answers: answers)
     }
-    var seen: [Int?]?
+    var seen: Reading?
     for await change in changes {
       guard let change, change != seen else { continue }
       if await reread(reader: reader, in: host) { seen = change }
@@ -597,6 +612,8 @@ struct InvitationCard: View {
     private var heading: Font { .footnote.weight(.semibold) }
     private var titleFont: Font { compact ? .headline : .subheadline.weight(.bold) }
     private var symbol: Font { compact ? .callout : .subheadline }
+    private let checkmark = Font.caption2
+    private let quiet = Font.Weight.semibold
   #else
     private let inset = MailSpacing.l
     private let labelWidth: CGFloat = 76
@@ -604,6 +621,8 @@ struct InvitationCard: View {
     private let heading = Font.subheadline.weight(.semibold)
     private let titleFont = Font.title3.weight(.semibold)
     private let symbol = Font.title3
+    private let checkmark = Font.caption
+    private let quiet = Font.Weight.regular
   #endif
   @State private var response = InvitationResponse()
   @Environment(\.colorScheme) private var scheme
@@ -644,7 +663,7 @@ struct InvitationCard: View {
       .frame(maxWidth: .infinity, alignment: .leading)
       .font(font)
       .lineHeight(.multiple(factor: compact ? 20 / 15 : 16 / 13))
-      .padding(inset).background(colors.commandField, in: .rect(cornerRadius: compact ? 16 : 10))
+      .padding(inset).background(colors.commandField, in: .rect(cornerRadius: compact ? 18 : 10))
       .task(id: ObjectIdentifier(reader)) { await response.refresh(reader: reader, in: host) }
       .task(id: response.underWay) { await response.follow(reader: reader, in: host) }
       .tint(colors.primary)
@@ -751,12 +770,15 @@ struct InvitationCard: View {
     HStack(alignment: .top, spacing: 8) {
       Group {
         if response.sending {
-          ProgressView().controlSize(.small)
+          ProgressView().controlSize(.small).frame(width: 17)
         } else {
-          Image(systemName: notice.icon).font(symbol).foregroundStyle(tint(notice.tone))
+          Image(systemName: notice.icon).font(
+            compact && notice.icon == "clock" ? .subheadline : symbol
+          )
+          .foregroundStyle(tint(notice.tone))
         }
       }
-      .frame(minWidth: compact ? 18 : 17).accessibilityHidden(true)
+      .frame(minWidth: 17).accessibilityHidden(true)
       VStack(alignment: .leading, spacing: 2) {
         Text(notice.title).fontWeight(.semibold)
         Text(notice.detail).foregroundStyle(colors.secondary)
@@ -837,7 +859,7 @@ struct InvitationCard: View {
       } label: {
         HStack(spacing: 6) {
           if choice == chosen, response.sending { ProgressView().controlSize(.small) }
-          Text(title(choice.label)).fontWeight(choice == chosen ? .semibold : nil)
+          Text(title(choice.label)).fontWeight(choice == chosen ? .semibold : quiet)
         }
         #if os(iOS)
           .frame(maxWidth: .infinity)
@@ -882,9 +904,9 @@ struct InvitationCard: View {
           update(choice)
         } label: {
           if choice == chosen {
-            Label(title(choice.label), systemImage: "checkmark").labelIconToTitleSpacing(6)
+            answered(choice)
           } else {
-            Text(title(choice.label)).fontWeight(.medium)
+            Text(title(choice.label)).fontWeight(quiet)
           }
         }
         .buttonStyle(MacFilledStyle(tone: choice == chosen ? .primary : .secondary))
@@ -895,8 +917,7 @@ struct InvitationCard: View {
           Button {
             update(choice)
           } label: {
-            Label(title(choice.label), systemImage: "checkmark")
-              .fontWeight(.semibold).foregroundStyle(.white)
+            answered(choice).fontWeight(.semibold).foregroundStyle(.white)
               .frame(maxWidth: .infinity, minHeight: 22)
           }
           .buttonStyle(.borderedProminent).tint(colors.accent)
@@ -905,12 +926,19 @@ struct InvitationCard: View {
           Button {
             update(choice)
           } label: {
-            Text(title(choice.label)).fontWeight(.semibold).foregroundStyle(colors.ink)
+            Text(title(choice.label)).fontWeight(quiet).foregroundStyle(colors.ink)
               .frame(maxWidth: .infinity, minHeight: 22)
           }
           .buttonStyle(.borderedProminent).tint(colors.content)
         }
       #endif
+    }
+  }
+
+  private func answered(_ choice: InvitationChoice) -> some View {
+    HStack(spacing: 6) {
+      Image(systemName: "checkmark").font(checkmark)
+      Text(title(choice.label))
     }
   }
 

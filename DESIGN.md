@@ -1150,7 +1150,9 @@ decides for what cannot be customized in a provided control:
   the app keeps the system's tracking, so 13pt labels run about 0.08pt per
   letter narrower and 11pt captions about 0.06pt wider, such as 2pt across Fit
   wide messages to the screen
-  ([#2803](https://github.com/unwired-dev/product/issues/2803)).
+  ([#2803](https://github.com/unwired-dev/product/issues/2803)). A 13pt Semibold
+  label runs wider, such as 2pt across Open Invitation
+  ([#1279](https://github.com/unwired-dev/product/issues/1279)).
 - **Mac menus, alerts and sheets:** AppKit draws a menu's highlight, dims the window
   behind a sheet and colors an alert's destructive button. The frames show a blue
   or graphite highlight, an even dim and `status/destructive`

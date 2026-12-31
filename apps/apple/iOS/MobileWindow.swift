@@ -542,7 +542,7 @@
             return InboxConnection(
               address: identity.address, worker: worker, canSend: identity.canSend,
               providerLabel: session.providerName(mailbox, address: identity.address),
-              previousAliases: identity.previousAliases,
+              previousAliases: identity.previousAliases, imapHost: identity.imapHost,
               assistance: session.assistance,
               readOnOpen: reading.readOnOpen
             ) { await session.retry(worker.scope.connection.id) }

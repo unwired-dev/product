@@ -61,6 +61,10 @@ import SwiftUI
   }
   var undoRefused: Set<Draft.ID> { outbox.undoRefused }
   private(set) var working = Set<Draft.ID>()
+  /// Whether an action on the message runs. Every window shows a check of Sent.
+  func busy(_ entry: OutboxEntry) -> Bool {
+    working.contains(entry.id) || outbox.checking.contains(entry.id)
+  }
   private(set) var failed = false
   /// Whether a read has settled. Nothing can be counted before.
   private var settled = false
@@ -184,7 +188,7 @@ import SwiftUI
   }
 
   func perform(_ action: Action, on entry: OutboxEntry) async {
-    guard actions(entry).contains(action), entries.contains(entry),
+    guard actions(entry).contains(action), entries.contains(entry), !busy(entry),
       working.insert(entry.id).inserted
     else { return }
     refusal = nil

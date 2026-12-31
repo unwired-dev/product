@@ -689,9 +689,12 @@ func followedInvitationReportsARefusedMailbox() async throws {
   let response = InvitationResponse { spoken.append($0) }
   await response.update(reader: reader, in: scene, choice: .accepted)
   #expect(response.underWay && spoken.count == 1)
-  for (address, name) in [("a@fastmail.com", "fastmail"), ("a@me.com", "icloud"), ("a@b.org", nil)]
-  {
-    #expect(InboxConnection(address: address, worker: worker) {}.reviewedProvider == name)
+  // The mail server says whose it is, also for an address at the person's own domain.
+  for (host, name) in [
+    ("imap.fastmail.com", "fastmail"), ("imap.mail.me.com", "icloud"), ("imap.b.org", nil),
+  ] {
+    let mailbox = InboxConnection(address: "a@b.org", worker: worker, imapHost: host) {}
+    #expect(mailbox.reviewedProvider == name)
   }
   let following = Task { await response.follow(reader: reader, in: scene) }
   vault.access = .authorizationRequired
@@ -721,8 +724,24 @@ func undoTakesAWaitingInvitationResponseBackAndSaysWhenItCannot() async throws {
   let outgoing = try #require(scene.outgoing)
   var spoken = [String]()
   let response = InvitationResponse { spoken.append($0) }
+  // Another window's card follows the answer without a commit to the mailbox.
+  let elsewhere = InvitationResponse { _ in }
+  let watching = Task { await elsewhere.refresh(reader: reader, in: scene) }
+  defer { watching.cancel() }
+  try await waitUntil { elsewhere.status == .unanswered }
+
+  // A server that refuses the password leaves nothing in the Outbox, and the card offers sign-in.
+  await vault.server.beforeRequest {
+    if case .list = $0 { throw MailboxFailure.authorizationRequired }
+  }
   await response.update(reader: reader, in: scene, choice: .accepted)
   await outgoing.reload()
+  #expect(response.failure == .authorization && outgoing.entries.isEmpty)
+  await vault.server.beforeRequest { _ in }
+
+  await response.update(reader: reader, in: scene, choice: .accepted)
+  await outgoing.reload()
+  try await waitUntil { elsewhere.underWay }
   let entry = try #require(outgoing.entries.first)
   #expect(outgoing.title(entry) == "Project review")
   #expect(outgoing.status(entry) == "Undo available. Waiting to send.")
@@ -747,6 +766,50 @@ func undoTakesAWaitingInvitationResponseBackAndSaysWhenItCannot() async throws {
   await response.undo(entry, reader: reader, in: scene)
   #expect(outgoing.entries.isEmpty && outgoing.undoRefused.isEmpty)
   #expect(response.status == .unanswered && vault.submissions.isEmpty)
+  try await waitUntil { elsewhere.status == .unanswered }
+}
+
+@Test(.hangLimit) @MainActor
+func checkAgainAnswersForItselfAndOnceAcrossWindows() async throws {
+  let directory = URL(filePath: #filePath).deletingLastPathComponent()
+    .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
+  let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
+  let catalog = InterfaceCatalog(directory: directory, defaults: defaults, preferred: { ["en"] })
+  let vault = DeliveryFixture()
+  vault.provider = .imap
+  vault.answer = .unknown
+  let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let (scene, observing) = try await openFirst(worker, vault: vault, catalog: catalog)
+  defer { observing.cancel() }
+  let outgoing = try #require(scene.outgoing)
+  let reader = try #require(scene.inbox.presentation)
+  await InvitationResponse { _ in }.update(reader: reader, in: scene, choice: .accepted)
+  vault.time += 10_000
+  await outgoing.outbox.resume()
+  defer { outgoing.outbox.pause() }
+  await outgoing.reload()
+  let entry = try #require(outgoing.entries.first)
+  let unknown = outgoing.status(entry)
+  await outgoing.perform(.check, on: entry)
+  #expect(entry.state == .unknown && outgoing.status(entry) != unknown)
+
+  // Sent cannot be read, so the last answer no longer stands.
+  let gate = AsyncStream.makeStream(of: Void.self)
+  await vault.server.beforeRequest { _ in
+    for await _ in gate.stream {}
+    throw MailboxFailure.unavailable
+  }
+  let other = Outgoing(profile: "personal", outbox: outgoing.outbox, catalog: catalog) { _ in }
+  await other.reload()
+  let checking = Task { await outgoing.perform(.check, on: entry) }
+  try await waitUntil { other.busy(entry) }
+  await other.perform(.check, on: entry)
+  #expect(other.busy(entry))
+  gate.continuation.finish()
+  await checking.value
+  #expect(!other.busy(entry) && outgoing.status(entry) == unknown)
+  #expect(vault.submissions.count == 1)
 }
 
 @Test(.hangLimit) @MainActor
