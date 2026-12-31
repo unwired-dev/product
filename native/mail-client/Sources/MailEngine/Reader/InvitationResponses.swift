@@ -220,14 +220,29 @@ extension OutboxProcessor {
       && answered.weeklyStarts == event.weeklyStarts
   }
 
+  private func key(_ event: Invitation, in context: MessageReader.Context) -> [String] {
+    [context.scope.connection.id.rawValue, event.uid, String(describing: event.recurrence)]
+  }
+
+  /// Whether VoiceOver still has to hear this about the meeting. Every window shows each change,
+  /// and the first one to find it says it.
+  package func claim(announcement text: [String], about reader: MessageReader) -> Bool {
+    guard let context = reader.context, let event = reader.invitation else { return true }
+    return live.spoken.updateValue(text, forKey: key(event, in: context)) != text
+  }
+
+  /// The person acts on the meeting, so they hear how that ends, also when it changes nothing.
+  package func renewAnnouncement(about reader: MessageReader) {
+    guard let context = reader.context, let event = reader.invitation else { return }
+    live.spoken[key(event, in: context)] = nil
+  }
+
   /// `again` is the unknown response that the person agreed to repeat. The consent covers no other.
   public func respond(
     _ choice: InvitationChoice, to reader: MessageReader, again: InvitationRecord? = nil
   ) async throws -> InvitationStatus {
     guard let context = reader.context, let event = reader.invitation else { return .unavailable }
-    let key = [
-      context.scope.connection.id.rawValue, event.uid, String(describing: event.recurrence),
-    ]
+    let key = key(event, in: context)
     guard live.responding.insert(key).inserted else { throw DraftFailure.busy }
     defer { live.responding.remove(key) }
     let status = try await invitationStatus(reader)

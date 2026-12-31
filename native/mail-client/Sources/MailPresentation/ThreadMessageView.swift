@@ -131,7 +131,7 @@ struct ThreadMessageView<Document: View>: View {
           }
           #if os(iOS)
             Group {
-              if opened, let reader = message.presentation, reader.invitation != nil, let mobile,
+              if opened, let reader = message.presentation, reader.showsInvitation, let mobile,
                 let mailbox = mobile.readerMailbox
               {
                 InvitationCard(reader: reader, host: mobile, mailbox: mailbox, compact: compact)
@@ -141,7 +141,7 @@ struct ThreadMessageView<Document: View>: View {
             }
             .padding(.bottom, compact ? 10 : 20)
           #else
-            if opened, let reader = message.presentation, reader.invitation != nil, let desktop,
+            if opened, let reader = message.presentation, reader.showsInvitation, let desktop,
               let mailbox = desktop.readerMailbox
             {
               InvitationCard(reader: reader, host: desktop, mailbox: mailbox, compact: false)

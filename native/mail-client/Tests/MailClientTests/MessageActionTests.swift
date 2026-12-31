@@ -724,8 +724,9 @@ func undoTakesAWaitingInvitationResponseBackAndSaysWhenItCannot() async throws {
   let outgoing = try #require(scene.outgoing)
   var spoken = [String]()
   let response = InvitationResponse { spoken.append($0) }
-  // Another window's card follows the answer without a commit to the mailbox.
-  let elsewhere = InvitationResponse { _ in }
+  // Another window's card follows the answer without a commit to the mailbox. VoiceOver hears each
+  // change from only one of them.
+  let elsewhere = InvitationResponse { spoken.append($0) }
   let watching = Task { await elsewhere.refresh(reader: reader, in: scene) }
   defer { watching.cancel() }
   try await waitUntil { elsewhere.status == .unanswered }
@@ -767,6 +768,7 @@ func undoTakesAWaitingInvitationResponseBackAndSaysWhenItCannot() async throws {
   #expect(outgoing.entries.isEmpty && outgoing.undoRefused.isEmpty)
   #expect(response.status == .unanswered && vault.submissions.isEmpty)
   try await waitUntil { elsewhere.status == .unanswered }
+  #expect(zip(spoken, spoken.dropFirst()).allSatisfy { $0 != $1 })
 }
 
 @Test(.hangLimit) @MainActor
@@ -810,6 +812,33 @@ func checkAgainAnswersForItselfAndOnceAcrossWindows() async throws {
   await checking.value
   #expect(!other.busy(entry) && outgoing.status(entry) == unknown)
   #expect(vault.submissions.count == 1)
+
+  // This window is still reading the list after its check when the other one's check starts.
+  await vault.server.beforeRequest { _ in }
+  let list = AsyncStream.makeStream(of: Void.self)
+  var held = false, reading = false
+  let slow = Outgoing(
+    profile: "personal", outbox: outgoing.outbox,
+    notificationsAllowed: {
+      if held {
+        reading = true
+        for await _ in list.stream {}
+      }
+      return true
+    }, catalog: catalog
+  ) { _ in }
+  await slow.reload()
+  held = true
+  let first = Task { await slow.perform(.check, on: entry) }
+  try await waitUntil { reading }
+  #expect(!outgoing.busy(entry) && outgoing.status(entry) != unknown)
+  await vault.server.beforeRequest { _ in throw MailboxFailure.unavailable }
+  await other.perform(.check, on: entry)
+  #expect(outgoing.status(entry) == unknown)
+  held = false
+  list.continuation.finish()
+  await first.value
+  #expect(outgoing.status(entry) == unknown)
 }
 
 @Test(.hangLimit) @MainActor

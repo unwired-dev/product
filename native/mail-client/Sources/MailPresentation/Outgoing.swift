@@ -219,12 +219,11 @@ import SwiftUI
         try await outbox.undoRequest(entry, profile: profile)
         outbox.undoRefused.remove(entry.id)
       case .check:
-        let result = await outbox.check(entry)
+        let confirmed = await outbox.check(entry) == .confirmed
         await reload()
-        if result == .confirmed {
+        if confirmed {
           say(catalog.text("outbox.inSent", values: ["subject": title(entry)]))
         } else if let left = entries.first(where: { $0.id == entry.id }) {
-          if result == .inconclusive { outbox.unconfirmed.insert(entry.id) }
           say(status(left))
         }
       case .open:

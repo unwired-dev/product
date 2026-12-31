@@ -194,6 +194,8 @@ protocol InvitationHost: AnyObject {
   var outgoing: Outgoing? { get }
   var readerMailbox: InboxConnection? { get }
   var catalog: InterfaceCatalog { get }
+  /// Whether the app has Settings to open.
+  var hasSettings: Bool { get }
   func showsSignIn(to mailbox: InboxConnection) -> Bool
   func startSignIn(to mailbox: InboxConnection)
   func openOutbox()
@@ -211,6 +213,7 @@ extension MobileScene: InvitationHost {
   extension MacInbox: InvitationHost {
     var inbox: InboxModel { model }
     var outbox: OutboxProcessor? { outgoing?.outbox }
+    var hasSettings: Bool { signIn != nil }
     var readerMailbox: InboxConnection? {
       guard let scope = model.selection?.thread.scope else { return nil }
       return connections.first { $0.id == scope }
@@ -378,13 +381,18 @@ extension InboxConnection {
     guard host.inbox.presentation === reader.current,
       let notice = notice(reader: reader, in: host)
     else { return }
-    if acted || said != nil && said != notice { announce(notice.spoken(host.catalog)) }
+    if acted || said != nil && said != notice,
+      host.outbox?.claim(announcement: [notice.title, notice.detail], about: reader) != false
+    {
+      announce(notice.spoken(host.catalog))
+    }
     said = notice
   }
 
   /// Takes a waiting response back out of the Outbox, which lists it until then.
   func undo(_ entry: OutboxEntry, reader: MessageReader, in host: any InvitationHost) async {
     guard !busy, let outgoing = host.outgoing else { return }
+    host.outbox?.renewAnnouncement(about: reader)
     actions += 1
     busy = true
     if !outgoing.entries.contains(entry) { await outgoing.reload() }
@@ -410,6 +418,7 @@ extension InboxConnection {
     guard !busy, host.inbox.presentation === reader.current, host.readerMailbox != nil,
       reader.invitation != nil
     else { return }
+    host.outbox?.renewAnnouncement(about: reader)
     actions += 1
     busy = true
     failure = nil
@@ -581,6 +590,11 @@ extension InboxConnection {
   }
 }
 
+extension MessageReader {
+  /// Whether the message has a calendar part, also one that Unwired cannot read.
+  var showsInvitation: Bool { invitation != nil || unreadableInvitation }
+}
+
 extension MessageReader.Event {
   /// The invited addresses. Organizers often list themselves as an attendee too.
   var guests: [String] {
@@ -660,10 +674,7 @@ struct InvitationCard: View {
         colors.separator.frame(height: 1)
         response(event, summary)
       }
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .font(font)
-      .lineHeight(.multiple(factor: compact ? 20 / 15 : 16 / 13))
-      .padding(inset).background(colors.commandField, in: .rect(cornerRadius: compact ? 18 : 10))
+      .modifier(surface)
       .task(id: ObjectIdentifier(reader)) { await response.refresh(reader: reader, in: host) }
       .task(id: response.underWay) { await response.follow(reader: reader, in: host) }
       .tint(colors.primary)
@@ -686,7 +697,20 @@ struct InvitationCard: View {
       }
       // Colors the alert's Cancel, which the system draws opaque. The card keeps the reader's tint.
       .tint(.primary)
+    } else if reader.unreadableInvitation {
+      VStack(alignment: .leading, spacing: 12) {
+        Text(title("heading")).font(heading).foregroundStyle(colors.secondary)
+        status(
+          .init(
+            "exclamationmark.triangle.fill", .warning, title("unreadable"),
+            title("unreadableDetail")))
+      }
+      .modifier(surface)
     }
+  }
+
+  private var surface: InvitationSurface {
+    InvitationSurface(font: font, inset: inset, compact: compact, color: colors.commandField)
   }
 
   private func badge(_ summary: InvitationSummary) -> String? {
@@ -808,6 +832,8 @@ struct InvitationCard: View {
     case (_, .pending(let entry)): pending(entry)
     case (_, .unknown(let answer)): unknown(answer)
     case (_, .unknownElsewhere): unknown(nil)
+    // Its password sets up sending.
+    case (_, .receiveOnly) where host.hasSettings: mailboxSettings
     default: EmptyView()
     }
   }
@@ -817,6 +843,10 @@ struct InvitationCard: View {
   // A refused sign-in leaves every choice. The mailbox takes its password in Settings.
   @ViewBuilder private var signInChoices: some View {
     choices(nil)
+    mailboxSettings
+  }
+
+  private var mailboxSettings: some View {
     row { Button(title("mailboxSettings")) { host.startSignIn(to: mailbox) } }
   }
 
@@ -949,6 +979,19 @@ struct InvitationCard: View {
       await response.update(
         reader: reader, in: host, choice: choice, again: again, check: check)
     }
+  }
+}
+
+private struct InvitationSurface: ViewModifier {
+  let font: Font
+  let inset: CGFloat
+  let compact: Bool
+  let color: Color
+
+  func body(content: Content) -> some View {
+    content.frame(maxWidth: .infinity, alignment: .leading)
+      .font(font).lineHeight(.multiple(factor: compact ? 20 / 15 : 16 / 13))
+      .padding(inset).background(color, in: .rect(cornerRadius: compact ? 18 : 10))
   }
 }
 

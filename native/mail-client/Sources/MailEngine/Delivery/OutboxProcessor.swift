@@ -26,6 +26,7 @@ import Observation
     var undoRefused = Set<Draft.ID>()
     var unconfirmed = Set<Draft.ID>()
     var checking = Set<Draft.ID>()
+    @ObservationIgnored var spoken = [[String]: [String]]()
   }
   private(set) var live = LiveRequests()
   /// The requests that storage refused to take back, while they still wait. Every window shows them.
@@ -316,7 +317,10 @@ import Observation
     if (try? await repository.read().document.sent.contains { $0.id == entry.id }) == true {
       return .confirmed
     }
-    return retryAt[entry.id] == .infinity ? .inconclusive : .deferred
+    guard retryAt[entry.id] == .infinity else { return .deferred }
+    // Another window can check again as soon as this one ends, so the answer is saved first.
+    unconfirmed.insert(entry.id)
+    return .inconclusive
   }
 
   func resume(coalescing: Bool) async {
