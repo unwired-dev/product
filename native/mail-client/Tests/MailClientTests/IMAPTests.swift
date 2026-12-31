@@ -666,10 +666,18 @@ private func imapLinkSurvivesPruningOlderInboxDepartures(source: DepartureSource
   #expect(try await worker.permits(undo, in: inbox))
   try await worker.undo(undo, in: inbox)
   await store.interruptRefresh()
-  await #expect(throws: MailboxFailure.unavailable) { try await worker.reconnect() }
+  // The move itself did not fail.
+  try await worker.reconnect()
+  try await waitUntil {
+    let saved = try? await worker.saved(.inboxes, in: inbox, query: nil, pins: [])
+    return saved?.coverage.first?.failedFolders == ["INBOX"]
+  }
   #expect(try IMAPState.decode(await store.read().document).pending?.isEmpty == true)
   try await worker.reconnect()
-  #expect(await updates.next()?.rows.first?.message.id == "7.5.INBOX")
+  try await waitUntil {
+    let saved = try? await worker.saved(.inboxes, in: inbox, query: nil, pins: [])
+    return saved?.rows.first?.message.id == "7.5.INBOX"
+  }
   #expect(await store.changes == ["move", "move"])
 }
 
