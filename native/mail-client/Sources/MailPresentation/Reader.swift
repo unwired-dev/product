@@ -178,7 +178,8 @@ struct Reader<Document: View>: View {
           }
         }
         if let steps {
-          ToolbarItemGroup(placement: .topBarTrailing) { ReaderSteps(scene: steps) }
+          ToolbarItem(placement: .topBarTrailing) { ReaderSteps(scene: steps) }
+          .sharedBackgroundVisibility(.hidden)
         }
         if phoneBar, let mobile {
           // The system's own glass takes no tint, so the bar draws the Inbox bar's glass. The
@@ -482,7 +483,14 @@ struct Reader<Document: View>: View {
       // The bar does not redraw an item whose image changes, so each change takes a new one.
       let back = UIBarButtonItem(title: "", style: .plain, target: nil, action: nil)
       back.accessibilityLabel = label
-      back.image = count.map { disk($0, traits: controller.traitCollection) }
+      if let count {
+        back.image = disk(count, traits: controller.traitCollection)
+        if UIDevice.current.userInterfaceIdiom == .phone {
+          back.setBackButtonBackgroundImage(
+            TopBarGlass.shade(outset: UIEdgeInsets(top: 0, left: 9, bottom: 0, right: 14)),
+            for: .normal, barMetrics: .default)
+        }
+      }
       controller.back = back
     }
 
