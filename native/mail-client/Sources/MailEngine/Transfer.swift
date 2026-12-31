@@ -633,6 +633,7 @@ extension MailboxWorker {
     }
     moved[item.id] = .init(transfer: item, copy: copy, trash: trash)
     transferOrigins[item.id] = nil
+    await target.received(in: folder)
   }
 
   // Exactly one Message-ID that a provider search can carry; otherwise no copy can be proven ours.

@@ -644,9 +644,8 @@
     func go(_ next: Destination) {
       // After the reload, so the reader of the view being left does not come back meanwhile.
       defer { outgoing?.folder = nil }
-      guard next != destination, connections.contains(where: { $0.id == next.scope }) else {
-        return
-      }
+      guard next != destination else { return model.openAgain() }
+      guard connections.contains(where: { $0.id == next.scope }) else { return }
       destination = next
       reload()
     }

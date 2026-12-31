@@ -1241,7 +1241,13 @@ struct InboxFilter: Equatable {
     covered = nil
     restored = nil
     restoredPages = 0
-    if next != destination || restoredFolder != nil { switchTo(next) } else { searching = false }
+    if next != destination || restoredFolder != nil {
+      switchTo(next)
+    } else {
+      // Ending a search lists the folder again, which then reads it.
+      if query.isEmpty { inbox.openAgain() } else { inbox.opened = nil }
+      searching = false
+    }
     showsMailboxes = false
   }
 

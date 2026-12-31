@@ -346,6 +346,7 @@ import Observation
 
   func showOlder(_ page: MailboxProjection.Page) async { await window?.showOlder(page) }
   func pinsChanged() async { await window?.pinsChanged() }
+  func openAgain() { Task { [window] in await window?.openAgain() } }
 
   func canMarkRead(_ row: MailboxProjection.Row) -> Bool {
     canChange && !row.found && row.message.draft != true

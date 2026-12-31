@@ -117,6 +117,7 @@ public actor MailboxWorker {
   private var failedRetries = Set<UUID>()
   // The IMAP head whose provider change is being sent. Its saved attempt is not a stopped change.
   private var sending: String?
+  // Folders that this app moved mail into since they were last read.
   private var movedInto = Set<String>()
   private let watches = WaitLine()
   public private(set) var searchLimited = false
@@ -1286,11 +1287,13 @@ public actor MailboxWorker {
     // The original subscription may no longer exist. Report this command's
     // permanent refusal to its caller even if a later head was also refused.
     if recovering[id]?.refused == true { throw RecoveryRefused() }
+    try? await readMovedInto()
   }
 
   /// Called by the connection after intake and on reconnect, including without a window.
   public func reconnect() async throws {
     try await ActionQueue.shared.drain(self)
+    try await readMovedInto()
   }
 
   /// Undo took a change out of the queue before its first attempt.
@@ -1994,7 +1997,8 @@ actor ReadScheduler {
     func manual() -> Bool { callers.withLock { $0.contains { $0() } } }
   }
   private(set) var requests: Requests?
-  private var current: SharedWork<Void>?
+  // Without a folder, it reads the mailbox.
+  private var current: (work: SharedWork<Void>, folder: String?)?
   private var speculative: SharedWork<Bool>?
   private struct BodyLoad {
     let task: Task<CachedBody?, Error>
@@ -2041,20 +2045,21 @@ actor ReadScheduler {
 
   /// Joins the refresh under way unless `joining` is false: then a new one runs after it, as a
   /// finished refresh stays joinable until its first caller resumes. The operation can ask whether
-  /// any of its callers is `manual`.
+  /// any of its callers is `manual`. A read of one IMAP `folder` also takes its turn here, and only
+  /// that folder's readers join it.
   func refresh(
-    joining: Bool = true, manual: @escaping @Sendable () -> Bool = { false },
+    joining: Bool = true, folder: String? = nil, manual: @escaping @Sendable () -> Bool = { false },
     _ operation: @escaping @Sendable (_ manual: @Sendable () -> Bool) async throws -> Void
   ) async throws {
     try Task.checkCancellation()
-    if joining, let current, current.join() {
+    if joining, let current, current.folder == folder, current.work.join() {
       requests?.add(manual)
-      return try await current.value()
+      return try await current.work.value()
     }
     let requests = Requests(manual)
     self.requests = requests
     // Abandoned work can still be committing. Never run beside it.
-    let abandoned = current?.task
+    let abandoned = current?.work.task
     let active = speculative?.task
     let work = SharedWork(
       Task {
@@ -2063,9 +2068,9 @@ actor ReadScheduler {
         try Task.checkCancellation()
         try await operation { requests.manual() }
       })
-    current = work
+    current = (work, folder)
     defer {
-      if current === work {
+      if current?.work === work {
         current = nil
         // Its callers can hold the runtime that owns this scheduler.
         self.requests = nil
@@ -2076,10 +2081,10 @@ actor ReadScheduler {
 
   // Backfill follows a refresh without keeping it alive. A cancelled refresh did not fail.
   func afterRefresh() async throws {
-    while let work = current {
+    while let work = current?.work {
       let result = await work.task.result
       if !work.task.isCancelled { try result.get() }
-      if current === work { return }
+      if current?.work === work { return }
     }
   }
 
@@ -2311,7 +2316,8 @@ extension MailboxWorker {
   /// synchronizations keep it current. An `automatic` opening, which no person asked for, reads
   /// only a view that was not read yet, and leaves a mailbox that failed or waits alone.
   func openView(_ view: MailboxSelection, in inbox: Inbox, automatic: Bool = false) async throws {
-    guard readsOpenedViews, imap == nil else { return }
+    guard readsOpenedViews else { return }
+    if let imap { return try await openFolder(view, imap, in: inbox, automatic: automatic) }
     var discovered = false
     if graph != nil, case .unified(let role) = view, role != .all, roles.isEmpty,
       try await !read(displayOnly: true).0.cacheOnly
@@ -2337,6 +2343,25 @@ extension MailboxWorker {
         try await self.synchronize(manual: $0)
       }
       guard !failedFolders.contains(label), try await needsReading(label) else { return }
+    }
+  }
+
+  // A synchronization reads only the Inbox, so each opening reads its folder. The backfill reads
+  // the folders of All Mail.
+  private func openFolder(
+    _ view: MailboxSelection, _ imap: IMAPReader, in inbox: Inbox, automatic: Bool
+  ) async throws {
+    let (base, saved, coverage) = try await savedState(view, in: inbox)
+    guard !base.cacheOnly, !coverage.dropped, coverage.folders.count == 1,
+      let folder = coverage.folders.first, folder != "INBOX"
+    else { return }
+    if automatic {
+      guard reportedFailure == nil, !paused, failedFolders.isEmpty,
+        saved.imap?.cache(folder) == nil
+      else { return }
+    }
+    try await reads.refresh(folder: folder, manual: { !automatic }) { _ in
+      try await self.readFolder(imap, folder)
     }
   }
 
@@ -2544,6 +2569,57 @@ extension MailboxWorker {
       imap, folder: folder, started: Date().ISO8601Format(.init(includingFractionalSeconds: true)))
   }
 
+  /// Reads one folder in its turn. One that is unavailable keeps its saved mail listed and is
+  /// marked until it is read or the mailbox synchronizes again.
+  private func readFolder(_ imap: IMAPReader, _ folder: String) async throws {
+    do {
+      try await synchronizeIMAP(imap, folder: folder, started: timestamp())
+      if failedFolders.remove(folder) != nil { republish() }
+      categorizeSoon()
+    } catch MailboxFailure.authorizationRequired {
+      await needsAuthorization()
+      throw MailboxFailure.authorizationRequired
+    } catch  where error is IMAPFailure || error as? MailboxFailure == .unavailable {
+      failedFolders.insert(folder)
+      republish()
+    }
+  }
+
+  /// Lists moved mail where it went. This happens after the queue, so that the next change does not
+  /// wait for it. A failed read retries on reconnect without replaying the move.
+  private func readMovedInto() async throws {
+    guard let imap else { return }
+    for folder in movedInto {
+      try await reads.refresh(joining: false, folder: folder) { _ in
+        try await self.readDestination(imap, folder)
+      }
+    }
+  }
+
+  private func readDestination(_ imap: IMAPReader, _ folder: String) async throws {
+    // A read that began after this move has listed it already.
+    guard movedInto.remove(folder) != nil else { return }
+    do {
+      // The folder can be gone since.
+      let folders = try await read(displayOnly: true).1.imap?.folders ?? []
+      guard folders.contains(where: { $0.selectable && $0.name.utf8.elementsEqual(folder.utf8) })
+      else { return }
+      try await readFolder(imap, folder)
+      if failedFolders.contains(folder) { movedInto.insert(folder) }
+    } catch {
+      movedInto.insert(folder)
+      // Other saves came first. The move itself did not fail.
+      if error as? MailboxFailure != .conflict { throw error }
+    }
+  }
+
+  /// Lists what another connection copied here, without holding up that connection's queue.
+  func received(in folder: String) {
+    guard imap != nil else { return }
+    movedInto.insert(folder)
+    Task { try? await readMovedInto() }
+  }
+
   // Without a folder, only the list of folders.
   private func synchronizeIMAP(_ imap: IMAPReader, folder: String?, started: String) async throws {
     for attempt in 0...2 {
@@ -2599,15 +2675,6 @@ extension MailboxWorker {
       publish(state, revision: base.revision, cacheOnly: base.cacheOnly)
       guard !base.cacheOnly else { return }
       guard let head = state.imap?.pending?.first else {
-        // A failed destination read retries on reconnect without replaying the move.
-        for folder in movedInto {
-          if state.imap?.cache(folder) != nil {
-            try await synchronizeIMAP(
-              imap, folder: folder,
-              started: Date().ISO8601Format(.init(includingFractionalSeconds: true)))
-          }
-          movedInto.remove(folder)
-        }
         categorizeSoon()
         return
       }
