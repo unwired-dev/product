@@ -58,13 +58,16 @@ private actor KeptUIDServer: IMAPTransport, GmailHistoryStore {
   func loseMove(of uid: UInt32) { lost = uid }
   private var offline = false
   func setOffline(_ value: Bool) { offline = value }
+  private var locked = false
+  func lock() { locked = true }
 
   func afterPages(of folder: String, _ next: [Step]) { steps = (folder, next) }
 
   func setReadable(_ value: Bool) { readable = value }
 
-  func read() -> MailboxDocument {
-    .init(
+  func read() throws(MailboxFailure) -> MailboxDocument {
+    if locked { throw .locked }
+    return .init(
       revision: .init(scope: scope, number: saved.revision), document: saved.document,
       cacheOnly: offline)
   }
@@ -72,10 +75,10 @@ private actor KeptUIDServer: IMAPTransport, GmailHistoryStore {
   func commit(document: String, expectedRevision: MailboxRevision) throws(MailboxFailure)
     -> MailboxRevision
   {
-    guard expectedRevision == read().revision else { throw .conflict }
+    guard expectedRevision == (try read()).revision else { throw .conflict }
     saved = (saved.revision + 1, document)
     documents.append(document)
-    return read().revision
+    return try read().revision
   }
 
   func segment(_ name: String) throws(MailboxFailure) -> String {
@@ -576,18 +579,39 @@ extension InboxModel {
   }
 
   // Its UID is below the newest messages of the folder, which history had already read.
-  @Test func movedMailWithAnOldUIDShowsWithoutASynchronization() async throws {
+  // A check of the Inbox alone, as new mail asks for, starts no history either.
+  @Test(arguments: [false, true])
+  func movedMailWithAnOldUIDShowsWithoutASynchronization(checked: Bool) async throws {
     let (server, worker) = try await synchronized(["INBOX": [1, 1000], "Archive": Set(2...450)])
+    if checked { try await worker.refresh(allowBackfill: { false }) }
     let inbox = try await worker.open(profile: "personal")
     let row = try #require(
       try await worker.saved(.inboxes, in: inbox, query: nil, pins: [], pages: 1).rows
         .first { $0.source.imap?.uid == 1 })
     try await worker.organize(.archive, row.source, in: inbox)
     try await worker.reconnect()
+    // A commit can overtake this read.
     try await waitUntil {
-      try await worker.uids(.unified(.archive), in: inbox, pages: .max) == Array(1...450)
+      (try? await worker.uids(.unified(.archive), in: inbox, pages: .max)) == Array(1...450)
     }
-    #expect(await server.opened == ["INBOX", "Archive"])
+    #expect(await server.opened == (checked ? ["INBOX"] : []) + ["INBOX", "Archive"])
+  }
+
+  @Test func storageThatLocksDuringAReadWithdrawsTheMail() async throws {
+    let (server, worker) = try await synchronized(
+      ["INBOX": [1], "Archive": [2]], saving: "Archive")
+    let gate = Gate()
+    await server.hold(gate)
+    let archive = InboxModel(workers: [worker])
+    let watch = Task { await archive.observe(profile: "personal", view: .unified(.archive)) }
+    defer { watch.cancel() }
+    await gate.entered()
+    try await waitUntil { archive.uids == [2] }
+    await server.lock()
+    gate.open()
+    try await waitUntil {
+      archive.uids.isEmpty && archive.snapshot?.coverage.first?.failure == .locked
+    }
   }
 
   @Test func aLaterMoveThatFailsDoesNotHideTheFirst() async throws {
@@ -599,7 +623,7 @@ extension InboxModel {
     _ = try await worker.organize(.archive, rows: moved, in: inbox)
     await server.loseMove(of: 5)
     await #expect(throws: MailboxFailure.unavailable) { try await worker.reconnect() }
-    try await waitUntil { try await worker.uids(.unified(.archive), in: inbox) == [2, 4] }
+    try await waitUntil { (try? await worker.uids(.unified(.archive), in: inbox)) == [2, 4] }
   }
 
   @Test func movedMailShowsInItsFolderAndInAnOpenListOfIt() async throws {
@@ -638,6 +662,7 @@ extension InboxModel {
     defer { watch.cancel() }
     try await waitUntil { archive.snapshot?.coverage.first?.failedFolders == ["Archive"] }
     #expect(archive.uids == [2])
+    let failed = await server.opened.count
 
     // The move itself succeeded, so no failure is reported for it.
     let window = try SearchCoordinator(
@@ -647,6 +672,11 @@ extension InboxModel {
     try await window.select([row.id])
     #expect(try await window.apply(.archive).changed == 1)
     #expect(try await window.reconnect().isEmpty)
+    // The read after the move fails too.
+    try await waitUntil {
+      let ended = await worker.reads.joinable["Archive"] == nil
+      return await server.opened.count > failed && ended
+    }
     #expect(archive.uids == [2])
 
     // The next reconnect reads the folder without repeating the move.

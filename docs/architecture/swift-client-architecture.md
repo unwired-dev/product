@@ -639,12 +639,13 @@ another folder each time a person opens it, also when they choose the open
 folder again. After a move it reads the destination, whether or not that folder
 was opened before, so the message shows there and Undo has the new UID. These
 reads take turns with synchronization and history, and windows that open the
-same folder share one. Neither the next change nor the queue waits for the read
-after a move, and it also happens when a later change fails. Mail that kept an
-old UID can be below the folder's newest messages, so history then reads that UID
-at once. A failed read keeps the saved mail listed, marks the folder until the
-next synchronization, and is not reported as a failed move. After a move it
-retries on reconnect without repeating the move.
+same folder share one. The read after a move starts once the queue stops, also
+when a later change failed, so a batch of moves reads its destination once. No
+new change waits for it. Mail that kept an old UID can be below the folder's
+newest messages, so history then reads that UID at once. A failed read keeps the
+saved mail listed, marks the folder until the next synchronization, and is not
+reported as a failed move. After a move it retries on reconnect without repeating
+the move. Storage that locks during a read withdraws the mail as usual.
 Swift and the maintained client preserve each action’s Profile and connection
 binding. Swift permits cached display only for a queue with missing or
 mismatched ownership. The maintained worker reopens on Profile changes
