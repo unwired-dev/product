@@ -5,9 +5,10 @@ import Testing
 
 @testable import MailPresentation
 
-@Suite @MainActor struct CalendarPageTests {
+@Suite @MainActor final class CalendarPageTests {
   private let google = SyntheticCalendars()
-  private let now = Date(timeIntervalSince1970: 1_793_800_000)
+  private nonisolated let clock = Mutex(Date(timeIntervalSince1970: 1_793_800_000))
+  private nonisolated var now: Date { clock.withLock { $0 } }
   private var today: CalendarDate { CalendarDate(now, in: .current) }
 
   private func event(_ id: String, _ hours: ClosedRange<Double>, _ more: String = "") -> String {
@@ -18,7 +19,7 @@ import Testing
       + #""end":{"dateTime":"\#(time(hours.upperBound))"}}"#
   }
 
-  private func page(needsSignIn: Bool = false) async -> CalendarPage {
+  private func page() async -> CalendarPage {
     google.state.withLock {
       $0.connections = [
         CalendarConnection(
@@ -31,26 +32,53 @@ import Testing
         event("Party", 10...11, #","attendees":[{"self":true,"responseStatus":"declined"}]"#),
       ]
     }
-    let now = now
-    let page = CalendarPage(
-      Calendars(google, now: { now }), profile: "personal", name: { "Personal" },
-      suggesting: nil, catalog: InterfaceCatalog(), present: { try await $0() }, now: { now })
+    let page = another(Calendars(google, now: { self.now }))
     await page.refresh()
     return page
   }
 
-  /// Holds the next answer with events until `release` finishes.
-  private func hold() -> (reached: AsyncStream<Void>, release: AsyncStream<Void>.Continuation) {
-    let (reached, reach) = AsyncStream<Void>.makeStream()
+  private func another(_ calendars: Calendars, showsEvents: Bool = true) -> CalendarPage {
+    CalendarPage(
+      calendars, profile: "personal", name: { "Personal" }, suggesting: nil,
+      catalog: InterfaceCatalog(), showsEvents: showsEvents, present: { try await $0() },
+      now: { self.now })
+  }
+
+  /// Observes the page as `calendarPage(_:)` does in a window, until it is cancelled.
+  private func show(_ page: CalendarPage) -> Task<Void, Never> {
+    Task {
+      var shown: CalendarPage.Reading?
+      var observing: Task<Void, Never>?
+      while !Task.isCancelled {
+        if shown != page.reading {
+          observing?.cancel()
+          shown = page.reading
+          observing = Task { await page.observe() }
+        }
+        try? await Task.sleep(for: .milliseconds(5))
+      }
+      observing?.cancel()
+    }
+  }
+
+  private var requested: Int { google.state.withLock { $0.requested.count } }
+
+  private func until(_ condition: () -> Bool) async throws {
+    let deadline = ContinuousClock.now + .seconds(30)
+    while !condition() {
+      try #require(ContinuousClock.now < deadline, "Waited too long")
+      try await Task.sleep(for: .milliseconds(5))
+    }
+  }
+
+  /// Holds the next answer with events until the returned stream finishes.
+  private func hold() -> AsyncStream<Void>.Continuation {
     let (released, release) = AsyncStream<Void>.makeStream()
     google.state.withLock {
       $0.requested = []
-      $0.beforeEvents = {
-        reach.finish()
-        for await _ in released {}
-      }
+      $0.beforeEvents = { for await _ in released {} }
     }
-    return (reached, release)
+    return release
   }
 
   @Test func signInRunsOverTheWindowThatAsked() async throws {
@@ -71,53 +99,78 @@ import Testing
     #expect(page.refusal == nil)
   }
 
-  @Test func settingsReadsNoEvents() async {
-    _ = await page()
+  @Test func settingsHoldsNoEvents() async {
+    let window = await page()
     google.state.withLock { $0.requested = [] }
-    let settings = CalendarPage(
-      Calendars(google), profile: "personal", name: { "Personal" }, suggesting: nil,
-      catalog: InterfaceCatalog(), showsEvents: false, present: { try await $0() })
+    let settings = another(window.calendars, showsEvents: false)
     await settings.refresh()
     #expect(settings.sources.first?.calendars?.count == 1)
+    #expect(settings.snapshot?.events.isEmpty == true && window.snapshot?.events.isEmpty == false)
     #expect(google.state.withLock { $0.requested.isEmpty })
   }
 
   @Test func aReadEndsWithTheLastWindowThatWaitsForIt() async throws {
-    let page = await page()
-    google.state.withLock {
-      let known = $0.connections[0]
-      $0.connections[0] = CalendarConnection(
-        id: known.id, profile: known.profile, address: known.address,
-        selected: ["a", "b"], needsSignIn: false)
-    }
+    let first = await page(), second = another(first.calendars)
     let saved = google.state.withLock { $0.revision }
-    let (reached, release) = hold()
-    let windows = (0..<2).map { _ in Task { await page.refresh() } }
-    for await _ in reached {}
+    let windows = [show(first), show(second)]
+    let release = hold()
+    defer { release.finish() }
+    // Refresh and Retry start in tasks of their own.
+    let asked = [first, second].map { page in Task { await page.refresh() } }
+    try await until { requested == 1 }
     windows[0].cancel()
-    for _ in 0..<20 { await Task.yield() }
-    #expect(page.calendars.isReading("personal"))
+    try await Task.sleep(for: .milliseconds(50))
+    #expect(first.isReading)
+    // Another week ends it like a closed window.
+    second.day = second.day(70, from: today)
+    try await until { !first.isReading }
     windows[1].cancel()
-    while page.calendars.isReading("personal") { await Task.yield() }
     release.finish()
-    for window in windows { await window.value }
-    #expect(google.state.withLock { $0.requested.count } == 1)
+    for task in asked { await task.value }
+    #expect(requested == 1)
     #expect(google.state.withLock { $0.revision } == saved)
   }
 
   @Test func aCalendarChosenDuringAReadIsReadAtOnce() async throws {
     let page = await page()
     let connection = try #require(page.sources.first).connection
-    let (reached, release) = hold()
+    let window = show(page)
+    defer { window.cancel() }
+    let release = hold()
+    defer { release.finish() }
     let earlier = Task { await page.refresh() }
-    for await _ in reached {}
-    let choice = page.calendars.choice
+    try await until { requested == 1 }
     page.select(.init(connection: connection.id, calendar: "family"), true, in: connection)
-    while page.calendars.choice == choice { await Task.yield() }
-    await page.calendars.refresh(profile: "personal", days: page.reading.week)
-    #expect(google.state.withLock { $0.requested.contains("family") })
+    try await until { google.state.withLock { $0.requested.contains("family") } }
     release.finish()
     await earlier.value
+  }
+
+  @Test func aWeekThatMadeRoomForOthersIsReadAgain() async throws {
+    let page = await page()
+    for week in 1...4 {
+      clock.withLock { $0 += 1 }
+      page.day = page.day(70 * week, from: today)
+      await page.refresh()
+    }
+    google.state.withLock { $0.requested = [] }
+    page.day = today
+    await page.reload()
+    #expect(page.isIncomplete)
+    let window = show(page)
+    defer { window.cancel() }
+    try await until { !page.isIncomplete }
+    #expect(requested > 0)
+  }
+
+  @Test func aFailureStaysWithItsWeek() async throws {
+    let first = await page(), second = another(first.calendars)
+    first.day = first.day(70, from: today)
+    google.state.withLock { $0.failures["mara@example.invalid"] = SessionFailure.offline }
+    await first.refresh()
+    google.state.withLock { $0.failures = [:] }
+    await second.refresh()
+    #expect(first.notices.count == 1 && second.notices.isEmpty)
   }
 
   @Test func aDeclinedEventStaysOut() async {
@@ -132,8 +185,25 @@ import Testing
     google.state.withLock { $0.failures["select"] = SessionFailure.offline }
     page.select(calendar.id, false, in: source.connection)
     #expect(!page.isSelected(calendar.id) && page.events(on: today).isEmpty)
-    while page.refusal == nil { try await Task.sleep(for: .milliseconds(5)) }
+    try await until { page.refusal != nil }
     #expect(page.isSelected(calendar.id) && page.events(on: today).count == 1)
+  }
+
+  @Test func aRefusedChoiceLeavesTheNextOneAlone() async throws {
+    let page = await page()
+    let connection = try #require(page.sources.first).connection
+    google.state.withLock { $0.failures["select"] = SessionFailure.offline }
+    let family = PersonalCalendar.ID(connection: connection.id, calendar: "family")
+    let work = PersonalCalendar.ID(connection: connection.id, calendar: "work")
+    page.select(family, true, in: connection)
+    page.select(work, true, in: connection)
+    let choice = page.calendars.choice
+    try await until { page.refusal != nil }
+    #expect(!page.isSelected(family) && page.isSelected(work))
+    try await until { page.calendars.choice != choice }
+    #expect(
+      google.state.withLock { $0.connections[0].selected } == ["mara@example.invalid", "work"])
+    #expect(!page.isSelected(family) && page.isSelected(work))
   }
 
   @Test func anExpiredAccountKeepsItsEventsAndOffersSignIn() async throws {
@@ -160,6 +230,12 @@ import Testing
     page.day = today
     await page.reload()
     #expect(page.emptyDay == page.catalog.text("calendar.noEvents"))
+    // Not even this device's own copy of the next week was read yet, and then it cannot be.
+    page.day = page.day(140, from: today)
+    #expect(page.emptyDay == page.catalog.text("calendar.notLoaded"))
+    google.state.withLock { $0.failures["connections"] = SessionFailure.unavailable }
+    await page.reload()
+    #expect(page.isIncomplete && page.emptyDay == page.catalog.text("calendar.notLoaded"))
   }
 
   @Test func overlappingEventsShareTheWidth() {

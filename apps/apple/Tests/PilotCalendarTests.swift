@@ -66,7 +66,9 @@ final class PilotCalendarTests: XCTestCase {
         app.buttons["Next Day"].firstMatch.tap()
       }
     } else {
-      event(app).swipeDown(velocity: .fast)
+      event(app).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(
+        forDuration: 0.05,
+        thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)))
     }
     let signIn = app.buttons["Sign In"].firstMatch
     XCTAssertTrue(signIn.waitForExistence(timeout: 10))
@@ -76,19 +78,42 @@ final class PilotCalendarTests: XCTestCase {
     XCTAssertTrue(signIn.waitForNonExistence(timeout: 10))
   }
 
+  @MainActor func testSettingsChoosesAndDisconnectsCalendars() throws {
+    let app = launch("connected")
+    defer { app.terminate() }
+    let settings = app.buttons["Settings"].firstMatch
+    reveal(settings, in: app)
+    settings.tap()
+    let page = app.buttons["Calendar"].firstMatch
+    XCTAssertTrue(page.waitForExistence(timeout: 10))
+    page.tap()
+    let family = app.switches.matching(NSPredicate(format: "label BEGINSWITH 'Family'")).firstMatch
+    XCTAssertTrue(family.waitForExistence(timeout: 10))
+    capture("settings")
+    app.buttons["Disconnect mara.novak@gmail.com…"].firstMatch.tap()
+    app.alerts.buttons["Disconnect Google"].firstMatch.tap()
+    XCTAssertTrue(family.waitForNonExistence(timeout: 10))
+    XCTAssertTrue(app.buttons["Connect Calendar"].firstMatch.exists)
+  }
+
   @MainActor private func event(_ app: XCUIApplication) -> XCUIElement {
     app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Q4 roadmap review'")).firstMatch
   }
 
   @MainActor private func openCalendar(_ app: XCUIApplication) {
-    XCTAssertTrue(app.buttons["New Message"].firstMatch.waitForExistence(timeout: 60))
     let row = app.buttons["Calendar"].firstMatch
+    reveal(row, in: app)
+    row.tap()
+  }
+
+  /// Opens the list of mailboxes where the window does not show it.
+  @MainActor private func reveal(_ element: XCUIElement, in app: XCUIApplication) {
+    XCTAssertTrue(app.buttons["New Message"].firstMatch.waitForExistence(timeout: 60))
     for name in ["Mailboxes", "Show Sidebar"]
-    where !row.exists && app.buttons[name].firstMatch.exists {
+    where !element.exists && app.buttons[name].firstMatch.exists {
       app.buttons[name].firstMatch.tap()
     }
-    XCTAssertTrue(row.waitForExistence(timeout: 10))
-    row.tap()
+    XCTAssertTrue(element.waitForExistence(timeout: 10))
   }
 
   @MainActor private func launch(_ calendars: String) -> XCUIApplication {

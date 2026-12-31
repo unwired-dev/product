@@ -59,11 +59,11 @@ public actor CalendarLibrary {
     self.now = now
   }
 
-  /// What is already on this device. Reading it needs no connection.
-  public func cached(profile: String, days: DateInterval) async throws -> CalendarSnapshot {
+  /// What is already on this device, without days only its calendars. Reading it needs no connection.
+  public func cached(profile: String, days: DateInterval?) async throws -> CalendarSnapshot {
     let connections = try await connections()
     let accounts = document?.accounts ?? [:]
-    let blocks = Self.blocks(days)
+    let blocks = days.map { Array(Self.blocks($0)) } ?? []
     var events: [CalendarEvent.ID: (read: Date, event: CalendarEvent)] = [:]
     var missing: Set<PersonalCalendar.ID> = []
     let sources = connections.filter { $0.profile == profile }.map { connection in
@@ -131,12 +131,13 @@ public actor CalendarLibrary {
   /// Removes the permission from this device and everything read with it.
   public func disconnect(_ connection: String) async throws {
     try await operations.disconnect(connection)
-    try await clean()
+    // It is done. What cannot be cleaned now does not show, and goes with the next change.
+    try? await clean()
   }
 
   public func select(_ calendars: Set<String>, connection: String) async throws {
     try await operations.select(calendars, connection: connection)
-    try await clean()
+    try? await clean()
   }
 
   // The connections, after dropping what was kept for removed ones and unselected calendars.
@@ -179,7 +180,17 @@ public actor CalendarLibrary {
         try await operations.calendars(connection.id, page: $0), connection: connection)
     }
     try await requireCurrent(connection.id)
-    document?.accounts[connection.id, default: Account(calendars: [])].calendars = calendars
+    // A selected calendar that the account stopped listing stays, so that it can be unselected.
+    let known = document?.accounts[connection.id]?.calendars ?? []
+    let unlisted = connection.selected.subtracting(calendars.map(\.id.calendar)).sorted().map {
+      id in
+      known.first { $0.id.calendar == id }
+        ?? PersonalCalendar(
+          id: .init(connection: connection.id, calendar: id), name: id,
+          account: connection.address, color: nil)
+    }
+    document?.accounts[connection.id, default: Account(calendars: [])].calendars =
+      calendars + unlisted
     unsaved = true
   }
 

@@ -39,17 +39,21 @@ minutes, and at once on Refresh or pull to refresh. Moving to another week shows
 what the device holds, then reads it. The device keeps the four most recently
 read 28-day blocks of each calendar. Windows that show the same week share one
 read, which stops when the last of them closes, moves on or changes its Profile.
-Settings reads only the lists of calendars, never events.
+That includes a read that the person asked for. Settings reads only the lists of
+calendars, never events, not even those on the device.
+
+A selected calendar that its account no longer lists keeps its last name in the
+lists of calendars until the person unselects it.
 
 Each account reports its own state, and its cached events stay visible:
 
-| State                           | What the calendar says                                        |
-| ------------------------------- | ------------------------------------------------------------- |
-| Read successfully               | How long ago the oldest shown account was read                |
-| Offline or a failed read        | That the account could not be updated, and the time it shows  |
-| Permission expired or removed   | Sign In for that account; no request until the person does so |
-| Days that were never read       | That they are not loaded, never that the day is free          |
-| No connection, or none selected | Connect Calendar, or Choose Calendars                         |
+| State                           | What the calendar says                                                     |
+| ------------------------------- | -------------------------------------------------------------------------- |
+| Read successfully               | How long ago the oldest shown account was read                             |
+| Offline or a failed read        | In that week, that the account could not be updated, and the time it shows |
+| Permission expired or removed   | Sign In for that account; no request until the person does so              |
+| Days that were never read       | That they are not loaded, never that the day is free                       |
+| No connection, or none selected | Connect Calendar, or Choose Calendars                                      |
 
 One calendar's failure does not hide the others. Events that the person declined
 do not show. Times use the device's time zone; an all-day event keeps its dates.
@@ -59,7 +63,9 @@ do not show. Times use the device's time zone; an all-day event keeps its dates.
 Calendar follows Pins in the sidebar and in iPhone's Mailboxes. iPhone shows a
 week to choose a day from and the rest of that week as a list. iPad and Mac show
 one day; Mac keeps the month and the calendars in the middle column, and iPad
-opens them from the button beside the month. Settings › Calendar connects,
+opens them from the button beside the month. On iPad an event shorter than 44pt
+also takes touches from the free space around it, and the small month keeps the
+37pt days of its frame. Settings › Calendar connects,
 selects and disconnects calendars for every Mail Profile.
 
 [#1745](https://github.com/unwired-dev/product/issues/1745) owns the week view,

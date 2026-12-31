@@ -155,6 +155,20 @@ import Testing
     }
   }
 
+  @Test func aRemovedDeviceSendsNoRequestAfterAFailedPurge() async throws {
+    try await registered { store, access in
+      let device = try #require(try store.saved().product?.trustedDeviceId)
+      let id = try await access.connect(profile: "default", suggesting: nil)
+      let sent = google.gmailRequests.count
+      // The removal is known, and the registration is still there.
+      google.beforeRefresh = { store.rememberRemoval(of: device) }
+      await #expect(throws: PrivateInboxError.mailboxInvalidated) {
+        _ = try await access.calendars(id, page: nil)
+      }
+      #expect(google.gmailRequests.count == sent)
+    }
+  }
+
   @Test func aRemovedProfileLosesItsGrantsAndGetsNoNewOne() async throws {
     try await registered { store, access in
       let account = try #require(try store.saved().product?.productAccountId)

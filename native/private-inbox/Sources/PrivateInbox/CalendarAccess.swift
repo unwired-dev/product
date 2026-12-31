@@ -47,7 +47,9 @@ struct CalendarGrant: Codable {
   private func saved() throws -> SavedRegistration {
     guard let saved = try store.load(), let product = saved.product,
       product.productAccountId == account, product.trustedDeviceId == device,
-      product.pending != true, saved.accountRemoval == nil
+      product.pending != true, saved.accountRemoval == nil,
+      // A purge that failed can have left the registration of a removed device.
+      store.removedDevice != device
     else { throw PrivateInboxError.mailboxInvalidated }
     return saved
   }

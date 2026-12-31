@@ -260,7 +260,7 @@ struct CalendarNotices: View {
           }
         }
         .buttonStyle(CalendarButton(tone: .quiet, colors: colors))
-        .disabled(page.calendars.isReading(page.profile))
+        .disabled(page.isReading)
       }
       .padding(.horizontal, MailSpacing.m).padding(.vertical, 6)
       .background(colors.warning.opacity(0.14), in: .rect(cornerRadius: MailRadius.card))
@@ -417,6 +417,11 @@ struct DayGrid: View {
   private var colors: MailColors { MailColors(scheme: scheme) }
   private var hour: CGFloat { 60 * scale }
   private var gutter: CGFloat { 52 * scale }
+  #if os(iOS)
+    private let touch: CGFloat = 44
+  #else
+    private let touch: CGFloat = 0
+  #endif
   private var small: Font { scale == 1 ? .caption.weight(.medium) : .caption2.weight(.medium) }
 
   var body: some View {
@@ -465,7 +470,13 @@ struct DayGrid: View {
           .frame(width: gutter - MailSpacing.s, alignment: .trailing)
           .padding(.trailing, MailSpacing.s).accessibilityHidden(true)
         VStack(spacing: 2) {
-          ForEach(allDay) { chip($0) }
+          ForEach(allDay) { event in
+            // The outer chips take touches from the free space around them.
+            let free = max(0, touch - 22 * scale) / (allDay.count == 1 ? 2 : 1)
+            chip(
+              event, above: event.id == allDay.first?.id ? free : 0,
+              below: event.id == allDay.last?.id ? free : 0)
+          }
         }
         .frame(maxWidth: .infinity, minHeight: 22 * scale, alignment: .top)
         .padding(.trailing, 2)
@@ -493,12 +504,17 @@ struct DayGrid: View {
           .frame(height: hour, alignment: .top)
         }
       }
+      // A short event also takes touches from the free space around it, beneath its neighbours.
+      ForEach(blocks.filter { box($0).height < touch }) { block in
+        let box = box(block)
+        Color.clear.contentShape(.rect).frame(width: box.width, height: touch)
+          .onTapGesture { page.open = block.event.id }
+          .offset(x: box.minX, y: box.midY - touch / 2).accessibilityHidden(true)
+      }
       ForEach(blocks) { block in
-        let part = max(0, width - gutter - 2) / CGFloat(block.columns)
-        chip(block.event, height: (block.end - block.start) / 3600 * hour - 1)
-          .frame(width: max(0, part - 2))
-          .offset(x: gutter + 2 + part * CGFloat(block.column), y: block.start / 3600 * hour + 1)
-          .accessibilitySortPriority(-block.start)
+        let box = box(block)
+        chip(block.event, height: box.height).frame(width: box.width)
+          .offset(x: box.minX, y: box.minY).accessibilitySortPriority(-block.start)
       }
       if page.day == page.today { now(interval) }
       if let loading = page.loading {
@@ -517,6 +533,13 @@ struct DayGrid: View {
     .accessibilityElement(children: .contain)
   }
 
+  private func box(_ block: DayBlock) -> CGRect {
+    let part = max(0, width - gutter - 2) / CGFloat(block.columns)
+    return CGRect(
+      x: gutter + 2 + part * CGFloat(block.column), y: block.start / 3600 * hour + 1,
+      width: max(0, part - 2), height: (block.end - block.start) / 3600 * hour - 1)
+  }
+
   private func now(_ interval: DateInterval) -> some View {
     TimelineView(.everyMinute) { context in
       HStack(spacing: 0) {
@@ -530,8 +553,10 @@ struct DayGrid: View {
     .allowsHitTesting(false).accessibilityHidden(true)
   }
 
-  /// An event, by its length or as an all-day chip.
-  private func chip(_ event: CalendarEvent, height: CGFloat? = nil) -> some View {
+  /// An event, by its length or as an all-day chip, with the space around it that takes touches.
+  private func chip(
+    _ event: CalendarEvent, height: CGFloat? = nil, above: CGFloat = 0, below: CGFloat = 0
+  ) -> some View {
     let tint = page.calendar(of: event)?.tint ?? .gray
     let size = height ?? 22 * scale
     return Button {
@@ -553,7 +578,9 @@ struct DayGrid: View {
       .frame(maxWidth: .infinity, minHeight: size, maxHeight: size, alignment: .topLeading)
       .background(tint.opacity(colors.scheme == .light ? 0.16 : 0.3))
       .background(colors.content)
-      .clipShape(.rect(cornerRadius: 3 * scale)).contentShape(.rect)
+      .clipShape(.rect(cornerRadius: 3 * scale))
+      .padding(.top, above).padding(.bottom, below).contentShape(.rect)
+      .padding(.top, -above).padding(.bottom, -below)
     }
     .buttonStyle(.plain)
     .overlay {

@@ -22,7 +22,12 @@ final class SyntheticCalendars: CalendarOperations {
   }
   let state = Mutex(State())
 
-  func connections() async throws -> [CalendarConnection] { state.withLock { $0.connections } }
+  func connections() async throws -> [CalendarConnection] {
+    try state.withLock {
+      if let failure = $0.failures["connections"] { throw failure }
+      return $0.connections
+    }
+  }
 
   func connect(profile: String, renewing: String?, suggesting address: String?) async throws
     -> String
@@ -46,7 +51,8 @@ final class SyntheticCalendars: CalendarOperations {
 
   func select(_ calendars: Set<String>, connection: String) async throws {
     try state.withLock {
-      if let failure = $0.failures["select"] { throw failure }
+      // Refuses one choice.
+      if let failure = $0.failures.removeValue(forKey: "select") { throw failure }
       $0.connections = $0.connections.map {
         $0.id == connection
           ? CalendarConnection(
@@ -267,6 +273,25 @@ final class SyntheticCalendars: CalendarOperations {
     #expect(try await library.refresh(profile: "default", days: days).isEmpty)
     let snapshot = try await library.cached(profile: "default", days: days)
     #expect(snapshot.events.map(\.title) == ["moved"])
+  }
+
+  @Test func aSelectedCalendarThatIsNoLongerListedCanBeUnselected() async throws {
+    let library = library()
+    let id = try await connect(library)
+    try await library.select(["mara@example.invalid", "family"], connection: id)
+    #expect(try await library.refresh(profile: "default", days: days).isEmpty)
+    google.state.withLock {
+      $0.lists[id]?.removeLast()
+      $0.failures["family"] = SessionFailure.unavailable
+    }
+    #expect(try await library.refresh(profile: "default", days: days) == [id])
+    var snapshot = try await library.cached(profile: "default", days: days)
+    #expect(snapshot.sources.first?.calendars?.map(\.name) == ["Mara", "Family"])
+    #expect(snapshot.events.count == 3)
+    try await library.select(["mara@example.invalid"], connection: id)
+    #expect(try await library.refresh(profile: "default", days: days).isEmpty)
+    snapshot = try await library.cached(profile: "default", days: days)
+    #expect(snapshot.sources.first?.calendars?.map(\.name) == ["Mara"])
   }
 
   @Test func twoLibrariesKeepWhatBothRead() async throws {

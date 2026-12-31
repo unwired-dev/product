@@ -26,18 +26,28 @@ public typealias CalendarSignIn =
     var readers = 0
   }
 
+  private struct Edit {
+    let calendar: String
+    let selected: Bool
+
+    func applied(to choice: Set<String>) -> Set<String> {
+      selected ? choice.union([calendar]) : choice.subtracting([calendar])
+    }
+  }
+
   private let library: CalendarLibrary
   private let now: () -> Date
   /// Moves when what this device holds changed, so every window reads it again.
   private(set) var revision = 0
   /// Moves when a connection or its chosen calendars changed. A read from before misses them.
   private(set) var choice = 0
-  /// The accounts whose last read failed, by Mail Profile.
-  private(set) var failed: [String: Set<String>] = [:]
+  /// The accounts whose last read of some days failed, by Mail Profile. Windows show other days.
+  private var failed: [String: [DateInterval: Set<String>]] = [:]
   private var reading: [Read: Running] = [:]
   @ObservationIgnored private var attempts: [Read: Date] = [:]
-  /// Choices that show before they are saved, by connection.
-  private var choices: [String: Set<String>] = [:]
+  /// What each connection's last saved choice was, and the changes that show before they are saved.
+  private var saved: [String: Set<String>] = [:]
+  private var edits: [String: [Edit]] = [:]
   @ObservationIgnored private var saving: Task<Void, Never>?
 
   public init(_ operations: any CalendarOperations, now: @escaping @Sendable () -> Date = { .now })
@@ -51,17 +61,22 @@ public typealias CalendarSignIn =
   /// Mail Profile. What fails is tried again with the next change or launch.
   public func clean() { Task { try? await library.clean() } }
 
-  func isReading(_ profile: String) -> Bool {
-    reading.keys.contains { $0.profile == profile && $0.days != nil }
+  func isReading(_ profile: String, _ days: DateInterval) -> Bool {
+    reading.keys.contains { $0.profile == profile && $0.days == days }
   }
 
-  func snapshot(profile: String, days: DateInterval) async throws -> CalendarSnapshot {
+  func failures(_ profile: String, _ days: DateInterval) -> Set<String> {
+    failed[profile]?[days] ?? []
+  }
+
+  func snapshot(profile: String, days: DateInterval?) async throws -> CalendarSnapshot {
     try await library.cached(profile: profile, days: days)
   }
 
   /// Reads the days again, or only the lists of calendars without days, unless they were asked for a
   /// moment ago. Windows that show the same days share one read.
   func refresh(profile: String, days: DateInterval?, force: Bool = false) async {
+    guard !Task.isCancelled else { return }
     let read = Read(profile: profile, days: days, choice: choice)
     if reading[read] == nil {
       if !force, let last = attempts[read], now().timeIntervalSince(last) < Self.lifetime { return }
@@ -70,7 +85,9 @@ public typealias CalendarSignIn =
           let failures = try? await library.refresh(profile: profile, days: days)
           // Nobody waits for it, and another read may have taken its place.
           guard !Task.isCancelled else { return }
-          if let failures, days != nil { failed[profile] = failures }
+          if let failures, let days, read.choice == choice {
+            failed[profile, default: [:]][days] = failures.isEmpty ? nil : failures
+          }
           attempts[read] = now()
           reading[read] = nil
           revision += 1
@@ -115,29 +132,29 @@ public typealias CalendarSignIn =
   }
 
   func selection(_ connection: CalendarConnection) -> Set<String> {
-    choices[connection.id] ?? connection.selected
+    edits[connection.id, default: []].reduce(saved[connection.id] ?? connection.selected) {
+      $1.applied(to: $0)
+    }
   }
 
-  /// Shows the choice at once and then saves it. A choice that cannot be saved is undone.
+  /// Shows the change at once and then saves it. A change that cannot be saved is undone alone.
   func select(
     _ calendar: PersonalCalendar.ID, _ selected: Bool, in connection: CalendarConnection,
     refused: @escaping () -> Void
   ) {
-    var choice = selection(connection)
-    if selected {
-      choice.insert(calendar.calendar)
-    } else {
-      choice.remove(calendar.calendar)
-    }
-    choices[connection.id] = choice
+    let id = connection.id, edit = Edit(calendar: calendar.calendar, selected: selected)
+    edits[id, default: []].append(edit)
     let previous = saving
     saving = Task {
       await previous?.value
+      let choice = edit.applied(to: saved[id] ?? connection.selected)
       do {
-        try await library.select(choice, connection: connection.id)
+        try await library.select(choice, connection: id)
+        saved[id] = choice
+        edits[id]?.removeFirst()
         chosen()
       } catch {
-        choices[connection.id] = nil
+        edits[id]?.removeFirst()
         refused()
         revision += 1
       }
@@ -236,7 +253,11 @@ public typealias CalendarSignIn =
 
   var day: CalendarDate
   private(set) var snapshot: CalendarSnapshot?
+  /// The week that the snapshot is of. Another week can be on screen before its own arrives.
+  private var held: DateInterval?
   private var unreadable = false
+  /// The read that the person asked for.
+  @ObservationIgnored private var asked: Task<Void, Never>?
   /// The event whose details are open.
   var open: CalendarEvent.ID?
   var request: CalendarRequest?
@@ -319,15 +340,26 @@ public typealias CalendarSignIn =
 
   // MARK: Reading
 
-  /// Shows what this device holds and reads it again while the window shows it.
+  /// Shows what this device holds and reads it again while the window shows it. A read that the
+  /// person asked for ends with it.
   func observe() async {
+    await withTaskCancellationHandler {
+      await follow()
+    } onCancel: {
+      Task { @MainActor [weak self] in self?.asked?.cancel() }
+    }
+  }
+
+  private func follow() async {
     let days = week(of: day)
     await load(days)
     while !Task.isCancelled {
       // Moving quickly through the weeks asks Google only for the last one.
       do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
       if snapshot?.sources.isEmpty == false {
-        await calendars.refresh(profile: profile, days: showsEvents ? days : nil)
+        // Days that were read a moment ago can have made room for others since.
+        await calendars.refresh(
+          profile: profile, days: showsEvents ? days : nil, force: waiting != nil)
         guard !Task.isCancelled else { return }
         await load(days)
       }
@@ -340,18 +372,32 @@ public typealias CalendarSignIn =
 
   private func load(_ days: DateInterval) async {
     do {
-      let value = try await calendars.snapshot(profile: profile, days: days)
+      let value = try await calendars.snapshot(
+        profile: profile, days: showsEvents ? days : nil)
       guard !Task.isCancelled, days == week(of: day) else { return }
       snapshot = value
+      held = days
       unreadable = false
       if let open, !value.events.contains(where: { $0.id == open }) { self.open = nil }
     } catch {
       guard !Task.isCancelled, !(error is CancellationError) else { return }
-      unreadable = snapshot == nil
+      unreadable = shown == nil
     }
   }
 
+  /// Reads the days again now, for as long as the window shows them.
   func refresh() async {
+    asked?.cancel()
+    let task = Task { await read() }
+    asked = task
+    await withTaskCancellationHandler {
+      await task.value
+    } onCancel: {
+      task.cancel()
+    }
+  }
+
+  private func read() async {
     let days = week(of: day)
     if snapshot == nil { await load(days) }
     await calendars.refresh(profile: profile, days: showsEvents ? days : nil, force: true)
@@ -361,6 +407,9 @@ public typealias CalendarSignIn =
   // MARK: Content
 
   public var sources: [CalendarSnapshot.Source] { snapshot?.sources ?? [] }
+
+  /// What this device holds of the week on screen. Nil until it was looked up.
+  private var shown: CalendarSnapshot? { held == week(of: day) ? snapshot : nil }
 
   var content: Content {
     guard snapshot != nil else { return unreadable ? .unreadable : .loading }
@@ -387,20 +436,26 @@ public typealias CalendarSignIn =
 
   /// The accounts with a chosen calendar whose events for these days are not on this device.
   private var incomplete: [CalendarConnection] {
-    let missing = Set((snapshot?.missing ?? []).filter(isSelected).map(\.connection))
+    let missing = Set((shown?.missing ?? []).filter(isSelected).map(\.connection))
     return sources.map(\.connection).filter { missing.contains($0.id) }
   }
-  var isIncomplete: Bool { !incomplete.isEmpty }
+  var isIncomplete: Bool { shown == nil ? unreadable : !incomplete.isEmpty }
   /// What a day without events says. Only a day that was read is free.
-  var emptyDay: String { catalog.text(isIncomplete ? "calendar.notLoaded" : "calendar.noEvents") }
+  var emptyDay: String {
+    catalog.text(shown == nil || isIncomplete ? "calendar.notLoaded" : "calendar.noEvents")
+  }
+
+  private var failures: Set<String> { calendars.failures(profile, week(of: day)) }
+  var isReading: Bool { calendars.isReading(profile, week(of: day)) }
+
+  /// An account whose events for these days are missing without a failure that explains it.
+  private var waiting: CalendarConnection? {
+    incomplete.first { !$0.needsSignIn && !failures.contains($0.id) }
+  }
 
   /// Names an account whose first read of these days still runs.
   var loading: String? {
-    guard calendars.isReading(profile),
-      let waiting = incomplete.first(where: {
-        !$0.needsSignIn && calendars.failed[profile]?.contains($0.id) != true
-      })
-    else { return nil }
+    guard isReading, let waiting else { return nil }
     return catalog.text(
       "calendar.loading", values: ["address": catalog.source(waiting.address)])
   }
@@ -409,17 +464,16 @@ public typealias CalendarSignIn =
     sources.compactMap { source in
       let connection = source.connection
       let refused = connection.needsSignIn
-      guard refused || calendars.failed[profile]?.contains(connection.id) == true else {
-        return nil
-      }
+      guard refused || failures.contains(connection.id) else { return nil }
+      let updated = shown == nil ? nil : source.updated
       let missing = incomplete.contains { $0.id == connection.id }
       var detail = [String]()
-      if let updated = source.updated {
+      if let updated {
         detail.append(catalog.text("calendar.showing", values: ["time": time(updated)]))
       }
       if missing {
         detail.append(
-          catalog.text(source.updated == nil ? "calendar.notLoaded" : "calendar.partly"))
+          catalog.text(updated == nil ? "calendar.notLoaded" : "calendar.partly"))
       }
       return Notice(
         connection: connection,
@@ -440,7 +494,7 @@ public typealias CalendarSignIn =
 
   /// When the events shown were read, for the account that waited longest.
   func freshness(now: Date) -> String? {
-    snapshot?.updated.map { catalog.updated($0, now: now) }
+    shown?.updated.map { catalog.updated($0, now: now) }
   }
 
   // MARK: Actions
