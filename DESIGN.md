@@ -1706,7 +1706,8 @@ app follows under the issue named:
   Light, `#FFFFFF` Dark, where the frames draw label at 85%) and draws its own
   Liquid Glass, with a capsule about 100pt wide where the frames draw 88pt
   (#3926). The Swift client draws the Previous and Next capsule itself, 88 × 44pt with
-  `text/primary` chevrons, as the frames do (#4888).
+  `text/primary` chevrons, as the frames do (#4888). Its two 44pt touch targets have an 8pt dead
+  zone between them, so Previous's target starts 8pt before the capsule.
 - **Slash Command Menu:** iPad and iPhone show its Basic Blocks (#2656) and
   the Insert group's Attach File… and Insert Image… (#2668), then the writing
   tools that apply, with the format bar's symbols (#2687), among them Translate
