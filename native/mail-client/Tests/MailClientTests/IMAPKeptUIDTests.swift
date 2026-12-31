@@ -757,7 +757,9 @@ extension InboxModel {
   }
 
   @Test func reconnectsDoNotRepeatTheReadOfABatch() async throws {
-    let (server, worker) = try await synchronized(["INBOX": [1, 4, 5], "Archive": [2]])
+    let (server, worker) = try await synchronized([
+      "INBOX": [1, 4, 5], "Archive": [2], "Spam": [6],
+    ])
     let inbox = try await worker.open(profile: "personal")
     let rows = try await worker.saved(.inboxes, in: inbox, query: nil, pins: [], pages: 1).rows
     let moved = [4, 5].compactMap { uid in rows.first { $0.source.imap?.uid == uid }?.source }
@@ -772,6 +774,8 @@ extension InboxModel {
     let cancelled = Task { try await worker.reconnect() }
     cancelled.cancel()
     _ = await cancelled.result
+    // Mail from another connection, in another folder.
+    await worker.received(in: ["Spam"])
     try await Task.sleep(for: .milliseconds(200))
     #expect(await server.opened == ["INBOX"])
 
@@ -788,9 +792,52 @@ extension InboxModel {
     try await Task.sleep(for: .milliseconds(200))
     lookup.open()
     try await reading.value
-    try await waitUntil { await worker.reads.joinable["Archive"] == nil }
+    try await waitUntil {
+      let line = await worker.reads.joinable
+      return line["Archive"] == nil && line["Spam"] == nil
+    }
     #expect(try await worker.uids(.unified(.archive), in: inbox) == [2, 4, 5])
-    #expect(await server.opened == ["INBOX", "Archive"])
+    #expect(await server.opened.sorted() == ["Archive", "INBOX", "Spam"])
+  }
+
+  @Test func anOpeningThatIsCancelledLeavesTheReadOfAMove() async throws {
+    let (server, worker) = try await synchronized(
+      ["INBOX": [1, 4, 5], "Archive": [2], "Trash": [3]])
+    let inbox = try await worker.open(profile: "personal")
+    for (uid, action) in [(UInt32(4), GmailAction.archive), (5, .trash)] {
+      let row = try #require(
+        try await worker.saved(.inboxes, in: inbox, query: nil, pins: [], pages: 1).rows
+          .first { $0.source.imap?.uid == uid })
+      try await worker.organize(action, row.source, in: inbox)
+    }
+    let move = Gate(), read = Gate()
+    defer { for gate in [move, read] { gate.open() } }
+    await server.hold(move, moving: 5)
+    let queue = Task { try await worker.reconnect() }
+    await move.entered()
+    await server.hold(read, of: "Archive")
+    let opening = Task { try await worker.openView(.unified(.archive), in: inbox) }
+    await read.entered()
+    move.open()
+    try await queue.value
+    await server.hold(nil)
+    opening.cancel()
+    _ = await opening.result
+    try await waitUntil { (try? await worker.uids(.unified(.archive), in: inbox)) == [2, 4] }
+  }
+
+  @Test func anOpenListKeepsItsMailWhileOtherFoldersAreRead() async throws {
+    let others = (1...9).map { "Folder \($0)" }
+    let (server, worker) = try await synchronized(
+      ["INBOX": [1, 4], "Archive": []].merging(others.map { ($0, []) }) { $1 })
+    await server.move(4, from: "INBOX", to: "Archive")
+    let archive = try await worker.open(profile: "personal")
+    let window = try await worker.open(profile: "personal")
+    try await worker.openView(.unified(.archive), in: archive)
+    for folder in others {
+      try await worker.openView(.folder(connection: worker.scope.connection.id, name: folder), in: window)
+      #expect(try await worker.uids(.unified(.archive), in: archive) == [4])
+    }
   }
 
   // The server does not name the new UIDs, so nothing but the pass that failed knows of the mail.

@@ -117,6 +117,8 @@ public actor MailboxWorker {
   private var failedRetries = Set<UUID>()
   // The IMAP head whose provider change is being sent. Its saved attempt is not a stopped change.
   private var sending: String?
+  // The queue has its turn. No destination is read before it stops.
+  private var draining = false
   // Folders that this app moved mail into since they were last read.
   private var movedInto = Set<String>()
   // Those whose read has not begun.
@@ -1339,7 +1341,21 @@ public actor MailboxWorker {
     do { try check(state) } catch let withdrawn as Withdrawn { throw withdrawn } catch {}
   }
 
-  func dispatch(_ recovery: (UUID, Recovery)?, transfers: Bool = true) async throws {
+  /// One turn of the queue.
+  func drain(_ recovery: (UUID, Recovery)?) async throws {
+    draining = true
+    defer {
+      draining = false
+      readMovedInto()
+    }
+    do { return try await dispatch(recovery) } catch is Withdrawn {}
+    // The rest of the queue is still to send. The moves to other connections had their attempt.
+    while true {
+      do { return try await dispatch(nil, transfers: false) } catch is Withdrawn {}
+    }
+  }
+
+  private func dispatch(_ recovery: (UUID, Recovery)?, transfers: Bool = true) async throws {
     var recovery = recovery
     if let (id, action) = recovery {
       let (base, state) = try await readAgain()
@@ -1653,6 +1669,14 @@ public actor MailboxWorker {
     categorizeSoon()
   }
 
+  private func shownFolders(_ imap: IMAPReader, _ state: IMAPState) -> Set<String> {
+    let saved = state.snapshot()
+    let open = shownViews.values.map {
+      saved.route($0, roles: [], choices: imap.transport.imapChoices)
+    }
+    return Set(open.filter { $0.count == 1 }.joined())
+  }
+
   func timestamp() -> String {
     Date(timeIntervalSince1970: Double(now()) / 1000).ISO8601Format(
       .init(includingFractionalSeconds: true))
@@ -1666,10 +1690,7 @@ public actor MailboxWorker {
       let state = try await synchronizeIMAP(imap, folder: "INBOX", started: started)
       // History lists new mail below the newest messages of a folder, where an open list misses it.
       // The list of folders above can be the first, or give a role to another folder.
-      let open = shownViews.values.map {
-        state.snapshot().route($0, roles: [], choices: imap.transport.imapChoices)
-      }
-      for folder in Set(open.filter { $0.count == 1 }.joined()).sorted() where folder != "INBOX" {
+      for folder in shownFolders(imap, state).sorted() where folder != "INBOX" {
         try await readFolder(imap, folder)
       }
       return
@@ -2610,7 +2631,11 @@ extension MailboxWorker {
       categorizeSoon()
       if historyDue.contains(folder) { readHistory(of: folder) }
     } catch {
-      if moved { movedInto.insert(folder) }
+      if moved {
+        movedInto.insert(folder)
+        // Its caller left, but the move still has to show.
+        if Task.isCancelled { readMovedInto() }
+      }
       if error as? MailboxFailure == .authorizationRequired { await needsAuthorization() }
       guard error is IMAPFailure || error as? MailboxFailure == .unavailable else { throw error }
       failedFolders.insert(folder)
@@ -2654,8 +2679,8 @@ extension MailboxWorker {
 
   /// Lists moved mail where it went. Neither the queue nor the next change waits for it, and its
   /// failure is not one of the move. It retries on reconnect without replaying the move.
-  func readMovedInto() {
-    guard let imap else { return }
+  private func readMovedInto() {
+    guard let imap, !draining else { return }
     for folder in movedInto where awaitingRead.insert(folder).inserted {
       Task {
         do {
@@ -2708,7 +2733,7 @@ extension MailboxWorker {
         let (base, state) = try await read()
         guard let current = state.imap, !base.cacheOnly else { throw MailboxFailure.unavailable }
         var (next, arrivals, changes) = try await imap.synchronize(
-          current, folder: folder, started: started)
+          current, folder: folder, started: started, shown: shownFolders(imap, current))
         var files: [String: String]?
         if let store = mailbox as? any GmailHistoryStore {
           // Even without new files, this commit deletes those of a folder that is gone.

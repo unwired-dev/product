@@ -150,7 +150,8 @@ struct IMAPReader: Sendable {
   }
 
   // Without a folder, only the list of folders. A list that lacks the Inbox is not trusted.
-  func synchronize(_ original: IMAPState, folder: String?, started: String)
+  // `shown` names the folders that windows list. The saved messages of others are dropped first.
+  func synchronize(_ original: IMAPState, folder: String?, started: String, shown: Set<String>)
     async throws -> (IMAPState, [InboxMessage], [UInt32: IMAPState.Revision])
   {
     try await session { session in
@@ -302,7 +303,12 @@ struct IMAPReader: Sendable {
       state.mailboxes.insert(
         .init(name: folder, cache: cache),
         at: folder == "INBOX" || state.mailboxes.first?.name != "INBOX" ? 0 : 1)
-      if state.mailboxes.count > 9 { state.mailboxes.removeLast() }
+      if state.mailboxes.count > 9 {
+        let hidden = state.mailboxes.lastIndex {
+          !["INBOX", folder].contains($0.name) && !shown.contains($0.name)
+        }
+        state.mailboxes.remove(at: hidden ?? state.mailboxes.count - 1)
+      }
       guard folder == "INBOX", let previous, previous.uidValidity == cache.uidValidity,
         previous.uidNext > 0, let since = previous.synchronizedAt
       else { return (state, [], changes) }
