@@ -620,19 +620,30 @@ extension InterfaceCatalog {
   }
 }
 
-extension CGRect {
-  /// The rectangle made `reach` tall where the others beside or around it leave space, equally above
-  /// and below or toward the free side. A day's hours end it as well.
-  nonisolated func extended(to reach: CGFloat, among others: [CGRect], within height: CGFloat)
-    -> CGRect
-  {
-    let near = others.filter { $0.minX < maxX && $0.maxX > minX }
-    let above = max(0, minY - (near.map(\.maxY).filter { $0 <= minY }.max() ?? 0))
-    let below = max(0, (near.map(\.minY).filter { $0 >= maxY }.min() ?? height) - maxY)
-    let missing = max(0, reach - self.height)
-    let down = min(below, max(missing / 2, missing - above))
-    let up = min(above, missing - down)
-    return CGRect(x: minX, y: minY - up, width: width, height: self.height + up + down)
+extension [CGRect] {
+  /// Each rectangle, from the top one down, made `reach` tall where the others and the day's hours
+  /// leave space. No two share any of it, and each stays centered where it can.
+  nonisolated func extended(to reach: CGFloat, within height: CGFloat) -> [CGRect] {
+    var targets = self
+    func free(_ index: Int) -> (above: CGFloat, below: CGFloat) {
+      let box = targets[index]
+      let near = targets.filter { $0.minX < box.maxX && $0.maxX > box.minX }
+      let above = near.filter { $0.midY < box.midY }.map(\.maxY).max() ?? 0
+      let below = near.filter { $0.midY > box.midY }.map(\.minY).min() ?? height
+      return (Swift.max(0, box.minY - above), Swift.max(0, below - box.maxY))
+    }
+    // Upward first leaves the most space to those below, which then let each move back down.
+    for index in indices {
+      let space = free(index), missing = Swift.max(0, reach - self[index].height)
+      let up = Swift.min(space.above, missing)
+      targets[index].origin.y -= up
+      targets[index].size.height += up + Swift.min(space.below, missing - up)
+    }
+    for index in indices.reversed() {
+      let shift = self[index].midY - targets[index].midY
+      targets[index].origin.y += Swift.max(0, Swift.min(shift, free(index).below))
+    }
+    return targets
   }
 }
 

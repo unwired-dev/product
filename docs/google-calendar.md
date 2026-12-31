@@ -68,7 +68,9 @@ also takes touches from the free space around it, and the small month keeps the
 37pt days of its frame. Settings › Calendar connects,
 selects and disconnects calendars for every Mail Profile.
 
-[#1745](https://github.com/unwired-dev/product/issues/1745) owns the week view,
+[#1745](https://github.com/unwired-dev/product/issues/1745) owns the Mac week view,
+[#1746](https://github.com/unwired-dev/product/issues/1746) the multi-day and month views on
+iPhone and iPad,
 [#1749](https://github.com/unwired-dev/product/issues/1749) creating events, and
 [#1754](https://github.com/unwired-dev/product/issues/1754) the display settings.
 
@@ -77,5 +79,6 @@ selects and disconnects calendars for every Mail Profile.
 The pilot's fixture answers like Google and contacts no server. Launch it with
 `-CalendarFixture` and `connected`, `unconnected`, `expired` or `offline`. It does
 not show that Google accepts the scopes. Check that with a
-[test account](gmail-provider-test-tenant.md) and the testing project. Those
-grants expire after seven days.
+[test account](gmail-provider-test-tenant.md) and the testing project, which needs
+the Google Calendar API enabled beside the scopes. Those grants expire after seven
+days.

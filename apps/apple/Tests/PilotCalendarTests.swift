@@ -93,7 +93,7 @@ final class PilotCalendarTests: XCTestCase {
     // The switch is at the row's end.
     family.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
     if UIDevice.current.userInterfaceIdiom == .pad {
-      app.buttons["Swipes"].firstMatch.tap()
+      app.buttons["Reading"].firstMatch.tap()
     } else {
       app.navigationBars.buttons.firstMatch.tap()
     }
@@ -141,16 +141,13 @@ final class PilotCalendarTests: XCTestCase {
     return app
   }
 
-  /// Light and Dark, for the comparison with the frames.
+  /// For the comparison with the frames.
   @MainActor private func capture(_ name: String) {
-    for (appearance, suffix) in [(XCUIDevice.Appearance.dark, "dark"), (.light, "light")] {
-      XCUIDevice.shared.appearance = appearance
-      // Sheets, popovers and the new colors settle.
-      Thread.sleep(forTimeInterval: 1)
-      let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-      attachment.name = "\(name)-\(suffix)"
-      attachment.lifetime = .keepAlways
-      add(attachment)
-    }
+    // Sheets and popovers settle.
+    Thread.sleep(forTimeInterval: 1)
+    let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    attachment.name = name
+    attachment.lifetime = .keepAlways
+    add(attachment)
   }
 }

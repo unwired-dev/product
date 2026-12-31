@@ -290,18 +290,21 @@ extension CalendarConnection {
   }
 
   @Test func aShortEventReachesTowardFreeSpace() {
-    let short = CGRect(x: 0, y: 100, width: 50, height: 16)
-    let next = CGRect(x: 0, y: 117, width: 50, height: 60)
-    let beside = CGRect(x: 60, y: 90, width: 50, height: 60)
-    func reach(_ box: CGRect, _ others: [CGRect]) -> ClosedRange<CGFloat> {
-      let box = box.extended(to: 44, among: others, within: 1_000)
-      return box.minY...box.maxY
+    func box(_ y: CGFloat, _ height: CGFloat, x: CGFloat = 0) -> CGRect {
+      CGRect(x: x, y: y, width: 50, height: height)
     }
-    #expect(reach(short, [short, beside]) == 86...130)
-    #expect(reach(short, [short, next, beside]) == 73...117)
-    #expect(reach(CGRect(x: 0, y: 1, width: 50, height: 16), []) == 0...44)
-    let previous = CGRect(x: 0, y: 40, width: 50, height: 59)
-    #expect(reach(short, [previous, short, next]) == 99...117)
+    func reach(_ boxes: CGRect...) -> [ClosedRange<CGFloat>] {
+      boxes.extended(to: 44, within: 1_000).map { $0.minY...$0.maxY }
+    }
+    let beside = box(90, 60, x: 60)
+    #expect(reach(beside, box(100, 16)) == [90...150, 86...130])
+    #expect(reach(beside, box(100, 16), box(117, 60)) == [90...150, 73...117, 117...177])
+    #expect(reach(box(1, 16)) == [0...44])
+    #expect(reach(box(40, 59), box(100, 16), box(117, 60)) == [40...99, 99...117, 117...177])
+    // Two short events share the space between them once, and take the rest from their free sides.
+    #expect(reach(box(100, 16), box(123, 16)) == [72...116, 116...160])
+    #expect(reach(box(100, 16), box(123, 16), box(140, 60)) == [72...116, 116...140, 140...200])
+    #expect(reach(box(40, 60), box(100, 16), box(130, 16)) == [40...100, 100...130, 130...174])
   }
 
   @Test func overlappingEventsShareTheWidth() {

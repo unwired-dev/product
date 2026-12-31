@@ -109,7 +109,8 @@
   // SwiftUI exposes the arrow edge but cannot hide the arrow. As in the Expo popover,
   // UIKit centers an arrowless presentation on its source rect beside the toolbar.
   struct ArrowlessPopover: UIViewControllerRepresentable {
-    let above: Bool
+    /// Nil takes the side of the source with more room in the window.
+    let above: Bool?
     var gap: CGFloat = 13
     var reader: UIView?
     func makeUIViewController(context: Context) -> PlacementController {
@@ -128,7 +129,7 @@
     final class PlacementController: UIViewController {
       var gap: CGFloat = 13
       weak var reader: UIView?
-      var above = true {
+      var above: Bool? = true {
         didSet {
           guard above != oldValue, let popover = parent?.popoverPresentationController else {
             return
@@ -187,6 +188,9 @@
         }
         let height = popover.presentedViewController.preferredContentSize.height
         guard !anchor.isNull, height > 0 else { return }
+        let source = popover.sourceView
+        let middle = source?.convert(anchor, to: nil).midY ?? 0
+        let above = above ?? (middle > (source?.window?.bounds.midY ?? 0))
         let rect = CGRect(
           x: anchor.minX, y: above ? anchor.minY - gap - height : anchor.maxY + gap,
           width: anchor.width, height: height)

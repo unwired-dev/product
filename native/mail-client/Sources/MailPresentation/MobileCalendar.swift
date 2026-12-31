@@ -50,7 +50,7 @@
     private var agenda: some View {
       ScrollView {
         LazyVStack(alignment: .leading, spacing: 0) {
-          CalendarNotices(page: page)
+          CalendarNotices(page: page).padding(.top, MailSpacing.s)
           if let loading = page.loading {
             Text(loading).font(.footnote).foregroundStyle(colors.secondary)
               .padding(.vertical, MailSpacing.s)
@@ -259,7 +259,9 @@
               .labelStyle(.iconOnly).frame(width: 46, height: 44).contentShape(.capsule)
           }
           .glassEffect(.regular.interactive(), in: .capsule)
-          .popover(isPresented: $choosing) { calendars }
+          .popover(isPresented: $choosing) {
+            calendars.background { ArrowlessPopover(above: false, gap: 10) }
+          }
           Text(page.monthTitle).font(.headline).lineLimit(1).accessibilityAddTraits(.isHeader)
           Spacer(minLength: 0)
           HStack(spacing: 0) { DayStep(page: page) }
@@ -297,8 +299,9 @@
 
     private struct StepLabel: LabelStyle {
       func makeBody(configuration: Configuration) -> some View {
-        configuration.icon.font(.subheadline.weight(.semibold)).frame(width: 44, height: 44)
-          .contentShape(.rect)
+        // A bare icon would leave VoiceOver without the button's name.
+        Label(configuration).labelStyle(.iconOnly).font(.subheadline.weight(.semibold))
+          .frame(width: 44, height: 44).contentShape(.rect)
       }
     }
   }

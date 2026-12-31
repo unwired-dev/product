@@ -237,7 +237,8 @@ struct CalendarGrant: Codable {
         + (query.isEmpty ? "" : "?" + query.joined(separator: "&")))!
   }
 
-  // Only a refused token or a missing permission needs a sign-in; any other answer can be retried.
+  // Only a refused token or a missing permission needs a sign-in. A usage limit or Google's own
+  // failure passes like a lost connection; any other answer does not.
   private static func failure(_ status: Int, _ data: Data) -> any Error {
     struct Answer: Decodable {
       struct Failure: Decodable {
@@ -248,8 +249,11 @@ struct CalendarGrant: Codable {
     }
     let reasons = (try? JSONDecoder().decode(Answer.self, from: data))?.error.errors ?? []
     let refused = reasons.contains { $0.reason == "insufficientPermissions" }
-    return status == 401 || (status == 403 && refused)
-      ? Failure.authorizationRequired : URLError(.cannotConnectToHost)
+    if status == 401 || (status == 403 && refused) { return Failure.authorizationRequired }
+    let passing =
+      status == 429 || status >= 500
+      || (status == 403 && GmailTransport.usageLimited(data))
+    return passing ? URLError(.cannotConnectToHost) : RegistrationError.unavailable
   }
 }
 

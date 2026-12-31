@@ -462,14 +462,14 @@ struct DayGrid: View {
 
   private func header(_ allDay: [CalendarEvent]) -> some View {
     VStack(spacing: MailSpacing.s) {
-      HStack(spacing: MailSpacing.s) {
+      HStack(spacing: 4 * scale) {
         Text(page.format(page.day) { $0.weekday(.abbreviated) }).foregroundStyle(colors.secondary)
         let today = page.day == page.today
         Text(page.format(page.day) { $0.day() }).fontWeight(.semibold)
           .foregroundStyle(today ? colors.accentOnFill : colors.primary)
+          .frame(width: 24 * scale)
           .background {
-            DayMark(selected: today, today: today, colors: colors)
-              .frame(width: 24 * scale, height: 24 * scale)
+            DayMark(selected: today, today: today, colors: colors).frame(height: 24 * scale)
           }
       }
       .font(scale == 1 ? .subheadline : .footnote)
@@ -516,9 +516,10 @@ struct DayGrid: View {
         }
       }
       // A short event also takes touches from the free space around it.
-      ForEach(blocks.filter { box($0).height < touch }) { block in
-        let box = box(block).extended(
-          to: touch, among: blocks.map(box), within: interval.duration / 3600 * hour)
+      let boxes = blocks.map(box)
+      let targets = boxes.extended(to: touch, within: interval.duration / 3600 * hour)
+      ForEach(blocks.indices.filter { boxes[$0].height < touch }, id: \.self) { index in
+        let block = blocks[index], box = targets[index]
         Color.clear.contentShape(.rect).frame(width: box.width, height: box.height)
           .onTapGesture { page.open = block.event.id }
           .offset(x: box.minX, y: box.minY).accessibilityHidden(true)
@@ -605,8 +606,13 @@ struct DayGrid: View {
       isPresented: Binding(
         get: { page.open == event.id }, set: { if !$0, page.open == event.id { page.open = nil } })
     ) {
-      EventDetails(page: page, event: event, scale: scale)
-        .padding(MailSpacing.l).frame(width: 360)
+      EventDetails(page: page, event: event).padding(.horizontal, MailSpacing.l)
+        #if os(macOS)
+          .padding(.vertical, 14).frame(width: 300)
+        #else
+          .padding(.vertical, MailSpacing.m).frame(width: 360)
+          .background { ArrowlessPopover(above: nil, gap: MailSpacing.s) }
+        #endif
     }
   }
 }
@@ -615,57 +621,70 @@ struct DayGrid: View {
 struct EventDetails: View {
   let page: CalendarPage
   let event: CalendarEvent
-  var scale: CGFloat = 1
   /// iPhone's sheet names the event in its own title.
   var titled = true
   @Environment(\.colorScheme) private var scheme
+  #if os(macOS)
+    private let strong = Font.title3.weight(.semibold), line = Font.subheadline
+    private let small = Font.subheadline, note = Font.caption.weight(.medium)
+    private let spacing: CGFloat = 6, above: CGFloat = 3, below: CGFloat = 3
+  #else
+    private let strong = Font.headline, line = Font.subheadline
+    private let small = Font.footnote, note = Font.footnote
+    private let spacing = MailSpacing.m, above: CGFloat = 0, below = MailSpacing.m
+  #endif
 
   var body: some View {
     let colors = MailColors(scheme: scheme)
-    #if os(macOS)
-      let strong = Font.title3.weight(.semibold), line = Font.subheadline, note = Font.caption
-    #else
-      let strong = Font.headline, line = Font.subheadline, note = Font.footnote
-    #endif
-    VStack(alignment: .leading, spacing: MailSpacing.m) {
+    VStack(alignment: .leading, spacing: spacing) {
       if titled {
         Text(page.title(event)).font(strong).accessibilityAddTraits(.isHeader)
       }
-      Text(page.when(event)).font(titled ? line : .body)
+      Text(page.when(event)).font(titled ? small : .body)
         .foregroundStyle(titled ? colors.secondary : colors.primary)
       if let place = event.location, !place.isEmpty {
-        Text(place).font(line).foregroundStyle(colors.secondary).textSelection(.enabled)
+        Text(place).font(titled ? small : line).foregroundStyle(colors.secondary)
+          .textSelection(.enabled)
       }
-      if let calendar = page.calendar(of: event) {
-        let dot = titled ? 10 * scale : 12
-        HStack(spacing: titled ? MailSpacing.s : MailSpacing.m) {
-          Circle().fill(calendar.tint).frame(width: dot, height: dot)
-            .accessibilityHidden(true)
-          VStack(alignment: .leading, spacing: 2) {
-            Text(calendar.name).font(titled ? line : .body)
-            Text(page.catalog.source(calendar.account)).font(titled ? line : .subheadline)
-              .foregroundStyle(colors.secondary)
-          }
-        }
-        .accessibilityElement(children: .combine)
-        .padding(.horizontal, titled ? 0 : MailSpacing.l)
-        .padding(.vertical, titled ? 0 : MailSpacing.m)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(titled ? .clear : colors.quiet, in: .rect(cornerRadius: MailRadius.window))
-      }
+      if let calendar = page.calendar(of: event) { source(calendar, colors) }
       let attendees = page.attendees(event)
       if !attendees.isEmpty {
         if titled { colors.separator.frame(height: 1) }
         VStack(alignment: .leading, spacing: 0) {
           Text(page.catalog.text("calendar.attendees")).font(note).foregroundStyle(colors.secondary)
-            .accessibilityAddTraits(.isHeader)
-            .padding(.bottom, titled ? MailSpacing.xs : MailSpacing.m)
+            .accessibilityAddTraits(.isHeader).padding(.bottom, below)
           ForEach(attendees.enumerated(), id: \.offset) { Text($1).font(line) }
         }
+        .padding(.top, above)
       }
     }
     .foregroundStyle(colors.primary).fixedSize(horizontal: false, vertical: true)
     .frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  @ViewBuilder private func source(_ calendar: PersonalCalendar, _ colors: MailColors) -> some View
+  {
+    #if os(macOS)
+      HStack(spacing: 6) {
+        Circle().fill(calendar.tint).frame(width: 10, height: 10).accessibilityHidden(true)
+        Text(calendar.name + " · " + calendar.account).font(line)
+      }
+      .padding(.top, 5).padding(.bottom, 9)
+    #else
+      HStack(spacing: MailSpacing.m) {
+        Circle().fill(calendar.tint).frame(width: 12, height: 12).accessibilityHidden(true)
+        VStack(alignment: .leading, spacing: titled ? 0 : 2) {
+          Text(calendar.name).font(titled ? line : .body)
+          Text(page.catalog.source(calendar.account)).font(titled ? small : line)
+            .foregroundStyle(colors.secondary)
+        }
+      }
+      .accessibilityElement(children: .combine)
+      .padding(.horizontal, titled ? 0 : MailSpacing.l)
+      .padding(.vertical, titled ? MailSpacing.xs : MailSpacing.m)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .background(titled ? .clear : colors.quiet, in: .rect(cornerRadius: MailRadius.window))
+    #endif
   }
 }
 

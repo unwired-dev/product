@@ -46,9 +46,11 @@
 
     private var colors: MailColors { MailColors(scheme: scheme) }
     #if os(macOS)
-      private let height: CGFloat = 40
+      private let height: CGFloat = 40, rowHeight: CGFloat = 52, icon: CGFloat = 16
     #else
       private var height: CGFloat { regular ? 46 : 52 }
+      private var rowHeight: CGFloat { regular ? 61 : 68 }
+      private var icon: CGFloat { regular ? 20 : 24 }
     #endif
 
     var body: some View {
@@ -97,7 +99,7 @@
           set: { page.select(calendar.id, $0, in: connection) })
       ) {
         HStack(spacing: MailSpacing.m) {
-          Image(systemName: "calendar").foregroundStyle(colors.ink).frame(width: 20)
+          Image(systemName: "calendar").foregroundStyle(colors.ink).frame(width: icon)
             .accessibilityHidden(true)
           VStack(alignment: .leading, spacing: 2) {
             Text(calendar.name)
@@ -112,7 +114,7 @@
         }
       }
       .toggleStyle(.switch).tint(colors.accent)
-      .padding(.vertical, MailSpacing.s).frame(minHeight: height + 12)
+      .padding(.vertical, MailSpacing.s).frame(minHeight: rowHeight)
     }
 
     private func action(_ title: String, color: Color, run: @escaping () -> Void) -> some View {

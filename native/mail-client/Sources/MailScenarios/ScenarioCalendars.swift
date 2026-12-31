@@ -13,7 +13,7 @@ public actor ScenarioCalendars: CalendarOperations {
   private let profile: String
   private var grants: [CalendarConnection]
   private var document: StoredPreferences = (0, nil)
-  private var reads = 0
+  private var renewed = false
 
   /// The state comes from the launch argument `-CalendarFixture`.
   public init(profile: String) {
@@ -42,6 +42,7 @@ public actor ScenarioCalendars: CalendarOperations {
 
   public func connect(profile: String, renewing: String?, suggesting address: String?) -> String {
     let id = renewing ?? "google-" + profile
+    renewed = true
     let old = grants.first { $0.id == id }
     grants.removeAll { $0.id == id }
     grants.append(
@@ -60,7 +61,7 @@ public actor ScenarioCalendars: CalendarOperations {
   }
 
   public func calendars(_ connection: String, page: String?) throws -> Data {
-    try answer(connection)
+    try answer()
     return Data(
       ##"""
       {"items":[{"id":"mara","summary":"Mara Novak","backgroundColor":"#007aff"},
@@ -70,14 +71,11 @@ public actor ScenarioCalendars: CalendarOperations {
   }
 
   /// The first read succeeds, so that a failure has older events to show.
-  private func answer(_ connection: String) throws {
-    guard document.document != nil, let grant = grants.first(where: { $0.id == connection }) else {
-      return
-    }
+  private func answer() throws {
+    guard document.document != nil else { return }
     switch state {
     case .offline: throw SessionFailure.offline
-    case .expired where grant.id == "google" && reads < 2:
-      reads += 1
+    case .expired where !renewed:
       grants = grants.map {
         Self.grant($0.id, $0.profile, $0.address, $0.selected, needsSignIn: true)
       }
@@ -89,7 +87,7 @@ public actor ScenarioCalendars: CalendarOperations {
   public func events(_ calendar: PersonalCalendar.ID, in span: DateInterval, page: String?) throws
     -> Data
   {
-    try answer(calendar.connection)
+    try answer()
     var local = Calendar(identifier: .gregorian)
     local.timeZone = .current
     var items = [String]()

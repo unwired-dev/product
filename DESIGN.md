@@ -1629,6 +1629,22 @@ app follows under the issue named:
   its anchor, where the frames draw 6 pt, and above Send in the Inbox window's
   composer, whose Send sits at the window's bottom. iPhone and iPad offer it
   (#2979).
+- **Swift Calendar:** the Swift apps read Google calendars only
+  ([#1703](https://github.com/unwired-dev/product/issues/1703)), so what the frames
+  (iPhone 3659:227562, 1167:26650 and 3659:227468, iPad 3659:228141, 3661:34295 and
+  3661:33801, Mac 3659:229168, 1164:2734 and 3659:228974) draw beyond that is left out:
+  - iPad and Mac show one day, with Previous Day and Next Day where the frames draw Day,
+    Week and Month and a time zone. Those wait for #1745 on the Mac and #1746 on iPad. The
+    small month marks the shown day, not its week. An event's popover opens above or below the
+    event, which is as wide as the day, without an arrow on iPad.
+  - iPhone's page adds Calendars, a button for the choice that iPad and Mac have beside the
+    month, and Today once another day shows. Today's heading says so.
+  - Consent and Settings name reading alone, until the app adds events (#1749). Settings
+    lists each Mail Profile's calendars with a switch, Disconnect and Connect Calendar.
+    Its Display group waits for #1754.
+  - Apple Calendar, Show Invitation and Join Meeting are not offered. Ask About Calendar
+    waits for #1756.
+  - Hours and dates follow the region, such as 2 PM.
 - **Mail Views:** the row of Mail View chips in the Inbox list waits for #2131;
   in the Swift clients it also waits for System Categorization (#4469). The
   approved frames select All Messages.
