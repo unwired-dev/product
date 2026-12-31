@@ -439,11 +439,14 @@ failure pauses both kinds of work until the next Inbox synchronization.
   restarts to catch deletions from segments it already checked. A completed folder is
   checked once per launch and read again after new arrivals.
 - The React Native app saves no Message-ID with a listed message, nor did Swift builds
-  before [#4524](https://github.com/unwired-dev/product/issues/4524). Once every folder is
-  read up to date, the Swift client reads the envelopes of the rows without one again: those
-  of each saved segment, and then the folder's cached rows that history lacks
+  before [#4524](https://github.com/unwired-dev/product/issues/4524). The Swift client
+  reads the envelopes of the rows without one again: those of each saved segment, and then
+  the folder's cached rows that history lacks
   ([#4693](https://github.com/unwired-dev/product/issues/4693)). It keeps only the
-  Message-IDs. Each bounded read has its own commit, so an interruption repeats one read.
+  Message-IDs. These reads take turns with the history reads above, so frequent Inbox
+  synchronizations, after which every folder is checked again, do not hold them up. One that
+  fails waits until every folder is read or the Inbox synchronizes again. A read stops at a
+  row that already has its answer. Each bounded read has its own commit, so an interruption repeats one read.
   A message that the server says has none is saved as `nameless`, and a segment with
   nothing left to ask as `identified`. A row that the server does not answer for, as when
   its message left the folder, stays without either, and the next launch asks for it again.

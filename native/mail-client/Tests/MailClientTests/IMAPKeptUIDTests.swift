@@ -49,6 +49,9 @@ private actor KeptUIDServer: IMAPTransport, GmailHistoryStore {
   func contest() { contested = true }
   // The UIDs that each answered page was asked for.
   private(set) var ranges = [Range<UInt32>]()
+  // Pages that start below this UID fail.
+  private var refused = UInt32.min
+  func refuse(below uid: UInt32) { refused = uid }
   // How many more pages are answered.
   private var answers = Int.max
   func answer(_ count: Int) { answers = count }
@@ -165,7 +168,7 @@ private actor KeptUIDServer: IMAPTransport, GmailHistoryStore {
       if above < below ?? next {
         if folder == deleted { folders[folder] = nil }
         guard folders[folder] != nil else { throw IMAPFailure.missingFolder }
-        guard answers > 0 else { throw MailboxFailure.unavailable }
+        guard answers > 0, above >= refused else { throw MailboxFailure.unavailable }
         answers -= 1
         ranges.append(above..<(below ?? next))
         if folder == renumbered {
@@ -651,13 +654,13 @@ private func imapKeepsTheNewestMailFirstAfterItReadsTheFolderAgain(limit: Int) a
       ["INBOX": [1000], "Archive": Array(1...20)], nameless: [3])
     let server = KeptUIDServer(["INBOX": [1000], "Archive": Set(1...20)], limit: 500)
     await server.open(old.document, files: old.files, nameless: [3])
-    await server.withhold([5])
+    await server.withhold([2, 5])
     if contested { await server.contest() }
     let worker = MailboxWorker(mailbox: server, profile: "personal")
     try await worker.refresh()
     var (windows, history, marked) = try await server.rows()
     #expect(!marked)
-    #expect((windows + history).filter(\.unidentified).map(\.uid) == [5, 5])
+    #expect((windows + history).filter(\.unidentified).map(\.uid).sorted() == [2, 2, 5, 5])
     // Not over and over by the same launch.
     let ranges = await server.ranges
     #expect(ranges.count == (contested ? 3 : 2))
@@ -669,7 +672,37 @@ private func imapKeepsTheNewestMailFirstAfterItReadsTheFolderAgain(limit: Int) a
     (windows, history, marked) = try await server.rows()
     #expect(marked && !(windows + history).contains(where: \.unidentified))
     #expect((windows + history).filter { $0.messageID == nil }.map(\.uid) == [3, 3])
-    #expect(await server.ranges.dropFirst(ranges.count) == [5..<6])
+    // Nor for the message between them, which has none.
+    #expect(await server.ranges.dropFirst(ranges.count) == [5..<6, 2..<3])
+  }
+
+  // Each synchronization of the Inbox checks every folder again, which takes more than one step.
+  @Test(.hangLimit) private func imapNamesMailBetweenFrequentInboxSynchronizations() async throws {
+    let old = try await savedByReactNative(["INBOX": [1000], "Archive": Array(1...20)])
+    let server = KeptUIDServer(["INBOX": [1000], "Archive": Set(1...20)], limit: 500)
+    await server.open(old.document, files: old.files, nameless: [])
+    let worker = MailboxWorker(mailbox: server, profile: "personal")
+    for _ in 1...6 {
+      try await worker.refresh(allowBackfill: { false })
+      try await worker.backfillStep()
+    }
+    let (windows, history, marked) = try await server.rows()
+    #expect(marked && !(windows + history).contains(where: \.unidentified))
+    #expect(await server.ranges == [1000..<1001, 1..<21])
+  }
+
+  @Test(.hangLimit) private func imapReadsNewMailWhenItCannotNameTheOld() async throws {
+    let old = try await savedByReactNative(["INBOX": [1000], "Archive": Array(1...20)])
+    let server = KeptUIDServer(["INBOX": [1000], "Archive": Set(1...20).union([1001])], limit: 500)
+    await server.open(old.document, files: old.files, nameless: [])
+    await server.refuse(below: 1000)
+    await #expect(throws: MailboxFailure.unavailable) { try await launch(server) }
+    #expect(try await server.rows().history.contains { $0.uid == 1001 })
+
+    await server.refuse(below: 0)
+    try await launch(server)
+    let (windows, history, marked) = try await server.rows()
+    #expect(marked && history.count == 22 && !(windows + history).contains(where: \.unidentified))
   }
 
   // The folder is as large as before and its UIDNEXT is the same, so history does not read it again.

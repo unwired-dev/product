@@ -497,14 +497,18 @@ extension IMAPReader {
     return .read([:])
   }
 
-  /// Asks for the newest unidentified rows. One without an answer, as when its message left the
-  /// folder, can still have a Message-ID. False if the server numbered the folder anew.
+  /// Asks for the newest unidentified rows, down to one that already has its answer. A row without
+  /// one, as when its message left the folder, can still have a Message-ID. False if the server
+  /// numbered the folder anew.
   private func identify(
     _ rows: inout [IMAPState.Message], in folder: String, validity: UInt32,
     skipping skipped: inout Set<String>
   ) async throws -> Bool {
     let unknown = rows.filter { $0.unidentified && !skipped.contains($0.id) }.map(\.uid)
-    guard let first = unknown.min(), let last = unknown.max() else { return true }
+    guard let last = unknown.max() else { return true }
+    let answered = rows.filter { !$0.unidentified && $0.left != true && $0.uid < last }
+      .map(\.uid).max()
+    guard let first = unknown.filter({ $0 > answered ?? 0 }).min() else { return true }
     let below = last == .max ? last : last + 1
     let data = try await transport.imap(
       .history(folder, above: first, below: below, known: []), session: nil)
