@@ -291,7 +291,9 @@ import Testing
     // The keyboard asks the delegate before it inserts, which `insertText` alone does not.
     func type(_ text: String) {
       let range = NSValue(range: view.selectedRange)
-      if editor.changes([range], to: text) {
+      if view.delegate?.textView?(
+        view, shouldChangeTextInRanges: [range], replacementText: text) == true
+      {
         view.insertText(text)
       }
     }

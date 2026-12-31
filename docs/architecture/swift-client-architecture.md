@@ -1866,7 +1866,7 @@ stored Draft in place while another window needs it for recovery, even if the
 other window was torn down. The store checks checkpoint ownership under the
 same lock as deletion. The last editor retires only checkpoints it owns.
 Invalidate the model on account replacement.
-The [native control](../../native/mail-client/Sources/MailPresentation/BodyEditor.swift)
+The [native control](../../native/message-editor/Sources/MessageEditor/DocumentEditor.swift)
 accepts plain text. A pending input method composition or a missing control
 cannot acknowledge the body. On the Mac it also draws the semantic document's
 marks, text styles, lists and links, which the
@@ -2537,12 +2537,14 @@ implementation under test and the scenario product.
 
 | Target                        | Direct imports                                                  | Responsibility                                                                                                |
 | ----------------------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `MailDomain`                  | None                                                            | Shared values and narrow interfaces. No UI, storage or SDK types.                                             |
+| `MessageDocument`             | None                                                            | The semantic document, its validation and editing rules. No UIKit or AppKit.                                  |
+| `MessageEditor`               | `MessageDocument`                                               | The text view for iPhone, iPad and Mac. No Draft, engine or catalog.                                          |
+| `MailDomain`                  | `MessageDocument`                                               | Shared values and narrow interfaces. No UI, storage or SDK types.                                             |
 | `MailContent`                 | `MailDomain`                                                    | Bounded transformations. No network, file I/O, credentials or WebKit.                                         |
-| `MailEngine`                  | `MailDomain`, `MailContent`                                     | Decide what to load, persist, submit, retry and publish.                                                      |
+| `MailEngine`                  | `MailDomain`, `MailContent`, `MessageDocument`                  | Decide what to load, persist, submit, retry and publish.                                                      |
 | `PrivateInbox`                | None                                                            | Own secrets, file protection and authenticated operations. No dependency on the new package.                  |
 | `AppleAdapters`               | `MailDomain`, `PrivateInbox`                                    | Implement engine capabilities, convert types, connect cancellation and translate errors.                      |
-| `MailPresentation`            | `MailDomain`, `MailEngine`                                      | Present scoped state and issue commands. No adapter or vault imports.                                         |
+| `MailPresentation`            | `MailDomain`, `MailEngine`, `MessageDocument`, `MessageEditor`  | Present scoped state and issue commands. No adapter or vault imports.                                         |
 | `UnwiredMobile`, `UnwiredMac` | `MailPresentation`, `MailEngine`, `AppleAdapters`, `MailDomain` | Construct the runtime, own platform UI and handle OS callbacks. Only test configurations add `MailScenarios`. |
 | `MailScenarios`               | `MailDomain`                                                    | Deterministic clock, external responses and controlled failures. No production entry point.                   |
 
@@ -2571,8 +2573,8 @@ records keep their format. Use its `rawValue` only where a value leaves the
 typed code: the vault, a notification's `userInfo`, a digest, or a document or
 composite key.
 
-Keep the semantic document, safe display values and immutable, `Sendable`
-snapshots here. Keep SDK objects, credential-bearing transport envelopes, private
+Keep safe display values and immutable, `Sendable` snapshots here. A Draft holds
+the semantic document, whose types come from [`MessageDocument`](#messagedocument-and-messageeditor). Keep SDK objects, credential-bearing transport envelopes, private
 keys, provider tokens and mutable reference graphs out. Define capabilities only at boundaries
 that really vary, such as a durable store, provider transport, clock or system
 notification service. Internal feature helpers need no protocol.
@@ -2584,6 +2586,15 @@ returns `MIMEInput` only if the bytes fit the 40 MiB limit. `MailEngine`
 rechecks the active scope and passes the input to `MailContent` for bounded
 parsing, as in the [maintained reader](../../packages/mail-core/src/imap-inbox.ts).
 Never include the raw input in UI snapshots or diagnostics.
+
+### MessageDocument and MessageEditor
+
+`MessageDocument` owns the semantic document: its stored types, validation and
+every editing rule. `MailDomain` names the types `Draft.Block`, `Draft.Span` and
+`DraftAsset`. `MessageEditor` owns the text view, with its drawing, selection,
+input methods and Undo stack. Neither knows a Draft, an account, assistance or
+the interface catalog. What the editor needs from its composer goes through
+`DocumentEditorHost`.
 
 ### MailContent
 

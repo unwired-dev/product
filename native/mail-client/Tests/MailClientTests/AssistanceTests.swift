@@ -548,7 +548,7 @@ import Testing
     try await waitUntil { fixture.pending != nil }
     #expect(model.review?.message(catalog) == "Rewriting on this Mac…")
     let escape = #selector(NSResponder.cancelOperation)
-    #expect(model.editor.handles(escape))
+    #expect(body.delegate?.textView?(body, doCommandBy: escape) == true)
     #expect(model.review == nil && !model.closed && !model.busy)
     fixture.resume()
     await pending?.value
