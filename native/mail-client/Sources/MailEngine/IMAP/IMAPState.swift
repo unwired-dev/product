@@ -133,6 +133,8 @@ struct IMAPState: Codable, Sendable {
     // Whether each row's flags were read from the server, and history was told of them. Nil from an
     // older app, whose window could miss a draft flag or what that app then moved there.
     var flagsRead: Bool?
+    // As for a history segment.
+    var identified: Bool?
 
     // The Inbox can lose a UID before history downloads it, or after history prunes it.
     // Keep only its identity, bounded like the window and scoped to this UIDVALIDITY.
@@ -161,7 +163,18 @@ struct IMAPState: Codable, Sendable {
     }
   }
 
-  struct Mailbox: Codable { let name: String; var cache: Cache }
+  struct Mailbox: Codable {
+    let name: String
+    var cache: Cache
+
+    // No segment has a name with a space.
+    var key: String { "window \(name)" }
+
+    func unidentified(_ skipped: Set<String>) -> Bool {
+      cache.identified != true && !skipped.contains(key)
+        && cache.messages.contains { $0.messageID == nil }
+    }
+  }
   struct Capabilities: Codable { let moves, idle: Bool }
   struct Relocation: Codable { let from: String; let to: String? }
   // A message this device moved or copied to a folder: as it was before, and its new ID if the
@@ -254,6 +267,12 @@ struct IMAPState: Codable, Sendable {
         ?? departed.first { $0.id == arrival.message.id }?.messageID
       return arrival
     }
+  }
+
+  /// Whether the folder has saved mail whose Message-IDs are still to be read.
+  func unidentified(_ folder: String, skipping skipped: Set<String>) -> Bool {
+    pass(folder)?.segments.contains { $0.unidentified(skipped) } == true
+      || mailboxes.contains { $0.name.utf8.elementsEqual(folder.utf8) && $0.unidentified(skipped) }
   }
 
   /// An older app's window lacks the Message-IDs that history has since read.

@@ -107,7 +107,7 @@ public actor MailboxWorker {
   let graph: GraphReader?
   let imap: IMAPReader?
   private var settled = Set<String>()
-  // Folders whose rest of saved IMAP history cannot be read for its missing Message-IDs now.
+  // Saved IMAP mail whose missing Message-IDs could not all be read. The next launch asks again.
   private var unidentified = Set<String>()
   private var blockedMove: (id: String, token: UUID)?
   private struct RecoveryAttempt {
@@ -1658,7 +1658,6 @@ public actor MailboxWorker {
     let started = timestamp()
     if let imap {
       settled.removeAll()
-      unidentified.removeAll()
       failedFolders.removeAll()
       return try await synchronizeIMAP(imap, folder: "INBOX", started: started)
     }
@@ -1782,17 +1781,20 @@ public actor MailboxWorker {
           // Mail that is not saved yet comes before what older apps did not save of the rest.
           guard
             let folder = unread
-              ?? folders.first(where: { folder in
-                !unidentified.contains(folder.name)
-                  && current.pass(folder.name)?.segments.contains { $0.identified != true } == true
-              })
+              ?? folders.first(where: { current.unidentified($0.name, skipping: unidentified) })
           else { return finished() }
           let step: (files: [String: String], settled: Bool)
           do {
-            step =
-              unread == nil
-              ? try await imap.identify(&current, folder: folder.name, store: store)
-              : try await imap.backfill(&current, folder: folder.name, store: store)
+            if unread != nil {
+              step = try await imap.backfill(&current, folder: folder.name, store: store)
+            } else {
+              var skipped = unidentified
+              let files = try await imap.identify(
+                &current, folder: folder.name, skipping: &skipped, store: store)
+              unidentified = skipped
+              guard let files else { return true }
+              step = (files, false)
+            }
           } catch IMAPFailure.missingFolder {
             // Listing the folders again drops this one's mail, also from an open search. The limit
             // ends the download even if every listing names a new folder that cannot be opened.
@@ -1804,10 +1806,6 @@ public actor MailboxWorker {
             return true
           }
           try Task.checkCancellation()
-          if unread == nil && step.settled {
-            unidentified.insert(folder.name)
-            return true
-          }
           paused = false
           try await commit(current.snapshot(), over: base, files: step.files)
           if step.settled { settled.insert(folder.name) }

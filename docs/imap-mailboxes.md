@@ -440,13 +440,15 @@ failure pauses both kinds of work until the next Inbox synchronization.
   checked once per launch and read again after new arrivals.
 - The React Native app saves no Message-ID with a listed message, nor did Swift builds
   before [#4524](https://github.com/unwired-dev/product/issues/4524). Once every folder is
-  read up to date, the Swift client asks the server for the ones that each saved segment
-  lacks, at most 200 messages per read, and adds them to the segment and to the folder's
-  cached rows ([#4693](https://github.com/unwired-dev/product/issues/4693)). Nothing else
-  of the saved mail is read again or changed. One commit saves them and marks the segment
-  `identified`, so an interruption repeats at most one segment, and a message still without
-  one in a marked segment has none. The React Native app drops the marks and the
-  Message-IDs when it saves, and the next upgrade reads them again.
+  read up to date, the Swift client reads the envelopes of the rows without one again, one
+  saved segment at a time, and then those of the folder's cached rows that history lacks
+  ([#4693](https://github.com/unwired-dev/product/issues/4693)). It keeps only the
+  Message-IDs. One commit saves them and marks the segment, or the cached folder, as
+  `identified`, so an interruption repeats at most one of them, and a marked row still
+  without a Message-ID has none. If the server does not answer for every row, as for a
+  message that left the folder, there is no mark, and the next launch asks for the rest.
+  The React Native app drops the marks and the Message-IDs when it saves, and the next
+  upgrade reads them again.
 - History does not count against the Inbox's 200 recent messages or the eight cached
   folders: evicting an opened folder's cache keeps its history. A refreshed listing
   retires a removed folder's history and segments. If a skipped namespace LIST could
