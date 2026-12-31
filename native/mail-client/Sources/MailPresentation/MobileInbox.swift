@@ -794,7 +794,9 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
       }
       // Like the message's own folders, other connections' folders need an Inbox that can change.
       for destination in targets
-      where !inbox.readOnly && !inbox.saving && inbox.selected?.found == false {
+      where !inbox.readOnly && !inbox.saving
+        && inbox.selected.map({ inbox.snapshot?.canTransfer($0) == true }) == true
+      {
         guard
           let heading = scene.profileMailboxes.first(where: {
             $0.worker.scope == destination.scope

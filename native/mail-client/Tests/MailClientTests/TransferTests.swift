@@ -1153,6 +1153,35 @@ func moveUndoWithoutItsCopyReportsNothing(copyInGmail: Bool) async throws {
     #expect(!mac.moveTargets(for: id).isEmpty)
     await source.close(inbox)
   }
+
+  // Another device can archive the open message, which its own labels still take.
+  @Test(.hangLimit) @MainActor func archivedMailOffersNoOtherConnection() async throws {
+    let (gmail, source, _, target) = try await connections()
+    let mac = try #require(
+      MacInbox(
+        profile: "personal",
+        connections: [
+          InboxConnection(address: "pat@gmail.com", worker: source) {},
+          InboxConnection(address: "pat@icloud.com", worker: target) {},
+        ]))
+    mac.go(.unified(.all))
+    let observing = Task { await mac.observe() }
+    defer { observing.cancel() }
+    let model = mac.model
+    func row() -> MailboxProjection.Row? {
+      model.snapshot?.rows.first { $0.id.thread.scope == source.scope }
+    }
+    try await waitUntil { row() != nil }
+    let id = try #require(row()).id
+    model.select(id)
+    await mac.loadMoveTargets(for: id)
+    #expect(!mac.moveTargets(for: id).isEmpty)
+    await gmail.change(["1"], to: ["UNREAD"], event: "labelsRemoved")
+    try await source.refresh()
+    try await waitUntil { model.selected?.message.labels.contains("INBOX") == false }
+    #expect(mac.selectedID == id && mac.allows(.moveTo))
+    #expect(mac.moveTargets(for: id).isEmpty)
+  }
 #endif
 
 // The move copies the message only once its own change is sent.

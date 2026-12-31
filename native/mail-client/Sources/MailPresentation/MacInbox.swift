@@ -368,9 +368,11 @@
       (selection: MailboxProjection.ID, targets: [SearchCoordinator.MoveTarget])?
 
     public func moveTargets(for selection: MailboxProjection.ID) -> [SearchCoordinator.MoveTarget] {
-      // A row withdrawn since they loaded cannot move.
-      moveTargets?.selection == selection && selectedID == selection
-        && model.selected?.found == false ? moveTargets?.targets ?? [] : []
+      // A row withdrawn or taken out of the Inbox since they loaded cannot move there.
+      guard moveTargets?.selection == selection, selectedID == selection, let row = model.selected,
+        model.snapshot?.canTransfer(row) == true
+      else { return [] }
+      return moveTargets?.targets ?? []
     }
 
     public func loadMoveTargets(for selection: MailboxProjection.ID) async {
