@@ -256,6 +256,21 @@ struct IMAPState: Codable, Sendable {
     }
   }
 
+  /// An older app's window lacks the Message-IDs that history has since read.
+  mutating func identifyWindow(_ folder: String, validity: UInt32, from rows: [Message]) {
+    guard
+      let box = mailboxes.firstIndex(where: {
+        $0.name.utf8.elementsEqual(folder.utf8) && $0.cache.uidValidity == validity
+      })
+    else { return }
+    let known = Dictionary(rows.map { ($0.uid, $0.messageID) }, uniquingKeysWith: { $0 ?? $1 })
+    for index in mailboxes[box].cache.messages.indices
+    where mailboxes[box].cache.messages[index].messageID == nil {
+      let uid = mailboxes[box].cache.messages[index].uid
+      mailboxes[box].cache.messages[index].messageID = known[uid] ?? nil
+    }
+  }
+
   func snapshot() -> InboxState {
     var state = InboxState(checkpoint: .init(kind: "imap"))
     state.imap = self
@@ -304,7 +319,7 @@ struct IMAPState: Codable, Sendable {
         throw MailboxFailure.unavailable
       }
       let flags = Set(item.flags.map { $0.lowercased() })
-      let messageID = item.messageId.flatMap { isMessageID($0) ? $0 : nil }
+      let messageID = item.validMessageID
       let thread =
         item.references?.first(where: isMessageID)
         ?? item.inReplyTo.flatMap { isMessageID($0) ? $0 : nil } ?? messageID

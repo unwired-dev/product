@@ -7,6 +7,9 @@ extension IMAPState {
       let name: String
       let count: Int
       let newest: String?
+      // The server was asked for every Message-ID that these rows lack, so one still without it has
+      // none. Older apps save no such mark and drop it from what they write.
+      var identified: Bool?
     }
     let folder: String
     let uidValidity: UInt32
@@ -166,7 +169,10 @@ extension IMAPState {
         }
         for change in changes { change.apply(to: &rows[row]) }
       }
-      if rows != saved { pass.segments[page] = try History.segment(rows, files: &files) }
+      if rows != saved {
+        pass.segments[page] = try History.segment(
+          rows, identified: pass.segments[page].identified, files: &files)
+      }
     }
     if !departures.isEmpty, let box = mailboxes.firstIndex(where: { $0.name == "INBOX" }) {
       mailboxes[box].cache.remember(departures)
@@ -184,11 +190,13 @@ extension IMAPState {
 }
 
 extension IMAPState.History {
-  static func segment(_ rows: [IMAPState.Message], files: inout [String: String]) throws -> Segment
-  {
+  static func segment(
+    _ rows: [IMAPState.Message], identified: Bool? = nil, files: inout [String: String]
+  ) throws -> Segment {
     let name = UUID().uuidString.lowercased().replacing("-", with: "")
     files[name] = String(decoding: try JSONEncoder().encode(rows), as: UTF8.self)
-    return .init(name: name, count: rows.count, newest: rows.map(\.receivedAt).max())
+    return .init(
+      name: name, count: rows.count, newest: rows.map(\.receivedAt).max(), identified: identified)
   }
 }
 
@@ -310,7 +318,8 @@ extension IMAPReader {
       if kept.isEmpty {
         history.segments.remove(at: index)
       } else if kept.count != known.count {
-        history.segments[index] = try IMAPState.History.segment(kept, files: &files)
+        history.segments[index] = try IMAPState.History.segment(
+          kept, identified: history.segments[index].identified, files: &files)
       }
       let next = kept.isEmpty ? index : index + 1
       history.checking = next < history.segments.count ? next : nil
@@ -334,6 +343,7 @@ extension IMAPReader {
           if let draft = drafts[uid] { state.mailboxes[box].cache.messages[index].draft = draft }
         }
       }
+      state.identifyWindow(folder, validity: page.uidValidity, from: rows)
       let fresh = Set(rows.map(\.uid))
       state.returned(rows)
       if history.rereading != nil {
@@ -358,7 +368,10 @@ extension IMAPReader {
             return ([:], false)
           }
           let kept = saved.filter { !back.contains($0.uid) }
-          let segment = kept.isEmpty ? [] : [try IMAPState.History.segment(kept, files: &files)]
+          let identified = history.segments[index].identified
+          let segment =
+            kept.isEmpty
+            ? [] : [try IMAPState.History.segment(kept, identified: identified, files: &files)]
           history.segments.replaceSubrange(index...index, with: segment)
         }
         history.departed?.removeAll { departed.contains($0) }
@@ -376,7 +389,7 @@ extension IMAPReader {
         }
         for (place, rows) in places.sorted(by: { $0.key > $1.key }) {
           history.segments.insert(
-            try IMAPState.History.segment(rows, files: &files), at: place)
+            try IMAPState.History.segment(rows, identified: true, files: &files), at: place)
         }
         if rows.first?.recipients != nil { history.addressed = true }
       }
@@ -426,6 +439,65 @@ extension IMAPReader {
     }
     state.history = (state.history ?? []) + [history]
     return (files, settled)
+  }
+
+  /// Reads the Message-IDs that the next saved segment lacks, as the React Native app saved none.
+  /// One commit keeps them with the segment's mark, so an interruption repeats only that segment.
+  /// Settled once no segment is left that can be read.
+  func identify(_ state: inout IMAPState, folder: String, store: any GmailHistoryStore)
+    async throws -> (files: [String: String], settled: Bool)
+  {
+    guard
+      let place = state.history?.firstIndex(where: { $0.folder.utf8.elementsEqual(folder.utf8) }),
+      var pass = state.history?[place]
+    else { return ([:], true) }
+    for index in pass.segments.indices where pass.segments[index].identified != true {
+      var rows: [IMAPState.Message]
+      do { rows = try await pass.read(index, from: store) } catch MailboxFailure.unavailable,
+        is DecodingError
+      { continue }
+      let unknown = Set(rows.filter { $0.messageID == nil && $0.left != true }.map(\.uid))
+      var files = [String: String]()
+      pass.segments[index].identified = true
+      if !unknown.isEmpty {
+        guard
+          let found = try await messageIDs(
+            of: unknown.sorted(), in: folder, validity: pass.uidValidity)
+        else { return ([:], true) }
+        if !found.isEmpty {
+          for row in rows.indices where rows[row].messageID == nil {
+            rows[row].messageID = found[rows[row].uid]
+          }
+          pass.segments[index] = try IMAPState.History.segment(
+            rows, identified: true, files: &files)
+        }
+      }
+      state.history?[place] = pass
+      state.identifyWindow(folder, validity: pass.uidValidity, from: rows)
+      return (files, false)
+    }
+    return ([:], true)
+  }
+
+  /// Nil when the server numbered the folder anew, which the next history read settles.
+  private func messageIDs(of uids: [UInt32], in folder: String, validity: UInt32) async throws
+    -> [UInt32: String]?
+  {
+    try await session { session in
+      let selected: Selection = try await session.read(.examine(folder))
+      guard selected.uidValidity == validity else { return nil }
+      var found = [UInt32: String]()
+      // The vault reads at most 200 envelopes at once.
+      for start in stride(from: 0, to: uids.count, by: 200) {
+        let page = Array(uids[start...].prefix(200))
+        let envelopes: Envelopes = try await session.read(.envelopes(page))
+        guard envelopes.messages.allSatisfy({ page.contains($0.uid) }) else {
+          throw MailboxFailure.unavailable
+        }
+        for envelope in envelopes.messages { found[envelope.uid] = envelope.validMessageID }
+      }
+      return found
+    }
   }
 }
 

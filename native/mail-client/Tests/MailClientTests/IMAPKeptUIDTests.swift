@@ -29,9 +29,16 @@ private actor KeptUIDServer: IMAPTransport, GmailHistoryStore {
   private var steps: (folder: String, next: [Step]) = ("", [])
   typealias Step = @Sendable (isolated KeptUIDServer) -> Void
   private(set) var documents = [String]()
+  // Messages whose sender named no Message-ID.
+  private var nameless = Set<UInt32>()
+  // The UIDs of each answered envelope read.
+  private(set) var envelopeReads = [[UInt32]]()
+  // How many more envelope reads are answered.
+  private var answers = Int.max
+  func answer(_ count: Int) { answers = count }
   private var selected = [IMAPSession.ID: String]()
   private var saved: (revision: Int, document: String?) = (0, nil)
-  private var files = [String: String]()
+  private(set) var files = [String: String]()
 
   init(_ folders: [String: Set<UInt32>], names: Bool = true, unlisted: Int = 0, limit: Int = 100) {
     self.folders = folders
@@ -39,6 +46,13 @@ private actor KeptUIDServer: IMAPTransport, GmailHistoryStore {
     self.unlisted = unlisted
     self.limit = limit
     next = (folders.values.joined().max() ?? 0) + 1
+  }
+
+  /// Opens what another app saved on this device.
+  func open(_ document: String, files: [String: String], nameless: Set<UInt32>) {
+    saved = (saved.revision + 1, document)
+    self.files = files
+    self.nameless = nameless
   }
 
   /// A move by another mail client.
@@ -93,11 +107,12 @@ private actor KeptUIDServer: IMAPTransport, GmailHistoryStore {
     }
     func rows(_ uids: some Sequence<UInt32>) -> [[String: Any]] {
       uids.map {
-        [
+        var row: [String: Any] = [
           "uid": $0, "flags": [String](), "received": Int($0) * 1000, "sender": "Pat",
           "address": "pat@example.org", "subject": "\($0)", "recipients": [String](),
-          "messageId": "<\($0)@example.org>",
         ]
+        if !nameless.contains($0) { row["messageId"] = "<\($0)@example.org>" }
+        return row
       }
     }
     var open: Set<UInt32> { session.flatMap { selected[$0] }.flatMap { folders[$0] } ?? [] }
@@ -122,6 +137,12 @@ private actor KeptUIDServer: IMAPTransport, GmailHistoryStore {
       guard (1...200).contains(count), total > 0 else { throw MailboxFailure.unavailable }
       return try json(["messages": rows(open.sorted().suffix(count))])
     case .from(let uid): return try json(["messages": rows(open.filter { $0 >= uid })])
+    case .envelopes(let uids):
+      // As the vault does.
+      guard (1...200).contains(uids.count), answers > 0 else { throw MailboxFailure.unavailable }
+      answers -= 1
+      envelopeReads.append(uids)
+      return try json(["messages": rows(uids.filter(open.contains))])
     case .flags(let uids):
       return try json([
         "flags": uids.filter(open.contains).map { ["uid": $0, "flags": [String]()] }
@@ -433,3 +454,119 @@ private func imapKeepsTheNewestMailFirstAfterItReadsTheFolderAgain(limit: Int) a
     try await worker.uids(.unified(.archive), in: inbox, pages: 2)
       == Array(501...599) + [1000])
 }
+
+#if os(macOS)
+  /// What the React Native app's own code saves of an Inbox and an Archive with history pages of
+  /// 250 messages, and a body kept from Archive.
+  private func savedByReactNative(_ folders: [String: [UInt32]], nameless: Set<UInt32>)
+    async throws -> (document: String, files: [String: String])
+  {
+    struct Saved: Decodable {
+      let document: String
+      let files: [String: String]
+    }
+    let process = Process()
+    process.executableURL = URL(filePath: "/usr/bin/env")
+    process.currentDirectoryURL =
+      URL(filePath: #filePath).deletingLastPathComponent()
+      .appending(path: "../../../../packages/mail-core").standardizedFileURL
+    process.arguments = [
+      "node", "--input-type=module", "-e",
+      """
+      import {readFileSync} from 'node:fs'
+      import * as Effect from 'effect/Effect'
+      import {applyFolderRead, encodeDocument, encodeSegment, folderListing} from './src/imap-model.ts'
+      import {applyHistoryRead} from './src/imap-history.ts'
+      const input = JSON.parse(readFileSync(0, 'utf8'))
+      const files = {}, mailboxes = [], histories = []
+      for (const [folder, uids] of Object.entries(input.folders)) {
+        const messages = uids.map((uid) => ({
+          uid, flags: [], received: uid * 1000, size: 1, sender: 'Pat', address: 'pat@example.org',
+          subject: `${uid}`,
+          ...(input.nameless.includes(uid) ? {} : {messageId: `<${uid}@example.org>`}),
+        }))
+        const read = {uidValidity: 7, uidNext: input.next, total: uids.length, present: []}
+        mailboxes.push({name: folder, cache: applyFolderRead(folder, undefined, {
+          ...read, reset: true, examinedNext: input.next, messages: messages.slice(-200), flags: [],
+        })})
+        let step
+        do {
+          const below = step?.history.below ?? input.next
+          const page = messages.filter(({uid}) => uid < below).slice(-250)
+          step = applyHistoryRead(step?.history, {
+            folder, name: `${folder}${below}`, checked: [],
+            read: {...read, messages: page, below: page.length === 250 ? page[0].uid : 1},
+          })
+          for (const [name, rows] of step.written)
+            files[name] = Effect.runSync(encodeSegment(rows))
+        } while (!step.settled)
+        histories.push(folder === 'Archive' ? {...step.history, bodies: ['7.2.Archive']} : step.history)
+      }
+      const {folders, ...capabilities} = folderListing([
+        {name: 'Archive', attributes: ['\\\\Archive']}, {name: 'INBOX', attributes: []},
+      ], ['MOVE', 'UIDPLUS'])
+      const document = Effect.runSync(encodeDocument(
+        {version: 1, folders, capabilities, mailboxes, history: histories}))
+      process.stdout.write(JSON.stringify({document, files}))
+      """,
+    ]
+    let input: [String: Any] = [
+      "folders": folders, "nameless": nameless.sorted(),
+      "next": (folders.values.joined().max() ?? 0) + 1,
+    ]
+    let (status, output) = try await process.finish(
+      input: JSONSerialization.data(withJSONObject: input))
+    try #require(status == 0)
+    let saved = try JSONDecoder().decode(Saved.self, from: output)
+    return (saved.document, saved.files)
+  }
+
+  // The first launch can stop after any answer. Three segments take two envelope reads each, or one.
+  @Test(.hangLimit, arguments: [Int.max, 0, 1, 2, 3])
+  private func imapNamesTheMailThatTheReactNativeAppSaved(answers: Int) async throws {
+    let inbox = Array(UInt32(1001)...1210), archive = Array(UInt32(1)...450)
+    let nameless: Set<UInt32> = [3, 440, 1100]
+    let (document, files) = try await savedByReactNative(
+      ["INBOX": inbox, "Archive": archive], nameless: nameless)
+    #expect(files.count == 3)
+    #expect(!document.contains("messageID") && !files.values.contains { $0.contains("messageID") })
+    let server = KeptUIDServer(["INBOX": Set(inbox), "Archive": Set(archive)])
+    await server.open(document, files: files, nameless: nameless)
+
+    await server.answer(answers)
+    let first = MailboxWorker(mailbox: server, profile: "personal")
+    if answers == .max {
+      try await first.refresh()
+    } else {
+      _ = try? await first.refresh()
+      #expect(await server.envelopeReads.count == answers)
+      await server.answer(.max)
+      try await MailboxWorker(mailbox: server, profile: "personal").refresh()
+    }
+
+    // Every commit still had all saved mail and the kept body.
+    for document in await server.documents {
+      let state = try IMAPState.decode(document)
+      #expect(state.pass("INBOX")?.saved == 210 && state.pass("Archive")?.saved == 450)
+      #expect(state.pass("Archive")?.bodies == ["7.2.Archive"])
+    }
+    let state = try IMAPState.decode(await server.read().document)
+    var rows = state.mailboxes.flatMap(\.cache.messages)
+    #expect(rows.count == 400)
+    for pass in state.history ?? [] {
+      #expect(pass.segments.allSatisfy { $0.identified == true })
+      for index in pass.segments.indices { rows += try await pass.page(index, from: server) }
+    }
+    #expect(rows.count == 400 + 660)
+    for row in rows {
+      #expect(row.messageID == (nameless.contains(row.uid) ? nil : "<\(row.uid)@example.org>"))
+    }
+
+    // Only a segment that was interrupted is asked for again, and a later launch asks for nothing.
+    let reads = await server.envelopeReads
+    #expect(reads.joined().count <= 660 + 200)
+    if answers == .max { #expect(reads.joined().sorted() == archive + inbox) }
+    try await MailboxWorker(mailbox: server, profile: "personal").refresh()
+    #expect(await server.envelopeReads == reads)
+  }
+#endif
