@@ -528,7 +528,7 @@ struct DayGrid: View {
           }
         }
         .frame(maxWidth: .infinity, minHeight: 22 * scale, alignment: .top)
-        .padding(.trailing, 2)
+        .padding(.leading, 2 * scale).padding(.trailing, 2)
       }
     }
     .padding(.top, 7 * scale).padding(.bottom, 10 * scale)
@@ -641,13 +641,13 @@ struct DayGrid: View {
         if height != nil { tint.frame(width: 3 * scale) }
         VStack(alignment: .leading, spacing: 0) {
           // Gives way to larger type.
-          Spacer(minLength: 0).frame(maxHeight: 3 * scale)
+          if height != nil { Spacer(minLength: 0).frame(maxHeight: 3 * scale) }
           Text(page.title(event)).foregroundStyle(colors.primary)
           if size >= 34 * scale {
             Text(page.time(event, on: page.day)).foregroundStyle(colors.eventTime(tint))
           }
         }
-        .font(small).lineLimit(1).padding(.leading, height == nil ? MailSpacing.xs : 0)
+        .font(small).lineLimit(1).padding(.leading, height == nil ? 6 * scale : 0)
         .frame(maxHeight: height == nil ? .infinity : nil)
         Spacer(minLength: 0)
       }
@@ -686,11 +686,7 @@ struct DayGrid: View {
 
   private func details(_ event: CalendarEvent) -> some View {
     EventDetails(page: page, event: event).padding(.horizontal, MailSpacing.l)
-      #if os(macOS)
-        .padding(.vertical, 14).frame(width: 300)
-      #else
-        .padding(.vertical, MailSpacing.m).frame(width: 360)
-      #endif
+      .padding(.vertical, 14).frame(width: scale == 1 ? 300 : 360)
   }
 }
 
@@ -705,11 +701,12 @@ struct EventDetails: View {
     private let strong = Font.title3.weight(.semibold), line = Font.subheadline
     private let small = Font.subheadline, note = Font.caption.weight(.medium)
     private let spacing: CGFloat = 6, above: CGFloat = 3, below: CGFloat = 3, lines: CGFloat = 0
+    private let heading: CGFloat = 0
   #else
     private let strong = Font.headline, line = Font.subheadline
     private let small = Font.footnote, note = Font.footnote
     private let spacing = MailSpacing.m, above: CGFloat = 0, below = MailSpacing.m
-    private let lines: CGFloat = 2
+    private let lines: CGFloat = 2, heading: CGFloat = 1.5
   #endif
 
   var body: some View {
@@ -717,6 +714,7 @@ struct EventDetails: View {
     VStack(alignment: .leading, spacing: spacing) {
       if titled {
         Text(page.title(event)).font(strong).accessibilityAddTraits(.isHeader)
+          .padding(.bottom, heading)
       }
       Text(page.when(event)).font(titled ? small : .body)
         .foregroundStyle(titled ? colors.secondary : colors.primary)
