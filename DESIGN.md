@@ -1283,6 +1283,8 @@ decides for what cannot be customized in a provided control:
   Back, Refresh and Settings keep the system's size, weight and color. On a large iPhone in
   landscape, which no frame shows, the reader's Archive, Move, Reply and More keep the system's
   glass, because the buttons of one system group part when they are tinted.
+- **Swift command hint on iPhone:** the system breaks the title before "for", so that no line holds
+  a single word. The frames (114:6859, 114:7641) break it after "for".
 - **Swift Command Palette glass on Mac and iPad:** in Dark, over the same #1E1E1E reader, the
   frames (112:29563, 113:32785) draw the panel #1A1A1A. The system glass makes it #1D1D1D on the
   Mac and #171717 on iPad. In Light, the Mac's is #FAFAFA for #F8F8F8. The panel's 1pt rim is the
