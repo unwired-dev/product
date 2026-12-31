@@ -606,14 +606,25 @@ struct DayGrid: View {
       isPresented: Binding(
         get: { page.open == event.id }, set: { if !$0, page.open == event.id { page.open = nil } })
     ) {
-      EventDetails(page: page, event: event).padding(.horizontal, MailSpacing.l)
-        #if os(macOS)
-          .padding(.vertical, 14).frame(width: 300)
-        #else
-          .padding(.vertical, MailSpacing.m).frame(width: 360)
-          .background { ArrowlessPopover(above: nil, gap: MailSpacing.s) }
-        #endif
+      // Many attendees scroll.
+      ViewThatFits(in: .vertical) {
+        details(event)
+        ScrollView { details(event) }
+      }
+      .frame(maxHeight: 640)
+      #if !os(macOS)
+        .background { ArrowlessPopover(above: nil, gap: MailSpacing.s) }
+      #endif
     }
+  }
+
+  private func details(_ event: CalendarEvent) -> some View {
+    EventDetails(page: page, event: event).padding(.horizontal, MailSpacing.l)
+      #if os(macOS)
+        .padding(.vertical, 14).frame(width: 300)
+      #else
+        .padding(.vertical, MailSpacing.m).frame(width: 360)
+      #endif
   }
 }
 
@@ -667,7 +678,12 @@ struct EventDetails: View {
     #if os(macOS)
       HStack(spacing: 6) {
         Circle().fill(calendar.tint).frame(width: 10, height: 10).accessibilityHidden(true)
-        Text(calendar.name + " · " + calendar.account).font(line)
+        Text(
+          page.catalog.text(
+            "calendar.eventCalendar",
+            values: ["calendar": calendar.name, "address": calendar.account])
+        )
+        .font(line)
       }
       .padding(.top, 5).padding(.bottom, 9)
     #else

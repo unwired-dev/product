@@ -1074,6 +1074,7 @@
     "close": "Close",
     "showCalendars": "Show Calendars",
     "source": "Google · {{address}}",
+    "eventCalendar": "{{calendar}} · {{address}}",
     "allDay": "all-day",
     "allDayEvent": "All day",
     "starts": "From {{time}}",

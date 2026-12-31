@@ -97,16 +97,15 @@ import Testing
         #expect(try await needed() == false)
       }
       google.refreshFailure = nil
-      google.gmailReply = { _, _ in
-        (403, Data(#"{"error":{"errors":[{"reason":"rateLimitExceeded"}]}}"#.utf8))
-      }
-      await #expect(throws: URLError.self) { _ = try await access.calendars(id, page: nil) }
-      // The Google project's Calendar API is off: neither offline nor the person's to sign in for.
-      google.gmailReply = { _, _ in
-        (403, Data(#"{"error":{"errors":[{"reason":"accessNotConfigured"}]}}"#.utf8))
-      }
-      await #expect(throws: RegistrationError.self) {
-        _ = try await access.calendars(id, page: nil)
+      // A usage limit, and a Google project whose Calendar API is off: neither offline nor the
+      // person's to sign in for.
+      for reason in ["rateLimitExceeded", "accessNotConfigured"] {
+        google.gmailReply = { _, _ in
+          (403, Data(#"{"error":{"errors":[{"reason":"\#(reason)"}]}}"#.utf8))
+        }
+        await #expect(throws: RegistrationError.self) {
+          _ = try await access.calendars(id, page: nil)
+        }
       }
       #expect(try await needed() == false)
       google.refreshFailure = NSError(domain: "org.openid.appauth.oauth_token", code: -10)
