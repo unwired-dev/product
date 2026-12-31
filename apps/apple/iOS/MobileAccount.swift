@@ -2321,7 +2321,7 @@
       if account.mailboxRemovalPending {
         group {
           Text(text("mailboxes.removal.pending")).foregroundStyle(colors.warning)
-            .settingsRow(regular: regular)
+            .settingsRow(detail: true, regular: regular)
           Divider()
           finishRemoval(account).foregroundStyle(colors.ink).settingsRow(regular: regular)
         }
