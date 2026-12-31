@@ -135,8 +135,10 @@ extension CalendarConnection {
     google.state.withLock { $0.failures["grant"] = SessionFailure.offline }
     await settings.refresh()
     google.state.withLock { $0.failures = [:] }
+    // Even where one of its events does not arrive.
+    google.state.withLock { $0.failures["mara@example.invalid"] = SessionFailure.offline }
     await window.refresh()
-    #expect(settings.notices.isEmpty)
+    #expect(settings.notices.isEmpty && window.notices.count == 1)
   }
 
   @Test func aLaterFailureToOpenTheCalendarsIsSaid() async throws {
@@ -177,18 +179,42 @@ extension CalendarConnection {
     #expect(!page.unreadable)
   }
 
-  @Test(arguments: [(3, 29, 7.0), (10, 25, 9.0), (11, 6, 8.0)])
-  func aDayOpensAtEightWhenClocksChange(month: Int, day: Int, line: Double) throws {
-    var prague = Calendar(identifier: .gregorian)
-    prague.timeZone = try #require(TimeZone(identifier: "Europe/Prague"))
+  @Test(arguments: [
+    ("Europe/Prague", 3, 29, 7.0), ("Europe/Prague", 10, 25, 9.0), ("Europe/Prague", 11, 6, 8.0),
+    // Clocks there change by half an hour.
+    ("Australia/Lord_Howe", 10, 4, 7.5), ("Australia/Lord_Howe", 4, 5, 8.5),
+  ])
+  func aDayOpensAtEightWhenClocksChange(zone: String, month: Int, day: Int, line: Double) throws {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = try #require(TimeZone(identifier: zone))
     let day = CalendarDate(year: 2026, month: month, day: day)
-    #expect(CalendarPage.opening(day, [], in: prague) == line)
-    let start = try #require(day.interval(in: prague.timeZone)).start
+    #expect(CalendarPage.opening(day, [], in: calendar) == line)
+    let start = try #require(day.interval(in: calendar.timeZone)).start
     let early = CalendarEvent(
       id: .init(calendar: .init(connection: "grant", calendar: "mara"), event: "early"),
       title: "early", location: nil,
       time: .timed(start: start + 6.5 * 3_600, end: start + 7 * 3_600))
-    #expect(CalendarPage.opening(day, [early], in: prague) == 6)
+    #expect(CalendarPage.opening(day, [early], in: calendar) == 6)
+  }
+
+  @Test func aCalendarFirstOpenedAnotherDayShowsThatDay() async {
+    let page = await page()
+    let first = page.day
+    clock.withLock { $0 += 86_400 }
+    #expect(page.day == today && page.day != first)
+    // A day that the person chose stays.
+    page.day = first
+    clock.withLock { $0 += 86_400 }
+    #expect(page.day == first)
+  }
+
+  @Test(arguments: [
+    ("#33BD59", false), ("#FBE983", false), ("#0A7AFF", true), ("#B050DE", true),
+  ])
+  func theMarkOfAChosenCalendarKeepsItsContrast(color: String, white: Bool) {
+    let calendar = PersonalCalendar(
+      id: .init(connection: "grant", calendar: "family"), name: "Family", account: "", color: color)
+    #expect(calendar.takesWhite == white)
   }
 
   @Test func aDayOpensAtAnEarlierEventOnceItIsKnown() async {

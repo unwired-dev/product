@@ -538,7 +538,8 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
     }
   }
 
-  /// Account lives in the application target and presents over the same window's Inbox.
+  /// Titles Account, which lives in the application target and presents over the same window's
+  /// Inbox, and Calendar. It opens the command palette.
   public struct MobileAccountTitle: View {
     @Environment(MobileScene.self) private var scene: MobileScene?
     @Environment(\.colorScheme) private var scheme
@@ -685,6 +686,8 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
               .keyboardShortcut("k").hiddenShortcut()
             Button(scene.catalog.text("commands.search")) { scene.navigate(.search) }
               .keyboardShortcut("f").hiddenShortcut()
+            // Mail's bar, which holds New Message, is not on the Calendar page.
+            if scene.showsCalendar && !scene.account { NewMessage(scene: scene).hiddenShortcut() }
             if UIDevice.current.userInterfaceIdiom == .pad, let target = scene.moveShortcutTarget {
               Button(scene.catalog.text("commands.move")) {
                 Task { await scene.openMovePicker(for: target) }

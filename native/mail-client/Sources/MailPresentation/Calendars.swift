@@ -98,9 +98,10 @@ public typealias CalendarSignIn =
         guard !Task.isCancelled else { return }
         if failures == nil { unopened.insert(read) }
         if let failures, read.choice == choice {
-          failed[profile, default: [:]][days] = failures.isEmpty ? nil : failures
-          // It read the lists as well.
-          if days != nil { failed[profile]?[nil]?.formIntersection(failures) }
+          let all = failures.lists.union(failures.events)
+          failed[profile, default: [:]][days] = all.isEmpty ? nil : all
+          // It read the lists as well. Settings needs no events.
+          if days != nil { failed[profile]?[nil]?.formIntersection(failures.lists) }
           unopened.subtract([read, Read(profile: profile, days: nil, choice: choice)])
         }
         attempts[read] = now()
@@ -282,7 +283,12 @@ public typealias CalendarSignIn =
   private let now: () -> Date
   var zone: TimeZone { calendar.timeZone }
 
-  var day: CalendarDate
+  /// The day that the person chose. Until then the page shows today, however long its window is open.
+  private var chosen: CalendarDate?
+  var day: CalendarDate {
+    get { chosen ?? today }
+    set { chosen = newValue }
+  }
   private(set) var snapshot: CalendarSnapshot?
   /// The week that the snapshot is of. Another week can be on screen before its own arrives.
   private var held: DateInterval?
@@ -314,7 +320,6 @@ public typealias CalendarSignIn =
     self.showsEvents = showsEvents
     self.present = present
     self.now = now
-    day = CalendarDate(now(), in: .current)
   }
 
   // MARK: Dates
@@ -363,10 +368,13 @@ public typealias CalendarSignIn =
       style(Date.FormatStyle(locale: catalog.locale, calendar: calendar, timeZone: zone)))
   }
   var monthTitle: String { format(day) { $0.month(.wide).year() } }
-  /// A line of the day: 14:00, or 2 PM where a clock has twelve hours and the minutes do not fit.
+  /// A line of the day: 14:00, or 2 PM where a clock has twelve hours. Minutes show only where a
+  /// clock change left some.
   func hour(_ date: Date) -> String {
     let twelve = [.oneToTwelve, .zeroToEleven].contains(catalog.locale.hourCycle)
-    guard twelve else { return catalog.clock(date, zone: zone) }
+    guard twelve, calendar.component(.minute, from: date) == 0 else {
+      return catalog.clock(date, zone: zone)
+    }
     return date.formatted(
       Date.FormatStyle(locale: catalog.locale, calendar: calendar, timeZone: zone).hour())
   }
@@ -481,7 +489,7 @@ public typealias CalendarSignIn =
       .events(on: day, in: zone)
   }
 
-  /// The line that a day opens at: 8:00, or an earlier event.
+  /// Where a day opens: at 8:00, or the line before an earlier event.
   var opening: Double { Self.opening(day, events(on: day), in: calendar) }
 
   /// Counts the hours that really pass, as the day's lines do when clocks change.
@@ -494,7 +502,9 @@ public typealias CalendarSignIn =
     let times = events.compactMap { event -> Date? in
       if case .timed(let time, _) = event.time { max(time, start) } else { nil }
     }
-    let first = times.reduce(eight, min)
+    // Where clocks change by half an hour, 8:00 is between two lines.
+    let hours = eight.timeIntervalSince(start) / 3600
+    guard let first = times.min(), first < eight else { return hours }
     return (first.timeIntervalSince(start) / 3600).rounded(.down)
   }
 

@@ -120,9 +120,13 @@
       HStack {
         Text(text).foregroundStyle(colors.warning)
         Spacer(minLength: MailSpacing.s)
-        Button(catalog.text(key)) { Task { await run() } }
-          .buttonStyle(.plain).fontWeight(.semibold).foregroundStyle(colors.ink)
-          .disabled(page.isReading)
+        Button {
+          Task { await run() }
+        } label: {
+          Text(catalog.text(key)).fontWeight(.semibold).foregroundStyle(colors.ink)
+            .frame(minWidth: 44, minHeight: height, alignment: .trailing).contentShape(.rect)
+        }
+        .buttonStyle(.plain).disabled(page.isReading)
       }
       .frame(minHeight: height)
     }

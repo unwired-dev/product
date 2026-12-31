@@ -26,8 +26,7 @@
       .navigationTitle(catalog.text("calendar.title")).navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .principal) {
-          Text(catalog.text("calendar.title")).font(.headline).foregroundStyle(colors.primary)
-            .accessibilityAddTraits(.isHeader)
+          MobileAccountTitle(catalog.text("calendar.title"))
         }
         if page.content == .events, page.day != page.today {
           ToolbarItem(placement: .primaryAction) {
@@ -242,6 +241,7 @@
     let showSidebar: (() -> Void)?
     @State private var choosing = false
     @Environment(\.colorScheme) private var scheme
+    @Environment(MobileScene.self) private var scene: MobileScene?
 
     var body: some View {
       let colors = MailColors(scheme: scheme)
@@ -268,6 +268,8 @@
             calendars.background { ArrowlessPopover(above: false, gap: 10) }
           }
           Text(page.monthTitle).font(.headline).lineLimit(1).accessibilityAddTraits(.isHeader)
+            // The swipe's 44pt target leaves the row as high as its buttons.
+            .commandHeader(scene).frame(height: 41)
           Spacer(minLength: 0)
           HStack(spacing: 0) { DayStep(page: page) }
             .labelStyle(StepLabel()).glassEffect(.regular.interactive(), in: .capsule)

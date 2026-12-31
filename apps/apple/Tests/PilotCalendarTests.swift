@@ -38,6 +38,26 @@ final class PilotCalendarTests: XCTestCase {
     XCTAssertFalse(review.exists)
   }
 
+  @MainActor func testTheCalendarKeepsThePaletteAndNewMessage() throws {
+    let app = launch("connected")
+    defer { app.terminate() }
+    openCalendar(app)
+    XCTAssertTrue(event(app).waitForExistence(timeout: 10))
+    // iPhone's bar, or iPad's month beside its buttons.
+    let title =
+      UIDevice.current.userInterfaceIdiom == .pad
+      ? app.staticTexts.matching(NSPredicate(format: "label MATCHES '[A-Z][a-z]+ 20[0-9][0-9]'"))
+        .firstMatch : app.navigationBars.staticTexts["Calendar"].firstMatch
+    let start = title.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 120)))
+    let query = app.textFields["Type a command"].firstMatch
+    XCTAssertTrue(query.waitForExistence(timeout: 5))
+    app.typeKey(.escape, modifierFlags: [])
+    XCTAssertTrue(query.waitForNonExistence(timeout: 5))
+    app.typeKey("n", modifierFlags: .command)
+    XCTAssertTrue(app.textFields["To"].firstMatch.waitForExistence(timeout: 10))
+  }
+
   @MainActor func testConnectingExplainsTheSeparatePermission() throws {
     let app = launch("unconnected")
     defer { app.terminate() }

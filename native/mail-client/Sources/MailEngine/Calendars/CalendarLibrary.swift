@@ -25,6 +25,14 @@ public struct CalendarSnapshot: Sendable, Equatable {
 /// 28 days, each with the time it was read. Only the newest blocks are saved, but a window keeps
 /// what this process read.
 public actor CalendarLibrary {
+  /// The accounts that a read left out: whose calendars it could not list, and of whose selected
+  /// calendars it could not read every event.
+  public struct Failures: Sendable, Equatable {
+    public var lists: Set<String> = []
+    public var events: Set<String> = []
+    public var isEmpty: Bool { lists.isEmpty && events.isEmpty }
+  }
+
   private struct Block: Codable {
     var read: Date
     var events: [CalendarEvent]
@@ -94,26 +102,30 @@ public actor CalendarLibrary {
   }
 
   /// Reads the calendar lists and the selected calendars' events for some days, or only the lists
-  /// without days. One account's or calendar's failure leaves the others read. Returns the accounts
-  /// that could not be read fully.
-  public func refresh(profile: String, days: DateInterval?) async throws -> Set<String> {
-    var failed: Set<String> = []
+  /// without days. One account's or calendar's failure leaves the others read.
+  public func refresh(profile: String, days: DateInterval?) async throws -> Failures {
+    var failed = Failures()
     for connection in try await connections()
     where connection.profile == profile && !connection.needsSignIn {
+      do { try await list(connection) } catch is CancellationError {
+        throw CancellationError()
+      } catch CalendarFailure.removed { continue } catch {
+        failed.lists.insert(connection.id)
+        continue
+      }
+      guard let days else { continue }
       do {
-        try await list(connection)
-        guard let days else { continue }
         for calendar in connection.selected.sorted() {
           do {
             try await read(.init(connection: connection.id, calendar: calendar), days)
           } catch CalendarFailure.removed { continue } catch let error as CalendarFailure {
             throw error
-          } catch { failed.insert(connection.id) }
+          } catch { failed.events.insert(connection.id) }
           try Task.checkCancellation()
         }
       } catch is CancellationError {
         throw CancellationError()
-      } catch CalendarFailure.removed { continue } catch { failed.insert(connection.id) }
+      } catch CalendarFailure.removed { continue } catch { failed.events.insert(connection.id) }
     }
     try Task.checkCancellation()
     await save()

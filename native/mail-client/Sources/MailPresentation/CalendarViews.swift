@@ -3,14 +3,23 @@ import MailEngine
 import SwiftUI
 
 extension PersonalCalendar {
+  private nonisolated var channels: [Double]? {
+    guard let color, color.count == 7, let rgb = Int(color.dropFirst(), radix: 16) else {
+      return nil
+    }
+    return [rgb >> 16, (rgb >> 8) & 255, rgb & 255].map { Double($0) / 255 }
+  }
+
   /// Google's own color for the calendar.
   nonisolated var tint: Color {
-    guard let color, color.count == 7, let rgb = Int(color.dropFirst(), radix: 16) else {
-      return .gray
-    }
-    return Color(
-      red: Double(rgb >> 16) / 255, green: Double((rgb >> 8) & 255) / 255,
-      blue: Double(rgb & 255) / 255)
+    channels.map { Color(red: $0[0], green: $0[1], blue: $0[2]) } ?? .gray
+  }
+
+  /// Whether white on the color reaches 3:1, the least contrast of a control's mark.
+  nonisolated var takesWhite: Bool {
+    guard let channels else { return true }
+    let light = channels.map { $0 <= 0.04045 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4) }
+    return 1.05 / (0.2126 * light[0] + 0.7152 * light[1] + 0.0722 * light[2] + 0.05) >= 3
   }
 }
 
@@ -314,7 +323,7 @@ struct CalendarSources: View {
             ) {
               Text(calendar.name).font(text.body).lineLimit(2)
             }
-            .toggleStyle(CalendarCheckbox(tint: calendar.tint, scale: scale, colors: colors))
+            .toggleStyle(CalendarCheckbox(calendar: calendar, scale: scale, colors: colors))
           }
         }
       }
@@ -323,22 +332,24 @@ struct CalendarSources: View {
 }
 
 private struct CalendarCheckbox: ToggleStyle {
-  let tint: Color
+  let calendar: PersonalCalendar
   let scale: CGFloat
   let colors: MailColors
 
   func makeBody(configuration: Configuration) -> some View {
-    Button {
+    let white = calendar.takesWhite
+    return Button {
       configuration.isOn.toggle()
     } label: {
       HStack(spacing: MailSpacing.s * scale) {
         RoundedRectangle(cornerRadius: 4 * scale)
-          .fill(configuration.isOn ? tint : .clear)
-          .strokeBorder(configuration.isOn ? .clear : colors.secondary)
+          .fill(configuration.isOn ? calendar.tint : .clear)
+          // A color too light for a white mark is also faint on a light page.
+          .strokeBorder(configuration.isOn && white ? .clear : colors.secondary)
           .overlay {
             if configuration.isOn {
               Image(systemName: "checkmark").font(.system(size: 8 * scale, weight: .bold))
-                .foregroundStyle(.white)
+                .foregroundStyle(white ? .white : .black)
             }
           }
           .frame(width: 14 * scale, height: 14 * scale)
@@ -520,7 +531,7 @@ struct DayGrid: View {
         ForEach(0..<count, id: \.self) { index in
           HStack(alignment: .top, spacing: 0) {
             Text(page.hour(interval.start.addingTimeInterval(TimeInterval(index) * 3600)))
-              .font(small).foregroundStyle(colors.secondary)
+              .font(small).lineLimit(1).minimumScaleFactor(0.7).foregroundStyle(colors.secondary)
               .frame(width: gutter - MailSpacing.s, height: 14, alignment: .trailing)
               .padding(.trailing, MailSpacing.s).offset(y: -7).accessibilityHidden(true)
             colors.separator.frame(height: 1)
