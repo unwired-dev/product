@@ -66,13 +66,19 @@ public actor CalendarLibrary {
   }
 
   /// What is already on this device, without days only its calendars. Reading it needs no connection.
-  public func cached(profile: String, days: DateInterval?) async throws -> CalendarSnapshot {
+  public func cached(profile: String, days: DateInterval?, in zone: TimeZone = .current)
+    async throws -> CalendarSnapshot
+  {
     let connections = try await connections()
     let accounts = document?.accounts ?? [:]
     let blocks = days.map { Array(Self.blocks($0)) } ?? []
     let shown = days.map {
       DateInterval(start: $0.start - 86_400, duration: $0.duration + 2 * 86_400)
     }
+    // Half days reach every date, also where clocks change.
+    let dates = Set(
+      days.map { stride(from: $0.start, to: $0.end, by: 43_200) }?
+        .map { CalendarDate($0, in: zone) } ?? [])
     var events: [CalendarEvent] = []
     var missing: Set<PersonalCalendar.ID> = []
     let sources = connections.filter { $0.profile == profile }.map { connection in
@@ -85,11 +91,12 @@ public actor CalendarLibrary {
           missing.insert(.init(connection: connection.id, calendar: calendar))
         }
         updated = (reads + [updated].compactMap(\.self)).min()
-        guard let days, let shown else { continue }
+        guard let shown else { continue }
         // An event can be kept with another block than its day's, and is as old as that block.
         for block in kept.values {
-          events += block.events.filter { Self.holds(shown, $0) }
-          if block.events.contains(where: { Self.holds(days, $0) }) {
+          let near = block.events.filter { Self.holds(shown, $0) }
+          events += near
+          if near.contains(where: { event in dates.contains { event.occurs(on: $0, in: zone) } }) {
             updated = min(updated ?? block.read, block.read)
           }
         }

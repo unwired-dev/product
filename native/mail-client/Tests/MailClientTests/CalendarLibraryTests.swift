@@ -352,6 +352,31 @@ final class SyntheticCalendars: CalendarOperations {
     #expect(try await library.cached(profile: "default", days: later).updated == nil)
   }
 
+  @Test(arguments: ["Pacific/Honolulu", "Europe/Prague", "Pacific/Kiritimati"])
+  func anAllDayEventsLastDateSaysHowOldItIs(zone: String) async throws {
+    let zone = try #require(TimeZone(identifier: zone))
+    func week(_ day: Int) throws -> DateInterval {
+      let first = CalendarDate(year: 2026, month: 11, day: day)
+      return DateInterval(
+        start: try #require(first.interval(in: zone)).start, duration: 7 * 86_400)
+    }
+    let library = library()
+    _ = try await connect(library)
+    google.state.withLock {
+      $0.events["mara@example.invalid"] = [
+        #"{"id":"vacation","summary":"vacation","start":{"date":"2026-11-09"},"#
+          + #""end":{"date":"2026-11-24"}}"#
+      ]
+    }
+    let read = clock.withLock { $0 }
+    #expect(try await library.refresh(profile: "default", days: week(9)).isEmpty)
+    clock.withLock { $0 += 3_600 }
+    let last = try await library.cached(profile: "default", days: week(23), in: zone)
+    #expect(last.events.count == 1 && last.updated == read && !last.missing.isEmpty)
+    // The next week shows none of it.
+    #expect(try await library.cached(profile: "default", days: week(30), in: zone).updated == nil)
+  }
+
   @Test func aMovedEventThatIsCancelledDoesNotComeBack() async throws {
     let far = DateInterval(start: days.start + 2 * CalendarLibrary.blockLength, duration: 86_400)
     func at(_ day: DateInterval) -> String {
