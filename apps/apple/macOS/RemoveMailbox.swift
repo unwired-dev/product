@@ -11,21 +11,23 @@ extension DesktopWindow {
     Task {
       #if REGISTRATION
         guard case .inbox(let current) = MacRuntime.shared.registration else { return }
-        let unsent = await ApplicationSession.shared.unsent(account.id, for: current.account)
+        guard let unsent = await ApplicationSession.shared.unsent(account.id, for: current.account)
+        else {
+          return await explainRemoval(
+            MailboxRemoval.unchecked(address: account.address, device: "Mac", catalog: catalog))
+        }
       #else
-        let unsent = UnsentMail(
-          waiting: account.id == "personal" ? 2 : 0,
-          uncertain: account.id == "personal" ? ["Re: Invoice 2026-114"] : [])
+        let unsent = UnsentMail(account.id == "personal" ? .sample : [])
       #endif
       guard !blocked else { return }
       let removal = MailboxRemoval(
         account.mailbox, address: account.address, provider: catalog.text(account.provider),
-        profile: account.profile, unsent: unsent, device: "Mac", catalog: catalog)
+        unsent: unsent, opensOutbox: true, device: "Mac", catalog: catalog)
       let alert = NSAlert()
       alert.messageText = removal.title
       alert.informativeText = removal.message
       let review =
-        removal.discards && mail.connections.contains { mail.profile($0) == account.profile }
+        removal.offersReview
         ? alert.addButton(withTitle: catalog.text("mailboxes.removal.review")) : nil
       review?.keyEquivalent = ""
       // Return must not remove a mailbox.
@@ -48,16 +50,30 @@ extension DesktopWindow {
         }
         do {
           _ = try await ApplicationSession.shared.perform(in: window) {
-            try await $0.removeMailbox(account.id, for: current.account)
+            try await $0.removeMailbox(
+              account.id, discarding: removal.unsent, for: current.account)
           }
           return
-        } catch { ApplicationSession.shared.reporting.record(error) }
+        } catch {
+          ApplicationSession.shared.reporting.record(error)
+          guard let failure = removal.failure(error) else {
+            // Its messages changed while the question was open.
+            removing = nil
+            return removeMailbox(account)
+          }
+          await explainRemoval(failure)
+        }
+      #else
+        await explainRemoval(removal.failure(SessionFailure.unavailable) ?? "")
       #endif
-      guard !closed, window.attachedSheet == nil else { return }
-      let failed = NSAlert()
-      failed.messageText = removal.failure
-      await failed.beginSheetModal(for: window)
     }
+  }
+
+  private func explainRemoval(_ failure: String) async {
+    guard !closed, window.attachedSheet == nil else { return }
+    let failed = NSAlert()
+    failed.messageText = failure
+    await failed.beginSheetModal(for: window)
   }
 
   private func showOutbox(in profile: String, of mail: MacMail) {

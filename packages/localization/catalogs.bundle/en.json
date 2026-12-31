@@ -622,9 +622,15 @@
       "uncertain_one": "{{count}} send with an unknown outcome: {{subjects}} may have been sent.",
       "uncertain_other": "{{count}} sends with an unknown outcome: {{subjects}} may have been sent.",
       "subject": "“{{subject}}”",
-      "discards": "Removing discards them. Nothing is sent first.",
+      "unfiled_one": "{{count}} message that was sent but may be missing from Sent: {{subjects}}.",
+      "unfiled_other": "{{count}} messages that were sent but may be missing from Sent: {{subjects}}.",
+      "unreadable_one": "{{count}} message that this version can’t read. It may have been sent.",
+      "unreadable_other": "{{count}} messages that this version can’t read. They may have been sent.",
+      "discards": "Removing discards them from the Outbox. Nothing is sent first.",
       "checkSent": "Check Sent before trying again.",
-      "unchecked": "This {{device}} couldn’t check its Outbox. Removing discards any messages waiting to send from {{address}}."
+      "signIn": "To review them in the Outbox first, sign in to {{address}} again.",
+      "discarded": "Its messages may already be gone from the Outbox.",
+      "unchecked": "This {{device}} couldn’t check the Outbox for messages from {{address}}, so nothing was removed. Try again."
     },
     "removing": "Removing…",
     "removeFailed": "Couldn’t remove {{address}}. It is still connected here and on your other devices. Try again.",

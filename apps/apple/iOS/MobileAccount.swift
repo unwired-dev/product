@@ -2181,29 +2181,48 @@
       }.accessibilityLabel(text(label, ["address": address]))
     }
 
+    /// The mailbox's Profile, when this window can show its Outbox.
+    private func outboxProfile(_ mailbox: MailboxScope.Connection.ID) -> String? {
+      #if REGISTRATION
+        let profile = try? session.adapter?.assignedProfile(mailbox)
+      #else
+        let profile: String? = "personal"
+      #endif
+      guard let profile, scene?.showsOutbox(in: profile) == true else { return nil }
+      return profile
+    }
+
     private func askToRemove(_ mailbox: SessionMailbox, _ account: AccountSession) {
       let data = mailboxDetails(mailbox, account)
+      let device = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
       Task {
         #if REGISTRATION
-          let unsent = await session.unsent(mailbox.id, for: account.account)
-          let profile = try? session.adapter?.assignedProfile(mailbox.id)
+          guard let unsent = await session.unsent(mailbox.id, for: account.account) else {
+            removalFailure = MailboxRemoval.unchecked(
+              address: data.address, device: device, catalog: catalog)
+            return
+          }
         #else
-          let unsent = UnsentMail(
-            waiting: mailbox.id == "gmail" ? 2 : 0,
-            uncertain: mailbox.id == "gmail" ? ["Re: Invoice 2026-114"] : [])
-          let profile: String? = "personal"
+          let unsent = UnsentMail(mailbox.id == "gmail" ? .sample : [])
         #endif
         removing = MailboxRemoval(
-          mailbox, address: data.address, provider: data.provider, profile: profile,
-          unsent: unsent, device: UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone",
-          catalog: catalog)
+          mailbox, address: data.address, provider: data.provider, unsent: unsent,
+          opensOutbox: outboxProfile(mailbox.id) != nil, device: device, catalog: catalog)
       }
     }
 
     private func remove(_ removal: MailboxRemoval, _ account: AccountSession) {
-      perform({ try await $0.removeMailbox(removal.id, for: account.account) }) { result in
-        if case .success = result { return true }
-        removalFailure = removal.failure
+      perform({
+        try await $0.removeMailbox(removal.id, discarding: removal.unsent, for: account.account)
+      }) { result in
+        guard case .failure(let error) = result else { return true }
+        removalFailure = removal.failure(error)
+        // Its messages changed while the question was open.
+        if removalFailure == nil,
+          let mailbox = account.mailboxes.first(where: { $0.id == removal.id })
+        {
+          askToRemove(mailbox, account)
+        }
         return false
       }
     }
@@ -2273,10 +2292,8 @@
         isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
         presenting: removing
       ) { removal in
-        if removal.discards, let scene, let profile = removal.profile,
-          scene.showsOutbox(in: profile)
-        {
-          Button(text("mailboxes.removal.review")) { scene.showOutbox(in: profile) }
+        if removal.offersReview, let profile = outboxProfile(removal.id) {
+          Button(text("mailboxes.removal.review")) { scene?.showOutbox(in: profile) }
         }
         Button(removal.action, role: .destructive) { remove(removal, account) }
         Button(text("common.cancel"), role: .cancel) {}

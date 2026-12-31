@@ -80,6 +80,10 @@ final class PilotSignInTests: XCTestCase {
   /// Removing a mailbox asks first, and offers to review the messages that it would discard.
   @MainActor func testRemovingAMailboxAsksFirst() {
     continueAfterFailure = false
+    if UIDevice.current.userInterfaceIdiom == .pad {
+      XCUIDevice.shared.orientation = .landscapeLeft
+    }
+    defer { XCUIDevice.shared.orientation = .portrait }
     let app = XCUIApplication()
     app.launchArguments = [
       "-AppleLanguages", "(en)", "-interfaceLanguage", "en", "-MobileFixture", "settings",

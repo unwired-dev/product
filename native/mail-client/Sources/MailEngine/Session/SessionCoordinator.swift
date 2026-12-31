@@ -66,11 +66,12 @@ extension IMAPLogin {
   }
 
   private func perform(
-    restoring: Bool = false, removing: Removal? = nil,
+    queued: Bool = false, removing: Removal? = nil,
     _ operation: (SessionState) async throws -> SessionState
   ) async throws -> SessionState {
-    // Activation may arrive during a cache write. Only interactive commands compete for a prompt.
-    if restoring { await vault.beginRestoration() } else { try vault.beginCommand() }
+    // Activation or a mailbox's removal may arrive during a cache write. Only interactive commands
+    // compete for a prompt.
+    if queued { await vault.beginRestoration() } else { try vault.beginCommand() }
     defer { vault.endCommand() }
     do {
       try Task.checkCancellation()
@@ -101,7 +102,7 @@ extension IMAPLogin {
   public func restore(routed: MailboxScope.Connection.ID? = nil, resuming: Bool = false)
     async throws -> SessionState
   {
-    try await perform(restoring: true) { state in
+    try await perform(queued: true) { state in
       if !resuming { try vault.forgetAccess() }
       switch state {
       case .signedOut, .interrupted(.apple): return .signedOut(nil)
@@ -358,39 +359,54 @@ extension IMAPLogin {
     return try await synchronizeIfAvailable()
   }
 
+  // The running Outbox, where there is one, also tells its windows what changed.
+  private func deliveries(of account: MailboxScope.Account) throws -> DraftRepository {
+    if let outbox, outbox.isCurrent { return outbox.repository }
+    return try DraftRepository(vault.drafts(account: account))
+  }
+
   /// The Outbox messages that removing a mailbox discards.
   public func unsent(_ connection: MailboxScope.Connection.ID, for account: MailboxScope.Account)
     async throws -> UnsentMail
   {
-    let document = try await DraftRepository(vault.drafts(account: account)).read().document
-    return UnsentMail(try document.entries.filter { $0.draft.connection == connection })
+    try await deliveries(of: account).read().document.unsent(of: connection)
+  }
+
+  private func connects(
+    _ connection: MailboxScope.Connection.ID, for account: MailboxScope.Account
+  ) throws -> Bool {
+    guard case .account(let current) = try vault.state(), current.account == account,
+      !current.pendingDevice
+    else { throw SessionFailure.invalidIdentity }
+    return current.mailboxes.contains { $0.id == connection }
   }
 
   /// Removes a mailbox from this device, then from the account's other devices. Its Drafts stay.
-  /// Offline, the other devices learn of it at a later synchronization.
+  /// Offline, the other devices learn of it at a later synchronization. Throws
+  /// `DraftFailure.stale`, with nothing changed, when its Outbox messages are not the `reviewed`
+  /// ones. After any other failure the mailbox is still connected, unless that cannot be read.
   public func removeMailbox(
-    _ connection: MailboxScope.Connection.ID, for account: MailboxScope.Account
+    _ connection: MailboxScope.Connection.ID, discarding reviewed: UnsentMail,
+    for account: MailboxScope.Account
   ) async throws -> SessionState {
-    let state = try await perform { state in
-      guard case .account(let current) = state, current.account == account, !current.pendingDevice,
-        current.mailboxes.contains(where: { $0.id == connection })
-      else { throw SessionFailure.invalidIdentity }
+    // Another device's removal may have arrived while the person was asked.
+    guard try connects(connection, for: account) else { return try vault.state() }
+    // Before the removal, so an interruption leaves a mailbox to remove again and not messages
+    // without one. The write needs the installation gate, which the command below holds.
+    _ = try await deliveries(of: account).update {
+      guard try $0.unsent(of: connection) == reviewed else { throw DraftFailure.stale }
+      try $0.discardDeliveries(of: connection)
+    }
+    return try await perform(queued: true) { _ in
+      guard try connects(connection, for: account) else { return try vault.state() }
       do { try await vault.removeMailbox(connection) } catch {
-        // The removal can be saved before a later step fails.
-        guard case .account(let now) = try vault.state(),
-          !now.mailboxes.contains(where: { $0.id == connection })
-        else { throw error }
+        // The removal can be saved before a later step fails. Restoration finishes that step.
+        guard try !connects(connection, for: account) else { throw error }
       }
-      return try await synchronizeIfAvailable()
+      do { return try await synchronizeIfAvailable() } catch let failure as SessionFailure
+        where [.locked, .cancelled].contains(failure)
+      { return try vault.state() }
     }
-    // The command held the installation gate, which the Outbox needs. Messages that stay because
-    // storage refuses this are shown in the Default Profile, where the person can delete them.
-    if case .account = state {
-      _ = try? await DraftRepository(vault.drafts(account: account)).update {
-        try $0.discardDeliveries(of: connection)
-      }
-    }
-    return state
   }
 
   public func signOut() async throws -> SessionState {
@@ -499,7 +515,7 @@ extension SessionCoordinator {
   {
     // Confirming opens no prompt, so it waits for a running mailbox request instead of failing.
     let waits = if case .confirmBackup = command { true } else { false }
-    return try await perform(restoring: waits) { state in
+    return try await perform(queued: waits) { state in
       guard case .account(let current) = state, current.account == account else {
         throw SessionFailure.invalidIdentity
       }

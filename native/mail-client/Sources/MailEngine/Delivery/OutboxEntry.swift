@@ -140,12 +140,26 @@ extension DraftDocument {
       values.isEmpty ? nil : try JSONSerialization.jsonObject(with: JSONEncoder().encode(values))
   }
 
-  /// Forgets the messages of a removed mailbox, also those this version cannot read. Their provider
-  /// drafts can no longer be deleted, because that needs the mailbox's access.
+  private func isDelivery(_ row: [String: Any], of connection: MailboxScope.Connection.ID) -> Bool {
+    (row["draft"] as? [String: Any])?["connection"] as? String == connection.rawValue
+  }
+
+  /// What `discardDeliveries` would discard, also the messages this version cannot read.
+  func unsent(of connection: MailboxScope.Connection.ID) throws -> UnsentMail {
+    let known = Dictionary(
+      try entries.map { ($0.id.rawValue, $0) }, uniquingKeysWith: { first, _ in first })
+    return UnsentMail(
+      try rows.filter { isDelivery($0, of: connection) }.map { row in
+        let id = row["id"] as? String ?? ""
+        return known[id].map(UnsentMail.Message.init)
+          ?? .init(id: id, subject: "", outcome: .unreadable)
+      })
+  }
+
+  /// Forgets the messages of a mailbox that is being removed. Their provider drafts are not
+  /// deleted, because that needs the mailbox's access.
   mutating func discardDeliveries(of connection: MailboxScope.Connection.ID) throws {
-    let kept = try rows.filter {
-      ($0["draft"] as? [String: Any])?["connection"] as? String != connection.rawValue
-    }
+    let kept = try rows.filter { !isDelivery($0, of: connection) }
     delivery["outbox"] = kept.isEmpty ? nil : kept
     for intent in try cleanup where intent.connection == connection {
       try setCleanup(nil, for: intent.id)

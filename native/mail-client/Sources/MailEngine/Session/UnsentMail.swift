@@ -1,20 +1,43 @@
 import MailDomain
 
-/// The messages in this device's Outbox that a mailbox's removal would discard.
+/// The messages in this device's Outbox that a mailbox's removal discards. The removal compares
+/// them with what the person was told, so nothing that changed meanwhile is lost unseen.
 public struct UnsentMail: Sendable, Equatable {
-  /// Messages that were certainly not sent.
-  public let waiting: Int
-  /// The subjects of messages that the provider may have.
-  public let uncertain: [String]
-
-  public init(waiting: Int, uncertain: [String]) {
-    self.waiting = waiting
-    self.uncertain = uncertain
+  public enum Outcome: Sendable {
+    /// Certainly not sent.
+    case waiting
+    /// The provider, or another device, may have sent it.
+    case uncertain
+    /// Sent, without a confirmed copy in Sent.
+    case unfiled
+    /// Only a newer version can read it, so nothing is known of its delivery.
+    case unreadable
   }
+  public struct Message: Sendable, Equatable {
+    let id: String
+    public let subject: String
+    public let outcome: Outcome
 
-  init(_ entries: [OutboxEntry]) {
-    let uncertain = entries.filter { [.sending, .filing, .unknown].contains($0.state) }
-    waiting = entries.count - uncertain.count
-    self.uncertain = uncertain.map(\.draft.subject)
+    public init(id: String, subject: String, outcome: Outcome) {
+      self.id = id
+      self.subject = subject
+      self.outcome = outcome
+    }
+  }
+  public let messages: [Message]
+
+  public init(_ messages: [Message]) { self.messages = messages }
+}
+
+extension UnsentMail.Message {
+  init(_ entry: OutboxEntry) {
+    let outcome: UnsentMail.Outcome =
+      switch entry.state {
+      case .waiting, .queued: .waiting
+      case .failed: entry.problem == .claimed ? .uncertain : .waiting
+      case .sending, .unknown: .uncertain
+      case .filing: .unfiled
+      }
+    self.init(id: entry.id.rawValue, subject: entry.draft.subject, outcome: outcome)
   }
 }

@@ -1541,6 +1541,9 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
     $0.delivery["outbox"] = rows
   }
 
+  let unsent = try await repository.read().document.unsent(of: gmail.draft.connection)
+  #expect(unsent.messages.map(\.outcome) == [.waiting, .unreadable])
+
   _ = try await repository.update { try $0.discardDeliveries(of: gmail.draft.connection) }
 
   let document = try await repository.read().document
@@ -1552,15 +1555,51 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
   #expect(!text.contains(gmail.draft.connection.rawValue) && !text.contains("removed@example.org"))
 }
 
-@Test @MainActor func unsentMailTellsUncertainMessagesFromWaitingOnes() async throws {
-  var entry = try await DeliveryFixture().admit()
-  let states: [OutboxEntry.State] = [.waiting, .queued, .failed, .sending, .filing, .unknown]
-  let entries = states.map { state in
-    entry.state = state
-    return entry
+@Test @MainActor func unsentMailTellsWhatMayHaveBeenSent() async throws {
+  let entry = try await DeliveryFixture().admit()
+  func outcome(_ state: OutboxEntry.State, _ problem: DeliveryFailure? = nil) -> UnsentMail.Outcome
+  {
+    UnsentMail.Message(entry.moving(to: state, problem)).outcome
   }
-  let unsent = UnsentMail(entries)
-  #expect(unsent.waiting == 3 && unsent.uncertain.count == 3)
+  #expect([.waiting, .queued].map { outcome($0) } == [.waiting, .waiting])
+  #expect(outcome(.failed, .refused) == .waiting)
+  // Another device claimed it.
+  #expect(outcome(.failed, .claimed) == .uncertain)
+  #expect([.sending, .unknown].map { outcome($0) } == [.uncertain, .uncertain])
+  // The server accepted it, and only its copy in Sent is missing.
+  #expect(outcome(.filing) == .unfiled)
+}
+
+@Test @MainActor func removingAMailboxTellsWhatItKnows() {
+  let catalogs = URL(filePath: #filePath).deletingLastPathComponent()
+    .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
+  let catalog = InterfaceCatalog(directory: catalogs, preferred: { ["en"] })
+  func removal(_ messages: [UnsentMail.Message], opensOutbox: Bool = true)
+    -> MailPresentation.MailboxRemoval
+  {
+    MailPresentation.MailboxRemoval(
+      SessionMailbox(id: "removed", consent: .gmail, access: .verified),
+      address: "from@example.org", provider: "Gmail", unsent: UnsentMail(messages),
+      opensOutbox: opensOutbox, device: "Mac", catalog: catalog)
+  }
+  let plain = removal([])
+  #expect(!plain.offersReview && plain.action == "Remove Gmail")
+  #expect(!plain.message.contains("Outbox"))
+
+  let sent = UnsentMail.Message(id: "1", subject: "Plan", outcome: .unfiled)
+  let opaque = UnsentMail.Message(id: "2", subject: "", outcome: .unreadable)
+  let work = removal([sent, opaque])
+  #expect(work.offersReview && work.action == "Discard and Remove Gmail")
+  #expect(work.message.contains("was sent but may be missing from Sent: “Plan”"))
+  #expect(work.message.contains("this version can’t read. It may have been sent."))
+  // A sent message must not read as one to send again.
+  #expect(!removal([sent]).message.contains("trying again"))
+  let closed = removal([sent], opensOutbox: false)
+  #expect(!closed.offersReview && closed.message.contains("sign in to from@example.org again"))
+
+  #expect(plain.failure(DraftFailure.stale) == nil)
+  #expect(plain.failure(SessionFailure.unavailable)?.contains("still connected") == true)
+  #expect(plain.failure(SessionFailure.locked)?.contains("may already be removed") == true)
 }
 
 @MainActor func syntheticSession() -> SessionCoordinator {

@@ -1236,10 +1236,12 @@ extension PrivateInboxTests {
     try? DeviceKeychain(service: service + ".database").remove("encryption-key")
     try? FileManager.default.removeItem(at: folder)
   }
+  let available = Mutex(true)
   let imap = ControlledImap()
   imap.sentFolder = true
   let (store, adapter, session) = fixture.device(
-    cache: PrivateInboxStore(directory: folder, service: service, protectedDataAvailable: { true }),
+    cache: PrivateInboxStore(
+      directory: folder, service: service, protectedDataAvailable: { available.withLock { $0 } }),
     imap: imap, smtp: ControlledSmtp())
   guard case .account(let signedIn) = try await session.signIn(.google) else {
     Issue.record("Missing account")
@@ -1281,11 +1283,31 @@ extension PrivateInboxTests {
   }
   _ = try await runtime.drafts.create(
     Draft(connection: removed, from: "alex@example.invalid", updatedAt: 2), profile: "default")
-  #expect(try await session.unsent(removed, for: account) == UnsentMail(waiting: 1, uncertain: []))
+  let reviewed = try await session.unsent(removed, for: account)
+  #expect(reviewed.messages.map(\.outcome) == [.waiting])
+
+  // Another window sent a message while the question was open, so nothing changes.
+  await #expect(throws: DraftFailure.stale) {
+    try await session.removeMailbox(removed, discarding: UnsentMail([]), for: account)
+  }
+  #expect(try mailboxes().contains(removed) && saved(removed))
+  #expect(try await session.unsent(removed, for: account) == reviewed)
+
+  // Storage refuses the Outbox write, so the mailbox stays with its messages.
+  available.withLock { $0 = false }
+  await #expect(throws: (any Error).self) {
+    try await session.removeMailbox(removed, discarding: reviewed, for: account)
+  }
+  available.withLock { $0 = true }
+  #expect(try mailboxes().contains(removed) && saved(removed))
+  #expect(try await session.unsent(removed, for: account) == reviewed)
 
   // Offline, the mailbox leaves this device at once. The other devices learn of it later.
   fixture.backend.offline = true
-  guard case .account(let after) = try await session.removeMailbox(removed, for: account) else {
+  guard
+    case .account(let after) = try await session.removeMailbox(
+      removed, discarding: reviewed, for: account)
+  else {
     Issue.record("Missing account")
     return
   }
@@ -1302,9 +1324,9 @@ extension PrivateInboxTests {
   let document = try await DraftRepository(adapter.drafts(account: account)).read().document
   #expect(try document.entries.map(\.draft.connection) == [kept])
   #expect(document.drafts.map(\.connection) == [removed])
-  await #expect(throws: SessionFailure.invalidIdentity) {
-    try await session.removeMailbox(removed, for: account)
-  }
+  // A second window's confirmation arrives late.
+  #expect(
+    try await session.removeMailbox(removed, discarding: reviewed, for: account) == .account(after))
 
   fixture.backend.offline = false
   _ = try await session.synchronize(for: account)

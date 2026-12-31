@@ -2153,7 +2153,8 @@ another device or discarding a newer proposal.
 Email Accounts shows mailbox access, verified sending addresses and
 consent actions. **Remove…** [removes a mailbox](../gmail-inbox.md#gmail-mailboxes):
 [SessionCoordinator](../../native/mail-client/Sources/MailEngine/Session/SessionCoordinator.swift)
-removes it from the vault, synchronizes when it can, then discards its Outbox messages.
+discards its Outbox messages, removes it from the vault, then synchronizes when it can. It changes
+nothing when those messages are not the ones that the person was told of, and the app asks again.
 [MailboxRemoval](../../native/mail-client/Sources/MailPresentation/MailboxRemoval.swift)
 holds the question that every device asks. The native picker checks the active Profile, mailbox
 incarnation, primary address, access and prior choice before committing

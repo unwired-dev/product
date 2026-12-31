@@ -18,6 +18,15 @@ import SwiftUI
   let sampleReading = MarkReadSettings(
     PreferenceStore(ScenarioPreferences(), account: MacInboxFixture.personal.scope.account))
 
+  extension [UnsentMail.Message] {
+    /// What the pilot's Settings tells before it removes Gmail.
+    static let sample = [
+      UnsentMail.Message(id: "1", subject: "Re: Invoice 2026-114", outcome: .uncertain),
+      .init(id: "2", subject: "Q3 budget", outcome: .waiting),
+      .init(id: "3", subject: "Lunch on Friday", outcome: .waiting),
+    ]
+  }
+
   // Every window awaits the same bootstrap. The vault, workers and provider outlive scenes.
   @MainActor private var workers: Task<[InboxConnection], any Error>?
 
@@ -766,7 +775,7 @@ import SwiftUI
       } catch { reporting.record(error) }
     }
 
-    /// The messages that removing the mailbox would discard. Nil when they cannot be read.
+    /// The messages that removing the mailbox discards. Nil when they cannot be read.
     func unsent(_ connection: MailboxScope.Connection.ID, for account: MailboxScope.Account) async
       -> UnsentMail?
     {
