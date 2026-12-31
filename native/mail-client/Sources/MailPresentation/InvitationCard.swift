@@ -2,7 +2,7 @@ import Accessibility
 import Foundation
 import MailDomain
 import MailEngine
-import Observation
+import SwiftUI
 
 /// Keep the organizer clock separate from the device clock, including date changes.
 struct InvitationTime {
@@ -187,6 +187,51 @@ struct InvitationNotice: Equatable {
   }
 }
 
+/// What a window gives the invitation card of its open message.
+protocol InvitationHost: AnyObject {
+  var inbox: InboxModel { get }
+  var outbox: OutboxProcessor? { get }
+  var outgoing: Outgoing? { get }
+  var readerMailbox: InboxConnection? { get }
+  var catalog: InterfaceCatalog { get }
+  func showsSignIn(to mailbox: InboxConnection) -> Bool
+  func startSignIn(to mailbox: InboxConnection)
+  func openOutbox()
+}
+
+extension MobileScene: InvitationHost {
+  func showsSignIn(to mailbox: InboxConnection) -> Bool {
+    offersSignIn(after: .authorizationRequired, to: mailbox)
+  }
+  func startSignIn(to mailbox: InboxConnection) { signIn(to: mailbox) }
+  func openOutbox() { navigate(.outbox) }
+}
+
+#if os(macOS)
+  extension MacInbox: InvitationHost {
+    var inbox: InboxModel { model }
+    var outbox: OutboxProcessor? { outgoing?.outbox }
+    var readerMailbox: InboxConnection? {
+      guard let scope = model.selection?.thread.scope else { return nil }
+      return connections.first { $0.id == scope }
+    }
+    func showsSignIn(to mailbox: InboxConnection) -> Bool {
+      offersSignIn(after: .authorizationRequired, to: mailbox)
+    }
+    func startSignIn(to mailbox: InboxConnection) {
+      signIn?.start(mailbox.worker.scope.connection.id)
+    }
+    func openOutbox() { outgoing?.folder = .outbox }
+  }
+#endif
+
+extension InboxConnection {
+  /// The provider as the invitation card names it.
+  fileprivate func invitationProvider(_ catalog: InterfaceCatalog) -> String {
+    isICloud ? providerName(catalog) : providerLabel ?? providerName(catalog)
+  }
+}
+
 @Observable final class InvitationResponse {
   private(set) var status: InvitationStatus?
   private(set) var busy = false
@@ -195,6 +240,8 @@ struct InvitationNotice: Equatable {
   private(set) var choice: InvitationChoice?
   // Gmail, Microsoft and IMAP mailboxes describe some outcomes differently.
   private(set) var provider: DeliveryProvider?
+  // The waiting response that storage refused to take back.
+  private var refusedUndo: Draft.ID?
   // The unknown response an open alert asks to send again.
   var asking: InvitationRecord?
   // What the card said when it was last read, so that VoiceOver hears each change once.
@@ -223,18 +270,26 @@ struct InvitationNotice: Equatable {
     return entry.state != .failed && entry.state != .unknown
   }
 
+  /// The Outbox is handing the response over.
+  var sending: Bool {
+    guard failure == nil, case .pending(let entry) = status else { return false }
+    return entry.state == .sending || entry.state == .filing
+  }
+
+  func undoRefused(_ entry: OutboxEntry) -> Bool { refusedUndo == entry.id }
+
   // A response keeps its own outcome, and a read must not replace the card under its open alert.
   private var free: Bool { !busy && choice == nil && asking == nil }
 
   /// Reads the status, and again after each commit to the mailbox and each action. One read ends
   /// before the next begins. A read stays due until one that began later reaches the card, so what
   /// changes while the card is not free is read as soon as it is.
-  func refresh(reader: MessageReader, in scene: MobileScene) async {
+  func refresh(reader: MessageReader, in host: any InvitationHost) async {
     let changes = Observations { () -> [Int?]? in
       guard self.free else { return nil }
       // A row with a revision refuses reads until its reader has followed the commit. The Inbox's
       // first page lists rows without one, whose reader follows nothing.
-      let inbox = scene.inbox, row = inbox.selected
+      let inbox = host.inbox, row = inbox.selected
       guard let row, row.readerRevision == nil else { return [self.actions, inbox.readings] }
       let coverage = inbox.snapshot?.coverage.first { $0.scope == row.id.thread.scope }
       return [self.actions, inbox.readings, coverage?.revision]
@@ -242,18 +297,18 @@ struct InvitationNotice: Equatable {
     var seen: [Int?]?
     for await change in changes {
       guard let change, change != seen else { continue }
-      if await reread(reader: reader, in: scene) { seen = change }
+      if await reread(reader: reader, in: host) { seen = change }
     }
   }
 
   /// Leaves the card as it is until the status is known, so that the person can act meanwhile.
   /// Returns whether the read reached the card.
-  private func reread(reader: MessageReader, in scene: MobileScene) async -> Bool {
-    guard free, scene.inbox.presentation === reader.current else { return false }
+  private func reread(reader: MessageReader, in host: any InvitationHost) async -> Bool {
+    guard free, host.inbox.presentation === reader.current else { return false }
     let started = actions
-    let next = await Result { try await current(reader: reader, in: scene) }
+    let next = await Result { try await current(reader: reader, in: host) }
     guard actions == started, asking == nil, !Task.isCancelled,
-      scene.inbox.presentation === reader.current
+      host.inbox.presentation === reader.current
     else { return false }
     switch next {
     case .success(let next):
@@ -265,47 +320,61 @@ struct InvitationNotice: Equatable {
       guard reason != nil || status == nil else { return false }
       failure = reason ?? .locked
     }
-    speak(reader: reader, in: scene, acted: false)
+    speak(reader: reader, in: host, acted: false)
     return true
   }
 
   private func current(
-    reader: MessageReader, in scene: MobileScene
+    reader: MessageReader, in host: any InvitationHost
   ) async throws -> InvitationStatus {
-    if let outbox = scene.outbox {
+    if let outbox = host.outbox {
       provider = outbox.deliveryProvider(reader)
       return try await outbox.invitationStatus(reader)
     }
     // The local transcript can read invitations but never submit or queue a reply.
     try await reader.requireCurrent()
-    guard let mailbox = scene.readerMailbox, let event = reader.invitation else {
+    guard let mailbox = host.readerMailbox, let event = reader.invitation else {
       return .unavailable
     }
     return mailbox.canSend && event.invites(mailbox.address) ? .unanswered : .unavailable
   }
 
   /// Shows the Outbox's progress while a response is on its way.
-  func follow(reader: MessageReader, in scene: MobileScene) async {
+  func follow(reader: MessageReader, in host: any InvitationHost) async {
     while underWay, (try? await Task.sleep(for: .seconds(1))) != nil {
-      guard !busy, let outbox = scene.outbox else { continue }
+      guard !busy, let outbox = host.outbox else { continue }
       let next = await Result { try await outbox.invitationStatus(reader) }
-      guard !busy, !Task.isCancelled, scene.inbox.presentation === reader.current else { continue }
+      guard !busy, !Task.isCancelled, host.inbox.presentation === reader.current else { continue }
       do { status = try next.get() } catch { failure = error as? DeliveryFailure ?? .locked }
-      speak(reader: reader, in: scene, acted: false)
+      speak(reader: reader, in: host, acted: false)
     }
   }
 
   /// VoiceOver hears how each action of the person's ends, also when that changes nothing, and
   /// any other change, but not what the card opens with.
-  private func speak(reader: MessageReader, in scene: MobileScene, acted: Bool) {
-    guard scene.inbox.presentation === reader.current, let mailbox = scene.readerMailbox,
-      let event = reader.invitation,
-      let notice = notice(
-        event, summary: InvitationSummary(event, catalog: scene.catalog), mailbox: mailbox.address,
-        provider: mailbox.providerLabel ?? mailbox.address, catalog: scene.catalog)
+  private func speak(reader: MessageReader, in host: any InvitationHost, acted: Bool) {
+    guard host.inbox.presentation === reader.current,
+      let notice = notice(reader: reader, in: host)
     else { return }
-    if acted || said != nil && said != notice { announce(notice.spoken(scene.catalog)) }
+    if acted || said != nil && said != notice { announce(notice.spoken(host.catalog)) }
     said = notice
+  }
+
+  /// Takes a waiting response back out of the Outbox, which lists it until then.
+  func undo(_ entry: OutboxEntry, reader: MessageReader, in host: any InvitationHost) async {
+    guard !busy, let outgoing = host.outgoing else { return }
+    actions += 1
+    busy = true
+    refusedUndo = nil
+    if !outgoing.entries.contains(entry) { await outgoing.reload() }
+    await outgoing.perform(.undo, on: entry)
+    let refused = outgoing.undoRefused.contains(entry.id)
+    let next = await Result { try await current(reader: reader, in: host) }
+    busy = false
+    guard host.inbox.presentation === reader.current else { return }
+    refusedUndo = refused ? entry.id : nil
+    if case .success(let next) = next { status = next }
+    speak(reader: reader, in: host, acted: true)
   }
 
   /// Cancelling the alert sends nothing, and shows what changed while it was open.
@@ -316,10 +385,10 @@ struct InvitationNotice: Equatable {
 
   /// Acts for the person. `again` is the unknown response that they agreed to repeat.
   func update(
-    reader: MessageReader, in scene: MobileScene, choice: InvitationChoice? = nil,
+    reader: MessageReader, in host: any InvitationHost, choice: InvitationChoice? = nil,
     again: InvitationRecord? = nil, check: Bool = false
   ) async {
-    guard !busy, scene.inbox.presentation === reader.current, scene.readerMailbox != nil,
+    guard !busy, host.inbox.presentation === reader.current, host.readerMailbox != nil,
       reader.invitation != nil
     else { return }
     actions += 1
@@ -329,11 +398,11 @@ struct InvitationNotice: Equatable {
     defer {
       busy = false
       if failure == nil { self.choice = nil }
-      speak(reader: reader, in: scene, acted: true)
+      speak(reader: reader, in: host, acted: true)
     }
     do {
       let next: InvitationStatus
-      if let outbox = scene.outbox, choice != nil || check {
+      if let outbox = host.outbox, choice != nil || check {
         provider = outbox.deliveryProvider(reader)
         if let choice {
           next = try await outbox.respond(choice, to: reader, again: again)
@@ -341,19 +410,19 @@ struct InvitationNotice: Equatable {
           next = try await outbox.checkResponse(reader)
         }
       } else {
-        next = try await current(reader: reader, in: scene)
+        next = try await current(reader: reader, in: host)
         guard choice == nil && !check else { throw DeliveryFailure.offline }
       }
-      guard scene.inbox.presentation === reader.current else { return }
+      guard host.inbox.presentation === reader.current else { return }
       status = next
     } catch {
       // A check that fails leaves delivery as unknown as it was.
-      guard scene.inbox.presentation === reader.current, !check else { return }
+      guard host.inbox.presentation === reader.current, !check else { return }
       let reason = error as? DeliveryFailure
       if let choice, reason == nil || again != nil {
         // Storage can fail after the provider took the response, so its record decides.
-        let recorded = try? await scene.outbox?.invitationStatus(reader)
-        guard scene.inbox.presentation === reader.current else { return }
+        let recorded = try? await host.outbox?.invitationStatus(reader)
+        guard host.inbox.presentation === reader.current else { return }
         // The refusal of a repeated response says nothing about the first one, so the card follows
         // the record again.
         if again != nil {
@@ -375,9 +444,17 @@ struct InvitationNotice: Equatable {
     }
   }
 
+  func notice(reader: MessageReader, in host: any InvitationHost) -> InvitationNotice? {
+    guard let mailbox = host.readerMailbox, let event = reader.invitation else { return nil }
+    return notice(
+      event, summary: InvitationSummary(event, catalog: host.catalog), mailbox: mailbox.address,
+      provider: mailbox.invitationProvider(host.catalog), iCloud: mailbox.isICloud,
+      catalog: host.catalog)
+  }
+
   func notice(
     _ event: MessageReader.Event, summary: InvitationSummary, mailbox: String, provider: String,
-    catalog: InterfaceCatalog
+    iCloud: Bool = false, catalog: InterfaceCatalog
   ) -> InvitationNotice? {
     func text(_ key: String, _ values: [String: String] = [:]) -> String {
       catalog.text("invitation." + key, values: values)
@@ -392,7 +469,10 @@ struct InvitationNotice: Equatable {
       return .init("xmark", .quiet, text("meetingCancelled"), text("meetingCancelledDetail"))
     }
     let imap = self.provider == .imap
-    let server = ["server": text("mailServer")]
+    let server = [
+      "server": iCloud
+        ? text("providerMailServer", ["provider": provider]) : text("mailServer")
+    ]
     let variant = self.provider == .microsoft ? "_microsoft" : ""
     let authentication = InvitationNotice(
       warning, .warning, text("authentication" + variant, ["provider": provider]),
@@ -446,7 +526,13 @@ struct InvitationNotice: Equatable {
     case .pending(let entry):
       let choice = entry.invitation.map { label($0.choice) } ?? ""
       switch entry.state {
-      case .waiting, .queued:
+      case .waiting where undoRefused(entry):
+        return .init(
+          warning, .warning, text("undoRefused"), text("undoRefusedDetail", ["choice": choice]))
+      case .waiting:
+        return .init(
+          "clock", .quiet, text("inOutbox"), text("waitingDetail", ["choice": choice]))
+      case .queued:
         return .init(
           "clock", .quiet, text("inOutbox"),
           text("queuedDetail", ["choice": choice, "address": mailbox]))
@@ -484,7 +570,7 @@ extension MessageReader.Event {
 }
 
 extension InvitationChoice {
-  fileprivate var label: String {
+  var label: String {
     switch self {
     case .accepted: "accept"
     case .tentative: "maybe"
@@ -493,231 +579,319 @@ extension InvitationChoice {
   }
 }
 
-#if os(iOS)
-  import SwiftUI
+/// The open message's meeting, and Accept, Maybe and Decline for the mailbox that it invites. A
+/// response leaves only when the person chooses one.
+struct InvitationCard: View {
+  let reader: MessageReader
+  let host: any InvitationHost
+  let mailbox: InboxConnection
+  let compact: Bool
+  #if os(iOS)
+    private var inset: CGFloat { 14 }
+    private var labelWidth: CGFloat { compact ? 76 : 80 }
+    private var font: Font { compact ? .subheadline : .footnote }
+    private var heading: Font { .footnote.weight(.semibold) }
+    private var titleFont: Font { compact ? .headline : .subheadline.weight(.bold) }
+    private var symbol: Font { compact ? .callout : .subheadline }
+  #else
+    private let inset = MailSpacing.l
+    private let labelWidth: CGFloat = 76
+    private let font = Font.body
+    private let heading = Font.subheadline.weight(.semibold)
+    private let titleFont = Font.title3.weight(.semibold)
+    private let symbol = Font.title3
+  #endif
+  @State private var response = InvitationResponse()
+  @Environment(\.colorScheme) private var scheme
+  @Environment(\.dynamicTypeSize) private var size
+  private var colors: MailColors { MailColors(scheme: scheme) }
+  private var catalog: InterfaceCatalog { host.catalog }
+  private func title(_ key: String, _ values: [String: String] = [:]) -> String {
+    catalog.text("invitation." + key, values: values)
+  }
 
-  struct MobileInvitation: View {
-    let reader: MessageReader
-    let scene: MobileScene
-    let mailbox: InboxConnection
-    let compact: Bool
-    @State private var response = InvitationResponse()
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.dynamicTypeSize) private var size
-    private var colors: MailColors { MailColors(scheme: scheme) }
-    private var catalog: InterfaceCatalog { scene.catalog }
-    private func title(_ key: String, _ values: [String: String] = [:]) -> String {
-      catalog.text("invitation." + key, values: values)
-    }
-
-    var body: some View {
-      if let event = reader.invitation {
-        let summary = InvitationSummary(event, catalog: catalog)
-        let badge = badge(summary)
-        VStack(alignment: .leading, spacing: 12) {
-          HStack(spacing: 8) {
-            Image(systemName: summary.cancelled ? "xmark" : "calendar")
-              .font(compact ? .callout : .subheadline)
-              .foregroundStyle(summary.cancelled ? colors.secondary : colors.ink)
-              .frame(minWidth: 20).accessibilityHidden(true)
-            Text(summary.heading).foregroundStyle(colors.secondary)
-              .frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
-            if let badge {
-              Text(badge).foregroundStyle(colors.ink)
-                .padding(.horizontal, 8).padding(.vertical, 2)
-                .background(
-                  colors.selection, in: .rect(cornerRadius: 8))
-            }
+  var body: some View {
+    if let event = reader.invitation {
+      let summary = InvitationSummary(event, catalog: catalog)
+      let badge = badge(summary)
+      VStack(alignment: .leading, spacing: 12) {
+        HStack(spacing: 8) {
+          Image(systemName: summary.cancelled ? "xmark" : "calendar")
+            .font(symbol)
+            .foregroundStyle(summary.cancelled ? colors.secondary : colors.ink)
+            .frame(minWidth: 20).accessibilityHidden(true)
+          Text(summary.heading).foregroundStyle(colors.secondary)
+            .frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
+          if let badge {
+            Text(badge).foregroundStyle(colors.ink)
+              .padding(.horizontal, 8).padding(.vertical, 2)
+              .background(
+                colors.selection, in: .rect(cornerRadius: 8))
           }
-          .font(.footnote.weight(.semibold)).accessibilityElement(children: .combine)
-          Text(event.summary ?? title("untitled")).font(
-            compact ? .headline : .subheadline.weight(.bold)
-          )
+        }
+        .font(heading).accessibilityElement(children: .combine)
+        Text(event.summary ?? title("untitled")).font(titleFont)
           .lineHeight(.multiple(factor: compact ? 22 / 17 : 18 / 15))
           .strikethrough(summary.cancelled).accessibilityAddTraits(.isHeader)
-          details(event, summary)
-          colors.separator.frame(height: 1)
-          response(event, summary)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .font(compact ? .subheadline : .footnote)
-        .lineHeight(.multiple(factor: compact ? 20 / 15 : 16 / 13))
-        .padding(14).background(colors.commandField, in: .rect(cornerRadius: compact ? 16 : 10))
-        .task(id: ObjectIdentifier(reader)) { await response.refresh(reader: reader, in: scene) }
-        .task(id: response.underWay) { await response.follow(reader: reader, in: scene) }
-        .tint(colors.primary)
-        .alert(
-          title("respondAgainTitle"),
-          isPresented: Binding(
-            get: { response.asking != nil }, set: { if !$0 { response.asking = nil } }),
-          presenting: response.asking
-        ) { answer in
-          Button(title("respondAgainConfirm")) { update(answer.choice, again: answer) }
-          Button(catalog.text("common.cancel"), role: .cancel) { response.cancelRepeat() }
-        } message: { answer in
-          Text(
-            title(
-              "respondAgainDetail",
-              [
-                "provider": mailbox.providerLabel ?? mailbox.address,
-                "choice": title(answer.choice.label), "name": summary.organizer,
-              ]))
-        }
-        // Colors the alert's Cancel, which the system draws opaque. The card keeps the reader's tint.
-        .tint(.primary)
+        details(event, summary)
+        colors.separator.frame(height: 1)
+        response(event, summary)
       }
-    }
-
-    private func badge(_ summary: InvitationSummary) -> String? {
-      if summary.cancelled { return title("cancelled") }
-      return switch response.status {
-      case .updated: title("updated")
-      case .older: title("olderVersion")
-      default: nil
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .font(font)
+      .lineHeight(.multiple(factor: compact ? 20 / 15 : 16 / 13))
+      .padding(inset).background(colors.commandField, in: .rect(cornerRadius: compact ? 16 : 10))
+      .task(id: ObjectIdentifier(reader)) { await response.refresh(reader: reader, in: host) }
+      .task(id: response.underWay) { await response.follow(reader: reader, in: host) }
+      .tint(colors.primary)
+      .alert(
+        title("respondAgainTitle"),
+        isPresented: Binding(
+          get: { response.asking != nil }, set: { if !$0 { response.asking = nil } }),
+        presenting: response.asking
+      ) { answer in
+        Button(title("respondAgainConfirm")) { update(answer.choice, again: answer) }
+        Button(catalog.text("common.cancel"), role: .cancel) { response.cancelRepeat() }
+      } message: { answer in
+        Text(
+          title(
+            "respondAgainDetail",
+            [
+              "provider": mailbox.invitationProvider(catalog),
+              "choice": title(answer.choice.label), "name": summary.organizer,
+            ]))
       }
+      // Colors the alert's Cancel, which the system draws opaque. The card keeps the reader's tint.
+      .tint(.primary)
     }
+  }
 
-    private func details(_ event: MessageReader.Event, _ summary: InvitationSummary) -> some View {
-      VStack(alignment: .leading, spacing: 6) {
-        row("when", summary.time.when, summary.time.organizerTime, summary.repeats, earlier)
-        if let location = event.location, !location.isEmpty { row("where", location) }
-        row("organizer", summary.organizer, event.organizerName == nil ? nil : event.organizer)
-        if !event.cancelled, !event.ambiguous, !older {
-          if event.invites(mailbox.address) {
-            let provider =
-              mailbox.canSend ? mailbox.providerLabel : title("receiveOnly")
-            row(
-              "invited", title("you"),
-              provider.map { title("yourAddress", ["address": mailbox.address, "provider": $0]) }
-                ?? mailbox.address)
-          } else {
-            row("invited", event.guests.joined(separator: ", "), title("notYours"))
-          }
-        }
-      }
+  private func badge(_ summary: InvitationSummary) -> String? {
+    if summary.cancelled { return title("cancelled") }
+    return switch response.status {
+    case .updated: title("updated")
+    case .older: title("olderVersion")
+    default: nil
     }
+  }
 
-    private var older: Bool {
-      if case .older = response.status { true } else { false }
-    }
-
-    private var earlier: String? {
-      guard case .updated(let prior) = response.status, let start = prior.start else { return nil }
-      let time = InvitationTime(
-        start: start, end: prior.end, zone: nil, name: "", catalog: catalog, year: false)
-      return title("was", ["when": time.when])
-    }
-
-    private func row(_ key: String, _ value: String, _ lines: String?...) -> some View {
-      let label = Text(title(key)).foregroundStyle(colors.secondary)
-      let content = VStack(alignment: .leading, spacing: 2) {
-        Text(value)
-        ForEach(lines.compactMap(\.self), id: \.self) {
-          Text($0).foregroundStyle(colors.secondary)
-        }
-      }
-      return Group {
-        if size.isAccessibilitySize {
-          VStack(alignment: .leading, spacing: 2) {
-            label
-            content
-          }
+  private func details(_ event: MessageReader.Event, _ summary: InvitationSummary) -> some View {
+    VStack(alignment: .leading, spacing: 6) {
+      row("when", summary.time.when, summary.time.organizerTime, summary.repeats, earlier)
+      if let location = event.location, !location.isEmpty { row("where", location) }
+      row("organizer", summary.organizer, event.organizerName == nil ? nil : event.organizer)
+      if !event.cancelled, !event.ambiguous, !older {
+        if event.invites(mailbox.address) {
+          let provider =
+            mailbox.canSend ? mailbox.invitationProvider(catalog) : title("receiveOnly")
+          row(
+            "invited", title("you"),
+            title("yourAddress", ["address": mailbox.address, "provider": provider]))
         } else {
-          HStack(alignment: .top, spacing: 8) {
-            label.frame(width: compact ? 76 : 80, alignment: .leading)
-            content
-          }
-        }
-      }
-      .accessibilityElement(children: .combine)
-    }
-
-    @ViewBuilder private func response(
-      _ event: MessageReader.Event, _ summary: InvitationSummary
-    ) -> some View {
-      let answerable = !event.cancelled && !event.ambiguous
-      if answerable, response.busy || (response.status == nil && response.failure == nil) {
-        ProgressView()
-      } else {
-        VStack(alignment: .leading, spacing: 10) {
-          if let notice = response.notice(
-            event, summary: summary, mailbox: mailbox.address,
-            provider: mailbox.providerLabel ?? mailbox.address, catalog: catalog)
-          {
-            status(notice)
-          }
-          if answerable { actions }
+          row("invited", event.guests.joined(separator: ", "), title("notYours"))
         }
       }
     }
+  }
 
-    private func status(_ notice: InvitationNotice) -> some View {
-      HStack(alignment: .top, spacing: 8) {
-        Image(systemName: notice.icon).font(.subheadline).foregroundStyle(tint(notice.tone))
-          .frame(minWidth: compact ? 18 : 17).accessibilityHidden(true)
+  private var older: Bool {
+    if case .older = response.status { true } else { false }
+  }
+
+  private var earlier: String? {
+    guard case .updated(let prior) = response.status, let start = prior.start else { return nil }
+    let time = InvitationTime(
+      start: start, end: prior.end, zone: nil, name: "", catalog: catalog, year: false)
+    return title("was", ["when": time.when])
+  }
+
+  private func row(_ key: String, _ value: String, _ lines: String?...) -> some View {
+    let label = Text(title(key)).foregroundStyle(colors.secondary)
+    let content = VStack(alignment: .leading, spacing: 2) {
+      Text(value)
+      ForEach(lines.compactMap(\.self), id: \.self) {
+        Text($0).foregroundStyle(colors.secondary)
+      }
+    }
+    return Group {
+      if size.isAccessibilitySize {
         VStack(alignment: .leading, spacing: 2) {
-          Text(notice.title).fontWeight(.semibold)
-          Text(notice.detail).foregroundStyle(colors.secondary)
+          label
+          content
+        }
+      } else {
+        HStack(alignment: .top, spacing: 8) {
+          label.frame(width: labelWidth, alignment: .leading)
+          content
         }
       }
-      .accessibilityElement(children: .combine)
     }
+    .accessibilityElement(children: .combine)
+  }
 
-    private func tint(_ tone: InvitationNotice.Tone) -> Color {
-      switch tone {
-      case .quiet: colors.secondary
-      case .accent: colors.ink
-      case .warning: colors.warning
-      case .destructive: colors.destructive
+  @ViewBuilder private func response(
+    _ event: MessageReader.Event, _ summary: InvitationSummary
+  ) -> some View {
+    let answerable = !event.cancelled && !event.ambiguous
+    if answerable, response.busy || (response.status == nil && response.failure == nil) {
+      ProgressView()
+    } else {
+      VStack(alignment: .leading, spacing: 10) {
+        if let notice = response.notice(reader: reader, in: host) { status(notice) }
+        if answerable { actions }
       }
     }
+  }
 
-    @ViewBuilder private var actions: some View {
-      switch (response.failure, response.status) {
-      case (.mailbox, _) where response.choice != nil: EmptyView()
-      case (.offline, _), (.authorization, _): Button(catalog.text("common.retry")) { update() }
-      case (.some, _) where response.choice != nil: choices(nil)
-      case (.some, _): Button(catalog.text("common.retry")) { update() }
-      case (_, .unanswered), (_, .updated): choices(nil)
-      case (_, .sent(let answer)): choices(answer.choice)
-      case (_, .pending(let entry)) where entry.state == .failed && entry.problem != .mailbox:
-        choices(nil)
-      case (_, .unknown(let answer)): unknown(answer)
-      case (_, .unknownElsewhere): unknown(nil)
-      default: EmptyView()
+  private func status(_ notice: InvitationNotice) -> some View {
+    HStack(alignment: .top, spacing: 8) {
+      Group {
+        if response.sending {
+          ProgressView().controlSize(.small)
+        } else {
+          Image(systemName: notice.icon).font(symbol).foregroundStyle(tint(notice.tone))
+        }
+      }
+      .frame(minWidth: compact ? 18 : 17).accessibilityHidden(true)
+      VStack(alignment: .leading, spacing: 2) {
+        Text(notice.title).fontWeight(.semibold)
+        Text(notice.detail).foregroundStyle(colors.secondary)
       }
     }
+    .accessibilityElement(children: .combine)
+  }
 
-    private func unknown(_ answer: InvitationRecord?) -> some View {
-      let buttons = Group {
-        Button(title("checkAgain")) { update(check: true) }
-        if let answer { Button(title("respondAgain")) { response.asking = answer } }
-      }
-      return ViewThatFits(in: .horizontal) {
-        HStack(spacing: 8) { buttons }
-        VStack(alignment: .leading, spacing: 8) { buttons }
-      }
-      .fontWeight(.semibold)
-      .buttonStyle(
-        OutboxCapsule(height: 36, inset: compact ? 14 : 16, ink: colors.ink, fill: colors.content))
+  private func tint(_ tone: InvitationNotice.Tone) -> Color {
+    switch tone {
+    case .quiet: colors.secondary
+    case .accent: colors.ink
+    case .warning: colors.warning
+    case .destructive: colors.destructive
     }
+  }
 
-    private func choices(_ chosen: InvitationChoice?) -> some View {
-      ViewThatFits(in: .horizontal) {
-        HStack(spacing: 8) { buttons(chosen) }
-        VStack(spacing: 8) { buttons(chosen) }
-      }
-      .buttonBorderShape(.capsule)
+  @ViewBuilder private var actions: some View {
+    switch (response.failure, response.status) {
+    case (.mailbox, _) where response.choice != nil: EmptyView()
+    case (.authorization, _) where imap && host.showsSignIn(to: mailbox): signInChoices
+    case (.offline, _), (.authorization, _): Button(catalog.text("common.retry")) { update() }
+    case (.some, _) where response.choice != nil: choices(nil)
+    case (.some, _): Button(catalog.text("common.retry")) { update() }
+    case (_, .unanswered), (_, .updated): choices(nil)
+    case (_, .sent(let answer)): choices(answer.choice)
+    case (_, .pending(let entry)): pending(entry)
+    case (_, .unknown(let answer)): unknown(answer)
+    case (_, .unknownElsewhere): unknown(nil)
+    default: EmptyView()
     }
+  }
 
-    private func buttons(_ chosen: InvitationChoice?) -> some View {
-      ForEach([InvitationChoice.accepted, .tentative, .declined], id: \.self) { choice in
+  private var imap: Bool { response.provider == .imap }
+
+  // A refused sign-in leaves every choice. The mailbox takes its password in Settings.
+  @ViewBuilder private var signInChoices: some View {
+    choices(nil)
+    row { Button(title("mailboxSettings")) { host.startSignIn(to: mailbox) } }
+  }
+
+  @ViewBuilder private func pending(_ entry: OutboxEntry) -> some View {
+    switch entry.state {
+    case .failed where entry.problem == .mailbox: EmptyView()
+    case .failed where entry.problem == .authorization && host.showsSignIn(to: mailbox):
+      signInChoices
+    case .failed: choices(nil)
+    case .unknown: row { viewInOutbox }
+    case .waiting, .queued, .sending, .filing:
+      if let choice = entry.invitation?.choice {
+        ViewThatFits(in: .horizontal) {
+          HStack(spacing: 8) { queued(choice) }
+          VStack(spacing: 8) { queued(choice) }
+        }
+      }
+      row {
+        // Try Again takes Undo's place once storage refused it.
+        if entry.state == .waiting {
+          Button(
+            catalog.text(response.undoRefused(entry) ? "outbox.tryAgain" : "outbox.undo")
+          ) { Task { await response.undo(entry, reader: reader, in: host) } }
+        }
+        viewInOutbox
+      }
+    }
+  }
+
+  private var viewInOutbox: some View {
+    Button(title("viewInOutbox")) { host.openOutbox() }
+  }
+
+  // The choices while the Outbox has the response. Undo comes before another choice.
+  private func queued(_ chosen: InvitationChoice) -> some View {
+    ForEach([InvitationChoice.accepted, .tentative, .declined], id: \.self) { choice in
+      Button {
+      } label: {
+        HStack(spacing: 6) {
+          if choice == chosen, response.sending { ProgressView().controlSize(.small) }
+          Text(title(choice.label)).fontWeight(choice == chosen ? .semibold : nil)
+        }
+        #if os(iOS)
+          .frame(maxWidth: .infinity)
+        #endif
+      }
+      .modifier(PlainAction(compact: compact, colors: colors))
+      .environment(\.isEnabled, choice == chosen)
+      .allowsHitTesting(false).focusable(false)
+      .accessibilityRespondsToUserInteraction(false)
+      .accessibilityAddTraits(choice == chosen ? .isSelected : [])
+    }
+  }
+
+  private func row(@ViewBuilder _ buttons: () -> some View) -> some View {
+    let buttons = buttons()
+    return ViewThatFits(in: .horizontal) {
+      HStack(spacing: 8) { buttons }
+      VStack(alignment: .leading, spacing: 8) { buttons }
+    }
+    .modifier(PlainAction(compact: compact, colors: colors))
+  }
+
+  private func unknown(_ answer: InvitationRecord?) -> some View {
+    row {
+      Button(title("checkAgain")) { update(check: true) }
+      if let answer { Button(title("respondAgain")) { response.asking = answer } }
+    }
+  }
+
+  private func choices(_ chosen: InvitationChoice?) -> some View {
+    ViewThatFits(in: .horizontal) {
+      HStack(spacing: 8) { buttons(chosen) }
+      VStack(spacing: 8) { buttons(chosen) }
+    }
+    .buttonBorderShape(.capsule)
+  }
+
+  private func buttons(_ chosen: InvitationChoice?) -> some View {
+    ForEach([InvitationChoice.accepted, .tentative, .declined], id: \.self) { choice in
+      #if os(macOS)
+        Button {
+          update(choice)
+        } label: {
+          if choice == chosen {
+            Label(title(choice.label), systemImage: "checkmark").labelIconToTitleSpacing(6)
+          } else {
+            Text(title(choice.label)).fontWeight(.medium)
+          }
+        }
+        .buttonStyle(MacFilledStyle(tone: choice == chosen ? .primary : .secondary))
+        .accessibilityLabel(title(choice == chosen ? choice.rawValue : choice.label))
+        .accessibilityAddTraits(choice == chosen ? .isSelected : [])
+      #else
         if choice == chosen {
           Button {
             update(choice)
           } label: {
             Label(title(choice.label), systemImage: "checkmark")
-              .fontWeight(.semibold).frame(maxWidth: .infinity, minHeight: 22)
+              .fontWeight(.semibold).foregroundStyle(.white)
+              .frame(maxWidth: .infinity, minHeight: 22)
           }
           .buttonStyle(.borderedProminent).tint(colors.accent)
           .accessibilityLabel(title(choice.rawValue)).accessibilityAddTraits(.isSelected)
@@ -730,16 +904,31 @@ extension InvitationChoice {
           }
           .buttonStyle(.borderedProminent).tint(colors.content)
         }
-      }
-    }
-
-    private func update(
-      _ choice: InvitationChoice? = nil, again: InvitationRecord? = nil, check: Bool = false
-    ) {
-      Task {
-        await response.update(
-          reader: reader, in: scene, choice: choice, again: again, check: check)
-      }
+      #endif
     }
   }
-#endif
+
+  private func update(
+    _ choice: InvitationChoice? = nil, again: InvitationRecord? = nil, check: Bool = false
+  ) {
+    Task {
+      await response.update(
+        reader: reader, in: host, choice: choice, again: again, check: check)
+    }
+  }
+}
+
+/// A card action other than the chosen response.
+private struct PlainAction: ViewModifier {
+  let compact: Bool
+  let colors: MailColors
+
+  func body(content: Content) -> some View {
+    #if os(iOS)
+      content.fontWeight(.semibold).buttonStyle(
+        OutboxCapsule(height: 36, inset: compact ? 14 : 16, ink: colors.ink, fill: colors.content))
+    #else
+      content.fontWeight(.medium).buttonStyle(MacFilledStyle(tone: .secondary))
+    #endif
+  }
+}

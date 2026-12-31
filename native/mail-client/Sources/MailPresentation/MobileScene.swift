@@ -775,6 +775,16 @@ struct InboxFilter: Equatable {
         self.question = question
       }
     }
+    next.openInvitation = { [weak self] connection, message in
+      guard let self,
+        let mailbox = connections.first(where: {
+          $0.worker.scope.connection.id == connection && $0.profile == self.activeProfile
+        })
+      else { self?.failure = true; return }
+      // An Outbox that empties while still open would close the message.
+      outgoing?.folder = nil
+      reveal(mailbox.worker.scope, message)
+    }
     next.outboxEmptied = { [weak self] in
       // An open Mailboxes stays, and only what it covers changes.
       guard let self else { return }

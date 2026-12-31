@@ -3,7 +3,7 @@ import MailDomain
 
 /// The approved Outbox frames on iPhone and iPad (1361:304702 and 1361:248657). Nothing leaves the
 /// process.
-extension ScenarioDrafts: UnsubscribeOperations {
+extension ScenarioDrafts: UnsubscribeOperations, SMTPDelivery {
   /// The Mac frames' three messages, sent from this account's Gmail mailbox.
   public func outbox() async throws -> [Draft] {
     try await MacInboxFixture.outbox(self).map {
@@ -25,13 +25,14 @@ extension ScenarioDrafts: UnsubscribeOperations {
   }
 
   public func sender(_ connection: MailboxScope.Connection.ID) throws -> DeliveryMailbox? {
-    guard let scope = senders.first(where: { $0.connection.id == connection }),
+    guard let scope = senders.first(where: { $0.scope.connection.id == connection })?.scope,
       let epoch = scope.connection.epoch,
       let mailbox = MobileMailbox(rawValue: connection.rawValue)
     else { return nil }
     return DeliveryMailbox(
       connection: connection, address: mailbox.address, epoch: epoch,
-      generation: scope.generation, provider: .gmail, access: .verified)
+      generation: scope.generation, provider: mailbox == .icloud ? .imap : .gmail,
+      access: .verified)
   }
 
   public func aliases(_ mailbox: DeliveryMailbox) -> [String] { [] }
@@ -56,6 +57,30 @@ extension ScenarioDrafts: UnsubscribeOperations {
     return .response(GmailReply(status: 200, body: #"{"id":"\#(UUID().uuidString)"}"#))
   }
 
+  /// An invitation response's choice picks the mail server's answer: it takes Accept, never confirms
+  /// Maybe and refuses Decline.
+  public func smtp(
+    _ message: FrozenMessage, recipients: [String], from mailbox: DeliveryMailbox,
+    permitted: @escaping @MainActor () -> Bool
+  ) async -> Submission {
+    // Long enough to see the response being sent.
+    try? await Task.sleep(for: .seconds(2))
+    guard permitted() else { return .unavailable }
+    let text = message.segments.compactMap(\.text).joined()
+    if text.contains("Tentative") { return .unknown }
+    return .response(GmailReply(status: text.contains("Declined") ? 400 : 200, body: ""))
+  }
+  public func imap(_ mailbox: DeliveryMailbox) throws -> any IMAPTransport {
+    guard let store = senders.first(where: { $0.scope.connection.id == mailbox.connection }) else {
+      throw DraftFailure.stale
+    }
+    return SentFolder(mailbox: store)
+  }
+  public func append(
+    _ message: FrozenMessage, folder: String, session: IMAPSession.ID,
+    from mailbox: DeliveryMailbox, permitted: @escaping @MainActor () -> Bool
+  ) {}
+
   public func requests() -> (revision: Int, document: String?) { (0, nil) }
   public func saveRequests(_ document: String, expected: Int) {}
   public func oneClick(_ url: URL, scope: MailboxScope) -> UnsubscribeOutcome { .failed }
@@ -72,5 +97,36 @@ extension ScenarioDrafts: UnsubscribeOperations {
   }
   public func sent(_ mailbox: DeliveryMailbox, message: String?) throws -> GmailReply {
     throw DraftFailure.unavailable
+  }
+}
+
+/// A mail server with an empty Sent folder, so it confirms no response whose delivery is unknown.
+private actor SentFolder: IMAPTransport {
+  private let mailbox: any MailboxStore
+  nonisolated var scope: MailboxScope { mailbox.scope }
+  nonisolated let isIMAP = true
+  nonisolated let imapChoices: [String: String] = [:]
+
+  init(mailbox: any MailboxStore) { self.mailbox = mailbox }
+
+  func read() async throws(MailboxFailure) -> MailboxDocument { try await mailbox.read() }
+  func commit(document: String, expectedRevision: MailboxRevision) async throws(MailboxFailure)
+    -> MailboxRevision
+  { try await mailbox.commit(document: document, expectedRevision: expectedRevision) }
+  func closeIMAP(_ session: IMAPSession.ID) {}
+
+  func imap(_ request: IMAPRequest, session: IMAPSession.ID?) throws -> Data {
+    let reply: [String: Any] =
+      switch request {
+      case .open: ["session": UUID().uuidString]
+      case .capabilities: ["capabilities": [String]()]
+      case .list:
+        [
+          "folders": [["name": "Sent Messages", "attributes": ["\\Sent"]]], "skippable": [String](),
+        ]
+      case .sent: ["uidValidity": 1, "uids": [Int](), "total": 0]
+      default: throw MailboxFailure.unavailable
+      }
+    return try JSONSerialization.data(withJSONObject: reply)
   }
 }

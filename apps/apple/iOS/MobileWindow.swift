@@ -269,7 +269,7 @@
             ]
           ] : [:])
       private static let scenes = MobileScenes()
-      /// Sends the messages of the `outbox` and `unsubscribe` fixtures. The others cannot send.
+      /// Sends for the `outbox`, `unsubscribe` and `response` fixtures. The others cannot send.
       private static var runtime: RefreshCoordinator?
 
       init(settings: Bool = false) {
@@ -282,8 +282,11 @@
         let tablet = UIDevice.current.userInterfaceIdiom == .pad
         let sample = MobileMailbox.Sample(rawValue: mode) ?? .inbox
         let mailboxes: [MobileMailbox] =
-          mode == "offer" || (tablet && sample == .search) ? [.gmail] : [.gmail, .icloud]
+          sample == .response
+          ? [.icloud]
+          : mode == "offer" || (tablet && sample == .search) ? [.gmail] : [.gmail, .icloud]
         var result = [InboxConnection]()
+        var stores = [any MailboxStore]()
         for (index, fixture) in mailboxes.enumerated() {
           let seed = try fixture.seed(tablet: tablet, sample: sample)
           let provider = try fixture.provider(
@@ -291,6 +294,7 @@
           let mailbox = PilotMailbox(
             provider: provider, directory: directory, identifier: identifier, slot: index)
           try await mailbox.prepare(seed: seed.document, bodies: seed.bodies)
+          stores.append(mailbox)
           let worker = MailboxWorker(
             mailbox: mailbox, profile: "personal", readsOpenedViews: false)
           result.append(
@@ -303,8 +307,8 @@
               try? await worker.reconnect()
             })
         }
-        if ["outbox", "unsubscribe"].contains(mode) {
-          store.senders = result.flatMap(\.workers).map(\.scope)
+        if ["outbox", "unsubscribe", "response"].contains(mode) {
+          store.senders = stores
           for draft in mode == "outbox" ? try await store.outbox() : [] {
             let saved = try await drafts.create(draft, profile: "personal")
             _ = try await drafts.outbox().admit(saved, profile: "personal")

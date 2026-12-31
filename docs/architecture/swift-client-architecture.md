@@ -1344,9 +1344,11 @@ The [unsubscribe test](../../apps/apple/Tests/PilotUnsubscribeTests.swift) runs 
 and iPad. It chooses Undo eleven seconds after an unsubscribe request and checks that an alert
 reports the failure, in portrait and on iPad also in landscape. It launches with `-MobileFixture unsubscribe`,
 which opens a mailing list message over the app's own Outbox. Nothing leaves the process.
-The [invitation test](../../apps/apple/Tests/PilotInvitationTests.swift) runs on an 11-inch
-iPad only. It launches with `-MobileFixture invitation` and checks in both orientations that the organizer's
-time and the response address wrap to a second line under a short message.
+The [invitation tests](../../apps/apple/Tests/PilotInvitationTests.swift) launch with a fixture.
+On an 11-inch iPad only, `-MobileFixture invitation` checks in both orientations that the organizer's
+time and the response address wrap to a second line under a short message. On iPhone and iPad,
+`-MobileFixture response` answers the invitation from an iCloud mailbox through the app's own Outbox.
+Its in-memory mail server takes Accept, never confirms Maybe and refuses Decline.
 The [folder test](../../apps/apple/Tests/PilotFolderTests.swift) runs on iPhone and iPad.
 It launches with `-MobileFixture folder` and checks that an iCloud folder lists a message that
 only its saved history holds.

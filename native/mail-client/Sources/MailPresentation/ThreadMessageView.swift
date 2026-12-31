@@ -44,6 +44,7 @@ struct ThreadMessageView<Document: View>: View {
     private var promptFont: Font { compact ? .footnote : .subheadline }
     private var promptFill: Color { colors.quiet }
   #else
+    @Environment(MacInbox.self) private var desktop: MacInbox?
     private let metadataSpacing: CGFloat = 2
     private let bodyInset: CGFloat = 16
     private let noticeInset: CGFloat = 12
@@ -133,12 +134,19 @@ struct ThreadMessageView<Document: View>: View {
               if opened, let reader = message.presentation, reader.invitation != nil, let mobile,
                 let mailbox = mobile.readerMailbox
               {
-                MobileInvitation(reader: reader, scene: mobile, mailbox: mailbox, compact: compact)
+                InvitationCard(reader: reader, host: mobile, mailbox: mailbox, compact: compact)
                   .id(reader.invitation).id(message.id)
               }
               if !promptLeads { imagePrompt }
             }
             .padding(.bottom, compact ? 10 : 20)
+          #else
+            if opened, let reader = message.presentation, reader.invitation != nil, let desktop,
+              let mailbox = desktop.readerMailbox
+            {
+              InvitationCard(reader: reader, host: desktop, mailbox: mailbox, compact: false)
+                .id(reader.invitation).id(message.id).padding(.bottom, 16)
+            }
           #endif
         }
         #if os(iOS)

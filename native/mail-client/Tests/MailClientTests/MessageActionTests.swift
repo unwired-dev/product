@@ -617,7 +617,7 @@ extension Gmail: GmailSource {
     return
   }
   let expected: [(OutboxEntry.State, DeliveryFailure?, title: String, detail: String, Bool)] = [
-    (.waiting, nil, "In the Outbox", "Waiting to send", true),
+    (.waiting, nil, "In the Outbox", "Your Accept response is queued. Undo is available.", true),
     (.queued, .offline, "In the Outbox", "Waiting to send", true),
     (.sending, nil, "In the Outbox", "Sending your Accept", true),
     (.filing, nil, "In the Outbox", "Sending your Accept", true),
@@ -699,6 +699,43 @@ func followedInvitationReportsARefusedMailbox() async throws {
     provider: "IMAP", catalog: catalog)
   #expect(!response.underWay && notice?.title == "IMAP needs you to sign in again")
   #expect(try spoken.last?.hasSuffix(#require(notice?.detail)) == true)
+}
+
+@Test(.hangLimit) @MainActor
+func undoTakesAWaitingInvitationResponseBackAndSaysWhenItCannot() async throws {
+  let directory = URL(filePath: #filePath).deletingLastPathComponent()
+    .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
+  let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
+  let catalog = InterfaceCatalog(directory: directory, defaults: defaults, preferred: { ["en"] })
+  let vault = DeliveryFixture()
+  vault.provider = .imap
+  let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let (scene, observing) = try await openFirst(worker, vault: vault, catalog: catalog)
+  defer { observing.cancel() }
+  let reader = try #require(scene.inbox.presentation)
+  let outgoing = try #require(scene.outgoing)
+  var spoken = [String]()
+  let response = InvitationResponse { spoken.append($0) }
+  await response.update(reader: reader, in: scene, choice: .accepted)
+  await outgoing.reload()
+  let entry = try #require(outgoing.entries.first)
+  #expect(outgoing.title(entry) == "Project review")
+  #expect(outgoing.status(entry) == "Undo available. Waiting to send.")
+  #expect(outgoing.actions(entry) == [.undo, .open])
+
+  // Storage that refuses leaves the response waiting, in the card and in the Outbox.
+  vault.beforeCommit = { throw DraftFailure.unavailable }
+  await response.undo(entry, reader: reader, in: scene)
+  #expect(outgoing.undoRefused == [entry.id])
+  #expect(outgoing.status(entry) == "Couldn’t undo. Still waiting to send.")
+  #expect(response.notice(reader: reader, in: scene)?.title == "Couldn’t undo your response")
+  #expect(spoken.last?.hasPrefix("Couldn’t undo your response.") == true)
+
+  vault.beforeCommit = nil
+  await response.undo(entry, reader: reader, in: scene)
+  #expect(outgoing.entries.isEmpty && outgoing.undoRefused.isEmpty)
+  #expect(response.status == .unanswered && vault.submissions.isEmpty)
 }
 
 @Test(.hangLimit) @MainActor

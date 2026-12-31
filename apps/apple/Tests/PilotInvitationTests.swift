@@ -38,4 +38,49 @@ final class PilotInvitationTests: XCTestCase {
       }
     }
   }
+
+  /// #1279: a response from an IMAP mailbox waits in the Outbox, on iPhone and iPad.
+  @MainActor func testAResponseCanBeUndoneFromTheCardAndTheOutbox() throws {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = [
+      "-AppleLanguages", "(en)", "-interfaceLanguage", "en", "-MobileFixture", "response",
+    ]
+    app.launchEnvironment["TZ"] = "Europe/Prague"
+    app.launch()
+    defer { app.terminate() }
+    func capture(_ name: String) {
+      let capture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      capture.name = name
+      capture.lifetime = .keepAlways
+      add(capture)
+    }
+
+    let message = app.buttons.matching(
+      NSPredicate(format: "label CONTAINS %@", "Q4 roadmap review")
+    ).firstMatch
+    XCTAssertTrue(message.waitForExistence(timeout: 20))
+    message.tap()
+    let accept = app.buttons["Accept"], undo = app.buttons["Undo"]
+    XCTAssertTrue(accept.waitForExistence(timeout: 10))
+    capture("Not answered")
+    accept.tap()
+    XCTAssertTrue(undo.waitForExistence(timeout: 5))
+    capture("Waiting")
+    undo.tap()
+    XCTAssertTrue(app.staticTexts["Not answered yet"].waitForExistence(timeout: 5))
+
+    accept.tap()
+    XCTAssertTrue(app.buttons["View in Outbox"].waitForExistence(timeout: 5))
+    app.buttons["View in Outbox"].tap()
+    let open = app.buttons["Open Invitation"]
+    XCTAssertTrue(open.waitForExistence(timeout: 5))
+    XCTAssertTrue(undo.exists)
+    capture("Outbox")
+    open.tap()
+    // The mail server takes the response once the time to undo is over.
+    let accepted = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Accepted"))
+    XCTAssertTrue(accepted.firstMatch.waitForExistence(timeout: 20))
+    capture("Accepted")
+  }
 }

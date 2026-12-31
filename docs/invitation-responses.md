@@ -291,6 +291,10 @@ mail server** for a reviewed provider, **The mail server** for any other.
   **Try Again** replaces **Undo**. It has no **Edit**.
   On iPhone and iPad its actions are capsules under its words, as the frames
   draw them.
+- In the Swift clients, **View in Outbox** opens the Outbox in place of the message list, and
+  the row's actions are capsules on Mac too. **Open Invitation** leaves the Outbox for the
+  mailbox's Inbox with the message open, and a message that has left the Inbox opens from saved
+  mail. The message stays open when the response is sent and empties the Outbox.
 
 ## Limitations
 
@@ -300,9 +304,12 @@ mail server** for a reviewed provider, **The mail server** for any other.
   without the card; a later open retries temporary failures. A rejected Gmail
   grant still asks for sign-in. A storage lock, removed mailbox or stale mailbox
   generation keeps that body unavailable.
-- The chosen button does not show a spinner while sending, nor stand out while an IMAP response
-  waits in the Outbox; the status row does. The Mac card's buttons are AppKit push
-  buttons, which hold no spinner, and the iPhone and iPad card matches the Mac.
+- In the Expo and React Native macOS clients, the chosen button does not show a spinner while
+  sending, nor stand out while an IMAP response waits in the Outbox; the status row does. The
+  Mac card's buttons are AppKit push buttons, which hold no spinner, and the iPhone and iPad
+  card matches the Mac. The Swift clients show both, as the frames do.
+- The Swift cards do not offer **Add to Calendar…**, which the frames show under the response
+  ([#1280](https://github.com/unwired-dev/product/issues/1280)).
 
 ## iPhone and iPad
 
@@ -378,7 +385,11 @@ mail server** for a reviewed provider, **The mail server** for any other.
 - `native/mail-client/Tests/MailClientTests/MessageActionTests.swift` drives the
   Swift client's responses through synthetic Gmail and Microsoft mailboxes: after an
   unknown delivery, a second response only with consent, a failed one that stays
-  unknown, and none once the message is closed.
+  unknown, and none once the message is closed. It also drives IMAP responses through the
+  Outbox: each state's words on the card, **Undo**, and a refused Undo with **Try Again**.
+- `apps/apple/Tests/PilotInvitationTests.swift` answers an iCloud Mail invitation in the Swift
+  iPhone and iPad app against an in-memory mail server: **Undo** on the card, **View in
+  Outbox**, **Open Invitation** and the accepted response on the message left open.
 - The iPhone and iPad `registration-invitation`
   [Mock Mail journey](mock-mail-sessions.md) opens a Gmail invitation and accepts
   it, keeping captures of the card before and after. It also captures an invitation

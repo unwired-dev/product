@@ -99,6 +99,7 @@ func theMobileOutboxAsksBeforeItRepeatsAnUncertainMessage(_ action: Outgoing.Act
   // The new attempt has its own Undo time.
   case .retry: #expect(outgoing.entries.map(\.state) == [.waiting])
   case .delete: #expect(!outgoing.offersOutbox && scene.composer == nil)
+  case .undo, .check, .open: Issue.record("Not an action of a message")
   }
 }
 

@@ -413,6 +413,9 @@
         files: reader.attachments)
       return (draft, reader)
     }
+    /// Says that a message could not be opened.
+    public var openFailed: () -> Void = {}
+    @ObservationIgnored private var opening: Task<Void, Never>?
     public var printMessage: () -> Void = {}
     public var exportMessage: () -> Void = {}
     public var showOriginal: (MacMessageSource) -> Void = { _ in }
@@ -485,6 +488,30 @@
       model.readerCovered = outgoing?.folder != nil
       outgoing?.coversReader = { [weak self] in self?.model.readerCovered = $0 }
       outgoing?.outboxEmptied = { [weak self] in self?.choose(nil) }
+      outgoing?.openInvitation = { [weak self] in self?.open($1, in: $0) }
+    }
+
+    /// Opens a message in its mailbox's Inbox, or from saved mail once it has left the Inbox.
+    private func open(_ message: String, in connection: MailboxScope.Connection.ID) {
+      guard
+        let scope = connections.compactMap(\.id).first(where: { $0.connection.id == connection })
+      else { return openFailed() }
+      go(.mailbox(scope, folder: nil))
+      let model = model, since = model.selections
+      opening?.cancel()
+      opening = Task { [weak self] in
+        for await listed in Observations({ model.snapshot != nil && model.loadedQuery != nil }) {
+          if listed { break }
+        }
+        guard !Task.isCancelled, self?.model === model, model.selections == since else { return }
+        if let row = model.snapshot?.rows.first(where: { $0.id.message == message }) {
+          model.select(row.id)
+        } else if await !model.reveal(message, thread: false, in: scope, since: since),
+          !Task.isCancelled, self?.model === model, model.selections == since
+        {
+          self?.openFailed()
+        }
+      }
     }
 
     public var place: MacPlace? {
@@ -626,6 +653,7 @@
     }
 
     private func reload(keepingPending: Bool = false) {
+      opening?.cancel()
       if !keepingPending { pending = nil }
       reopened = false
       // Leaving the view forgets its summary before the next render.

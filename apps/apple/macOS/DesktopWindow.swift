@@ -229,6 +229,7 @@ import SwiftUI
       guard let self, !blocked else { return }
       UnwiredMac.shared.showProfileMenu(in: self, below: frame)
     }
+    next.openFailed = { [weak self] in self?.explain("messageBody.unavailable") }
     next.printMessage = { [weak self] in self?.printMessage() }
     next.exportMessage = { [weak self] in self?.printMessage(exporting: true) }
     next.showOriginal = { UnwiredMac.shared.showOriginal($0) }
