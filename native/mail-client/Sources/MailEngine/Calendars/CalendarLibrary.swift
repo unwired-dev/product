@@ -123,9 +123,9 @@ public actor CalendarLibrary {
           }
         }
       }
+      let listed = account?.calendars ?? []
       return CalendarSnapshot.Source(
-        connection: connection,
-        calendars: account?.calendars ?? Self.unlisted(connection.selected, of: connection),
+        connection: connection, calendars: listed + Self.unlisted(connection, in: listed),
         isUnlisted: listings[connection.id]?.failed == true)
     }
     return CalendarSnapshot(sources: sources, events: events, parts: parts, reads: reads)
@@ -275,22 +275,24 @@ public actor CalendarLibrary {
     guard request > listed[connection.id] ?? 0 else { return }
     listed[connection.id] = request
     // A selected calendar that the account stopped listing stays, so that it can be unselected.
-    let known = document?.accounts[connection.id]?.calendars ?? []
-    let missing = connection.selected.subtracting(calendars.map(\.id.calendar))
-    let unlisted = Self.unlisted(missing, of: connection).map { calendar in
-      known.first { $0.id == calendar.id } ?? calendar
-    }
-    guard document?.accounts[connection.id]?.calendars != calendars + unlisted else { return }
-    document?.accounts[connection.id, default: Account(calendars: [])].calendars =
-      calendars + unlisted
+    let known = document?.accounts[connection.id]?.calendars
+    let current = Set(calendars.map(\.id))
+    let kept =
+      calendars
+      + (known ?? []).filter {
+        connection.selected.contains($0.id.calendar) && !current.contains($0.id)
+      }
+    guard known != kept else { return }
+    document?.accounts[connection.id, default: Account(calendars: [])].calendars = kept
     unsaved = true
   }
 
-  /// Selected calendars that Google gave no name for. Its ID for an account's own is the address.
-  private static func unlisted(_ calendars: Set<String>, of connection: CalendarConnection)
+  /// The selected calendars that the saved list lacks, as before the first one or when a newer one
+  /// could not be saved. Google's ID for an account's own calendar is its address.
+  private static func unlisted(_ connection: CalendarConnection, in listed: [PersonalCalendar])
     -> [PersonalCalendar]
   {
-    calendars.sorted().map {
+    connection.selected.subtracting(listed.map(\.id.calendar)).sorted().map {
       PersonalCalendar(
         id: .init(connection: connection.id, calendar: $0), name: $0,
         account: connection.address, color: nil)

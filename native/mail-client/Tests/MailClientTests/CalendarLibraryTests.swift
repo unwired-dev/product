@@ -549,6 +549,21 @@ extension CalendarSnapshot {
     #expect(source?.calendars.isEmpty == true)
   }
 
+  @Test func aSelectedCalendarThatCouldNotBeSavedCanBeUnselectedAfterARelaunch() async throws {
+    let last = library(), id = try await connect(last)
+    let all = google.state.withLock { $0.lists[id] ?? [] }
+    google.state.withLock { $0.lists[id] = Array(all.prefix(1)) }
+    #expect(try await last.refresh(profile: "default", days: nil).isEmpty)
+    google.state.withLock {
+      $0.lists[id] = all
+      $0.failures["save"] = SessionFailure.unavailable
+    }
+    _ = try await last.refresh(profile: "default", days: nil)
+    try await last.select(["mara@example.invalid", "family"], connection: id)
+    let source = try await library().cached(profile: "default", days: nil).sources.first
+    #expect(source?.calendars.map(\.name) == ["Mara", "family"])
+  }
+
   @Test func twoLibrariesKeepWhatBothRead() async throws {
     let first = library(), second = library()
     _ = try await connect(first)
