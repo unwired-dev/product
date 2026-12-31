@@ -1452,6 +1452,12 @@ struct MailWindow<Document: View, Settings: View>: View {
               model.change(.toggleRead, row.id, unread: message.unread)
             }
           }
+          // Only the open message's row offers it, as the reader does.
+          if let mobile, model.selected?.id == row.id, mobile.offersMove {
+            Button(mobile.catalog.text("commands.move"), systemImage: "folder") {
+              if model.selected?.id == row.id { mobile.openMovePicker() }
+            }
+          }
           if model.canTrash(row) {
             Button(catalog.text("native.delete"), systemImage: "trash", role: .destructive) {
               model.change(.trash, row.id)
@@ -1467,12 +1473,6 @@ struct MailWindow<Document: View, Settings: View>: View {
           if model.canArchive(row) {
             Button(catalog.text("native.archive"), systemImage: "archivebox") {
               model.change(.archive, row.id)
-            }
-          }
-          // Only the open message's row offers it, as the reader does.
-          if let mobile, model.selected?.id == row.id, mobile.offersMove {
-            Button(mobile.catalog.text("commands.move"), systemImage: "folder") {
-              if model.selected?.id == row.id { mobile.openMovePicker() }
             }
           }
         }
