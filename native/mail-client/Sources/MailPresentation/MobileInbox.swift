@@ -20,6 +20,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
 #if os(iOS)
   import MailDomain
   import MailEngine
+  import MessageEditor
   import SwiftUI
 
   // The segmented Picker ignores tint. Set its native appearance before the first window renders.
@@ -84,7 +85,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
     @Bindable var scene: MobileScene
     let render: (ReaderBody.Rich, Binding<Bool>) -> Document
     let account: () -> Account
-    let focus: (ComposerTextView) -> Void
+    let focus: (DocumentEditor) -> Void
     let sheetGuard: (@escaping () -> Void) -> Guard
     @Environment(\.horizontalSizeClass) private var size
     @Environment(\.scenePhase) private var phase
@@ -116,7 +117,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
     public init(
       scene: MobileScene, @ViewBuilder account: @escaping () -> Account,
       render: @escaping (ReaderBody.Rich, Binding<Bool>) -> Document,
-      focus: @escaping (ComposerTextView) -> Void,
+      focus: @escaping (DocumentEditor) -> Void,
       sheetGuard: @escaping (_ close: @escaping () -> Void) -> Guard
     ) {
       _ = searchAppearance

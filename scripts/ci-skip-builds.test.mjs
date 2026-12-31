@@ -106,6 +106,7 @@ test('skips only the builds that a pull request cannot affect', (t) => {
     [['bunfig.toml', 'package.json', 'bun.lock'], 'skip-storage'],
     [['native/private-inbox/Sources/PrivateInbox/Store.swift']],
     [['native/mail-client/Sources/Mail.swift'], 'skip-expo'],
+    [['native/message-editor/Sources/Editor.swift'], 'skip-expo'],
     [['native/private-inbox/integration/test.zsh'], 'skip-expo'],
     [['.github/workflows/native.yml'], 'skip-expo'],
     [['apps/apple/iOS/App.swift'], 'skip-expo', 'skip-storage'],

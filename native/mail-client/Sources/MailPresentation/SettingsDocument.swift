@@ -1,5 +1,6 @@
 import MailDomain
 import MailEngine
+import MessageDocument
 import SwiftUI
 
 /// Edit only the changed range. Existing block kinds, marks and links survive a round trip.
@@ -12,12 +13,12 @@ import SwiftUI
   }
   private var display: AttributedString
   private var typing: (caret: Int, style: Draft.Span)?
-  private var target: DraftLink?
+  private var target: MessageLink?
   public var linkText = ""
   public var destination = ""
   public var linked: Bool { target?.destination.isEmpty == false }
   public var validLink: Bool {
-    DraftLink.accepts(text: linkText) && DraftLink.destination(destination) != nil
+    MessageLink.accepts(text: linkText) && MessageLink.destination(destination) != nil
   }
 
   private let bodyFont: Font
@@ -101,7 +102,7 @@ import SwiftUI
   }
 
   public func beginLink() {
-    target = blocks.link(at: range) ?? DraftLink(range: range, text: "", destination: "")
+    target = blocks.link(at: range) ?? MessageLink(range: range, text: "", destination: "")
     linkText = target?.text ?? ""
     destination = target?.destination ?? ""
   }
@@ -110,7 +111,7 @@ import SwiftUI
     guard let target, removing || validLink,
       let edited = try? blocks.linking(
         target, text: removing ? target.text : linkText,
-        to: removing ? nil : DraftLink.destination(destination))
+        to: removing ? nil : MessageLink.destination(destination))
     else { return }
     typing = nil
     blocks = edited

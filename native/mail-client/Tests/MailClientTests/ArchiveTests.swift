@@ -4,6 +4,7 @@
   import MailDomain
   @testable import MailEngine
   @testable import MailPresentation
+  @testable import MessageEditor
   import MailScenarios
   import Synchronization
   import Testing

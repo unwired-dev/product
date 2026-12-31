@@ -1,5 +1,6 @@
 import Foundation
 import MailDomain
+import MessageDocument
 import MailContent
 
 extension Draft {

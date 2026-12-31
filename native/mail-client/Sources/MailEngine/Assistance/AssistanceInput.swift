@@ -1,5 +1,6 @@
 import Foundation
 import MailDomain
+import MessageDocument
 
 public enum WritingTool: String, Sendable {
   case rewrite, proofread, paragraphs, expand, shorten, friendly, neutral

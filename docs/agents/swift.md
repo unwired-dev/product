@@ -51,8 +51,9 @@ skills directory.
 ## Isolation depends on the target
 
 The same source means different things in different targets. `MailPresentation`
-defaults to the main actor (`defaultIsolation` in
-[its manifest](../../native/mail-client/Package.swift)). The pilot apps also
+and `MessageEditor` default to the main actor (`defaultIsolation` in the
+[client](../../native/mail-client/Package.swift) and
+[editor](../../native/message-editor/Package.swift) manifests). The pilot apps also
 default to the main actor, and with `SWIFT_APPROACHABLE_CONCURRENCY` a
 nonisolated `async` function runs on its caller's actor
 ([project generator](../../apps/apple/create-project.rb)). Every other target,
@@ -312,7 +313,7 @@ Run from the repository root and wrap each command in
   `#if os(iOS)` and iOS deprecations reach the compiler only in an iOS build:
   - App code: the `UnwiredMobile` build from the
     [pilot commands](../architecture/swift-client-architecture.md#build-the-pilot).
-  - `native/mail-client` and its tests: `zsh scripts/build-ios-package-tests.zsh`.
+  - `native/mail-client`, `native/message-editor` and their tests: `zsh scripts/build-ios-package-tests.zsh`.
     CI compiles these tests for iOS but runs them only on macOS. To run them on
     a simulator, use this from the package directory:
     `zsh ../../scripts/with-native-build-lock.zsh xcodebuild test -scheme MailClient-Package -destination 'platform=iOS Simulator,id=<udid>' -derivedDataPath <temporary folder> -onlyUsePackageVersionsFromResolvedFile CODE_SIGNING_ALLOWED=NO`

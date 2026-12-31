@@ -21,15 +21,15 @@ these limits to delegates and linked procedures too.
    patches, dependencies, lockfiles and build inputs. If the impact of a runtime
    change is unclear, check all clients.
 
-   | Changed path                               | Audit                                |
-   | ------------------------------------------ | ------------------------------------ |
-   | `apps/mobile`                              | Expo on iPhone and iPad              |
-   | `apps/macos`                               | React Native macOS                   |
-   | `apps/apple/iOS`, `Mobile*.swift`          | Swift on iPhone and iPad             |
-   | `apps/apple/macOS`                         | Swift on Mac                         |
-   | Other `apps/apple` or `native/mail-client` | Swift on every platform              |
-   | `packages`, other `native`                 | Every client that imports the change |
-   | Documentation, CI or tests only            | None: record the commit and stop     |
+   | Changed path                                                        | Audit                                |
+   | ------------------------------------------------------------------- | ------------------------------------ |
+   | `apps/mobile`                                                       | Expo on iPhone and iPad              |
+   | `apps/macos`                                                        | React Native macOS                   |
+   | `apps/apple/iOS`, `Mobile*.swift`                                   | Swift on iPhone and iPad             |
+   | `apps/apple/macOS`                                                  | Swift on Mac                         |
+   | Other `apps/apple`, `native/mail-client` or `native/message-editor` | Swift on every platform              |
+   | `packages`, other `native`                                          | Every client that imports the change |
+   | Documentation, CI or tests only                                     | None: record the commit and stop     |
 
 4. List every screen and state to visit, per client, platform and appearance.
    For an incremental run, take the screens the change can reach. Record the list

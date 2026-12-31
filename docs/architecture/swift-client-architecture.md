@@ -51,6 +51,11 @@ in separate WebKit views outside the engine. Neither can call a provider.
 The [client package](../../native/mail-client/Package.swift) has five production
 library targets and one test-support target. Among library targets only `AppleAdapters` depends on the
 existing [PrivateInbox package](../../native/private-inbox/Package.swift).
+The [message editor package](../../native/message-editor/Package.swift) depends on no other package, so
+it builds and runs its tests without the rest of the client. `MessageDocument` holds the document types
+and editing rules, without UIKit or AppKit, and `MessageEditor` holds the text view. The editor reads and
+changes its document through `DocumentEditorHost`, which the composer implements in
+[ComposerDocument](../../native/mail-client/Sources/MailPresentation/ComposerDocument.swift).
 The ordinary app builds have no admitted account. They have separate pilot identifiers
 (`dev.unwired.pilot.mobile` and `dev.unwired.pilot.mac`), no production service
 configuration and no credentials, push or shared Keychain entitlements.
@@ -69,6 +74,7 @@ install the [workspace dependencies](../../README.md#local-development) first.
 ```sh
 mise exec -- ruby apps/apple/create-project.rb
 mise exec -- ruby apps/apple/check-graph.rb
+zsh scripts/with-native-build-lock.zsh swift test --package-path native/message-editor
 zsh scripts/with-native-build-lock.zsh swift test --package-path native/mail-client --force-resolved-versions \
   --experimental-maximum-parallelization-width 12
 zsh scripts/with-native-build-lock.zsh zsh scripts/build-ios-package-tests.zsh
@@ -116,6 +122,11 @@ native/mail-client/
     MailPresentation/                      shared screen models and SwiftUI views
     MailScenarios/                         testing configurations only
   Tests/                                   integration and contract suites
+native/message-editor/
+  Sources/
+    MessageDocument/                       document types, validation and editing rules
+    MessageEditor/                         the text view for iPhone, iPad and Mac
+  Tests/MessageEditorTests/                document and editor suites
 native/private-inbox/                      existing package; extend in place
   Sources/PrivateInbox/                    privileged operations
   Tests/PrivateInboxTests/                 storage, protocol and custody evidence
