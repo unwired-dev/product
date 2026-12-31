@@ -582,6 +582,16 @@ The encrypted [v1 mailbox](../../packages/mail-core/src/imap-model.ts) retains
 the Inbox and eight recent folder windows of up to 200 envelopes each.
 [History](../../native/mail-client/Sources/MailEngine/IMAP/IMAPHistory.swift)
 commits up to 500 rows with each cursor and checks saved UIDs for expunges.
+Some servers, such as Seznam, count UIDs once for the whole account, so a moved
+message keeps its UID and arrives below the UIDNEXT its new folder last reported.
+History therefore reads the UID that COPYUID names, and reads the folder again,
+newest UID first, when the server counts more messages than were saved. It
+remembers a count that the server never lists, unless the folder changed during
+the reread. The
+reread keeps its range apart from the shared cursor, so the maintained client,
+which reads only above UIDNEXT, does not download the folder twice after a
+rollback. Counts cannot show another client's move into a folder that lost as
+many messages since its last read.
 A UIDVALIDITY change retires that folder’s old windows and history. Online
 search reads pages of at most 50 matches in each of 50 selectable folders outside
 Junk and Trash. The next page takes the folders left out first, then the older

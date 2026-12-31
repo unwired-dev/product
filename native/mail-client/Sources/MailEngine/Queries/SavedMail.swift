@@ -69,7 +69,8 @@ extension IMAPState {
     if let cache, cache.whole == true, cache.flagsRead == true, cache.uidNext == newest {
       return true
     }
-    guard let pass, pass.complete == true, pass.below == pass.above else { return false }
+    guard let pass, pass.complete == true, pass.below == pass.above, pass.rereading == nil
+    else { return false }
     return newest <= pass.top
       || cache?.uidNext == newest && cache?.messages.contains { $0.uid <= pass.top } == true
   }
