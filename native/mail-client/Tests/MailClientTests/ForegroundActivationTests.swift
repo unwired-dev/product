@@ -102,3 +102,18 @@ func aMailboxChangedDuringAnActivationAppears(added: Bool, start: SendStart) asy
   try await waitUntil { try await runtime?.outbox.list(profile: "personal").isEmpty == true }
   #expect(vault.submissions.count == 1 && vault.checks == 0)
 }
+
+// Reading the session and publishing the mailboxes trap off the main actor, also after an `await`.
+@Test(.hangLimit) func activationStaysOnTheMainActor() async {
+  await confirmation { prepared in
+    let activation = await ForegroundActivation(
+      prepare: { _ in
+        await Task.yield()
+        #expect(pthread_main_np() != 0)
+        prepared()
+        return false
+      }, runtime: { nil }, observed: {}, finishSending: {})
+    await activation.start(restoring: true)
+    await activation.finish()
+  }
+}

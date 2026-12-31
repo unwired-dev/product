@@ -419,19 +419,23 @@ import SwiftUI
     }
 
     private var restoration: Task<Void, Never>?
-    private lazy var activation = ForegroundActivation(
-      prepare: { [self] in
-        let prepared = await prepare(restoring: $0)
-        #if os(iOS)
-          publish()
-        #else
-          refreshAssistance()
-        #endif
-        return prepared != nil
-      }, runtime: { [self] in refresh },
-      // The vault renews only watches due for refresh, including on the warm poll path.
-      observed: { [self] in await registerPush() },
-      finishSending: { [self] in await coordinator?.finishSending() })
+    private lazy var activation = makeActivation()
+    // Closures written in the property's initial value can lose the main actor (#4911).
+    private func makeActivation() -> ForegroundActivation {
+      ForegroundActivation(
+        prepare: { [self] in
+          let prepared = await prepare(restoring: $0)
+          #if os(iOS)
+            publish()
+          #else
+            refreshAssistance()
+          #endif
+          return prepared != nil
+        }, runtime: { [self] in refresh },
+        // The vault renews only watches due for refresh, including on the warm poll path.
+        observed: { [self] in await registerPush() },
+        finishSending: { [self] in await coordinator?.finishSending() })
+    }
     private var poller: Task<Void, Never>?
     private(set) var active = false
     #if os(iOS)
