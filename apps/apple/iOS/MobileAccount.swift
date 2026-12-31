@@ -1593,8 +1593,17 @@
           calendars: calendars,
           profiles: templateProfiles(account).map {
             .init(id: $0.id, name: $0.name, address: scene?.calendarAddress(in: $0.id))
-          }, catalog: catalog, regular: regular)
+          }, catalog: catalog, regular: regular, present: signInCalendar)
       }
+    }
+
+    private func signInCalendar(_ signIn: @MainActor () async throws -> Void) async throws {
+      #if REGISTRATION
+        guard let window = anchor.window else { throw SessionFailure.unavailable }
+        try await session.perform(in: window) { _ in try await signIn() }
+      #else
+        try await signIn()
+      #endif
     }
 
     private func templateProfiles(_ account: AccountSession) -> [(id: String, name: String)] {

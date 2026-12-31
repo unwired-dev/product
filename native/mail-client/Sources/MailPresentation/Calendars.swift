@@ -2,6 +2,12 @@ import Foundation
 import MailDomain
 import MailEngine
 
+/// Runs Google's sign-in over the window that asked for it, one sign-in at a time.
+public typealias CalendarSignIn =
+  @MainActor (
+    _ signIn: @MainActor () async throws -> Void
+  ) async throws -> Void
+
 /// One account's calendars on this device, shared by its windows and Settings.
 @Observable public final class Calendars {
   /// How long events stay current while a window shows them.
@@ -9,16 +15,26 @@ import MailEngine
 
   private struct Read: Hashable {
     let profile: String
-    let days: DateInterval
+    /// Nil reads only the lists of calendars.
+    let days: DateInterval?
+    let choice: Int
+  }
+
+  /// A read ends when the last window that waits for it goes.
+  private struct Running {
+    let task: Task<Void, Never>
+    var readers = 0
   }
 
   private let library: CalendarLibrary
   private let now: () -> Date
   /// Moves when what this device holds changed, so every window reads it again.
   private(set) var revision = 0
+  /// Moves when a connection or its chosen calendars changed. A read from before misses them.
+  private(set) var choice = 0
   /// The accounts whose last read failed, by Mail Profile.
   private(set) var failed: [String: Set<String>] = [:]
-  private var reading: [Read: Task<Void, Never>] = [:]
+  private var reading: [Read: Running] = [:]
   @ObservationIgnored private var attempts: [Read: Date] = [:]
   /// Choices that show before they are saved, by connection.
   private var choices: [String: Set<String>] = [:]
@@ -28,29 +44,59 @@ import MailEngine
   {
     library = CalendarLibrary(operations, now: now)
     self.now = now
+    clean()
   }
 
-  func isReading(_ profile: String) -> Bool { reading.keys.contains { $0.profile == profile } }
+  /// Deletes what this device still holds of connections that are gone, such as those of a removed
+  /// Mail Profile. What fails is tried again with the next change or launch.
+  public func clean() { Task { try? await library.clean() } }
+
+  func isReading(_ profile: String) -> Bool {
+    reading.keys.contains { $0.profile == profile && $0.days != nil }
+  }
 
   func snapshot(profile: String, days: DateInterval) async throws -> CalendarSnapshot {
     try await library.cached(profile: profile, days: days)
   }
 
-  /// Reads the days again, unless they were asked for a moment ago. The read outlives the window
-  /// that asked, because another one may wait for it.
-  func refresh(profile: String, days: DateInterval, force: Bool = false) async {
-    let read = Read(profile: profile, days: days)
-    if let task = reading[read] { return await task.value }
-    if !force, let last = attempts[read], now().timeIntervalSince(last) < Self.lifetime { return }
-    let task = Task {
-      let failures = try? await library.refresh(profile: profile, days: days)
-      if let failures { failed[profile] = failures }
-      attempts[read] = now()
-      reading[read] = nil
-      revision += 1
+  /// Reads the days again, or only the lists of calendars without days, unless they were asked for a
+  /// moment ago. Windows that show the same days share one read.
+  func refresh(profile: String, days: DateInterval?, force: Bool = false) async {
+    let read = Read(profile: profile, days: days, choice: choice)
+    if reading[read] == nil {
+      if !force, let last = attempts[read], now().timeIntervalSince(last) < Self.lifetime { return }
+      reading[read] = Running(
+        task: Task {
+          let failures = try? await library.refresh(profile: profile, days: days)
+          // Nobody waits for it, and another read may have taken its place.
+          guard !Task.isCancelled else { return }
+          if let failures, days != nil { failed[profile] = failures }
+          attempts[read] = now()
+          reading[read] = nil
+          revision += 1
+        })
     }
-    reading[read] = task
-    await task.value
+    reading[read]?.readers += 1
+    guard let task = reading[read]?.task else { return }
+    await withTaskCancellationHandler {
+      await task.value
+    } onCancel: {
+      Task { @MainActor in leave(read, task) }
+    }
+  }
+
+  private func leave(_ read: Read, _ task: Task<Void, Never>) {
+    guard reading[read]?.task == task else { return }
+    reading[read]?.readers -= 1
+    guard reading[read]?.readers == 0 else { return }
+    reading[read] = nil
+    task.cancel()
+  }
+
+  private func chosen() {
+    choice += 1
+    attempts = [:]
+    revision += 1
   }
 
   /// Asks Google for permission and returns the connection's ID.
@@ -59,13 +105,12 @@ import MailEngine
   ) async throws -> String {
     let id = try await library.connect(
       profile: profile, renewing: connection, suggesting: address)
-    attempts = [:]
-    revision += 1
+    chosen()
     return id
   }
 
   func disconnect(_ connection: CalendarConnection) async throws {
-    defer { revision += 1 }
+    defer { chosen() }
     try await library.disconnect(connection.id)
   }
 
@@ -90,12 +135,12 @@ import MailEngine
       await previous?.value
       do {
         try await library.select(choice, connection: connection.id)
-        attempts = [:]
+        chosen()
       } catch {
         choices[connection.id] = nil
         refused()
+        revision += 1
       }
-      revision += 1
     }
   }
 }
@@ -106,14 +151,17 @@ import MailEngine
   let address: String?
   private let renewing: String?
   private let calendars: Calendars
+  private let present: CalendarSignIn
   private(set) var asking = false
   /// The catalog key of what went wrong. Closing Google's page is no failure.
   private(set) var refusal: String?
 
   init(
-    _ calendars: Calendars, profile: String, address: String?, renewing connection: String? = nil
+    _ calendars: Calendars, profile: String, address: String?, renewing connection: String? = nil,
+    present: @escaping CalendarSignIn
   ) {
     self.calendars = calendars
+    self.present = present
     self.profile = profile
     self.address = address
     renewing = connection
@@ -126,7 +174,9 @@ import MailEngine
     defer { asking = false }
     refusal = nil
     do {
-      try await calendars.connect(profile: profile, renewing: renewing, suggesting: address)
+      try await present {
+        try await calendars.connect(profile: profile, renewing: renewing, suggesting: address)
+      }
       return true
     } catch SessionFailure.cancelled { return false } catch is CancellationError {
       return false
@@ -160,8 +210,15 @@ import MailEngine
 
   enum Content: Equatable { case loading, unreadable, unconnected, unselected, events }
 
+  /// What a window's read depends on. Another page starts its own.
   struct Reading: Equatable {
+    let page: ObjectIdentifier
     let week: DateInterval
+    let choice: Int
+  }
+
+  struct Holding: Equatable {
+    let page: ObjectIdentifier
     let revision: Int
   }
 
@@ -172,6 +229,8 @@ import MailEngine
   var profileName: String { name() }
   /// The Google address that sign-in suggests.
   let suggested: String?
+  private let present: CalendarSignIn
+  private let showsEvents: Bool
   private let now: () -> Date
   var zone: TimeZone { calendar.timeZone }
 
@@ -186,15 +245,19 @@ import MailEngine
   /// The account that the person is asked about before it is disconnected.
   public var disconnecting: CalendarConnection?
 
+  /// Without events, as in Settings, the page reads only which calendars there are.
   public init(
     _ calendars: Calendars, profile: String, name: @escaping () -> String,
-    suggesting address: String?, catalog: InterfaceCatalog, now: @escaping () -> Date = { .now }
+    suggesting address: String?, catalog: InterfaceCatalog, showsEvents: Bool = true,
+    present: @escaping CalendarSignIn, now: @escaping () -> Date = { .now }
   ) {
     self.calendars = calendars
     self.profile = profile
     self.name = name
     suggested = address
     self.catalog = catalog
+    self.showsEvents = showsEvents
+    self.present = present
     self.now = now
     day = CalendarDate(now(), in: .current)
   }
@@ -222,7 +285,10 @@ import MailEngine
     calendar.dateInterval(of: .weekOfYear, for: date(day))
       ?? DateInterval(start: date(day), duration: 7 * 86_400)
   }
-  var reading: Reading { Reading(week: week(of: day), revision: calendars.revision) }
+  var reading: Reading {
+    Reading(page: ObjectIdentifier(self), week: week(of: day), choice: calendars.choice)
+  }
+  var holding: Holding { Holding(page: ObjectIdentifier(self), revision: calendars.revision) }
 
   func days(inWeekOf day: CalendarDate) -> [CalendarDate] {
     let first = CalendarDate(week(of: day).start, in: zone)
@@ -261,7 +327,7 @@ import MailEngine
       // Moving quickly through the weeks asks Google only for the last one.
       do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
       if snapshot?.sources.isEmpty == false {
-        await calendars.refresh(profile: profile, days: days)
+        await calendars.refresh(profile: profile, days: showsEvents ? days : nil)
         guard !Task.isCancelled else { return }
         await load(days)
       }
@@ -269,10 +335,13 @@ import MailEngine
     }
   }
 
+  /// Shows what this device holds now.
+  func reload() async { await load(week(of: day)) }
+
   private func load(_ days: DateInterval) async {
     do {
       let value = try await calendars.snapshot(profile: profile, days: days)
-      guard !Task.isCancelled else { return }
+      guard !Task.isCancelled, days == week(of: day) else { return }
       snapshot = value
       unreadable = false
       if let open, !value.events.contains(where: { $0.id == open }) { self.open = nil }
@@ -285,7 +354,7 @@ import MailEngine
   func refresh() async {
     let days = week(of: day)
     if snapshot == nil { await load(days) }
-    await calendars.refresh(profile: profile, days: days, force: true)
+    await calendars.refresh(profile: profile, days: showsEvents ? days : nil, force: true)
     await load(days)
   }
 
@@ -322,6 +391,8 @@ import MailEngine
     return sources.map(\.connection).filter { missing.contains($0.id) }
   }
   var isIncomplete: Bool { !incomplete.isEmpty }
+  /// What a day without events says. Only a day that was read is free.
+  var emptyDay: String { catalog.text(isIncomplete ? "calendar.notLoaded" : "calendar.noEvents") }
 
   /// Names an account whose first read of these days still runs.
   var loading: String? {
@@ -390,12 +461,14 @@ import MailEngine
   }
 
   public func connect() {
-    request = CalendarRequest(calendars, profile: profile, address: suggested)
+    request = CalendarRequest(
+      calendars, profile: profile, address: suggested, present: present)
   }
 
   public func signIn(to connection: CalendarConnection) async {
     let request = CalendarRequest(
-      calendars, profile: profile, address: connection.address, renewing: connection.id)
+      calendars, profile: profile, address: connection.address, renewing: connection.id,
+      present: present)
     if await !request.ask() { refusal = request.message(catalog) }
   }
 

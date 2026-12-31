@@ -116,7 +116,10 @@
           if case .account(let current) = state {
             (try? session.adapter?.profiles(account: current.account.id)) ?? []
           } else { [ProfileDetails]() }
-        if !listed.elementsEqual(profiles, by: ==) { profiles = listed }
+        if !listed.elementsEqual(profiles, by: ==) {
+          profiles = listed
+          calendars?.clean()
+        }
         if case .account(let current) = state, !current.pendingDevice,
           let refresh = session.refresh, refresh.workers.first?.scope.account == current.account
         {
@@ -502,6 +505,11 @@
         }
       }
 
+      private func signInCalendar(_ signIn: @MainActor () async throws -> Void) async throws {
+        guard let window = anchor.window else { throw SessionFailure.unavailable }
+        try await session.perform(in: window) { _ in try await signIn() }
+      }
+
       private func confirm(_ command: SessionCoordinator.SyncCommand) async throws {
         guard let window = anchor.window, case .account(let current) = installation.state else {
           throw SessionFailure.unavailable
@@ -565,6 +573,7 @@
             pins: try installation.pins(for: first.scope.account, using: adapter),
             recents: try installation.recents(for: first.scope.account, using: adapter),
             calendars: try installation.calendars(for: first.scope.account, using: adapter),
+            calendarSignIn: signInCalendar,
             savePDF: saveMessagePDF, transfer: { AppleRemoteImages() }, replacing: previous)
           next.authorize = authorize
           next.updateDefaults(
@@ -584,7 +593,7 @@
             let next = MobileScene(
               connections: mailboxes, drafts: Self.drafts, outbox: Self.runtime?.outbox,
               catalog: catalog, writing: sampleWriting, pins: Self.pins, recents: Self.recents,
-              calendars: Self.calendars, settings: true,
+              calendars: Self.calendars, calendarSignIn: { try await $0() }, settings: true,
               savePDF: saveMessagePDF, transfer: { OfflineImages() })
             Self.scenes.insert(next)
             scene = next

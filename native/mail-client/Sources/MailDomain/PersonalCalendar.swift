@@ -147,6 +147,8 @@ public struct CalendarConnection: Identifiable, Hashable, Sendable {
 
 public enum CalendarFailure: Error {
   case signInRequired, accountChanged, removed
+  /// Another writer saved the cache first.
+  case conflict
 }
 
 /// Read-only calendar access, separate from every mailbox's permission. Provider answers are the

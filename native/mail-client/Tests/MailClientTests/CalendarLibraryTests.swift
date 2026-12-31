@@ -15,7 +15,10 @@ final class SyntheticCalendars: CalendarOperations {
     var requested: [String] = []
     var document: String?
     var revision = 0
-    var beforeEvents: (@Sendable (borrowing Mutex<State>) -> Void)?
+    /// Runs once, before the next events are answered.
+    var beforeEvents: (@Sendable () async -> Void)?
+    /// Whether a window presents sign-in. Nil needs none.
+    var presented: Bool?
   }
   let state = Mutex(State())
 
@@ -25,7 +28,8 @@ final class SyntheticCalendars: CalendarOperations {
     -> String
   {
     let address = address ?? "mara@example.invalid"
-    return state.withLock {
+    return try state.withLock {
+      if $0.presented == false { throw SessionFailure.unavailable }
       let id = renewing ?? "grant-\($0.connections.count)-\(profile)"
       let selected = $0.connections.first { $0.id == id }?.selected ?? [address]
       $0.connections.removeAll { $0.id == id }
@@ -67,7 +71,7 @@ final class SyntheticCalendars: CalendarOperations {
       defer { state.beforeEvents = nil }
       return state.beforeEvents
     }
-    before?(state)
+    await before?()
     return try state.withLock {
       if let failure = $0.failures[calendar.calendar] { throw failure }
       return Self.page($0.events[calendar.calendar] ?? [], page)
@@ -80,7 +84,7 @@ final class SyntheticCalendars: CalendarOperations {
 
   func saveCache(_ document: String, expected: Int) async throws -> Int {
     try state.withLock {
-      guard expected == $0.revision else { throw SessionFailure.unavailable }
+      guard expected == $0.revision else { throw CalendarFailure.conflict }
       $0.document = document
       $0.revision += 1
       return $0.revision
@@ -210,7 +214,7 @@ final class SyntheticCalendars: CalendarOperations {
     let library = library()
     _ = try await connect(library)
     google.state.withLock {
-      $0.beforeEvents = { state in state.withLock { $0.connections = [] } }
+      $0.beforeEvents = { [google] in google.state.withLock { $0.connections = [] } }
     }
     #expect(try await library.refresh(profile: "default", days: days).isEmpty)
     let snapshot = try await library.cached(profile: "default", days: days)
@@ -225,5 +229,59 @@ final class SyntheticCalendars: CalendarOperations {
     #expect(google.state.withLock { $0.document?.contains("standup") } == true)
     try await library.disconnect(id)
     #expect(google.state.withLock { $0.document?.contains("standup") } == false)
+  }
+
+  @Test func aConnectionRemovedElsewhereLeavesTheDeviceAtTheNextLaunch() async throws {
+    let first = library()
+    _ = try await connect(first)
+    #expect(try await first.refresh(profile: "default", days: days).isEmpty)
+    google.state.withLock { $0.connections = [] }
+    try await library().clean()
+    #expect(google.state.withLock { $0.document?.contains("standup") } == false)
+  }
+
+  @Test func withoutDaysOnlyTheListsAreRead() async throws {
+    let library = library()
+    _ = try await connect(library)
+    #expect(try await library.refresh(profile: "default", days: nil).isEmpty)
+    let snapshot = try await library.cached(profile: "default", days: days)
+    #expect(snapshot.sources.first?.calendars?.count == 2 && snapshot.missing.count == 1)
+    #expect(google.state.withLock { $0.requested.isEmpty })
+  }
+
+  @Test func anOlderAnswerDoesNotReplaceANewerOne() async throws {
+    let library = library()
+    _ = try await connect(library)
+    let days = days
+    let old = google.state.withLock { $0.events["mara@example.invalid"] ?? [] }
+    let moved = event("moved", "2026-11-06T16:00:00+01:00", "2026-11-06T17:00:00+01:00")
+    google.state.withLock {
+      $0.beforeEvents = { [google] in
+        // The next day is in the same block, and its read finishes first.
+        google.state.withLock { $0.events["mara@example.invalid"] = [moved] }
+        let next = DateInterval(start: days.end, duration: 86_400)
+        _ = try? await library.refresh(profile: "default", days: next)
+        google.state.withLock { $0.events["mara@example.invalid"] = old }
+      }
+    }
+    #expect(try await library.refresh(profile: "default", days: days).isEmpty)
+    let snapshot = try await library.cached(profile: "default", days: days)
+    #expect(snapshot.events.map(\.title) == ["moved"])
+  }
+
+  @Test func twoLibrariesKeepWhatBothRead() async throws {
+    let first = library(), second = library()
+    _ = try await connect(first)
+    _ = try await second.cached(profile: "default", days: days)
+    #expect(try await first.refresh(profile: "default", days: days).isEmpty)
+    let later = DateInterval(start: days.start + 90 * 86_400, duration: 86_400)
+    #expect(try await second.refresh(profile: "default", days: later).isEmpty)
+    // A later save of the same library works again as well.
+    #expect(try await second.refresh(profile: "default", days: later).isEmpty)
+    #expect(google.state.withLock { $0.revision } == 3)
+    let relaunched = library()
+    for days in [days, later] {
+      #expect(try await relaunched.cached(profile: "default", days: days).missing.isEmpty)
+    }
   }
 }

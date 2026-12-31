@@ -75,7 +75,9 @@ private struct CalendarPresentation: ViewModifier {
 extension View {
   /// Reads the page's days while the view shows them, and presents what the page asks.
   public func calendarPage(_ page: CalendarPage) -> some View {
-    task(id: page.reading) { await page.observe() }.modifier(CalendarPresentation(page: page))
+    task(id: page.reading) { await page.observe() }
+      .task(id: page.holding) { await page.reload() }
+      .modifier(CalendarPresentation(page: page))
   }
 }
 

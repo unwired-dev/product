@@ -18,7 +18,9 @@ extension AppleSession {
       case .accountChanged: throw CalendarFailure.accountChanged
       case .removed: throw CalendarFailure.removed
       }
-    } catch { throw AppleSession.sessionFailure(error) }
+    } catch PrivateInboxError.conflict { throw CalendarFailure.conflict } catch {
+      throw AppleSession.sessionFailure(error)
+    }
   }
 
   func connections() async throws -> [CalendarConnection] {

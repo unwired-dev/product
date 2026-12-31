@@ -194,6 +194,7 @@ struct InboxFilter: Equatable {
   let pins: MobilePins
   private let recents: RecentSearches
   private let calendars: Calendars?
+  private let calendarSignIn: CalendarSignIn?
   /// The active Profile's calendar. Nil where the account has no calendar access to offer.
   private(set) var calendar: CalendarPage?
   /// Whether the calendar stands in for the list and the reader.
@@ -720,7 +721,8 @@ struct InboxFilter: Equatable {
     defaultSenders: [String: Draft.Sender] = [:], catalog: InterfaceCatalog,
     preferences: PreferenceStore? = nil, writing: WritingSettings? = nil,
     pins: MobilePins = MobilePins(), recents: RecentSearches = RecentSearches(),
-    calendars: Calendars? = nil, settings: Bool = false, savePDF: SavePDF? = nil,
+    calendars: Calendars? = nil, calendarSignIn: CalendarSignIn? = nil, settings: Bool = false,
+    savePDF: SavePDF? = nil,
     transfer: (@Sendable () -> any RemoteImages)? = nil, replacing previous: MobileScene? = nil
   ) {
     precondition(!connections.isEmpty && connections.allSatisfy { $0.workers.count == 1 })
@@ -728,6 +730,7 @@ struct InboxFilter: Equatable {
     self.pins = pins
     self.recents = recents
     self.calendars = calendars
+    self.calendarSignIn = calendarSignIn
     self.savePDF = savePDF
     self.preferences = preferences
     self.writing = writing
@@ -767,11 +770,11 @@ struct InboxFilter: Equatable {
 
   /// Shows the active Profile's calendars from here on.
   private func followCalendar() {
-    guard let calendars else { return }
+    guard let calendars, let calendarSignIn else { return }
     let id = activeProfile
     calendar = CalendarPage(
       calendars, profile: id, name: { [weak self] in self?.profile(id).name ?? "" },
-      suggesting: calendarAddress(in: id), catalog: catalog)
+      suggesting: calendarAddress(in: id), catalog: catalog, present: calendarSignIn)
   }
 
   /// The Google address that a Profile's calendar sign-in suggests.

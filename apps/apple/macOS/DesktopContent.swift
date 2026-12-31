@@ -759,7 +759,7 @@ private struct DesktopSettings: View {
           profiles: mail.profiles.list.map {
             .init(
               id: $0.id, name: mail.profiles.name($0.id), address: mail.calendarAddress(in: $0.id))
-          }, catalog: catalog, regular: true
+          }, catalog: catalog, regular: true, present: host.signInCalendar
         )
         .id(ObjectIdentifier(mail))
       } else {

@@ -34,9 +34,90 @@ import Testing
     let now = now
     let page = CalendarPage(
       Calendars(google, now: { now }), profile: "personal", name: { "Personal" },
-      suggesting: nil, catalog: InterfaceCatalog(), now: { now })
+      suggesting: nil, catalog: InterfaceCatalog(), present: { try await $0() }, now: { now })
     await page.refresh()
     return page
+  }
+
+  /// Holds the next answer with events until `release` finishes.
+  private func hold() -> (reached: AsyncStream<Void>, release: AsyncStream<Void>.Continuation) {
+    let (reached, reach) = AsyncStream<Void>.makeStream()
+    let (released, release) = AsyncStream<Void>.makeStream()
+    google.state.withLock {
+      $0.requested = []
+      $0.beforeEvents = {
+        reach.finish()
+        for await _ in released {}
+      }
+    }
+    return (reached, release)
+  }
+
+  @Test func signInRunsOverTheWindowThatAsked() async throws {
+    google.state.withLock { $0.presented = false }
+    let google = google
+    let page = CalendarPage(
+      Calendars(google), profile: "personal", name: { "Personal" }, suggesting: nil,
+      catalog: InterfaceCatalog(),
+      present: { signIn in
+        google.state.withLock { $0.presented = true }
+        defer { google.state.withLock { $0.presented = false } }
+        try await signIn()
+      })
+    page.connect()
+    #expect(await page.request?.ask() == true)
+    await page.reload()
+    await page.signIn(to: try #require(page.sources.first).connection)
+    #expect(page.refusal == nil)
+  }
+
+  @Test func settingsReadsNoEvents() async {
+    _ = await page()
+    google.state.withLock { $0.requested = [] }
+    let settings = CalendarPage(
+      Calendars(google), profile: "personal", name: { "Personal" }, suggesting: nil,
+      catalog: InterfaceCatalog(), showsEvents: false, present: { try await $0() })
+    await settings.refresh()
+    #expect(settings.sources.first?.calendars?.count == 1)
+    #expect(google.state.withLock { $0.requested.isEmpty })
+  }
+
+  @Test func aReadEndsWithTheLastWindowThatWaitsForIt() async throws {
+    let page = await page()
+    google.state.withLock {
+      let known = $0.connections[0]
+      $0.connections[0] = CalendarConnection(
+        id: known.id, profile: known.profile, address: known.address,
+        selected: ["a", "b"], needsSignIn: false)
+    }
+    let saved = google.state.withLock { $0.revision }
+    let (reached, release) = hold()
+    let windows = (0..<2).map { _ in Task { await page.refresh() } }
+    for await _ in reached {}
+    windows[0].cancel()
+    for _ in 0..<20 { await Task.yield() }
+    #expect(page.calendars.isReading("personal"))
+    windows[1].cancel()
+    while page.calendars.isReading("personal") { await Task.yield() }
+    release.finish()
+    for window in windows { await window.value }
+    #expect(google.state.withLock { $0.requested.count } == 1)
+    #expect(google.state.withLock { $0.revision } == saved)
+  }
+
+  @Test func aCalendarChosenDuringAReadIsReadAtOnce() async throws {
+    let page = await page()
+    let connection = try #require(page.sources.first).connection
+    let (reached, release) = hold()
+    let earlier = Task { await page.refresh() }
+    for await _ in reached {}
+    let choice = page.calendars.choice
+    page.select(.init(connection: connection.id, calendar: "family"), true, in: connection)
+    while page.calendars.choice == choice { await Task.yield() }
+    await page.calendars.refresh(profile: "personal", days: page.reading.week)
+    #expect(google.state.withLock { $0.requested.contains("family") })
+    release.finish()
+    await earlier.value
   }
 
   @Test func aDeclinedEventStaysOut() async {
@@ -75,6 +156,10 @@ import Testing
     page.day = page.day(70, from: today)
     await page.refresh()
     #expect(page.isIncomplete && page.notices.count == 1)
+    #expect(page.emptyDay == page.catalog.text("calendar.notLoaded"))
+    page.day = today
+    await page.reload()
+    #expect(page.emptyDay == page.catalog.text("calendar.noEvents"))
   }
 
   @Test func overlappingEventsShareTheWidth() {

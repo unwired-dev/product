@@ -68,16 +68,10 @@ struct CalendarGrant: Codable {
     try store.save(saved)
   }
 
-  /// Every Mail Profile's connections. Those of a removed Profile are deleted.
+  /// Every Mail Profile's connections.
   public func connections() async throws -> [Connection] {
     try await gate.perform {
-      var saved = try saved()
-      let removed = try saved.removedProfiles()
-      if saved.calendars?.contains(where: { removed.contains($0.profile) }) == true {
-        saved.calendars?.removeAll { removed.contains($0.profile) }
-        try store.save(saved)
-      }
-      return (saved.calendars ?? []).map {
+      try (saved().calendars ?? []).map {
         Connection(
           id: $0.id, profile: $0.profile, address: $0.address, selected: $0.selected,
           authorizationNeeded: $0.authorizationNeeded == true)
@@ -105,6 +99,8 @@ struct CalendarGrant: Codable {
       }
       try Task.checkCancellation()
       var saved = try saved()
+      // The Profile can have been removed while Google asked.
+      guard try !saved.removedProfiles().contains(profile) else { throw Failure.removed }
       var grants = saved.calendars ?? []
       let known = grants.firstIndex {
         id == nil ? $0.profile == profile && $0.subject == identity.subject : $0.id == id
@@ -176,25 +172,28 @@ struct CalendarGrant: Codable {
       return grant
     }
     return try await gate.perform {
-      let credential = try current().credential
+      var credential = try current().credential
       do {
-        let (renewed, status, data) = try await gate.released {
-          let identity: GoogleRegistrationIdentity
-          do { identity = try await store.provider.refresh(credential) } catch {
+        let renewed = try await gate.released {
+          do { return try await store.provider.refresh(credential) } catch {
             // Google's token answer refuses a grant; any other failure can be retried.
             let refused = (error as NSError).domain == "org.openid.appauth.oauth_token"
             throw refused ? Failure.authorizationRequired : error
           }
-          let (status, data) = try await store.provider.gmail(identity, url: url, body: nil)
-          return (identity, status, data)
         }
-        // The person can have removed or unselected it meanwhile.
+        // The person can have removed or unselected it meanwhile, before and after the request.
         let latest = try current()
-        guard status == 200 else { throw Self.failure(status, data) }
+        try Task.checkCancellation()
         guard renewed.subject == latest.subject else { throw RegistrationError.invalidIdentity }
         if latest.credential == credential, renewed.credential != credential {
           try update(id) { $0.credential = renewed.credential }
+          credential = renewed.credential
         }
+        let (status, data) = try await gate.released {
+          try await store.provider.gmail(renewed, url: url, body: nil)
+        }
+        _ = try current()
+        guard status == 200 else { throw Self.failure(status, data) }
         return data
       } catch Failure.authorizationRequired {
         if let grant = try? grant(id), grant.credential == credential {

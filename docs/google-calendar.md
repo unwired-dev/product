@@ -12,7 +12,10 @@ Connect Calendar asks Google for its own permission, with the two scopes in the
 suggests the Mail Profile's Gmail address, but any Google account can connect.
 
 - A **Calendar grant** belongs to one Google account in one Mail Profile. Other
-  Profiles do not see its calendars or events. Removing the Profile removes it.
+  Profiles do not see its calendars or events. Removing the Profile, here or on
+  another device, removes the grant as the removal arrives. Its cached events
+  leave when the app next updates its Profiles or opens, without the calendar
+  being shown.
 - The grant is separate from the mailbox. Declining it, disconnecting it or
   losing it leaves Gmail as it was, and removing the mailbox leaves the calendar.
   Google merges the permissions of one account, so a Gmail credential can carry
@@ -34,7 +37,9 @@ and do not synchronize to the person's other devices.
 While a window shows the calendar, it reads the shown week again every five
 minutes, and at once on Refresh or pull to refresh. Moving to another week shows
 what the device holds, then reads it. The device keeps the four most recently
-read 28-day blocks of each calendar.
+read 28-day blocks of each calendar. Windows that show the same week share one
+read, which stops when the last of them closes, moves on or changes its Profile.
+Settings reads only the lists of calendars, never events.
 
 Each account reports its own state, and its cached events stay visible:
 

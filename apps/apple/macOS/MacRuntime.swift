@@ -437,6 +437,7 @@ import Observation
   fileprivate func adopt(_ list: [ProfileDetails], accounts: [MacProfiles.Account]) {
     profiles.update(list, accounts: accounts)
     openCollections()
+    calendars.clean()
   }
 
   func profile(_ connection: InboxConnection) -> String {

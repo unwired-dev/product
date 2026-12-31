@@ -48,6 +48,9 @@ public actor CalendarLibrary {
   private var revision = 0
   private var unsaved = false
   private var saving = false
+  private var requests = 0
+  /// The newest request whose answer each block holds, by calendar.
+  private var answered: [PersonalCalendar.ID: [Int: Int]] = [:]
 
   public init(
     _ operations: any CalendarOperations, now: @escaping @Sendable () -> Date = { Date() }
@@ -85,14 +88,16 @@ public actor CalendarLibrary {
       sources: sources, events: events.values.map(\.event), missing: missing)
   }
 
-  /// Reads the calendar lists and the selected calendars' events for some days. One account's or
-  /// calendar's failure leaves the others read. Returns the accounts that could not be read fully.
-  public func refresh(profile: String, days: DateInterval) async throws -> Set<String> {
+  /// Reads the calendar lists and the selected calendars' events for some days, or only the lists
+  /// without days. One account's or calendar's failure leaves the others read. Returns the accounts
+  /// that could not be read fully.
+  public func refresh(profile: String, days: DateInterval?) async throws -> Set<String> {
     var failed: Set<String> = []
     for connection in try await connections()
     where connection.profile == profile && !connection.needsSignIn {
       do {
         try await list(connection)
+        guard let days else { continue }
         for calendar in connection.selected.sorted() {
           do {
             try await read(.init(connection: connection.id, calendar: calendar), days)
@@ -105,8 +110,15 @@ public actor CalendarLibrary {
         throw CancellationError()
       } catch CalendarFailure.removed { continue } catch { failed.insert(connection.id) }
     }
+    try Task.checkCancellation()
     await save()
     return failed
+  }
+
+  /// Deletes what is still saved of connections and calendars that are gone.
+  public func clean() async throws {
+    _ = try await connections()
+    await save()
   }
 
   /// Returns the connection's ID.
@@ -119,14 +131,12 @@ public actor CalendarLibrary {
   /// Removes the permission from this device and everything read with it.
   public func disconnect(_ connection: String) async throws {
     try await operations.disconnect(connection)
-    _ = try await connections()
-    await save()
+    try await clean()
   }
 
   public func select(_ calendars: Set<String>, connection: String) async throws {
     try await operations.select(calendars, connection: connection)
-    _ = try await connections()
-    await save()
+    try await clean()
   }
 
   // The connections, after dropping what was kept for removed ones and unselected calendars.
@@ -154,9 +164,12 @@ public actor CalendarLibrary {
     let stored = try await operations.cache()
     guard document == nil else { return }
     revision = stored.revision
-    // The cache only repeats what Google holds, so an unreadable one is read again.
-    document =
-      stored.document.flatMap { try? JSONDecoder().decode(Document.self, from: Data($0.utf8)) }
+    document = Self.document(stored)
+  }
+
+  // The cache only repeats what Google holds, so an unreadable one is read again.
+  private static func document(_ stored: StoredPreferences) -> Document {
+    stored.document.flatMap { try? JSONDecoder().decode(Document.self, from: Data($0.utf8)) }
       ?? Document()
   }
 
@@ -173,6 +186,8 @@ public actor CalendarLibrary {
   private func read(_ calendar: PersonalCalendar.ID, _ days: DateInterval) async throws {
     for block in Self.blocks(days) {
       let started = now()
+      requests += 1
+      let request = requests
       // Google places an all-day event by the calendar's own time zone, up to 14 hours away.
       let span = DateInterval(
         start: Self.start(block) - 86_400, duration: Self.blockLength + 2 * 86_400)
@@ -181,12 +196,33 @@ public actor CalendarLibrary {
           try await operations.events(calendar, in: span, page: $0), calendar: calendar)
       }
       try await requireCurrent(calendar.connection, selecting: calendar.calendar)
+      // Another week's read shares the block, and its later request can be answered first.
+      guard request > answered[calendar]?[block] ?? 0 else { continue }
+      answered[calendar, default: [:]][block] = request
       var blocks = document?.accounts[calendar.connection]?.events[calendar.calendar] ?? [:]
       blocks[block] = Block(read: started, events: events)
-      let kept = blocks.sorted { $0.value.read > $1.value.read }.prefix(Self.keptBlocks)
-      document?.accounts[calendar.connection]?.events[calendar.calendar] = Dictionary(
-        uniqueKeysWithValues: kept.map { ($0.key, $0.value) })
+      document?.accounts[calendar.connection]?.events[calendar.calendar] = Self.newest(blocks)
       unsaved = true
+    }
+  }
+
+  private static func newest(_ blocks: [Int: Block]) -> [Int: Block] {
+    let kept = blocks.sorted { $0.value.read > $1.value.read }.prefix(keptBlocks)
+    return Dictionary(uniqueKeysWithValues: kept.map { ($0.key, $0.value) })
+  }
+
+  // Takes what another library of this account saved, except where this one read later.
+  private func merge(_ other: Document) {
+    for (id, theirs) in other.accounts {
+      guard var mine = document?.accounts[id] else {
+        document?.accounts[id] = theirs
+        continue
+      }
+      for (calendar, blocks) in theirs.events {
+        mine.events[calendar] = Self.newest(
+          blocks.merging(mine.events[calendar] ?? [:]) { $0.read > $1.read ? $0 : $1 })
+      }
+      document?.accounts[id] = mine
     }
   }
 
@@ -195,6 +231,7 @@ public actor CalendarLibrary {
     guard let connection = try await operations.connections().first(where: { $0.id == id }),
       calendar.map(connection.selected.contains) ?? true
     else { throw CalendarFailure.removed }
+    try Task.checkCancellation()
   }
 
   private func pages<Item>(_ page: (String?) async throws -> GoogleCalendarPages.Page<Item>)
@@ -203,11 +240,11 @@ public actor CalendarLibrary {
     var items: [Item] = []
     var next: String?
     for _ in 0..<Self.pageLimit {
+      try Task.checkCancellation()
       let answer = try await page(next)
       items += answer.items
       next = answer.next
       if next == nil { return items }
-      try Task.checkCancellation()
     }
     // A partial day must never look complete.
     throw CocoaError(.coderReadCorrupt)
@@ -218,12 +255,22 @@ public actor CalendarLibrary {
     guard !saving else { return }
     saving = true
     defer { saving = false }
+    var conflicts = 0
     while unsaved, let document {
       unsaved = false
       do {
         let data = try JSONEncoder().encode(document)
         revision = try await operations.saveCache(
           String(decoding: data, as: UTF8.self), expected: revision)
+      } catch CalendarFailure.conflict where conflicts < 3 {
+        conflicts += 1
+        unsaved = true
+        do {
+          let stored = try await operations.cache()
+          revision = stored.revision
+          merge(Self.document(stored))
+          _ = try await connections()
+        } catch { return }
       } catch {
         unsaved = true
         return

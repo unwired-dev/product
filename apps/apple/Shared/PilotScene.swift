@@ -766,10 +766,10 @@ import SwiftUI
       } catch { reporting.record(error) }
     }
 
-    func perform(
+    func perform<Value>(
       in anchor: ASPresentationAnchor,
-      _ operation: (SessionCoordinator) async throws -> SessionState
-    ) async throws -> SessionState {
+      _ operation: (SessionCoordinator) async throws -> Value
+    ) async throws -> Value {
       await openInstallation()
       // Both hold the session gate at times, which would refuse the command.
       while let running = restoration ?? settings { await running.value }

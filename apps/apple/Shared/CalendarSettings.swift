@@ -14,13 +14,14 @@
     let profiles: [Profile]
     let catalog: InterfaceCatalog
     let regular: Bool
+    let present: CalendarSignIn
 
     var body: some View {
       ForEach(profiles) { profile in
         ProfileCalendars(
           page: CalendarPage(
             calendars, profile: profile.id, name: { profile.name }, suggesting: profile.address,
-            catalog: catalog),
+            catalog: catalog, showsEvents: false, present: present),
           title: profiles.count > 1 ? profile.name : catalog.text("calendar.calendars"),
           catalog: catalog, regular: regular
         )

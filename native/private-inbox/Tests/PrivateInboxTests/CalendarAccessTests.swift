@@ -22,7 +22,8 @@ import Testing
         : (200, Data(#"{"items":[]}"#.utf8))
     }
     let store = google.store(
-      keys: keys, mailCache: PrivateInboxStore(
+      keys: keys,
+      mailCache: PrivateInboxStore(
         directory: directory, service: service, items: .init(RecordingKeychain()),
         protectedDataAvailable: { true }))
     store.stopErrorReporting = {}
@@ -89,7 +90,8 @@ import Testing
       func needed() async throws -> Bool? {
         try await access.connections().first?.authorizationNeeded
       }
-      for failure in [URLError(.notConnectedToInternet) as any Error, URLError(.badServerResponse)] {
+      for failure in [URLError(.notConnectedToInternet) as any Error, URLError(.badServerResponse)]
+      {
         google.refreshFailure = failure
         await #expect(throws: (any Error).self) { _ = try await access.calendars(id, page: nil) }
         #expect(try await needed() == false)
@@ -133,6 +135,49 @@ import Testing
       }
       #expect(try await access.connections().isEmpty)
       #expect(try store.saved().connections.first?.credential == mailbox.credential)
+    }
+  }
+
+  @Test func aRemovalDuringTheTokenRefreshSendsNoRequest() async throws {
+    try await registered { _, access in
+      let span = DateInterval(start: Date(timeIntervalSince1970: 0), duration: 86400)
+      let id = try await access.connect(profile: "default", suggesting: nil)
+      let sent = google.gmailRequests.count
+      google.beforeRefresh = { try? await access.select([], connection: id) }
+      await #expect(throws: CalendarAccess.Failure.removed) {
+        _ = try await access.events(id, calendar: "mara@example.invalid", in: span, page: nil)
+      }
+      google.beforeRefresh = { try? await access.disconnect(id) }
+      await #expect(throws: CalendarAccess.Failure.removed) {
+        _ = try await access.calendars(id, page: nil)
+      }
+      #expect(google.gmailRequests.count == sent)
+    }
+  }
+
+  @Test func aRemovedProfileLosesItsGrantsAndGetsNoNewOne() async throws {
+    try await registered { store, access in
+      let account = try #require(try store.saved().product?.productAccountId)
+      try store.saveVault(
+        ProductSyncVault(
+          productAccountId: account, ring: .create(), published: true,
+          recoveryKeyConfirmed: true))
+      @MainActor func record(_ definition: [String: Any]) throws {
+        try store.recordProfiles([
+          "profiles": [definition.merging(["id": "work", "updatedAt": 1.0]) { $1 }], "owners": [],
+        ])
+      }
+      try record(["name": "Work", "version": 1])
+      let kept = try await access.connect(profile: "default", suggesting: nil)
+      _ = try await access.connect(profile: "work", suggesting: nil)
+      #expect(try store.saved().calendars?.count == 2)
+      // Another device removed it.
+      try record(["version": 2])
+      #expect(try store.saved().calendars?.map(\.id) == [kept])
+      await #expect(throws: CalendarAccess.Failure.removed) {
+        _ = try await access.connect(profile: "work", suggesting: nil)
+      }
+      #expect(try store.saved().calendars?.map(\.id) == [kept])
     }
   }
 

@@ -65,7 +65,7 @@
             if day == page.day || !events.isEmpty {
               heading(day)
               if events.isEmpty {
-                Text(catalog.text("calendar.noEvents")).foregroundStyle(colors.secondary)
+                Text(page.emptyDay).foregroundStyle(colors.secondary)
                   .padding(.horizontal, MailSpacing.l)
                   .frame(maxWidth: .infinity, minHeight: 62, alignment: .leading)
                   .background(colors.quiet, in: .rect(cornerRadius: MailRadius.profileSwitcher))
