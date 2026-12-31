@@ -15,7 +15,7 @@ suggests the Mail Profile's Gmail address, but any Google account can connect.
   Profiles do not see its calendars or events. Removing the Profile, here or on
   another device, removes the grant as the removal arrives. Its cached events
   leave when the app next updates its Profiles or opens, without the calendar
-  being shown.
+  being shown and also without a mailbox.
 - The grant is separate from the mailbox. Declining it, disconnecting it or
   losing it leaves Gmail as it was, and removing the mailbox leaves the calendar.
   Google merges the permissions of one account, so a Gmail credential can carry

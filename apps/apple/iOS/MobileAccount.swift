@@ -1602,9 +1602,7 @@
 
     @ViewBuilder private func calendars(_ account: AccountSession) -> some View {
       #if REGISTRATION
-        let calendars = session.adapter.flatMap {
-          try? session.mobile.calendars(for: account.account, using: $0)
-        }
+        let calendars = session.calendars(for: account.account)
         // Mailboxes that need sign-in have no window, and still belong to their Profile. Nil when
         // that cannot be read.
         let assigned = session.adapter.flatMap { adapter in

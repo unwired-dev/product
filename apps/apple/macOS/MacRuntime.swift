@@ -281,7 +281,9 @@ import Observation
           mail.synchronizeCollections()
           return
         }
-        guard let reading = session.markReadSettings(for: account) else {
+        guard let reading = session.markReadSettings(for: account),
+          let calendars = session.calendars(for: account)
+        else {
           throw MailboxFailure.invalidated
         }
         let windows = try adapter.macWindows(account: account)
@@ -313,8 +315,7 @@ import Observation
             places: windows.places, reading: reading,
             writing: session.writingSettings(for: account, adapter: adapter),
             collections: try adapter.collections(account: account),
-            calendars: Calendars(try adapter.calendars(account: account)),
-            assistance: session.assistance))
+            calendars: calendars, assistance: session.assistance))
         refresh.drafts.adopt(unsaved, replacing: drafts)
         unsaved = []
         drafts = refresh.drafts
@@ -437,7 +438,6 @@ import Observation
   fileprivate func adopt(_ list: [ProfileDetails], accounts: [MacProfiles.Account]) {
     profiles.update(list, accounts: accounts)
     openCollections()
-    calendars.clean()
   }
 
   func profile(_ connection: InboxConnection) -> String {

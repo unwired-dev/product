@@ -23,7 +23,6 @@
           guard runtime !== oldValue else { return }
           pins = nil
           recents = nil
-          calendars = nil
           replacements += 1
           scenes.retire(for: runtime?.drafts)
           runtime?.outgoingChanged = { [scenes] in scenes.outgoingChanged() }
@@ -63,7 +62,6 @@
       private var storageAccount: MailboxScope.Account?
       private var pins: MobilePins?
       private var recents: RecentSearches?
-      private var calendars: Calendars?
       private(set) var revision = 0
       private var waiting: [String: MailDestination] = [:]
 
@@ -116,10 +114,7 @@
           if case .account(let current) = state {
             (try? session.adapter?.profiles(account: current.account.id)) ?? []
           } else { [ProfileDetails]() }
-        if !listed.elementsEqual(profiles, by: ==) {
-          profiles = listed
-          calendars?.clean()
-        }
+        if !listed.elementsEqual(profiles, by: ==) { profiles = listed }
         if case .account(let current) = state, !current.pendingDevice,
           let refresh = session.refresh, refresh.workers.first?.scope.account == current.account
         {
@@ -171,15 +166,6 @@
         if let recents { return recents }
         let opened = RecentSearches(store: try adapter.collections(account: account))
         recents = opened
-        return opened
-      }
-
-      func calendars(for account: MailboxScope.Account, using adapter: AppleSession) throws
-        -> Calendars
-      {
-        if let calendars { return calendars }
-        let opened = Calendars(try adapter.calendars(account: account))
-        calendars = opened
         return opened
       }
 
@@ -564,6 +550,9 @@
             ) { await session.retry(worker.scope.connection.id) }
           }
           guard let first = runtime.workers.first else { return }
+          guard let calendars = session.calendars(for: first.scope.account) else {
+            throw SessionFailure.unavailable
+          }
           let sending = try MobileInstallation.Sending(adapter, account: first.scope.account)
           let next = MobileScene(
             connections: connections, drafts: runtime.drafts, outbox: runtime.outbox,
@@ -572,8 +561,7 @@
             writing: session.writingSettings(for: active.account, adapter: adapter),
             pins: try installation.pins(for: first.scope.account, using: adapter),
             recents: try installation.recents(for: first.scope.account, using: adapter),
-            calendars: try installation.calendars(for: first.scope.account, using: adapter),
-            calendarSignIn: signInCalendar,
+            calendars: calendars, calendarSignIn: signInCalendar,
             savePDF: saveMessagePDF, transfer: { AppleRemoteImages() }, replacing: previous)
           next.authorize = authorize
           next.updateDefaults(
