@@ -237,6 +237,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
             .padding(.leading, compact && scene.searching ? 3 : 0)
             .focused($focused)
             .autocorrectionDisabled().textInputAutocapitalization(.never)
+            .onSubmit { scene.keepSearch() }
             .commandHeader(scene)
           }
         }
@@ -370,7 +371,9 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         (reader, pages) = (place.reader, place.pages)
       }
       .onChange(of: scene.inbox.selection) {
-        if scene.compact && scene.inbox.selection != nil { focused = false }
+        guard scene.inbox.selection != nil else { return }
+        scene.keepSearch()
+        if scene.compact { focused = false }
       }
     }
 

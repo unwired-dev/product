@@ -2254,8 +2254,9 @@ an interrupted sign-in open Sign In over Welcome.
 
 Filter starts with unread mail. Tap **Filtered by** to edit Unread and Only
 Mail from Today, then apply the choices or dismiss to cancel. The list uses
-the device’s local day. Search starts with an empty list in Current Mailbox
-or across the visible mailboxes when opened from All Inboxes.
+the device’s local day. Search starts with the device's Recent Searches, or
+**Search Mail** while there are none, in Current Mailbox or across the visible
+mailboxes when opened from All Inboxes.
 All Mailboxes reads the Profile’s Inbox preferences before searching saved
 mail in its visible connections. Results name their mailbox, appear newest
 first and bypass the filter. Replies use the mailbox that owns the result.

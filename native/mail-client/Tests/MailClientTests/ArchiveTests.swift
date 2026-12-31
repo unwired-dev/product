@@ -771,7 +771,7 @@
       connections: [InboxConnection(address: "a@example.org", worker: worker) {}],
       drafts: DraftRepository(DraftFixture()), outbox: nil, catalog: InterfaceCatalog())
     let inbox = scene.inbox
-    let observing = Task { await inbox.observe(profile: "personal") }
+    let observing = Task { await scene.observe() }
     defer { observing.cancel() }
     try await waitUntil { inbox.snapshot != nil }
     let listed = try #require(inbox.snapshot).rows
@@ -821,6 +821,79 @@
 
     let link = "unwired-mail://thread/300?mailbox=\(connection.rawValue)&folder=Archive"
     try await receive(.link(try #require(URL(string: link))), "300")
+    // Search beside the list closes it, and closing Search holds it again past the next refresh.
+    scene.compact = false
+    scene.searching = true
+    #expect(inbox.selection == nil)
+    // Search that opens again during the lookup keeps the message for the next close.
+    let gate = await store.holdNextSegment()
+    scene.searching = false
+    let lookup = try #require(scene.revealTask)
+    await gate.entered()
+    scene.searching = true
+    gate.open()
+    await lookup.value
+    #expect(inbox.selection == nil)
+    // Drafts that open during the next lookup only cover the list, so the message still opens.
+    let second = await store.holdNextSegment()
+    scene.searching = false
+    await second.entered()
+    scene.navigate(.drafts)
+    second.open()
+    try await waitUntil { inbox.selected?.message.id == "300" }
+    scene.draftList = false
+    // Keep Editing ends a move that would have replaced the message during its lookup.
+    scene.searching = true
+    let third = await store.holdNextSegment()
+    scene.searching = false
+    await third.entered()
+    scene.open()
+    try await waitUntil { !scene.opening }
+    let editor = try #require(scene.composer)
+    editor.editor.mount()
+    editor.editor.view.string = "Kept"
+    scene.navigate(.inbox)
+    try await waitUntil { editor.question }
+    editor.keepEditing()
+    third.open()
+    try await waitUntil { inbox.selected?.message.id == "300" }
+    await editor.perform(.save)
+    #expect(editor.closed)
+    scene.composer = nil
+    // A mailbox that cannot be read as Search closes opens the message once it can be read again.
+    scene.searching = true
+    await store.lock(true)
+    _ = await worker.unreadInbox()
+    try await waitUntil { inbox.snapshot?.coverage.contains(where: \.unreadable) == true }
+    scene.searching = false
+    #expect(inbox.selection == nil && scene.place?.reader != nil)
+    await store.lock(false)
+    _ = await worker.unreadInbox()
+    try await waitUntil { inbox.selected?.message.id == "300" }
+    // So does one whose mailbox locks during the lookup.
+    scene.searching = true
+    let fourth = await store.holdNextSegment()
+    scene.searching = false
+    let locked = try #require(scene.revealTask)
+    await fourth.entered()
+    await store.lock(true)
+    fourth.open()
+    await locked.value
+    #expect(inbox.selection == nil && scene.place?.reader != nil)
+    // Search in a narrow window without a result, and a message that is gone, keep the wait.
+    scene.compact = true
+    scene.navigate(.search)
+    scene.searching = false
+    scene.compact = false
+    inbox.select(listed[1].id)
+    #expect(inbox.selection == nil && scene.place?.reader != nil)
+    await store.lock(false)
+    _ = await worker.unreadInbox()
+    try await waitUntil { inbox.selected?.message.id == "300" }
+    await store.change([listed[0].message.id], to: ["INBOX", "STARRED"], event: "labelsAdded")
+    try await worker.refresh()
+    try await waitUntil { inbox.snapshot?.rows.contains { $0.message.starred } == true }
+    #expect(inbox.selected?.message.id == "300")
     let archived = try #require(inbox.selected)
     try await waitUntil { inbox.body != nil }
     #expect(!inbox.canArchive && inbox.canMarkRead(archived))

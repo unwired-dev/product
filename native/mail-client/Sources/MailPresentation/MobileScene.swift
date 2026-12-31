@@ -192,6 +192,7 @@ struct InboxFilter: Equatable {
 /// One instance per window. The account owns the workers, Draft repository and delivery processor.
 @Observable public final class MobileScene {
   let pins: MobilePins
+  private let recents: RecentSearches
   var pinError: String?
 
   func setPin(_ row: MailboxProjection.Row, pinned: Bool) {
@@ -360,6 +361,8 @@ struct InboxFilter: Equatable {
   /// The room iPhone's lists leave to end above the search bar and most of its fade. The bar's
   /// inset does not reach into the navigation stack.
   var listEnd: CGFloat = 0
+  /// Where No Thread Selected is in the window, which the title of Search Mail shares on iPad.
+  var emptyReaderLine: CGFloat?
   var searchFocused = false {
     didSet { moveRequests += 1 }
   }
@@ -368,13 +371,106 @@ struct InboxFilter: Equatable {
       if searching {
         cancelReveal()
         showsMailboxes = false
+        if !oldValue {
+          recents.read()
+          coverReader()
+        }
       } else {
         // The Outbox returns to its place, without a result that the search opened.
         if outgoing?.folder == .outbox { inbox.closeReader() }
         query = ""
         searchAll = false
+        loaded()
       }
       outgoing?.covered = searching
+    }
+  }
+  /// Search is open with nothing typed, so the recent searches cover the list.
+  var startsSearch: Bool {
+    searching && query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+  }
+  /// The active Profile's searches, newest first. Nil until they are read.
+  var recentSearches: [String]? { recents[activeProfile] }
+
+  /// Keeps the search that the person ran: they pressed Return, opened a result or chose it again.
+  func keepSearch() {
+    if searching { recents.add(query, in: activeProfile) }
+  }
+
+  func runSearch(_ text: String) {
+    query = text
+    keepSearch()
+  }
+
+  func removeSearch(_ text: String) { recents.remove(text, in: activeProfile) }
+
+  /// The message that Search closed beside the list, whether its opening had marked it, and how far
+  /// back the list went. It waits while its mailbox cannot be read, until another message opens.
+  private struct Covered {
+    let id: MailboxProjection.ID
+    let settled: Bool
+    let pages: Int
+    /// The count of opened messages when the wait began.
+    var waits: Int?
+  }
+  @ObservationIgnored private var closed: Covered?
+  private var covered: Covered? {
+    get { closed?.waits ?? inbox.openings == inbox.openings ? closed : nil }
+    set { closed = newValue }
+  }
+  /// A lookup is opening that message again. Search can open once more before it ends.
+  @ObservationIgnored private var uncovering = false
+
+  /// Beside the list, the reader is empty until a result opens, also after a failed save.
+  private func coverReader() {
+    guard !compact else { return }
+    if let id = inbox.selection {
+      covered = Covered(id: id, settled: inbox.settledReader == id, pages: listedPages)
+    } else {
+      covered?.waits = nil
+    }
+    inbox.closeReader()
+  }
+
+  /// Closing Search opens that message again, also one that the list does not show.
+  private func uncoverReader() {
+    guard !searching, !uncovering, let covered else { return }
+    let inbox = inbox, since = inbox.selections, openings = inbox.openings
+    let scope = covered.id.thread.scope
+    guard profileMailboxes.contains(where: { $0.worker.scope == scope }) else {
+      self.covered = nil
+      return
+    }
+    if inbox.snapshot?.rows.contains(where: { $0.id == covered.id }) == true {
+      self.covered = nil
+      inbox.select(covered.id)
+      if covered.settled { inbox.endOpening() }
+      return
+    }
+    func unreadable() -> Bool {
+      inbox.snapshot?.coverage.contains { $0.scope == scope && $0.unreadable } == true
+    }
+    guard !unreadable() else {
+      self.covered?.waits = openings
+      return
+    }
+    uncovering = true
+    revealTask = Task {
+      let found = await inbox.reveal(
+        covered.id.message, thread: false, in: scope, since: since)
+      // Opening Search again cancels the lookup.
+      guard !Task.isCancelled else { return }
+      uncovering = false
+      guard found || !unreadable() else {
+        self.covered?.waits = openings
+        return
+      }
+      self.covered = nil
+      if found, covered.settled, let open = inbox.selection,
+        open.message == covered.id.message, open.thread.scope == scope
+      {
+        inbox.endOpening()
+      }
     }
   }
   var profileMailboxes: [InboxConnection] { connections(in: activeProfile) }
@@ -407,6 +503,7 @@ struct InboxFilter: Equatable {
 
   private func replaceInbox() {
     inbox.select(nil)
+    let openings = inbox.openings
     inbox =
       combined
       ? InboxModel(
@@ -421,6 +518,7 @@ struct InboxFilter: Equatable {
       notices[connection.profileBookmark] = inbox.notices
     }
     inbox.transfer = transfer
+    inbox.openings = openings
   }
 
   var searchAll = false {
@@ -614,12 +712,14 @@ struct InboxFilter: Equatable {
     connections: [InboxConnection], drafts: DraftRepository, outbox: OutboxProcessor?,
     defaultSenders: [String: Draft.Sender] = [:], catalog: InterfaceCatalog,
     preferences: PreferenceStore? = nil, writing: WritingSettings? = nil,
-    pins: MobilePins = MobilePins(), settings: Bool = false, savePDF: SavePDF? = nil,
+    pins: MobilePins = MobilePins(), recents: RecentSearches = RecentSearches(),
+    settings: Bool = false, savePDF: SavePDF? = nil,
     transfer: (@Sendable () -> any RemoteImages)? = nil, replacing previous: MobileScene? = nil
   ) {
     precondition(!connections.isEmpty && connections.allSatisfy { $0.workers.count == 1 })
     self.connections = connections
     self.pins = pins
+    self.recents = recents
     self.savePDF = savePDF
     self.preferences = preferences
     self.writing = writing
@@ -748,8 +848,10 @@ struct InboxFilter: Equatable {
   /// Nil once the account's next runtime took over, whose window reads the saved place.
   var place: Place? {
     guard !retired else { return nil }
-    let owner = readerMailbox ?? connection
-    let open = inbox.selection
+    // A relaunch reopens the message that Search covers.
+    let open = inbox.selection ?? covered?.id
+    let owner =
+      profileMailboxes.first { $0.worker.scope == open?.thread.scope } ?? connection
     let outbox = open == nil && outgoing?.folder == .outbox
     let view: String? =
       switch destination {
@@ -758,16 +860,20 @@ struct InboxFilter: Equatable {
       case .unified(let role): role.rawValue
       // A result of a Search in every mailbox reopens in its mailbox's Inbox.
       case .mailbox(_, let folder):
-        searchAll && open != nil ? nil : folder.map { owner.bookmark(folder: $0) }
+        searchAll && inbox.selection != nil ? nil : folder.map { owner.bookmark(folder: $0) }
       }
     return Place(
       mailbox: owner.bookmark(),
       unifiedProfile: outbox || destination.scope == nil ? connection.profileBookmark : nil,
       view: outbox ? (outgoing?.emptied == true ? nil : "OUTBOX") : view ?? restoredFolder,
       reader: open.map { owner.bookmark($0.message) } ?? restored,
-      pages: open == nil
-        ? restoredPages : inbox.snapshot?.coverage.map(\.revealed).max() ?? 0)
+      pages: inbox.selection == nil ? pagesBehindSearch : listedPages)
   }
+
+  /// How many older pages the list shows.
+  private var listedPages: Int { inbox.snapshot?.coverage.map(\.revealed).max() ?? 0 }
+  /// How many of them it shows again once it lists what Search or a relaunch covers.
+  private var pagesBehindSearch: Int { covered?.pages ?? restoredPages }
 
   func restore(_ place: Place) {
     guard !routed, composer == nil, !opening else { return }
@@ -857,12 +963,15 @@ struct InboxFilter: Equatable {
     await current.observe(
       profile: profile, view: searchAll ? .inboxes : destination.selection,
       pins: { readsPins ? pins.pinned(in: profile) ?? [] : [] },
-      query: query, initialPages: restoredPages, observeOthers: true, automatic: reopened
+      query: query, initialPages: query.isEmpty ? pagesBehindSearch : 0, observeOthers: true,
+      automatic: reopened
     ) { [weak self] value in
       guard let self, current === inbox else { return nil }
       var learned = mailboxes
       learned.learn(value.coverage + value.otherConnections)
       if learned != mailboxes { mailboxes = learned }
+      // Its mailbox may list it again, which this window shows next.
+      if covered?.waits != nil { Task { self.uncoverReader() } }
       // A folder the provider removed lists its mailbox's Inbox, so the window names the Inbox.
       if case .mailbox(let mailbox, let folder?) = destination,
         folder != "ARCHIVED" || !connection.worker.hasGmailArchive,
@@ -895,7 +1004,8 @@ struct InboxFilter: Equatable {
   /// The restored message, once its mailbox lists it. That mailbox may still bring it back if it
   /// could not be read.
   private func reopen(in value: MailboxProjection) -> MailboxProjection.ID? {
-    guard let saved = restored, query.isEmpty else { return nil }
+    // Search leaves the reader empty, and closing it brings the message back.
+    guard let saved = restored, query.isEmpty, !searching else { return nil }
     let owners = profileMailboxes
     let row =
       inbox.selection != nil
@@ -929,6 +1039,8 @@ struct InboxFilter: Equatable {
 
   func loaded() {
     guard inbox.loadedQuery == "", let snapshot = inbox.snapshot else { return }
+    uncoverReader()
+    if let id = reopen(in: snapshot) { inbox.select(id) }
     let connection = connection
     if let requested {
       self.requested = nil
@@ -964,13 +1076,19 @@ struct InboxFilter: Equatable {
       && (!searching || !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
   }
 
+  /// The recent searches cover the list as it was, so that it is in its place when Search closes.
+  func listedRows(_ rows: [MailboxProjection.Row], now: Date) -> [MailboxProjection.Row] {
+    startsSearch && inbox.loadedQuery == query
+      ? rows.filter { shows($0, now: now) } : visibleRows(rows, now: now)
+  }
+
   func visibleRows(_ rows: [MailboxProjection.Row], now: Date) -> [MailboxProjection.Row] {
     guard showsCurrentResults else { return [] }
     return rows.filter { shows($0, now: now) }
   }
 
   private func shows(_ row: MailboxProjection.Row, now: Date) -> Bool {
-    guard filtering && !searching else { return true }
+    guard filtering && (!searching || startsSearch) else { return true }
     return !filter.excluded.contains(row.id.thread.scope) && filter.includes(row.message, now: now)
   }
 
@@ -1024,6 +1142,7 @@ struct InboxFilter: Equatable {
     restoredFolder = nil
     restoredPages = 0
     reopened = false
+    covered = nil
     searching = false
     showsMailboxes = false
     if target != selection || next != destination || finding {
@@ -1050,8 +1169,9 @@ struct InboxFilter: Equatable {
     editingFilters = false
     guard let composer else { show(route); return }
     guard pending == nil, !composer.busy, !composer.question else { return }
-    // The list can load while the composer closes, and must not open an earlier destination.
-    cancelReveal()
+    // The list can load while the composer closes, and must not open an earlier destination. The
+    // message that Search closed still opens, as Keep Editing can end the move.
+    if !uncovering { cancelReveal() }
     pending = route
     Task {
       await composer.perform(.close)
@@ -1071,7 +1191,7 @@ struct InboxFilter: Equatable {
   }
 
   private func show(_ route: Route) {
-    cancelReveal()
+    cancelReveal(for: route)
     account = false
     showSendingIdentities = false
     draftList = false
@@ -1092,8 +1212,8 @@ struct InboxFilter: Equatable {
     case .inbox: list(.mailbox(selection, folder: nil))
     case .list(let next): list(next)
     case .search:
-      inbox.select(nil)
       searching = true
+      inbox.select(nil)
     case .account: account = true
     case .sendingIdentities:
       showSendingIdentities = true
@@ -1108,6 +1228,7 @@ struct InboxFilter: Equatable {
       // A message still being restored must not open over the Outbox.
       restored = nil
       restoredPages = 0
+      covered = nil
       searching = false
       showsMailboxes = false
       showOutbox()
@@ -1117,6 +1238,9 @@ struct InboxFilter: Equatable {
 
   private func list(_ next: MailboxDestination) {
     inbox.select(nil)
+    covered = nil
+    restored = nil
+    restoredPages = 0
     if next != destination || restoredFolder != nil { switchTo(next) } else { searching = false }
     showsMailboxes = false
   }
@@ -1156,8 +1280,18 @@ struct InboxFilter: Equatable {
     }
   }
 
-  private func cancelReveal() {
+  private func cancelReveal(for route: Route? = nil) {
     requested = nil
+    if uncovering {
+      switch route {
+      // These only cover the list, so the message that Search closed still opens behind them.
+      case .account, .sendingIdentities, .drafts, .draft, .incoming(.reminder): return
+      // Search keeps the message for its next close.
+      case .search, nil: break
+      default: covered = nil
+      }
+      uncovering = false
+    }
     revealTask?.cancel()
   }
 

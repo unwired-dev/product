@@ -953,3 +953,16 @@ extension DraftAccess {
     }
   }
 }
+
+// The recent searches share the same rules, but no record type, so nothing can synchronize them.
+extension DraftAccess {
+  public func recentSearches() async throws -> (revision: Int, document: String?) {
+    try await local { try $0.openRecentSearchDocument(owner: $1) }
+  }
+
+  public func saveRecentSearches(_ document: String, expected: Int) async throws -> Int {
+    try await local {
+      try $0.commitRecentSearchDocument(owner: $1, expectedRevision: expected, document: document)
+    }
+  }
+}
