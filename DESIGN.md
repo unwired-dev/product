@@ -1646,8 +1646,8 @@ app follows under the issue named:
     waits for #1756.
   - Hours and dates follow the region, such as 2 PM. The day opens at 8:00, as on the Mac, or
     at an earlier event, where the iPad frames open at 9:00. An early event that arrives later
-    moves only a day that the person has not scrolled. More than four all-day events scroll
-    above the hours.
+    moves only a day that the person has not scrolled. The hours scroll on to midnight, where
+    the Mac frames end at 18:00. More than four all-day events scroll above the hours.
   - A chosen calendar's checkmark is white only where that reaches 3:1 on Google's color.
     Otherwise it is black, inside the outline of an unselected box: the frames' white
     reaches 2.4:1 on their green, and less on the paler colors that Google offers. In Dark,

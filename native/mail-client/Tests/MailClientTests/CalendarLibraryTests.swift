@@ -98,6 +98,7 @@ final class SyntheticCalendars: CalendarOperations {
 
   func saveCache(_ document: String, expected: Int) async throws -> Int {
     try state.withLock {
+      if let failure = $0.failures["save"] { throw failure }
       guard expected == $0.revision else { throw CalendarFailure.conflict }
       $0.document = document
       $0.revision += 1
@@ -454,6 +455,27 @@ extension CalendarSnapshot {
     google.state.withLock { $0.failures = [:] }
     try await library.select(["mara@example.invalid"], connection: id)
     for library in [library, self.library()] {
+      let snapshot = try await library.cached(profile: "default", days: days)
+      #expect(snapshot.events.isEmpty && snapshot.missing == ["mara@example.invalid"])
+    }
+  }
+
+  @Test(arguments: [false, true])
+  func aCalendarIsChosenAgainOnlyOnceItsEventsAreDeleted(relaunched: Bool) async throws {
+    var library = library()
+    let id = try await connect(library)
+    #expect(try await library.refresh(profile: "default", days: days).isEmpty)
+    google.state.withLock { $0.failures["save"] = SessionFailure.unavailable }
+    try await library.select([], connection: id)
+    if relaunched { library = self.library() }
+    let last = library
+    await #expect(throws: (any Error).self) {
+      try await last.select(["mara@example.invalid"], connection: id)
+    }
+    #expect(google.state.withLock { $0.connections.first?.selected.isEmpty } == true)
+    google.state.withLock { $0.failures = [:] }
+    try await last.select(["mara@example.invalid"], connection: id)
+    for library in [last, self.library()] {
       let snapshot = try await library.cached(profile: "default", days: days)
       #expect(snapshot.events.isEmpty && snapshot.missing == ["mara@example.invalid"])
     }

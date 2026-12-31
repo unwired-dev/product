@@ -79,6 +79,10 @@ extension CalendarConnection {
     page.catalog.clock(time, zone: .current)
   }
 
+  private func age(_ seconds: TimeInterval, on page: CalendarPage) -> String {
+    page.catalog.updated(now - seconds, now: now)
+  }
+
   private var requested: Int { google.state.withLock { $0.requested.count } }
 
   private func until(_ condition: () -> Bool) async throws {
@@ -416,7 +420,7 @@ extension CalendarConnection {
     await page.refresh()
     #expect(!page.isIncomplete && page.notices.count == 1)
     #expect(page.emptyDay == page.catalog.text("calendar.noEvents"))
-    #expect(page.freshness(on: [page.day], now: now) != nil)
+    #expect(page.freshness(on: [page.day]) != nil)
     let time = page.catalog.clock(now, zone: .current)
     #expect(
       page.notices.first?.detail == page.catalog.text("calendar.showing", values: ["time": time]))
@@ -430,19 +434,18 @@ extension CalendarConnection {
     await page.refresh()
     #expect(page.notices.first?.detail == page.catalog.text("calendar.notLoaded"))
     // Another day of the week was read, and does not lend this one its age.
-    #expect(page.freshness(on: [page.day], now: now) == nil)
+    #expect(page.freshness(on: [page.day]) == nil)
     #expect(page.isIncomplete && !page.isLookingUp)
     #expect(page.emptyDay == page.catalog.text("calendar.notLoaded"))
   }
 
-  @Test func aClockThatIsSetBackStillRefreshesAndClaimsNoAge() async {
+  /// Set back by less than has passed, the read still looks a little old.
+  @Test(arguments: [-240, -420]) func aClockThatIsSetBackStillRefreshes(by change: Double) async {
     let page = await page()
-    let read = now, requests = requested
+    let requests = requested
     clock.withLock { $0 += 300 }
-    correction.withLock { $0 = -420 }
-    #expect(
-      page.freshness(on: [page.day], now: now)
-        == page.catalog.text("calendar.updated", values: ["time": clock(read, on: page)]))
+    correction.withLock { $0 = change }
+    #expect(page.freshness(on: [page.day]) == age(300, on: page))
     let days = page.reading.week
     #expect(page.calendars.remaining(profile: "personal", days: days) == .seconds(1))
     await page.calendars.refresh(profile: "personal", days: days)
@@ -458,13 +461,35 @@ extension CalendarConnection {
     await page.refresh()
     let read = now
     google.state.withLock { $0.failures["family"] = SessionFailure.offline }
-    correction.withLock { $0 = -120 }
+    clock.withLock { $0 += 300 }
+    correction.withLock { $0 = -420 }
     await page.refresh()
-    let time = ["time": clock(read, on: page)]
+    #expect(page.freshness(on: [page.day]) == age(300, on: page))
     #expect(
-      page.freshness(on: [page.day], now: now)
-        == page.catalog.text("calendar.updated", values: time))
-    #expect(page.notices.first?.detail == page.catalog.text("calendar.showing", values: time))
+      page.notices.first?.detail
+        == page.catalog.text("calendar.showing", values: ["time": clock(read, on: page)]))
+    // Nothing was read when the clock shows that time again.
+    clock.withLock { $0 += 120 }
+    await page.refresh()
+    #expect(now == read && page.freshness(on: [page.day]) == age(420, on: page))
+  }
+
+  @Test func aReadOfAnEarlierLaunchFromLaterThanNowHasNoAge() async {
+    let read = now
+    _ = await page()
+    google.state.withLock { $0.failures["mara@example.invalid"] = SessionFailure.offline }
+    correction.withLock { $0 = -120 }
+    let page = another(Calendars(google, now: { self.now }, instant: { self.instant }))
+    await page.refresh()
+    for _ in 0..<2 {
+      #expect(
+        page.freshness(on: [page.day])
+          == page.catalog.text("calendar.updated", values: ["time": clock(read, on: page)]))
+      clock.withLock { $0 += 300 }
+    }
+    google.state.withLock { $0.failures = [:] }
+    await page.refresh()
+    #expect(page.freshness(on: [page.day]) == age(0, on: page))
   }
 
   @Test func aCalendarThatIsUnselectedTakesItsAgeWithIt() async throws {
@@ -477,13 +502,13 @@ extension CalendarConnection {
     clock.withLock { $0 += 7_200 }
     google.state.withLock { $0.failures["family"] = SessionFailure.offline }
     await page.refresh()
-    #expect(page.freshness(on: [today], now: now) == page.catalog.updated(read, now: now))
+    #expect(page.freshness(on: [today]) == page.catalog.updated(read, now: now))
     google.state.withLock { $0.failures["connections"] = SessionFailure.unavailable }
     page.select(family, false, in: try #require(page.sources.first).connection)
     await page.reload()
     #expect(
       page.unreadable
-        && page.freshness(on: [today], now: now) == page.catalog.updated(now, now: now))
+        && page.freshness(on: [today]) == page.catalog.updated(now, now: now))
   }
 
   @Test func aCalendarChosenAgainShowsNothingFromBefore() async throws {
@@ -532,10 +557,10 @@ extension CalendarConnection {
     page.day = page.day(8, from: boundary)
     await page.refresh()
     #expect(page.isIncomplete && page.events(on: page.day).count == (declined ? 0 : 1))
-    let age = page.freshness(on: [page.day], now: now)
+    let age = page.freshness(on: [page.day])
     #expect(age == (declined ? nil : page.catalog.updated(read, now: now)))
     // The day after its last holds none of it.
-    #expect(page.freshness(on: [page.day(9, from: boundary)], now: now) == nil)
+    #expect(page.freshness(on: [page.day(9, from: boundary)]) == nil)
   }
 
   @Test func detailsCloseOnceTheEventIsDeclined() async throws {
@@ -564,7 +589,7 @@ extension CalendarConnection {
     google.state.withLock { $0.failures = [:] }
     await page.reload()
     #expect(page.events(on: page.day).count == 1)
-    #expect(page.freshness(on: [page.day], now: now) != nil)
+    #expect(page.freshness(on: [page.day]) != nil)
   }
 
   @Test func aCalendarThatFailedDoesNotKeepAnotherFromBeingRead() async throws {

@@ -31,7 +31,7 @@ public typealias CalendarSignIn =
 
   private let library: CalendarLibrary
   /// Tells how long ago a read was, whatever the device's clock is set to.
-  private let instant: () -> ContinuousClock.Instant
+  let instant: @Sendable () -> ContinuousClock.Instant
   /// Moves when what this device holds changed, so every window reads it again.
   private(set) var revision = 0
   /// Moves when a connection or its chosen calendars changed. A read from before misses them.
@@ -56,9 +56,9 @@ public typealias CalendarSignIn =
 
   public init(
     _ operations: any CalendarOperations, now: @escaping @Sendable () -> Date = { .now },
-    instant: @escaping () -> ContinuousClock.Instant = { .now }
+    instant: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
   ) {
-    library = CalendarLibrary(operations, now: now)
+    library = CalendarLibrary(operations, now: now, instant: instant)
     self.instant = instant
     clean()
   }
@@ -637,13 +637,15 @@ public typealias CalendarSignIn =
   }
 
   /// When the events on some days were read, for the calendar that waited longest.
-  func freshness(on days: [CalendarDate], now: Date) -> String? {
-    guard let read = sources.compactMap({ updated($0.connection, on: days) }).min()?.date
+  func freshness(on days: [CalendarDate]) -> String? {
+    guard let read = sources.compactMap({ updated($0.connection, on: days) }).min()
     else { return nil }
-    // Where the clock was set back since, only the time it showed then is known.
-    return read.timeIntervalSince(now) < 60
-      ? catalog.updated(read, now: now)
-      : catalog.text("calendar.updated", values: ["time": time(read)])
+    guard let instant = read.instant else {
+      return catalog.text("calendar.updated", values: ["time": time(read.date)])
+    }
+    // The device's clock can have been set since.
+    let age = instant.duration(to: calendars.instant()) / .seconds(1)
+    return catalog.updated(read.date, now: read.date + age)
   }
 
   // MARK: Actions

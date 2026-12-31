@@ -26,7 +26,8 @@ suggests the Mail Profile's Gmail address, but any Google account can connect.
   their Google Account.
 - A new grant selects the account's own calendar. The person chooses the others.
   The apps read events only for selected calendars, and drop the events of a
-  calendar that is no longer selected.
+  calendar that is no longer selected. When the device cannot delete them, such as
+  with a full disk, that calendar can be chosen again only once they are deleted.
 
 ## Reading and freshness
 
@@ -59,8 +60,10 @@ Each account reports its own state, and its cached events stay visible:
 | Days that were never read       | That they are not loaded, never that the day is free                       |
 | No connection, or none selected | Connect Calendar, or Choose Calendars                                      |
 
-If the device's clock is set back, the calendar says at what time it was read, not
-how long ago, until the next read.
+Setting the device's clock changes neither that age nor when the next read is due.
+Only an app that opens before the time of its last read says at what time that was,
+not how long ago, until the next read. An app that was closed until the clock passed
+that time again cannot tell, and counts from the clock.
 
 Notices take at most two fifths of the pane and scroll beyond that. One calendar's
 failure does not hide the others. Events that the person declined

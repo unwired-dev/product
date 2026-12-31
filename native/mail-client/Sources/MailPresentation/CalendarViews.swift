@@ -135,9 +135,11 @@ struct CalendarConsent: View {
   private var catalog: InterfaceCatalog { page.catalog }
   #if os(macOS)
     private let body15 = Font.body, rowPadding: CGFloat = 13
+    private let below: CGFloat = 0, above: CGFloat = 10
     private var card: Color { colors.quiet }
   #else
     private let body15 = Font.subheadline, rowPadding: CGFloat = 14.5
+    private let below: CGFloat = 2, above: CGFloat = 12
     private var card: Color { colors.content }
   #endif
 
@@ -158,6 +160,7 @@ struct CalendarConsent: View {
               .accessibilityLabel(catalog.text("calendar.close"))
             }
           #endif
+          .padding(.bottom, below)
         Text(
           request.address.map {
             catalog.text(
@@ -192,7 +195,7 @@ struct CalendarConsent: View {
             .buttonStyle(CalendarButton(tone: .quiet, colors: colors, wide: true))
             .keyboardShortcut(.cancelAction).disabled(request.asking)
         }
-        .padding(.top, 10)
+        .padding(.top, above)
       }
       .padding(MailSpacing.l)
       #if os(iOS)
@@ -580,7 +583,8 @@ struct DayGrid: View {
       }
       ForEach(blocks) { block in
         let box = box(block)
-        chip(block.event, height: box.height).frame(width: box.width)
+        // The frames draw a quarter of an hour a little longer than it lasts, to hold its title.
+        chip(block.event, height: max(box.height, 16 * scale)).frame(width: box.width)
           .offset(x: box.minX, y: box.minY).accessibilitySortPriority(-block.start)
       }
       if page.day == page.today { now(interval) }
@@ -636,14 +640,15 @@ struct DayGrid: View {
       HStack(alignment: .top, spacing: MailSpacing.xs) {
         if height != nil { tint.frame(width: 3 * scale) }
         VStack(alignment: .leading, spacing: 0) {
+          // Gives way to larger type.
+          Spacer(minLength: 0).frame(maxHeight: 3 * scale)
           Text(page.title(event)).foregroundStyle(colors.primary)
           if size >= 34 * scale {
             Text(page.time(event, on: page.day)).foregroundStyle(colors.eventTime(tint))
           }
         }
         .font(small).lineLimit(1).padding(.leading, height == nil ? MailSpacing.xs : 0)
-        .padding(.top, size < 20 * scale ? 0 : 3)
-        .frame(maxHeight: height == nil || size < 20 * scale ? .infinity : nil)
+        .frame(maxHeight: height == nil ? .infinity : nil)
         Spacer(minLength: 0)
       }
       .frame(maxWidth: .infinity, minHeight: size, maxHeight: size, alignment: .topLeading)
@@ -728,7 +733,7 @@ struct EventDetails: View {
             .accessibilityAddTraits(.isHeader).padding(.bottom, below - lines)
           ForEach(attendees) { Text($0.text).font(line) }
         }
-        .padding(.top, above)
+        .padding(.top, titled ? above : MailSpacing.xs)
       }
     }
     .foregroundStyle(colors.primary).fixedSize(horizontal: false, vertical: true)
@@ -788,8 +793,8 @@ struct CalendarFreshness: View {
   @Environment(\.colorScheme) private var scheme
 
   var body: some View {
-    TimelineView(.everyMinute) { context in
-      if let freshness = page.freshness(on: days, now: context.date) {
+    TimelineView(.everyMinute) { _ in
+      if let freshness = page.freshness(on: days) {
         Text(freshness).foregroundStyle(MailColors(scheme: scheme).secondary)
       }
     }

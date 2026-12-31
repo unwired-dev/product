@@ -18,6 +18,9 @@ public struct CalendarSnapshot: Sendable, Equatable {
     /// The time on the clock then.
     public let date: Date
     fileprivate let order: Date
+    /// The same moment on the clock that nobody can set. Nil for a read of an earlier launch whose
+    /// time is still to come, so that nobody knows how long ago it was.
+    public let instant: ContinuousClock.Instant?
     public static func < (first: Read, second: Read) -> Bool { first.order < second.order }
   }
 
@@ -45,7 +48,11 @@ public actor CalendarLibrary {
     /// set back.
     var order: Date
     var events: [CalendarEvent]
-    var shown: CalendarSnapshot.Read { .init(date: read, order: order) }
+    /// Not saved: it means nothing after a restart.
+    var instant: ContinuousClock.Instant?
+    var shown: CalendarSnapshot.Read { .init(date: read, order: order, instant: instant) }
+
+    private enum CodingKeys: CodingKey { case read, order, events }
   }
 
   private struct Account: Codable {
@@ -63,10 +70,13 @@ public actor CalendarLibrary {
 
   private let operations: any CalendarOperations
   private let now: @Sendable () -> Date
+  private let instant: @Sendable () -> ContinuousClock.Instant
   private var document: Document?
   private var revision = 0
   private var unsaved = false
-  private var saving = false
+  private var saving: Task<Void, Never>?
+  /// Calendars whose dropped events can still be in the saved document.
+  private var undeleted: Set<PersonalCalendar.ID> = []
   /// The order of the newest read of events.
   private var latest = Date.distantPast
   /// The order of the newest read that had each event, wherever the event was then.
@@ -78,10 +88,12 @@ public actor CalendarLibrary {
   private var listings: [String: (request: Int, failed: Bool)] = [:]
 
   public init(
-    _ operations: any CalendarOperations, now: @escaping @Sendable () -> Date = { Date() }
+    _ operations: any CalendarOperations, now: @escaping @Sendable () -> Date = { Date() },
+    instant: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
   ) {
     self.operations = operations
     self.now = now
+    self.instant = instant
   }
 
   /// What is already on this device, without days only its calendars. Reading it needs no connection.
@@ -165,6 +177,11 @@ public actor CalendarLibrary {
   }
 
   public func select(_ calendars: Set<String>, connection: String) async throws {
+    if document == nil { _ = try await self.connections() }
+    await save()
+    // Events that could not be deleted would come back with their calendar at the next launch.
+    guard undeleted.isDisjoint(with: calendars.map { .init(connection: connection, calendar: $0) })
+    else { throw CocoaError(.fileWriteUnknown) }
     try await operations.select(calendars, connection: connection)
     await drop(from: connection, except: calendars)
   }
@@ -191,6 +208,10 @@ public actor CalendarLibrary {
     }
     let kept = account.events.filter { selected.contains($0.key) }
     guard kept.count != account.events.count else { return }
+    undeleted.formUnion(
+      account.events.keys.filter { kept[$0] == nil }.map {
+        .init(connection: connection, calendar: $0)
+      })
     document?.accounts[connection]?.events = kept
     unsaved = true
   }
@@ -214,11 +235,19 @@ public actor CalendarLibrary {
   // The cache only repeats what Google holds, so an unreadable one is read again.
   private func saved(_ stored: StoredPreferences) -> Document {
     revision = stored.revision
-    let document =
+    var document =
       stored.document.flatMap { try? JSONDecoder().decode(Document.self, from: Data($0.utf8)) }
       ?? Document()
-    for block in document.accounts.values.flatMap(\.events.values).flatMap(\.values) {
-      latest = max(latest, block.order)
+    let time = now(), instant = instant()
+    for (id, account) in document.accounts {
+      for (calendar, blocks) in account.events {
+        for (index, block) in blocks {
+          latest = max(latest, block.order)
+          guard block.read <= time else { continue }
+          document.accounts[id]?.events[calendar]?[index]?.instant =
+            instant - .seconds(time.timeIntervalSince(block.read))
+        }
+      }
     }
     return document
   }
@@ -261,7 +290,7 @@ public actor CalendarLibrary {
 
   private func read(_ calendar: PersonalCalendar.ID, _ days: DateInterval) async throws {
     for block in Self.blocks(days) {
-      let started = now()
+      let started = now(), instant = instant()
       latest = max(started, latest + 0.001)
       let order = latest
       let span = Self.span(block)
@@ -274,7 +303,7 @@ public actor CalendarLibrary {
       var blocks = document?.accounts[calendar.connection]?.events[calendar.calendar] ?? [:]
       // Another week's read shares the block, and its later request can be answered first.
       if order > blocks[block]?.order ?? .distantPast {
-        blocks[block] = Block(read: started, order: order, events: events)
+        blocks[block] = Block(read: started, order: order, events: events, instant: instant)
       }
       document?.accounts[calendar.connection]?.events[calendar.calendar] = reconciled(blocks)
       unsaved = true
@@ -345,12 +374,18 @@ public actor CalendarLibrary {
 
   // A failed save keeps what this process already read; the next change saves it again.
   private func save() async {
-    guard !saving else { return }
-    saving = true
-    defer { saving = false }
+    let task = saving ?? Task { await write() }
+    saving = task
+    await task.value
+  }
+
+  private func write() async {
+    defer { saving = nil }
     var conflicts = 0
     while unsaved, var document {
       unsaved = false
+      let deleted = undeleted
+      undeleted = []
       document.accounts = document.accounts.mapValues {
         Account(calendars: $0.calendars, events: $0.events.mapValues(Self.newest))
       }
@@ -361,6 +396,7 @@ public actor CalendarLibrary {
       } catch CalendarFailure.conflict where conflicts < 3 {
         conflicts += 1
         unsaved = true
+        undeleted.formUnion(deleted)
         do {
           let stored = try await operations.cache()
           merge(saved(stored))
@@ -368,6 +404,7 @@ public actor CalendarLibrary {
         } catch { return }
       } catch {
         unsaved = true
+        undeleted.formUnion(deleted)
         return
       }
     }
