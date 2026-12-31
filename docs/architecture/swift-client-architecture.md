@@ -1115,8 +1115,8 @@ retries saving it without another submission. `SessionCoordinator.outbox`
 keeps this processor for the next runtime, also after a failed restoration.
 Adding, removing or moving a mailbox ends its access. Its replacement takes over
 the answers that it cannot save, also one that is still to come. Until that answer,
-the message stays Sending without a Sent check or Try Again. Only a handoff that
-another app process left behind becomes unknown. Saving
+the message stays Sending without a Sent check or Try Again. A handoff with no live
+submission or answer, such as one that a quit app left, becomes unknown. Saving
 an unknown outcome also triggers its first Sent check. [Scheduled Send](../adr/outbox.md#adr-0076-deliver-scheduled-sends-from-any-trusted-device-or-the-provider)
 has separate authority and cannot execute this queue.
 
