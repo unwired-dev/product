@@ -384,18 +384,36 @@ extension IMAPLogin {
   /// Removes a mailbox from this device, then from the account's other devices. Its Drafts stay.
   /// Offline, the other devices learn of it at a later synchronization. Throws
   /// `DraftFailure.stale`, with nothing changed, when its Outbox messages are not the `reviewed`
-  /// ones. After any other failure the mailbox is still connected, unless that cannot be read.
+  /// ones, and `SessionFailure.invalidIdentity` when it cannot tell whether the mailbox is still
+  /// connected. After any other failure it is.
   public func removeMailbox(
     _ connection: MailboxScope.Connection.ID, discarding reviewed: UnsentMail,
     for account: MailboxScope.Account
   ) async throws -> SessionState {
-    // Another device's removal may have arrived while the person was asked.
-    guard try connects(connection, for: account) else { return try vault.state() }
+    do { return try await discardAndRemove(connection, reviewed, for: account) } catch {
+      guard (try? connects(connection, for: account)) == true else {
+        throw SessionFailure.invalidIdentity
+      }
+      throw error
+    }
+  }
+
+  private func discardAndRemove(
+    _ connection: MailboxScope.Connection.ID, _ reviewed: UnsentMail,
+    for account: MailboxScope.Account
+  ) async throws -> SessionState {
     // Before the removal, so an interruption leaves a mailbox to remove again and not messages
     // without one. The write needs the installation gate, which the command below holds.
-    _ = try await deliveries(of: account).update {
-      guard try $0.unsent(of: connection) == reviewed else { throw DraftFailure.stale }
-      try $0.discardDeliveries(of: connection)
+    do {
+      _ = try await deliveries(of: account).update {
+        guard try $0.unsent(of: connection) == reviewed else { throw DraftFailure.stale }
+        try $0.discardDeliveries(of: connection)
+      }
+    } catch DraftFailure.stale {
+      // Another device's removal may have arrived while the person was asked. What they did not
+      // review stays.
+      guard try !connects(connection, for: account) else { throw DraftFailure.stale }
+      return try vault.state()
     }
     return try await perform(queued: true) { _ in
       guard try connects(connection, for: account) else { return try vault.state() }

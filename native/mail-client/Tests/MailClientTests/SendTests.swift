@@ -1555,6 +1555,21 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
   #expect(!text.contains(gmail.draft.connection.rawValue) && !text.contains("removed@example.org"))
 }
 
+@Test @MainActor func aMessageSentAgainIsNotTheReviewedOne() async throws {
+  let vault = DeliveryFixture()
+  let entry = try await vault.admit()
+  let outbox = vault.reopen()
+  func unsent() async throws -> UnsentMail {
+    try await outbox.repository.read().document.unsent(of: entry.draft.connection)
+  }
+  let reviewed = try await unsent()
+  _ = try await outbox.undo(entry, profile: "personal")
+  let saved = try #require(try await outbox.repository.list(profile: "personal").first)
+  let again = try await outbox.admit(saved, profile: "personal")
+  #expect(again.id == entry.id && again.draft.subject == entry.draft.subject)
+  #expect(try await unsent() != reviewed)
+}
+
 @Test @MainActor func unsentMailTellsWhatMayHaveBeenSent() async throws {
   let entry = try await DeliveryFixture().admit()
   func outcome(_ state: OutboxEntry.State, _ problem: DeliveryFailure? = nil) -> UnsentMail.Outcome
@@ -1588,6 +1603,9 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
 
   let sent = UnsentMail.Message(id: "1", subject: "Plan", outcome: .unfiled)
   let opaque = UnsentMail.Message(id: "2", subject: "", outcome: .unreadable)
+  // The Outbox would open empty and close again.
+  #expect(!removal([opaque]).offersReview)
+  #expect(!removal([opaque], opensOutbox: false).message.contains("sign in"))
   let work = removal([sent, opaque])
   #expect(work.offersReview && work.action == "Discard and Remove Gmail")
   #expect(work.message.contains("was sent but may be missing from Sent: “Plan”"))

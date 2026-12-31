@@ -14,6 +14,7 @@ public struct UnsentMail: Sendable, Equatable {
     case unreadable
   }
   public struct Message: Sendable, Equatable {
+    /// One attempt to send. A Draft keeps its identifier when it is edited and sent again.
     let id: String
     public let subject: String
     public let outcome: Outcome
@@ -38,6 +39,8 @@ extension UnsentMail.Message {
       case .sending, .unknown: .uncertain
       case .filing: .unfiled
       }
-    self.init(id: entry.id.rawValue, subject: entry.draft.subject, outcome: outcome)
+    self.init(
+      id: entry.messageId ?? entry.boundary ?? entry.id.rawValue, subject: entry.draft.subject,
+      outcome: outcome)
   }
 }

@@ -26,20 +26,19 @@ extension DesktopWindow {
       let alert = NSAlert()
       alert.messageText = removal.title
       alert.informativeText = removal.message
-      let review =
-        removal.offersReview
-        ? alert.addButton(withTitle: catalog.text("mailboxes.removal.review")) : nil
-      review?.keyEquivalent = ""
+      // The alert puts the first button last in a row and first in a stack, as the frames have it.
+      alert.addButton(withTitle: catalog.text("common.cancel")).keyEquivalent = "\u{1b}"
       // Return must not remove a mailbox.
       let remove = alert.addButton(withTitle: removal.action)
       remove.keyEquivalent = ""
       remove.hasDestructiveAction = true
-      alert.addButton(withTitle: catalog.text("common.cancel")).keyEquivalent = "\u{1b}"
+      if removal.offersReview {
+        alert.addButton(withTitle: catalog.text("mailboxes.removal.review")).keyEquivalent = ""
+      }
       let answer = await alert.beginSheetModal(for: window)
-      let choice = answer.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
       guard !closed else { return }
-      if review != nil, choice == 0 { return showOutbox(in: account.profile, of: mail) }
-      guard choice == (review == nil ? 0 : 1) else { return }
+      if answer == .alertThirdButtonReturn { return showOutbox(in: account.profile, of: mail) }
+      guard answer == .alertSecondButtonReturn else { return }
       #if REGISTRATION
         // Keeps the window open for a failure.
         registering = true

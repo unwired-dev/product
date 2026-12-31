@@ -1236,12 +1236,22 @@ extension PrivateInboxTests {
     try? DeviceKeychain(service: service + ".database").remove("encryption-key")
     try? FileManager.default.removeItem(at: folder)
   }
-  let available = Mutex(true)
+  let keychain = InterruptedKeychain()
+  fixture.items = DeviceKeychain.Items(keychain)
+  let failing = Mutex<String?>(nil)
   let imap = ControlledImap()
   imap.sentFolder = true
   let (store, adapter, session) = fixture.device(
     cache: PrivateInboxStore(
-      directory: folder, service: service, protectedDataAvailable: { available.withLock { $0 } }),
+      directory: folder, service: service, protectedDataAvailable: { true },
+      sync: { url in
+        let interrupted = failing.withLock { target in
+          guard target == url.lastPathComponent else { return false }
+          target = nil
+          return true
+        }
+        if interrupted { throw PrivateInboxError.unavailable }
+      }),
     imap: imap, smtp: ControlledSmtp())
   guard case .account(let signedIn) = try await session.signIn(.google) else {
     Issue.record("Missing account")
@@ -1250,7 +1260,7 @@ extension PrivateInboxTests {
   let account = signedIn.account
   let recovery = try #require(adapter.backupPrompt(account: account).recovery)
   _ = try await session.synchronize(.confirmBackup(String(recovery.suffix(4))), for: account)
-  for name in ["alex", "sam"] {
+  func connect(_ name: String) async throws {
     let setup = IMAPSetup(
       address: name + "@example.invalid", host: "imap.example.invalid", port: 993,
       username: name, smtpHost: "smtp.example.invalid", smtpPort: 465, startTLS: false,
@@ -1258,6 +1268,8 @@ extension PrivateInboxTests {
     _ = try await session.connectIMAP(
       AppleSession.imapLogin(setup, password: name + "-secret"), for: account)
   }
+  try await connect("alex")
+  try await connect("sam")
   func mailboxes() throws -> [MailboxScope.Connection.ID] {
     guard case .account(let current) = try adapter.state() else { throw SessionFailure.unavailable }
     return current.mailboxes.map(\.id)
@@ -1274,13 +1286,15 @@ extension PrivateInboxTests {
   defer { runtime.retire() }
   #expect(await runtime.handleWake(.foreground) == .synchronized)
   #expect(saved(removed) && saved(kept))
-  for (id, address) in [(removed, "alex@example.invalid"), (kept, "sam@example.invalid")] {
+  func send(_ id: MailboxScope.Connection.ID, from address: String) async throws {
     var draft = Draft(connection: id, from: address, updatedAt: 1)
     draft.to = try JSONDecoder().decode(
       [Draft.Recipient].self, from: Data(#"[{"address":"to@example.invalid"}]"#.utf8))
     let revision = try await runtime.drafts.create(draft, profile: "default")
     _ = try await runtime.outbox.admit(revision, profile: "default")
   }
+  try await send(removed, from: "alex@example.invalid")
+  try await send(kept, from: "sam@example.invalid")
   _ = try await runtime.drafts.create(
     Draft(connection: removed, from: "alex@example.invalid", updatedAt: 2), profile: "default")
   let reviewed = try await session.unsent(removed, for: account)
@@ -1294,11 +1308,11 @@ extension PrivateInboxTests {
   #expect(try await session.unsent(removed, for: account) == reviewed)
 
   // Storage refuses the Outbox write, so the mailbox stays with its messages.
-  available.withLock { $0 = false }
+  failing.withLock { $0 = "drafts.enc" }
   await #expect(throws: (any Error).self) {
     try await session.removeMailbox(removed, discarding: reviewed, for: account)
   }
-  available.withLock { $0 = true }
+  #expect(failing.withLock { $0 } == nil)
   #expect(try mailboxes().contains(removed) && saved(removed))
   #expect(try await session.unsent(removed, for: account) == reviewed)
 
@@ -1338,6 +1352,59 @@ extension PrivateInboxTests {
   defer { next.retire() }
   #expect(await next.handleWake(.foreground) == .synchronized)
   #expect(imap.requests().last?.1 == "sam-secret")
+
+  // Another device's removal arrives while the question is open. Confirming still discards.
+  try await connect("kim")
+  let elsewhere = try #require(try mailboxes().first { $0 != kept })
+  try await send(elsewhere, from: "kim@example.invalid")
+  let open = try await session.unsent(elsewhere, for: account)
+  try await store.purgeMailbox(elsewhere.rawValue)
+  #expect(try await session.unsent(elsewhere, for: account) == open && open.messages.count == 1)
+  _ = try await session.removeMailbox(elsewhere, discarding: open, for: account)
+  #expect(try await session.unsent(elsewhere, for: account).messages.isEmpty)
+
+  // The Keychain fails right after it stored the removal, so nothing may claim a connected mailbox.
+  let last = try await session.unsent(kept, for: account)
+  keychain.stopsAfterRemoval.withLock { $0 = true }
+  await #expect(throws: SessionFailure.invalidIdentity) {
+    try await session.removeMailbox(kept, discarding: last, for: account)
+  }
+  keychain.stopsAfterRemoval.withLock { $0 = false }
+  keychain.stopped.withLock { $0 = false }
+  #expect(try mailboxes().isEmpty)
+}
+
+// Answers nothing about the registration once it stored a mailbox's removal.
+private final class InterruptedKeychain: DeviceKeychain.Store {
+  let stopsAfterRemoval = Mutex(false)
+  let stopped = Mutex(false)
+  private let system = DeviceKeychain.SystemKeychain()
+
+  private func check(_ account: String) throws {
+    if account == "registration", stopped.withLock({ $0 }) { throw RegistrationError.unavailable }
+  }
+  func read(service: String, account: String) throws -> Data? {
+    try check(account)
+    return try system.read(service: service, account: account)
+  }
+  func accounts(service: String) throws -> [String] { try system.accounts(service: service) }
+  func insert(_ data: Data, service: String, account: String) throws {
+    try check(account)
+    try system.insert(data, service: service, account: account)
+  }
+  func update(_ data: Data, service: String, account: String) throws -> Bool {
+    try check(account)
+    let updated = try system.update(data, service: service, account: account)
+    if account == "registration", stopsAfterRemoval.withLock({ $0 }),
+      String(decoding: data, as: UTF8.self).contains("mailboxCacheRemovals")
+    {
+      stopped.withLock { $0 = true }
+    }
+    return updated
+  }
+  func remove(service: String, account: String) throws {
+    try system.remove(service: service, account: account)
+  }
 }
 
 @Test @MainActor func encryptedIMAPRepairAndSMTPFiling() async throws {
