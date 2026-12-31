@@ -17,6 +17,8 @@ final class SyntheticCalendars: CalendarOperations {
     var revision = 0
     /// Runs once, before the next events are answered.
     var beforeEvents: (@Sendable () async -> Void)?
+    /// The same before the next list of calendars.
+    var beforeList: (@Sendable () async -> Void)?
     /// Whether a window presents sign-in. Nil needs none.
     var presented: Bool?
   }
@@ -63,7 +65,12 @@ final class SyntheticCalendars: CalendarOperations {
   }
 
   func calendars(_ connection: String, page: String?) async throws -> Data {
-    try state.withLock {
+    let before = state.withLock { state in
+      defer { state.beforeList = nil }
+      return state.beforeList
+    }
+    await before?()
+    return try state.withLock {
       if let failure = $0.failures[connection] { throw failure }
       return Self.page($0.lists[connection] ?? [], page)
     }
@@ -308,6 +315,41 @@ final class SyntheticCalendars: CalendarOperations {
     #expect(try await later.cached(profile: "default", days: before).events.count == 1)
     #expect(try await later.refresh(profile: "default", days: after).isEmpty)
     #expect(try await later.cached(profile: "default", days: before).events.isEmpty)
+  }
+
+  @Test func aMovedEventThatIsCancelledDoesNotComeBack() async throws {
+    let far = DateInterval(start: days.start + 2 * CalendarLibrary.blockLength, duration: 86_400)
+    func at(_ day: DateInterval) -> String {
+      event(
+        "review", (day.start + 36_000).formatted(.iso8601), (day.start + 39_600).formatted(.iso8601)
+      )
+    }
+    _ = try await connect(library())
+    for (events, read) in [([at(days)], days), ([at(far)], far), ([], far)] {
+      google.state.withLock { $0.events["mara@example.invalid"] = events }
+      clock.withLock { $0 += 60 }
+      #expect(try await library().refresh(profile: "default", days: read).isEmpty)
+      let shown = try await library().cached(profile: "default", days: days).events
+      #expect(shown.count == (read == days ? 1 : 0))
+    }
+  }
+
+  @Test func anOlderListDoesNotReplaceANewerOne() async throws {
+    let library = library()
+    let id = try await connect(library)
+    let all = google.state.withLock { $0.lists[id] ?? [] }
+    google.state.withLock {
+      $0.lists[id] = Array(all.prefix(1))
+      $0.beforeList = { [google] in
+        // Another window lists them after a calendar was added, and is answered first.
+        google.state.withLock { $0.lists[id] = all }
+        _ = try? await library.refresh(profile: "default", days: nil)
+        google.state.withLock { $0.lists[id] = Array(all.prefix(1)) }
+      }
+    }
+    #expect(try await library.refresh(profile: "default", days: nil).isEmpty)
+    let snapshot = try await library.cached(profile: "default", days: nil)
+    #expect(snapshot.sources.first?.calendars?.count == 2)
   }
 
   @Test func onlyTheNewestBlocksAreSaved() async throws {

@@ -448,7 +448,7 @@ struct DayGrid: View {
           hours(interval, DayBlock.blocks(events, in: interval))
             .padding(.top, scale == 1 ? 7 : 10).padding(.bottom, MailSpacing.s)
         }
-        .scrollPosition($position)
+        .scrollPosition($position).refreshable { await page.refresh() }
         .onChange(of: page.day, initial: true) {
           // The day opens at the working hours, or at an earlier event.
           let first = events.compactMap { event -> Date? in

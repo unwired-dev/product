@@ -139,6 +139,27 @@ extension CalendarConnection {
     #expect(settings.notices.isEmpty)
   }
 
+  @Test func aLaterFailureToOpenTheCalendarsIsSaid() async throws {
+    let page = await page(), settings = another(page.calendars, showsEvents: false)
+    await settings.reload()
+    google.state.withLock { $0.failures["connections"] = SessionFailure.unavailable }
+    for page in [page, settings] { await page.refresh() }
+    #expect(page.events(on: today).count == 1 && settings.sources.count == 1)
+    #expect(page.unreadable && settings.unreadable)
+    let notice = try #require(page.notices.first)
+    google.state.withLock { $0.failures = [:] }
+    await page.resolve(notice)
+    #expect(page.notices.isEmpty && !page.unreadable)
+  }
+
+  @Test func aReadIsDueFiveMinutesAfterTheLast() async throws {
+    let page = await page(), days = page.reading.week
+    clock.withLock { $0 += 200 }
+    #expect(page.calendars.remaining(profile: "personal", days: days) == 100)
+    await page.refresh()
+    #expect(page.calendars.remaining(profile: "personal", days: days) == 300)
+  }
+
   @Test func aReadEndsWithTheLastWindowThatWaitsForIt() async throws {
     let first = await page(), second = another(first.calendars)
     let saved = google.state.withLock { $0.revision }

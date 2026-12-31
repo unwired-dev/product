@@ -77,9 +77,12 @@
           ) { page.disconnecting = source.connection }
           CardDivider()
         }
-        if page.unreadable, page.sources.isEmpty {
+        if page.unreadable {
           attention(catalog.text("calendar.unreadable"), "common.retry") { await page.refresh() }
-        } else {
+        }
+        // Without its accounts, the card cannot say that there are none.
+        if !page.unreadable || !page.sources.isEmpty {
+          if page.unreadable { CardDivider() }
           action(catalog.text("calendar.connect"), color: colors.ink) { page.connect() }
         }
       }

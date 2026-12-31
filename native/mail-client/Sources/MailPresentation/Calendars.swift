@@ -76,6 +76,13 @@ public typealias CalendarSignIn =
     try await library.cached(profile: profile, days: days)
   }
 
+  /// How long until the days are due again. Another window or the person can have read them since.
+  func remaining(profile: String, days: DateInterval?) -> TimeInterval {
+    let last = attempts[Read(profile: profile, days: days, choice: choice)]
+    let left = Self.lifetime - (last.map { now().timeIntervalSince($0) } ?? 0)
+    return min(max(left, 1), Self.lifetime)
+  }
+
   /// Reads the days again, or only the lists of calendars without days, unless they were asked for a
   /// moment ago. Windows that show the same days share one read.
   func refresh(profile: String, days: DateInterval?, force: Bool = false) async {
@@ -226,12 +233,13 @@ public typealias CalendarSignIn =
 @Observable public final class CalendarPage {
   /// One account that needs attention, over the events that this device holds.
   public struct Notice: Identifiable, Equatable {
-    let connection: CalendarConnection
+    /// Nil when this device could not read what it holds.
+    let connection: CalendarConnection?
     public let title: String
     let detail: String
     /// Signing in brings its events back. Otherwise reading them again may.
     public let signIn: Bool
-    public var id: String { connection.id }
+    public var id: String { connection?.id ?? "" }
   }
 
   enum Content: Equatable { case loading, unreadable, unconnected, unselected, events }
@@ -264,7 +272,8 @@ public typealias CalendarSignIn =
   private(set) var snapshot: CalendarSnapshot?
   /// The week that the snapshot is of. Another week can be on screen before its own arrives.
   private var held: DateInterval?
-  /// Whether this device could not say what it holds, or which accounts are connected.
+  /// Whether this device could not say what it holds, or which accounts are connected. What was
+  /// shown before stays.
   public private(set) var unreadable = false
   /// The read that the person asked for.
   @ObservationIgnored private var asked: Task<Void, Never>?
@@ -376,7 +385,11 @@ public typealias CalendarSignIn =
         guard !Task.isCancelled else { return }
         await load(days)
       }
-      do { try await Task.sleep(for: .seconds(Calendars.lifetime)) } catch { return }
+      do {
+        try await Task.sleep(
+          for: .seconds(
+            calendars.remaining(profile: profile, days: showsEvents ? days : nil)))
+      } catch { return }
     }
   }
 
@@ -394,7 +407,7 @@ public typealias CalendarSignIn =
       if let open, !value.events.contains(where: { $0.id == open }) { self.open = nil }
     } catch {
       guard !Task.isCancelled, !(error is CancellationError) else { return }
-      unreadable = shown == nil
+      unreadable = true
     }
   }
 
@@ -485,27 +498,35 @@ public typealias CalendarSignIn =
   }
 
   public var notices: [Notice] {
-    sources.compactMap { source in
-      let connection = source.connection
-      let refused = connection.needsSignIn
-      guard refused || failures.contains(connection.id) else { return nil }
-      let updated = shown == nil ? nil : source.updated
-      let missing = incomplete.contains { $0.id == connection.id }
-      var detail = [String]()
-      if let updated {
-        detail.append(catalog.text("calendar.showing", values: ["time": time(updated)]))
+    // Without anything to show, that is the page's whole message.
+    let own =
+      unreadable && snapshot != nil
+      ? [
+        Notice(
+          connection: nil, title: catalog.text("calendar.unreadable"), detail: "", signIn: false)
+      ] : []
+    return own
+      + sources.compactMap { source in
+        let connection = source.connection
+        let refused = connection.needsSignIn
+        guard refused || failures.contains(connection.id) else { return nil }
+        let updated = shown == nil ? nil : source.updated
+        let missing = incomplete.contains { $0.id == connection.id }
+        var detail = [String]()
+        if let updated {
+          detail.append(catalog.text("calendar.showing", values: ["time": time(updated)]))
+        }
+        if missing {
+          detail.append(
+            catalog.text(updated == nil ? "calendar.notLoaded" : "calendar.partly"))
+        }
+        return Notice(
+          connection: connection,
+          title: catalog.text(
+            refused ? "calendar.signInDetail" : "calendar.refreshFailed",
+            values: ["address": connection.address]),
+          detail: detail.joined(separator: " "), signIn: refused)
       }
-      if missing {
-        detail.append(
-          catalog.text(updated == nil ? "calendar.notLoaded" : "calendar.partly"))
-      }
-      return Notice(
-        connection: connection,
-        title: catalog.text(
-          refused ? "calendar.signInDetail" : "calendar.refreshFailed",
-          values: ["address": connection.address]),
-        detail: detail.joined(separator: " "), signIn: refused)
-    }
   }
 
   /// A time today, or with its date.
@@ -553,7 +574,11 @@ public typealias CalendarSignIn =
 
   /// Does what can bring the account's events back.
   public func resolve(_ notice: Notice) async {
-    if notice.signIn { await signIn(to: notice.connection) } else { await refresh() }
+    if notice.signIn, let connection = notice.connection {
+      await signIn(to: connection)
+    } else {
+      await refresh()
+    }
   }
 
   // MARK: Events
