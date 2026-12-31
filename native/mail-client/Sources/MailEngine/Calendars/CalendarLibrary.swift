@@ -7,8 +7,6 @@ public struct CalendarSnapshot: Sendable, Equatable {
     public let connection: CalendarConnection
     /// Nil until the account's calendars were listed once.
     public let calendars: [PersonalCalendar]?
-    /// When the oldest of what it shows for the days was read. Nil when nothing of them was.
-    public let updated: Date?
     /// Whether the newest try to list the account's calendars failed.
     public let isUnlisted: Bool
     public var id: String { connection.id }
@@ -16,10 +14,10 @@ public struct CalendarSnapshot: Sendable, Equatable {
 
   public let sources: [Source]
   public let events: [CalendarEvent]
-  /// Selected calendars whose events for these days were never read.
-  public let missing: Set<PersonalCalendar.ID>
-  /// When the oldest of what shows was read. Nil when nothing of the days was.
-  public var updated: Date? { sources.compactMap(\.updated).min() }
+  /// When the oldest of what a selected calendar shows for the days was read, where any of it was.
+  public let updated: [PersonalCalendar.ID: Date]
+  /// The parts of the days for which a selected calendar's events were never read.
+  public let missing: [PersonalCalendar.ID: [DateInterval]]
 }
 
 /// Reads the selected calendars and keeps what it read for use offline. Events are kept in blocks of
@@ -53,6 +51,8 @@ public actor CalendarLibrary {
   private var requests = 0
   /// The newest request whose answer each block holds, by calendar.
   private var answered: [PersonalCalendar.ID: [Int: Int]] = [:]
+  /// The newest request whose answer had each event, wherever the event was then.
+  private var seen: [CalendarEvent.ID: Int] = [:]
   /// The same for each connection's list of calendars.
   private var listed: [String: Int] = [:]
   /// How the newest request for each connection's list ended.
@@ -80,18 +80,17 @@ public actor CalendarLibrary {
       days.map { stride(from: $0.start, to: $0.end, by: 43_200) }?
         .map { CalendarDate($0, in: zone) } ?? [])
     var events: [CalendarEvent] = []
-    var missing: Set<PersonalCalendar.ID> = []
+    var updated: [PersonalCalendar.ID: Date] = [:]
+    var missing: [PersonalCalendar.ID: [DateInterval]] = [:]
     let sources = connections.filter { $0.profile == profile }.map { connection in
-      var updated: Date?
       let account = accounts[connection.id]
       for calendar in connection.selected {
-        let kept = account?.events[calendar] ?? [:]
-        let reads = blocks.compactMap { kept[$0]?.read }
-        if reads.count < blocks.count {
-          missing.insert(.init(connection: connection.id, calendar: calendar))
-        }
-        updated = (reads + [updated].compactMap(\.self)).min()
         guard let shown else { continue }
+        let id = PersonalCalendar.ID(connection: connection.id, calendar: calendar)
+        let kept = account?.events[calendar] ?? [:]
+        let unread = blocks.filter { kept[$0] == nil }
+        if !unread.isEmpty { missing[id] = unread.map { Self.span($0, margin: 0) } }
+        var reads = blocks.compactMap { kept[$0]?.read }
         // An event can be kept with another block than its day's, and is as old as that block.
         for block in kept.values {
           let near = block.events.filter { Self.holds(shown, $0) }
@@ -100,15 +99,17 @@ public actor CalendarLibrary {
           if near.contains(where: { event in
             !event.declined && dates.contains { event.occurs(on: $0, in: zone) }
           }) {
-            updated = min(updated ?? block.read, block.read)
+            reads.append(block.read)
           }
         }
+        updated[id] = reads.min()
       }
       return CalendarSnapshot.Source(
-        connection: connection, calendars: account?.calendars, updated: updated,
+        connection: connection, calendars: account?.calendars,
         isUnlisted: listings[connection.id]?.failed == true)
     }
-    return CalendarSnapshot(sources: sources, events: events, missing: missing)
+    return CalendarSnapshot(
+      sources: sources, events: events, updated: updated, missing: missing)
   }
 
   /// Reads the calendar lists and the selected calendars' events for some days, or only the lists
@@ -239,12 +240,16 @@ public actor CalendarLibrary {
       requests += 1
       let request = requests
       let span = Self.span(block)
-      let events = try await pages {
+      var events = try await pages {
         try GoogleCalendarPages.events(
           try await operations.events(calendar, in: span, page: $0), calendar: calendar)
       }
       try await requireCurrent(calendar.connection, selecting: calendar.calendar)
-      // Another week's read shares the block, and its later request can be answered first.
+      // A later request can be answered first. An event that it had has a newer time since, and may
+      // even be gone from there.
+      events.removeAll { request < seen[$0.id] ?? 0 }
+      for event in events { seen[event.id] = request }
+      // Another week's read shares the block.
       guard request > answered[calendar]?[block] ?? 0 else { continue }
       answered[calendar, default: [:]][block] = request
       var blocks = document?.accounts[calendar.connection]?.events[calendar.calendar] ?? [:]
@@ -347,10 +352,10 @@ public actor CalendarLibrary {
 
   /// What a block asks Google for. Google places an all-day event by the calendar's own time zone,
   /// up to 14 hours away.
-  private static func span(_ block: Int) -> DateInterval {
+  private static func span(_ block: Int, margin: TimeInterval = 86_400) -> DateInterval {
     DateInterval(
-      start: Date(timeIntervalSince1970: TimeInterval(block) * blockLength - 86_400),
-      duration: blockLength + 2 * 86_400)
+      start: Date(timeIntervalSince1970: TimeInterval(block) * blockLength - margin),
+      duration: blockLength + 2 * margin)
   }
 
   /// Whether Google's answer for the span surely has the event, if it still exists.

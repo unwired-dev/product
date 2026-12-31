@@ -466,6 +466,8 @@ struct DayGrid: View {
     private let touch: CGFloat = 0
   #endif
   private let small = Font.caption.weight(.medium)
+  /// What this device holds usually shows at once, before this can be seen.
+  private let late = AnyTransition.opacity.animation(.easeIn(duration: 0.3))
 
   var body: some View {
     let events = page.events(on: page.day)
@@ -544,7 +546,7 @@ struct DayGrid: View {
     let count = Int((interval.duration / 3600).rounded(.up))
     return ZStack(alignment: .topLeading) {
       if page.isIncomplete {
-        colors.quiet.padding(.leading, gutter)
+        colors.quiet.padding(.leading, gutter).transition(late)
       }
       VStack(spacing: 0) {
         ForEach(0..<count, id: \.self) { index in
@@ -573,7 +575,11 @@ struct DayGrid: View {
           .offset(x: box.minX, y: box.minY).accessibilitySortPriority(-block.start)
       }
       if page.day == page.today { now(interval) }
-      if let loading = page.loading {
+      if page.isLookingUp {
+        ProgressView().frame(maxWidth: .infinity).padding(.leading, gutter)
+          .offset(y: page.opening * hour + 18).transition(late)
+      }
+      if let loading = page.loading(on: page.day) {
         Text(loading).font(small).foregroundStyle(colors.secondary).multilineTextAlignment(.center)
           .padding(.horizontal, MailSpacing.l).padding(.vertical, MailSpacing.s)
           .background(colors.content, in: .capsule)

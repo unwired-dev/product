@@ -53,7 +53,7 @@ Each account reports its own state, and its cached events stay visible:
 
 | State                           | What the calendar says                                                     |
 | ------------------------------- | -------------------------------------------------------------------------- |
-| Read successfully               | How long ago the oldest shown account was read                             |
+| Read successfully               | How long ago the oldest shown calendar was read                            |
 | Offline or a failed read        | In that week, that the account could not be updated, and the time it shows |
 | Permission expired or removed   | Sign In for that account; no request until the person does so              |
 | Days that were never read       | That they are not loaded, never that the day is free                       |

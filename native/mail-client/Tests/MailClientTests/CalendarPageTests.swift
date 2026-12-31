@@ -3,6 +3,7 @@ import MailDomain
 import Synchronization
 import Testing
 
+@testable import MailEngine
 @testable import MailPresentation
 
 extension CalendarConnection {
@@ -383,10 +384,62 @@ extension CalendarConnection {
     #expect(page.emptyDay == page.catalog.text("calendar.noEvents"))
     // Not even this device's own copy of the next week was read yet, and then it cannot be.
     page.day = page.day(140, from: today)
+    #expect(page.isLookingUp && page.isIncomplete)
     #expect(page.emptyDay == page.catalog.text("calendar.notLoaded"))
     google.state.withLock { $0.failures["connections"] = SessionFailure.unavailable }
     await page.reload()
-    #expect(page.isIncomplete && page.emptyDay == page.catalog.text("calendar.notLoaded"))
+    #expect(!page.isLookingUp && page.isIncomplete)
+    #expect(page.emptyDay == page.catalog.text("calendar.notLoaded"))
+  }
+
+  @Test func aDayThatWasReadIsFreeInAWeekThatWasReadInPart() async {
+    let page = await page()
+    // Blocks of 28 days begin on a Thursday, in the middle of a week.
+    let length = CalendarLibrary.blockLength
+    let block = Date(
+      timeIntervalSince1970: (now.timeIntervalSince1970 / length).rounded(.up) * length)
+    let boundary = CalendarDate(block, in: .current)
+    page.day = page.day(-8, from: boundary)
+    await page.refresh()
+    google.state.withLock { $0.failures["mara@example.invalid"] = SessionFailure.offline }
+    page.day = page.day(-1, from: boundary)
+    await page.refresh()
+    #expect(!page.isIncomplete && page.notices.count == 1)
+    #expect(page.emptyDay == page.catalog.text("calendar.noEvents"))
+    page.day = page.day(1, from: boundary)
+    #expect(page.isIncomplete && !page.isLookingUp)
+    #expect(page.emptyDay == page.catalog.text("calendar.notLoaded"))
+  }
+
+  @Test func aCalendarThatIsUnselectedTakesItsAgeWithIt() async throws {
+    let page = await page()
+    let family = PersonalCalendar.ID(connection: "grant", calendar: "family")
+    page.select(family, true, in: try #require(page.sources.first).connection)
+    try await until { google.state.withLock { $0.connections[0].selected.count == 2 } }
+    await page.refresh()
+    let read = now
+    clock.withLock { $0 += 7_200 }
+    google.state.withLock { $0.failures["family"] = SessionFailure.offline }
+    await page.refresh()
+    #expect(page.freshness(now: now) == page.catalog.updated(read, now: now))
+    google.state.withLock { $0.failures["connections"] = SessionFailure.unavailable }
+    page.select(family, false, in: try #require(page.sources.first).connection)
+    await page.reload()
+    #expect(page.unreadable && page.freshness(now: now) == page.catalog.updated(now, now: now))
+  }
+
+  @Test func detailsCloseOnceTheEventIsDeclined() async throws {
+    let page = await page()
+    page.open = try #require(page.events(on: today).first).id
+    await page.refresh()
+    #expect(page.opened != nil)
+    google.state.withLock {
+      $0.events["mara@example.invalid"] = [
+        event("Standup", 9...9.25, #","attendees":[{"self":true,"responseStatus":"declined"}]"#)
+      ]
+    }
+    await page.refresh()
+    #expect(page.open == nil && page.opened == nil)
   }
 
   @Test func anEventShowsInAnotherWeekOnlyWithItsAge() async {

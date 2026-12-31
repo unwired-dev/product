@@ -179,7 +179,7 @@ final class SyntheticCalendars: CalendarOperations {
 
     try await library.select(["mara@example.invalid", "family"], connection: id)
     snapshot = try await library.cached(profile: "default", days: days)
-    #expect(snapshot.missing.map(\.calendar) == ["family"])
+    #expect(snapshot.missing.keys.map(\.calendar) == ["family"])
     #expect(try await library.refresh(profile: "default", days: days).isEmpty)
     snapshot = try await library.cached(profile: "default", days: days)
     #expect(snapshot.missing.isEmpty)
@@ -207,11 +207,11 @@ final class SyntheticCalendars: CalendarOperations {
     #expect(try await second.refresh(profile: "default", days: days) == ["grant-0-default"])
     let snapshot = try await second.cached(profile: "default", days: days)
     #expect(snapshot.events.count == 2)
-    #expect(snapshot.updated == read)
+    #expect(snapshot.updated.values.min() == read)
     // Days that were never read say so instead of looking free.
     let later = DateInterval(start: days.start + 90 * 86_400, duration: 86_400)
     let unread = try await second.cached(profile: "default", days: later)
-    #expect(unread.events.isEmpty && unread.updated == nil && unread.missing.count == 1)
+    #expect(unread.events.isEmpty && unread.updated.isEmpty && unread.missing.count == 1)
   }
 
   @Test func oneCalendarsFailureLeavesTheOthersRead() async throws {
@@ -222,7 +222,7 @@ final class SyntheticCalendars: CalendarOperations {
     #expect(try await library.refresh(profile: "default", days: days) == [id])
     let snapshot = try await library.cached(profile: "default", days: days)
     #expect(snapshot.events.count == 2)
-    #expect(snapshot.missing.map(\.calendar) == ["family"])
+    #expect(snapshot.missing.keys.map(\.calendar) == ["family"])
   }
 
   @Test func aProfileSeesOnlyItsOwnConnections() async throws {
@@ -346,10 +346,10 @@ final class SyntheticCalendars: CalendarOperations {
     #expect(try await library.refresh(profile: "default", days: after) == [id])
     let snapshot = try await library.cached(profile: "default", days: after)
     #expect(snapshot.events.map(\.title) == ["vacation"])
-    #expect(snapshot.updated == read && !snapshot.missing.isEmpty)
+    #expect(snapshot.updated.values.min() == read && !snapshot.missing.isEmpty)
     // A week that holds none of it stays without a time.
     let later = DateInterval(start: boundary + 14 * 86_400, duration: 7 * 86_400)
-    #expect(try await library.cached(profile: "default", days: later).updated == nil)
+    #expect(try await library.cached(profile: "default", days: later).updated.isEmpty)
   }
 
   @Test(arguments: ["Pacific/Honolulu", "Europe/Prague", "Pacific/Kiritimati"], [false, true])
@@ -374,10 +374,10 @@ final class SyntheticCalendars: CalendarOperations {
     clock.withLock { $0 += 3_600 }
     let last = try await library.cached(profile: "default", days: week(23), in: zone)
     // The calendar leaves a declined event out, so nothing there has an age.
-    #expect(last.events.count == 1 && last.updated == (declined ? nil : read))
+    #expect(last.events.count == 1 && last.updated.values.min() == (declined ? nil : read))
     #expect(!last.missing.isEmpty)
     // The next week shows none of it.
-    #expect(try await library.cached(profile: "default", days: week(30), in: zone).updated == nil)
+    #expect(try await library.cached(profile: "default", days: week(30), in: zone).updated.isEmpty)
   }
 
   @Test func aMovedEventThatIsCancelledDoesNotComeBack() async throws {
@@ -395,6 +395,27 @@ final class SyntheticCalendars: CalendarOperations {
       let shown = try await library().cached(profile: "default", days: days).events
       #expect(shown.count == (read == days ? 1 : 0))
     }
+  }
+
+  @Test func anOlderAnswerDoesNotBringBackAnEventThatMovedAndWasCancelled() async throws {
+    let far = DateInterval(start: days.start + 2 * CalendarLibrary.blockLength, duration: 86_400)
+    let old = event("review", "2026-11-06T10:00:00+01:00", "2026-11-06T11:00:00+01:00")
+    let moved = event(
+      "review", (far.start + 36_000).formatted(.iso8601), (far.start + 39_600).formatted(.iso8601))
+    let library = library()
+    _ = try await connect(library)
+    google.state.withLock {
+      $0.beforeEvents = { [google] in
+        for events in [[moved], []] {
+          google.state.withLock { $0.events["mara@example.invalid"] = events }
+          _ = try? await library.refresh(profile: "default", days: far)
+        }
+        google.state.withLock { $0.events["mara@example.invalid"] = [old] }
+      }
+    }
+    #expect(try await library.refresh(profile: "default", days: days).isEmpty)
+    let snapshot = try await library.cached(profile: "default", days: days)
+    #expect(snapshot.events.isEmpty && snapshot.missing.isEmpty)
   }
 
   @Test func anOlderListDoesNotReplaceANewerOne() async throws {

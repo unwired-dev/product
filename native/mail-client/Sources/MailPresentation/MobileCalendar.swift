@@ -53,7 +53,7 @@
       ScrollView {
         LazyVStack(alignment: .leading, spacing: 0) {
           CalendarNotices(page: page).padding(.top, MailSpacing.s)
-          if let loading = page.loading {
+          if let loading = page.loading() {
             Text(loading).font(.footnote).foregroundStyle(colors.secondary)
               .padding(.vertical, MailSpacing.s)
           }
