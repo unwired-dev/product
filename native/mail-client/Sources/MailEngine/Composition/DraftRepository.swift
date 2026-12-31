@@ -151,6 +151,29 @@ struct Recovery: Codable {
     }
   }
 
+  /// The messages that the Profile's Outbox lists.
+  func listed(_ entries: [OutboxEntry], in profile: String) throws -> [OutboxEntry] {
+    let owned = try connections(of: entries.map(\.draft), ownedBy: profile)
+    return entries.filter {
+      owned.contains($0.draft.connection)
+        && ($0.unsubscribe == nil
+          || ($0.unsubscribe?.profile == profile && $0.unsubscribe?.account == vault.accountID))
+    }
+  }
+
+  func unsent(of connection: MailboxScope.Connection.ID) async throws -> UnsentMail {
+    let document = try await read().document
+    let entries = try document.entries.filter { $0.draft.connection == connection }
+    let listed: [OutboxEntry]
+    do {
+      listed = try self.listed(entries, in: vault.profile(connection))
+    } catch DraftFailure.stale {
+      // No Profile lists the messages of a quarantined mailbox.
+      listed = []
+    }
+    return UnsentMail(try document.unsent(of: connection), reviewable: !listed.isEmpty)
+  }
+
   // A registration change retires the repository that opened an editor. Journal the unsaved
   // edits here, before any window lists recoveries, so the same question offers them back.
   // `replaced` may be replaced before it journals its own edits, so take over those as well.

@@ -64,6 +64,10 @@
       private var recents: RecentSearches?
       private(set) var revision = 0
       private var waiting: [String: MailDestination] = [:]
+      /// A mailbox removal that failed while the registration could not be read, which closes
+      /// Settings. The next update that reads it tells whether the mailbox is still connected.
+      var uncheckedRemoval: (removal: MailboxRemoval, account: MailboxScope.Account)?
+      var removalFailure: String?
 
       func lock() {
         access = .locked
@@ -105,6 +109,14 @@
           }
         }
         if access == .locked { lock(); return }
+        if let (removal, account) = uncheckedRemoval, let state {
+          uncheckedRemoval = nil
+          if case .account(let current) = state, current.account == account,
+            current.mailboxes.contains(where: { $0.id == removal.id })
+          {
+            removalFailure = removal.failure(SessionFailure.unavailable)
+          }
+        }
         if case .account(let current) = state {
           firstRecoveryKey = try? session.adapter?.firstRecoveryKey(account: current.account)
         } else {
@@ -126,7 +138,9 @@
           runtime = nil
           sending = nil
           switch state {
-          case .signedOut, .interrupted, .removing: scenes.signOut()
+          case .signedOut, .interrupted, .removing:
+            scenes.signOut()
+            removalFailure = nil
           default: break
           }
         }
@@ -409,6 +423,12 @@
         .alert(catalog.text("registration.linkNeedsMailbox"), isPresented: $repeatLink) {
           Button(catalog.text("common.ok")) {}
         }
+        .alert(
+          installation.removalFailure ?? "",
+          isPresented: Binding(
+            get: { installation.removalFailure != nil && unlocked },
+            set: { if !$0, unlocked { installation.removalFailure = nil } })
+        ) {}
       #endif
     }
 

@@ -26,8 +26,14 @@ public struct UnsentMail: Sendable, Equatable {
     }
   }
   public let messages: [Message]
+  /// Whether the Outbox of the mailbox's Profile lists any of them. It omits a message that this
+  /// version cannot read, and an unsubscribe request made before the mailbox changed Profile.
+  public let reviewable: Bool
 
-  public init(_ messages: [Message]) { self.messages = messages }
+  public init(_ messages: [Message], reviewable: Bool = false) {
+    self.messages = messages
+    self.reviewable = reviewable
+  }
 }
 
 extension UnsentMail.Message {

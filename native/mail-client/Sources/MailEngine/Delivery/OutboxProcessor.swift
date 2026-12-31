@@ -86,13 +86,7 @@ import MailDomain
   }
 
   public func list(profile: String) async throws -> [OutboxEntry] {
-    let entries = try await repository.read().document.entries
-    let owned = try repository.connections(of: entries.map(\.draft), ownedBy: profile)
-    return entries.filter {
-      owned.contains($0.draft.connection)
-        && ($0.unsubscribe == nil
-          || ($0.unsubscribe?.profile == profile && $0.unsubscribe?.account == vault.accountID))
-    }
+    try repository.listed(await repository.read().document.entries, in: profile)
   }
 
   package func aliases(in scope: MailboxScope) async throws -> (

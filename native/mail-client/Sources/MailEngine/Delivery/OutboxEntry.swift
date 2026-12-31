@@ -145,23 +145,35 @@ extension DraftDocument {
   }
 
   /// What `discardDeliveries` would discard, also the messages this version cannot read.
-  func unsent(of connection: MailboxScope.Connection.ID) throws -> UnsentMail {
-    let known = Dictionary(
-      try entries.map { ($0.id.rawValue, $0) }, uniquingKeysWith: { first, _ in first })
-    return UnsentMail(
-      try rows.filter { isDelivery($0, of: connection) }.map { row in
-        let id = row["id"] as? String ?? ""
-        return known[id].map(UnsentMail.Message.init)
-          ?? .init(id: id, subject: "", outcome: .unreadable)
-      })
+  func unsent(of connection: MailboxScope.Connection.ID) throws -> [UnsentMail.Message] {
+    try unsentRows(of: connection).map(\.message)
   }
 
-  /// Forgets the messages of a mailbox that is being removed. Their provider drafts are not
-  /// deleted, because that needs the mailbox's access.
-  mutating func discardDeliveries(of connection: MailboxScope.Connection.ID) throws {
-    let kept = try rows.filter { !isDelivery($0, of: connection) }
+  private func unsentRows(of connection: MailboxScope.Connection.ID) throws
+    -> [(id: String, message: UnsentMail.Message)]
+  {
+    let known = Dictionary(
+      try entries.map { ($0.id.rawValue, $0) }, uniquingKeysWith: { first, _ in first })
+    return try rows.filter { isDelivery($0, of: connection) }.map { row in
+      let id = row["id"] as? String ?? ""
+      let message = known[id].map(UnsentMail.Message.init)
+      return (id, message ?? .init(id: id, subject: "", outcome: .unreadable))
+    }
+  }
+
+  /// Forgets the `reviewed` messages of a mailbox that is being removed, and keeps those that are
+  /// new or changed since. Their provider drafts are not deleted, because that needs the mailbox's
+  /// access.
+  mutating func discardDeliveries(
+    of connection: MailboxScope.Connection.ID, _ reviewed: [UnsentMail.Message]
+  ) throws {
+    let unsent = try unsentRows(of: connection)
+    let discarded = Set(unsent.filter { reviewed.contains($0.message) }.map(\.id))
+    let kept = try rows.filter { !discarded.contains($0["id"] as? String ?? "") }
     delivery["outbox"] = kept.isEmpty ? nil : kept
-    for intent in try cleanup where intent.connection == connection {
+    let remaining = Set(unsent.map(\.id)).subtracting(discarded)
+    for intent in try cleanup
+    where intent.connection == connection && !remaining.contains(intent.id.rawValue) {
       try setCleanup(nil, for: intent.id)
     }
   }

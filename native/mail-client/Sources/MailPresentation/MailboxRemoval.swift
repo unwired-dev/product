@@ -27,9 +27,7 @@ public struct MailboxRemoval: Identifiable {
     self.unsent = unsent
     title = text("removal.title")
     let discards = !unsent.messages.isEmpty
-    // The Outbox does not list a message that this version cannot read.
-    let reviewable = unsent.messages.contains { $0.outcome != .unreadable }
-    offersReview = reviewable && opensOutbox
+    offersReview = unsent.reviewable && opensOutbox
 
     var paragraphs = [String]()
     if discards {
@@ -52,7 +50,7 @@ public struct MailboxRemoval: Identifiable {
       if unsent.messages.contains(where: { [.uncertain, .unreadable].contains($0.outcome) }) {
         note += " " + text("removal.checkSent")
       }
-      if reviewable && !opensOutbox { note += " " + text("removal.signIn") }
+      if unsent.reviewable && !opensOutbox { note += " " + text("removal.signIn") }
       paragraphs = [work.compactMap(\.self).joined(separator: "\n"), note]
     }
     paragraphs.append(text(mailbox.consent == nil ? "confirm_imap" : "confirm"))

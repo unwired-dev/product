@@ -2203,7 +2203,8 @@
             return
           }
         #else
-          let unsent = UnsentMail(mailbox.id == "gmail" ? .sample : [])
+          let gmail = mailbox.id == "gmail"
+          let unsent = UnsentMail(gmail ? .sample : [], reviewable: gmail)
         #endif
         removing = MailboxRemoval(
           mailbox, address: data.address, provider: data.provider, unsent: unsent,
@@ -2224,6 +2225,10 @@
           askToRemove(mailbox, account)
         }
         return false
+      } unreadable: {
+        #if REGISTRATION
+          session.mobile.uncheckedRemoval = (removal, account.account)
+        #endif
       }
     }
 
@@ -2233,8 +2238,8 @@
           let data = mailboxDetails(mailbox, account)
           let repair = mailbox.access == .authorizationRequired
           let password = imapRepair(mailbox)
-          // On iPhone a mailbox with more than one action has them in rows of their own, so the
-          // address keeps the row's width.
+          // On iPhone an IMAP mailbox, or one that waits for sign-in, has its actions in rows of
+          // their own, so the address keeps the row's width.
           let below = !regular && (mailbox.consent == nil || repair)
           let remove = mailboxAction(
             "settings.remove", label: "mailboxes.remove", address: data.address,
@@ -2623,7 +2628,8 @@
 
     private func perform(
       _ operation: @escaping (SessionCoordinator) async throws -> SessionState,
-      settled: ((Result<SessionState, any Error>) -> Bool)? = nil
+      settled: ((Result<SessionState, any Error>) -> Bool)? = nil,
+      unreadable: (() -> Void)? = nil
     ) {
       #if REGISTRATION
         guard !busy else { return }
@@ -2670,6 +2676,7 @@
               } else {
                 addingIMAP = nil
                 repairingIMAP = nil
+                unreadable?()
                 retry()
               }
             } else if session.adapter == nil, session.mobile.startupFailure != nil {

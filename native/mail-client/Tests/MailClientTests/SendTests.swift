@@ -1541,10 +1541,12 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
     $0.delivery["outbox"] = rows
   }
 
-  let unsent = try await repository.read().document.unsent(of: gmail.draft.connection)
-  #expect(unsent.messages.map(\.outcome) == [.waiting, .unreadable])
+  let unsent = try await repository.unsent(of: gmail.draft.connection)
+  #expect(unsent.messages.map(\.outcome) == [.waiting, .unreadable] && unsent.reviewable)
 
-  _ = try await repository.update { try $0.discardDeliveries(of: gmail.draft.connection) }
+  _ = try await repository.update {
+    try $0.discardDeliveries(of: gmail.draft.connection, unsent.messages)
+  }
 
   let document = try await repository.read().document
   #expect(try document.entries.map(\.id) == [other.id])
@@ -1560,7 +1562,7 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
   let entry = try await vault.admit()
   let outbox = vault.reopen()
   func unsent() async throws -> UnsentMail {
-    try await outbox.repository.read().document.unsent(of: entry.draft.connection)
+    try await outbox.repository.unsent(of: entry.draft.connection)
   }
   let reviewed = try await unsent()
   _ = try await outbox.undo(entry, profile: "personal")
@@ -1568,6 +1570,35 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
   let again = try await outbox.admit(saved, profile: "personal")
   #expect(again.id == entry.id && again.draft.subject == entry.draft.subject)
   #expect(try await unsent() != reviewed)
+
+  // Another device's removal leaves no second attempt, so what was reviewed still goes.
+  let other = try await vault.admit()
+  let partly = UnsentMail(reviewed.messages + [.init(other)])
+  _ = try await outbox.repository.update {
+    try $0.discardDeliveries(of: entry.draft.connection, partly.messages)
+  }
+  #expect(try await outbox.repository.read().document.entries == [again])
+}
+
+// The Outbox of the mailbox's new Profile does not list the request, so it would open empty.
+@Test @MainActor func aMovedMailboxesUnsubscribeRequestIsToldButNotReviewable() async throws {
+  let vault = DeliveryFixture()
+  let entry = try await vault.admit()
+  let repository = DraftRepository(vault)
+  func request(from profile: String) async throws -> UnsentMail {
+    _ = try await repository.update {
+      var next = entry
+      next.unsubscribe = ListRequest(
+        account: vault.accountID, profile: profile, list: "list", message: "1", identity: nil)
+      try $0.replace($0.entries.first, with: next)
+    }
+    return try await repository.unsent(of: entry.draft.connection)
+  }
+  let here = try await request(from: "personal")
+  #expect(here.reviewable && here.messages.count == 1)
+  let moved = try await request(from: "work")
+  #expect(!moved.reviewable && moved.messages == here.messages)
+  #expect(try await repository.outbox().list(profile: "personal").isEmpty)
 }
 
 @Test @MainActor func unsentMailTellsWhatMayHaveBeenSent() async throws {
@@ -1589,12 +1620,13 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
   let catalogs = URL(filePath: #filePath).deletingLastPathComponent()
     .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
   let catalog = InterfaceCatalog(directory: catalogs, preferred: { ["en"] })
-  func removal(_ messages: [UnsentMail.Message], opensOutbox: Bool = true)
-    -> MailPresentation.MailboxRemoval
-  {
+  func removal(
+    _ messages: [UnsentMail.Message], reviewable: Bool = true, opensOutbox: Bool = true
+  ) -> MailPresentation.MailboxRemoval {
     MailPresentation.MailboxRemoval(
       SessionMailbox(id: "removed", consent: .gmail, access: .verified),
-      address: "from@example.org", provider: "Gmail", unsent: UnsentMail(messages),
+      address: "from@example.org", provider: "Gmail",
+      unsent: UnsentMail(messages, reviewable: reviewable && !messages.isEmpty),
       opensOutbox: opensOutbox, device: "Mac", catalog: catalog)
   }
   let plain = removal([])
@@ -1604,8 +1636,9 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
   let sent = UnsentMail.Message(id: "1", subject: "Plan", outcome: .unfiled)
   let opaque = UnsentMail.Message(id: "2", subject: "", outcome: .unreadable)
   // The Outbox would open empty and close again.
-  #expect(!removal([opaque]).offersReview)
-  #expect(!removal([opaque], opensOutbox: false).message.contains("sign in"))
+  #expect(!removal([opaque], reviewable: false).offersReview)
+  #expect(
+    !removal([opaque], reviewable: false, opensOutbox: false).message.contains("sign in"))
   let work = removal([sent, opaque])
   #expect(work.offersReview && work.action == "Discard and Remove Gmail")
   #expect(work.message.contains("was sent but may be missing from Sent: “Plan”"))

@@ -369,7 +369,7 @@ extension IMAPLogin {
   public func unsent(_ connection: MailboxScope.Connection.ID, for account: MailboxScope.Account)
     async throws -> UnsentMail
   {
-    try await deliveries(of: account).read().document.unsent(of: connection)
+    try await deliveries(of: account).unsent(of: connection)
   }
 
   private func connects(
@@ -404,16 +404,14 @@ extension IMAPLogin {
   ) async throws -> SessionState {
     // Before the removal, so an interruption leaves a mailbox to remove again and not messages
     // without one. The write needs the installation gate, which the command below holds.
-    do {
-      _ = try await deliveries(of: account).update {
-        guard try $0.unsent(of: connection) == reviewed else { throw DraftFailure.stale }
-        try $0.discardDeliveries(of: connection)
+    _ = try await deliveries(of: account).update {
+      // Another device's removal may have arrived while the person was asked. Settings then offers
+      // no second attempt, so what they reviewed goes now and the rest stays.
+      let connected = try connects(connection, for: account)
+      guard try !connected || $0.unsent(of: connection) == reviewed.messages else {
+        throw DraftFailure.stale
       }
-    } catch DraftFailure.stale {
-      // Another device's removal may have arrived while the person was asked. What they did not
-      // review stays.
-      guard try !connects(connection, for: account) else { throw DraftFailure.stale }
-      return try vault.state()
+      try $0.discardDeliveries(of: connection, reviewed.messages)
     }
     return try await perform(queued: true) { _ in
       guard try connects(connection, for: account) else { return try vault.state() }

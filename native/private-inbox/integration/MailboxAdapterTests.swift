@@ -1360,7 +1360,11 @@ extension PrivateInboxTests {
   let open = try await session.unsent(elsewhere, for: account)
   try await store.purgeMailbox(elsewhere.rawValue)
   #expect(try await session.unsent(elsewhere, for: account) == open && open.messages.count == 1)
-  _ = try await session.removeMailbox(elsewhere, discarding: open, for: account)
+  // Confirming twice, or with a review that names more, never discards what was not reviewed.
+  let more = UnsentMail(open.messages + [.init(id: "undone", subject: "", outcome: .waiting)])
+  _ = try await session.removeMailbox(elsewhere, discarding: UnsentMail([]), for: account)
+  #expect(try await session.unsent(elsewhere, for: account).messages == open.messages)
+  _ = try await session.removeMailbox(elsewhere, discarding: more, for: account)
   #expect(try await session.unsent(elsewhere, for: account).messages.isEmpty)
 
   // The Keychain fails right after it stored the removal, so nothing may claim a connected mailbox.
