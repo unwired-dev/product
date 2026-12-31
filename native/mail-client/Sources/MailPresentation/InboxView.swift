@@ -181,7 +181,8 @@ extension InterfaceCatalog {
 #endif
 
 /// iPhone and iPad show no toast for a change without Undo: Move to Inbox from Trash, whose reader
-/// closes with VoiceOver's focus, and the star, which nothing on screen shows.
+/// closes with VoiceOver's focus, the star, which nothing on screen shows, and a move of mail that
+/// has left the Inbox.
 @MainActor func announceChange(_ change: String, _ catalog: InterfaceCatalog) {
   var text = AttributedString(catalog.text("inbox.changed." + change))
   text.accessibilitySpeechAnnouncementPriority = .high
@@ -1452,6 +1453,11 @@ struct MailWindow<Document: View, Settings: View>: View {
               model.change(.toggleRead, row.id, unread: message.unread)
             }
           }
+          if model.canArchive(row) {
+            Button(catalog.text("native.archive"), systemImage: "archivebox") {
+              model.change(.archive, row.id)
+            }
+          }
           // Only the open message's row offers it, as the reader does.
           if let mobile, model.selected?.id == row.id, mobile.offersMove {
             Button(mobile.catalog.text("commands.move"), systemImage: "folder") {
@@ -1469,11 +1475,6 @@ struct MailWindow<Document: View, Settings: View>: View {
                 removed == .spam ? "contextMenu.notSpam" : "contextMenu.restore"),
               systemImage: "tray.and.arrow.down"
             ) { mobile.moveToInbox(row.id, from: removed) }
-          }
-          if model.canArchive(row) {
-            Button(catalog.text("native.archive"), systemImage: "archivebox") {
-              model.change(.archive, row.id)
-            }
           }
         }
       }

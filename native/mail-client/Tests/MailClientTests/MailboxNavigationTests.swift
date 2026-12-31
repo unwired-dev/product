@@ -522,7 +522,10 @@
       #expect(mobile.inbox.destinations.map(\.id) == ["INBOX", "Filed", "Bin"])
       mobile.inbox.change(.move("INBOX"), try #require(mobile.inbox.selection))
       #expect(mobile.inbox.snapshot?.rows.isEmpty == true)
-      try await waitUntil { await store.moved == ["3 Saved -> INBOX"] && mobile.inbox.canUndo }
+      try await waitUntil { await store.moved == ["3 Saved -> INBOX"] }
+      // The server moves the message before the worker saves its new UID, which Undo needs.
+      try await worker.reconnect()
+      try await waitUntil { mobile.inbox.canUndo }
       mobile.inbox.restore()
       try await waitUntil { await store.moved == ["3 Saved -> INBOX", "4 INBOX -> Saved"] }
       #expect(!mobile.inbox.actionFailed)

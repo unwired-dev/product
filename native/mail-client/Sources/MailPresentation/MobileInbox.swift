@@ -779,7 +779,11 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
           Command(
             group: own, title: isInbox ? inboxTitle : label.name,
             symbol: isInbox ? "tray" : "folder", shortcut: nil,
-            action: { inbox.change(.move(label.id), target) }, id: "folder:" + label.id))
+            action: {
+              inbox.change(.move(label.id), target) { [catalog = scene.catalog] in
+                announceChange("move", catalog)
+              }
+            }, id: "folder:" + label.id))
       }
       if inbox.canArchive {
         rows.append(

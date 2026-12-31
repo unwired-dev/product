@@ -701,7 +701,8 @@ form accessories, keyboards, status bar).
   where it can be reversed (#2814). Move to Inbox from Trash has no Undo: in the
   Swift clients its toast leaves after 6 seconds on Mac, and iPhone and iPad show none.
   Star and Remove Star follow the same rule in the Swift clients: the Mac's toast says
-  Starred or Star Removed, and iPhone and iPad only announce it. Window preferences follow the
+  Starred or Star Removed, and iPhone and iPad only announce it. So does a move that has no
+  Undo, such as archived Gmail mail to a label. Window preferences follow the
   [delivery requirements](docs/product/messages-and-delivery.md#authored-content-and-delivery-attempts).
   [Outbox rows](docs/outbox.md#sending) show waiting, refusal and unknown-outcome
   states with recovery controls after the toast ends. On iPhone the reason shows

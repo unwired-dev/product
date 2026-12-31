@@ -358,7 +358,9 @@
       guard selectedID == selection, allows(.moveTo), destinations.contains(destination) else {
         return
       }
-      model.change(.move(destination.id), selection)
+      model.change(.move(destination.id), selection) { [catalog] in
+        announceChange("move", catalog)
+      }
     }
 
     /// The Profile's other connections' folders for the open Move picker.
