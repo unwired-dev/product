@@ -1004,6 +1004,7 @@ struct MailWindow<Document: View, Settings: View>: View {
               .bottom, compact ? 33 : MailSpacing.xl)
           }
         #endif
+        let emptyPage = !searching && rows.isEmpty ? snapshot.nextPage : nil
         ScrollViewReader { proxy in
           ScrollView {
             LazyVStack(spacing: 0) {
@@ -1068,7 +1069,7 @@ struct MailWindow<Document: View, Settings: View>: View {
                   ForEach(snapshot.online) { messageRow($0, separator: true) }
                 }
               }
-              if !searching, let page = snapshot.nextPage {
+              if !searching, !rows.isEmpty, let page = snapshot.nextPage {
                 Color.clear.frame(height: 0).accessibilityHidden(true)
                   .task(id: page) { await model.showOlder(page) }
               }
@@ -1079,6 +1080,8 @@ struct MailWindow<Document: View, Settings: View>: View {
                 reduceMotion ? nil : .easeInOut(duration: 0.2), value: model.recoveryReturns)
             #endif
           }
+          // SwiftUI never runs the task at the end of a list without rows (#4906).
+          .task(id: emptyPage) { if let emptyPage { await model.showOlder(emptyPage) } }
           .overlay(alignment: searchAlignment) { if !compact { searchState(search) } }
           #if os(iOS)
             // The frames' header fade reaches 12pt over the hint.

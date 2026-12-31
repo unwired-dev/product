@@ -15,11 +15,14 @@ public actor DesignICloud: IMAPTransport, GmailHistoryStore, IMAPBodyStore, Mess
   private var next: UInt32
   private let start: Double
   private let interrupted: Bool
+  private let filed: Bool
   private var refused = false
 
-  /// An interrupted Inbox also holds a read message whose move to Family lost its reply.
-  public init(trace: PilotTrace, interrupted: Bool = false) {
+  /// An interrupted Inbox also holds a read message whose move to Family lost its reply. A filed
+  /// message is already in Family on the server.
+  public init(trace: PilotTrace, interrupted: Bool = false, filed: Bool = false) {
     self.interrupted = interrupted
+    self.filed = filed
     next = interrupted ? 5 : 4
     scope = MailboxScope(
       account: MacInboxFixture.personal.scope.account.id, connection: "icloud", epoch: "1",
@@ -42,6 +45,18 @@ public actor DesignICloud: IMAPTransport, GmailHistoryStore, IMAPBodyStore, Mess
         "recipients": [address], "messageId": "<icloud\(index + 1)@example.test>",
       ]
     }
+  }
+
+  private func rows(_ folder: String) -> [[String: Any]] {
+    if folder == "INBOX" { return inbox }
+    guard filed, folder == "Family" else { return [] }
+    return [
+      [
+        "uid": 1, "flags": [String](), "received": start, "sender": "Mum",
+        "address": "mum@example.test", "subject": "Photos from the garden",
+        "recipients": [address], "messageId": "<family1@example.test>",
+      ]
+    ]
   }
 
   private func flags(_ uid: Int) -> [String] { interrupted && uid == 4 ? ["\\Seen"] : [] }
@@ -108,7 +123,7 @@ public actor DesignICloud: IMAPTransport, GmailHistoryStore, IMAPBodyStore, Mess
 
   public func read(_ message: IMAPMessageID) throws(MailboxFailure) -> MIMEInput {
     guard message.scope == scope,
-      let row = inbox.first(where: { $0["uid"] as? Int == Int(message.uid) }),
+      let row = rows(message.folder).first(where: { $0["uid"] as? Int == Int(message.uid) }),
       let id = row["messageId"] as? String, let subject = row["subject"] as? String
     else { throw .unavailable }
     let bytes = Data(
@@ -127,7 +142,6 @@ public actor DesignICloud: IMAPTransport, GmailHistoryStore, IMAPBodyStore, Mess
       try JSONSerialization.data(withJSONObject: value)
     }
     guard !refused else { throw MailboxFailure.authorizationRequired }
-    func rows(_ folder: String) -> [[String: Any]] { folder == "INBOX" ? inbox : [] }
     switch request {
     case .open: return try json(["session": UUID().uuidString])
     case .capabilities: return try json(["capabilities": ["MOVE", "UIDPLUS"]])
