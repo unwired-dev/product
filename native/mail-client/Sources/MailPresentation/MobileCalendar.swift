@@ -31,6 +31,7 @@
         if page.content == .events, page.day != page.today {
           ToolbarItem(placement: .primaryAction) {
             Button(catalog.text("calendar.today")) { page.day = page.today }
+              .topBarGlass()
           }
         }
         if !page.sources.isEmpty {
@@ -38,6 +39,7 @@
             Button(catalog.text("calendar.calendars"), systemImage: "checklist") {
               choosing = true
             }
+            .topBarGlass()
           }
         }
       }

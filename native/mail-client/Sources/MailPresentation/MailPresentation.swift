@@ -11,6 +11,7 @@ import Observation
   private(set) var window: SearchCoordinator?
   /// The view last read from the provider when it was opened.
   var opened: MailboxSelection?
+  @ObservationIgnored private var opensAgain = false
   private(set) var loadedQuery: String?
   /// Stands in for the list from the first keystroke until the saved mail is read.
   private var starting: MailboxProjection?
@@ -346,6 +347,14 @@ import Observation
 
   func showOlder(_ page: MailboxProjection.Page) async { await window?.showOlder(page) }
   func pinsChanged() async { await window?.pinsChanged() }
+  /// The person chose the listed view again. The next list does it if one is about to replace this.
+  func openAgain(relisting: Bool = false) {
+    if relisting || window == nil {
+      opensAgain = true
+    } else {
+      Task { [window] in await window?.openAgain() }
+    }
+  }
 
   func canMarkRead(_ row: MailboxProjection.Row) -> Bool {
     canChange && !row.found && row.message.draft != true
@@ -421,10 +430,13 @@ import Observation
     // Another query or set of Pins reads the view again only from saved mail.
     let automatic = automatic || view == opened
     opened = view
+    let openAgain = opensAgain
+    opensAgain = false
     do {
       try await coordinator.observe(
         view, pins: pins, query: query, initialPages: initialPages,
         observeOthers: observeOthers || observeRecovery, automatic: automatic,
+        openAgain: openAgain,
         openResult: { [weak self] in self?.selection ?? self?.leaving?.id }
       ) { [weak self] value, _ in
         guard let self, window === coordinator else { return }

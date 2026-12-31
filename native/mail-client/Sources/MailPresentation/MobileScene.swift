@@ -1285,7 +1285,13 @@ struct InboxFilter: Equatable {
     covered = nil
     restored = nil
     restoredPages = 0
-    if next != destination || restoredFolder != nil { switchTo(next) } else { searching = false }
+    if next != destination || restoredFolder != nil {
+      switchTo(next)
+    } else {
+      let before = listing
+      searching = false
+      inbox.openAgain(relisting: listing != before)
+    }
     showsMailboxes = false
   }
 

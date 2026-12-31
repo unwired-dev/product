@@ -69,6 +69,43 @@ private func firstRow(_ worker: MailboxWorker) async throws -> (
   #expect(pending?.map(\.message.uid) == [4] && pending?.first?.action.kind == .trash)
 }
 
+@Test(.hangLimit) func aBatchFromAnotherConnectionReadsItsDestinationOnce() async throws {
+  let account = UUID().uuidString
+  let gmail = Gmail(count: 2, account: account)
+  await gmail.supplyRaw("1", original)
+  await gmail.supplyRaw("2", Data("Message-ID: <second@example.org>\r\n\r\nHi\r\n".utf8))
+  let source = await gmail.worker()
+  try await source.refresh()
+  let icloud = IMAPFixture(account: account)
+  let target = MailboxWorker(mailbox: icloud, profile: "personal")
+  try await target.refresh()
+  let inbox = try await source.open(profile: "personal")
+  var updates = inbox.snapshots.makeAsyncIterator()
+  let rows = try #require(await updates.next()?.rows)
+  try #require(rows.count == 2)
+  for row in rows { _ = try await source.transfer(row, in: inbox, to: target, folder: "Saved") }
+
+  let copies = Mutex(0), reads = Mutex([Int]())
+  await icloud.beforeRequest { request in
+    switch request {
+    case .examine("Saved"): reads.withLock { $0.append(copies.withLock { $0 }) }
+    case .append:
+      // A read after the first copy would start meanwhile, also from the destination's own queue.
+      if copies.withLock({ $0 }) == 1 {
+        try await target.reconnect()
+        try await Task.sleep(for: .milliseconds(200))
+      }
+      copies.withLock { $0 += 1 }
+    default: break
+    }
+  }
+  try await source.reconnect()
+  // Each copy first opens the folder itself.
+  try await waitUntil { reads.withLock { $0.count >= 3 } }
+  try await waitUntil { await target.reads.joinable["Saved"] == nil }
+  #expect(reads.withLock { $0 } == [0, 1, 2])
+}
+
 // A move waits with Gmail on either side, without asking Gmail or spending an attempt.
 @Test(arguments: [false, true]) func moveWaitsForGmailsTime(destination: Bool) async throws {
   let limit = GmailReply(

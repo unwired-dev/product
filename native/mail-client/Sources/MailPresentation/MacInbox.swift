@@ -673,9 +673,8 @@
         outgoing?.folder = nil
         showsCalendar = false
       }
-      guard next != destination, connections.contains(where: { $0.id == next.scope }) else {
-        return
-      }
+      guard next != destination else { return model.openAgain() }
+      guard connections.contains(where: { $0.id == next.scope }) else { return }
       destination = next
       reload()
     }

@@ -1063,7 +1063,8 @@ private final class TypingPause: Sendable {
   @Test func noResultsNeedsTheFirstListingOfAnIMAPFolder() async throws {
     let store = IMAPFixture()
     await store.findNothing()
-    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    // Opening the folder would list it.
+    let worker = MailboxWorker(mailbox: store, profile: "personal", readsOpenedViews: false)
     try await worker.refresh(allowBackfill: { false })
     let mailbox = [connection(worker, "a@example.org")]
     let model = InboxModel(workers: [worker])

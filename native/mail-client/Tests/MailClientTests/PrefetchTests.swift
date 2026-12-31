@@ -324,13 +324,15 @@ import Testing
     await gmail.received("45", at: 60)
     let worker = worker(gmail)
     try await worker.refresh(allowBackfill: { false })
-    _ = try await worker.open(profile: "personal")
+    // A window dropped here could close late, and list the texts once more as it saves them.
+    let inbox = try await worker.open(profile: "personal")
     let before = await worker.latest.publication
     while try await worker.prefetchStep() {}
     // Twice on the way, and once at the end.
     #expect(await worker.latest.publication == before + 3)
     #expect(await gmail.bodiesRead.count == 45)
     #expect(await gmail.bodiesRead.prefix(2) == ["44", "45"])
+    _ = inbox
   }
 
   @Test(.hangLimit) func theSelectionKeepsTheTimeOfItsSynchronization() async throws {
@@ -914,17 +916,23 @@ import Testing
     await gmail.failBody("450", .init(status: 401, body: ""))
     await runtime.takeOver()
     await body.entered()
-    // The open window reads the mailbox again before the refusal reaches the runtime.
-    await gmail.duringRead { try? await failing.hold() }
+    // The open window reads the mailbox again before the refusal reaches the runtime. That read is
+    // held also once the replaced runtime cancels it. A notification pass can read the mailbox
+    // before the refusal.
+    await gmail.beforeRead { [weak worker] in
+      guard await worker?.reportedFailure == .authorizationRequired else { return }
+      await Task { try? await failing.hold() }.value
+    }
     body.open()
     await failing.entered()
     let pages = await gmail.pages
     runtime = self.runtime(worker, replacing: runtime)
     await runtime.takeOver()
-    // The fixed sleep only shows that nothing changes.
+    // Long enough for the next runtime's first step to reach the read ahead it waits for.
     try await Task.sleep(for: .milliseconds(100))
     failing.open()
-    try await Task.sleep(for: .milliseconds(100))
+    // It reports the mailbox once it has no more steps.
+    try await waitUntil { runtime.progress[worker.scope.connection.id] != nil }
     #expect(await gmail.pages == pages)
     _ = inbox
   }
