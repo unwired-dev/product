@@ -78,6 +78,16 @@ private struct CalendarPresentation: ViewModifier {
 }
 
 extension View {
+  #if os(iOS)
+    /// The frames' sheet, whose glass is lighter in Light and opaque in Dark.
+    func calendarSheet(_ colors: MailColors) -> some View {
+      presentationDragIndicator(.visible).presentationBackground {
+        Color.clear.glassEffect(.regular.tint(colors.glassTint), in: .rect)
+          .overlay(colors.scheme == .dark ? colors.panel : colors.sheetGlassShade)
+      }
+    }
+  #endif
+
   /// Reads the page's days while the view shows them, and presents what the page asks.
   public func calendarPage(_ page: CalendarPage) -> some View {
     task(id: page.reading) { await page.observe() }
@@ -96,10 +106,10 @@ struct CalendarConsent: View {
   private var colors: MailColors { MailColors(scheme: scheme) }
   private var catalog: InterfaceCatalog { page.catalog }
   #if os(macOS)
-    private let body15 = Font.body
+    private let body15 = Font.body, rowPadding: CGFloat = 13
     private var card: Color { colors.quiet }
   #else
-    private let body15 = Font.subheadline
+    private let body15 = Font.subheadline, rowPadding: CGFloat = 14.5
     private var card: Color { colors.content }
   #endif
 
@@ -172,10 +182,7 @@ struct CalendarConsent: View {
     #if os(macOS)
       .frame(width: 370).fixedSize(horizontal: false, vertical: true)
     #else
-      .presentationDragIndicator(.visible)
-      .presentationBackground {
-        Color.clear.glassEffect(.regular.tint(colors.glassTint), in: .rect)
-      }
+      .calendarSheet(colors)
     #endif
   }
 
@@ -190,7 +197,7 @@ struct CalendarConsent: View {
       }
       .fixedSize(horizontal: false, vertical: true)
     }
-    .padding(.vertical, 13).accessibilityElement(children: .combine)
+    .padding(.vertical, rowPadding).accessibilityElement(children: .combine)
   }
 }
 
@@ -301,8 +308,8 @@ struct CalendarSources: View {
                 .accessibilityLabel(notice.title)
             }
           }
-          .font(scale == 1 ? .caption.weight(.medium) : .caption2.weight(.medium))
-          .foregroundStyle(colors.secondary).padding(.bottom, MailSpacing.xs)
+          .font(.caption.weight(.medium)).foregroundStyle(colors.secondary)
+          .padding(.bottom, scale == 1 ? MailSpacing.xs : MailSpacing.s)
           .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
           ForEach(source.calendars ?? []) { calendar in
             Toggle(
@@ -361,14 +368,14 @@ struct MiniMonth: View {
   var body: some View {
     let colors = MailColors(scheme: scheme)
     let touch = scale != 1
-    VStack(alignment: .leading, spacing: MailSpacing.s) {
-      Text(page.monthTitle).font(touch ? .subheadline.weight(.semibold) : .subheadline.bold())
+    VStack(alignment: .leading, spacing: touch ? 5 : MailSpacing.s) {
+      Text(page.monthTitle).font(.subheadline.weight(.semibold))
         .accessibilityAddTraits(.isHeader)
       Grid(horizontalSpacing: 0, verticalSpacing: 0) {
         GridRow {
           ForEach(page.month[0], id: \.self) { day in
             Text(page.format(day) { $0.weekday(.narrow) })
-              .font(touch ? .caption2 : .caption).foregroundStyle(colors.secondary)
+              .font(.caption.weight(.medium)).foregroundStyle(colors.secondary)
               .frame(maxWidth: .infinity, minHeight: 21 * scale).accessibilityHidden(true)
           }
         }
@@ -394,7 +401,7 @@ struct MiniMonth: View {
             ? colors.accentOnFill
             : day.month == page.day.month ? colors.primary : colors.secondary
         )
-        .frame(maxWidth: .infinity, minHeight: touch ? 37 : 21)
+        .frame(maxWidth: .infinity, minHeight: touch ? 32 * scale : 21)
         .background { DayMark(selected: selected, today: day == page.today, colors: colors) }
         .contentShape(.rect)
     }
@@ -433,7 +440,7 @@ struct DayGrid: View {
   #else
     private let touch: CGFloat = 0
   #endif
-  private var small: Font { scale == 1 ? .caption.weight(.medium) : .caption2.weight(.medium) }
+  private let small = Font.caption.weight(.medium)
 
   var body: some View {
     let events = page.events(on: page.day)
@@ -444,7 +451,7 @@ struct DayGrid: View {
       if let interval = page.day.interval(in: page.zone) {
         ScrollView {
           hours(interval, DayBlock.blocks(events, in: interval))
-            .padding(.vertical, MailSpacing.s)
+            .padding(.top, scale == 1 ? 7 : 10).padding(.bottom, MailSpacing.s)
         }
         .scrollPosition($position)
         .onChange(of: page.day, initial: true) {
@@ -457,11 +464,14 @@ struct DayGrid: View {
         }
       }
     }
+    .background(alignment: .leading) {
+      colors.separator.frame(width: 1).padding(.leading, gutter).padding(.top, MailSpacing.xs)
+    }
     .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
   }
 
   private func header(_ allDay: [CalendarEvent]) -> some View {
-    VStack(spacing: MailSpacing.s) {
+    VStack(spacing: 9 * scale) {
       HStack(spacing: 4 * scale) {
         Text(page.format(page.day) { $0.weekday(.abbreviated) }).foregroundStyle(colors.secondary)
         let today = page.day == page.today
@@ -473,12 +483,12 @@ struct DayGrid: View {
           }
       }
       .font(scale == 1 ? .subheadline : .footnote)
-      .frame(maxWidth: .infinity).padding(.leading, gutter)
+      .frame(maxWidth: .infinity, minHeight: 24 * scale).padding(.leading, gutter)
       .accessibilityElement().accessibilityLabel(page.spoken(page.day))
       .accessibilityAddTraits(.isHeader)
-      HStack(alignment: .firstTextBaseline, spacing: 0) {
+      HStack(alignment: .top, spacing: 0) {
         Text(page.catalog.text("calendar.allDay")).font(small).foregroundStyle(colors.secondary)
-          .frame(width: gutter - MailSpacing.s, alignment: .trailing)
+          .frame(width: gutter - MailSpacing.s, height: 22 * scale, alignment: .trailing)
           .padding(.trailing, MailSpacing.s).accessibilityHidden(true)
         VStack(spacing: 2) {
           ForEach(allDay) { event in
@@ -493,7 +503,7 @@ struct DayGrid: View {
         .padding(.trailing, 2)
       }
     }
-    .padding(.vertical, MailSpacing.s)
+    .padding(.top, 7 * scale).padding(.bottom, 10 * scale)
   }
 
   private func hours(_ interval: DateInterval, _ blocks: [DayBlock]) -> some View {
@@ -596,11 +606,13 @@ struct DayGrid: View {
       .padding(.top, -above).padding(.bottom, -below)
     }
     .buttonStyle(.plain)
-    .overlay {
-      if page.open == event.id {
-        RoundedRectangle(cornerRadius: 4 * scale).strokeBorder(colors.ink, lineWidth: 2)
+    #if os(macOS)
+      .overlay {
+        if page.open == event.id {
+          RoundedRectangle(cornerRadius: 4).strokeBorder(colors.ink, lineWidth: 2)
+        }
       }
-    }
+    #endif
     .accessibilityLabel(page.spoken(event, on: page.day))
     .popover(
       isPresented: Binding(
@@ -612,7 +624,9 @@ struct DayGrid: View {
         ScrollView { details(event) }
       }
       .frame(maxHeight: 640)
-      #if !os(macOS)
+      #if os(macOS)
+        .presentationBackground(colors.panel)
+      #else
         .background { ArrowlessPopover(above: nil, gap: MailSpacing.s) }
       #endif
     }
@@ -638,11 +652,12 @@ struct EventDetails: View {
   #if os(macOS)
     private let strong = Font.title3.weight(.semibold), line = Font.subheadline
     private let small = Font.subheadline, note = Font.caption.weight(.medium)
-    private let spacing: CGFloat = 6, above: CGFloat = 3, below: CGFloat = 3
+    private let spacing: CGFloat = 6, above: CGFloat = 3, below: CGFloat = 3, lines: CGFloat = 0
   #else
     private let strong = Font.headline, line = Font.subheadline
     private let small = Font.footnote, note = Font.footnote
     private let spacing = MailSpacing.m, above: CGFloat = 0, below = MailSpacing.m
+    private let lines: CGFloat = 2
   #endif
 
   var body: some View {
@@ -661,9 +676,9 @@ struct EventDetails: View {
       let attendees = page.attendees(event)
       if !attendees.isEmpty {
         if titled { colors.separator.frame(height: 1) }
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: lines) {
           Text(page.catalog.text("calendar.attendees")).font(note).foregroundStyle(colors.secondary)
-            .accessibilityAddTraits(.isHeader).padding(.bottom, below)
+            .accessibilityAddTraits(.isHeader).padding(.bottom, below - lines)
           ForEach(attendees.enumerated(), id: \.offset) { Text($1).font(line) }
         }
         .padding(.top, above)
@@ -740,11 +755,12 @@ struct CalendarDay: View {
   let choose: (() -> Void)?
 
   var body: some View {
-    VStack(spacing: MailSpacing.s) {
+    VStack(spacing: 0) {
       VStack(spacing: MailSpacing.s) { CalendarNotices(page: page) }
         .padding(.horizontal, MailSpacing.l)
       if page.content == .events {
-        DayGrid(page: page, scale: scale)
+        // The frames' iPad pane ends before the window does.
+        DayGrid(page: page, scale: scale).padding(.trailing, scale == 1 ? 0 : MailSpacing.s)
       } else {
         CalendarMessage(page: page, choose: choose)
       }

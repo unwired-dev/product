@@ -26,6 +26,10 @@
       .foregroundStyle(colors.primary).background(colors.content.ignoresSafeArea())
       .navigationTitle(catalog.text("calendar.title")).navigationBarTitleDisplayMode(.inline)
       .toolbar {
+        ToolbarItem(placement: .principal) {
+          Text(catalog.text("calendar.title")).font(.headline).foregroundStyle(colors.primary)
+            .accessibilityAddTraits(.isHeader)
+        }
         if page.content == .events, page.day != page.today {
           ToolbarItem(placement: .primaryAction) {
             Button(catalog.text("calendar.today")) { page.day = page.today }
@@ -90,7 +94,7 @@
       VStack(spacing: 0) {
         ForEach(events) { event in
           if event.id != events.first?.id {
-            colors.separator.frame(height: 1).padding(.horizontal, MailSpacing.l)
+            colors.separator.frame(height: 1)
           }
           Button {
             page.open = event.id
@@ -118,7 +122,7 @@
     private var calendars: some View {
       CalendarSheet(title: catalog.text("calendar.calendars"), catalog: catalog) {
         CalendarSources(page: page, scale: MailScale.ipadList)
-        CalendarFreshness(page: page).font(.footnote)
+        CalendarFreshness(page: page).font(.caption.weight(.medium))
       }
     }
 
@@ -164,7 +168,7 @@
       .scrollBounceBehavior(.basedOnSize)
       .foregroundStyle(MailColors(scheme: scheme).primary)
       .presentationDetents(height > 0 ? [.height(height)] : [.medium])
-      .presentationDragIndicator(.visible)
+      .calendarSheet(MailColors(scheme: scheme))
     }
   }
 
@@ -248,7 +252,8 @@
           if let showSidebar {
             Button(action: showSidebar) {
               Label(catalog.text("native.showSidebar"), systemImage: "sidebar.leading")
-                .labelStyle(.iconOnly).frame(width: 46, height: 44).contentShape(.capsule)
+                .labelStyle(.iconOnly).frame(width: 46, height: 41)
+                .touchTarget(width: 46, height: 41)
             }
             .glassEffect(.regular.interactive(), in: .capsule)
           }
@@ -256,7 +261,8 @@
             choosing = true
           } label: {
             Label(catalog.text("calendar.showCalendars"), systemImage: "calendar")
-              .labelStyle(.iconOnly).frame(width: 46, height: 44).contentShape(.capsule)
+              .labelStyle(.iconOnly).frame(width: 46, height: 41)
+              .touchTarget(width: 46, height: 41)
           }
           .glassEffect(.regular.interactive(), in: .capsule)
           .popover(isPresented: $choosing) {
@@ -270,11 +276,11 @@
             page.day = page.today
           } label: {
             Text(catalog.text("calendar.today")).font(.subheadline)
-              .padding(.horizontal, MailSpacing.xl).frame(minHeight: 44).contentShape(.capsule)
+              .padding(.horizontal, MailSpacing.xl).frame(minHeight: 41).touchTarget(height: 41)
           }
           .glassEffect(.regular.interactive(), in: .capsule)
         }
-        .buttonStyle(.plain).padding(.horizontal, MailSpacing.l).padding(.top, MailSpacing.s)
+        .buttonStyle(.plain).padding(.horizontal, MailSpacing.l).padding(.top, MailSpacing.l)
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         CalendarDay(page: page, scale: MailScale.ipadList) { choosing = true }
       }
@@ -284,14 +290,14 @@
 
     private var calendars: some View {
       ScrollView {
-        VStack(alignment: .leading, spacing: MailSpacing.l) {
+        VStack(alignment: .leading, spacing: MailSpacing.s) {
           Text(page.catalog.text("calendar.calendars")).font(.headline)
             .accessibilityAddTraits(.isHeader)
           MiniMonth(page: page, scale: MailScale.ipadList)
-          CalendarSources(page: page, scale: MailScale.ipadList)
-          CalendarFreshness(page: page).font(.caption2.weight(.medium))
+          CalendarSources(page: page, scale: MailScale.ipadList).padding(.vertical, MailSpacing.m)
+          CalendarFreshness(page: page).font(.caption.weight(.medium))
         }
-        .padding(MailSpacing.l)
+        .padding([.horizontal, .bottom], MailSpacing.l).padding(.top, 14)
       }
       .scrollBounceBehavior(.basedOnSize).frame(width: 340).frame(maxHeight: 640)
       .foregroundStyle(MailColors(scheme: scheme).primary)
@@ -301,7 +307,7 @@
       func makeBody(configuration: Configuration) -> some View {
         // A bare icon would leave VoiceOver without the button's name.
         Label(configuration).labelStyle(.iconOnly).font(.subheadline.weight(.semibold))
-          .frame(width: 44, height: 44).contentShape(.rect)
+          .frame(width: 44, height: 41).touchTarget(height: 41)
       }
     }
   }

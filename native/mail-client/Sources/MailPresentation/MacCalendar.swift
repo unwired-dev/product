@@ -19,7 +19,7 @@
       .safeAreaInset(edge: .bottom, spacing: 0) {
         CalendarFreshness(page: page).font(.caption.weight(.medium))
           .frame(maxWidth: .infinity, alignment: .leading)
-          .padding(.horizontal, MailSpacing.l).padding(.vertical, MailSpacing.m)
+          .padding(.horizontal, MailSpacing.l).padding(.top, MailSpacing.m).padding(.bottom, 19)
           .background(colors.content)
       }
       .foregroundStyle(colors.primary).background(colors.content.ignoresSafeArea())
@@ -54,7 +54,13 @@
           ToolbarSpacer(.flexible)
           ToolbarItemGroup { DayStep(page: page) }
           ToolbarSpacer(.fixed)
-          ToolbarItem { Button(page.catalog.text("calendar.today")) { page.day = page.today } }
+          ToolbarItem {
+            Button {
+              page.day = page.today
+            } label: {
+              Text(page.catalog.text("calendar.today")).fontWeight(.regular).frame(minWidth: 58)
+            }
+          }
         }
     }
   }

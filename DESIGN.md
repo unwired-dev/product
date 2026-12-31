@@ -1644,7 +1644,17 @@ app follows under the issue named:
     Its Display group waits for #1754.
   - Apple Calendar, Show Invitation and Join Meeting are not offered. Ask About Calendar
     waits for #1756.
-  - Hours and dates follow the region, such as 2 PM.
+  - Hours and dates follow the region, such as 2 PM. The day opens at 8:00, as on the Mac, or
+    at an earlier event, where the iPad frames open at 9:00.
+  - iPhone's list draws its text in `text/primary` and `text/secondary` and its lines in the
+    separator token. The frames' #3D3D42 at 60% reaches only 3.3:1 on the group in Light, and
+    their other text and Dark lines differ from the tokens by a few percent.
+  - The system draws a sheet's grabber, about 60 × 4pt and fainter, 6pt below its top, for 36 × 5pt
+    in `text/secondary` 10pt below, and dims the page behind to #CCCCCC and #101010 for #C7C7C7 and
+    #121212. It scales iPhone's inset sheets, and what they hold, to 386/402 of their size.
+  - The Mac's toolbar places its buttons 4pt higher and 9pt further right than the frames, on its
+    own glass, which is #3B3B3B in Dark. The Mac popover's shadow is the system's, which is fainter.
+    The Mac consent sheet has no Close, because Not Now and Escape cancel it.
 - **Mail Views:** the row of Mail View chips in the Inbox list waits for #2131;
   in the Swift clients it also waits for System Categorization (#4469). The
   approved frames select All Messages.
