@@ -3947,6 +3947,47 @@ func aMailboxRecordsOnlyTheEventsOfItsMeetings() async throws {
   #expect(try await mailboxes(added: [meeting], opened: meeting) == 2)
   #expect(try await mailboxes(added: [meeting], opened: series) == 2)
   #expect(try await mailboxes(added: [series], opened: later) == 2)
+  // The series never had these.
+  for day in ["20261027", "20261111"] {
+    let other = meeting.replacing("20261110", with: day)
+    #expect(try await mailboxes(added: [series], opened: other) == 1)
+  }
+}
+
+/// A calendar account tells nothing of its events once it is turned off.
+@Test(.hangLimit) @MainActor
+func aDeletedEventCanBeAddedAgainAfterItsAccountIsOff() async throws {
+  let (reader, _, _, observing) = try await openInvitation(invitation)
+  let (copy, _, _, watching) = try await openInvitation(invitation, in: .microsoft)
+  defer { for task in [observing, watching] { task.cancel() } }
+  let device = ScenarioDeviceCalendars(.allowed)
+  let calendar = InvitationCalendar(device, store: ScenarioInvitationEvents())
+  _ = try await calendar.add(reader, titled: "Project review", to: "work")
+  _ = try await calendar.place(of: copy)
+  let (event, saved) = try #require(await device.events.first)
+  await device.remove(event)
+  #expect(try await calendar.place(of: reader) == .nowhere)
+
+  // An account that was just turned on can bring the event back.
+  await device.restore(event, as: saved)
+  guard case .added = try await calendar.place(of: copy) else {
+    Issue.record("The event was not found again")
+    return
+  }
+  await device.lose(event)
+  for message in [reader, copy] {
+    await #expect(throws: DeviceCalendarFailure.unknownPlace) {
+      try await calendar.place(of: message)
+    }
+  }
+
+  await device.find(event)
+  await device.remove(event)
+  #expect(try await calendar.place(of: reader) == .nowhere)
+  await device.lose(event)
+  #expect(try await calendar.place(of: copy) == .nowhere)
+  _ = try await calendar.add(copy, titled: "Project review", to: "home")
+  #expect(await device.events.values.map(\.calendar) == ["home"])
 }
 
 @Test(.hangLimit) @MainActor

@@ -93,6 +93,12 @@ public actor ScenarioDeviceCalendars: DeviceCalendarOperations {
     changed()
   }
 
+  /// The calendar account brings an event back.
+  public func restore(_ event: DeviceEvent.ID, as saved: (event: DeviceEvent, calendar: String)) {
+    events[event] = saved
+    changed()
+  }
+
   /// The person moved the event to a calendar of another account. Its old name finds it only while
   /// that account is turned on.
   public func move(_ event: DeviceEvent.ID, to calendar: DeviceCalendar.ID) -> DeviceEvent.ID {
@@ -114,12 +120,20 @@ public actor ScenarioDeviceCalendars: DeviceCalendarOperations {
     -> DeviceCalendar?
   {
     guard let id = try current(event), let saved = events[id] else { return nil }
-    if let meeting {
-      guard let last = saved.event.lastStart, meeting <= last,
-        !saved.event.skipped.contains(meeting)
-      else { return nil }
-    }
+    if let meeting, !Self.has(meeting, in: saved.event) { return nil }
     return Self.calendars.first { $0.id == saved.calendar }
+  }
+
+  private static func has(_ meeting: Double, in series: DeviceEvent) -> Bool {
+    guard let last = series.lastStart, meeting >= series.start.at, meeting <= last,
+      !series.skipped.contains(meeting)
+    else { return false }
+    var days = Calendar(identifier: .gregorian)
+    days.timeZone = series.timeZone.flatMap(TimeZone.init(identifier:)) ?? .gmt
+    let weeks = Int(((meeting - series.start.at) / 604_800_000).rounded())
+    let start = Date(timeIntervalSince1970: series.start.at / 1000)
+    return days.date(byAdding: .weekOfYear, value: weeks, to: start)
+      == Date(timeIntervalSince1970: meeting / 1000)
   }
 
   public func current(_ event: DeviceEvent.ID) throws(DeviceCalendarFailure) -> DeviceEvent.ID? {

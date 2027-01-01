@@ -394,7 +394,8 @@ On Mac, iPhone and iPad, the card of a sending IMAP mailbox offers **Accept**, *
   identifier, the calendar it was added to no longer has it, and several others have a copy. A
   message that stayed open while its mailbox was removed, connected again or moved to another Mail
   Profile adds nothing.
-- An event that is deleted in the Calendar app, alone or with its calendar, can be added again.
+- An event that is deleted in the Calendar app, alone or with its calendar, can be added again. Once
+  a card of its invitation found it gone, that stays so after its calendar account is turned off.
 - What was added is [recorded on this device](private-inbox-storage.md) for each mailbox, and
   removing the mailbox removes the record but keeps the event. A copy of the invitation in another
   mailbox that finds the event records it for its own mailbox too, so removing the first one does not

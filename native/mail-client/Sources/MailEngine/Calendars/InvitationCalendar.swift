@@ -13,6 +13,10 @@ struct InvitationEvent: Codable, Equatable {
   var message: [String]
   /// Recorded before the calendar saves the event, so the calendar tells whether it is there.
   var event: DeviceEvent.ID
+  /// True once the calendar no longer had the event, because a calendar account that is turned off
+  /// cannot tell. The record stays, because an account that was just turned on gets its events back
+  /// later.
+  var gone: Bool?
 
   /// Whether both are versions of one meeting or one series. Another organizer can use the same UID.
   func shares(_ invitation: Invitation) -> Bool {
@@ -107,7 +111,8 @@ public actor InvitationCalendar {
 
     var skipped: Set<Double> = []
     if let starts = invitation.weeklyStarts {
-      for record in records.values.flatMap(\.records) where record.shares(invitation) {
+      for record in records.values.flatMap(\.records)
+      where record.shares(invitation) && record.gone != true {
         if let meeting = record.recurrence, starts.contains(meeting),
           try await device.calendar(of: record.event, meeting: nil) != nil
         {
@@ -213,15 +218,18 @@ public actor InvitationCalendar {
     var found: [InvitationEvent] = []
     for (mailbox, records) in saved.mapValues(\.records) {
       for (index, record) in records.enumerated() where record.shares(invitation) {
-        guard let event = try? await device.current(record.event) else { continue }
-        if event != record.event {
-          saved[mailbox]?.records[index].event = event
+        let event: DeviceEvent.ID?
+        do { event = try await device.current(record.event) } catch { continue }
+        var copy = record
+        copy.event = event ?? record.event
+        copy.gone = event == nil ? true : nil
+        if copy != record {
+          saved[mailbox]?.records[index] = copy
           changed.insert(mailbox)
         }
         // The message is not in the open mailbox.
-        var copy = record
-        (copy.event, copy.message) = (event, [])
-        if mailbox != open, await concerns(copy, invitation) { found.append(copy) }
+        copy.message = []
+        if event != nil, mailbox != open, await concerns(copy, invitation) { found.append(copy) }
       }
     }
     var own = saved[open] ?? (revision: 0, records: [])
@@ -257,7 +265,7 @@ public actor InvitationCalendar {
     var other: Place?
     var unknown: DeviceCalendarFailure?
     for (mailbox, records) in saved.mapValues(\.records) {
-      for record in records where record.shares(invitation) {
+      for record in records where record.shares(invitation) && record.gone != true {
         // A series has this meeting, unless the meeting was left out or deleted.
         let whole = record.recurrence == nil && invitation.recurrence != nil
         let meeting = whole ? invitation.recurrence : nil
