@@ -74,10 +74,16 @@ struct Recovery: Codable {
     var wasSaved = false
     /// The Draft ended while this was being stored, so what was read before is outdated.
     var outdated = false
-    /// The records that its window, or one that closed with it, wrote or was given. This text replaces
-    /// them.
-    var records = [String: Draft.ID]()
+    /// The tokens of the records that its window wrote or was given. Until this text is stored, they
+    /// are what a relaunch has of it.
+    var records = Set<String>()
+    /// The writes of its window that got no reply. Storage can have kept the record of one of them.
+    var writes = [Draft]()
     init(_ edit: Draft, base: Draft) { (self.edit, self.base) = (edit, base) }
+
+    func needs(_ version: Draft, token: String) -> Bool {
+      records.contains(token) || writes.contains(version) || edit.sameText(as: version)
+    }
   }
   // The replacement journals `refused` instead. Two writers would replace each other's tokens.
   private var isReplaced: Bool { latest.repository !== self }
@@ -99,8 +105,12 @@ struct Recovery: Codable {
     /// The Drafts that each commit without an answer was to change or remove. A read that starts after
     /// it tells.
     var unconfirmed = [UUID: [Draft]]()
-    /// The records of text that its window undid before it closed. Nothing offers them, also while
-    /// storage refuses to remove them.
+    /// The records that closed windows wrote or were given, by their tokens. The last text of any of
+    /// these windows replaces them. What is left once those texts are stored is obsolete.
+    var claims = [String: Draft]()
+    /// The writes of closed windows that got no reply. The next read of the records tells.
+    var unanswered = [Draft]()
+    /// Nothing offers these records, also while storage refuses to remove them.
     var obsolete = [String: Draft.ID]()
     /// The recovery records being written that offer their text without its Draft.
     var orphaning = [Task<String, Error>]()
@@ -163,6 +173,8 @@ struct Recovery: Codable {
   func accountEnded() {
     holders.accountEnded = true
     holders.texts = [:]
+    holders.claims = [:]
+    holders.unanswered = []
     holders.obsolete = [:]
     holders.unconfirmed = [:]
     for repository in holders.repositories.allObjects { repository.forgetText() }
@@ -246,6 +258,8 @@ struct Recovery: Codable {
         adopt([])
       }
     }
+    // A text that ended needs no record any more.
+    if !isReplaced, !gone.isEmpty, !holders.claims.isEmpty { adopt([]) }
   }
 
   func read() async throws -> (revision: Int, document: DraftDocument) {
@@ -416,13 +430,13 @@ struct Recovery: Codable {
         replaced.unstored = []
         replaced.previous = nil
       }
-      // The records of all these windows, which an edit of any of them replaces, and those of undone
-      // edits, which nothing needs.
-      var (own, undone) = ([String: Draft.ID](), [String: Draft.ID]())
-      var (needed, kept) = (Set<String>(), Set<String>())
+      var claims = [String: Draft]()
+      var unanswered = [Draft]()
+      var needed = Set<String>()
       for draft in unsaved where draft.session.repository.vault.accountID == vault.accountID {
         await draft.session.settle()
         let (base, records) = (draft.session.base, draft.session.records)
+        let writes = draft.session.unconfirmed
         guard let edit = draft.edit else {
           needed.formUnion(records.keys)
           await offerCheckpoint(of: base.id)
@@ -437,28 +451,31 @@ struct Recovery: Codable {
           // Its last record can have text that this edit does not.
           needed.formUnion(records.keys)
         } else {
-          own.merge(records) { $1 }
-          if isUndone { undone.merge(records) { $1 } } else { kept.formUnion(records.keys) }
+          claims.merge(records) { $1 }
+          unanswered += writes.filter { !$0.sameContent(as: edit) }
         }
         guard isStorable, !isUndone else { continue }
         let text = Unsaved(edit, base: base)
         text.wasSaved = wasSaved
+        (text.records, text.writes) = (Set(records.keys), writes)
         holders.unsaved.removeAll { $0.value == nil }
         holders.unsaved.append(WeakUnsaved(value: text))
         storing.append(text)
       }
-      own = own.filter { !needed.contains($0.key) }
-      undone = undone.filter { own[$0.key] != nil && !kept.contains($0.key) }
-      await forget(undone.merging(holders.obsolete) { $1 })
+      // Only now, because each record can be the only copy of a text in any of these windows.
+      holders.claims.merge(claims) { $1 }
+      for token in needed { holders.claims[token] = nil }
+      holders.unanswered += unanswered
       // A Discard meanwhile can have left the text of an older record to store.
       storing += unstored
       unstored = []
-      for text in storing { text.records.merge(own) { $1 } }
+      if !holders.unanswered.isEmpty { _ = try? await records() }
       while let id = storing.first?.edit.id {
         let texts = storing.filter { $0.edit.id == id }
         if await !store(texts) { refused += texts }
         storing.removeAll { $0.edit.id == id }
       }
+      await releaseRecords()
       // The account can end during these writes.
       if holders.accountEnded { forgetText() }
     }
@@ -523,7 +540,6 @@ struct Recovery: Codable {
           if let record = previous?[edit.id], holders.hasText(record.version) {
             previous?[edit.id] = nil
           }
-          await forget(unsaved.records.filter { $0.value == edit.id })
           return true
         }
         orphans.insert(edit.id)
@@ -548,10 +564,20 @@ struct Recovery: Codable {
     return true
   }
 
-  private func forget(_ records: [String: Draft.ID]) async {
-    holders.obsolete.merge(records) { $1 }
-    for (token, id) in records {
-      if previous?[id]?.token == token { previous?[id] = nil }
+  /// Removes the records of closed windows, except those that a relaunch would need for a text that is
+  /// not stored yet.
+  private func releaseRecords() async {
+    let pending = refused + unstored + storing
+    for (token, version) in holders.claims
+    where !pending.contains(where: { $0.needs(version, token: token) }) {
+      holders.claims[token] = nil
+      holders.obsolete[token] = version.id
+    }
+    for (token, id) in holders.obsolete {
+      if previous?[id]?.token == token {
+        previous?[id] = nil
+        unstored.filter { $0.edit.id == id }.forEach(offer)
+      }
       do { try await vault.forget(id: id, token: token) } catch { continue }
       holders.obsolete[token] = nil
     }
@@ -562,7 +588,7 @@ struct Recovery: Codable {
   private func givesWay(_ unsaved: Unsaved, to record: Recovery?) -> Bool {
     guard unsaved.wasSaved || holders.hasText(unsaved.edit), let record, let token = record.token
     else { return false }
-    return !holders.hasText(record.version) && unsaved.records[token] == nil
+    return !holders.hasText(record.version) && holders.claims[token] == nil
   }
 
   /// The same while both windows are open.
@@ -633,7 +659,11 @@ struct Recovery: Codable {
 
   private func readRecovery() async throws {
     guard previous == nil else { return }
-    let records = try await records()
+    var records = try await records()
+    if !holders.claims.isEmpty {
+      await releaseRecords()
+      records = try await self.records()
+    }
     guard !holders.accountEnded else { throw DraftFailure.stale }
     guard previous == nil else { return }
     previous = records
@@ -657,7 +687,11 @@ struct Recovery: Codable {
       } catch { continue }
       recovery.token = entry.token
       records[entry.id] = recovery
+      if holders.unanswered.contains(recovery.version) {
+        holders.claims[entry.token] = recovery.version
+      }
     }
+    holders.unanswered = []
     return records
   }
 
@@ -708,7 +742,11 @@ struct Recovery: Codable {
 
   private func recovery(of id: Draft.ID) -> Recovery? {
     guard let record = previous?[id] else { return nil }
-    if let token = record.token, Self.discarded.contains(token) { return nil }
+    if let token = record.token {
+      if Self.discarded.contains(token) { return nil }
+      // It is only kept until a later text is stored, which is offered instead.
+      if holders.claims[token] != nil, record.stored == nil { return nil }
+    }
     return record
   }
 
@@ -722,6 +760,7 @@ struct Recovery: Codable {
     let base: Draft
     let value: Draft
     var checkpoint: (version: Draft, token: String)?
+    var earlier = [(version: Draft, token: String)]()
     if restoring {
       guard let recovery = recovery(of: id),
         let found = recoverable(recovery, in: document, profile: profile)
@@ -735,7 +774,15 @@ struct Recovery: Codable {
       holders.texts[id]?.subtract(value.fingerprints)
       document.drafts.filter { $0.id == id }.forEach(holders.learn)
       previous?[id] = nil
+      let texts = unstored.filter { $0.edit.id == id }
       unstored.removeAll { $0.edit.id == id }
+      // Also the records of the Drafts that this text moved from.
+      for (token, version) in holders.claims where token != checkpoint?.token {
+        let needs = { (text: Unsaved) in text.needs(version, token: token) }
+        if texts.contains(where: needs), !unstored.contains(where: needs) {
+          earlier.append((version, token))
+        }
+      }
     } else {
       guard let stored = document.drafts.first(where: { $0.id == id }),
         try vault.profile(stored.connection) == profile
@@ -751,8 +798,10 @@ struct Recovery: Codable {
       value = stored
       holders.learn(stored)
     }
+    // The editor needs them from here on.
+    for record in earlier + [checkpoint].compactMap(\.self) { holders.claims[record.token] = nil }
     let editor = DraftSession(
-      self, profile: profile, base: base, value: value, checkpoint: checkpoint)
+      self, profile: profile, base: base, value: value, checkpoint: checkpoint, found: earlier)
     editors.removeAll { $0.value == nil }
     editors.append(WeakEditor(value: editor))
     holders.editors.removeAll { $0.value == nil }
@@ -950,6 +999,7 @@ struct Recovery: Codable {
       }
       try await vault.forget(id: id, token: token)
       unstored.removeAll { $0.edit.id == id }
+      await releaseRecords()
       for repository in holders.repositories.allObjects
       where repository.previous?[id]?.token == token { repository.previous?[id] = nil }
     } catch {

@@ -2233,10 +2233,13 @@ runtime first. Each window then offers the unsaved Drafts of
 its Profile. Of two windows on one Draft, the newest text is offered, but text that the
 Draft has or had gives way to text that it never had. An open window with only such text,
 for example after its signature was deleted or Bcc was shown, also leaves the record to
-another window with new text, and writes its own once that window saves, closes or undoes
-it. Text that a window undid before it closed is not offered, unless its editor held input
-that it could not report. If storing the newest text fails for another reason, it is offered from memory, and is lost if the app ends before a later
-write succeeds. Signing out drops the text, and text that its Draft already had goes when
+another window with new text, and writes its own once that window saves, closes, undoes it
+or has stored it under its conflict copy. Text that a window undid before it closed is not
+offered, unless its editor held input that it could not report. The older recovery records of
+the closed windows, also those of a Draft that a window moved from, are removed only once the
+last text of these windows is stored. If storing that text fails for another reason than a
+lock or a registration change, it is offered from memory. If the app then ends before a later
+write succeeds, that text is lost and the next launch offers the older record. Signing out drops the text, and text that its Draft already had goes when
 that Draft does.
 
 A mailbox's removal deletes its credential and its mail from the device's storage, and does

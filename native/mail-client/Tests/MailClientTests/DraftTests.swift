@@ -1426,15 +1426,99 @@ func undoneTextDoesNotReturnAfterARemoval(copies: Bool, record: UndoneRecord) as
   edit = draft
   edit.copies = copies ? true : nil
   try first.edit(edit)
-  vault.refuseForget = record == .refused
-  let replacement = DraftRepository(vault, automaticSync: false)
+  // The registration change ends the old repository's access to the same storage.
+  let next = DraftFixture()
+  (next.revision, next.document, next.recovery) = (vault.revision, vault.document, vault.recovery)
+  vault.afterRecoveries = { throw DraftFailure.stale }
+  next.refuseForget = record == .refused
+  let replacement = DraftRepository(next, automaticSync: false)
   replacement.adopt([try #require(first.retire())], replacing: repository)
   #expect(await replacement.finishAdopting())
   #expect(try await replacement.recovered(profile: "personal").isEmpty)
-  vault.refuseForget = false
+  next.refuseForget = false
   if record == .refused { replacement.adopt([]) }
   #expect(await replacement.finishAdopting())
-  #expect(vault.recovery.isEmpty)
+  #expect(next.recovery.isEmpty)
+}
+
+// The first window undid text that the second one also has, without a record of its own. Storage
+// refuses to write at first, so that record stays until the text has another one.
+@Test @MainActor func undoneTextStaysWhileAnotherWindowNeedsIt() async throws {
+  let vault = DraftFixture()
+  let repository = DraftRepository(vault, automaticSync: false)
+  repository.autosaveDelay = .seconds(600)
+  let draft = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  _ = try await repository.create(draft, profile: "personal")
+  let first = try await repository.open(id: draft.id, profile: "personal")
+  let second = try await repository.open(id: draft.id, profile: "personal")
+  var shared = draft
+  shared.subject = "Shared"
+  try first.edit(shared)
+  try await first.checkpoint()
+  try second.edit(shared)
+  try first.edit(draft)
+  vault.refuseJournal = true
+  let replacement = DraftRepository(vault, automaticSync: false)
+  replacement.adopt(try [first, second].map { try #require($0.retire()) }, replacing: repository)
+  #expect(await !replacement.finishAdopting())
+  let relaunched = DraftRepository(vault, automaticSync: false)
+  #expect(try await relaunched.recovered(profile: "personal") == [shared])
+  let before = vault.recovery[draft.id]?.token
+  vault.refuseJournal = false
+  #expect(await replacement.finishAdopting())
+  #expect(vault.recovery.count == 1 && vault.recovery[draft.id]?.token != before)
+  #expect(try await replacement.recovered(profile: "personal") == [shared])
+}
+
+// The window moved to its conflict copy with newer text than in the record of the original. Storage can
+// have kept that record without a reply, and can refuse the newer text at first. Until that is stored,
+// only a relaunch offers the earlier text.
+enum LaterText: CaseIterable { case stored, retried, restored, discarded }
+
+@Test(arguments: LaterText.allCases, [false, true]) @MainActor
+func aMovedWindowLeavesNoEarlierTextAfterARemoval(_ later: LaterText, unconfirmed: Bool)
+  async throws
+{
+  let vault = DraftFixture()
+  let repository = DraftRepository(vault, automaticSync: false)
+  repository.autosaveDelay = .seconds(600)
+  let draft = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  var copy = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  copy.conflict = true
+  _ = try await repository.create(draft, profile: "personal")
+  _ = try await repository.create(copy, profile: "personal")
+  let window = try await repository.open(id: draft.id, profile: "personal")
+  var edit = draft
+  edit.subject = "First"
+  try window.edit(edit)
+  vault.loseJournalReply = unconfirmed
+  try? await window.checkpoint()
+  edit.subject = "Latest"
+  try window.edit(edit)
+  repository.follow(draft, to: copy)
+  let replacement = DraftRepository(vault, automaticSync: false)
+  vault.refuseJournal = later != .stored
+  replacement.adopt([try #require(window.retire())], replacing: repository)
+  #expect(await replacement.finishAdopting() == (later == .stored))
+  func offered(by repository: DraftRepository) async throws -> [String?] {
+    try await repository.recovered(profile: "personal").map(\.subject)
+  }
+  #expect(try await offered(by: replacement) == ["Latest"])
+  if later != .stored {
+    #expect(try await offered(by: DraftRepository(vault, automaticSync: false)) == ["First"])
+  }
+  vault.refuseJournal = false
+  switch later {
+  case .stored, .retried: #expect(await replacement.finishAdopting())
+  case .restored:
+    let restored = try await replacement.open(id: copy.id, profile: "personal", restoring: true)
+    try await restored.checkpoint()
+  case .discarded: try await replacement.discardRecovery(id: copy.id, profile: "personal")
+  }
+  #expect(vault.recovery.keys.map(\.self) == (later == .discarded ? [] : [copy.id]))
+  #expect(
+    try await offered(by: DraftRepository(vault, automaticSync: false))
+      == (later == .discarded ? [] : ["Latest"]))
 }
 
 // An input method can hold text that a closing editor cannot report, so the record stays.
@@ -1458,9 +1542,11 @@ func textThatAClosingEditorCannotReportStays(copies: Bool) async throws {
 }
 
 // The first window moved to its conflict copy. Until its text is stored there, it needs the record of
-// the original.
-@Test(arguments: [false, true]) @MainActor
-func aMovedWindowLeavesTheRecordOfTheOriginal(stored: Bool) async throws {
+// the original, which storage can have refused to write, or refuse to remove at first.
+enum MovedWindow: CaseIterable { case stored, waiting, unwritten, unsaved, unrecorded, unremoved }
+
+@Test(arguments: MovedWindow.allCases) @MainActor
+func aMovedWindowLeavesTheRecordOfTheOriginal(_ moved: MovedWindow) async throws {
   let vault = DraftFixture()
   let repository = DraftRepository(vault, automaticSync: false)
   repository.autosaveDelay = .seconds(600)
@@ -1473,17 +1559,27 @@ func aMovedWindowLeavesTheRecordOfTheOriginal(stored: Bool) async throws {
   var new = first.value
   new.subject = "New"
   try first.edit(new)
-  try await first.checkpoint()
+  vault.refuseJournal = [.unwritten, .unsaved].contains(moved)
+  if moved != .unrecorded { try? await first.checkpoint() }
+  vault.refuseJournal = false
   repository.follow(first.base, to: copy)
   #expect(first.value.id == copy.id)
-  if stored { try await first.checkpoint() }
+  if moved == .stored { try await first.checkpoint() }
   let second = try await repository.open(id: draft.id, profile: "personal")
   var edit = second.value
   edit.copies = true
   try second.edit(edit)
   try await second.checkpoint()
-  #expect(second.gaveWay == !stored)
-  if !stored { try await first.checkpoint() }
+  #expect(second.gaveWay == ![.stored, .unrecorded].contains(moved))
+  vault.refuseForget = moved == .unremoved
+  if moved == .unsaved {
+    vault.beforeCommit = { throw DraftFailure.unavailable }
+    await #expect(throws: DraftFailure.unavailable) { try await first.save() }
+  } else if moved != .stored {
+    try await first.checkpoint()
+  }
+  vault.refuseForget = false
+  if moved == .unremoved { repository.retryAutosaves() }
   let kept = edit
   try await waitUntil { try await repository.recorded([kept.id]).map(\.version) == [kept] }
   #expect(try await repository.recorded([copy.id]).map(\.version.subject) == ["New"])

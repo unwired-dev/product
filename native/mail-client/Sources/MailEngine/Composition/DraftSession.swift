@@ -62,7 +62,7 @@ public struct UnsavedDraft {
   /// can need them by then.
   private var found = [(version: Draft, token: String)]()
   /// Writes without a reply. Storage may have kept the record of one of them.
-  private var unconfirmed = [Draft]()
+  private(set) var unconfirmed = [Draft]()
   /// Its edit has no record, because the only one is another window's.
   private(set) var gaveWay = false
   private var staged = [String: DraftAsset]()
@@ -71,7 +71,7 @@ public struct UnsavedDraft {
 
   init(
     _ repository: DraftRepository, profile: String, base: Draft, value: Draft,
-    checkpoint: (version: Draft, token: String)?
+    checkpoint: (version: Draft, token: String)?, found: [(version: Draft, token: String)] = []
   ) {
     self.repository = repository
     self.profile = profile
@@ -80,6 +80,7 @@ public struct UnsavedDraft {
     ids = [value.id]
     retainedAssets = Set((base.assets + value.assets).map(\.id))
     if let checkpoint { checkpoints.append(checkpoint) }
+    self.found = found
   }
 
   public func edit(_ draft: Draft) throws {
@@ -167,7 +168,6 @@ public struct UnsavedDraft {
   func settle() async {
     if busy { await withCheckedContinuation { waiting.append($0) } }
     _ = await writing?.result
-    await confirmWrites()
   }
 
   private func writeCheckpoint(_ edit: Draft, base: Draft, retrying: Bool = false) async throws {
@@ -176,13 +176,16 @@ public struct UnsavedDraft {
     gaveWay = differs && repository.givesWay(edit, of: self)
     let ended = repository.hasEnded(edit)
     let changed = differs && !ended && !gaveWay
-    if changed {
-      if retrying {
-        // The record of a window can be in the way until that window no longer needs it.
-        gaveWay = true
-        guard try await canRetry(edit) else { return }
-        gaveWay = false
-      }
+    var isStored = false
+    if changed, retrying {
+      // The record of a window can be in the way until that window no longer needs it.
+      gaveWay = true
+      let retry = try await retry(edit)
+      guard retry != .waits else { return }
+      gaveWay = false
+      isStored = retry == .isStored
+    }
+    if changed, !isStored {
       repository.claim(edit, for: self)
       if !unconfirmed.contains(edit) { unconfirmed.append(edit) }
       let token: String
@@ -200,7 +203,6 @@ public struct UnsavedDraft {
     }
     // A move during this write still needs the old record until its replacement is durable.
     guard value.id == edit.id else { return }
-    let before = records
     if changed {
       try? await clearCheckpoints(keeping: edit.id, retrying: retrying ? edit : nil)
     } else {
@@ -208,28 +210,38 @@ public struct UnsavedDraft {
         // Nothing of an ended text is left to keep. The next change tries again.
         if !ended { throw error }
       }
+      // A retry would repeat itself.
+      if !retrying, !self.changed { repository.resumeAutosaves() }
     }
-    // A retry that removed nothing would repeat itself.
-    if records != before || !changed && !retrying && !self.changed { repository.resumeAutosaves() }
   }
 
   /// The unsaved text for which this window needs the record of that Draft. After a move, it needs the
   /// old one only until the next one is stored.
   func unsaved(in id: Draft.ID) -> Draft? {
     guard !closed, changed else { return nil }
-    let needs =
-      value.id == id || records.values.contains(id) || unconfirmed.contains { $0.id == id }
-    return needs ? value : nil
+    return value.id == id || needed.contains(id) ? value : nil
+  }
+
+  /// The Drafts whose record this window wrote or was given, or can have written.
+  private var needed: Set<Draft.ID> {
+    Set((checkpoints + found).map(\.version.id) + unconfirmed.map(\.id))
+  }
+
+  /// A window that waits for a record can write its own once this one no longer needs it.
+  private func resumeOthers(after before: Set<Draft.ID>) {
+    if !before.isSubset(of: needed) { repository.resumeAutosaves() }
   }
 
   /// The records that this window wrote or was given, by their tokens.
-  var records: [String: Draft.ID] {
-    Dictionary((checkpoints + found).map { ($0.token, $0.version.id) }) { $1 }
+  var records: [String: Draft] {
+    Dictionary((checkpoints + found).map { ($0.token, $0.version) }) { $1 }
   }
 
   /// Finds out whether storage kept the record of a failed write, so this window can remove it.
   /// While storage cannot be read, the next change asks again.
   private func confirmWrites() async {
+    let before = needed
+    defer { resumeOthers(after: before) }
     guard !unconfirmed.isEmpty,
       let records = try? await repository.recorded(Set(unconfirmed.map(\.id)))
     else { return }
@@ -239,17 +251,19 @@ public struct UnsavedDraft {
 
   func disclaim(_ edit: Draft) { unconfirmed.removeAll { $0 == edit } }
 
+  private enum Retry { case writes, isStored, waits }
+
   /// A retry has no new typing, so it leaves the text of another window alone, also of one that is
   /// gone. Nothing may suspend between this and the write.
-  private func canRetry(_ edit: Draft) async throws -> Bool {
+  private func retry(_ edit: Draft) async throws -> Retry {
     guard let (token, hides) = try await repository.idleRecord(of: edit.id), stillHas(edit) else {
-      return false
+      return .waits
     }
-    guard !token.isEmpty else { return true }
-    guard let own = (checkpoints + found).first(where: { $0.token == token }) else { return false }
+    guard !token.isEmpty else { return .writes }
+    guard let own = (checkpoints + found).first(where: { $0.token == token }) else { return .waits }
     // The same text again takes nothing from a window that shares it.
-    return own.version.sameContent(as: edit)
-      ? hides : !repository.mayBeShared(own.version, besides: self)
+    if own.version.sameContent(as: edit) { return hides ? .writes : .isStored }
+    return repository.mayBeShared(own.version, besides: self) ? .waits : .writes
   }
 
   /// Takes text that the editor could not report before. That is no new typing, so it gets a retry.
@@ -294,6 +308,8 @@ public struct UnsavedDraft {
   private func clearCheckpoints(keeping current: Draft.ID? = nil, retrying edit: Draft? = nil)
     async throws
   {
+    let before = needed
+    defer { resumeOthers(after: before) }
     // A retry has no new typing. It leaves a record from before a move to the next write when
     // another window shares it or this window has other text by now.
     func isDue(_ version: Draft) -> Bool {
@@ -341,6 +357,8 @@ public struct UnsavedDraft {
         do { try apply(moved) } catch { return }
         base = copy
         ids.insert(copy.id)
+        // It can have needed the record of the original without having one.
+        repository.resumeAutosaves()
       }
       pendingMoves.removeFirst()
     }
