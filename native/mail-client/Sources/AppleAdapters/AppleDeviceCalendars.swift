@@ -21,12 +21,12 @@ extension AppleSession {
   }
 
   func saveInvitationEvents(
-    _ document: String, of id: String, beside mailbox: MailboxScope,
+    _ document: String, of id: String, files: UUID?, beside mailbox: MailboxScope,
     expected: Int
   ) async throws -> Int {
     do {
       return try await access.saveInvitationEvents(
-        document, of: id, beside: Self.mailbox(mailbox), expected: expected)
+        document, of: id, files: files, beside: Self.mailbox(mailbox), expected: expected)
     } catch { throw AppleSession.sessionFailure(error) }
   }
 

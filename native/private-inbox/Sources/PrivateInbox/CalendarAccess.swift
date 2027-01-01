@@ -255,28 +255,32 @@ struct CalendarGrant: Codable {
   }
 
   /// What this device recorded of the events added from invitations, for each mailbox of the Mail
-  /// Profile that has this one.
+  /// Profile that has this one. `files` changes only when a mailbox and its records are removed.
   public func invitationEvents(beside mailbox: Mailbox) async throws
-    -> [String: (epoch: String?, revision: Int, document: String?)]
+    -> [String: (files: UUID?, revision: Int, document: String?)]
   {
     try await gate.perform {
-      let mailboxes = try connections(beside: mailbox).map { ($0.id, $0.epoch, $0.receipt.subject) }
+      let mailboxes = try connections(beside: mailbox).map {
+        ($0.id, store.mailboxFiles(of: $0.id), $0.receipt.subject)
+      }
       return try await store.draftWork { store, _ in
         try Dictionary(
-          uniqueKeysWithValues: mailboxes.map { id, epoch, subject in
+          uniqueKeysWithValues: mailboxes.map { id, files, subject in
             let saved = try store.readInvitationEvents(connection: id, subject: subject)
-            return (id, (epoch, saved.revision, saved.document))
+            return (id, (files, saved.revision, saved.document))
           })
       }.1
     }
   }
 
-  /// Saves what the mailbox `id` recorded, which is `mailbox` or one beside it.
+  /// Saves what the mailbox `id` recorded, which is `mailbox` or one beside it. Throws once it was
+  /// removed, also when it was connected again since `files` was read.
   public func saveInvitationEvents(
-    _ document: String, of id: String, beside mailbox: Mailbox, expected: Int
+    _ document: String, of id: String, files: UUID?, beside mailbox: Mailbox, expected: Int
   ) async throws -> Int {
     try await gate.perform {
-      guard let receipt = try connections(beside: mailbox).first(where: { $0.id == id })?.receipt
+      guard let receipt = try connections(beside: mailbox).first(where: { $0.id == id })?.receipt,
+        store.mailboxFiles(of: id) == files
       else { throw PrivateInboxError.mailboxInvalidated }
       return try await store.draftWork { store, _ in
         try store.writeInvitationEvents(

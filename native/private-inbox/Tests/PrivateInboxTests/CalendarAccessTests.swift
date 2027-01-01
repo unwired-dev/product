@@ -244,13 +244,14 @@ import Testing
   @Test func addedInvitationsAreEncryptedAndLeaveWithTheirMailbox() async throws {
     try await registered { store, access in
       let mailbox = opened(try #require(try store.saved().connections.first), in: store)
-      #expect(try await access.invitationEvents(beside: mailbox).keys.sorted() == [mailbox.id])
+      let files = try #require(
+        try await access.invitationEvents(beside: mailbox)[mailbox.id]?.files)
       #expect(
         try await access.saveInvitationEvents(
-          "Private event", of: mailbox.id, beside: mailbox, expected: 0) == 1)
+          "Private event", of: mailbox.id, files: files, beside: mailbox, expected: 0) == 1)
       await #expect(throws: PrivateInboxError.conflict) {
         try await access.saveInvitationEvents(
-          "Older", of: mailbox.id, beside: mailbox, expected: 0)
+          "Older", of: mailbox.id, files: files, beside: mailbox, expected: 0)
       }
       let saved = try await access.invitationEvents(beside: mailbox)
       #expect(saved[mailbox.id]?.document == "Private event")
@@ -265,7 +266,7 @@ import Testing
       }
       await #expect(throws: PrivateInboxError.mailboxInvalidated) {
         try await access.saveInvitationEvents(
-          "Other", of: mailbox.id, beside: earlier, expected: 1)
+          "Other", of: mailbox.id, files: files, beside: earlier, expected: 1)
       }
       // The provider gives the same account another address.
       google.address = "renamed@example.invalid"
@@ -274,6 +275,23 @@ import Testing
       #expect(connection.id == mailbox.id && connection.receipt.address == google.address)
       let renamed = try await access.invitationEvents(beside: opened(connection, in: store))
       #expect(renamed[mailbox.id]?.document == "Private event")
+      // Product Sync adopts the epoch of another device, and the mailbox was not removed.
+      try store.recordMailboxChanges(
+        connections: [["id": mailbox.id, "epoch": "adopted"]], settledRemovals: [])
+      let adopted = opened(try #require(try store.saved().connections.first), in: store)
+      #expect(adopted.epoch == "adopted")
+      #expect(try await access.invitationEvents(beside: adopted)[mailbox.id]?.files == files)
+      // What was read before the mailbox was removed is not written once it is connected again.
+      try await store.forgetConnection(mailbox.id)
+      let again = opened(try #require(try store.saved().connections.first), in: store)
+      #expect(try await access.invitationEvents(beside: again)[mailbox.id]?.revision == 0)
+      await #expect(throws: PrivateInboxError.mailboxInvalidated) {
+        try await access.saveInvitationEvents(
+          "Earlier", of: mailbox.id, files: files, beside: again, expected: 0)
+      }
+      let latest = try await access.invitationEvents(beside: again)[mailbox.id]?.files
+      _ = try await access.saveInvitationEvents(
+        "Later", of: mailbox.id, files: latest, beside: again, expected: 0)
       try await store.purge(notice: "signed-out")
       #expect(!FileManager.default.fileExists(atPath: file.path))
     }
@@ -291,14 +309,16 @@ import Testing
       try #require(mailboxes.count == 2)
       for mailbox in mailboxes {
         _ = try await access.saveInvitationEvents(
-          mailbox.id, of: mailbox.id, beside: opened(mailbox, in: store), expected: 0)
+          mailbox.id, of: mailbox.id, files: store.mailboxFiles(of: mailbox.id),
+          beside: opened(mailbox, in: store), expected: 0)
       }
       let both = mailboxes.map { opened($0, in: store) }
+      let files = store.mailboxFiles(of: both[1].id)
       let moved = opened(mailboxes[1], in: store, profile: "work")
       #expect(try await access.invitationEvents(beside: both[0]).count == 2)
       #expect(
         try await access.saveInvitationEvents(
-          "Moved", of: both[1].id, beside: both[0], expected: 1) == 2)
+          "Moved", of: both[1].id, files: files, beside: both[0], expected: 1) == 2)
       #expect(
         try await access.invitationEvents(beside: both[1])[both[1].id]?.document == "Moved")
       @MainActor func move(to definition: [String: Any]) throws {
@@ -322,10 +342,12 @@ import Testing
         try await access.invitationEvents(beside: both[1])
       }
       await #expect(throws: PrivateInboxError.mailboxInvalidated) {
-        try await access.saveInvitationEvents("Other", of: both[1].id, beside: both[1], expected: 2)
+        try await access.saveInvitationEvents(
+          "Other", of: both[1].id, files: files, beside: both[1], expected: 2)
       }
       await #expect(throws: PrivateInboxError.mailboxInvalidated) {
-        try await access.saveInvitationEvents("Other", of: both[1].id, beside: both[0], expected: 2)
+        try await access.saveInvitationEvents(
+          "Other", of: both[1].id, files: files, beside: both[0], expected: 2)
       }
       // Another device removes the Profile, so its mailbox waits for a new one.
       try move(to: ["name": "Work", "version": 1, "pendingRemoval": true])

@@ -126,8 +126,8 @@ public protocol DeviceCalendarOperations: Sendable {
   func changes() async -> AsyncStream<Void>
 }
 
-/// What a mailbox recorded. Its `epoch` changes when it is removed and connected again.
-public typealias StoredInvitationEvents = (epoch: String?, revision: Int, document: String?)
+/// What a mailbox recorded. `files` changes only when the mailbox is removed with its records.
+public typealias StoredInvitationEvents = (files: UUID?, revision: Int, document: String?)
 
 /// Which invitations were added to a calendar of this device, by the mailbox they came to. It never
 /// leaves the device. Both throw once the mailbox was removed, connected again or given to another
@@ -136,9 +136,10 @@ public protocol InvitationEventStore: Sendable {
   /// The mailboxes of the Mail Profile that has this one.
   func invitationEvents(beside mailbox: MailboxScope) async throws
     -> [String: StoredInvitationEvents]
-  /// Saves what `id` recorded, which is this mailbox or one beside it.
+  /// Saves what `id` recorded, which is this mailbox or one beside it. Also throws when `id` was
+  /// removed since `files` was read.
   func saveInvitationEvents(
-    _ document: String, of id: String, beside mailbox: MailboxScope,
+    _ document: String, of id: String, files: UUID?, beside mailbox: MailboxScope,
     expected: Int
   ) async throws -> Int
 }

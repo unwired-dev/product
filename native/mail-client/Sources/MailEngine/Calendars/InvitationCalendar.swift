@@ -62,7 +62,7 @@ public actor InvitationCalendar {
   /// the Mail Profile before it. A calendar account that is turned off before the next try tells
   /// nothing, and the old record alone could then let an event be added again, or block one that is
   /// in no calendar. Nothing else writes these records.
-  private var pending: [String: (epoch: String?, records: [InvitationEvent])] = [:]
+  private var pending: [String: (files: UUID?, records: [InvitationEvent])] = [:]
 
   public init(_ device: any DeviceCalendarOperations, store: any InvitationEventStore) {
     self.device = device
@@ -147,7 +147,7 @@ public actor InvitationCalendar {
         recurrence: invitation.recurrence, message: names, event: event)
     }
     // Until a calendar has the event, its record must not say later that one may have it.
-    pending[mailbox] = (own.epoch, own.records)
+    pending[mailbox] = (own.files, own.records)
     let earlier = Self.shared(records, by: invitation)
     let missed = unverified
     let event: DeviceEvent.ID
@@ -161,7 +161,7 @@ public actor InvitationCalendar {
         to: calendar,
         record: { event in
           let revision = try await put(
-            own.records + [new(event)], of: mailbox, at: context, expected: own.revision)
+            own.records + [new(event)], of: mailbox, replacing: own, at: context)
           // The mailbox can have been removed meanwhile, and the files that were missing can show
           // another meeting. The person can open another message during the checks.
           try await reader.requireCurrent()
@@ -198,7 +198,7 @@ public actor InvitationCalendar {
       let (told, _) = Self.update(
         &saved, for: invitation, found: changed.found, open: mailbox)
       for (mailbox, now) in saved where now.records != records[mailbox]?.records {
-        pending[mailbox] = (now.epoch, now.records)
+        pending[mailbox] = (now.files, now.records)
       }
       // The meeting can be in a calendar after all.
       guard let place = try await held(invitation, in: reader, at: context, after: told).place
@@ -223,7 +223,7 @@ public actor InvitationCalendar {
       // The mailbox was removed with its records, so the next copy would add the meeting again.
       if (try? await device.remove(added.event)) != nil {
         unverified.remove(event.local)
-        pending[mailbox] = (own.epoch, own.records)
+        pending[mailbox] = (own.files, own.records)
         if var saved = try? await read(context) { try? await settle(&saved, at: context) }
         throw error
       }
@@ -245,7 +245,7 @@ public actor InvitationCalendar {
 
   /// What a mailbox is to record, and what it has written of that.
   private struct Saved {
-    var epoch: String?
+    var files: UUID?
     var revision = 0
     var records: [InvitationEvent] = []
     var written: [InvitationEvent] = []
@@ -265,14 +265,14 @@ public actor InvitationCalendar {
         try decodeDraftValue([InvitationEvent].self, Data($0.utf8))
       }
       return Saved(
-        epoch: saved.epoch, revision: saved.revision, records: records ?? [],
+        files: saved.files, revision: saved.revision, records: records ?? [],
         written: records ?? [])
     }
     let open = context.scope.connection.id.rawValue
     saved[open] = saved[open] ?? Saved()
     for (mailbox, now) in saved {
       // A mailbox that was removed and connected again starts over, maybe in another Mail Profile.
-      guard let pending = pending[mailbox], pending.epoch == now.epoch else { continue }
+      guard let pending = pending[mailbox], pending.files == now.files else { continue }
       saved[mailbox]?.records = pending.records
     }
     return saved
@@ -283,7 +283,7 @@ public actor InvitationCalendar {
     _ saved: inout [String: Saved], at context: MessageReader.Context
   ) async throws {
     for (mailbox, now) in saved {
-      pending[mailbox] = now.records == now.written ? nil : (now.epoch, now.records)
+      pending[mailbox] = now.records == now.written ? nil : (now.files, now.records)
     }
     for (mailbox, now) in saved where now.records != now.written {
       saved[mailbox] = try await write(now.records, of: mailbox, replacing: now, at: context)
@@ -294,19 +294,19 @@ public actor InvitationCalendar {
     _ records: [InvitationEvent], of mailbox: String, replacing saved: Saved,
     at context: MessageReader.Context
   ) async throws -> Saved {
-    pending[mailbox] = (saved.epoch, records)
-    let revision = try await put(records, of: mailbox, at: context, expected: saved.revision)
+    pending[mailbox] = (saved.files, records)
+    let revision = try await put(records, of: mailbox, replacing: saved, at: context)
     pending[mailbox] = nil
-    return Saved(epoch: saved.epoch, revision: revision, records: records, written: records)
+    return Saved(files: saved.files, revision: revision, records: records, written: records)
   }
 
   private func put(
-    _ records: [InvitationEvent], of mailbox: String,
-    at context: MessageReader.Context, expected: Int
+    _ records: [InvitationEvent], of mailbox: String, replacing saved: Saved,
+    at context: MessageReader.Context
   ) async throws -> Int {
     try await store.saveInvitationEvents(
       String(decoding: try JSONEncoder().encode(records), as: UTF8.self),
-      of: mailbox, beside: context.scope, expected: expected)
+      of: mailbox, files: saved.files, beside: context.scope, expected: saved.revision)
   }
 
   private enum Lookup: Equatable {

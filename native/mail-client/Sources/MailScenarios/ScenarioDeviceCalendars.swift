@@ -212,7 +212,7 @@ public actor ScenarioInvitationEvents: InvitationEventStore {
   public func refuse(after writes: Int) { left = writes }
 
   public func saveInvitationEvents(
-    _ document: String, of mailbox: String, beside scope: MailboxScope,
+    _ document: String, of mailbox: String, files: UUID?, beside scope: MailboxScope,
     expected: Int
   ) throws -> Int {
     let refused = left == 0

@@ -4145,9 +4145,12 @@ private actor ProfileInvitationEvents: InvitationEventStore {
 
   /// The mailbox moves before the read that follows `reads` others.
   func move(_ mailbox: String, after reads: Int = 0) { moving = (mailbox, reads) }
-  /// The mailbox was removed, and then connected again in another Mail Profile.
-  func reconnect(_ mailbox: String) { (moved, reconnected) = (mailbox, true) }
-  private var reconnected = false
+  /// Connects the mailbox, again when it was removed.
+  func connect(_ mailbox: String) { files[mailbox] = UUID() }
+  private var files: [String: UUID] = [:]
+  /// The mailbox is removed and connected again right after the next read.
+  func reconnect(_ mailbox: String) { leaving = mailbox }
+  private var leaving: String?
   /// The read that follows `reads` others fails.
   func fail(after reads: Int) { failing = reads }
 
@@ -4161,14 +4164,19 @@ private actor ProfileInvitationEvents: InvitationEventStore {
       if left == 0 { (moved, moving) = (next, nil) } else { moving?.left = left - 1 }
     }
     let apart = mailbox.connection.id.rawValue == moved
-    if apart, reconnected, let moved { return [moved: ("new", 0, nil)] }
-    return await saved.invitationEvents(beside: mailbox).filter { ($0.key == moved) == apart }
+    var found = await saved.invitationEvents(beside: mailbox)
+    for (id, files) in files { found[id] = (files, found[id]?.revision ?? 0, found[id]?.document) }
+    leaving.map(connect)
+    leaving = nil
+    return found.filter { ($0.key == moved) == apart }
   }
 
   func saveInvitationEvents(
-    _ document: String, of id: String, beside mailbox: MailboxScope, expected: Int
+    _ document: String, of id: String, files: UUID?, beside mailbox: MailboxScope, expected: Int
   ) async throws -> Int {
-    try await saved.saveInvitationEvents(document, of: id, beside: mailbox, expected: expected)
+    guard files == self.files[id] else { throw MailboxFailure.invalidated }
+    return try await saved.saveInvitationEvents(
+      document, of: id, files: files, beside: mailbox, expected: expected)
   }
 }
 
@@ -4242,21 +4250,44 @@ func aMailboxKeepsACopyThatItCouldNotRecord(reconnecting: Bool) async throws {
   let (reader, _, _, observing) = try await openInvitation(invitation)
   let (copy, _, _, watching) = try await openInvitation(invitation, in: .microsoft)
   defer { for task in [observing, watching] { task.cancel() } }
+  let mailbox = try #require(copy.context).scope.connection.id.rawValue
   let device = ScenarioDeviceCalendars(.allowed)
   let store = ProfileInvitationEvents()
+  await store.connect(mailbox)
   let calendar = InvitationCalendar(device, store: store)
   _ = try await calendar.add(reader, titled: "Project review", to: "work")
   await store.saved.refuse(after: 0)
   await #expect(throws: MailboxFailure.self) { try await calendar.place(of: copy) }
   if reconnecting {
     // Another Mail Profile learns nothing of what was added.
-    await store.reconnect(try #require(copy.context).scope.connection.id.rawValue)
+    await store.connect(mailbox)
+    await store.move(mailbox)
     #expect(try await calendar.place(of: copy) == .nowhere)
     return
   }
   await store.move(try #require(reader.context).scope.connection.id.rawValue)
   _ = try await calendar.add(copy, titled: "Project review", to: "home")
   #expect(await device.events.values.map(\.calendar) == ["work"])
+}
+
+@Test(.hangLimit) @MainActor
+func aMailboxThatIsConnectedAgainGetsNoEarlierRecords() async throws {
+  let (reader, _, _, observing) = try await openInvitation(invitation)
+  let (copy, _, _, watching) = try await openInvitation(invitation, in: .microsoft)
+  defer { for task in [observing, watching] { task.cancel() } }
+  let mailbox = try #require(copy.context).scope.connection.id.rawValue
+  let device = ScenarioDeviceCalendars(.allowed)
+  let store = ProfileInvitationEvents()
+  await store.connect(mailbox)
+  let calendar = InvitationCalendar(device, store: store)
+  _ = try await calendar.add(reader, titled: "Project review", to: "work")
+  await store.saved.refuse(after: 0)
+  await #expect(throws: MailboxFailure.self) { try await calendar.place(of: copy) }
+  // The other mailbox read what this one was still to write.
+  await store.reconnect(mailbox)
+  await #expect(throws: MailboxFailure.self) { try await calendar.place(of: reader) }
+  await store.move(try #require(reader.context).scope.connection.id.rawValue)
+  #expect(try await calendar.place(of: copy) == .nowhere)
 }
 
 @Test(.hangLimit) @MainActor
@@ -4712,12 +4743,12 @@ private actor EndingInvitationEvents: InvitationEventStore {
   }
 
   func saveInvitationEvents(
-    _ document: String, of id: String, beside mailbox: MailboxScope, expected: Int
+    _ document: String, of id: String, files: UUID?, beside mailbox: MailboxScope, expected: Int
   ) async throws -> Int {
     writes += 1
     if !reading, writes == last, !ended { await withCheckedContinuation { ending = $0 } }
     return try await saved.saveInvitationEvents(
-      document, of: id, beside: mailbox, expected: expected)
+      document, of: id, files: files, beside: mailbox, expected: expected)
   }
 }
 
@@ -4907,7 +4938,7 @@ func aMailboxThatJoinsTheProfileBringsItsEvent(during last: Int) async throws {
         })
       else { return }
       _ = try await store.saveInvitationEvents(
-        saved, of: scope.connection.id.rawValue, beside: scope, expected: 0)
+        saved, of: scope.connection.id.rawValue, files: nil, beside: scope, expected: 0)
     }
   #expect(
     place
@@ -4937,7 +4968,7 @@ func aMailboxThatJoinsTheProfileKnowsThatItsEventIsBack() async throws {
   await #expect(throws: DeviceCalendarFailure.unknownPlace) {
     try await calendar.add(reader, titled: "Project review", to: "home") {
       _ = try await store.saveInvitationEvents(
-        known, of: scope.connection.id.rawValue, beside: scope, expected: 0)
+        known, of: scope.connection.id.rawValue, files: nil, beside: scope, expected: 0)
     }
   }
   #expect(await device.events.count == 1)
