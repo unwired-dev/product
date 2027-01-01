@@ -529,6 +529,8 @@
             .strokeBorder(focused ? colors.accent : colors.separator, lineWidth: focused ? 2 : 1)
         }
         #if os(iOS)
+          // The text field inside already has its own accessibility element.
+          // swiftlint:disable:next accessibility_trait_for_button
           .touchTarget(height: 26 * scale).onTapGesture { focus = field }
         #endif
     }
