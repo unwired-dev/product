@@ -128,7 +128,6 @@ import UniformTypeIdentifiers
 
   /// Says why Try Again could not send the Draft that this composer opened.
   public func explainRefusedSend(_ reason: any Error) {
-    unconfirmed = reason is UnconfirmedSend
     problem =
       sendProblem ?? addressProblem(reason)
       ?? (reason as? DeliveryFailure == .sentFolder ? .sentFolder : .send)

@@ -96,6 +96,8 @@ package struct UnconfirmedSend: Error {}
   package var retrying: Bool { retries > 0 }
   /// Told when Try Again fails. No commit reports it to a window that waited for it.
   var retryRefused: (() -> Void)?
+  /// Told when storage did not say whether it holds a sent message, which may have to be delivered.
+  var sendUnconfirmed: (() -> Void)?
 
   init(
     _ repository: DraftRepository, delivery: any DeliveryOperations,
@@ -178,11 +180,12 @@ package struct UnconfirmedSend: Error {}
   }
 
   /// The addresses that keep this Draft's mailbox from sending it, or nil if SMTP carries them all.
+  /// A mailbox that was removed can have been an IMAP one.
   package func uncarried(_ draft: Draft) -> UncarriedAddress? {
-    guard let smtp = vault as? any SMTPDelivery, let mailbox = try? vault.sender(draft.connection),
-      mailbox.provider == .imap
+    let mailbox = try? vault.sender(draft.connection)
+    guard let smtp = vault as? any SMTPDelivery, (mailbox?.provider ?? .imap) == .imap
     else { return nil }
-    guard smtp.carries(mailbox.address) else { return .sender }
+    guard smtp.carries(mailbox?.address ?? draft.from) else { return .sender }
     let refused = (draft.to + draft.cc + draft.bcc).map(\.address).filter { !smtp.carries($0) }
     return refused.isEmpty ? nil : .recipients(Set(refused))
   }
@@ -235,6 +238,7 @@ package struct UnconfirmedSend: Error {}
       guard attempted else { throw error }
       admitted(entry, retrying: key)
       guard let entries = try? await repository.read().document.entries else {
+        sendUnconfirmed?()
         throw UnconfirmedSend()
       }
       guard entries.contains(where: { entry.matches($0) }) else { throw error }

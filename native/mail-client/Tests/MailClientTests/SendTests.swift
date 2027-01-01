@@ -1589,6 +1589,38 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
   #expect(vault.claims == [entry.id] && vault.submissions == [entry.message])
 }
 
+// The device can lock, which also closes the app, before storage confirms the message.
+@Test(.hangLimit, arguments: [true, false]) @MainActor
+func aSendWithoutAnAnswerFromStorageKeepsItsBackgroundTime(saved: Bool) async throws {
+  let vault = DeliveryFixture()
+  var held = false
+  let runtime = RefreshCoordinator(
+    outbox: vault.reopen(), workers: [],
+    hold: { _ in
+      held = true
+      return true
+    }, release: { held = false }, route: { _ in nil }, reconcile: { _ in })
+  defer { runtime.retire() }
+  await runtime.resumeDelivery(foreground: true)
+  let revision = try await runtime.drafts.create(vault.draft(), profile: "personal")
+  #expect(!held)
+  vault.lostWrite = saved
+  vault.interrupt = { _ in
+    vault.interrupt = nil
+    vault.time += 9_900
+    vault.beforeRead = { throw DraftFailure.unavailable }
+    return true
+  }
+  await #expect(throws: UnconfirmedSend.self) {
+    try await runtime.outbox.admit(revision, profile: "personal")
+  }
+  runtime.suspend()
+  #expect(held)
+  vault.time += 100
+  try await waitUntil { !held }
+  #expect(vault.submissions.count == (saved ? 1 : 0))
+}
+
 // Publishing Profiles can end the Outbox, which must not happen while a provider has a message.
 @Test(.hangLimit) @MainActor func deliveryWaitsForTheSettingsPass() async throws {
   let gmail = Gmail(count: 150)

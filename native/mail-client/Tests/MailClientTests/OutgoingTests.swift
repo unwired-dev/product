@@ -90,12 +90,34 @@
     #expect(outgoing.status(entry) == "Not sent. The mail server refused this message.")
     window.vault.uncarried = ["to@example.org"]
     #expect(outgoing.status(entry).hasPrefix("An address in this message uses characters"))
+    window.vault.removed = true
+    #expect(outgoing.status(entry).hasPrefix("An address in this message uses characters"))
+    window.vault.removed = false
     #expect(outgoing.actions(entry) == [.edit, .retry, .delete])
     await outgoing.perform(.retry, on: entry)
     #expect(window.reasons.first as? UncarriedAddress == .recipients(["to@example.org"]))
     #expect(window.refused == outgoing.drafts && outgoing.entries.isEmpty)
     window.vault.uncarried = ["from@example.org"]
     #expect(outgoing.status(entry).hasPrefix("This mailbox cannot send now."))
+  }
+
+  @Test(arguments: [true, false]) @MainActor
+  func tryAgainWithoutAnAnswerFromStorageOpensOnlyADraftThatItStillHas(saved: Bool) async throws {
+    let window = Window()
+    defer { window.close() }
+    let vault = window.vault
+    let (outgoing, entry) = try await window.outbox(.tooLarge)
+    vault.lostWrite = saved
+    vault.interrupt = { text in
+      guard text.contains("\"waiting\"") else { return false }
+      vault.interrupt = nil
+      vault.beforeRead = { throw DraftFailure.unavailable }
+      return true
+    }
+    await outgoing.perform(.retry, on: entry)
+    #expect(window.reasons.map { $0 as? DraftFailure } == (saved ? [] : [.unavailable]))
+    #expect(outgoing.entries.map(\.state) == (saved ? [.waiting] : []))
+    #expect(outgoing.drafts.count == (saved ? 0 : 1))
   }
 
   @Test @MainActor func editingAMessageThatSMTPCannotCarryMarksItsAddress() async throws {

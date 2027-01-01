@@ -112,6 +112,12 @@ import Synchronization
     outbox.activeMailbox = { [all] scope in all.first { $0.scope == scope } }
     outbox.repository.syncWarningsChanged = { [weak self] in self?.outgoingChanged?() }
     outbox.retryRefused = { [weak self] in self?.outgoingChanged?() }
+    outbox.sendUnconfirmed = { [weak self] in
+      guard let self, !retired else { return }
+      // The next read says whether there is a message to send.
+      queued = true
+      settleHold()
+    }
     outbox.repository.committed = { [weak self] revision, document, draftsChanged in
       self?.pending(revision, document)
       self?.outgoingChanged?()

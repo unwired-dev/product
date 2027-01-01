@@ -225,6 +225,15 @@ import SwiftUI
         case .success(let next):
           // The person may have moved on while Send checked the message.
           if folder == .outbox, selection == entry.id { selection = next.id }
+        case .failure(let reason) where reason is UnconfirmedSend:
+          // The Draft opens only if storage still has it. Otherwise the Outbox lists the message.
+          guard let saved = try? await outbox.repository.list(profile: profile) else {
+            say(catalog.text("drafts.sendRefused.conflict"))
+            break
+          }
+          if saved.contains(where: { $0.draft == draft }) {
+            openRefused(draft, DraftFailure.unavailable)
+          }
         case .failure(let reason): openRefused(draft, reason)
         }
       case .delete:
