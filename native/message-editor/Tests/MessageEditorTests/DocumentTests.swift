@@ -113,6 +113,9 @@ import Testing
       try body.linking(chosen, text: refused, to: "https://example.org/plan")
     }
   }
+  for mode in [ReplacementMode.typing, .assistance] {
+    #expect(throws: DocumentFailure.invalid) { try body.replacing(0..<1, with: [], mode: mode) }
+  }
   #expect(MessageLink.destination(" mailto:ana@example.org ") == "mailto:ana@example.org")
   for unsafe in ["javascript:alert(1)", "example.org", "https://", "https:///x", "https://a b"] {
     #expect(MessageLink.destination(unsafe) == nil)

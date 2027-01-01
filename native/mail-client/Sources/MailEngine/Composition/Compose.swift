@@ -115,7 +115,7 @@ extension Draft {
       }
       return copy
     }
-    let insertion = try body.replacing(offset..<offset, with: blocks)
+    let insertion = try body.splicing(offset..<offset, with: blocks, mode: .template)
     body = insertion.body
     if subject.isEmpty { subject = fill([template.subject])[0] }
     return insertion.caret

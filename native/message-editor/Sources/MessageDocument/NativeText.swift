@@ -143,6 +143,7 @@ extension Array where Element == MessageBlock {
       }
       throw DocumentFailure.invalid
     }
+    guard mode == .template || !blocks.isEmpty else { throw DocumentFailure.invalid }
     let (first, left, start) = try split(range.lowerBound)
     let (last, end, right) = try split(range.upperBound)
     var replacement = blocks

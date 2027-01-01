@@ -162,6 +162,15 @@ extension Array where Element == Draft.Block {
     let after = selected.dropFirst(before.count).reversed().prefix(while: \.isWhitespace).reversed()
     let replacement = String(before) + result + String(after)
     if replacement.utf8.elementsEqual(selected.utf8) { return (self, range.upperBound) }
-    return try replacing(range, with: Draft.paragraphs(replacement), mode: .assistance)
+    return try splicing(range, with: Draft.paragraphs(replacement), mode: .assistance)
+  }
+
+  /// Replaces part of a Draft's body, and reports a change it cannot hold as a Draft failure.
+  func splicing(_ range: Range<Int>, with blocks: Self, mode: ReplacementMode) throws
+    -> (body: Self, caret: Int)
+  {
+    do { return try replacing(range, with: blocks, mode: mode) } catch DocumentFailure.invalid {
+      throw DraftFailure.invalid
+    }
   }
 }

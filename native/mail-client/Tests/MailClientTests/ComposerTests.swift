@@ -134,6 +134,11 @@ private let sender = Draft.Sender(
   #expect(forward.body[0].spans?.map(\.text) == ["Hi Mara", "! {{Full Name}} {My Name}"])
   #expect(forward.body[0].spans?.last?.marks == nil)
   #expect(forward.body.text == "Hi Mara! {{Full Name}} {My Name}\n\nRegards")
+  let end = forward.body.text.utf16.count
+  #expect(throws: DraftFailure.invalid) { try forward.insert(template, at: end + 1) }
+  #expect(throws: DraftFailure.invalid) {
+    try forward.body.applying("x", at: end + 1..<end + 1, selected: "")
+  }
   body[1].spans = nil
   #expect(throws: DraftFailure.invalid) {
     try Draft.Template(id: "malformed", name: "Malformed", subject: "", body: body)
