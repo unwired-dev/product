@@ -579,7 +579,13 @@ public actor MailboxWorker {
       saved.texts = saved.texts.filter { $0.value.isFinal }
     }
     if let id { forgetText(of: id) }
-    // Admission may evict other bodies without changing the mailbox revision.
+    // Admission may evict other bodies, also of other mailboxes, without changing a revision.
+    bodiesEvicted()
+    for other in TransferPeers.shared.others(than: self) { Task { await other.bodiesEvicted() } }
+  }
+
+  /// Open searches list the saved bodies again, and forget the text of those that are gone.
+  private func bodiesEvicted() {
     for changed in bodyObservers.values { changed() }
   }
 

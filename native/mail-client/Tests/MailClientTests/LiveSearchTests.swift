@@ -1601,7 +1601,7 @@ private final class TypingPause: Sendable {
     #expect(try await found() == [])
   }
 
-  enum Recheck: CaseIterable { case reader, commit, clearing }
+  enum Recheck: CaseIterable { case reader, commit, clearing, otherMailbox }
   // The list of what is left can fail.
   @Test(arguments: [0, 2], Recheck.allCases)
   func aRecheckForgetsABodyThatIsGone(failures: Int, after change: Recheck) async throws {
@@ -1628,6 +1628,10 @@ private final class TypingPause: Sendable {
       await gmail.deliver("3", from: "a@example.org", subject: "Lisbon")
       try await worker.refresh(allowBackfill: { false })
     case .clearing: await worker.downloadsCleared()
+    case .otherMailbox:
+      // All mailboxes share one limit.
+      let other = await Gmail(count: 1, account: worker.scope.account.id).worker()
+      await other.bodiesChanged(replacing: "1")
     }
     try await waitUntil { shown.last?.rows.isEmpty == true }
     #expect(!worker.texts.values.contains { if case .read = $0 { true } else { false } })
