@@ -308,7 +308,10 @@ extension MailboxWorker {
     guard !ids.isEmpty else { return [] }
     guard let store = mailbox as? any CachedBodyStore else { return nil }
     return try await readable {
-      zip(ids, try await store.bodies(ids)).map { CachedBody.decode($1, id: $0) }
+      try zip(ids, try await store.bodies(ids)).map {
+        try Task.checkCancellation()
+        return CachedBody.decode($1, id: $0)
+      }
     }
   }
 

@@ -19,7 +19,7 @@ public actor SearchCoordinator {
     }
   }
 
-  private struct Source: Sendable {
+  struct Source: Sendable {
     let worker: MailboxWorker
     let inbox: MailboxWorker.Inbox
   }
@@ -41,8 +41,8 @@ public actor SearchCoordinator {
       MailboxScope, UUID, Result<(MailboxWorker.Found, MailboxFailure?), MailboxFailure>)
     case searchAgain, searchMore
     case pins
-    // A read of a message found that its mailbox is locked.
-    case locked(MailboxScope)
+    // A read of a message, or of the saved bodies for this search, found that its mailbox is locked.
+    case locked(MailboxScope, readingBodies: Bool = false)
   }
 
   // One mail server's part of a live search. A reply that names another one is stale.
@@ -80,7 +80,7 @@ public actor SearchCoordinator {
   private var request = UUID()
   private var closed = false
   private var revoked = false
-  private var sources = [MailboxScope: Source]()
+  private(set) var sources = [MailboxScope: Source]()
   private var current = MailboxProjection()
   public private(set) var selection = Set<MailboxProjection.ID>()
   private let latest: WindowUndo
@@ -1312,9 +1312,14 @@ extension SearchCoordinator {
           reload = Array(sources.keys)
         case .pins:
           reload = Array(sources.keys)
-        case .locked(let scope):
+        case .locked(let scope, let wasReading):
           // A locked mailbox keeps nothing, even when it can be read again by now.
           locked = [scope]
+          if wasReading {
+            readingBodies.remove(scope)
+            // Nothing else may tell that it can be read again.
+            sink.yield(.rescan(scope))
+          }
           reload = []
         }
         // An answer that fails can mean the mailbox has locked, so read it again before showing.
@@ -1478,8 +1483,10 @@ extension SearchCoordinator {
               // This search may have ended while the read was in flight.
               _ = await self.revoke()
               return
+            } catch MailboxFailure.locked {
+              sink.yield(.locked(status.scope, readingBodies: true))
+              return
             } catch {
-              // The next list shows why, such as a mailbox that has locked.
               try Task.checkCancellation()
               await worker.skipTexts(ids)
             }

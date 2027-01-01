@@ -730,8 +730,10 @@ recorded. A Microsoft mailbox reads its history at once, because only the histor
 offer fewer commands. Only then does each search its downloaded history, whose matches join newest first, and
 read its saved bodies, newest first and beside the window's updates, so that a server's answer does
 not wait for them. An answer that comes before the first list waits for it, because `list` reads the
-bodies of the server's matches, unless a search has already read them. What the bodies add moves no listed match: it joins below the other saved ones,
-in place of the same match from a server, or, once servers' matches show, below them under **Saved
+bodies of the server's matches, unless a search has already read them. A body that could not be read
+is tried again by the next search, not by every mailbox commit. A mailbox that locks while its bodies
+are read withdraws, and is searched again once it can be read. What the bodies add moves no listed
+match: it joins below the other saved ones, in place of the same match from a server, or, once servers' matches show, below them under **Saved
 on this device** (`Row.belowServers`). Once all are read, a server match whose body gets saved, as when
 it is opened, joins the saved matches. Until all is read `Coverage.searchPending` keeps the search
 reading as Searching. Before the first matches, `InboxModel.displayed` stands in for the list, which

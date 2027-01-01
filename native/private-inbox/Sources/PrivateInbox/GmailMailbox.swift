@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 // Registration changes and mailbox access must not undo one another across suspension.
 @MainActor public final class RegistrationOperationGate {
@@ -729,17 +730,24 @@ extension RegistrationStore {
   }
 
   // Saved bodies for search, in `ids` order: read only, so searching neither changes which bodies
-  // eviction keeps nor discards an unreadable one.
+  // eviction keeps nor discards an unreadable one. A search that has ended lets go of the mailbox
+  // after the body that is being read.
   func readMessageBodies(connection: String, address: String, generation: String, ids: [String])
     async throws -> [String: Any]
   {
-    let bodies = try await bodyWork(
-      connection: connection, address: address, generation: generation, verified: false
-    ) { store, subject in
-      try ids.map {
-        try store.openMessageBody(
-          connection: connection, address: address, subject: subject, id: $0, readOnly: true)
+    let cancelled = Mutex(false)
+    let bodies = try await withTaskCancellationHandler {
+      try await bodyWork(
+        connection: connection, address: address, generation: generation, verified: false
+      ) { store, subject in
+        try ids.map {
+          guard !cancelled.withLock({ $0 }) else { throw CancellationError() }
+          return try store.openMessageBody(
+            connection: connection, address: address, subject: subject, id: $0, readOnly: true)
+        }
       }
+    } onCancel: {
+      cancelled.withLock { $0 = true }
     }
     return ["documents": bodies.map { $0 ?? NSNull() as Any }]
   }

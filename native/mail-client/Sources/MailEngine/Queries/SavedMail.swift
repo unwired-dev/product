@@ -328,8 +328,10 @@ extension MailboxWorker {
     }
     var saved: Set<String>?
     if let query {
-      // A new search tries them again.
-      if bodies != .known { keepTexts { if case .read = $0 { true } else { false } } }
+      // A new search tries them again, but no later list of the same search does.
+      if bodies == .none || previous == nil {
+        keepTexts { if case .read = $0 { true } else { false } }
+      }
       if bodies == .none {
         coverage.searchPending = true
       } else {
@@ -430,13 +432,18 @@ extension MailboxWorker {
   func readTexts(
     _ ids: [String], for query: SavedQuery? = nil, found: @Sendable () -> Void = {}
   ) async throws {
-    let known = texts
-    let ids = ids.filter { known[$0] == nil }
+    func unread(_ ids: some Sequence<String>) -> [String] {
+      let known = texts
+      return ids.filter { known[$0] == nil }
+    }
+    let ids = unread(ids)
     var matched = false, next = 50
     let reading = UUID()
     defer { readingTexts[reading] = nil }
     for start in stride(from: 0, to: ids.count, by: 50) {
-      let batch = Array(ids[start..<min(start + 50, ids.count)])
+      let part = ids[start..<min(start + 50, ids.count)]
+      // Another list can have read some of them since.
+      let batch = unread(part)
       let since = (saves: bodySaves, forgotten: textsForgotten)
       readingTexts[reading] = Set(batch)
       var read = [String: BodyText]()
@@ -459,8 +466,11 @@ extension MailboxWorker {
       let kept = keep(read, unlessForgottenSince: since.forgotten)
       if let stopped { throw stopped }
       guard kept else { return }
-      for case .read(let text, _) in read.values where query?.matches(text: text) == true {
-        matched = true
+      let known = texts
+      for id in part {
+        if case .read(let text, _) = known[id], query?.matches(text: text) == true {
+          matched = true
+        }
       }
       if matched, start + 50 >= next {
         found()

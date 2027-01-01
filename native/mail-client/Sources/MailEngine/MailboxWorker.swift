@@ -601,11 +601,14 @@ public actor MailboxWorker {
     savedTexts.withLock { saved in saved.texts = saved.texts.filter { keeps($1) } }
   }
 
-  /// Returns false when they were forgotten after `forgotten` was read, and then keeps none.
+  /// Returns false when they were forgotten after `forgotten` was read, and then keeps none. A body
+  /// that another read could open stays.
   func keep(_ read: [String: BodyText], unlessForgottenSince forgotten: Int) -> Bool {
     savedTexts.withLock { saved in
       guard saved.forgotten == forgotten else { return false }
-      saved.texts.merge(read) { $1 }
+      saved.texts.merge(read) { known, new in
+        if case .read = known, case .unreadable = new { known } else { new }
+      }
       return true
     }
   }
