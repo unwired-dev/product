@@ -869,6 +869,11 @@ func outboxUndoIsHeardOnceAndEndsAtItsDeadline() async throws {
   #expect(window.entries == [late] && late.state == .waiting)
   #expect(!window.refusedUndo(late) && window.actions(late) == [.open])
   #expect(spoken.last == "Waiting to send your response.")
+  // The card says so before it reads the Outbox again.
+  let read = InvitationResponse(status: .pending(late), provider: .imap)
+  #expect(
+    read.notice(reader: reader, in: scene)?.detail
+      == "Waiting to send your Decline response from from@example.org.")
   await response.update(reader: reader, in: scene)
   guard case .pending(let shown) = response.status else { Issue.record("Not queued"); return }
   #expect(shown.state == .queued)
@@ -1003,6 +1008,14 @@ func checkAgainAnswersForItselfAndOnceAcrossWindows() async throws {
       "slow: Your Sent folder did not confirm this message. Check it on the mail server.",
     ])
   #expect(outgoing.status(entry) == unknown)
+
+  // The list can't be read after the check, which still answers.
+  await vault.server.beforeRequest { _ in
+    await MainActor.run { vault.profileFailure = .unavailable }
+    throw MailboxFailure.unavailable
+  }
+  await other.perform(.check, on: entry)
+  #expect(other.failed && spoken.count == 3 && spoken.last == "other: " + unknown)
 }
 
 @Test(.hangLimit) @MainActor

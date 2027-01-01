@@ -285,6 +285,12 @@ extension InboxConnection {
     return entry.state != .failed && entry.state != .unknown
   }
 
+  /// When Undo ends, or the distant past without one.
+  var undoEnds: Date {
+    guard case .pending(let entry) = status, entry.state == .waiting else { return .distantPast }
+    return Date(timeIntervalSince1970: entry.sendAt / 1000)
+  }
+
   /// The Outbox is handing the response over.
   var sending: Bool {
     guard failure == nil, case .pending(let entry) = status else { return false }
@@ -496,12 +502,12 @@ extension InboxConnection {
     return notice(
       event, summary: InvitationSummary(event, catalog: host.catalog), mailbox: mailbox.address,
       provider: mailbox.invitationProvider(host.catalog), reviewed: mailbox.reviewedProvider != nil,
-      undoRefused: host.outgoing?.undoRefused ?? [], catalog: host.catalog)
+      outbox: host.outbox, catalog: host.catalog)
   }
 
   func notice(
     _ event: MessageReader.Event, summary: InvitationSummary, mailbox: String, provider: String,
-    reviewed: Bool = false, undoRefused: Set<Draft.ID> = [], catalog: InterfaceCatalog
+    reviewed: Bool = false, outbox: OutboxProcessor? = nil, catalog: InterfaceCatalog
   ) -> InvitationNotice? {
     func text(_ key: String, _ values: [String: String] = [:]) -> String {
       catalog.text("invitation." + key, values: values)
@@ -573,10 +579,11 @@ extension InboxConnection {
       return .init(
         warning, .warning, text("unknown"),
         text("unknownDetail", ["provider": provider, "choice": label(answer.choice)]))
-    case .pending(let entry):
+    case .pending(let saved):
+      let entry = outbox?.shown(saved) ?? saved
       let choice = entry.invitation.map { label($0.choice) } ?? ""
       switch entry.state {
-      case .waiting where undoRefused.contains(entry.id):
+      case .waiting where outbox?.undoRefused.contains(entry.id) == true:
         return .init(
           warning, .warning, text("undoRefused"), text("undoRefusedDetail", ["choice": choice]))
       case .waiting:
@@ -695,7 +702,10 @@ struct InvitationCard: View {
           .strikethrough(summary.cancelled).accessibilityAddTraits(.isHeader)
         details(event, summary)
         colors.separator.frame(height: 1)
-        response(event, summary)
+        // Undo ends at its deadline, also before the Outbox is read again.
+        TimelineView(.explicit([.distantPast, response.undoEnds])) { _ in
+          response(event, summary)
+        }
       }
       .modifier(surface)
       .task(id: ObjectIdentifier(reader)) { await response.refresh(reader: reader, in: host) }
@@ -876,7 +886,8 @@ struct InvitationCard: View {
     row { Button(title("mailboxSettings")) { host.startSignIn(to: mailbox) } }
   }
 
-  @ViewBuilder private func pending(_ entry: OutboxEntry) -> some View {
+  @ViewBuilder private func pending(_ saved: OutboxEntry) -> some View {
+    let entry = host.outbox?.shown(saved) ?? saved
     switch entry.state {
     case .failed where entry.problem == .mailbox: EmptyView()
     case .failed where entry.problem == .authorization && host.showsSignIn(to: mailbox):

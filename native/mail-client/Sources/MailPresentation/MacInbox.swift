@@ -513,6 +513,9 @@
       guard let message = requested, let scope = destination.scope else { return nil }
       requested = nil
       if let row = listed.rows.first(where: { $0.id.message == message }) { return row.id }
+      // The lookup withdraws an unlisted message that is still open behind the Outbox. Closing it
+      // first keeps that from counting as newer navigation.
+      model.select(nil)
       let model = model, since = model.selections
       opening = Task { [weak self] in
         if await !model.reveal(message, thread: false, in: scope, since: since),

@@ -237,7 +237,9 @@ import SwiftUI
         await reload()
         if found == .confirmed {
           say(catalog.text("outbox.inSent", values: ["subject": title(entry)]))
-        } else if let left = entries.first(where: { $0.id == entry.id }) {
+        } else {
+          // The check answers also when the list can't be read or another window emptied it.
+          let left = entries.first { $0.id == entry.id } ?? entry
           say(left.state == .unknown && found == .inconclusive ? unconfirmed(left) : standing(left))
         }
       case .open:

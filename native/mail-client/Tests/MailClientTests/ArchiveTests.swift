@@ -1371,6 +1371,37 @@
     #expect(pinsWindow.model.snapshot?.rows.isEmpty == true)
   }
 
+  // The first invitation stays open behind the Outbox while the second is looked up.
+  @Test(.hangLimit) @MainActor func outboxOpensOneUnlistedInvitationAfterAnother() async throws {
+    let vault = DeliveryFixture()
+    let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let outgoing = Outgoing(
+      profile: "personal", outbox: vault.reopen(), catalog: InterfaceCatalog()
+    ) { _ in }
+    let window = try #require(
+      MacInbox(
+        profile: "personal",
+        connections: [InboxConnection(address: "from@example.org", worker: worker) {}],
+        outgoing: outgoing))
+    var missed = 0
+    window.openFailed = { missed += 1 }
+    window.choose(worker.scope)
+    let observing = Task { await window.observe() }
+    defer { observing.cancel() }
+    try await waitUntil { window.model.snapshot != nil }
+    let draft = Draft(connection: worker.scope.connection.id, from: "", updatedAt: 0)
+    let response = OutboxEntry(
+      id: draft.id, draft: draft, message: .init(segments: [], size: 0, threadId: nil),
+      sendAt: 0, epoch: "original", state: .failed)
+    for message in ["7.3.Filed", "9.3.Saved", "7.3.Filed"] {
+      window.openOutbox()
+      outgoing.openInvitation(response, message)
+      try await waitUntil { window.selectedID?.message == message }
+      #expect(outgoing.folder == nil && missed == 0)
+    }
+  }
+
   @Test func macPilotMoveAndUndoStayOnTheSelectedConnectionAcrossRelaunch() async throws {
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
