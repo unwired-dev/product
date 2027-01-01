@@ -1267,9 +1267,12 @@ extension PrivateInboxTests {
   _ = try await session.synchronize(.confirmBackup(String(recovery.suffix(4))), for: account)
   // A delivery in the background may be reading the Outbox, which refuses a command.
   func unrefused(_ command: () async throws -> SessionState) async throws -> SessionState {
-    while true {
+    let limit = ContinuousClock.now + .seconds(30)
+    while ContinuousClock.now < limit {
       do { return try await command() } catch SessionFailure.busy { await Task.yield() }
     }
+    Issue.record("The Outbox stayed busy")
+    throw SessionFailure.busy
   }
   func connect(_ name: String) async throws {
     let setup = IMAPSetup(
@@ -2150,7 +2153,8 @@ func aRemovalTriedAgainTellsThatAccessEnded(refusal: RegistrationError) async th
 }
 
 /// Another mailbox's server answers neither before the removal nor after it. The app then opens the
-/// mailboxes that stay from their saved access, which the next restoration must not take away.
+/// mailboxes that stay from their saved access, and the next restoration, which waits for that server
+/// again, keeps none of them from reading its mail for long.
 @Test(.timeLimit(.minutes(1))) @MainActor
 func theOtherMailboxesOpenWhileAServerDoesNotAnswer() async throws {
   let fixture = SyncFixture()
@@ -2167,11 +2171,20 @@ func theOtherMailboxesOpenWhileAServerDoesNotAnswer() async throws {
       directory: folder, service: service, protectedDataAvailable: { true }),
     imap: imap, smtp: ControlledSmtp())
   let (account, connections) = try await connected(["alex", "sam", "kim"], adapter, session)
+  session.verificationLimit = .milliseconds(200)
   var held = [CheckedContinuation<Void, Never>]()
-  imap.duringVerify = { await withCheckedContinuation { held.append($0) } }
+  imap.duringVerify = {
+    guard imap.requests().last?.1 == "sam-secret" else { return }
+    await withCheckedContinuation { held.append($0) }
+  }
   let launch = Task { try await session.restore() }
   while held.isEmpty { await Task.yield() }
-  let removed = connections[0]
+  func named(_ name: String) throws -> MailboxScope.Connection.ID {
+    try #require(
+      try connections.first { try adapter.mailboxAddress($0) == name + "@example.invalid" })
+  }
+  let removed = try named("alex"), healthy = try named("kim")
+  let others = Set(connections).subtracting([removed])
   let reviewed = try await session.unsent(removed, for: account)
   await session.interruptingProviders { _ = await launch.result }
   _ = try await session.removeMailbox(removed, discarding: reviewed, for: account)
@@ -2183,14 +2196,18 @@ func theOtherMailboxesOpenWhileAServerDoesNotAnswer() async throws {
         .id
     }
   }
-  #expect(try Set(opens()) == Set(connections.dropFirst()))
+  #expect(try Set(opens()) == others)
   let asked = held.count
   let next = Task { try await session.restore(resuming: true) }
   while held.count == asked { await Task.yield() }
-  #expect(try Set(opens()) == Set(connections.dropFirst()))
-  imap.duringVerify = nil
+  #expect(try Set(opens()) == others)
+  let mailbox = try adapter.mailbox(account: account, connection: healthy, profile: "default")
+  _ = try await mailbox.read()
+  #expect(held.count == asked + 1)
+  guard case .account(let current) = try await next.value else { throw SessionFailure.unavailable }
+  #expect(current.mailboxes.first { $0.id == healthy }?.access == .verified)
+  #expect(current.mailboxes.first { $0.id != healthy }?.access == .cached)
   for answer in held { answer.resume() }
-  _ = try await next.value
 }
 
 @MainActor private func syntheticLogin(_ name: String) -> IMAPLogin {

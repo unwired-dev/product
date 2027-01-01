@@ -165,7 +165,9 @@ This configuration adds Sign in with Apple entitlements. Each activation
 rechecks the saved session, including after unlocking. An activation during
 another command waits for it to finish. A mailbox's removal waits for an activation
 too, but [ends its provider requests](../outbox.md) as if offline. The other mailboxes
-then open from their saved access, before their providers are asked again. A command that
+then open from their saved access, before their providers are asked again. A mailbox that
+already opens and whose provider takes over ten seconds to confirm its access counts as
+offline until the next attempt, so that it does not hold up the others. A command that
 changes the mailboxes during an activation [starts it
 again](../../native/mail-client/Sources/MailEngine/Background/ForegroundActivation.swift)
 once the messages being sent have their answers, or after five seconds without them,

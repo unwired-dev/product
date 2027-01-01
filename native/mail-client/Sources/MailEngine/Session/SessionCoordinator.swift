@@ -31,6 +31,8 @@ extension IMAPLogin {
   private let waits: GmailWaits
   public let refusals = RefusedMail()
   private var outbox: OutboxProcessor?
+  /// How long a mailbox that already opens here may keep the others waiting for its server.
+  var verificationLimit = Duration.seconds(10)
 
   public init(_ vault: any SessionOperations, waits: GmailWaits = GmailWaits()) {
     self.vault = vault
@@ -214,6 +216,18 @@ extension IMAPLogin {
     return true
   }
 
+  // Verification holds the gate that opening any mailbox and removing a device need. One that takes
+  // too long counts as offline, so its mailbox stays open from saved mail until the next attempt.
+  private func verify(_ mailbox: SessionMailbox) async throws {
+    guard mailbox.access != .unverified else { return try await vault.verify(mailbox) }
+    let limit = Task { [vault, verificationLimit] in
+      do { try await Task.sleep(for: verificationLimit) } catch { return }
+      await vault.interruptingProviders {}
+    }
+    defer { limit.cancel() }
+    try await vault.verify(mailbox)
+  }
+
   private func verifyMailboxes(routed: MailboxScope.Connection.ID? = nil) async throws
     -> SessionState
   {
@@ -222,7 +236,7 @@ extension IMAPLogin {
     for mailbox in account.mailboxes {
       if try skips(mailbox, of: account, routed: routed) { continue }
       do {
-        try await vault.verify(mailbox)
+        try await verify(mailbox)
       } catch let failure as SessionFailure {
         switch failure {
         case .cancelled, .locked, .revoked, .deleted: throw failure
