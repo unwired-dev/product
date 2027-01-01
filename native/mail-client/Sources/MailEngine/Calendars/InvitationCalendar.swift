@@ -49,6 +49,9 @@ public actor InvitationCalendar {
   private let device: any DeviceCalendarOperations
   private let store: any InvitationEventStore
   private var last: Task<Place, any Error>?
+  /// The first names of events that were saved and not found since. Missing one is no proof that the
+  /// person deleted it.
+  private var unverified: Set<String> = []
 
   public init(_ device: any DeviceCalendarOperations, store: any InvitationEventStore) {
     self.device = device
@@ -178,6 +181,7 @@ public actor InvitationCalendar {
       }
     }
     guard let place = try? await device.find(event, meeting: nil)?.calendar else {
+      unverified.insert(event.local)
       throw Unverified()
     }
     return .added(to: place, event: event, meeting: nil, here: true)
@@ -225,7 +229,10 @@ public actor InvitationCalendar {
       let meeting = record.recurrence == nil ? invitation.recurrence : nil
       do {
         let place = try await device.find(record.event, meeting: meeting)
-        found[record.event] = place.map { .found($0) } ?? .gone
+        if place != nil { unverified.remove(record.event.local) }
+        found[record.event] =
+          place.map { .found($0) }
+          ?? (unverified.contains(record.event.local) ? .unknown : .gone)
       } catch { found[record.event] = .unknown }
     }
     return found

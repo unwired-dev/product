@@ -114,6 +114,8 @@ extension EnvironmentValues {
       guard access == .on, place == .nowhere else {
         return .place(access == .on ? place : .accessOff)
       }
+      // A newer version can have been answered since the card was read.
+      if try await host.outbox?.answeredNewer(reader) == true { return .older }
       let (calendars, preferred) = await calendar.calendars()
       guard let first = calendars.first(where: { $0.id == preferred }) ?? calendars.first else {
         return .failed(.noCalendar)
@@ -152,10 +154,9 @@ extension EnvironmentValues {
       } catch DeviceCalendarFailure.calendarUnavailable {
         return .unavailable(calendar: chosen.title)
       } catch is InvitationCalendar.Unverified {
-        // The card can neither claim the event nor say that nothing was added. Reading at once can
-        // miss the event again, so the next change or activation tells.
+        // The card can neither claim the event nor say that nothing was added.
         self.state = nil
-        self.changed = false
+        self.changed = true
         return nil
       } catch {
         self.refused = chosen

@@ -4155,10 +4155,18 @@ func aSavedEventThatALookupMissesIsNotCalledUnsaved() async throws {
   var spoken = [String]()
   let addition = InvitationAddition { spoken.append($0) }
   await addition.begin(reader, in: calendar, for: scene)
-  await device.answer([.absent, .absent])
+  await device.answer([.absent, .absent, .absent])
   await addition.add(reader, in: calendar, for: scene)
   #expect(spoken.isEmpty && addition.state == nil)
-  await device.answer([])
+  // Another window misses it too, and then its account is turned off.
+  let other = InvitationAddition { _ in }
+  await other.refresh(reader, in: calendar, for: scene)
+  #expect(other.state == nil)
+  let event = try #require(await device.events.first?.key)
+  await device.lose(event)
+  await other.begin(reader, in: calendar, for: scene)
+  #expect(other.choice == nil)
+  await device.find(event)
   await addition.refresh(reader, in: calendar, for: scene)
   #expect(addition.state == .place(try await calendar.place(of: reader)))
   #expect(addition.state != .place(.nowhere))
@@ -4438,6 +4446,10 @@ func anOlderInvitationIsNotAdded(answer: String) async throws {
   #expect(addition.state == (readable ? .older : .failed(.unfinished)))
   #expect(addition.choice == nil && !addition.busy)
   #expect(await device.events.isEmpty)
+  // A card that was read before the answer asks for no calendar.
+  let earlier = InvitationAddition { _ in }
+  await earlier.begin(reader, in: calendar, for: scene)
+  #expect(earlier.choice == nil && earlier.state == addition.state)
   // An answer that can no longer be read does not say that it is gone.
   await letters.takeBack(#""sequence":2,"zoned":true,"choice":"accepted","#)
   await addition.refresh(reader, in: calendar, for: scene)
