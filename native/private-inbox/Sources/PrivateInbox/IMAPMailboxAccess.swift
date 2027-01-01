@@ -24,13 +24,18 @@ import Foundation
   }
 
   public func validate() throws {
-    _ = try GmailMailboxAccess.Owner(
-      store, account: account, connection: connection, provider: .imap, matching: owner)
-    guard store.verifiedMailboxes.contains(connection) else {
-      throw PrivateInboxError.mailboxInvalidated
-    }
-    guard store.mailCache?.isProtectedDataAvailable() == true else {
-      throw PrivateInboxError.locked
+    do {
+      _ = try GmailMailboxAccess.Owner(
+        store, account: account, connection: connection, provider: .imap, matching: owner)
+      guard store.verifiedMailboxes.contains(connection) else {
+        throw PrivateInboxError.mailboxInvalidated
+      }
+      guard store.mailCache?.isProtectedDataAvailable() == true else {
+        throw PrivateInboxError.locked
+      }
+    } catch {
+      store.loseAccess(to: connection, after: error)
+      throw error
     }
   }
 

@@ -66,6 +66,7 @@ extension InboxMessage {
 /// Names the rows below it, between two rules.
 struct ListDivider: View {
   let title: String
+  var spoken: String?
   let colors: MailColors
   let compact: Bool
   let scale: CGFloat
@@ -75,6 +76,7 @@ struct ListDivider: View {
     HStack(spacing: 10) {
       colors.rule.frame(height: 1)
       Text(title).fixedSize().accessibilityAddTraits(.isHeader)
+        .accessibilityLabel(spoken ?? title)
       colors.rule.frame(height: 1)
     }
     .font(compact ? .footnote : text.subheadline)
@@ -1132,7 +1134,19 @@ struct MailWindow<Document: View, Settings: View>: View {
                   more: { Task { await model.searchMore() } },
                   retry: { Task { await model.searchAgain(connections) } }
                 ) {
-                  ForEach(snapshot.online) { messageRow($0, separator: true) }
+                  let below = snapshot.online.filter(\.belowServers)
+                  ForEach(snapshot.online.filter { !$0.belowServers }) {
+                    messageRow($0, separator: true, dated: true)
+                  }
+                  if !below.isEmpty {
+                    let title = catalog.text("search.saved")
+                    ResultsHeading(
+                      title: title,
+                      spoken: search.hasHeading
+                        ? nil : search.summary.map { catalog.rowLabel(title, adding: $0) },
+                      colors: colors, compact: compact, scale: scale, spaced: true)
+                    ForEach(below) { messageRow($0, separator: true, dated: true) }
+                  }
                 }
               }
               if !searching, !rows.isEmpty, let page = snapshot.nextPage {
@@ -1343,7 +1357,10 @@ struct MailWindow<Document: View, Settings: View>: View {
     return Text(text)
   }
 
-  private func messageRow(_ row: MailboxProjection.Row, separator: Bool) -> some View {
+  /// A `dated` row has no heading with its day above it.
+  private func messageRow(
+    _ row: MailboxProjection.Row, separator: Bool, dated: Bool = false
+  ) -> some View {
     let message = row.message
     var strongSender = model.loadedQuery == "" && (message.unread || compact)
     let selected = !compact && model.selection == row.id
@@ -1380,8 +1397,8 @@ struct MailWindow<Document: View, Settings: View>: View {
       let pinned = mobile?.pins.state(row) == true
     #else
       strongSender = message.unread
-      // Saved rows show the weekday below a heading with their date. A server's matches have none.
-      let stamp = row.found ? message.received.map { catalog.rowDate($0, now: .now) } : nil
+      // Saved rows show the weekday below a heading with their date.
+      let stamp = dated ? message.received.map { catalog.rowDate($0, now: .now) } : nil
       let time = stamp?.visible ?? message.listTime(catalog)
       if let stamp { label = catalog.rowLabel(label, adding: stamp.spoken) }
       let pinned = desktop?.isPinned(row) == true

@@ -169,7 +169,11 @@ Profile that owns the connection before anything is sent. The React Native bridg
 holds the gate throughout a message change. An IMAP message read takes only the
 store under the gate
 ([#3119](https://github.com/unwired-dev/product/issues/3119)). Revocation preflight runs when opening the cache and before each committed page,
-so the backend receives no per-message read activity. A positive device revocation
+so the backend receives no per-message read activity. In the Swift client the first list of a search
+and the check whether Undo applies read the cache without it, and the search's next read runs it.
+That client's reads and commits release the gate while the backend answers, so the first list does
+not wait for the preflight of an earlier search either
+([#4927](https://github.com/unwired-dev/product/issues/4927)). A positive device revocation
 purges before cache access or commit. Gmail reads perform local account,
 verification, address and generation checks without a backend query.
 Each read and commit carries the address and opaque native generation returned by

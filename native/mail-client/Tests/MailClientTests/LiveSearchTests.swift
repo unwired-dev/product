@@ -1,5 +1,6 @@
 import Foundation
 import MailDomain
+import MailScenarios
 import SwiftUI
 import Synchronization
 import Testing
@@ -65,14 +66,16 @@ private final class TypingPause: Sendable {
     try await waitUntil { model.snapshot != nil }
     let waiting = try SearchStatus(
       #require(model.snapshot), connections: mailbox, catalog: catalog)
-    #expect(waiting.searching && !waiting.noResults)
+    #expect(waiting.searching && !waiting.noResults && waiting.summary == nil)
     await reply.entered()
     #expect(model.snapshot?.online.isEmpty == true)
     reply.open()
     try await waitUntil { model.snapshot?.coverage.first?.server == .complete }
     let found = try #require(model.snapshot)
     #expect(found.rows.isEmpty && found.online.map(\.id.message) == ["2", "1"])
-    #expect(!SearchStatus(found, connections: mailbox, catalog: catalog).noResults)
+    let status = SearchStatus(found, connections: mailbox, catalog: catalog)
+    // Without a saved match above it, the servers' heading says how many there are.
+    #expect(!status.noResults && status.summary == "2 messages · a@example.org")
     #expect(!found.canTransfer(found.online[0]))
 
     model.select(found.online[0].id)
@@ -367,8 +370,9 @@ private final class TypingPause: Sendable {
   }
 
   // Gmail still finds it in All Mail, but it has left the place where the search found it.
-  @Test func aMatchArchivedBeforeHistoryDownloadsLeavesTheSearch() async throws {
-    let gmail = Gmail(count: 2)
+  @Test(arguments: [false, true])
+  func aMatchArchivedBeforeHistoryDownloadsLeavesTheSearch(saving: Bool) async throws {
+    let gmail = Gmail(count: 2, account: UUID().uuidString)
     await gmail.find(["1", "2"])
     let worker = await gmail.worker()
     try await worker.refresh(allowBackfill: { false })
@@ -385,6 +389,8 @@ private final class TypingPause: Sendable {
     let row = try #require(await snapshots.next()?.rows.first { $0.message.id == "1" })
     _ = try await worker.archive(row, in: inbox)
     try await waitUntil { model.snapshot?.pending == 1 }
+    // The window then lists the matches again in the same update.
+    if saving { await gmail.saveWhileListing() }
     try await worker.reconnect()
     await reply.entered()
     try await waitUntil {
@@ -664,7 +670,12 @@ private final class TypingPause: Sendable {
     let model = InboxModel(workers: [worker])
     let observing = Task { await model.observe(profile: "personal", query: "invoice") }
     defer { observing.cancel() }
-    try await waitUntil { model.snapshot?.online.count == 2 }
+    // A match that is opened while the saved bodies are still read keeps its place.
+    func lists(_ online: Int) -> Bool {
+      model.snapshot?.online.count == online
+        && model.snapshot?.coverage.first?.searchPending == false
+    }
+    try await waitUntil { lists(2) }
     let rows = try #require(model.snapshot?.online)
     model.select(rows[0].id)
     try await waitUntil { model.snapshot?.rows.map(\.id.message) == ["2"] }
@@ -677,7 +688,7 @@ private final class TypingPause: Sendable {
     observing.cancel()
     let again = Task { await model.observe(profile: "personal", query: "invoice ") }
     defer { again.cancel() }
-    try await waitUntil { model.loadedQuery == "invoice " && model.snapshot?.online.count == 1 }
+    try await waitUntil { model.loadedQuery == "invoice " && lists(1) }
     #expect(model.snapshot?.rows.map(\.id.message) == ["1"])
     await gmail.evictBody("1")
     model.select(try #require(model.snapshot?.online.first).id)
@@ -890,12 +901,1645 @@ private final class TypingPause: Sendable {
     let model = InboxModel(workers: [worker])
     let observing = Task { await model.observe(profile: "personal", query: "timetable") }
     defer { observing.cancel() }
-    try await waitUntil { model.snapshot?.online.count == 2 }
-    #expect(model.snapshot?.online.map(\.savedBody) == [false, true])
+    try await waitUntil { model.snapshot?.online.map(\.savedBody) == [false, true] }
     // Opening the other one saves its body without a mailbox commit.
     model.select(try #require(model.snapshot?.online.first).id)
     try await waitUntil { model.snapshot?.online.map(\.savedBody) == [true, true] }
     #expect(await gmail.searches == ["timetable", "timetable"])
+  }
+
+  // Reading the saved bodies of a large mailbox takes long (#4927). An account reads few bodies at
+  // once, so a test that holds one has its own account.
+  @Test func savedMailListsItsSubjectsBeforeAnyMailboxReadsBodies() async throws {
+    let reading = Gate()
+    defer { reading.open() }
+    var workers = [MailboxWorker]()
+    let account = UUID().uuidString
+    for (name, id) in [("a", "11"), ("b", "12")] {
+      let gmail = Gmail(count: 2, account: account)
+      await gmail.find([])
+      let worker = await gmail.worker()
+      try await worker.refresh()
+      await gmail.deliver(id, from: "\(name)@example.org", subject: "Timetable")
+      try await worker.refresh()
+      await gmail.saveBody("1", text: "The timetable is attached")
+      await gmail.beforeBody { try await reading.hold() }
+      workers.append(worker)
+    }
+    let mailboxes = workers.map { connection($0, "a@example.org") }
+    let model = InboxModel(workers: workers)
+    func search(_ query: String) -> Task<Void, Never> {
+      Task { await model.observe(profile: "personal", query: query) }
+    }
+    func status() throws -> SearchStatus {
+      SearchStatus(try #require(model.snapshot), connections: mailboxes, catalog: catalog)
+    }
+    let observing = search("timetable")
+    defer { observing.cancel() }
+    try await waitUntil { model.snapshot != nil }
+    #expect(Set(model.snapshot?.rows.map(\.id.message) ?? []) == ["11", "12"])
+    #expect(try status().searching)
+    reading.open()
+    try await waitUntil { model.snapshot?.rows.count == 4 }
+    try await waitUntil { try !status().searching }
+    #expect(model.snapshot?.rows.count { $0.savedBody == true } == 2)
+  }
+
+  // One mailbox can change before another has listed anything (#4927).
+  @Test func noMailboxReadsBodiesBeforeAllHaveListedTheirSubjects() async throws {
+    let account = UUID().uuidString
+    let first = Gmail(count: 2, account: account), second = Gmail(count: 2, account: account)
+    var workers = [MailboxWorker]()
+    let reading = Gate()
+    defer { reading.open() }
+    for gmail in [first, second] {
+      let worker = await gmail.worker()
+      try await worker.refresh()
+      await gmail.deliver("11", from: "a@example.org", subject: "Timetable")
+      try await worker.refresh()
+      await gmail.saveBody("1", text: "The timetable is attached")
+      await gmail.beforeBody { try await reading.hold() }
+      workers.append(worker)
+    }
+    let window = try SearchCoordinator(
+      account: first.scope.account, profile: "personal", workers: workers)
+    let pins = Set(try await window.savedMail(.inboxes).rows.map(\.pin))
+    // The window has opened both mailboxes. Without its first snapshot, it does not list the second.
+    var snapshots = await window.sources[second.scope]?.inbox.snapshots.makeAsyncIterator()
+    _ = try #require(await snapshots?.next())
+    let reads = Mutex(0)
+    await first.beforeRead { reads.withLock { $0 += 1 } }
+    // Asking which bodies are saved would show as a failure.
+    await first.failBodyLists(2)
+    var shown = [MailboxProjection]()
+    let observing = Task {
+      try await window.observe(
+        .pins, pins: { pins }, query: "timetable", openResult: { nil }
+      ) { snapshot, _ in shown.append(snapshot) }
+    }
+    defer { observing.cancel() }
+    try await waitUntil { reads.withLock { $0 } > 0 }
+    for _ in 0...1 { await window.settleActions(in: first.scope) }
+    #expect(shown.isEmpty)
+    await first.failBodyLists(0)
+    await window.recheckBodies(in: second.scope)
+    try await waitUntil { !shown.isEmpty }
+    #expect(shown.first?.rows.map(\.id.message) == ["11", "11"])
+    #expect(shown.first?.coverage.map(\.bodyFailure) == [false, false])
+    reading.open()
+    try await waitUntil { shown.last?.rows.count == 4 }
+    await window.close()
+  }
+
+  // Unwired's server can answer slowly whether this device was removed.
+  @Test func theSavedSubjectsWaitForNoDeviceCheck() async throws {
+    let account = UUID().uuidString
+    let mailboxes = (0..<3).map { _ in Gmail(count: 1, account: account) }
+    var workers = [MailboxWorker]()
+    for gmail in mailboxes {
+      let worker = await gmail.worker()
+      try await worker.refresh()
+      await gmail.deliver("11", from: "a@example.org", subject: "Timetable")
+      await gmail.deliver("12", from: "a@example.org", subject: "Newest")
+      try await worker.refresh()
+      await gmail.saveBody("1", text: "The timetable is attached")
+      workers.append(worker)
+    }
+    // The sidebar follows the third mailbox, and the window still offers Undo.
+    let undo = WindowUndo()
+    func window() throws -> SearchCoordinator {
+      try SearchCoordinator(
+        account: workers[0].scope.account, profile: "personal", workers: Array(workers[..<2]),
+        peers: [workers[2]], undo: undo)
+    }
+    let before = try window()
+    let inbox = try await before.project(.inboxes)
+    try await before.select([#require(inbox.rows.first { $0.id.message == "12" }).id])
+    #expect(try await before.apply(.archive).hasUndo)
+    await before.close()
+    let answer = Gate()
+    defer { answer.open() }
+    for gmail in mailboxes {
+      await gmail.beforeDeviceCheck { try? await answer.hold() }
+    }
+    let search = try window()
+    var shown = [(list: MailboxProjection, undo: Bool)]()
+    let observing = Task {
+      #expect(await undo.offered())
+      try await search.observe(
+        .inboxes, pins: { [] }, query: "timetable", observeOthers: true, openResult: { nil }
+      ) { shown.append(($0, $1)) }
+    }
+    defer { observing.cancel() }
+    try await waitUntil { !shown.isEmpty }
+    #expect(shown.first?.list.rows.map(\.id.message) == ["11", "11"])
+    #expect(shown.first?.undo == true)
+    // The search then asks, before it reads a body.
+    await answer.entered()
+    for gmail in mailboxes { #expect(await gmail.bodyBatches.isEmpty) }
+    answer.open()
+    try await waitUntil { shown.last?.list.rows.count == 4 }
+    await search.close()
+  }
+
+  // Listing a server's answer reads the bodies of its matches, so it waits for the saved subjects.
+  @Test func anEarlyAnswerDoesNotDelayTheSavedSubjects() async throws {
+    let account = UUID().uuidString
+    let mailboxes = [Gmail(count: 1, account: account), Gmail(count: 1, account: account)]
+    let reading = Gate()
+    defer { reading.open() }
+    var workers = [MailboxWorker]()
+    for gmail in mailboxes {
+      await gmail.find(["1"])
+      let worker = await gmail.worker()
+      try await worker.refresh()
+      await gmail.deliver("11", from: "a@example.org", subject: "Timetable")
+      try await worker.refresh()
+      await gmail.saveBody("1", text: "Nothing here")
+      await gmail.beforeBody { try await reading.hold() }
+      workers.append(worker)
+    }
+    let model = InboxModel(workers: workers)
+    let reads = Mutex([0, 0])
+    for (index, gmail) in mailboxes.enumerated() {
+      let other = mailboxes[1 - index].scope
+      await gmail.beforeRead { [weak model] in
+        // The mailbox that is asked last holds the window until the other one has its answer.
+        let last = reads.withLock {
+          $0[index] += 1
+          return $0[index] == 2 && $0[1 - index] >= 2
+        }
+        if last { try? await waitUntil { await model?.window?.replies[other] == 1 } }
+      }
+    }
+    let observing = Task { await model.observe(profile: "personal", query: "timetable") }
+    defer { observing.cancel() }
+    try await waitUntil { model.snapshot != nil }
+    #expect(model.snapshot?.rows.map(\.id.message) == ["11", "11"])
+    // Nor do the bodies of the answer's matches hold what else the search has to show.
+    await reading.entered()
+    await mailboxes[1].deliver("12", from: "a@example.org", subject: "Timetable")
+    try await workers[1].refresh(allowBackfill: { false })
+    try await waitUntil { model.snapshot?.rows.count == 3 }
+    reading.open()
+    try await waitUntil { model.snapshot?.online.map(\.id.message) == ["1", "1"] }
+  }
+
+  @Test func whatTheBodiesAddMovesNoListedMatch() async throws {
+    let gmail = Gmail(count: 2, account: UUID().uuidString)
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    for (id, subject) in [("11", "Timetable"), ("12", "Newer"), ("13", "Newest")] {
+      await gmail.deliver(id, from: "a@example.org", subject: subject)
+    }
+    try await worker.refresh()
+    await gmail.find(["12"])
+    for id in ["12", "13"] { await gmail.saveBody(id, text: "The timetable is attached") }
+    let reading = Gate()
+    defer { reading.open() }
+    await gmail.beforeBody { try await reading.hold() }
+    // The gate holds the search's read, not the check of the server's match.
+    await gmail.beforeSearchReply { await reading.entered() }
+    let model = InboxModel(workers: [worker])
+    let observing = Task { await model.observe(profile: "personal", query: "timetable") }
+    defer { observing.cancel() }
+    try await waitUntil { model.snapshot?.online.map(\.id.message) == ["12"] }
+    #expect(model.snapshot?.rows.map(\.id.message) == ["11"])
+    #expect(model.snapshot?.online.first?.found == true)
+    reading.open()
+    try await waitUntil { model.snapshot?.coverage.first?.searchPending == false }
+    #expect(model.snapshot?.rows.map(\.id.message) == ["11"])
+    #expect(await gmail.bodyBatches.joined().sorted() == ["12", "13"])
+    // The saved copy takes the place of the server's match, and the other one goes below it.
+    #expect(model.snapshot?.online.map(\.id.message) == ["12", "13"])
+    #expect(model.snapshot?.online.contains(where: \.found) == false)
+    // Only the one that the server found goes under From mail servers (ADR 0006).
+    #expect(model.snapshot?.online.map(\.belowServers) == [false, true])
+    // Both still count as saved mail in the list.
+    #expect(model.snapshot?.listedSaved.map(\.id.message) == ["11", "12", "13"])
+    #expect(model.unread == 3)
+    // So does one that arrives once all bodies are read.
+    await gmail.saveBody("14", text: "The timetable is attached")
+    await gmail.deliver("14", from: "a@example.org", subject: "Latest")
+    try await worker.refresh()
+    try await waitUntil { model.snapshot?.savedRows.contains { $0.id.message == "14" } == true }
+    #expect(model.snapshot?.rows.map(\.id.message) == ["11"])
+    #expect(model.snapshot?.online.map(\.id.message) == ["12", "13", "14"])
+    // Once the servers' matches are gone, the next one still goes below those.
+    await gmail.change(["12"], to: nil, event: "messagesDeleted")
+    try await worker.refresh()
+    try await waitUntil { model.snapshot?.online.isEmpty == true }
+    #expect(model.snapshot?.rows.map(\.id.message) == ["11", "13", "14"])
+    await gmail.saveBody("15", text: "The timetable is attached")
+    await gmail.deliver("15", from: "a@example.org", subject: "Last")
+    try await worker.refresh()
+    try await waitUntil { model.snapshot?.rows.count == 4 }
+    #expect(model.snapshot?.rows.map(\.id.message) == ["11", "13", "14", "15"])
+    // One whose body was evicted and then saved again goes below those too.
+    await gmail.evictBody("13")
+    await gmail.deliver("16", from: "a@example.org", subject: "Other")
+    try await worker.refresh()
+    try await waitUntil { model.snapshot?.rows.map(\.id.message) == ["11", "14", "15"] }
+    await gmail.saveBody("13", text: "The timetable is attached")
+    await gmail.deliver("17", from: "a@example.org", subject: "Other")
+    try await worker.refresh()
+    try await waitUntil { model.snapshot?.rows.count == 4 }
+    #expect(model.snapshot?.rows.map(\.id.message) == ["11", "14", "15", "13"])
+  }
+
+  // One mailbox can have read its bodies long before another.
+  @Test func aServerMatchThatIsOpenedStaysInPlaceUntilAllMailboxesAreRead() async throws {
+    let account = UUID().uuidString
+    let gmail = Gmail(count: 2, account: account), other = Gmail(count: 1, account: account)
+    await gmail.find(["1", "2"])
+    await other.find([])
+    let worker = await gmail.worker(), slow = await other.worker()
+    for worker in [worker, slow] { try await worker.refresh() }
+    await other.saveBody("1", text: "The timetable is attached")
+    let reading = Gate()
+    defer { reading.open() }
+    await other.beforeBody { try await reading.hold() }
+    let model = InboxModel(workers: [worker, slow])
+    let observing = Task { await model.observe(profile: "personal", query: "timetable") }
+    defer { observing.cancel() }
+    try await waitUntil { model.snapshot?.online.count == 2 }
+    await reading.entered()
+    let listed = model.snapshot?.online.map(\.id)
+    let opened = try #require(listed?.last)
+    await gmail.saveBody(opened.message, text: "The timetable is attached")
+    await worker.bodiesChanged(replacing: opened.message)
+    try await waitUntil {
+      model.snapshot?.savedRows.contains { $0.id == opened && !$0.found } == true
+    }
+    #expect(model.snapshot?.rows.isEmpty == true)
+    #expect(model.snapshot?.online.map(\.id) == listed)
+    reading.open()
+    try await waitUntil { model.snapshot?.coverage.contains(where: \.searchPending) == false }
+    #expect(model.snapshot?.online.prefix(2).map(\.id) == listed)
+  }
+
+  @Test func aServerMatchThatTheBodiesReplaceTakesCommands() async throws {
+    let account = UUID().uuidString
+    let gmail = Gmail(count: 1, account: account), other = Gmail(count: 1, account: account)
+    await gmail.find(["1"])
+    let worker = await gmail.worker(), peer = await other.worker()
+    for worker in [worker, peer] { try await worker.refresh() }
+    await gmail.saveBody("1", text: "The timetable is attached")
+    let reading = Gate()
+    defer { reading.open() }
+    await gmail.beforeBody { try await reading.hold() }
+    // The gate holds the search's read, not the check of the server's match.
+    await gmail.beforeSearchReply { await reading.entered() }
+    let window = try SearchCoordinator(
+      account: worker.scope.account, profile: "personal", workers: [worker], peers: [peer])
+    var shown: MailboxProjection?
+    let observing = Task {
+      try await window.observe(
+        .inboxes, pins: { [] }, query: "timetable", openResult: { nil }
+      ) { snapshot, _ in shown = snapshot }
+    }
+    defer { observing.cancel() }
+    try await waitUntil { shown?.online.first?.found == true }
+    reading.open()
+    try await waitUntil { shown?.online.first?.found == false }
+    try await window.select([#require(shown?.online.first).id])
+    #expect(await window.offers(.archive))
+    #expect(await !window.moveTargets().isEmpty)
+    await window.close()
+  }
+
+  // Years of history and bodies can take long to read (#4927).
+  @Test(arguments: ["timetable", "nowhere"])
+  func noMailboxWaitsForDownloadedHistoryOrBodies(query: String) async throws {
+    var workers = [MailboxWorker](), histories = [Gate](), bodies = [Gate]()
+    defer { for gate in histories + bodies { gate.open() } }
+    let account = UUID().uuidString
+    for _ in 1...2 {
+      let gmail = Gmail(count: 250, account: account)
+      await gmail.find([])
+      let worker = await gmail.worker()
+      try await worker.refresh()
+      while try await worker.backfillStep() {}
+      await gmail.deliver("300", from: "a@example.org", subject: "Timetable")
+      try await worker.refresh()
+      for id in 1...250 { await gmail.saveBody(String(id), text: "The timetable is attached") }
+      let reading = Gate()
+      await gmail.beforeBody { try await reading.hold() }
+      bodies.append(reading)
+      histories.append(await gmail.holdNextSegment())
+      workers.append(worker)
+    }
+    let mailboxes = workers.map { connection($0, "a@example.org") }
+    let model = InboxModel(workers: workers)
+    func status() throws -> SearchStatus {
+      SearchStatus(try #require(model.snapshot), connections: mailboxes, catalog: catalog)
+    }
+    let matches = query == "timetable"
+    let observing = Task { await model.observe(profile: "personal", query: query) }
+    defer { observing.cancel() }
+    try await waitUntil { model.snapshot != nil }
+    #expect(model.snapshot?.rows.map(\.id.message) == (matches ? ["300", "300"] : []))
+    #expect(try status().searching && !status().noResults)
+    for gate in histories { gate.open() }
+    for gate in bodies { await gate.entered() }
+    // The servers have found nothing, so only the bodies can still match.
+    try await waitUntil { model.snapshot?.coverage.allSatisfy { $0.server == .complete } == true }
+    #expect(model.snapshot?.rows.count == (matches ? 2 : 0))
+    #expect(try status().searching && !status().noResults)
+    for gate in bodies { gate.open() }
+    try await waitUntil { try !status().searching }
+    #expect(model.snapshot?.rows.count == (matches ? 502 : 0))
+    #expect(try status().noResults == !matches)
+  }
+
+  // Each list while the bodies are read would otherwise read years of history again (#4927).
+  @Test func aSearchReadsTheHistoryAndTheListOfSavedBodiesOnce() async throws {
+    let gmail = Gmail(count: 250, account: UUID().uuidString)
+    await gmail.find([])
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    while try await worker.backfillStep() {}
+    let inbox = try await worker.open(profile: "personal")
+    var before = await (segments: gmail.segmentReads, lists: gmail.bodyLists)
+    _ = try await worker.saved(
+      .inboxes, in: inbox, query: SavedQuery("invoice"), pins: [], bodies: .known)
+    let once = await gmail.segmentReads - before.segments
+    #expect(once > 0)
+    for id in 1...120 { await gmail.saveBody(String(id), text: "The invoice is attached") }
+    before = await (gmail.segmentReads, gmail.bodyLists)
+    let window = try SearchCoordinator(
+      account: worker.scope.account, profile: "personal", workers: [worker])
+    let second = Gate()
+    defer { second.open() }
+    await gmail.beforeBody(skipping: 10) { try await second.hold() }
+    var shown = [MailboxProjection]()
+    let observing = Task {
+      try await window.observe(
+        .inboxes, pins: { [] }, query: "invoice", openResult: { nil }
+      ) { snapshot, _ in shown.append(snapshot) }
+    }
+    defer { observing.cancel() }
+    // The first bodies that match are listed while the next ones are read.
+    await second.entered()
+    try await waitUntil { shown.last?.rows.count == 50 }
+    second.open()
+    try await waitUntil { shown.last?.coverage.first?.searchPending == false }
+    #expect(shown.last?.rows.count == 120)
+    #expect(await gmail.segmentReads == before.segments + once)
+    #expect(await gmail.bodyLists == before.lists + 1)
+    // Another saved body asks which are saved, but reads no history again.
+    await gmail.saveBody("121", text: "The invoice is attached")
+    await worker.bodiesChanged(replacing: "121")
+    try await waitUntil { shown.last?.rows.count == 121 }
+    #expect(await gmail.segmentReads == before.segments + once)
+    #expect(await gmail.bodyLists == before.lists + 2)
+    await window.close()
+  }
+
+  // A search that already knows the bodies of one mailbox can list them while another one still reads
+  // its history.
+  @Test func noHistoryPushesAMatchFromTheBodiesDown() async throws {
+    let account = UUID().uuidString
+    let first = Gmail(count: 1, account: account), second = Gmail(count: 250, account: account)
+    var workers = [MailboxWorker]()
+    for (gmail, count) in [(first, 1), (second, 250)] {
+      await gmail.find([])
+      for id in 1...count {
+        await gmail.deliver(String(id), from: "a@example.org", subject: "Invoice")
+      }
+      let worker = await gmail.worker()
+      try await worker.refresh()
+      while try await worker.backfillStep() {}
+      workers.append(worker)
+    }
+    await first.deliver("11", from: "a@example.org", subject: "Timetable")
+    try await workers[0].refresh()
+    await first.saveBody("11", text: "The invoice is attached")
+    try await workers[0].readTexts(["11"])
+    // After the first list, the second mailbox cannot be read until the first has been.
+    let progress = Mutex((listed: false, reads: 0))
+    await first.beforeRead { progress.withLock { if $0.listed { $0.reads += 1 } } }
+    await second.beforeRead { () throws(MailboxFailure) in
+      if progress.withLock({ $0.listed && $0.reads < 2 }) { throw .conflict }
+    }
+    let window = try SearchCoordinator(
+      account: first.scope.account, profile: "personal", workers: workers)
+    var shown = [MailboxProjection]()
+    let observing = Task {
+      try await window.observe(
+        .inboxes, pins: { [] }, query: "invoice", openResult: { nil }
+      ) { snapshot, _ in
+        shown.append(snapshot)
+        progress.withLock { $0.listed = true }
+      }
+    }
+    defer { observing.cancel() }
+    try await waitUntil { shown.last?.rows.last?.id.message == "11" }
+    #expect(shown.first?.rows.count == 201)
+    #expect(shown.allSatisfy { $0.rows.count == 252 || !$0.rows.contains(where: \.matchedBody) })
+    await window.close()
+  }
+
+  // A search replaced by the next letter can stop while it asks which bodies are saved.
+  @Test(arguments: [MailboxFailure.cancelled, .conflict])
+  func aSearchThatStopsForgetsNoBody(failure: MailboxFailure) async throws {
+    let gmail = Gmail(count: 2)
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    await gmail.saveBody("1", text: "The timetable is attached")
+    let inbox = try await worker.open(profile: "personal")
+    func find(_ query: String) async throws -> [String] {
+      try await worker.saved(.inboxes, in: inbox, query: SavedQuery(query), pins: [])
+        .rows.map(\.id.message)
+    }
+    #expect(try await find("timetable") == ["1"])
+    await gmail.failBodyLists(1, with: failure)
+    await #expect(throws: failure) { try await find("attached") }
+    // Swift's own cancellation reaches the worker too, when the search stops between two rows.
+    _ = await worker.unreadable(CancellationError())
+    #expect(try await find("attached") == ["1"])
+    #expect(await gmail.bodyBatches == [["1"]])
+  }
+
+  // iOS says that the device locks before any read can fail, and can suspend the app right after.
+  @Test func aLockedDeviceKeepsNoBodyText() async throws {
+    let account = UUID().uuidString
+    let gmail = Gmail(count: 2, account: account)
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    await gmail.saveBody("1", text: "The timetable is attached")
+    let inbox = try await worker.open(profile: "personal")
+    func search() async throws {
+      _ = try await worker.saved(
+        .inboxes, in: inbox, query: SavedQuery("timetable"), pins: [])
+      #expect(!worker.texts.isEmpty)
+    }
+    let vault = DeliveryFixture()
+    vault.accountID = account
+    let runtime = RefreshCoordinator(
+      outbox: vault.reopen(), workers: [worker], hold: { _ in false }, release: {},
+      route: { _ in nil }, reconcile: { _ in })
+    defer { runtime.retire() }
+    try await search()
+    runtime.lock()
+    #expect(worker.texts.isEmpty)
+    // A read that was running keeps nothing either.
+    let reading = Gate()
+    defer { reading.open() }
+    await gmail.beforeBody { try await reading.hold() }
+    await gmail.saveBody("2", text: "The timetable is attached")
+    let running = Task { try await worker.readTexts(["1"]) }
+    await reading.entered()
+    // Nor does one that waits for its turn.
+    let waiting = Task { try await worker.readTexts(["2"]) }
+    try await waitUntil { worker.textReads.waiting == 1 }
+    runtime.lock()
+    reading.open()
+    _ = try await running.value
+    _ = try await waiting.value
+    #expect(worker.texts.isEmpty)
+    // Nor one that has read a body and waits for the next. The batch fails, so it reads them one
+    // by one.
+    let second = Gate()
+    defer { second.open() }
+    await gmail.beforeBody {
+      await gmail.beforeBody { await gmail.beforeBody { try await second.hold() } }
+      throw MailboxFailure.unavailable
+    }
+    let partly = Task { try await worker.readTexts(["1", "2"]) }
+    await second.entered()
+    #expect(Array(worker.texts.keys) == ["1"])
+    runtime.lock()
+    #expect(worker.texts.isEmpty)
+    second.open()
+    _ = try await partly.value
+    #expect(worker.texts.isEmpty)
+    // Nor one whose bodies were read together, which wait for their turn in the worker.
+    let body = CachedBody(version: 2, id: "1", text: "Lisbon", html: nil, excluded: nil)
+    await worker.hold(["1": body], unlessForgottenSince: worker.textsForgotten)
+    runtime.lock()
+    #expect(await worker.takeBody("1") == nil)
+    // Another read finds the lock.
+    try await search()
+    await gmail.lock(true)
+    await #expect(throws: MailboxFailure.locked) { try await worker.historyPage(0, in: inbox) }
+    #expect(worker.texts.isEmpty)
+    await gmail.lock(false)
+    // Signing out or removing the mailbox retires its runtime.
+    try await search()
+    runtime.retire()
+    #expect(worker.texts.isEmpty)
+  }
+
+  @Test func aRemovedDeviceKeepsNoBodyText() async throws {
+    let gmail = Gmail(count: 2, account: UUID().uuidString)
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    await gmail.saveBody("1", text: "The timetable is attached")
+    let window = try SearchCoordinator(
+      account: worker.scope.account, profile: "personal", workers: [worker])
+    _ = try await window.project(.inboxes, query: "timetable")
+    #expect(!worker.texts.isEmpty)
+    await window.withdraw(worker.scope, after: .deviceRevoked)
+    #expect(worker.texts.isEmpty)
+  }
+
+  // The read says that this device was removed, but its search has ended.
+  @Test func aDroppedBodyReadStillClosesARemovedDevicesWindows() async throws {
+    let gmail = Gmail(count: 1, account: UUID().uuidString)
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    await gmail.saveBody("1", text: "The timetable is attached")
+    let reading = Gate()
+    defer { reading.open() }
+    await gmail.beforeBody {
+      try? await reading.hold()
+      throw MailboxFailure.deviceRevoked
+    }
+    let other = InboxModel(workers: [worker])
+    let watching = Task { await other.observe(profile: "personal") }
+    defer { watching.cancel() }
+    try await waitUntil { other.snapshot?.rows.isEmpty == false }
+    let model = InboxModel(workers: [worker])
+    let observing = Task { await model.observe(profile: "personal", query: "timetable") }
+    await reading.entered()
+    observing.cancel()
+    reading.open()
+    await observing.value
+    try await waitUntil { other.snapshot == nil }
+  }
+
+  // A commit lists the matches again while a body is still being read.
+  @Test func aFailedBodyListDoesNotEndARunningRead() async throws {
+    let gmail = Gmail(count: 2, account: UUID().uuidString)
+    await gmail.find([])
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    await gmail.saveBody("1", text: "The timetable is attached")
+    let reading = Gate()
+    defer { reading.open() }
+    await gmail.beforeBody { try await reading.hold() }
+    let window = try SearchCoordinator(
+      account: worker.scope.account, profile: "personal", workers: [worker])
+    var shown = [MailboxProjection]()
+    let observing = Task {
+      try await window.observe(
+        .inboxes, pins: { [] }, query: "timetable", openResult: { nil }
+      ) { snapshot, _ in shown.append(snapshot) }
+    }
+    defer { observing.cancel() }
+    await reading.entered()
+    try await waitUntil { shown.last?.coverage.first?.server == .complete }
+    await gmail.failBodyLists(2)
+    await window.recheckBodies(in: worker.scope)
+    try await waitUntil { shown.last?.coverage.first?.bodyFailure == true }
+    #expect(shown.allSatisfy { $0.coverage.first?.searchPending == true })
+    reading.open()
+    try await waitUntil { shown.last?.rows.map(\.id.message) == ["1"] }
+    try await waitUntil { shown.last?.coverage.first?.searchPending == false }
+    await window.close()
+  }
+
+  // Decrypting and parsing them again would delay every search (#4927).
+  @Test func theNextSearchReadsNoBodyAgainUntilTheMailboxLocks() async throws {
+    let gmail = Gmail(count: 60, account: UUID().uuidString)
+    await gmail.find([])
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    for id in 1...60 { await gmail.saveBody(String(id), text: "The timetable \(id)") }
+    let model = InboxModel(workers: [worker])
+    func search(_ query: String, finds count: Int) async throws {
+      let observing = Task { await model.observe(profile: "personal", query: query) }
+      defer { observing.cancel() }
+      try await waitUntil {
+        model.loadedQuery == query && model.snapshot?.coverage.first?.searchPending == false
+          && model.snapshot?.coverage.first?.server == .complete
+      }
+      // What the bodies add comes after a server's matches that are already listed.
+      let snapshot = try #require(model.snapshot)
+      #expect(snapshot.rows.count + snapshot.online.count == count)
+    }
+    try await search("timetable", finds: 60)
+    // Nor does listing a server's matches.
+    await gmail.find(["1", "2"])
+    try await search("timetable 60", finds: 3)
+    #expect(model.snapshot?.online.allSatisfy { $0.savedBody == true } == true)
+    let fives = Array(repeating: 5, count: 12)
+    #expect(await gmail.bodyBatches.map(\.count) == fives)
+    await gmail.find([])
+    // A new body is read alone.
+    await gmail.deliver("61", from: "a@example.org", subject: "New")
+    try await worker.refresh()
+    await gmail.saveBody("61", text: "The timetable 61")
+    try await search("timetable", finds: 61)
+    #expect(await gmail.bodyBatches.map(\.count) == fives + [1])
+    await gmail.lock(true)
+    _ = await worker.savedInbox()
+    #expect(worker.texts.isEmpty)
+    await gmail.lock(false)
+    try await search("the timetable", finds: 61)
+    #expect(await gmail.bodyBatches.map(\.count) == fives + [1] + fives + [1])
+  }
+
+  // Such a message can be only a file, which the reader opens without the server.
+  @Test func aSavedMessageWithoutTextIsReadOnceAndOpensOffline() async throws {
+    let gmail = Gmail(count: 2)
+    await gmail.find(["2"])
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    await gmail.deliver("11", from: "a@example.org", subject: "Timetable")
+    try await worker.refresh()
+    for id in ["2", "11"] { await gmail.saveBody(id, text: "") }
+    let model = InboxModel(workers: [worker])
+    for query in ["timetabl", "timetable"] {
+      let observing = Task { await model.observe(profile: "personal", query: query) }
+      defer { observing.cancel() }
+      try await waitUntil {
+        model.loadedQuery == query && model.snapshot?.coverage.first?.searchPending == false
+          && model.snapshot?.online.isEmpty == false
+      }
+      #expect(model.snapshot?.rows.map(\.savedBody) == [true])
+      #expect(model.snapshot?.online.map(\.savedBody) == [true])
+    }
+    #expect(await gmail.bodyBatches.joined().sorted() == ["11", "2"])
+  }
+
+  // Every change of the mailbox would read it again.
+  @Test func onlyTheNextSearchReadsAFailedBodyAgain() async throws {
+    let gmail = Gmail(count: 2, account: UUID().uuidString)
+    await gmail.find([])
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    await gmail.saveBody("1", text: "See the timetable")
+    await gmail.beforeBody {
+      await gmail.beforeBody { throw MailboxFailure.unavailable }
+      throw MailboxFailure.unavailable
+    }
+    let model = InboxModel(workers: [worker])
+    let observing = Task { await model.observe(profile: "personal", query: "timetable") }
+    defer { observing.cancel() }
+    try await waitUntil {
+      model.snapshot?.coverage.first?.bodyFailure == true
+        && model.snapshot?.coverage.first?.searchPending == false
+    }
+    await gmail.deliver("11", from: "a@example.org", subject: "Timetable")
+    try await worker.refresh()
+    try await waitUntil { model.snapshot?.rows.map(\.id.message) == ["11"] }
+    // Nor does reading another message.
+    await gmail.saveBody("2", text: "A timetable too")
+    await worker.bodiesChanged(replacing: "2")
+    try await waitUntil { model.snapshot?.rows.count == 2 }
+    #expect(model.snapshot?.rows.map(\.id.message) == ["11", "2"])
+    #expect(model.snapshot?.coverage.first?.bodyFailure == true)
+    #expect(await gmail.bodyBatches == [["1"], ["1"], ["2"]])
+    observing.cancel()
+    let next = Task { await model.observe(profile: "personal", query: "the timetable") }
+    defer { next.cancel() }
+    try await waitUntil { model.snapshot?.rows.map(\.id.message) == ["1"] }
+    #expect(model.snapshot?.coverage.first?.bodyFailure == false)
+  }
+
+  // Two windows can search one mailbox at once.
+  @Test func overlappingReadsDecryptNoBodyTwice() async throws {
+    let gmail = Gmail(count: 60)
+    let worker = await gmail.worker()
+    let ids = (1...60).map(String.init)
+    for id in ids { await gmail.saveBody(id, text: "The timetable \(id)") }
+    let first = Gate()
+    defer { first.open() }
+    await gmail.beforeBody { try await first.hold() }
+    let reading = Task { try await worker.readTexts(ids) }
+    await first.entered()
+    let listing = Task { try await worker.readTexts(["1", "60"]) }
+    try await waitUntil { worker.textReads.waiting == 1 }
+    first.open()
+    _ = try await reading.value
+    _ = try await listing.value
+    #expect(await gmail.bodyBatches.joined().sorted() == ids.sorted())
+    #expect(worker.texts.count == 60)
+  }
+
+  // The mailbox can be read again before the search learns of it.
+  @Test func aMailboxThatLocksWhileItsBodiesAreReadIsSearchedAgain() async throws {
+    let gmail = Gmail(count: 2)
+    await gmail.find([])
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    await gmail.saveBody("1", text: "The timetable is attached")
+    await gmail.beforeBody { throw MailboxFailure.locked }
+    let window = try SearchCoordinator(
+      account: worker.scope.account, profile: "personal", workers: [worker])
+    var shown = [MailboxProjection]()
+    let observing = Task {
+      try await window.observe(
+        .inboxes, pins: { [] }, query: "timetable", openResult: { nil }
+      ) { snapshot, _ in shown.append(snapshot) }
+    }
+    defer { observing.cancel() }
+    try await waitUntil { shown.last?.rows.map(\.id.message) == ["1"] }
+    #expect(shown.contains { $0.coverage.first?.failure == .locked })
+    #expect(
+      shown.allSatisfy {
+        !$0.rows.isEmpty || $0.coverage.first?.failure == .locked
+          || $0.coverage.first?.searchPending == true
+      })
+    await window.close()
+  }
+
+  // Without the list of the saved bodies, a search finds them by reading every one.
+  @Test(arguments: [1, 2]) func aFailedBodyListHidesNoMatch(failures: Int) async throws {
+    let gmail = Gmail(count: 2)
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    await gmail.saveBody("1", text: "The timetable is attached")
+    let inbox = try await worker.open(profile: "personal")
+    await gmail.failBodyLists(failures)
+    let found = try await worker.saved(
+      .inboxes, in: inbox, query: SavedQuery("timetable"), pins: [])
+    let coverage = try #require(found.coverage.first)
+    #expect(found.rows.map(\.id.message) == ["1"])
+    #expect(await gmail.bodyBatches.map(\.count) == [failures])
+    #expect(coverage.checkedBodies == (failures == 1 ? 2 : 0))
+    #expect(coverage.bodyFailure == (failures == 2))
+  }
+
+  @Test func aFailedBodyListHidesNoSavedServerMatch() async throws {
+    let gmail = Gmail(count: 2, account: UUID().uuidString)
+    await gmail.find(["1", "2"])
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    await gmail.saveBody("2", text: "Attached")
+    let reply = Gate()
+    defer { reply.open() }
+    await gmail.beforeSearchReply { try? await reply.hold() }
+    let model = InboxModel(workers: [worker])
+    let observing = Task { await model.observe(profile: "personal", query: "invoice") }
+    defer { observing.cancel() }
+    await reply.entered()
+    try await waitUntil { model.snapshot?.coverage.first?.searchPending == false }
+    await gmail.failBodyLists(2)
+    reply.open()
+    try await waitUntil {
+      model.snapshot?.coverage.first?.server == .complete
+        && model.snapshot?.coverage.first?.searchPending == false
+    }
+    let saved = model.snapshot?.online.map { [$0.message.id: $0.savedBody] }
+    #expect(Set(saved ?? []) == [["1": false], ["2": true]])
+    // Another window can show what is known, so it is neither forgotten nor read again.
+    #expect(await gmail.bodyBatches == [["2"], ["1"]])
+  }
+
+  enum OtherWindow: CaseIterable { case failedList, removedFolder, failedServer, closed }
+  // Two windows can search one mailbox. What fails in one ends no read of the other, for saved mail
+  // and for a server's match. Without the list of the saved bodies, one trusts no text that the
+  // other reads, which then reads it again.
+  @Test(arguments: [false, true], OtherWindow.allCases)
+  func aFailureInAnotherWindowHidesNoMatch(server: Bool, failure: OtherWindow) async throws {
+    let gmail = Gmail(count: 2, account: UUID().uuidString)
+    await gmail.find(["1"])
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    await gmail.saveBody("1", text: "The timetable is attached")
+    let inbox = try await worker.open(profile: "personal")
+    let found = try await worker.find("timetable", in: inbox)
+    let batch = Gate()
+    defer { batch.open() }
+    await gmail.afterBodies { try? await batch.hold() }
+    let reading = Task {
+      if server { return try await worker.list(found, in: inbox).bodies }
+      let rows = try await worker.saved(
+        .inboxes, in: inbox, query: SavedQuery("timetable"), pins: []
+      ).rows
+      return Dictionary(uniqueKeysWithValues: rows.map { ($0.id.message, $0.savedBody == true) })
+    }
+    await batch.entered()
+    let window = try SearchCoordinator(
+      account: gmail.scope.account, profile: "personal", workers: [worker])
+    switch failure {
+    case .failedList:
+      await gmail.failBodyLists(2)
+      let found = try await window.project(.inboxes, query: "from:nobody timetable")
+      #expect(found.coverage.first?.bodyFailure == true)
+    case .removedFolder:
+      let found = try await window.project(
+        .folder(connection: gmail.scope.connection.id, name: "removed"), query: "timetable")
+      #expect(found.coverage.first?.failure == .invalidated)
+    case .failedServer:
+      await gmail.failSearch(.invalidated)
+      let found = try await window.project(
+        .inboxes, query: "from:nobody timetable", online: true)
+      #expect(found.coverage.first?.failure == .invalidated)
+    case .closed:
+      let closed = try await worker.open(profile: "personal")
+      await worker.close(closed)
+      await #expect(throws: MailboxFailure.invalidated) {
+        try await worker.historyPage(0, in: closed)
+      }
+    }
+    await window.close()
+    batch.open()
+    #expect(try await reading.value == ["1": true])
+  }
+
+  @Test func aSearchForgetsABodyThatTheCacheNoLongerHolds() async throws {
+    let gmail = Gmail(count: 2, account: UUID().uuidString)
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    await gmail.saveBody("1", text: "The timetable is attached")
+    let inbox = try await worker.open(profile: "personal")
+    func found() async throws -> [String] {
+      try await worker.saved(.inboxes, in: inbox, query: SavedQuery("timetable"), pins: [])
+        .rows.map(\.id.message)
+    }
+    #expect(try await found() == ["1"])
+    await gmail.evictBody("1")
+    // A search that leaves out the message forgets its text too.
+    _ = try await worker.saved(
+      .inboxes, in: inbox, query: SavedQuery("from:nobody timetable"), pins: [])
+    #expect(worker.texts.isEmpty)
+    #expect(try await found() == [])
+    // Without the list of saved bodies, a search trusts no text that an earlier one read.
+    await gmail.saveBody("1", text: "The timetable is attached")
+    #expect(try await found() == ["1"])
+    await gmail.evictBody("1")
+    await gmail.failBodyLists(2)
+    #expect(try await found() == [])
+  }
+
+  enum Recheck: CaseIterable { case reader, commit, clearing, otherMailbox }
+  // The list of what is left can fail.
+  @Test(arguments: [0, 2], Recheck.allCases)
+  func aRecheckForgetsABodyThatIsGone(failures: Int, after change: Recheck) async throws {
+    let gmail = Gmail(count: 2, account: UUID().uuidString)
+    await gmail.find([])
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    await gmail.saveBody("1", text: "The timetable is attached")
+    let window = try SearchCoordinator(
+      account: worker.scope.account, profile: "personal", workers: [worker])
+    var shown = [MailboxProjection]()
+    let observing = Task {
+      try await window.observe(
+        .inboxes, pins: { [] }, query: "timetable", openResult: { nil }
+      ) { snapshot, _ in shown.append(snapshot) }
+    }
+    defer { observing.cancel() }
+    try await waitUntil { shown.last?.rows.map(\.id.message) == ["1"] }
+    await gmail.evictBody("1")
+    await gmail.failBodyLists(failures)
+    switch change {
+    case .reader: await window.recheckBodies(in: worker.scope)
+    case .commit:
+      await gmail.deliver("3", from: "a@example.org", subject: "Lisbon")
+      try await worker.refresh(allowBackfill: { false })
+    case .clearing: await worker.downloadsCleared()
+    case .otherMailbox:
+      // All mailboxes share one limit.
+      let other = await Gmail(count: 1, account: worker.scope.account.id).worker()
+      await other.bodiesChanged(replacing: "1")
+    }
+    try await waitUntil { shown.last?.rows.isEmpty == true }
+    #expect(!worker.texts.values.contains { if case .read = $0 { true } else { false } })
+    await window.close()
+  }
+
+  // A list without it would close its reader.
+  @Test(arguments: [false, true], [0, 2])
+  func aMatchStaysListedWhileItsBodyIsReadAgain(resaved: Bool, failures: Int) async throws {
+    let gmail = Gmail(count: 2, account: UUID().uuidString)
+    await gmail.find([])
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    await gmail.saveBody("1", text: "The timetable is attached")
+    let window = try SearchCoordinator(
+      account: worker.scope.account, profile: "personal", workers: [worker])
+    var shown = [MailboxProjection]()
+    let observing = Task {
+      try await window.observe(
+        .inboxes, pins: { [] }, query: "timetable", openResult: { nil }
+      ) { snapshot, _ in shown.append(snapshot) }
+    }
+    defer { observing.cancel() }
+    try await waitUntil {
+      shown.last?.rows.count == 1 && shown.last?.coverage.first?.searchPending == false
+        && shown.last?.coverage.first?.server == .complete
+    }
+    let before = shown.count
+    await gmail.failBodyLists(failures)
+    if resaved {
+      await worker.bodiesChanged(replacing: "1")
+    } else {
+      await window.recheckBodies(in: worker.scope)
+    }
+    try await waitUntil {
+      shown.count > before && shown.last?.coverage.first?.searchPending == false
+    }
+    #expect(shown[before...].allSatisfy { $0.rows.map(\.id.message) == ["1"] })
+    #expect(
+      shown[before...].contains { $0.coverage.first?.bodyFailure == true } == (failures > 0))
+    await window.close()
+  }
+
+  // So does one whose body is saved again before the search has read all bodies.
+  @Test func aSearchThatStillReadsBodiesKeepsAListedMatch() async throws {
+    let gmail = Gmail(count: 2, account: UUID().uuidString)
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    for id in ["1", "2"] { await gmail.saveBody(id, text: "The timetable is attached") }
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.readTexts(["1"])
+    func list(after previous: MailboxProjection?) async throws -> MailboxProjection {
+      try await worker.saved(
+        .inboxes, in: inbox, query: SavedQuery("timetable"), pins: [], previous: previous,
+        bodies: .known)
+    }
+    let first = try await list(after: nil)
+    #expect(first.rows.map(\.id.message) == ["1"] && first.unreadBodies == ["2"])
+    await worker.bodiesChanged(replacing: "1")
+    // Another search that cannot list the saved bodies trusts no text, also not this one's.
+    let batch = Gate()
+    defer { batch.open() }
+    await gmail.afterBodies { try? await batch.hold() }
+    let listing = Task { try await list(after: first) }
+    await batch.entered()
+    await gmail.failBodyLists(2)
+    #expect(try await list(after: nil).coverage.first?.bodyFailure == true)
+    batch.open()
+    let next = try await listing.value
+    #expect(next.rows.map(\.id.message) == ["1"] && next.unreadBodies == ["2"])
+  }
+
+  // Another window can fail to read it, and a list that follows reads it again.
+  @Test func aFailedReadInAnotherWindowKeepsAListedMatch() async throws {
+    let gmail = Gmail(count: 1, account: UUID().uuidString)
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    await gmail.saveBody("1", text: "The timetable is attached")
+    let inbox = try await worker.open(profile: "personal")
+    func list(after previous: MailboxProjection?) async throws -> [MailboxProjection.Row] {
+      try await worker.saved(
+        .inboxes, in: inbox, query: SavedQuery("timetable"), pins: [], previous: previous
+      ).rows
+    }
+    let first = try await worker.saved(
+      .inboxes, in: inbox, query: SavedQuery("timetable"), pins: [])
+    #expect(first.rows.map(\.id.message) == ["1"])
+    await gmail.failBodyLists(2)
+    await gmail.beforeBody {
+      await gmail.beforeBody { throw MailboxFailure.unavailable }
+      throw MailboxFailure.unavailable
+    }
+    #expect(try await list(after: nil).isEmpty)
+    #expect(try await list(after: first).map(\.id.message) == ["1"])
+  }
+
+  // Or while the list waits for its turn to read it.
+  @Test func aFailedReadInAnOverlappingWindowKeepsAListedMatch() async throws {
+    let (gmail, worker, list) = try await listedMatch()
+    let first = try await list(nil)
+    #expect(first.rows.map(\.id.message) == ["1"])
+    await worker.bodiesChanged(replacing: "1")
+    let batch = Gate()
+    defer { batch.open() }
+    await gmail.beforeBody {
+      try? await batch.hold()
+      await gmail.beforeBody { throw MailboxFailure.unavailable }
+      throw MailboxFailure.unavailable
+    }
+    let other = Task { try await list(nil) }
+    await batch.entered()
+    let listing = Task { try await list(first) }
+    try await waitUntil { worker.textReads.waiting == 1 }
+    batch.open()
+    #expect(try await other.value.rows.isEmpty)
+    #expect(try await listing.value.rows.map(\.id.message) == ["1"])
+  }
+
+  // A new search has listed nothing yet, and another one fails to read the match first.
+  @Test func aFailedReadInAnotherWindowHidesNoMatchOfANewSearch() async throws {
+    let (gmail, worker, _) = try await listedMatch()
+    let inbox = try await worker.open(profile: "personal")
+    func list(_ bodies: MailboxWorker.BodySearch, after previous: MailboxProjection?) async throws
+      -> MailboxProjection
+    {
+      try await worker.saved(
+        .inboxes, in: inbox, query: SavedQuery("timetable"), pins: [], previous: previous,
+        bodies: bodies)
+    }
+    func failRead() async {
+      await gmail.beforeBody {
+        await gmail.beforeBody { throw MailboxFailure.unavailable }
+        throw MailboxFailure.unavailable
+      }
+    }
+    let first = try await list(.none, after: nil)
+    await failRead()
+    #expect(try await worker.readTexts(["1"]) == ["1"])
+    let next = try await list(.known, after: first)
+    #expect(next.unreadBodies == ["1"] && next.coverage.first?.searchPending == true)
+    #expect(next.coverage.first?.bodyFailure == false)
+    // It tries once itself.
+    await failRead()
+    let failed = try await list(.all, after: next)
+    #expect(failed.rows.isEmpty && failed.coverage.first?.bodyFailure == true)
+    let reads = await gmail.bodyBatches.count
+    #expect(try await list(.all, after: failed).unreadBodies == [])
+    #expect(await gmail.bodyBatches.count == reads)
+  }
+
+  // The other read fails while the new search waits for its turn.
+  @Test func aFailedReadAheadOfANewSearchHidesNoMatch() async throws {
+    let (gmail, worker, _) = try await listedMatch()
+    await gmail.find([])
+    let batch = Gate()
+    defer { batch.open() }
+    await gmail.beforeBody {
+      try? await batch.hold()
+      await gmail.beforeBody { throw MailboxFailure.unavailable }
+      throw MailboxFailure.unavailable
+    }
+    let other = Task { try await worker.readTexts(["1"]) }
+    await batch.entered()
+    let model = InboxModel(workers: [worker])
+    let observing = Task { await model.observe(profile: "personal", query: "timetable") }
+    defer { observing.cancel() }
+    try await waitUntil { worker.textReads.waiting == 1 }
+    batch.open()
+    #expect(try await other.value == ["1"])
+    try await waitUntil { model.snapshot?.rows.map(\.id.message) == ["1"] }
+    #expect(model.snapshot?.coverage.first?.bodyFailure == false)
+  }
+
+  // The mailbox can be read again before the list learns of it.
+  @Test func aReaderThatFindsTheMailboxLockedKeepsAMatchListedElsewhere() async throws {
+    let (gmail, worker, list) = try await listedMatch()
+    let first = try await list(nil)
+    let window = try SearchCoordinator(
+      account: gmail.scope.account, profile: "personal", workers: [worker])
+    let row = try #require(try await window.project(.inboxes, query: "timetable").rows.first)
+    await worker.bodiesChanged(replacing: "1")
+    let batch = Gate()
+    defer { batch.open() }
+    await gmail.afterBodies { try? await batch.hold() }
+    let listing = Task { try await list(first) }
+    await batch.entered()
+    await gmail.lock(true)
+    await #expect(throws: MailboxFailure.locked) { try await window.reader(row.id) }
+    await gmail.lock(false)
+    batch.open()
+    #expect(try await listing.value.rows.map(\.id.message) == ["1"])
+    await window.close()
+  }
+
+  private func listedMatch() async throws -> (
+    Gmail, MailboxWorker, @Sendable (MailboxProjection?) async throws -> MailboxProjection
+  ) {
+    let gmail = Gmail(count: 1, account: UUID().uuidString)
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    await gmail.saveBody("1", text: "The timetable is attached")
+    let inbox = try await worker.open(profile: "personal")
+    return (
+      gmail, worker,
+      { previous in
+        try await worker.saved(
+          .inboxes, in: inbox, query: SavedQuery("timetable"), pins: [], previous: previous)
+      }
+    )
+  }
+
+  // Any operation of the mailbox can find it, also one that this worker did not ask for.
+  @Test func aMailboxThatLosesAccessForgetsTheTexts() async throws {
+    let gmail = Gmail(count: 2, account: UUID().uuidString)
+    let worker = await gmail.worker()
+    let text = MailboxWorker.BodyText.read("timetable", final: true, opens: true)
+    let body = CachedBody(version: 2, id: "2", text: "Lisbon", html: nil, excluded: nil)
+    let before = worker.textsForgotten
+    #expect(await worker.keep(["1": text], unlessForgottenSince: before))
+    await worker.hold(["2": body], unlessForgottenSince: before)
+    gmail.loseAccess()
+    #expect(worker.texts.isEmpty)
+    #expect(await worker.takeBody("2") == nil)
+    // Nor does a read that began before keep its text.
+    #expect(await !worker.keep(["1": text], unlessForgottenSince: before))
+  }
+
+  // Bodies read ahead are announced together at the end, and a failed save is not announced, but
+  // both can have evicted a body of any mailbox.
+  @Test(arguments: [false, true], [0, 2])
+  func theNextListForgetsABodyThatAQuietSaveEvicted(fails: Bool, failures: Int) async throws {
+    let account = UUID().uuidString
+    let gmail = Gmail(count: 2, account: account), other = Gmail(count: 1, account: account)
+    for mailbox in [gmail, other] { await mailbox.find([]) }
+    let worker = await gmail.worker(), saving = await other.worker()
+    for worker in [worker, saving] { try await worker.refresh() }
+    await gmail.saveBody("1", text: "The timetable is attached")
+    let window = try SearchCoordinator(
+      account: worker.scope.account, profile: "personal", workers: [worker, saving])
+    var shown = [MailboxProjection]()
+    let observing = Task {
+      try await window.observe(
+        .inboxes, pins: { [] }, query: "timetable", openResult: { nil }
+      ) { snapshot, _ in shown.append(snapshot) }
+    }
+    defer { observing.cancel() }
+    try await waitUntil {
+      shown.last?.rows.map(\.id.message) == ["1"]
+        && shown.last?.coverage.allSatisfy { !$0.searchPending && $0.server == .complete } == true
+    }
+    await other.fillCache(fails)
+    let told = Mutex([String]())
+    let admission = BodyAdmission(
+      revision: try await other.read().revision, inbox: [], selected: 0, now: 0,
+      changed: { id in told.withLock { $0.append(id) } })
+    let body = CachedBody(version: 2, id: "1", text: "Lisbon", html: nil, excluded: nil)
+    await gmail.evictBody("1")
+    await gmail.failBodyLists(failures)
+    let saved = try? await admission.save(body, ahead: true, in: other)
+    #expect((saved == nil) == fails)
+    #expect(told.withLock(\.self) == ["1"])
+    // Only the mailbox that saved it publishes anything.
+    await saving.publishPreviews()
+    try await waitUntil { shown.last?.rows.isEmpty == true }
+    #expect(!worker.texts.values.contains { if case .read = $0 { true } else { false } })
+    await window.close()
+  }
+
+  // The app can stop right after the save, long before the next pass reads ahead.
+  @Test func aStoppedPassStillForgetsABodyThatItEvicted() async throws {
+    let account = UUID().uuidString
+    let gmail = Gmail(count: 2, account: account)
+    await gmail.find([])
+    // Only recent mail is read ahead.
+    let worker = MailboxWorker(
+      mailbox: gmail, profile: "personal", now: { 1_797_328_800_000 })
+    try await worker.refresh()
+    await gmail.saveBody("1", text: "The timetable is attached")
+    let window = try SearchCoordinator(
+      account: worker.scope.account, profile: "personal", workers: [worker])
+    var shown = [MailboxProjection]()
+    let observing = Task {
+      try await window.observe(
+        .inboxes, pins: { [] }, query: "timetable", openResult: { nil }
+      ) { snapshot, _ in shown.append(snapshot) }
+    }
+    defer { observing.cancel() }
+    try await waitUntil {
+      shown.last?.rows.count == 1 && shown.last?.coverage.first?.searchPending == false
+        && shown.last?.coverage.first?.server == .complete
+    }
+    let vault = DeliveryFixture()
+    vault.accountID = account
+    let runtime = RefreshCoordinator(
+      outbox: vault.reopen(), workers: [worker], hold: { _ in false }, release: {},
+      route: { _ in nil }, reconcile: { _ in })
+    defer { runtime.retire() }
+    await gmail.afterCache {
+      await gmail.evictBody("1")
+      await runtime.suspend()
+    }
+    let reading = await gmail.holdBody("2")
+    defer { reading.open() }
+    runtime.observe()
+    await reading.entered()
+    // The fixed sleep only lets the window list what the pass published before the save.
+    try await Task.sleep(for: .milliseconds(100))
+    reading.open()
+    try await waitUntil { shown.last?.rows.isEmpty == true }
+    #expect(await gmail.prefetched == ["2"])
+    if case .read = worker.texts["1"] { Issue.record("The text of the evicted body stayed") }
+    await window.close()
+  }
+
+  // Without the list of the saved bodies, a search reads all of them, and finds those that are not
+  // there. That starts no other list, which would fail too.
+  @Test func aSearchThatCannotListTheSavedBodiesEnds() async throws {
+    let gmail = Gmail(count: 60, account: UUID().uuidString)
+    await gmail.find([])
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    await gmail.saveBody("1", text: "The timetable is attached")
+    await gmail.failBodyLists(.max)
+    let window = try SearchCoordinator(
+      account: worker.scope.account, profile: "personal", workers: [worker])
+    var shown = [MailboxProjection]()
+    let observing = Task {
+      try await window.observe(
+        .inboxes, pins: { [] }, query: "timetable", openResult: { nil }
+      ) { snapshot, _ in shown.append(snapshot) }
+    }
+    defer { observing.cancel() }
+    try await waitUntil {
+      shown.last?.rows.map(\.id.message) == ["1"]
+        && shown.last?.coverage.first?.searchPending == false
+    }
+    // The fixed sleep gives another list the time to start.
+    try await Task.sleep(for: .milliseconds(200))
+    let read = await gmail.bodyBatches.flatMap(\.self)
+    #expect(read.count == Set(read).count)
+    #expect(shown.last?.coverage.first?.searchPending == false)
+    await window.close()
+  }
+
+  enum Finder: CaseIterable { case reader, readerAfterFailedList, otherWindow, cancelledWindow }
+  // The read for a reader removes a saved body that is damaged. Another window that could not list
+  // the saved bodies has then forgotten the text, or finds itself that the body is gone.
+  @Test(arguments: Finder.allCases)
+  func aReadThatFindsNoSavedBodyEndsItsMatch(finder: Finder) async throws {
+    let gmail = Gmail(count: 7, account: UUID().uuidString)
+    await gmail.find([])
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    await gmail.saveBody("1", text: "The timetable is attached")
+    // Before the search starts, which would list again for a window that opens.
+    let other = try await worker.open(profile: "personal")
+    let row = try #require(
+      try await worker.historyPage(0, in: other).first { $0.message.id == "1" })
+    let window = try SearchCoordinator(
+      account: worker.scope.account, profile: "personal", workers: [worker])
+    var shown = [MailboxProjection]()
+    let observing = Task {
+      try await window.observe(
+        .inboxes, pins: { [] }, query: "timetable", openResult: { nil }
+      ) { snapshot, _ in shown.append(snapshot) }
+    }
+    defer { observing.cancel() }
+    try await waitUntil {
+      shown.last?.rows.count == 1 && shown.last?.coverage.first?.searchPending == false
+        && shown.last?.coverage.first?.server == .complete
+    }
+    if finder == .otherWindow { await gmail.evictBody("1") }
+    if finder == .readerAfterFailedList || finder == .otherWindow {
+      await gmail.failBodyLists(2)
+      let query = finder == .otherWindow ? "timetable" : "from:nobody timetable"
+      let found = try await worker.saved(
+        .inboxes, in: other, query: SavedQuery(query), pins: [])
+      #expect(found.coverage.first?.bodyFailure == true && found.rows.isEmpty)
+    }
+    if finder == .cancelledWindow {
+      await worker.forgetText(of: "1")
+      await gmail.evictBody("1")
+      // The search ends while it reads the next five.
+      let next = Gate()
+      await gmail.beforeBody(skipping: 1) { try await next.hold() }
+      let reading = Task { try await worker.readTexts((1...7).map(String.init)) }
+      await next.entered()
+      reading.cancel()
+      next.open()
+      await #expect(throws: (any Error).self) { try await reading.value }
+    } else if finder != .otherWindow {
+      await gmail.evictBody("1")
+      await gmail.failBody("1", .init(status: 503, body: ""))
+      await #expect(throws: MailboxFailure.self) { try await worker.reader(row, in: other) }
+    }
+    try await waitUntil { shown.last?.rows.isEmpty == true }
+    if case .read = worker.texts["1"] { Issue.record("The text of the body stayed") }
+    await window.close()
+  }
+
+  @Test(arguments: [false, true])
+  func noMailboxListsABodyThatIsGoneBesideAnother(clearing: Bool) async throws {
+    let account = UUID().uuidString
+    let first = Gmail(count: 1, account: account), second = Gmail(count: 1, account: account)
+    for mailbox in [first, second] { await mailbox.find([]) }
+    let workers = [await first.worker(), await second.worker()]
+    for worker in workers { try await worker.refresh() }
+    for mailbox in [first, second] {
+      await mailbox.saveBody("1", text: "The timetable is attached")
+    }
+    let window = try SearchCoordinator(
+      account: workers[0].scope.account, profile: "personal", workers: workers)
+    var shown = [MailboxProjection]()
+    let observing = Task {
+      try await window.observe(
+        .inboxes, pins: { [] }, query: "timetable", openResult: { nil }
+      ) { snapshot, _ in shown.append(snapshot) }
+    }
+    defer { observing.cancel() }
+    try await waitUntil {
+      shown.last?.rows.count == 2
+        && shown.last?.coverage.allSatisfy { !$0.searchPending && $0.server == .complete } == true
+    }
+    if clearing {
+      for mailbox in [first, second] { await mailbox.evictBody("1") }
+      let before = shown.count
+      for worker in workers { await worker.downloadsCleared() }
+      try await waitUntil { shown.last?.rows.isEmpty == true }
+      #expect(shown[before...].allSatisfy { $0.rows.count != 1 })
+    } else {
+      let admission = BodyAdmission(
+        revision: try await second.read().revision, inbox: [], selected: 0, now: 0,
+        changed: { _ in })
+      let body = CachedBody(version: 2, id: "2", text: "Lisbon", html: nil, excluded: nil)
+      // The save comes while the window reads the mailbox that has an update.
+      let reading = Gate()
+      defer { reading.open() }
+      await second.beforeRead { try? await reading.hold() }
+      await workers[1].publishPreviews()
+      await reading.entered()
+      let before = shown.count
+      await first.evictBody("1")
+      #expect(try await admission.save(body, ahead: true, in: second))
+      reading.open()
+      try await waitUntil { shown.count > before }
+      #expect(shown[before].rows.map(\.id.thread.scope) == [second.scope])
+    }
+    await window.close()
+  }
+
+  // A search that uses its history again must still notice a change saved while it reads a body.
+  @Test func aBodyReadAfterTheSearchListsNoArchivedMessage() async throws {
+    let gmail = Gmail(count: 2, account: UUID().uuidString)
+    await gmail.find([])
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    await gmail.deliver("11", from: "a@example.org", subject: "Timetable")
+    try await worker.refresh()
+    await gmail.saveBody("1", text: "The timetable is attached")
+    let window = try SearchCoordinator(
+      account: worker.scope.account, profile: "personal", workers: [worker])
+    var shown = [MailboxProjection]()
+    let observing = Task {
+      try await window.observe(
+        .inboxes, pins: { [] }, query: "timetable", openResult: { nil }
+      ) { snapshot, _ in shown.append(snapshot) }
+    }
+    defer { observing.cancel() }
+    try await waitUntil { shown.last?.coverage.first?.searchPending == false }
+    #expect(shown.last?.rows.map(\.id.message) == ["11", "1"])
+    let reading = Gate()
+    defer { reading.open() }
+    await gmail.beforeBody { try await reading.hold() }
+    await gmail.saveBody("2", text: "The timetable is attached")
+    await worker.bodiesChanged(replacing: "2")
+    await reading.entered()
+    await gmail.change(["11"], to: nil, event: "messagesDeleted")
+    // Downloading older mail would wait for the body.
+    try await worker.refresh(allowBackfill: { false })
+    reading.open()
+    try await waitUntil { shown.last?.rows.map(\.id.message) == ["1", "2"] }
+    #expect(
+      shown.allSatisfy { list in !Set(list.rows.map(\.id.message)).isSuperset(of: ["2", "11"]) })
+    await window.close()
+  }
+
+  // Found by a search, also one that leaves out the message, or by a reader.
+  @Test(arguments: ["timetable", "from:nobody timetable", nil])
+  func aRunningReadDoesNotBringBackAnEvictedBody(query: String?) async throws {
+    let gmail = Gmail(count: 2, account: UUID().uuidString)
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    for id in ["1", "2"] { await gmail.saveBody(id, text: "The timetable is attached") }
+    let inbox = try await worker.open(profile: "personal")
+    let batch = Gate()
+    defer { batch.open() }
+    await gmail.afterBodies { try? await batch.hold() }
+    let reading = Task { try await worker.readTexts(["1", "2"]) }
+    await batch.entered()
+    await gmail.evictBody("1")
+    if let query {
+      _ = try await worker.saved(
+        .inboxes, in: inbox, query: SavedQuery(query), pins: [], bodies: .known)
+    } else {
+      await gmail.failBody("1", .init(status: 503, body: ""))
+      let row = try #require(
+        try await worker.historyPage(0, in: inbox).first { $0.message.id == "1" })
+      await #expect(throws: MailboxFailure.self) { try await worker.reader(row, in: inbox) }
+    }
+    batch.open()
+    _ = try await reading.value
+    let read = worker.texts.filter { if case .read = $0.value { true } else { false } }
+    #expect(Array(read.keys) == ["2"])
+  }
+
+  // Gmail can send an alternative only when the reader asks again. A search that read the first
+  // copy, or is reading it, then finds the new text too.
+  @Test(arguments: [false, true])
+  func aSearchFindsTextThatTheReaderAdds(whileReading: Bool) async throws {
+    let gmail = Gmail(count: 2, account: UUID().uuidString)
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    for id in ["1", "2"] { await gmail.saveBody(id, text: "Hi") }
+    let inbox = try await worker.open(profile: "personal")
+    func found() async throws -> [String] {
+      try await worker.saved(.inboxes, in: inbox, query: SavedQuery("garden"), pins: [])
+        .rows.map(\.id.message)
+    }
+    let second = Gate()
+    defer { second.open() }
+    if whileReading {
+      // The batch fails, so the bodies are read one by one.
+      await gmail.beforeBody {
+        await gmail.beforeBody { await gmail.beforeBody { try await second.hold() } }
+        throw MailboxFailure.unavailable
+      }
+    }
+    let reading = Task { try await worker.readTexts(["1", "2"]) }
+    if whileReading { await second.entered() } else { _ = try await reading.value }
+    let html = Data("<p>The garden</p>".utf8).base64EncodedString()
+    await gmail.supplyMessage(
+      """
+      {"id":"1","threadId":"1","payload":{"mimeType":"multipart/alternative","parts":[
+        {"mimeType":"text/plain","body":{"size":2,"data":"SGk"}},
+        {"mimeType":"text/html","body":{"size":17,"data":"\(html)"}}
+      ]}}
+      """)
+    let list = try await worker.saved(.inboxes, in: inbox, query: nil, pins: [])
+    let row = try #require(list.rows.first { $0.id.message == "1" })
+    _ = try await worker.presentation(row.source, in: inbox) { SampleImages() }
+    second.open()
+    _ = try await reading.value
+    #expect(try await found() == ["1"])
+  }
+
+  @Test func anEntryWithoutABodyIsNotSavedMail() async throws {
+    let gmail = Gmail(count: 2, account: UUID().uuidString)
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    await gmail.deliver("11", from: "a@example.org", subject: "Timetable")
+    try await worker.refresh()
+    await gmail.find(["2"])
+    for id in ["1", "2", "11"] { await gmail.excludeBody(id) }
+    let window = try SearchCoordinator(
+      account: gmail.scope.account, profile: "personal", workers: [worker])
+    var shown = [MailboxProjection]()
+    let observing = Task {
+      try await window.observe(
+        .inboxes, pins: { [] }, query: "timetable", openResult: { nil }
+      ) { snapshot, _ in shown.append(snapshot) }
+    }
+    defer { observing.cancel() }
+    try await waitUntil {
+      shown.last?.coverage.first?.searchPending == false && shown.last?.online.isEmpty == false
+    }
+    #expect(shown.last?.rows.map(\.savedBody) == [false])
+    #expect(shown.last?.online.map(\.savedBody) == [false])
+    #expect(shown.last?.coverage.first?.bodyFailure == false)
+    // Until the entries are read, no list promises a body.
+    #expect(
+      shown.contains { $0.coverage.first?.checkedBodies == 3 && $0.rows.first?.savedBody == nil })
+    #expect(shown.allSatisfy { $0.savedRows.allSatisfy { $0.savedBody != true } })
+    #expect(shown.allSatisfy { $0.coverage.first?.savedBodies == 0 })
+    await window.close()
+  }
+
+  @Test func aSavedBodyThatCannotBeReadIsNotPromisedAndIsTriedAgain() async throws {
+    let gmail = Gmail(count: 2, account: UUID().uuidString)
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    await gmail.deliver("11", from: "a@example.org", subject: "Timetable")
+    try await worker.refresh()
+    await gmail.saveBody("11", text: "Attached")
+    let window = try SearchCoordinator(
+      account: gmail.scope.account, profile: "personal", workers: [worker])
+    // The batch fails, and then the one body in it.
+    func failReads() async {
+      await gmail.beforeBody {
+        await gmail.beforeBody { throw MailboxFailure.unavailable }
+        throw MailboxFailure.unavailable
+      }
+    }
+    await failReads()
+    let failed = try await window.project(.inboxes, query: "timetable")
+    #expect(failed.rows.map(\.savedBody) == [nil])
+    #expect(failed.coverage.first?.bodyFailure == true && failed.coverage.first?.savedBodies == 0)
+    let again = try await window.project(.inboxes, query: "timetable")
+    #expect(again.rows.map(\.savedBody) == [true])
+    #expect(again.coverage.first?.bodyFailure == false)
+    // The same holds for a server's match.
+    await gmail.saveBody("2", text: "Attached")
+    await gmail.find(["2"])
+    let inbox = try await worker.open(profile: "personal")
+    let found = try await worker.find("timetable", in: inbox)
+    await failReads()
+    #expect(try await worker.list(found, in: inbox).bodies == [:])
+    _ = try await window.project(.inboxes, query: "timetable")
+    #expect(try await worker.list(found, in: inbox).bodies == ["2": true])
+    await window.close()
+  }
+
+  @Test func aSearchThatFindsTheMailboxLockedKeepsNoBodyText() async throws {
+    let gmail = Gmail(count: 2, account: UUID().uuidString)
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    await gmail.saveBody("1", text: "The timetable is attached")
+    let window = try SearchCoordinator(
+      account: gmail.scope.account, profile: "personal", workers: [worker])
+    #expect(try await window.project(.inboxes, query: "timetable").rows.count == 1)
+    #expect(!worker.texts.isEmpty)
+    await gmail.lock(true)
+    let locked = try await window.project(.inboxes, query: "timetable")
+    #expect(locked.rows.isEmpty && locked.coverage.first?.failure == .locked)
+    #expect(worker.texts.isEmpty)
+    // Opening a message can also be what finds the lock.
+    await gmail.lock(false)
+    let row = try #require(try await window.project(.inboxes, query: "timetable").rows.first)
+    #expect(!worker.texts.isEmpty)
+    await gmail.lock(true)
+    await #expect(throws: MailboxFailure.locked) { try await window.reader(row.id) }
+    #expect(worker.texts.isEmpty)
+    await window.close()
+  }
+
+  // More pages add up to many matches. They are checked as the bodies are read for a search.
+  @Test func theBodiesOfServerMatchesAreReadInBatchesThatStop() async throws {
+    let gmail = Gmail(count: 90, account: UUID().uuidString)
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    for id in 1...90 { await gmail.saveBody(String(id), text: "Attached") }
+    await gmail.find((1...50).map(String.init), more: true)
+    await gmail.findNext((51...90).map(String.init))
+    let inbox = try await worker.open(profile: "personal")
+    var found = try await worker.find("timetable", in: inbox)
+    found.append(try await worker.find("timetable", after: found, in: inbox))
+    let all = found
+    #expect(try await worker.list(all, in: inbox).bodies.count == 90)
+    #expect(await gmail.bodyBatches.map(\.count) == Array(repeating: 5, count: 18))
+    // A commit lists them again, without another read.
+    #expect(try await worker.list(all, in: inbox).bodies.count == 90)
+    #expect(await gmail.bodyBatches.count == 18)
+    worker.forgetTexts()
+    let first = Gate()
+    defer { first.open() }
+    await gmail.beforeBody { try? await first.hold() }
+    let listing = Task { try await worker.list(all, in: inbox) }
+    await first.entered()
+    listing.cancel()
+    first.open()
+    await #expect(throws: (any Error).self) { try await listing.value }
+    #expect(await gmail.bodyBatches.count == 19)
+  }
+
+  // Typing another letter stops a search between two bodies.
+  @Test func aStoppedSearchKeepsTheBodiesItHasRead() async throws {
+    let gmail = Gmail(count: 2, account: UUID().uuidString)
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    for id in ["1", "2"] { await gmail.saveBody(id, text: "The timetable is attached") }
+    let second = Gate()
+    defer { second.open() }
+    // The batch fails, so the bodies are read one by one.
+    await gmail.beforeBody {
+      await gmail.beforeBody { await gmail.beforeBody { try await second.hold() } }
+      throw MailboxFailure.unavailable
+    }
+    let reading = Task { try await worker.readTexts(["1", "2"]) }
+    await second.entered()
+    reading.cancel()
+    second.open()
+    await #expect(throws: CancellationError.self) { try await reading.value }
+    #expect(Array(worker.texts.keys) == ["1"])
+  }
+
+  // Pins ask no server, so only the saved bodies can still match.
+  @Test(arguments: [MailboxSelection.inboxes, .pins])
+  func noResultsWaitsForTheSavedBodies(view: MailboxSelection) async throws {
+    let gmail = Gmail(count: 2, account: UUID().uuidString)
+    await gmail.find([])
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    await gmail.saveBody("1", text: "Nothing here")
+    let reading = Gate()
+    defer { reading.open() }
+    await gmail.beforeBody { try await reading.hold() }
+    let window = try SearchCoordinator(
+      account: gmail.scope.account, profile: "personal", workers: [worker])
+    let inbox = try await worker.open(profile: "personal")
+    let all = try await worker.saved(.inboxes, in: inbox, query: nil, pins: [])
+    let pins = Set(all.rows.map(\.pin))
+    var shown = [SearchStatus]()
+    let observing = Task {
+      try await window.observe(
+        view, pins: { pins }, query: "timetable", openResult: { nil }
+      ) { snapshot, _ in
+        shown.append(
+          SearchStatus(
+            snapshot, connections: [connection(worker, "a@example.org")], catalog: catalog))
+      }
+    }
+    defer { observing.cancel() }
+    await reading.entered()
+    #expect(!shown.isEmpty && shown.allSatisfy { $0.searching && !$0.noResults })
+    reading.open()
+    try await waitUntil { shown.last?.noResults == true }
+    await window.close()
+  }
+
+  // Each question about this device goes to Unwired's server (#4927).
+  @Test func aSearchAsksAboutThisDeviceOnceForAllBodies() async throws {
+    let gmail = Gmail(count: 120)
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    for id in 1...120 { await gmail.saveBody(String(id), text: "The timetable") }
+    let inbox = try await worker.open(profile: "personal")
+    let checks = await gmail.deviceChecks
+    _ = try await worker.saved(.inboxes, in: inbox, query: nil, pins: [])
+    let listing = await gmail.deviceChecks - checks
+    let found = try await worker.saved(
+      .inboxes, in: inbox, query: SavedQuery("timetable"), pins: [])
+    #expect(found.rows.count == 120)
+    #expect(await gmail.bodyBatches.map(\.count) == Array(repeating: 5, count: 24))
+    #expect(await gmail.deviceChecks - checks - listing <= listing + 2)
   }
 
   // The server can answer before a new mailbox has listed any mail.
@@ -961,9 +2605,9 @@ private final class TypingPause: Sendable {
       let server = model.snapshot?.coverage.first?.server
       return server == .complete || server == .limited
     }
-    let status = try SearchStatus(
-      #require(model.snapshot), connections: mailbox, catalog: catalog)
-    #expect(!status.searching)
+    try await waitUntil {
+      try !SearchStatus(#require(model.snapshot), connections: mailbox, catalog: catalog).searching
+    }
   }
 
   // The reply says that this device was removed, but nobody waits for its matches any more.
@@ -1287,27 +2931,29 @@ private final class TypingPause: Sendable {
   }
 
   @Test func readingSavedMailDoesNotDelayTheServers() async throws {
-    let gmail = Gmail(count: 1)
+    let gmail = Gmail(count: 1, account: UUID().uuidString)
     await gmail.find(["1"])
     let worker = await gmail.worker()
     try await worker.refresh()
+    await gmail.saveBody("1", text: "Nothing here")
     let reading = Gate()
     defer { reading.open() }
     await gmail.beforeBody { try await reading.hold() }
+    // The gate holds the search's read, not the check of the server's match.
+    await gmail.beforeSearchReply { await reading.entered() }
     let model = InboxModel(workers: [worker])
-    let observing = Task { await model.observe(profile: "personal", query: "invoice") }
+    let observing = Task { await model.observe(profile: "personal", query: "timetable") }
     defer { observing.cancel() }
-    await reading.entered()
-    try await waitUntil { await !gmail.searches.isEmpty }
-    #expect(await gmail.searches == ["invoice"] && model.snapshot == nil)
-    // The list already reads as Searching.
+    try await waitUntil { model.snapshot?.online.count == 1 }
+    // The list still reads as Searching.
     let waiting = try SearchStatus(
       #require(model.displayed), connections: [connection(worker, "a@example.org")],
       catalog: catalog)
     #expect(model.isSearch && waiting.searching && waiting.scope == "a@example.org")
     reading.open()
-    try await waitUntil { model.snapshot?.online.count == 1 }
-    #expect(await gmail.searches == ["invoice"])
+    try await waitUntil { model.snapshot?.coverage.first?.searchPending == false }
+    #expect(model.snapshot?.online.count == 1)
+    #expect(await gmail.searches == ["timetable"])
   }
 
   @Test func anAnswerWithOnlyMoreToAskForIsNotNoResults() async throws {
@@ -1695,11 +3341,12 @@ private final class TypingPause: Sendable {
       Task { await model.observe(profile: "personal", view: .pins, query: "invoice") }
     }
     defer { observing.cancel() }
-    try await waitUntil { model.snapshot != nil }
-    let status = try SearchStatus(
-      #require(model.snapshot), connections: [connection(worker, "a@example.org")],
-      catalog: catalog)
-    #expect(status.noResults)
+    try await waitUntil {
+      guard let snapshot = model.snapshot else { return false }
+      return SearchStatus(
+        snapshot, connections: [connection(worker, "a@example.org")], catalog: catalog
+      ).noResults
+    }
     // Ending the search waits for every pause that it began.
     observing.cancel()
     await observing.value

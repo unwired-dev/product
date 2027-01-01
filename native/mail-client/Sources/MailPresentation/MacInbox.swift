@@ -418,7 +418,7 @@
       else { throw DraftFailure.stale }
       let reader = try await coordinator.presentation(selection, transfer: transfer)
       guard coordinator === model.window, selectedID == selection,
-        let headers = reader.correspondence,
+        let headers = reader.correspondence, takesResponse,
         kind != .forward
           || (allows(.forward) && reader.attachmentInventoryComplete
             && reader.body.canForwardAsText)
@@ -574,7 +574,7 @@
         switch destination {
         case .pins: listed = snapshot.rows.first { $0.id == id }?.folder
         case .unified:
-          listed = snapshot.rows.first { $0.id == id }?.folder ?? coverage?.folders.first
+          listed = snapshot.listedSaved.first { $0.id == id }?.folder ?? coverage?.folders.first
         default: break
         }
         return MacPlace.Selection(
@@ -749,6 +749,10 @@
       return rows.indices.contains(index + offset) ? rows[index + offset].id : nil
     }
 
+    private var takesResponse: Bool {
+      model.selected.flatMap { model.snapshot?.mayBeDraft($0) } == false
+    }
+
     public func allows(_ command: Command) -> Bool {
       if coversMail, ![.newMessage, .allInboxes, .drafts].contains(command) {
         return showsCalendar && command == .refresh
@@ -761,7 +765,7 @@
       case .reply, .replyAll, .forward:
         model.body != nil
           && selectedID.flatMap { senders.sender(of: $0.thread.scope.connection.id) } != nil
-          && selectedMessage?.draft != true
+          && takesResponse
           && (command != .forward || model.body?.canForwardAsText == true)
       case .toggleRead: model.selected.map(model.canMarkRead) == true
       case .moveTo: canMoveToArchive || (!model.saving && !destinations.isEmpty)

@@ -446,7 +446,14 @@
 
       func clear() async throws {
         guard let counted else { throw MailboxFailure.unavailable }
-        try await opened().0.clearDownloads(account: account, confirmed: counted)
+        let (adapter, _, workers) = try opened()
+        var failure: (any Error)?
+        do { try await adapter.clearDownloads(account: account, confirmed: counted) } catch {
+          failure = error
+        }
+        // A clear that failed may still have removed some copies, whose text searches keep.
+        for worker in workers { await worker.downloadsCleared() }
+        if let failure { throw failure }
       }
 
       func folderName() throws -> String { try LocalMailExport.folderName(for: .now) }

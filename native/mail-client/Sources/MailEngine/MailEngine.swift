@@ -34,6 +34,12 @@ struct CachedBody: Codable {
   static func ordinary(_ files: [ReceivedAttachment]?) -> [ReceivedAttachment]? {
     files?.filter { !$0.locator.hasPrefix("0.0.") }
   }
+  /// The files that Microsoft's IDs can open.
+  static func verified(_ files: [ReceivedAttachment]?) -> [ReceivedAttachment]? {
+    let files = ordinary(files)
+    return files?.allSatisfy { GraphReader.valid($0.providerID ?? "") } == true ? files : nil
+  }
+  var verifiedFiles: [ReceivedAttachment]? { Self.verified(attachments) ?? Self.verified(listed) }
   /// The files of an earlier copy, while the message has files that cannot be listed. No reader
   /// shows them. A later read that lists its files adds those that it missed.
   var unconfirmed: [ReceivedAttachment]?
@@ -105,7 +111,7 @@ struct BodyAdmission: Sendable {
   /// When the last synchronization ended, from which the 30 days count back.
   let selected: Int64
   let now: Int64
-  let changed: @Sendable () async -> Void
+  let changed: @Sendable (_ id: String) async -> Void
 
   /// Matches message-body.ts recentWorkingSet. The cached Inbox is capped at 200 rows.
   var recent: [InboxMessage] {
@@ -171,15 +177,37 @@ struct BodyAdmission: Sendable {
     let data = try JSONEncoder().encode(body)
     try Task.checkCancellation()
     do {
-      let fits = try await store.cache(
-        String(decoding: data, as: UTF8.self), id: body.id, preflight: !ahead,
-        protectedIDs: recent.map(\.id), revision: revision)
+      let fits: Bool
+      do {
+        defer { BodyWrites.add(in: revision.scope.account) }
+        fits = try await store.cache(
+          String(decoding: data, as: UTF8.self), id: body.id, preflight: !ahead,
+          protectedIDs: recent.map(\.id), revision: revision)
+      }
       guard fits || !ahead else { throw MailboxFailure.unavailable }
-      await changed()
+      await changed(body.id)
       return true
     } catch MailboxFailure.conflict {
       return false  // Each window revalidates the row before presentation.
+    } catch {
+      // It can have evicted others first.
+      await changed(body.id)
+      throw error
     }
+  }
+}
+
+/// Counts the attempts to save a body. The mailboxes of a Product Account share one limit, so each
+/// attempt, also one that failed, can have evicted a body of any of them.
+enum BodyWrites {
+  private static let counts = Mutex([MailboxScope.Account: Int]())
+
+  static func count(in account: MailboxScope.Account) -> Int {
+    counts.withLock { $0[account, default: 0] }
+  }
+
+  static func add(in account: MailboxScope.Account) {
+    counts.withLock { $0[account, default: 0] += 1 }
   }
 }
 
@@ -287,9 +315,51 @@ extension MailboxWorker {
   }
 
   func cachedBody(_ id: String, readOnly: Bool = false) async throws -> CachedBody? {
-    try await reads.body(.cache(id, readOnly: readOnly), scope: scope) { [mailbox] in
+    let saves = bodySaves
+    let body = try await reads.body(.cache(id, readOnly: readOnly), scope: scope) { [mailbox] in
       try await CachedBody.read(mailbox, id: id, readOnly: readOnly)
     }
+    // The read removes a body that is damaged, and a search can still list it.
+    if body == nil {
+      forgetText(of: id)
+      if saves == bodySaves { _ = keep([id: .missing], unlessForgottenSince: textsForgotten) }
+      bodiesGone([id])
+    }
+    return body
+  }
+
+  /// Which of these messages have a saved body. Nil when that could not be read twice.
+  func savedBodies(_ ids: [String]) async throws -> Set<String>? {
+    guard !ids.isEmpty, let store = mailbox as? any CachedBodyStore else { return [] }
+    for _ in 0...1 {
+      if let saved = try await readable({ try await store.savedBodies(ids) }) { return saved }
+    }
+    return nil
+  }
+
+  /// Nil when they could not be read, and nil for each one that is no longer there or not valid.
+  func readBodies(_ ids: [String]) async throws -> [CachedBody?]? {
+    guard !ids.isEmpty else { return [] }
+    guard let store = mailbox as? any CachedBodyStore else { return nil }
+    return try await readable {
+      try zip(ids, try await store.bodies(ids)).map {
+        try Task.checkCancellation()
+        return CachedBody.decode($1, id: $0)
+      }
+    }
+  }
+
+  /// Nil when saved bodies cannot be read. A lock or a removed device ends the caller's work.
+  private func readable<Value: Sendable>(_ read: @Sendable () async throws -> Value) async throws
+    -> Value?
+  {
+    do {
+      return try await BodyReads.shared.load(scope, operation: read)
+    } catch let error as MailboxFailure where error != .unavailable {
+      throw error
+    } catch is CancellationError {
+      throw CancellationError()
+    } catch { return nil }
   }
 
   private func content(
@@ -435,13 +505,10 @@ extension MailboxWorker {
     let access = try await bodyAccess(row, in: inbox)
     // Older v2 descriptors have only the MIME path. Refresh them before
     // offering a download so a replacement at that path cannot be opened.
-    let verified = [cached?.attachments, cached?.listed].map { listed in
-      let files = CachedBody.ordinary(listed)
-      return files?.allSatisfy { GraphReader.valid($0.providerID ?? "") } == true ? files : nil
-    }
-    let identified = verified[0] != nil && verified[0]?.count == cached?.attachments?.count
+    let attached = CachedBody.verified(cached?.attachments)
+    let identified = attached != nil && attached?.count == cached?.attachments?.count
     // A meeting without files is known to have none, while its invitation is not read yet.
-    let files = verified[0] ?? verified[1]
+    let files = cached?.verifiedFiles
     // The React Native apps leave out the calendar of a large meeting, and can have saved the one of
     // an attached or inline file in its place. Only the provider tells them apart.
     let calendar = identified ? cached?.calendar : nil

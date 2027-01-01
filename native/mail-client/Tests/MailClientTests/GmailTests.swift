@@ -6,9 +6,27 @@ import Testing
 
 // Replay the page offsets and lost writes from gmail-history.test.ts. Only the
 // transport and disk are substituted. A new worker sees only committed bytes.
+// Most fixtures have a body for every message they are asked about.
+extension CachedBodyStore {
+  func savedBodies(_ ids: [String]) async throws -> Set<String> {
+    let bodies = try await bodies(ids)
+    return Set(zip(ids, bodies).filter { $1 != nil }.map(\.0))
+  }
+  func bodies(_ ids: [String]) async throws -> [String?] {
+    var bodies = [String?]()
+    for id in ids { bodies.append(try await body(id: id, readOnly: true)) }
+    return bodies
+  }
+}
+
 actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync, MailExportSource,
-  RevocationSource
+  RevocationSource, AccessLossSource
 {
+  private let losses = Mutex([@Sendable () -> Void]())
+  nonisolated func onAccessLost(_ observer: @escaping @Sendable () -> Void) {
+    losses.withLock { $0.append(observer) }
+  }
+  nonisolated func loseAccess() { for observer in losses.withLock({ $0 }) { observer() } }
   let removal = AsyncStream.makeStream(of: Void.self)
   @MainActor func revocations() -> AsyncStream<Void> { removal.stream }
   let scope: MailboxScope
@@ -88,37 +106,89 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   private(set) var prefetched = [String]()
 
   private var onBody: (@Sendable () async throws -> Void)?
-  func beforeBody(_ action: @Sendable @escaping () async throws -> Void) { onBody = action }
+  func beforeBody(
+    skipping count: Int = 0, _ action: @Sendable @escaping () async throws -> Void
+  ) {
+    onBody = count == 0 ? action : { await self.beforeBody(skipping: count - 1, action) }
+  }
   // Only a body read through the vault's device check can reach Unwired's server.
   private(set) var checkedBodyReads = 0
   // Every call that asks Unwired's server about this device, as in GmailMailboxAccess.
   private(set) var deviceChecks = 0
   private var full = false
   func fillCache(_ value: Bool) { full = value }
+  private var onCache: (@Sendable () async -> Void)?
+  func afterCache(_ action: @Sendable @escaping () async -> Void) { onCache = action }
   func exportSnapshot() throws -> (address: String, snapshot: MailboxDocument) {
     ("me@example.org", try stored())
   }
   func exportBody(id: String) -> String? { savedBodies[id] }
   func evictBody(_ id: String) { savedBodies[id] = nil }
+  /// Takes the place of text that must not open and could not be replaced.
+  func excludeBody(_ id: String) {
+    savedBodies[id] = #"{"version":2,"id":"\#(id)","excluded":true}"#
+  }
+  func saveBody(_ id: String, text: String) {
+    savedBodies[id] = #"{"version":2,"id":"\#(id)","text":"\#(text)"}"#
+  }
   func body(id: String, readOnly: Bool) async throws -> String? {
     checkedBodyReads += 1
     deviceChecks += 1
-    guard !locked else { throw MailboxFailure.locked }
+    try requireUnlocked()
     let action = onBody
     onBody = nil
     try await action?()
     return savedBodies[id]
   }
+  private(set) var bodyBatches = [[String]]()
+  private(set) var bodyLists = 0
+  private var bodyListFailures = 0
+  private var bodyListFailure = MailboxFailure.unavailable
+  func failBodyLists(_ count: Int, with failure: MailboxFailure = .unavailable) {
+    (bodyListFailures, bodyListFailure) = (count, failure)
+  }
+  private var savesWhileListing = false
+  /// Each list of the saved bodies then meets a save in another mailbox of the account.
+  func saveWhileListing() { savesWhileListing = true }
+  func savedBodies(_ ids: [String]) throws -> Set<String> {
+    if savesWhileListing { BodyWrites.add(in: scope.account) }
+    deviceChecks += 1
+    bodyLists += 1
+    try requireUnlocked()
+    guard bodyListFailures == 0 else {
+      bodyListFailures -= 1
+      throw bodyListFailure
+    }
+    return Set(ids).intersection(savedBodies.keys)
+  }
+  func bodies(_ ids: [String]) async throws -> [String?] {
+    try requireUnlocked()
+    bodyBatches.append(ids)
+    let action = onBody
+    onBody = nil
+    try await action?()
+    let read = ids.map { savedBodies[$0] }
+    let reply = onBodies
+    onBodies = nil
+    await reply?()
+    return read
+  }
+  private var onBodies: (@Sendable () async -> Void)?
+  /// Runs once a batch is read, before the caller has it.
+  func afterBodies(_ action: @Sendable @escaping () async -> Void) { onBodies = action }
   @discardableResult func cache(
     _ document: String, id: String, preflight: Bool = true, protectedIDs: [String],
     revision: MailboxRevision
-  ) throws(MailboxFailure) -> Bool {
+  ) async throws(MailboxFailure) -> Bool {
     if preflight { deviceChecks += 1 }
     guard try revision == stored().revision else { throw .conflict }
     guard !full else { return false }
     admissions.append(protectedIDs)
     savedBodies[id] = document
     if !preflight { prefetched.append(id) }
+    let action = onCache
+    onCache = nil
+    await action?()
     return true
   }
 
@@ -143,11 +213,11 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
     return try await sharedCategories.push(content, message: message, over: stored)
   }
   func categories() throws(MailboxFailure) -> (revision: Int, document: String?) {
-    guard !locked else { throw .locked }
+    try requireUnlocked()
     return categoryFile
   }
   func commitCategories(_ document: String, expectedRevision: Int) throws(MailboxFailure) -> Int {
-    guard !locked else { throw .locked }
+    try requireUnlocked()
     guard expectedRevision == categoryFile.revision else { throw .conflict }
     if failCategories {
       failCategories = false
@@ -202,6 +272,12 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   func advanceDuringPaging(_ count: Int) { advances = count }
   private var locked = false
   func lock(_ value: Bool) { locked = value }
+  // As the vault does, each operation that finds the lock tells of it.
+  private func requireUnlocked() throws(MailboxFailure) {
+    guard locked else { return }
+    loseAccess()
+    throw .locked
+  }
   private var deviceRemoved = false
   func removeDevice() { deviceRemoved = true }
   private var filesLost = false
@@ -213,10 +289,14 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   func beforeRead(_ action: (@Sendable () async throws(MailboxFailure) -> Void)?) {
     onRead = action
   }
+  /// Runs while Unwired's server says whether this device was removed.
+  private var onDeviceCheck: (@Sendable () async -> Void)?
+  func beforeDeviceCheck(_ action: (@Sendable () async -> Void)?) { onDeviceCheck = action }
   private var unreadable = false
   func failReads(_ value: Bool) { unreadable = value }
   func read() async throws(MailboxFailure) -> MailboxDocument {
     deviceChecks += 1
+    await onDeviceCheck?()
     try await onRead?()
     if unreadable { throw .unavailable }
     return try await saved()
@@ -251,7 +331,7 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
 
   private func stored() throws(MailboxFailure) -> MailboxDocument {
     // Locked storage says so even to a read that was cancelled meanwhile.
-    guard !locked else { throw .locked }
+    try requireUnlocked()
     if Task.isCancelled { throw .cancelled }
     mailboxReads += 1
     guard !deviceRemoved else { throw .deviceRevoked }
@@ -1579,4 +1659,8 @@ func aPushThatReplacesTheRuntimeKeepsItInTheForeground(suspended: Bool) async th
   #expect(await runtime.handleWake(.push("hint")) == .synchronized)
   await runtime.takeOver()
   try await waitUntil { await gmail.pages.last == 100 }
+}
+
+extension MailboxWorker {
+  nonisolated var texts: [String: BodyText] { savedTexts.state.withLock { $0.texts } }
 }

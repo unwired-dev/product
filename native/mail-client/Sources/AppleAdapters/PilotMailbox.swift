@@ -52,6 +52,16 @@
         connection: connection, address: address, subject: scope.account.id, id: id, readOnly: true)
     }
 
+    public func savedBodies(_ ids: [String]) throws -> Set<String> {
+      let bodies = try store.listMessageBodies(
+        connection: connection, address: address, subject: scope.account.id, ids: ids)
+      return Set(bodies.stored).subtracting(bodies.excluded)
+    }
+
+    public func bodies(_ ids: [String]) throws -> [String?] {
+      try ids.map { try body(id: $0, readOnly: true) }
+    }
+
     public func read() throws(MailboxFailure) -> MailboxDocument {
       do {
         let value = try store.openMailbox(

@@ -142,6 +142,7 @@ func cancelledSynchronizationEndsBeforeTheNextOneRuns(backfill: Bool) async thro
   let worker = await gmail.worker()
   try await worker.refresh()
   let inbox = try await worker.open(profile: "personal")
+  await gmail.saveBody("1", text: "Nothing here")
   let body = Gate()
   defer { body.open() }
   await gmail.beforeBody { try await body.hold() }

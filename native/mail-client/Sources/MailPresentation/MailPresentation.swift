@@ -357,7 +357,7 @@ import Observation
   }
 
   func canMarkRead(_ row: MailboxProjection.Row) -> Bool {
-    canChange && !row.found && row.message.draft != true
+    canChange && !row.found && snapshot?.mayBeDraft(row) == false
       && snapshot?.coverage.contains {
         $0.scope == row.id.thread.scope && !$0.cacheOnly && $0.failure == nil
       } == true
@@ -443,7 +443,7 @@ import Observation
         let previous = selected
         #if os(macOS)
           // Animate a row returning after a user command, never ordinary sync or a new query.
-          if let before = published, value.rows.count > before.rows.count,
+          if let before = published, value.listedSaved.count > before.listedSaved.count,
             before.coverage.flatMap(\.changes).contains(where: { change in
               change.recovery != nil
                 && !value.coverage.contains { source in
@@ -1143,7 +1143,7 @@ import Observation
       endOpening()
       return
     }
-    guard opening.due, !opening.marking, !saving, !row.found, row.message.draft != true,
+    guard opening.due, !opening.marking, !saving, !row.found, snapshot?.mayBeDraft(row) == false,
       snapshot?.coverage.contains(where: {
         $0.scope == row.id.thread.scope && !$0.cacheOnly && $0.failure == nil
       }) == true

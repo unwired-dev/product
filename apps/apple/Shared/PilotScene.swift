@@ -216,6 +216,12 @@ import SwiftUI
       try await store.body(id: id, readOnly: readOnly)
     }
 
+    func savedBodies(_ ids: [String]) async throws -> Set<String> {
+      try await store.savedBodies(ids)
+    }
+
+    func bodies(_ ids: [String]) async throws -> [String?] { try await store.bodies(ids) }
+
     func request(_ request: GmailRequest) async throws(MailboxFailure) -> GmailReply {
       try await store.request(request)
     }
@@ -733,7 +739,7 @@ import SwiftUI
       poller = nil
       activation.cancel()
       refresh?.suspend()
-      if locked { refresh?.expire() }
+      if locked { refresh?.lock() }
     }
 
     func wake(route: String?) async -> RefreshCoordinator.Result {

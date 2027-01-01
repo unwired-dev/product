@@ -769,7 +769,7 @@ extension PrivateInboxTests {
 
   enum Finder: CaseIterable {
     case thePull, theAnswerToThePull, theAnswerDuringASignIn, aReadDuringThePull
-    case aReadThePullWaitsFor
+    case aPullDuringTheRead
   }
   enum Purge: CaseIterable {
     case isLockedOut, failsBeforeAccessEnds, failsAfterAccessEnds, succeeds
@@ -822,7 +822,7 @@ extension PrivateInboxTests {
       await #expect(throws: (any Error).self) { _ = try await mailbox.read() }
     }
     var pull: Task<Void, any Error>?
-    // Runs until the pull waits, for the server or for a read that holds the gate.
+    // Runs until the pull waits.
     func startPull() {
       pull = Task.immediate { _ = try await mailbox.pullCategories(["42"]) }
     }
@@ -857,10 +857,11 @@ extension PrivateInboxTests {
         await read()
       }
       startPull()
-    case .aReadThePullWaitsFor:
+    case .aPullDuringTheRead:
+      // The read holds no gate while the server answers, so the pull asks it too.
       backend.duringRevocationCheck = {
+        backend.duringRevocationCheck = lockDevice
         startPull()
-        lockDevice()
       }
       await read()
     }
@@ -1118,6 +1119,53 @@ extension PrivateInboxTests {
     let saved = try #require(try store.load())
     #expect(saved.product != nil && saved.product?.trustedDeviceId != removed)
     #expect(saved.accountRemoval == nil)
+  }
+
+  // Another read learned of the removal first, and a new sign-in was interrupted before it had a
+  // device of its own. The device can lock before the late answer comes.
+  @Test(.timeLimit(.minutes(1)), arguments: MailboxRead.allCases, [false, true])
+  @MainActor func aLateRemovalKeepsAnInterruptedSignIn(read: MailboxRead, locked: Bool)
+    async throws
+  {
+    let device = try await RemovedDevice()
+    defer { device.clear() }
+    let store = device.store
+    device.removed = {
+      device.removed = { true }
+      await #expect(throws: RegistrationError.revoked) {
+        try await read(store, device.id, device.handle)
+      }
+      #expect(try store.load() == nil)
+      _ = try await store.signInIdentity(.google, hint: false)
+      try store.saveIdentity(replacing: true)
+      device.keychain.lock(locked)
+      return true
+    }
+    await #expect(throws: RegistrationError.revoked) {
+      try await read(store, device.id, device.handle)
+    }
+    device.keychain.lock(false)
+    let saved = try #require(try store.load())
+    #expect(saved.product == nil && saved.accountRemoval == nil)
+    try await store.connectIdentity(.establish)
+  }
+
+  // A new search lists the saved mail while an earlier one waits for the server, which reading
+  // bodies does not ask again.
+  @Test(.timeLimit(.minutes(1)))
+  @MainActor func theSavedMailWaitsForNoDeviceCheck() async throws {
+    let device = try await RemovedDevice()
+    defer { device.clear() }
+    var order = [String]()
+    device.removed = {
+      _ = try await device.handle.exportSnapshot()
+      order.append("list")
+      return false
+    }
+    _ = try await device.handle.savedBodies(["1"])
+    order.append("check")
+    #expect(try await device.handle.bodies(["1", "2"]) == [nil, nil])
+    #expect(order == ["list", "check"])
   }
 
   // A Trusted Device's kind and last activity open only under the identifier of the device they

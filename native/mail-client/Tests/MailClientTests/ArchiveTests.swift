@@ -249,8 +249,11 @@
     let search = try MobileMailbox.gmail.seed(tablet: tablet, sample: .search)
     let messages = try JSONDecoder().decode(Saved.self, from: Data(search.document.utf8)).messages
     let query = SavedQuery("lisbon")
-    let matches = messages.filter { query.matches($0, body: search.bodies[$0.id]) }
-      .sorted { $0.receivedAt > $1.receivedAt }
+    let matches = messages.filter { message in
+      query.matches(message)
+        || search.bodies[message.id].map { query.matches(text: SavedQuery.fold($0)) } == true
+    }
+    .sorted { $0.receivedAt > $1.receivedAt }
     let ids =
       tablet ? ["apartments", "132", "booking", "october"] : ["132", "booking", "reply", "tram"]
     #expect(matches.map(\.id) == ids)

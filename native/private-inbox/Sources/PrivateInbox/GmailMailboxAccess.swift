@@ -43,6 +43,7 @@ public struct MailboxSnapshot: Sendable {
   public var generation: String { owner.generation }
   private let owner: Owner
   private let provider: MailProvider
+  public let losses: AccessLosses
   public var isMicrosoft: Bool { provider == .microsoftGraph }
   public var isIMAP: Bool { provider == .imap }
 
@@ -102,26 +103,34 @@ public struct MailboxSnapshot: Sendable {
     self.connection = connection
     self.provider = provider
     owner = try Owner(store, account: account, connection: connection, provider: provider)
+    losses = store.accessLosses(of: connection)
+    gate.failed = { [weak store] in store?.loseAccess(after: $0) }
   }
 
   private func validate() throws {
-    _ = try Owner(
-      store, account: account, connection: connection,
-      provider: provider, matching: owner)
+    do {
+      _ = try Owner(
+        store, account: account, connection: connection,
+        provider: provider, matching: owner)
+    } catch {
+      store.loseAccess(to: connection, after: error)
+      throw error
+    }
   }
 
   /// Private Sync can give the connection to another Profile while a change has released the gate.
   private func owned() -> Bool { (try? validate()) != nil }
 
+  /// A closed IMAP session also counts as invalidated, which tells nothing of the access.
   private func perform<Value>(
-    preflight: Bool, _ work: () async throws -> Value
+    preflight: Bool, inSession: Bool = false, _ work: () async throws -> Value
   ) async throws -> Value {
     do {
       return try await gate.perform {
         try Task.checkCancellation()
         try validate()
         if preflight {
-          try await store.prepareMailbox(connection)
+          try await store.prepareMailbox(connection, gate: gate)
           try Task.checkCancellation()
           try validate()
         }
@@ -130,7 +139,9 @@ public struct MailboxSnapshot: Sendable {
         return value
       }
     } catch {
+      if !inSession { store.loseAccess(to: connection, after: error) }
       // The purge may have failed, or another operation may have learned of the removal first.
+      _ = owned()
       if store.removedDevice == owner.device { throw AuthorizationFailure.deviceRevoked }
       guard case RegistrationError.gmailUnavailable = error else { throw error }
       try validate()
@@ -495,10 +506,30 @@ extension GmailMailboxAccess {
 
 extension GmailMailboxAccess {
   private func savedBody(_ id: String) async throws -> String? {
+    try await readBodies([id]).first ?? nil
+  }
+
+  private func readBodies(_ ids: [String]) async throws -> [String?] {
     let reply = try await store.readMessageBodies(
       connection: connection, address: owner.address,
-      generation: generation, ids: [id])
-    return (reply["documents"] as? [Any])?.first as? String
+      generation: generation, ids: ids)
+    return (reply["documents"] as? [Any] ?? []).map { $0 as? String }
+  }
+
+  /// Which messages have a saved body. It asks about this device, so that `bodies` need not.
+  public func savedBodies(_ ids: [String]) async throws -> Set<String> {
+    try await perform(preflight: true) {
+      let reply = try await store.listMessageBodies(
+        connection: connection, address: owner.address, generation: generation, ids: ids)
+      return Set(reply["stored"] as? [String] ?? [])
+        .subtracting(reply["excluded"] as? [String] ?? [])
+    }
+  }
+
+  /// Saved bodies, in `ids` order. Another operation, such as the list of a new search, waits for
+  /// all of them.
+  public func bodies(_ ids: [String]) async throws -> [String?] {
+    try await perform(preflight: false) { try await readBodies(ids) }
   }
 
   public func body(id: String, readOnly: Bool = false) async throws -> String? {
@@ -574,7 +605,7 @@ extension GmailMailboxAccess {
     guard isIMAP else { throw PrivateInboxError.mailboxInvalidated }
     var opened: String?
     do {
-      return try await perform(preflight: false) {
+      return try await perform(preflight: false, inSession: true) {
         let data = try await withTaskCancellationHandler {
           try await gate.released {
             let value = try await command(request, session: session)

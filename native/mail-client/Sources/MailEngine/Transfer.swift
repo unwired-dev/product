@@ -82,6 +82,14 @@ final class TransferPeers: Sendable {
     }
   }
 
+  /// The other workers of the Product Account, whose mailboxes share the limit of saved bodies.
+  func others(than worker: MailboxWorker) -> [MailboxWorker] {
+    entries.withLock { entries in
+      entries.filter { $0.key[0] == worker.scope.account.id }.values.joined()
+        .compactMap(\.worker).filter { $0 !== worker }
+    }
+  }
+
   // The newest live session worker: a reauthorized connection's replacement wins over the worker
   // it retires. Callers still check that it receives the move's generation and Profile.
   func worker(_ destination: Transfer.Destination) -> MailboxWorker? {
@@ -121,10 +129,10 @@ extension MailboxWorker {
   // server whose Undo can move the copy to a trustworthy Trash. Drafts, All Mail and Trash are
   // left out.
   // Undo trashes a copy already made, which needs no import grant.
-  func copyFolders(importing: Bool = true) async -> [GmailLabel] {
+  func copyFolders(importing: Bool = true, locally: Bool = false) async -> [GmailLabel] {
     // A connection no window has opened reads its saved folders.
     var saved = published
-    if saved == nil { saved = try? await read(displayOnly: true).1 }
+    if saved == nil { saved = try? await read(displayOnly: true, locally: locally).1 }
     guard let imap else {
       guard takesCopies, let labels = saved?.labels else { return [] }
       if importing, let graph, await !graph.transport.importsMIME() { return [] }
@@ -140,8 +148,10 @@ extension MailboxWorker {
   }
 
   // Undo can still move a copy out of this folder into Trash.
-  func trashes(_ folder: String) async -> Bool {
-    await copyFolders(importing: false).contains { $0.id.utf8.elementsEqual(folder.utf8) }
+  func trashes(_ folder: String, locally: Bool = false) async -> Bool {
+    await copyFolders(importing: false, locally: locally).contains {
+      $0.id.utf8.elementsEqual(folder.utf8)
+    }
   }
 
   func copyMark(_ folder: String, messageID: String) async throws -> Transfer.Mark {
@@ -420,13 +430,15 @@ extension MailboxWorker {
         target.receives(done.transfer.destination)
       else { return false }
       if imap != nil, !done.restored,
-        try await readable()?.1.imap?.permits(done.trash, original: done.transfer.message) != true
+        try await readable(locally: true)?.1.imap?
+          .permits(done.trash, original: done.transfer.message) != true
       {
         return false
       }
-      return await target.trashes(done.transfer.destination.folder)
+      return await target.trashes(done.transfer.destination.folder, locally: true)
     }
-    return try await readable()?.1.transfers?.contains { $0.id == id && $0.mark == nil } == true
+    return try await readable(locally: true)?.1.transfers?
+      .contains { $0.id == id && $0.mark == nil } == true
   }
 
   /// Returns the mailboxes that now have a change to send. `report` hears which of them permanently

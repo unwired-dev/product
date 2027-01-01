@@ -578,7 +578,7 @@ extension RegistrationStore {
     guard let saved = try load(), saved.accountRemoval == nil,
       let connection = saved.connection(id),
       connection.authorizationNeeded != true, let account = connection.imap
-    else { throw RegistrationError.gmailUnavailable }
+    else { throw refused(id) }
     return (account, String(decoding: connection.credential, as: UTF8.self), connection)
   }
 
@@ -642,7 +642,7 @@ extension RegistrationStore {
     do {
       value = try await work(account, password)
     } catch ImapFailure.authentication {
-      throw RegistrationError.gmailUnavailable
+      throw refused(id)
     }
     guard generation == mailboxGeneration(id), verifiedMailboxes.contains(id),
       (try? imapConnection(id))?.2.receipt.subject == connection.receipt.subject

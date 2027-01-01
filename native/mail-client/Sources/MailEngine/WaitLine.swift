@@ -10,6 +10,9 @@ final class WaitLine: Sendable {
   }
   private let state: Mutex<State>
 
+  /// How many callers wait for a slot.
+  var waiting: Int { state.withLock { $0.waiting.count } }
+
   init(slots: Int = 1) { state = Mutex(State(free: slots)) }
 
   nonisolated(nonsending) func run<Value>(_ operation: () async throws -> Value) async throws

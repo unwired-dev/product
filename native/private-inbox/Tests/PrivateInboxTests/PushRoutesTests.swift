@@ -393,8 +393,10 @@ extension PrivateInboxTests {
     let credential = try #require(saved.connection(id)?.credential)
     saved.update(id) { $0.credential = google.value("synthetic-other-subject").credential }
     try store.save(saved)
+    let losses = LossCount(store.accessLosses(of: id))
     try await store.stopMailboxWatches()
     #expect(google.gmailRequests.isEmpty)
+    #expect(losses.count > 0)
     saved = try store.saved()
     saved.update(id) { $0.credential = credential }
     try store.save(saved)
@@ -409,6 +411,43 @@ extension PrivateInboxTests {
         "pushRelay:unregisterDevice",
       ])
     #expect(try store.saved().pushDevice == nil)
+  }
+
+  enum WatchRefusal: String, CaseIterable {
+    case insufficientPermissions, rateLimitExceeded, undecodable
+    // The connection is lost after the status.
+    case cutOff
+  }
+  @Test(arguments: WatchRefusal.allCases)
+  @MainActor func aWatchThatGmailRefusesTellsOfLostAccess(_ refusal: WatchRefusal) async throws {
+    let (store, google, _, keys) = pushDevice()
+    defer { try? keys.remove("registration") }
+    _ = try await store.signIn()
+    _ = try await store.authorizeGmail()
+    let losses = LossCount(store.accessLosses(of: MailboxConnection.id(subject: subject)))
+    func refuse() {
+      google.gmailRequests = []
+      google.gmailResponse = (
+        403,
+        refusal == .undecodable
+          ? Data() : Data(#"{"error":{"errors":[{"reason":"\#(refusal)"}]}}"#.utf8)
+      )
+      guard refusal == .cutOff else { return }
+      google.beforeGmail = { GmailTransport.cutOff?(403) }
+      google.gmailFailure = GmailRequestInterrupted()
+    }
+    refuse()
+    try await store.routeMailboxes(device: device, topic: topic, now: 0)
+    #expect(google.gmailRequests.map(\.lastPathComponent) == ["watch"])
+    #expect((losses.count > 0) == (refusal != .rateLimitExceeded))
+    google.gmailFailure = nil
+    google.gmailResponse = watch(historyId: "1", expiration: 1_000_000_000)
+    try await store.routeMailboxes(device: device, topic: topic, now: 0)
+    let before = losses.count
+    refuse()
+    try? await store.stopMailboxWatches()
+    #expect(google.gmailRequests.map(\.lastPathComponent) == ["stop"])
+    #expect((losses.count > before) == (refusal != .rateLimitExceeded))
   }
 
   @Test @MainActor func offlineRemovalDefersRelayDeletionUntilItsTombstoneIsAcknowledged()

@@ -775,8 +775,14 @@ private func gmailDestination(account: String) async throws -> (Gmail, MailboxWo
   #expect(await gmail.imported.count == 1)
   #expect(await server.moved == ["3 INBOX -> Bin"])
   #expect(try await restarted.permitsTransferUndo(id))
+  // Each list of a search asks this first, so it waits for no device check, also while the
+  // destination has published nothing.
+  let unopened = MailboxWorker(mailbox: gmail, profile: "personal")
+  let checks = await gmail.deviceChecks
+  #expect(try await restarted.permitsTransferUndo(id))
+  #expect(await gmail.deviceChecks == checks)
   try await restarted.undoTransfer(id)
-  try await target.reconnect()
+  try await unopened.reconnect()
   #expect(await gmail.state("900").contains("TRASH"))
 }
 
