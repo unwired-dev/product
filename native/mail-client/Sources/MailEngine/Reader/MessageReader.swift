@@ -91,7 +91,7 @@ public actor MessageReader {
     self.calendar = calendar
     let invitation = try? calendar.map(Invitation.init)
     self.invitation = invitation
-    unreadableInvitation = calendar != nil && invitation == nil
+    unreadableInvitation = invitation == nil && calendar.map(Invitation.isReply) == false
     var fields = headers
     if fields?.from == nil { fields?.from = sender }
     correspondence = fields?.correspondence

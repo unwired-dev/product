@@ -40,7 +40,13 @@
           ScrollView {
             LazyVStack(spacing: 0) {
               ForEach(model.entries, id: \.id) { entry in
-                if compact { phoneRow(entry) } else { padRow(entry) }
+                if !entry.editable {
+                  OutboxResponseRow(model: model, entry: entry, compact: compact)
+                } else if compact {
+                  phoneRow(entry)
+                } else {
+                  padRow(entry)
+                }
               }
             }
             .padding(.horizontal, compact ? MailSpacing.l : 6 * scale)
@@ -321,20 +327,6 @@
         refused.action == .delete
         ? "outbox.notDeleted" : compact ? "outbox.notReturnedShort" : "outbox.notReturned"
       return model.catalog.text(key, values: subject(refused, model))
-    }
-  }
-
-  struct OutboxCapsule: ButtonStyle {
-    let height, inset: CGFloat
-    let ink, fill: Color
-    @Environment(\.isEnabled) private var enabled
-
-    func makeBody(configuration: Configuration) -> some View {
-      configuration.label.foregroundStyle(ink)
-        .padding(.horizontal, inset).padding(.vertical, MailSpacing.xs)
-        .frame(minHeight: height).background(fill, in: .capsule)
-        .opacity(!enabled ? 0.4 : configuration.isPressed ? 0.6 : 1)
-        .touchTarget(height: height)
     }
   }
 #endif

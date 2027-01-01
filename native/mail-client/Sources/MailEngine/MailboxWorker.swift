@@ -2525,6 +2525,18 @@ extension MailboxWorker {
     )
   }
 
+  /// Asks the mail server for one message that this device never saved, as a search can show it.
+  /// Nil unless its folder still holds it under the same UID.
+  func find(message id: String, in inbox: Inbox) async throws -> Found? {
+    let (base, state) = try await read()
+    guard windows[inbox.id] != nil, !base.cacheOnly, let imap, let saved = state.imap,
+      let match = try await imap.message(id)
+    else { return nil }
+    return Found(
+      imap: [match.row], folders: match.folders, saved: saved, next: [], cut: false,
+      revision: base.revision)
+  }
+
   /// The found mail that is still in the place where the search found it, at one revision, which
   /// of it has a saved body, and whether the last look was too long ago to follow every change
   /// since.

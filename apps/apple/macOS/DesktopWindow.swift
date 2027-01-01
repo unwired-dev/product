@@ -196,6 +196,7 @@ import SwiftUI
       }
     }
     outgoing.confirm = { [weak self] in await self?.confirm($0) == true }
+    outgoing.isCurrent = { [weak self, weak outgoing] in self?.inbox?.outgoing === outgoing }
     outgoing.openNotificationSettings = {
       let pane = "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id="
       guard let url = URL(string: pane + (Bundle.main.bundleIdentifier ?? "")) else { return }
@@ -236,6 +237,7 @@ import SwiftUI
       guard let self, !blocked else { return }
       UnwiredMac.shared.showProfileMenu(in: self, below: frame)
     }
+    next.openFailed = { [weak self] in self?.explain("messageBody.unavailable") }
     next.printMessage = { [weak self] in self?.printMessage() }
     next.exportMessage = { [weak self] in self?.printMessage(exporting: true) }
     next.showOriginal = { UnwiredMac.shared.showOriginal($0) }

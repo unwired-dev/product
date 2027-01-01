@@ -12,6 +12,15 @@ public struct IMAPMessageID: Sendable, Equatable {
     self.uid = uid
   }
 
+  /// The place that an IMAP message's own ID names.
+  package init?(_ message: String, scope: MailboxScope) {
+    let parts = message.split(separator: ".", maxSplits: 2)
+    guard parts.count == 3, let validity = UInt32(parts[0]), let uid = UInt32(parts[1]) else {
+      return nil
+    }
+    self.init(scope: scope, folder: String(parts[2]), uidValidity: validity, uid: uid)
+  }
+
   public static func == (lhs: Self, rhs: Self) -> Bool {
     lhs.scope == rhs.scope && lhs.folder.utf8.elementsEqual(rhs.folder.utf8)
       && lhs.uidValidity == rhs.uidValidity && lhs.uid == rhs.uid

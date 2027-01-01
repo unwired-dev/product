@@ -582,7 +582,7 @@
           if mobile.hasSettings {
             Section {
               Button {
-                mobile.navigate(.sendingIdentities)
+                mobile.navigate(.sendingIdentities())
               } label: {
                 Label(label("manageIdentities"), systemImage: "gearshape")
               }

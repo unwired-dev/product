@@ -27,7 +27,7 @@ import Testing
   }
   func receivingAddress(_ scope: MailboxScope) throws -> String {
     guard current(scope) else { throw DeliveryFailure.mailbox }
-    return "from@example.org"
+    return primaryAddress
   }
   func requests() -> (revision: Int, document: String?) { (requestsRevision, requestsDocument) }
   var beforeSaveRequests: (() -> Void)?
@@ -52,6 +52,8 @@ import Testing
   let server = IMAPFixture(account: "account")
   var recipients = [String]()
   var appended = [FrozenMessage]()
+  var uncarried = Set<String>()
+  func carries(_ address: String) -> Bool { !uncarried.contains(address) }
 
   func smtp(
     _ message: FrozenMessage, recipients: [String], from mailbox: DeliveryMailbox,
@@ -137,7 +139,9 @@ import Testing
   }
 
   var primaryAddress = "from@example.org"
+  var onSender: (() throws -> Void)?
   func sender(_ connection: MailboxScope.Connection.ID) throws -> DeliveryMailbox? {
+    try onSender?()
     guard !removed, !receiveOnly else { return nil }
     return DeliveryMailbox(
       connection: connection, address: primaryAddress, epoch: epoch,
@@ -1171,6 +1175,33 @@ enum MalformedSent: CaseIterable { case graph, gmailList, gmailMessage }
   await processor.resume()
   #expect(try await processor.list(profile: "personal").isEmpty)
   #expect(lookups() == 2 && vault.submissions == [entry.message])
+}
+
+@Test @MainActor func checkAgainLooksUpOnlyItsOwnMessage() async throws {
+  let vault = DeliveryFixture()
+  vault.time = try await vault.admit().sendAt
+  vault.answer = .unknown
+  let processor = vault.reopen()
+  defer { processor.pause() }
+  await processor.resume()
+  let unknown = try #require(try await processor.list(profile: "personal").first)
+  processor.pause()
+  #expect(await processor.check(unknown) == .deferred)
+  #expect(vault.checks == 1)
+  await processor.resume()
+  // Another message, which the provider did not take, waits for its next attempt.
+  vault.answer = .unavailable
+  vault.time = try await vault.admit().sendAt
+  await processor.processDue()
+  #expect(vault.submissions.count == 2 && vault.checks == 2)
+  #expect(await processor.check(unknown) == .inconclusive)
+  // A Sent folder that cannot be read says nothing about the message.
+  vault.duringCheck = { throw MailboxFailure.unavailable }
+  #expect(await processor.check(unknown) == .deferred)
+  vault.evidence = [try #require(unknown.boundary)]
+  #expect(await processor.check(unknown) == .confirmed)
+  #expect(vault.submissions.count == 2 && vault.checks == 5)
+  #expect(try await processor.list(profile: "personal").map(\.state) == [.queued])
 }
 
 @Test @MainActor func graphLostReplyRequiresOneCompleteSentItemsMatch() async throws {
