@@ -187,7 +187,9 @@ extension IMAPState {
 
 extension IMAPReader {
   enum Outcome {
-    case applied(IMAPState.Copy?), copied(IMAPState.Copy), absent, refused, partial
+    case applied(IMAPState.Copy?), copied(IMAPState.Copy), refused, partial
+    // The source is gone. `unsure` when a copy that the server confirmed can still be somewhere.
+    case absent(unsure: Bool)
     // Refused because the message is now a Draft. `partial` when a verified copy remains.
     case draft(partial: Bool)
   }
@@ -239,8 +241,7 @@ extension IMAPReader {
   }
 
   /// Whether the copy that the server confirmed is still live in its folder. Nil proves neither,
-  /// such as after the folder was renumbered. Once the source is gone, only false means that the
-  /// message is gone too. Undo of any other copy reports it if it cannot return it.
+  /// such as after the folder was renumbered.
   private func holds(_ copy: IMAPState.Copy, in folder: String, _ session: Session)
     async throws -> Bool?
   {
@@ -268,7 +269,8 @@ extension IMAPReader {
       guard selected.uidValidity == source.uidValidity else { return .refused }
       let reply: Flags = try await session.read(.flags([source.uid]))
       guard let current = reply.flags.first(where: { $0.uid == source.uid }) else {
-        return try await holds(copy, in: destination, session) == false ? .absent : .applied(copy)
+        let live = try await holds(copy, in: destination, session)
+        return live == true ? .applied(copy) : .absent(unsure: live == nil)
       }
       if current.flags.contains(where: { $0.lowercased() == "\\deleted" }) {
         throw MailboxFailure.unavailable
@@ -295,7 +297,7 @@ extension IMAPReader {
       }
       let protectDrafts = item.action.kind == .spam || item.spamUndo == true
       var destinationValid = true
-      // Only `destinationValid` allows another deletion. It says nothing about the copy.
+      // Only `destinationValid` allows another deletion. A live copy proves the move by itself.
       var live: Bool?
       if let destination = item.action.destination {
         let listing = try await session.listing()
@@ -323,7 +325,8 @@ extension IMAPReader {
       let selected: Selected = try await session.read(.select(message.folder))
       guard selected.uidValidity == message.uidValidity else { return .refused }
       guard let source = try await flags(message.uid) else {
-        return item.copied == nil || live == false ? .absent : .applied(item.copied)
+        return live == true
+          ? .applied(item.copied) : .absent(unsure: item.copied != nil && live == nil)
       }
       let draft = protectDrafts && source.contains { $0.lowercased() == "\\draft" }
       if draft {

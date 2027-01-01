@@ -3291,7 +3291,7 @@ extension MailboxWorker {
         head.silent ? nil : UUID(uuidString: head.id) ?? UUID()
       default: nil
       }
-    if case .absent = outcome, let rejection { forgetGone(rejection) }
+    if case .absent(unsure: false) = outcome, let rejection { forgetGone(rejection) }
     let repeated = UUID()
     try await changeIMAP(settling: settling, rejection: rejection) { current in
       var expected = head

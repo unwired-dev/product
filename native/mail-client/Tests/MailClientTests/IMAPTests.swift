@@ -132,6 +132,12 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
   func interruptRefresh() { failRefresh = true }
   func reset(to value: Int? = nil) { validity = value ?? validity + 1 }
   func resetArchive() { archiveValidity += 1 }
+  private var trashValidity: Int?
+  func resetTrash() { trashValidity = validity + 1 }
+  private func validity(of folder: String) -> Int {
+    folder == "Saved" ? archiveValidity : folder == "Bin" ? trashValidity ?? validity : validity
+  }
+  private var lastCopy = 19
   func useCopy() { mode = "UIDPLUS" }
   func moves(_ enabled: Bool) { mode = enabled ? "MOVE" : "IDLE" }
   func copies(_ count: Int) { sent = count }
@@ -310,7 +316,7 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
     case .examine(let name), .select(let name):
       selected[try #require(session)] = name
       return try json([
-        "uidValidity": name == "Saved" ? archiveValidity : validity, "uidNext": next,
+        "uidValidity": validity(of: name), "uidNext": next,
         "messages": 450,
       ])
     case .from:
@@ -427,9 +433,8 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
     case .copy(_, let destination, _):
       changes.append("copy")
       if cancelReply { withUnsafeCurrentTask { $0?.cancel() } }
-      return try json([
-        "uidValidity": destination == "Saved" ? archiveValidity : validity, "uid": 20,
-      ])
+      lastCopy += 1
+      return try json(["uidValidity": validity(of: destination), "uid": lastCopy])
     case .mark(let uid, .deleted, _):
       changes.append("delete \(uid)")
       if rejectDeletion { throw IMAPFailure.rejected }
@@ -1390,29 +1395,6 @@ func idleRefreshesReminderPreferencesBeforeReconciliation() async throws {
   #expect(try await worker.undo(undo, in: inbox) == 1)
   let restore = try #require(try IMAPState.decode(await store.read().document).pending?.first)
   #expect(restore.message.id == "7.20.Bin" && restore.action.destination == "INBOX")
-  #expect(await store.changes == ["copy", "delete 3"])
-}
-
-// The server renumbers the folder before the connection returns, so the copy can still be there.
-// Undo says that it cannot return the message, and does not pass over it.
-@Test func imapUndoReportsACopyWhoseFolderWasRenumbered() async throws {
-  let store = IMAPFixture()
-  await store.useCopy()
-  let worker = MailboxWorker(mailbox: store, profile: "personal")
-  try await worker.refresh(allowBackfill: { false })
-  let inbox = try await worker.open(profile: "personal")
-  var updates = inbox.snapshots.makeAsyncIterator()
-  let row = try #require(await updates.next()?.rows.first)
-  let undo = try await worker.archive(row, in: inbox)
-  await #expect(throws: MailboxFailure.unavailable) { try await worker.reconnect() }
-  await store.expunge(3, in: "INBOX")
-  await store.resetArchive()
-  try await worker.reconnect()
-  let refusals = Mutex(0)
-  #expect(
-    try await worker.undo(undo, in: inbox) { refusals.withLock { $0 += 1 } } == 1)
-  try await worker.reconnect()
-  #expect(refusals.withLock { $0 } == 1)
   #expect(await store.changes == ["copy", "delete 3"])
 }
 

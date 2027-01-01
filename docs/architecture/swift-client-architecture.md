@@ -630,9 +630,9 @@ destination UID permits Undo.
 With UIDPLUS the worker saves COPYUID before checking the destination and
 deleting just the source UID. It verifies the source is gone after UID
 EXPUNGE before recording a move. Reopening this step cannot repeat COPY.
-Once the source is gone, the worker records the move unless the saved UID is missing from the folder's
-original generation. Undo then returns the copy, also if the folder has lost its role since, or reports
-that it cannot.
+If the source is gone and the saved UID is live in its folder, the worker records the move, also when
+that folder has lost its role since, so Undo can return the message. Without that proof it records no
+move. A message whose copy is uncertain is reported, also when Delete covers several.
 If the destination disappears and the source still has `\Deleted`, the
 worker keeps the receipt pending. It cannot safely clear another client's
 flag or expunge the source without proof of a surviving copy.

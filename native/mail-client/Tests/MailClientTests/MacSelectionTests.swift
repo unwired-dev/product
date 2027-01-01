@@ -1248,6 +1248,49 @@
       await list.close()
     }
 
+    // The connection drops once the first message has left its folder. Its copy is then marked for
+    // deletion, or its folder is renumbered, so nothing shows whether Trash still has it.
+    @Test(arguments: [false, true])
+    func aMessageWhoseCopyIsUncertainIsReported(renumbered: Bool) async throws {
+      let store = IMAPFixture(account: "account")
+      await store.useCopy()
+      let worker = MailboxWorker(mailbox: store, profile: "personal")
+      try await worker.refresh(allowBackfill: { false })
+      await store.allowMoves()
+      await store.present("<second@example.org>", uid: 4)
+      try await worker.refresh(allowBackfill: { false })
+      let list = try SearchCoordinator(
+        account: store.scope.account, profile: "personal", workers: [worker])
+      let rows = try await list.project(.inboxes).rows
+      try #require(rows.map(\.message.id) == ["7.4.INBOX", "7.3.INBOX"])
+      let reports = Mutex<[MailboxScope]>([])
+      let outcome = try await list.apply(.trash, to: rows) { scope in
+        reports.withLock { $0.append(scope) }
+      }
+      _ = await list.send(outcome)
+      #expect(await store.changes == ["copy", "delete 4"])
+      await store.expunge(4, in: "INBOX")
+      if renumbered {
+        await store.resetTrash()
+      } else {
+        await store.setFlags(["\\Deleted"], in: "Bin", uid: 20)
+      }
+      try await worker.reconnect()
+      #expect(reports.withLock { $0 } == [worker.scope])
+      let moved = try IMAPState.decode(await store.read().document).relocations
+      #expect(moved?.map(\.from) == ["7.3.INBOX"])
+      let undone = try await list.undo()
+      #expect(undone.changed == 1 && undone.failures.isEmpty)
+      _ = await list.send(undone)
+      #expect(try IMAPState.decode(await store.read().document).pending?.isEmpty != false)
+      #expect(
+        await store.changes == [
+          "copy", "delete 4", "copy", "delete 3", "expunge 3", "copy", "delete 21", "expunge 21",
+        ])
+      #expect(reports.withLock { $0.count } == 1)
+      await list.close()
+    }
+
     // The mailbox can only be read by the time the change would be saved, so it was not.
     @Test func aChangeThatNeverReachedStorageKeepsTheUndoBeforeIt() async throws {
       let gmail = Gmail(count: 3), (list, worker, rows) = try await list(gmail)
