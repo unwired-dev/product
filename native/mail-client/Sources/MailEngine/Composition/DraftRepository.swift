@@ -46,7 +46,7 @@ struct Recovery: Codable {
     return processor
   }
 
-  private var previous: [Draft.ID: Recovery]?
+  private(set) var previous: [Draft.ID: Recovery]?
   // Checkpoints that were discarded or are being discarded. Shared, because the repository that
   // replaces this one can still read or hold them. Each checkpoint has its own token.
   private static var discarded = Set<String>()
@@ -117,9 +117,15 @@ struct Recovery: Codable {
 
   /// Call it before the first commit, with the repository of the same account that opened the editors.
   func keepAssets(of other: DraftRepository) {
-    guard other.vault.accountID == vault.accountID else { return }
-    holders = other.holders
-    holders.repositories.add(self)
+    if other.vault.accountID == vault.accountID { other.keepingAssets(self) }
+  }
+
+  /// The same for a repository that opens later, without keeping this one and its text until then.
+  var keepingAssets: (DraftRepository) -> Void {
+    { [holders] next in
+      next.holders = holders
+      holders.repositories.add(next)
+    }
   }
 
   /// Drops the unsaved text that this repository and the ones it replaced keep in memory, now and
@@ -133,6 +139,7 @@ struct Recovery: Codable {
     refused = []
     unstored = []
     previous = nil
+    processor?.accountEnded()
   }
 
   func read() async throws -> (revision: Int, document: DraftDocument) {
@@ -265,6 +272,7 @@ struct Recovery: Codable {
         edits += replaced.refused + replaced.unstored
         replaced.refused = []
         replaced.unstored = []
+        replaced.previous = nil
       }
       for draft in unsaved where draft.session.repository.vault.accountID == vault.accountID {
         await draft.session.settle()
@@ -321,15 +329,20 @@ struct Recovery: Codable {
   // False when the registration refused the edit.
   private func adopt(_ unsaved: Unsaved) async -> Bool {
     let (edit, base) = (unsaved.edit, unsaved.base)
-    let document = try? await read().document
-    if let saved = document?.drafts.first(where: { $0.id == edit.id }) {
-      orphans.remove(edit.id)
-      if edit.sameContent(as: saved) { unsaved.wasSaved = true }
-    } else {
-      if unsaved.wasSaved, document?.removedElsewhere(edit.id) == false { return true }
-      orphans.insert(edit.id)
-    }
     do {
+      let document: DraftDocument
+      do { document = try await read().document } catch {
+        // The Draft can be gone. Text that it never had is offered anyway.
+        if !unsaved.wasSaved { orphans.insert(edit.id) }
+        throw error
+      }
+      if let saved = document.drafts.first(where: { $0.id == edit.id }) {
+        orphans.remove(edit.id)
+        if edit.sameContent(as: saved) { unsaved.wasSaved = true }
+      } else {
+        if unsaved.wasSaved, !document.removedElsewhere(edit.id) { return true }
+        orphans.insert(edit.id)
+      }
       try await readRecovery()
       let token = try await record(edit, base: base)
       previous?[edit.id] = recovery(edit, base: base, token: token)
@@ -687,7 +700,8 @@ struct Recovery: Codable {
       }
       try await vault.forget(id: id, token: token)
       unstored.removeAll { $0.edit.id == id }
-      if previous?[id]?.token == token { previous?[id] = nil }
+      for repository in holders.repositories.allObjects
+      where repository.previous?[id]?.token == token { repository.previous?[id] = nil }
     } catch {
       Self.discarded.remove(token)
       throw error

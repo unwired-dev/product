@@ -44,6 +44,9 @@ import MailDomain
   private var needsPass = false
   private var active = false
   private var generation = 0
+  /// The messages that wait for their turn in the current pass. A request without an answer can hold
+  /// that pass up after its account or a mailbox is gone, so `pause` drops them.
+  private(set) var upcoming = [OutboxEntry]()
   /// A message that Try Again replaced. A Sent lookup that was already running can still find it.
   /// Held until that pass ends or, once the lookup finds it, until the new attempt is withdrawn.
   struct Replaced {
@@ -77,6 +80,14 @@ import MailDomain
     live = previous.live
     live.latest = self
     replaced = previous.replaced.filter { $0.value.attempt != nil && $0.value.sent != nil }
+    previous.replaced = [:]
+  }
+
+  /// Drops the messages that it keeps in memory, except the one being sent.
+  func accountEnded() {
+    upcoming = []
+    replaced = [:]
+    live.answers = [:]
   }
 
   /// Keeps the attempts of a mailbox that is being removed from starting a request, such as one that
@@ -336,6 +347,7 @@ import MailDomain
   public func pause() {
     active = false
     generation += 1
+    upcoming = []
     wake?.cancel()
     wake = nil
     nextWake = nil
@@ -367,43 +379,55 @@ import MailDomain
   /// The latest pass delivered nothing because the store could not be read.
   private(set) var readFailed = false
 
+  /// Reads the messages of a pass into `upcoming`. Returns whether provider drafts may need cleaning,
+  /// or nil when the pass may not go on. Separate, so that the pass itself keeps no copy of them.
+  private func startPass(permitted: @MainActor () -> Bool) async throws -> Bool? {
+    readFailed = true
+    // Only an attempt admitted before this read is certain to appear in it, and only a message
+    // answered before it is certain to appear as sending.
+    let confirmed = replaced.filter { $0.value.sent != nil && $0.value.attempt != nil }
+    let answered = Set(live.answers.keys)
+    try? await keepUnsent()
+    let document = try await repository.read().document
+    readFailed = false
+    let entries = try document.entries
+    guard permitted() else { return nil }
+    let abandoned = try document.abandoned
+    let ids = Set(entries.map(\.id) + abandoned.map(\.id))
+    retryAt = retryAt.filter { ids.contains($0.key) }
+    // A write can commit and lose its acknowledgement. Once queued again,
+    // the entry follows its normal deadline instead of replaying the answer.
+    live.answers = live.answers.filter { id, value in
+      !answered.contains(id)
+        || entries.contains {
+          ($0.state == .sending || $0.state == .unknown
+            || ($0.state == .filing && value.entry.state == .filing)) && $0.matches(value.entry)
+        }
+    }
+    // The new attempt may be gone, or its receipt saved without an acknowledgement.
+    for (id, value) in confirmed
+    where !entries.contains(where: {
+      $0.state == .waiting && value.attempt?.matches($0) == true
+    }) {
+      replaced[id] = nil
+    }
+    upcoming = entries
+    return !abandoned.isEmpty
+      || entries.contains {
+        $0.message.size > FrozenMessage.graphMessageLimit && $0.messageId != nil
+      }
+  }
+
   private func pass(_ start: Int) async {
     wake?.cancel()
     wake = nil
     nextWake = nil
     let permitted: @MainActor () -> Bool = { [self] in active && generation == start }
     do {
-      readFailed = true
-      // Only an attempt admitted before this read is certain to appear in it, and only a message
-      // answered before it is certain to appear as sending.
-      let confirmed = replaced.filter { $0.value.sent != nil && $0.value.attempt != nil }
-      let answered = Set(live.answers.keys)
-      try? await keepUnsent()
-      let document = try await repository.read().document
-      readFailed = false
-      let entries = try document.entries
-      guard permitted() else { return }
-      let abandoned = try document.abandoned
-      let ids = Set(entries.map(\.id) + abandoned.map(\.id))
-      retryAt = retryAt.filter { ids.contains($0.key) }
-      // A write can commit and lose its acknowledgement. Once queued again,
-      // the entry follows its normal deadline instead of replaying the answer.
-      live.answers = live.answers.filter { id, value in
-        !answered.contains(id)
-          || entries.contains {
-            ($0.state == .sending || $0.state == .unknown
-              || ($0.state == .filing && value.entry.state == .filing)) && $0.matches(value.entry)
-          }
-      }
-      // The new attempt may be gone, or its receipt saved without an acknowledgement.
-      for (id, value) in confirmed
-      where !entries.contains(where: {
-        $0.state == .waiting && value.attempt?.matches($0) == true
-      }) {
-        replaced[id] = nil
-      }
-      for entry in entries {
+      guard let cleaning = try await startPass(permitted: permitted) else { return }
+      while !upcoming.isEmpty {
         guard permitted() else { return }
+        let entry = upcoming.removeFirst()
         // The Outbox that this one replaced still waits for the answer, and then starts a pass here.
         if entry.state == .sending, live.submitting.values.contains(where: { $0.matches(entry) }) {
           continue
@@ -444,14 +468,7 @@ import MailDomain
           if permitted() { retry(entry.id) }
         }
       }
-      if permitted(),
-        !abandoned.isEmpty
-          || entries.contains(where: {
-            $0.message.size > FrozenMessage.graphMessageLimit && $0.messageId != nil
-          })
-      {
-        try await cleanPrepared(permitted: permitted)
-      }
+      if permitted(), cleaning { try await cleanPrepared(permitted: permitted) }
     } catch { schedule(at: now() + 30_000) }
   }
 

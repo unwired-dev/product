@@ -2106,6 +2106,42 @@ func anUnansweredSendKeepsNoUnsavedTextAfterSignOut(replaced: Bool, whileStoring
   await sending.value
 }
 
+// Removing a mailbox retires the runtime, also while another mailbox's server does not answer.
+@Test(.hangLimit) @MainActor func anUnansweredSendKeepsNoOtherMailAfterARemoval() async throws {
+  let vault = DeliveryFixture()
+  _ = try await vault.admit()
+  var draft = Draft(connection: "removed", from: "from@example.org", updatedAt: 2)
+  draft.to = try vault.draft().to
+  let waiting = try await vault.admit(draft)
+  let (submitted, submit) = AsyncStream.makeStream(of: Void.self)
+  let (answered, answer) = AsyncStream.makeStream(of: Void.self)
+  vault.duringSubmit = {
+    submit.finish()
+    for await _ in answered {}
+  }
+  let outbox = try DraftRepository(vault, automaticSync: false).outbox()
+  weak var worker: MailboxWorker?
+  func send() async -> Task<Void, Never> {
+    let removed = MailboxWorker(mailbox: vault.server, profile: "personal")
+    worker = removed
+    let runtime = RefreshCoordinator(
+      outbox: outbox, workers: [removed], hold: { _ in false }, release: {}, route: { _ in nil },
+      reconcile: { _ in })
+    #expect(runtime.workers.count == 1)
+    let sending = Task { _ = await runtime.resumeDelivery(foreground: true) }
+    for await _ in submitted {}
+    #expect(outbox.upcoming.map(\.id) == [waiting.id])
+    runtime.retire()
+    return sending
+  }
+  let sending = await send()
+  #expect(outbox.upcoming.isEmpty)
+  try await waitUntil { worker == nil }
+  answer.finish()
+  await sending.value
+  #expect(vault.submissions.count == 1)
+}
+
 enum LateAnswer: CaseIterable {
   case sent, accepted, notSent, refused, unknown
 

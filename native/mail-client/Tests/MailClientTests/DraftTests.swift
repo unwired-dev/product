@@ -739,9 +739,15 @@ func restoredTextThatStorageRefusedIsStoredByARetry(checkpointed: Bool) async th
   #expect(vault.recovery.isEmpty)
 }
 
-// Two windows made the same correction and one saved it. Storage refused the text of the other.
-@Test(arguments: [(false, false), (false, true), (true, true)]) @MainActor
-func refusedTextThatWasSavedEndsWithItsDraft(checkpointed: Bool, openLate: Bool) async throws {
+// Two windows made the same correction and one saved it. Storage refused the text of the other, and
+// with `unread` a later attempt cannot tell whether the Draft is gone.
+@Test(
+  arguments: [
+    (false, false, false), (false, true, false), (true, true, false), (false, false, true),
+  ]) @MainActor
+func refusedTextThatWasSavedEndsWithItsDraft(checkpointed: Bool, openLate: Bool, unread: Bool)
+  async throws
+{
   let vault = DraftFixture()
   let repository = DraftRepository(vault, automaticSync: false)
   let blank = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
@@ -767,6 +773,10 @@ func refusedTextThatWasSavedEndsWithItsDraft(checkpointed: Bool, openLate: Bool)
   #expect(try await next.recovered(profile: "personal").isEmpty)
   try await window.close(discard: true)
   vault.refuseJournal = false
+  if unread {
+    vault.beforeRead = { throw DraftFailure.unavailable }
+    #expect(await !next.finishAdopting())
+  }
   #expect(await next.finishAdopting())
   for repository in [next, DraftRepository(vault, automaticSync: false)] {
     #expect(try await repository.recovered(profile: "personal").isEmpty)
@@ -815,9 +825,44 @@ func textThatStorageRefusedDoesNotOutliveASignOut(replaced: Bool, locked: Bool) 
   var sending: DraftRepository? = try await removeAMailbox()
   if !replaced { sending = nil }
   // The finished tasks release what they used.
-  for _ in 0..<100 where editor != nil || last != nil { await Task.yield() }
-  #expect(editor == nil && last == nil)
+  try await waitUntil { editor == nil && last == nil }
   #expect((first != nil) == (sending != nil))
+}
+
+// A send without an answer keeps the repository that a mailbox's removal replaced. A window of that
+// one can read the recoveries before or after the replacement.
+@Test(arguments: [false, true]) @MainActor
+func aDiscardedRecoveryLeavesEveryRepository(readLater: Bool) async throws {
+  let vault = DraftFixture()
+  let repository = DraftRepository(vault, automaticSync: false)
+  let saved = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  _ = try await repository.create(saved, profile: "personal")
+  var edit = saved
+  edit.subject = "Private"
+  let editor = try await repository.open(id: saved.id, profile: "personal")
+  try editor.edit(edit)
+  repository.takeBack(editor.retire())
+  #expect(try await repository.recovered(profile: "personal") == [edit])
+  let next = DraftRepository(vault, automaticSync: false)
+  next.keepAssets(of: repository)
+  next.adopt([], replacing: repository)
+  #expect(await next.finishAdopting())
+  #expect(repository.previous == nil)
+  if readLater { #expect(try await repository.recovered(profile: "personal") == [edit]) }
+  #expect(try await next.recovered(profile: "personal") == [edit])
+  try await next.discardRecovery(id: saved.id, profile: "personal")
+  #expect(next.previous?.isEmpty == true && repository.previous?.isEmpty != false)
+}
+
+// A removal prepares to open the Drafts again and keeps that until the next one.
+@Test @MainActor func aLaterRepositoryKeepsAssetsWithoutTheEarlierOne() async throws {
+  let vault = DraftFixture()
+  var repository: DraftRepository? = DraftRepository(vault, automaticSync: false)
+  weak let earlier = repository
+  let keepAssets = try #require(repository?.keepingAssets)
+  repository = nil
+  #expect(earlier == nil)
+  withExtendedLifetime(keepAssets) {}
 }
 
 private func sender(_ name: String) throws -> Draft.Sender {
