@@ -108,6 +108,8 @@ public struct MailboxProjection: Sendable {
     public internal(set) var bodyFailure = false
     /// Whether a search has still to read downloaded history or saved bodies.
     package internal(set) var searchPending = false
+    /// Whether any message can still prove to be a Microsoft draft, which offers fewer commands.
+    var draftsUnknown = false
     public internal(set) var server: Server = .offline
     /// Whether the server can be asked for the matches after those it sent, also when it was asked
     /// and failed.
@@ -169,6 +171,7 @@ public struct MailboxProjection: Sendable {
   // The saved bodies a search of one mailbox has still to read, newest first. Nil until it has asked
   // which are saved.
   var unreadBodies: [String]?
+  var scan: SavedScan?
   // Sidebars count these mailboxes, and the Mac keeps their recovery available, without widening
   // the list or sync counts.
   package internal(set) var otherConnections = [Coverage]()
@@ -284,12 +287,13 @@ extension MailboxProjection {
     guard removed(row) != nil, !row.found, !row.message.isDraft,
       let status = coverage.first(where: { $0.scope == row.id.thread.scope })
     else { return false }
-    return !status.cacheOnly && status.failure == nil && status.canRestore
+    return !status.cacheOnly && status.failure == nil && !status.draftsUnknown && status.canRestore
   }
 
   private func removalSource(_ row: Row) -> Coverage? {
     guard let status = coverage.first(where: { $0.scope == row.id.thread.scope }),
-      !status.cacheOnly, status.failure == nil, !row.found, !row.message.isDraft,
+      !status.cacheOnly, status.failure == nil, !status.draftsUnknown, !row.found,
+      !row.message.isDraft,
       !row.message.inView("TRASH"), !row.message.inView("SPAM")
     else { return nil }
     if let folder = row.source.imap?.folder, status.protectedFolders.contains(folder) { return nil }
@@ -499,7 +503,7 @@ extension MailboxProjection {
   package func destinations(for row: Row) -> [GmailLabel] {
     guard !row.found, row.message.draft != true, row.message.inView("INBOX"),
       let status = coverage.first(where: { $0.scope == row.id.thread.scope }),
-      !status.cacheOnly, status.failure == nil
+      !status.cacheOnly, status.failure == nil, !status.draftsUnknown
     else { return [] }
     return status.destinations.filter { $0.id != "INBOX" && !row.message.labels.contains($0.id) }
   }
@@ -509,7 +513,8 @@ extension MailboxProjection {
   package func canTransfer(_ row: Row) -> Bool {
     !row.found && row.message.draft != true && row.message.inView("INBOX")
       && coverage.contains {
-        $0.scope == row.id.thread.scope && !$0.cacheOnly && $0.failure == nil && $0.canTrash
+        $0.scope == row.id.thread.scope && !$0.cacheOnly && $0.failure == nil && !$0.draftsUnknown
+          && $0.canTrash
       }
   }
 

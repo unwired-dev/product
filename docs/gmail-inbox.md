@@ -181,8 +181,9 @@ widens the results; the remaining fields of
 [Bounded Encrypted Body Cache](private-inbox-storage.md#message-body-cache) holds every other word and the fields select it, as
 the reader shows that body ([#3649](https://github.com/unwired-dev/product/issues/3649)); a
 message without a saved body, or with only a prefetch exclusion marker, matches by its metadata
-alone. The bodies' text is read from the cache when a query is typed and kept in memory only while
-that Inbox is open, so no plaintext body index is written ([ADR 0006](adr/local-mail.md#adr-0006-local-metadata-search-and-provider-full-text-search)).
+alone. The bodies' text is read from the cache when a query is typed and kept in memory only, so no
+plaintext body index is written. The React Native apps keep it while that Inbox is open. The Swift client
+keeps it until the mailbox or the iPhone or iPad locks, or the account leaves the device ([ADR 0006](adr/local-mail.md#adr-0006-local-metadata-search-and-provider-full-text-search)).
 A body that cannot be read leaves the metadata matches shown, and No Results waits for the saved
 bodies' answer and for the downloaded history. Matching saved mail asks Gmail nothing and needs no network, so it also works
 in a [Saved Gmail Inbox](#mailbox-sync-status) during an outage; no search index

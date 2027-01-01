@@ -1157,6 +1157,85 @@ private final class TypingPause: Sendable {
     #expect(try status().noResults == !matches)
   }
 
+  // Each list while the bodies are read would otherwise read years of history again (#4927).
+  @Test func aSearchReadsTheHistoryAndTheListOfSavedBodiesOnce() async throws {
+    let gmail = Gmail(count: 250, account: UUID().uuidString)
+    await gmail.find([])
+    let worker = await gmail.worker()
+    try await worker.refresh()
+    while try await worker.backfillStep() {}
+    let inbox = try await worker.open(profile: "personal")
+    var before = await (segments: gmail.segmentReads, lists: gmail.bodyLists)
+    _ = try await worker.saved(
+      .inboxes, in: inbox, query: SavedQuery("invoice"), pins: [], bodies: .known)
+    let once = await gmail.segmentReads - before.segments
+    #expect(once > 0)
+    for id in 1...120 { await gmail.saveBody(String(id), text: "The invoice is attached") }
+    before = await (gmail.segmentReads, gmail.bodyLists)
+    let window = try SearchCoordinator(
+      account: worker.scope.account, profile: "personal", workers: [worker])
+    var shown = [MailboxProjection]()
+    let observing = Task {
+      try await window.observe(
+        .inboxes, pins: { [] }, query: "invoice", openResult: { nil }
+      ) { snapshot, _ in shown.append(snapshot) }
+    }
+    defer { observing.cancel() }
+    try await waitUntil { shown.last?.coverage.first?.searchPending == false }
+    #expect(shown.last?.rows.count == 120)
+    #expect(Set(shown.map(\.rows.count)).isSuperset(of: [50, 100, 120]))
+    #expect(await gmail.segmentReads == before.segments + once)
+    #expect(await gmail.bodyLists == before.lists + 1)
+    // Another saved body asks which are saved, but reads no history again.
+    await gmail.saveBody("121", text: "The invoice is attached")
+    await worker.bodiesChanged(replacing: "121")
+    try await waitUntil { shown.last?.rows.count == 121 }
+    #expect(await gmail.segmentReads == before.segments + once)
+    #expect(await gmail.bodyLists == before.lists + 2)
+    await window.close()
+  }
+
+  // A search that already knows the bodies of one mailbox can list them while another one still reads
+  // its history.
+  @Test func noHistoryPushesAMatchFromTheBodiesDown() async throws {
+    let account = UUID().uuidString
+    let first = Gmail(count: 1, account: account), second = Gmail(count: 250, account: account)
+    var workers = [MailboxWorker]()
+    for gmail in [first, second] {
+      await gmail.find([])
+      let worker = await gmail.worker()
+      try await worker.refresh()
+      while try await worker.backfillStep() {}
+      workers.append(worker)
+    }
+    await first.deliver("11", from: "a@example.org", subject: "Timetable")
+    try await workers[0].refresh()
+    await first.saveBody("11", text: "The invoice is attached")
+    try await workers[0].readTexts(["11"])
+    // After the first list, the second mailbox cannot be read until the first has been.
+    let progress = Mutex((listed: false, reads: 0))
+    await first.beforeRead { progress.withLock { if $0.listed { $0.reads += 1 } } }
+    await second.beforeRead { () throws(MailboxFailure) in
+      if progress.withLock({ $0.listed && $0.reads < 2 }) { throw .conflict }
+    }
+    let window = try SearchCoordinator(
+      account: first.scope.account, profile: "personal", workers: workers)
+    var shown = [MailboxProjection]()
+    let observing = Task {
+      try await window.observe(
+        .inboxes, pins: { [] }, query: "invoice", openResult: { nil }
+      ) { snapshot, _ in
+        shown.append(snapshot)
+        progress.withLock { $0.listed = true }
+      }
+    }
+    defer { observing.cancel() }
+    try await waitUntil { shown.last?.rows.last?.id.message == "11" }
+    #expect(shown.first?.rows.count == 201)
+    #expect(shown.allSatisfy { $0.rows.count == 252 || !$0.rows.contains(where: \.matchedBody) })
+    await window.close()
+  }
+
   // A search replaced by the next letter can stop while it asks which bodies are saved.
   @Test(arguments: [MailboxFailure.cancelled, .conflict])
   func aSearchThatStopsForgetsNoBody(failure: MailboxFailure) async throws {
@@ -1347,10 +1426,14 @@ private final class TypingPause: Sendable {
     }
     await gmail.deliver("11", from: "a@example.org", subject: "Timetable")
     try await worker.refresh()
-    try await waitUntil { model.snapshot?.rows.isEmpty == false }
-    #expect(model.snapshot?.rows.map(\.id.message) == ["11"])
+    try await waitUntil { model.snapshot?.rows.map(\.id.message) == ["11"] }
+    // Nor does reading another message.
+    await gmail.saveBody("2", text: "A timetable too")
+    await worker.bodiesChanged(replacing: "2")
+    try await waitUntil { model.snapshot?.rows.count == 2 }
+    #expect(model.snapshot?.rows.map(\.id.message) == ["11", "2"])
     #expect(model.snapshot?.coverage.first?.bodyFailure == true)
-    #expect(await gmail.bodyBatches == [["1"], ["1"]])
+    #expect(await gmail.bodyBatches == [["1"], ["1"], ["2"]])
     observing.cancel()
     let next = Task { await model.observe(profile: "personal", query: "the timetable") }
     defer { next.cancel() }
@@ -1359,26 +1442,23 @@ private final class TypingPause: Sendable {
   }
 
   // Listing a server's answer reads bodies while the search reads the others.
-  @Test func overlappingReadsKeepWhatOneOfThemHasRead() async throws {
+  @Test func overlappingReadsDecryptNoBodyTwice() async throws {
     let gmail = Gmail(count: 60)
     let worker = await gmail.worker()
     let ids = (1...60).map(String.init)
     for id in ids { await gmail.saveBody(id, text: "The timetable \(id)") }
     let first = Gate()
     defer { first.open() }
-    await gmail.beforeBody {
-      try await first.hold()
-      await gmail.beforeBody { throw MailboxFailure.unavailable }
-      throw MailboxFailure.unavailable
-    }
+    await gmail.beforeBody { try await first.hold() }
     let reading = Task { try await worker.readTexts(ids) }
     await first.entered()
-    try await worker.readTexts(["1", "60"])
+    let listing = Task { try await worker.readTexts(["1", "60"]) }
+    try await Task.sleep(for: .milliseconds(20))
     first.open()
     try await reading.value
-    // The failed batch is read one by one. The next one leaves out what has been read since.
-    #expect(await gmail.bodyBatches.map(\.count) == [50, 2] + .init(repeating: 1, count: 50) + [9])
-    #expect(worker.texts.values.count { if case .read = $0 { true } else { false } } == 60)
+    try await listing.value
+    #expect(await gmail.bodyBatches.joined().sorted() == ids.sorted())
+    #expect(worker.texts.count == 60)
   }
 
   // The mailbox can be read again before the search learns of it.
@@ -1408,7 +1488,8 @@ private final class TypingPause: Sendable {
     await window.close()
   }
 
-  @Test(arguments: [1, 2]) func aFailedBodyListIsTriedOnceMore(failures: Int) async throws {
+  // Without the list of the saved bodies, a search finds them by reading every one.
+  @Test(arguments: [1, 2]) func aFailedBodyListHidesNoMatch(failures: Int) async throws {
     let gmail = Gmail(count: 2)
     let worker = await gmail.worker()
     try await worker.refresh()
@@ -1418,7 +1499,8 @@ private final class TypingPause: Sendable {
     let found = try await worker.saved(
       .inboxes, in: inbox, query: SavedQuery("timetable"), pins: [])
     let coverage = try #require(found.coverage.first)
-    #expect(found.rows.map(\.id.message) == (failures == 1 ? ["1"] : []))
+    #expect(found.rows.map(\.id.message) == ["1"])
+    #expect(await gmail.bodyBatches.map(\.count) == [failures])
     #expect(coverage.checkedBodies == (failures == 1 ? 2 : 0))
     #expect(coverage.bodyFailure == (failures == 2))
   }

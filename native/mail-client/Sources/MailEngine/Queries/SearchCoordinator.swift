@@ -1140,7 +1140,7 @@ extension SearchCoordinator {
       // Whether this search has listed anything, the mailboxes whose bodies it reads or has read
       // once, and what it found there, in the order it was listed.
       var listed = false, readingBodies = Set<MailboxScope>(), searched = Set<MailboxScope>()
-      var bodyMatches = [MailboxProjection.ID: Int]()
+      var listsBodies = false, bodyMatches = [MailboxProjection.ID: Int]()
       // Of those, the ones a server had found, and the others listed once servers' matches showed.
       var besideServers = Set<MailboxProjection.ID>(), belowServers = Set<MailboxProjection.ID>()
       func shows(_ scope: MailboxScope, _ revision: Int) -> Bool {
@@ -1395,6 +1395,13 @@ extension SearchCoordinator {
         // The reader and the actions read `current` meanwhile, so replace it only once complete.
         var next = MailboxProjection(
           parts: shown.compactMap { parts[$0.scope] }, subscription: token, pages: pages)
+        // The history of each mailbox comes first, so that it pushes no match from the bodies down.
+        if !listsBodies {
+          listsBodies = parts.values.allSatisfy {
+            $0.unreadBodies != nil || $0.coverage.first?.failure != nil
+          }
+          if !listsBodies { next.rows.removeAll(where: \.matchedBody) }
+        }
         // No match moves for what the bodies add: it goes below all that is listed, or takes the
         // place of the same match from the server. Once all are read, a listed match whose body
         // gets saved, as when it is opened, joins the saved ones.
@@ -1470,7 +1477,10 @@ extension SearchCoordinator {
         for part in parts.values {
           guard let status = part.coverage.first, status.failure == nil else { continue }
           guard !readingBodies.contains(status.scope) else { continue }
-          guard status.searchPending else { searched.insert(status.scope); continue }
+          guard status.searchPending else {
+            if listsBodies { searched.insert(status.scope) }
+            continue
+          }
           guard let worker = sources[status.scope]?.worker else { continue }
           readingBodies.insert(status.scope)
           group.addTask {

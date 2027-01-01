@@ -137,8 +137,10 @@ public actor MailboxWorker {
   // hold it, until another body is saved.
   var awaitingBody = Set<String>()
   private(set) var bodySaves = 0
-  // The bodies each running search reads now, without those that changed or left meanwhile.
-  var readingTexts = [UUID: Set<String>]()
+  // Searches read the saved bodies in turn, so that no two decrypt the same one.
+  let textReads = WaitLine()
+  // The bodies that are read now, without those that changed or left meanwhile.
+  var readingTexts = Set<String>()
   // Not isolated, because a device that locks can suspend the app before this actor runs again.
   private let savedTexts = Mutex((texts: [String: BodyText](), forgotten: 0))
   /// What searches have read of the saved bodies, until the mailbox locks or this session ends.
@@ -567,7 +569,7 @@ public actor MailboxWorker {
     savedTexts.withLock { saved in
       saved.texts = saved.texts.filter { $0.key != id && $0.value.isFinal }
     }
-    if let id { for read in readingTexts.keys { readingTexts[read]?.remove(id) } }
+    if let id { readingTexts.remove(id) }
     // Admission may evict other bodies without changing the mailbox revision.
     for changed in bodyObservers.values { changed() }
   }
@@ -594,21 +596,18 @@ public actor MailboxWorker {
     savedTexts.withLock { saved in
       saved.texts = saved.texts.filter { !gone.contains($0.key) }
     }
-    for read in readingTexts.keys { readingTexts[read]?.subtract(gone) }
+    readingTexts.subtract(gone)
   }
 
   func keepTexts(where keeps: (BodyText) -> Bool) {
     savedTexts.withLock { saved in saved.texts = saved.texts.filter { keeps($1) } }
   }
 
-  /// Returns false when they were forgotten after `forgotten` was read, and then keeps none. A body
-  /// that another read could open stays.
+  /// Returns false when they were forgotten after `forgotten` was read, and then keeps none.
   func keep(_ read: [String: BodyText], unlessForgottenSince forgotten: Int) -> Bool {
     savedTexts.withLock { saved in
       guard saved.forgotten == forgotten else { return false }
-      saved.texts.merge(read) { known, new in
-        if case .read = known, case .unreadable = new { known } else { new }
-      }
+      saved.texts.merge(read) { $1 }
       return true
     }
   }

@@ -367,7 +367,18 @@
       return .init(scope: scope, number: revision)
     }
 
-    func segment(_ name: String) throws(MailboxFailure) -> String {
+    private var segmentGate: Gate?
+    func holdNextSegment() -> Gate {
+      let gate = Gate()
+      segmentGate = gate
+      return gate
+    }
+
+    func segment(_ name: String) async throws(MailboxFailure) -> String {
+      if let gate = segmentGate {
+        segmentGate = nil
+        do { try await gate.hold() } catch { throw .cancelled }
+      }
       guard let file = segments[name] else { throw .unavailable }
       return file
     }

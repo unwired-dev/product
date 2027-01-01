@@ -133,17 +133,69 @@
         workers: [MailboxWorker(mailbox: outlook, profile: "personal")])
       #expect(try await companions(of: "1", in: window) == ["2"])
       await window.close()
-      // The first list of a search already knows the draft that only the history marks.
+      // The first list of a search leaves out of Pins the draft that only the history marks.
       let worker = MailboxWorker(mailbox: outlook, profile: "personal")
       let inbox = try await worker.open(profile: "personal")
       let first = try await worker.saved(
         .pins, in: inbox, query: SavedQuery("Lisbon"), pins: ["trip"], byConversation: true,
         bodies: .none)
       #expect(Set(first.rows.map(\.id.message)) == ["1", "2"])
-      let archive = try await worker.saved(
-        .unified(.archive), in: inbox, query: SavedQuery("Lisbon"), pins: [], bodies: .none)
-      let hidden = try #require(archive.rows.first { $0.id.message == "4" })
-      #expect(hidden.message.isDraft && !archive.canTrash(hidden))
+      // Elsewhere it does not wait for the history, and offers Delete for no message yet.
+      for bodies in [MailboxWorker.BodySearch.none, .known] {
+        let archive = try await worker.saved(
+          .unified(.archive), in: inbox, query: SavedQuery("Lisbon"), pins: [], bodies: bodies)
+        let hidden = try #require(archive.rows.first { $0.id.message == "4" })
+        #expect(hidden.message.isDraft == (bodies == .known) && !archive.canTrash(hidden))
+      }
+      let sent = try await worker.saved(
+        .unified(.sent), in: inbox, query: SavedQuery("Lisbon"), pins: [], bodies: .none)
+      let known = try await worker.saved(
+        .unified(.sent), in: inbox, query: SavedQuery("Lisbon"), pins: [], bodies: .known)
+      let mail = try #require(sent.rows.first { $0.id.message == "2" })
+      #expect(!sent.canTrash(mail) && known.canTrash(mail))
+    }
+
+    // Years of Microsoft history can take long to read (#4927).
+    @Test func noMailboxWaitsForMicrosoftsHistory() async throws {
+      let account = UUID().uuidString
+      let gmail = Gmail(count: 1, account: account)
+      let outlook = try Outlook(account: account)
+      defer { Task { await outlook.close() } }
+      let old = message("2", at: 2, ["INBOX"])
+      let state = InboxState(
+        messages: [message("1", at: 1, ["INBOX"])], checkpoint: .init(kind: "graph-listing"),
+        graphHistory: .init(folders: [
+          .init(
+            folder: "INBOX",
+            history: GmailHistory(
+              current: .init(segments: [.init(name: "inbox", count: 1)], complete: true)))
+        ]))
+      _ = try await outlook.commit(
+        document: state.encoded(over: nil), expectedRevision: outlook.read().revision,
+        segments: ["inbox": String(decoding: JSONEncoder().encode([old]), as: UTF8.self)],
+        keep: ["inbox"])
+      let worker = await gmail.worker()
+      try await worker.refresh()
+      await gmail.deliver("11", from: "a@example.org", subject: "Lisbon")
+      try await worker.refresh()
+      let history = await outlook.holdNextSegment()
+      defer { history.open() }
+      let window = try SearchCoordinator(
+        account: account, profile: "personal",
+        workers: [worker, MailboxWorker(mailbox: outlook, profile: "personal")])
+      var shown = [MailboxProjection]()
+      let observing = Task {
+        try await window.observe(
+          .inboxes, pins: { [] }, query: "lisbon", openResult: { nil }
+        ) { snapshot, _ in shown.append(snapshot) }
+      }
+      defer { observing.cancel() }
+      await history.entered()
+      try await waitUntil { !shown.isEmpty }
+      #expect(Set(shown[0].rows.map(\.id.message)) == ["1", "11"])
+      history.open()
+      try await waitUntil { shown.last?.rows.count == 3 }
+      await window.close()
     }
 
     @Test func readingASavedMatchAmongTheServersEndsItsUnreadSearch() async throws {

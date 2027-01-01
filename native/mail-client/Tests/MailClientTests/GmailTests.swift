@@ -130,6 +130,7 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
     return savedBodies[id]
   }
   private(set) var bodyBatches = [[String]]()
+  private(set) var bodyLists = 0
   private var bodyListFailures = 0
   private var bodyListFailure = MailboxFailure.unavailable
   func failBodyLists(_ count: Int, with failure: MailboxFailure = .unavailable) {
@@ -137,6 +138,7 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   }
   func savedBodies(_ ids: [String]) throws -> Set<String> {
     deviceChecks += 1
+    bodyLists += 1
     guard !locked else { throw MailboxFailure.locked }
     guard bodyListFailures == 0 else {
       bodyListFailures -= 1
