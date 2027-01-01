@@ -1348,10 +1348,8 @@ public actor MailboxWorker {
     } catch {
       // The change may be saved even if its reply was lost.
       let read = try await readable()
-      let saved = read.map { _, state in
-        Set((state.pending ?? []).map(\.id.uuidString) + (state.imap?.pending ?? []).map(\.id))
-      }
-      guard let (base, state) = read, saved?.isSuperset(of: queued.map(\.uuidString)) == true else {
+      // Another device can have sent some of it since.
+      guard let (base, state) = read, !Set(queued).isDisjoint(with: self.queued(state)) else {
         if part != nil, let before = queued.lazy.compactMap({ self.unanswerable[$0] }).first,
           !unsaved(read, over: before)
         {

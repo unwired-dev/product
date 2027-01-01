@@ -1285,14 +1285,11 @@ import Observation
       case .archive, .trash, .move: true
       }
     guard offers else { return }
-    let command = Command()
+    let command = Command(), reject = reject(command)
     let report: @Sendable () -> Void = { [weak notices] in
+      guard case .star(let starred) = action else { return reject(id.thread.scope) }
       Task { @MainActor in
         command.refused = true
-        guard case .star(let starred) = action else {
-          notices?.reject(id.thread.scope)
-          return
-        }
         notices?.refusedStars.append(
           .init(starred: starred, message: row.message, scope: id.thread.scope))
       }

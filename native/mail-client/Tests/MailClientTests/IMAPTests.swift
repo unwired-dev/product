@@ -785,7 +785,7 @@ func imapRepeatsARefusedReadThePersonAskedFor(unreadSince: Bool, restarting: Boo
 }
 
 // The save that sends the refused read once more gets no reply, and storage cannot be read then.
-@Test func imapReportsARepeatedReadThatWasSavedWithoutAReply() async throws {
+@Test(.hangLimit) func imapReportsARepeatedReadThatWasSavedWithoutAReply() async throws {
   let store = IMAPFixture()
   let worker = MailboxWorker(mailbox: store, profile: "personal")
   try await worker.refresh(allowBackfill: { false })

@@ -1116,11 +1116,14 @@
       await list.close()
     }
 
-    // One mailbox loses the reply to its save, and another device saves over it. `sent`: that device
-    // has also sent the change by the time storage can be read, so nothing shows that it was saved.
-    @Test(arguments: [false, true])
-    func aPartThatAnotherSaveFollowsIsNotTakenForRefused(sent: Bool) async throws {
-      let gmails = [Gmail(count: 1), Gmail(count: 2)], late = gmails[1]
+    enum Follower { case change, sendsOne, sendsAll }
+
+    // One mailbox loses the reply to its save, and another device saves over it. Once that device
+    // has sent all of the change, nothing shows that it was saved.
+    @Test(arguments: [Follower.change, .sendsOne, .sendsAll])
+    func aPartThatAnotherSaveFollowsIsNotTakenForRefused(_ follower: Follower) async throws {
+      let gmails = [Gmail(count: 2), Gmail(count: 3)], late = gmails[1]
+      let sent = follower == .sendsAll
       var workers = [MailboxWorker]()
       for gmail in gmails {
         workers.append(await gmail.worker())
@@ -1131,33 +1134,40 @@
       let device = await late.worker()
       let other = try SearchCoordinator(
         account: late.scope.account, profile: "personal", workers: [device])
-      let rows = try await list.project(.inboxes).rows.filter { $0.message.id == "1" }
-      try #require(rows.count == 2)
+      let rows = try await list.project(.inboxes).rows.filter { $0.message.id != "3" }
+      try #require(rows.count == 4)
       await late.duringCommit {
         await late.loseCommitReply()
         await late.beforeRead { () async throws(MailboxFailure) in
           await late.beforeRead(nil)
+          guard follower == .change else {
+            if !sent { await late.beforeReply { await late.failWrites(1) } }
+            try? await device.reconnect()
+            throw .unavailable
+          }
           await #expect(throws: Never.self) {
-            if sent { return try await device.reconnect() }
             _ = await device.savedInbox()
             let left = try await other.project(.inboxes).rows
             _ = try await other.apply(.toggleRead, to: left) { _ in }
           }
-          if sent { throw .unavailable }
           await late.duringRead { await late.failReads(true) }
         }
       }
       let outcome = try await list.apply(.archive, to: rows) { _ in }
       await late.failReads(false)
-      #expect(outcome.hasUndo == !sent && outcome.changed == (sent ? 1 : 2))
+      #expect(outcome.hasUndo == !sent && outcome.changed == (sent ? 2 : 4))
       #expect(outcome.failures == (sent ? [workers[1].scope: .unavailable] : [:]))
       _ = await list.send(outcome)
-      for gmail in gmails { #expect(await !gmail.state("1").contains("INBOX")) }
+      for gmail in gmails {
+        for id in ["1", "2"] { #expect(await !gmail.state(id).contains("INBOX")) }
+      }
       if sent {
         await #expect(throws: MailboxFailure.self) { try await list.undo() }
       } else {
         _ = await list.send(try await list.undo())
-        for gmail in gmails { #expect(await gmail.state("1").contains("INBOX")) }
+        for gmail in gmails {
+          for id in ["1", "2"] { #expect(await gmail.state(id).contains("INBOX")) }
+        }
       }
       await list.close()
       await other.close()
@@ -2050,6 +2060,19 @@
       #expect(vault.saves == 0 && window.announced.isEmpty)
     }
 
+    // The provider refuses each change after it was saved, while the last refusal still shows.
+    @Test func everyRefusedChangeOfOneMessageIsANewFailure() async throws {
+      let window = try await Window(mailboxes: 1)
+      defer { window.close() }
+      let model = window.inbox.model
+      for _ in 1...2 {
+        let last = model.failure
+        await window.gmails[0].failWrite(GmailReply(status: 404, body: ""))
+        model.change(.spam, try #require(model.snapshot?.rows.first).id)
+        try await waitUntil { model.failure.isNew(since: last) && window.settled() }
+      }
+    }
+
     @Test func aPinThatWaitedLeavesALaterSelectionOfTheSameMessages() async throws {
       let window = try await Window(mailboxes: 1)
       defer { window.close() }
@@ -2726,7 +2749,11 @@
       window.vault.access = .authorizationRequired
       var asked = false
       outgoing.openNextRefused = { next in
-        if elsewhere { outgoing.explained(outgoing.outbox.sendRefusals.keys.first!) }
+        if elsewhere {
+          #expect(throws: Never.self) {
+            outgoing.explained(try #require(outgoing.outbox.sendRefusals.keys.first))
+          }
+        }
         await open(next)
         asked = true
       }
