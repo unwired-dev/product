@@ -353,11 +353,11 @@
         Gap(
           text: missing, colors: colors,
           place: { height, besideTitles in
-            // With 4pt around it. The hours begin at 7pt.
+            // With 8pt around it, clear of outlines. The hours begin at 7pt.
             week.free(
-              on: run, from: (opening + 13) / hour * 3_600, for: (height + 8) / hour * 3_600,
+              on: run, from: (opening + 9) / hour * 3_600, for: (height + 16) / hour * 3_600,
               besideTitles: besideTitles
-            ).map { $0 / 3_600 * hour + 11 }
+            ).map { $0 / 3_600 * hour + 15 }
           }
         )
         .font(small).foregroundStyle(colors.secondary)
