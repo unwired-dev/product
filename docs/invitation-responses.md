@@ -392,7 +392,9 @@ On Mac, iPhone and iPad, the card of a sending IMAP mailbox offers **Accept**, *
   event's identifier is recorded before the calendar saves the event, so an addition that was
   interrupted is found and not repeated. Records that cannot be read, such as those of a newer
   version, show no section and add nothing. The same holds while the calendar account that has the
-  event is turned off or removed from the device, also right after the event was saved. It also holds
+  event is turned off or removed from the device, also right after the event was saved. An
+  event that was saved but not found since counts as deleted once the app starts again, because a
+  meeting whose event never appears could otherwise never be added. No section is shown either
   when a calendar server replaced the event's identifier, the calendar it was added to no longer has
   it, and several others have a copy. A message that stayed open while its mailbox was removed,
   connected again or moved to another Mail Profile adds nothing.
