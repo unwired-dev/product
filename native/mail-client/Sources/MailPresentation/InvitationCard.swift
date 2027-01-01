@@ -399,8 +399,11 @@ extension InboxConnection {
   }
 
   /// VoiceOver hears how each action of the person's ends, also when that changes nothing, and
-  /// any other change, but not what the card opens with.
-  private func speak(reader: MessageReader, in host: any InvitationHost, acted: Bool) {
+  /// any other change, but not what the card opens with. `ended` says first what the card no
+  /// longer shows.
+  private func speak(
+    reader: MessageReader, in host: any InvitationHost, acted: Bool, ended: String? = nil
+  ) {
     guard host.inbox.presentation === reader.current,
       let notice = notice(reader: reader, in: host)
     else { return }
@@ -408,7 +411,7 @@ extension InboxConnection {
       host.outbox?.claim(
         announcement: [notice.title, notice.detail], about: reader, acted: acted) != false
     {
-      announce(notice.spoken(host.catalog))
+      announce([ended, notice.spoken(host.catalog)].compactMap(\.self).joined(separator: " "))
     }
     said = notice
   }
@@ -425,8 +428,17 @@ extension InboxConnection {
     let next = await Result { try await current(reader: reader, in: host) }
     busy = false
     guard host.inbox.presentation === reader.current else { return }
-    if case .success(let next) = next { status = next }
-    speak(reader: reader, in: host, acted: true)
+    var ended: String?
+    switch next {
+    case .success(let next): status = next
+    case .failure(let error) where host.outbox?.handled.contains(entry.id) == true:
+      // The response has left the Outbox, so the card can't keep showing it there.
+      status = nil
+      failure = error as? DeliveryFailure ?? .locked
+      ended = host.catalog.text("outbox.undone", values: ["subject": outgoing.title(entry)])
+    case .failure: break
+    }
+    speak(reader: reader, in: host, acted: true, ended: ended)
   }
 
   /// Cancelling the alert sends nothing, and shows what changed while it was open.

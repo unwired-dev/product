@@ -809,6 +809,44 @@ func undoTakesAWaitingInvitationResponseBackAndSaysWhenItCannot() async throws {
   #expect(response.status == .unanswered && outgoing.entries.isEmpty)
 }
 
+// Undo removes the response, and then its status cannot be read.
+@Test(.hangLimit) @MainActor func undoneResponseLeavesTheCardWhenItsStatusCannotBeRead()
+  async throws
+{
+  let directory = URL(filePath: #filePath).deletingLastPathComponent()
+    .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
+  let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
+  let catalog = InterfaceCatalog(directory: directory, defaults: defaults, preferred: { ["en"] })
+  let vault = DeliveryFixture()
+  vault.provider = .imap
+  let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let (scene, observing) = try await openFirst(worker, vault: vault, catalog: catalog)
+  defer { observing.cancel() }
+  let reader = try #require(scene.inbox.presentation)
+  var spoken = [String]()
+  let response = InvitationResponse { spoken.append($0) }
+  await response.update(reader: reader, in: scene, choice: .accepted)
+  guard case .pending(let entry) = response.status else { Issue.record("Not queued"); return }
+  func refuseReads() {
+    vault.beforeRead = {
+      refuseReads()
+      throw DraftFailure.unavailable
+    }
+  }
+  vault.beforeCommit = { refuseReads() }
+  await response.undo(entry, reader: reader, in: scene)
+  #expect(response.status == nil)
+  #expect(response.notice(reader: reader, in: scene)?.title == "Couldn’t check your response")
+  #expect(
+    spoken.last
+      == "Project review was taken out of the Outbox and won’t be sent. "
+      + "Couldn’t check your response. Choose Try Again.")
+  vault.beforeRead = nil
+  await response.update(reader: reader, in: scene)
+  #expect(response.status == .unanswered && response.failure == nil)
+}
+
 // The window where the person acts says how that ends. A card in another window follows in silence.
 @Test(.hangLimit) @MainActor
 func outboxUndoIsHeardOnceAndEndsAtItsDeadline() async throws {
