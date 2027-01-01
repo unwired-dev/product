@@ -104,6 +104,11 @@ struct Recovery: Codable {
     func replaced(_ draft: Draft) -> Bool {
       draft.fingerprint.map { replaced[draft.id]?.contains($0) == true } ?? false
     }
+
+    /// The Draft has or had this text.
+    func hasText(_ draft: Draft, saved: Draft?) -> Bool {
+      replaced(draft) || draft.fingerprint.map { saved?.fingerprints.contains($0) == true } ?? false
+    }
   }
   private var holders = Holders()
   private var writes = [Draft.ID: (started: Int, running: Int)]()
@@ -461,11 +466,8 @@ struct Recovery: Codable {
     let opened: Result<DraftDocument, any Error>
     do { opened = .success(try await read().document) } catch { opened = .failure(error) }
     let saved = (try? opened.get())?.drafts.first { $0.id == texts.first?.edit.id }
-    let known = saved?.fingerprints
-    let hasText = { [holders] (draft: Draft) in
-      known.map { draft.fingerprint.map($0.contains) ?? false } ?? holders.replaced(draft)
-    }
-    let isKnown = { (text: Unsaved) in known == nil && text.wasSaved || hasText(text.edit) }
+    let hasText = { [holders] (draft: Draft) in holders.hasText(draft, saved: saved) }
+    let isKnown = { (text: Unsaved) in text.wasSaved || hasText(text.edit) }
     let ranked = texts.sorted {
       isKnown($0) == isKnown($1) ? $0.edit.updatedAt < $1.edit.updatedAt : isKnown($0)
     }
@@ -537,6 +539,18 @@ struct Recovery: Codable {
 
   private func isOrphaned(_ edit: Draft) -> Bool {
     orphans.contains(edit.id) && !holders.replaced(edit)
+  }
+
+  /// A Draft has one record. Text that the Draft has or had leaves it to another open window with text
+  /// that the Draft never had. Nothing may suspend between this and the write.
+  func givesWay(_ edit: Draft, of editor: DraftSession) async -> Bool {
+    let others = { [self] in
+      editors.compactMap(\.value).filter { $0 !== editor }.compactMap { $0.unsaved(in: edit.id) }
+    }
+    guard !others().isEmpty else { return false }
+    let saved = (try? await read())?.document.drafts.first { $0.id == edit.id }
+    return holders.hasText(edit, saved: saved)
+      && others().contains { !holders.hasText($0, saved: saved) }
   }
 
   /// The Draft had this text and ended here with it, so nothing offers it again.
@@ -826,6 +840,13 @@ struct Recovery: Codable {
       for editor in await editorsToRetry() {
         Task { try? await editor.checkpoint(retrying: true) }
       }
+    }
+  }
+
+  /// A window that needed the record of its Draft no longer has unsaved text.
+  func resumeAutosaves() {
+    if editors.contains(where: { $0.value?.closed == false && $0.value?.gaveWay == true }) {
+      retryAutosaves()
     }
   }
 

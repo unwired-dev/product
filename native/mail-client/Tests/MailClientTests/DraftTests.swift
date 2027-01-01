@@ -1234,9 +1234,11 @@ func openTextOutlivesADiscardInAnotherWindowAndARelaunch(_ text: OpenText, resto
 }
 
 // Two windows have a Draft, and only the first one has text that the Draft never had. The second one
-// shows Bcc later, or has text that the Draft had before. The app ends, also after the second window
+// shows Bcc later, in an older version or not, or has text that the Draft had before. The app ends, also after the second window
 // or both close, and after a third window discarded the Draft.
-enum KnownText: CaseIterable { case shownBcc, shownBccAndDiscarded, earlierAndDiscarded }
+enum KnownText: CaseIterable {
+  case shownBcc, shownBccInOlder, shownBccAndDiscarded, earlierAndDiscarded
+}
 enum ClosedWindows: CaseIterable { case none, second, both }
 
 @Test(arguments: KnownText.allCases, ClosedWindows.allCases) @MainActor
@@ -1249,12 +1251,16 @@ func textThatADraftHadDoesNotReplaceNewText(
   saved.subject = "Earlier"
   _ = try await repository.create(saved, profile: "personal")
   let third = try await repository.open(id: saved.id, profile: "personal")
+  let older = try await repository.open(id: saved.id, profile: "personal")
+  var old = saved
   saved.subject = "Saved"
   try third.edit(saved)
   _ = try await third.save()
   let first = try await repository.open(id: saved.id, profile: "personal")
-  let second = try await repository.open(id: saved.id, profile: "personal")
-  var (new, old) = (saved, saved)
+  let latest = try await repository.open(id: saved.id, profile: "personal")
+  let second = known == .shownBccInOlder ? older : latest
+  if known != .shownBccInOlder { old = saved }
+  var new = saved
   (new.subject, new.updatedAt) = ("New", 2)
   try first.edit(new)
   try await first.checkpoint()
@@ -1262,7 +1268,9 @@ func textThatADraftHadDoesNotReplaceNewText(
   if known == .earlierAndDiscarded { old.subject = "Earlier" }
   try second.edit(old)
   try await second.checkpoint()
-  if known != .shownBcc { try await third.close(discard: true) }
+  if [.shownBccAndDiscarded, .earlierAndDiscarded].contains(known) {
+    try await third.close(discard: true)
+  }
   if known == .shownBccAndDiscarded { try await second.checkpoint() }
   if closed != .none {
     let retired = try (closed == .both ? [first, second] : [second]).map {
@@ -1277,6 +1285,52 @@ func textThatADraftHadDoesNotReplaceNewText(
     try await DraftRepository(vault, automaticSync: false).recovered(profile: "personal") == [kept]
   }
   #expect(first.closed == (closed == .both) && second.closed == (closed != .none))
+}
+
+// Neither a deleted signature nor a shown Bcc adds text, but both are edits, so a relaunch offers them
+// once no other window has new text.
+enum OtherWindow: CaseIterable { case unchanged, saves, closes, undoes }
+
+@Test(arguments: [false, true], OtherWindow.allCases) @MainActor
+func anEditWithoutNewTextSurvivesARelaunch(signature: Bool, other action: OtherWindow) async throws
+{
+  let vault = DraftFixture()
+  let repository = DraftRepository(vault, automaticSync: false)
+  var draft = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  (draft.subject, draft.signature) = ("Saved", Draft.paragraphs("Regards"))
+  draft.signatureEdit = .unedited
+  _ = try await repository.create(draft, profile: "personal")
+  let window = try await repository.open(id: draft.id, profile: "personal")
+  let other = try await repository.open(id: draft.id, profile: "personal")
+  let saved = draft
+  var new = draft
+  new.subject = "New"
+  if action != .unchanged {
+    try other.edit(new)
+    try await other.checkpoint()
+  }
+  if signature {
+    (draft.signature, draft.signatureEdit) = (nil, .edited)
+  } else {
+    draft.copies = true
+  }
+  try window.edit(draft)
+  try await window.checkpoint()
+  let recovered = { @MainActor in
+    try await DraftRepository(vault, automaticSync: false).recovered(profile: "personal")
+  }
+  if action != .unchanged { #expect(try await recovered() == [new]) }
+  switch action {
+  case .unchanged: break
+  case .saves: _ = try await other.save()
+  case .closes: try await other.close()
+  case .undoes:
+    try other.edit(saved)
+    try await other.checkpoint()
+  }
+  let kept = draft
+  try await waitUntil { try await recovered() == [kept] }
+  #expect(!window.closed && other.closed == (action == .closes))
 }
 
 // Storage refused the text of a closed composer, so Restore takes the only copy. A sync changes the

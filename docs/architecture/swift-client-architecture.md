@@ -2231,8 +2231,10 @@ retires all windows together and keeps their last text in memory until a runtime
 same account journals it, even if the device locks or further changes replace that
 runtime first. Each window then offers the unsaved Drafts of
 its Profile. Of two windows on one Draft, the newest text is offered, but text that the
-Draft has or had gives way to text that it never had. If storing it fails
-for another reason, it is offered from memory, and is lost if the app ends before a later
+Draft has or had gives way to text that it never had. An open window with only such text,
+for example after its signature was deleted or Bcc was shown, also leaves the record to
+another window with new text, and writes its own once that window saves, closes or undoes
+it. If storing it fails for another reason, it is offered from memory, and is lost if the app ends before a later
 write succeeds. Signing out drops the text, and text that its Draft already had goes when
 that Draft does.
 

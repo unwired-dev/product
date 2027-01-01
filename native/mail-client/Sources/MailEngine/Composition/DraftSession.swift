@@ -61,6 +61,8 @@ public struct UnsavedDraft {
   private var found = [(version: Draft, token: String)]()
   /// Writes without a reply. Storage may have kept the record of one of them.
   private var unconfirmed = [Draft]()
+  /// Its edit has no record, because another window needs the only one.
+  private(set) var gaveWay = false
   private var staged = [String: DraftAsset]()
   private var imports = Set<String>()
   private(set) var retainedAssets: Set<String>
@@ -166,10 +168,10 @@ public struct UnsavedDraft {
   }
 
   private func writeCheckpoint(_ edit: Draft, base: Draft, retrying: Bool = false) async throws {
-    // A Draft has one record, which another window can need for text that the Draft never had.
-    let ended = repository.hasEnded(edit)
-    let changed = !edit.sameMessage(as: base) && !ended
     await confirmWrites()
+    gaveWay = await repository.givesWay(edit, of: self)
+    let ended = repository.hasEnded(edit)
+    let changed = !edit.sameContent(as: base) && !ended && !gaveWay
     if changed {
       if retrying, try await !canRetry(edit) { return }
       repository.claim(edit, for: self)
@@ -196,8 +198,12 @@ public struct UnsavedDraft {
         // Nothing of an ended text is left to keep. The next change tries again.
         if !ended { throw error }
       }
+      if !self.changed { repository.resumeAutosaves() }
     }
   }
+
+  /// The unsaved text that this window can have in the record of that Draft, also from before a move.
+  func unsaved(in id: Draft.ID) -> Draft? { !closed && changed && ids.contains(id) ? value : nil }
 
   /// The tokens of the records that this window wrote or was given.
   var records: Set<String> { Set(checkpoints.map(\.token) + found.map(\.token)) }
@@ -382,6 +388,7 @@ public struct UnsavedDraft {
     staged.removeAll()
     // A failed cleanup stays queued for the next checkpoint or Close. The revision is durable.
     try? await clearCheckpoints()
+    repository.resumeAutosaves()
     return saved
   }
 
@@ -409,6 +416,7 @@ public struct UnsavedDraft {
     }
     if action == .saved { try? await clearCheckpoints() } else { try await clearCheckpoints() }
     closed = true
+    repository.resumeAutosaves()
   }
 
   package func pickedBytes(_ url: URL) async throws -> Data {
