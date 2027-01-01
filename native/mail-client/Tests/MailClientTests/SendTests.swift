@@ -1717,6 +1717,51 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
   #expect(try await repository.outbox().list(profile: "personal").isEmpty)
 }
 
+@Test @MainActor func aQuarantinedMailboxesMessagesAreOnlyCounted() async throws {
+  let vault = DeliveryFixture()
+  var draft = try vault.draft()
+  draft.subject = "Plan"
+  let entry = try await vault.admit(draft)
+  let repository = DraftRepository(vault)
+  let named = try await repository.unsent(of: entry.draft.connection)
+  #expect(named.messages.map(\.subject) == ["Plan"] && named.reviewable)
+  vault.quarantined = [entry.draft.connection]
+  let counted = try await repository.unsent(of: entry.draft.connection)
+  #expect(counted.messages.map(\.subject) == [nil] && !counted.reviewable)
+  // They are still the messages that the person was asked about.
+  #expect(counted.messages == named.messages)
+  _ = try await repository.update {
+    try $0.discardDeliveries(of: entry.draft.connection, counted.messages)
+  }
+  #expect(try await repository.read().document.entries.isEmpty)
+}
+
+// Outlook refused the message, but that could not be saved, so the stored row may have been sent.
+@Test(arguments: [true, false]) @MainActor
+func aRemovalDeletesTheOutlookDraftOfARefusedMessage(refused: Bool) async throws {
+  let vault = DeliveryFixture()
+  let entry = try await vault.admit(vault.largeGraphDraft())
+  let messageId = try #require(entry.messageId)
+  vault.time = entry.sendAt
+  vault.answer = refused ? .response(GmailReply(status: 429, body: "")) : .unknown
+  vault.onRequest = { vault.interrupt = { _ in true } }
+  let outbox = vault.reopen()
+  await outbox.resume()
+  outbox.pause()
+  vault.onRequest = nil
+  vault.interrupt = nil
+  let connection = entry.draft.connection
+  #expect(try await outbox.repository.read().document.entries.map(\.state) == [.sending])
+
+  _ = try await outbox.repository.update {
+    try $0.discardDeliveries(
+      of: connection, $0.unsent(of: connection), isRefused: outbox.isRefused)
+  }
+  await outbox.cleanPrepared(of: connection)
+  #expect(vault.discards == (refused ? [messageId] : []))
+  #expect(vault.document?.contains("deliveryCleanup") == false)
+}
+
 @Test @MainActor func unsentMailTellsWhatMayHaveBeenSent() async throws {
   let entry = try await DeliveryFixture().admit()
   func outcome(_ state: OutboxEntry.State, _ problem: DeliveryFailure? = nil) -> UnsentMail.Outcome
@@ -1763,6 +1808,12 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
   #expect(!removal([sent]).message.contains("trying again"))
   let closed = removal([sent], opensOutbox: false)
   #expect(!closed.offersReview && closed.message.contains("sign in to from@example.org again"))
+
+  let counted = removal(
+    [.uncertain, .unfiled].map { .init(id: "\($0)", subject: nil, outcome: $0) },
+    reviewable: false)
+  #expect(counted.message.contains("1 send with an unknown outcome. It may have been sent."))
+  #expect(counted.message.contains("1 message that was sent but may be missing from Sent.\n"))
 
   #expect(plain.failure(DraftFailure.stale) == nil)
   // Only this device's own connection is known.

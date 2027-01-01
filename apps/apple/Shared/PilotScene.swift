@@ -788,13 +788,21 @@ import SwiftUI
       }
     }
 
+    /// An `interrupting` operation, a mailbox's removal, does not wait for the providers of others.
     func perform(
-      in anchor: ASPresentationAnchor,
+      in anchor: ASPresentationAnchor, interrupting: Bool = false,
       _ operation: (SessionCoordinator) async throws -> SessionState
     ) async throws -> SessionState {
       await openInstallation()
       // Both hold the session gate at times, which would refuse the command.
-      while let running = restoration ?? settings { await running.value }
+      func finishRunning() async {
+        while let running = restoration ?? settings { await running.value }
+      }
+      if interrupting, let coordinator {
+        await coordinator.interruptingProviders(finishRunning)
+      } else {
+        await finishRunning()
+      }
       try Task.checkCancellation()
       guard window == nil else { throw SessionFailure.busy }
       guard let coordinator else { throw SessionFailure.unavailable }

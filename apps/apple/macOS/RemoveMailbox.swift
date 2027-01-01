@@ -51,7 +51,7 @@ extension DesktopWindow {
           removing = nil
         }
         do {
-          _ = try await ApplicationSession.shared.perform(in: window) {
+          _ = try await ApplicationSession.shared.perform(in: window, interrupting: true) {
             try await $0.removeMailbox(
               account.id, discarding: removal.unsent, for: current.account)
           }
@@ -90,7 +90,7 @@ extension DesktopWindow {
       Task {
         defer { registering = false }
         do {
-          _ = try await ApplicationSession.shared.perform(in: window) {
+          _ = try await ApplicationSession.shared.perform(in: window, interrupting: true) {
             try await $0.finishRemoval(for: account)
           }
         } catch { ApplicationSession.shared.reporting.record(error) }

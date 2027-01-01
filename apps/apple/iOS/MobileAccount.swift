@@ -2222,7 +2222,7 @@
       perform(
         {
           try await $0.removeMailbox(removal.id, discarding: removal.unsent, for: account.account)
-        }, removing: removal.id
+        }, removing: removal.id, interrupting: true
       ) { result in
         guard case .failure(let error) = result else { return true }
         removalFailure = removal.failure(error)
@@ -2334,7 +2334,9 @@
     private func finishRemoval(_ account: AccountSession) -> some View {
       Button(text("common.retry")) {
         // The notice stays until the removal has finished.
-        perform({ try await $0.finishRemoval(for: account.account) }) { _ in false }
+        perform(
+          { try await $0.finishRemoval(for: account.account) }, interrupting: true
+        ) { _ in false }
       }
     }
 
@@ -2658,7 +2660,7 @@
 
     private func perform(
       _ operation: @escaping (SessionCoordinator) async throws -> SessionState,
-      removing: MailboxScope.Connection.ID? = nil,
+      removing: MailboxScope.Connection.ID? = nil, interrupting: Bool = false,
       settled: ((Result<SessionState, any Error>) -> Bool)? = nil,
       unreadable: (() -> Void)? = nil
     ) {
@@ -2669,7 +2671,8 @@
         Task {
           defer { busy = false }
           do {
-            let result = try await session.perform(in: window) { coordinator in
+            let result = try await session.perform(in: window, interrupting: interrupting) {
+              coordinator in
               // Another window may have changed accounts while restoration was finishing.
               guard sameAccount(try session.adapter?.state(), state, removing: removing) else {
                 throw SessionFailure.invalidIdentity

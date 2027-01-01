@@ -120,8 +120,7 @@ extension IMAPLogin {
         try await reconfirm(.google)
       case .account(let account):
         try await vault.retryCleanup()
-        // One that fails stays confirmed. Settings tells of it and offers to try again.
-        try? await finish(confirmed)
+        try await finishIfPossible(confirmed)
         do {
           try await reconfirm(account.provider)
         } catch SessionFailure.offline
@@ -430,17 +429,33 @@ extension IMAPLogin {
     guard case .account(let account) = try vault.state() else { return }
     var failure: (any Error)?
     for removal in removals where account.mailboxes.contains(where: removal.names) {
-      do { try await vault.removeMailbox(removal.connection) } catch { failure = error }
+      do { try await vault.removeMailbox(removal.connection) } catch {
+        if Self.endsAccess(error) { throw error }
+        failure = error
+      }
     }
     if let failure { throw failure }
+  }
+
+  /// One that fails stays confirmed. Settings tells of it and offers to try again.
+  private func finishIfPossible(_ removals: [ConfirmedRemoval]) async throws {
+    do { try await finish(removals) } catch { if Self.endsAccess(error) { throw error } }
+  }
+
+  /// Whether the server answered that this device or its account is gone, which purges it.
+  private static func endsAccess(_ error: any Error) -> Bool {
+    [.revoked, .deleted].contains(error as? SessionFailure)
   }
 
   /// Tries the rest of a confirmed removal again. Publishing it needs a current Product Sign-In,
   /// which Apple renews only with a prompt.
   public func finishRemoval(for account: MailboxScope.Account) async throws -> SessionState {
-    do { return try await synchronize(for: account) } catch SessionFailure.staleAuthentication {
+    func finish() async throws -> SessionState {
+      try await synchronize(.refresh, for: account, interrupting: true)
+    }
+    do { return try await finish() } catch SessionFailure.staleAuthentication {
       _ = try await renewSignIn(for: account)
-      return try await synchronize(for: account)
+      return try await finish()
     }
   }
 
@@ -451,8 +466,10 @@ extension IMAPLogin {
       account.mailboxes.contains(where: removal.names)
     }
     vault.unfinishedRemovals.removeAll { !connected($0) }
-    _ = try? await deliveries(of: account.account).update {
-      try $0.setRemovals($0.removals.filter(connected))
+    _ = try? await interruptingProviders {
+      try await deliveries(of: account.account).update {
+        try $0.setRemovals($0.removals.filter(connected))
+      }
     }
   }
 
@@ -462,11 +479,13 @@ extension IMAPLogin {
     -> Bool
   {
     guard let deliveries = try? deliveries(of: account) else { return false }
-    _ = try? await deliveries.update {
-      try $0.setRemovals($0.removals.filter { $0 != removal })
+    return await interruptingProviders {
+      _ = try? await deliveries.update {
+        try $0.setRemovals($0.removals.filter { $0 != removal })
+      }
+      // Also when the write was refused, as what it was to delete may never have been saved.
+      return (try? await deliveries.removals().contains(removal)) == false
     }
-    // Also when the write was refused, as what it was to delete may never have been saved.
-    return (try? await deliveries.removals().contains(removal)) == false
   }
 
   /// Removes a mailbox from this device, then from the account's other devices. Its Drafts stay.
@@ -514,10 +533,9 @@ extension IMAPLogin {
     // without one. The same write confirms the removal, so no window can send meanwhile and the
     // next restoration finishes what was interrupted. It needs the installation gate, which the
     // command below holds.
-    let deliveries = try deliveries(of: account)
-    let outbox = try deliveries.outbox()
+    let outbox = try self.outbox { try DraftRepository(vault.drafts(account: account)) }
     _ = try await interruptingProviders {
-      try await deliveries.update {
+      try await outbox.repository.update {
         // Another device's removal may have arrived while the person was asked. Settings then offers
         // no second attempt, so what they reviewed goes now and the rest stays.
         let mailbox = try connected(connection, for: account)
@@ -526,7 +544,8 @@ extension IMAPLogin {
             try $0.unsent(of: connection) == reviewed.messages
           else { throw DraftFailure.stale }
         }
-        try $0.discardDeliveries(of: connection, reviewed.messages)
+        try $0.discardDeliveries(
+          of: connection, reviewed.messages, isRefused: outbox.isRefused)
         // Before the write, as a request could start before its completion is known here.
         outbox.stopSubmitting(from: connection)
         if let mailbox {
@@ -541,7 +560,9 @@ extension IMAPLogin {
       guard mailbox.epoch == reviewed.epoch else { throw DraftFailure.stale }
       do { try await vault.removeMailbox(connection) } catch {
         // The removal can be saved before a later step fails. Restoration finishes that step.
-        guard try connected(connection, for: account) == nil else { throw error }
+        guard !Self.endsAccess(error), try connected(connection, for: account) == nil else {
+          throw error
+        }
       }
       do { return try await synchronizeIfAvailable() } catch let failure as SessionFailure
         where [.locked, .cancelled].contains(failure)
@@ -669,16 +690,27 @@ extension SessionCoordinator {
   public func synchronize(_ command: SyncCommand = .refresh, for account: MailboxScope.Account)
     async throws -> SessionState
   {
+    try await synchronize(command, for: account, interrupting: false)
+  }
+
+  /// `interrupting` keeps the providers of other work from holding up a removal.
+  private func synchronize(
+    _ command: SyncCommand, for account: MailboxScope.Account, interrupting: Bool
+  ) async throws -> SessionState {
     // Confirming opens no prompt, so it waits for a running mailbox request instead of failing.
     let waits = if case .confirmBackup = command { true } else { false }
     var confirmed = [ConfirmedRemoval]()
-    if case .refresh = command { confirmed = (try? await readRemovals()) ?? [] }
-    let synchronized = try await perform(queued: waits) { state in
+    if interrupting {
+      confirmed = (try? await interruptingProviders { try await readRemovals() }) ?? []
+    } else if case .refresh = command {
+      confirmed = (try? await readRemovals()) ?? []
+    }
+    let synchronized = try await perform(queued: waits, interrupting: interrupting) { state in
       guard case .account(let current) = state, current.account == account else {
         throw SessionFailure.invalidIdentity
       }
       try await vault.retryCleanup()
-      try? await finish(confirmed)
+      try await finishIfPossible(confirmed)
       switch command {
       case .prepareRecoveryKey, .revoke:
         guard !current.pendingDevice else { throw SessionFailure.unavailable }

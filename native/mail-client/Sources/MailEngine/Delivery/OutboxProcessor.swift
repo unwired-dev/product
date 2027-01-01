@@ -517,6 +517,16 @@ import MailDomain
     }
   }
 
+  /// Whether the provider is known not to have this message, while the stored row still waits for
+  /// that answer.
+  func isRefused(_ entry: OutboxEntry) -> Bool {
+    guard let known = live.answers[entry.id], known.entry.matches(entry) else { return false }
+    return switch known.answer {
+    case .failed, .queued: true
+    case .accepted, .sent, .unknown: false
+    }
+  }
+
   private func knownSent(_ entry: OutboxEntry) -> Bool {
     entry.unsubscribe?.retries?.contains { id in
       if case .sent = live.answers[id]?.answer { return true }

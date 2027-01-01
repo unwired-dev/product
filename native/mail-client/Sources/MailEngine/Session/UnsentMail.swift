@@ -16,16 +16,22 @@ public struct UnsentMail: Sendable, Equatable {
   public struct Message: Sendable, Equatable {
     /// One attempt to send. A Draft keeps its identifier when it is edited and sent again.
     let id: String
-    public let subject: String
+    /// Nil for a quarantined mailbox, whose content no Profile may show.
+    public internal(set) var subject: String?
     public let outcome: Outcome
 
-    public init(id: String, subject: String, outcome: Outcome) {
+    public init(id: String, subject: String?, outcome: Outcome) {
       self.id = id
       self.subject = subject
       self.outcome = outcome
     }
+
+    /// An attempt never changes its subject, which may be withheld from only one side.
+    public static func == (one: Self, other: Self) -> Bool {
+      one.id == other.id && one.outcome == other.outcome
+    }
   }
-  public let messages: [Message]
+  public internal(set) var messages: [Message]
   /// Whether the Outbox of the mailbox's Profile lists any of them. It omits a message that this
   /// version cannot read, and an unsubscribe request made before the mailbox changed Profile.
   public let reviewable: Bool

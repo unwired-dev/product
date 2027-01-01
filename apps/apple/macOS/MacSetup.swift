@@ -97,14 +97,15 @@
       }
     }
 
-    private func perform(_ action: @escaping SetupCommand) {
+    private func perform(interrupting: Bool = false, _ action: @escaping SetupCommand) {
       guard !busy, host.window.isVisible else { return }
       host.registering = true
       Task {
         defer { host.registering = false }
         let session = ApplicationSession.shared
         do {
-          _ = try await session.perform(in: host.window) { coordinator in
+          _ = try await session.perform(in: host.window, interrupting: interrupting) {
+            coordinator in
             // Restoration can finish while this command waits for the session gate.
             guard host.window.isVisible, UnwiredMac.shared.inboxes.first === host,
               MacRegistration(read: { try session.adapter?.state() }) == registration
@@ -351,7 +352,9 @@
               if let notice = account.removalNotice {
                 Text(text(notice)).foregroundStyle(colors.warning)
                 Button(text("common.retry")) {
-                  perform { try await $0.finishRemoval(for: account.account) }
+                  perform(interrupting: true) {
+                    try await $0.finishRemoval(for: account.account)
+                  }
                 }.buttonStyle(SetupButton(width: 420))
               }
               if let notice { Text(text(notice)).foregroundStyle(colors.secondary) }

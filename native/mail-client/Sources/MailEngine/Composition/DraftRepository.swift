@@ -170,14 +170,16 @@ struct Recovery: Codable {
   func unsent(of connection: MailboxScope.Connection.ID) async throws -> UnsentMail {
     let document = try await read().document
     let entries = try document.entries.filter { $0.draft.connection == connection }
-    let listed: [OutboxEntry]
+    let messages = try document.unsent(of: connection)
     do {
-      listed = try self.listed(entries, in: vault.profile(connection))
+      let listed = try self.listed(entries, in: vault.profile(connection))
+      return UnsentMail(messages, reviewable: !listed.isEmpty)
     } catch DraftFailure.stale {
-      // No Profile lists the messages of a quarantined mailbox.
-      listed = []
+      // No Profile lists the messages of a quarantined mailbox, so the question only counts them.
+      var unsent = UnsentMail(messages)
+      for index in unsent.messages.indices { unsent.messages[index].subject = nil }
+      return unsent
     }
-    return UnsentMail(try document.unsent(of: connection), reviewable: !listed.isEmpty)
   }
 
   // A registration change retires the repository that opened an editor. Journal the unsaved

@@ -35,6 +35,8 @@ import Testing
   var loseReplacementReply = false
   var recoveryUnavailable = false
   var onRequest: ((String) -> Void)?
+  // The server answers this request that the device was removed, and then none.
+  var revokesDuring: String?
   var items = DeviceKeychain.Items.system
   var onRevocationCheck: (() -> Void)?
   var replacements = 0
@@ -108,6 +110,10 @@ import Testing
     let value: Any
     let wire = try JSONSerialization.data(withJSONObject: args)
     #expect(!String(decoding: wire, as: UTF8.self).contains("same@example.invalid"))
+    if request.path == revokesDuring {
+      backend.offline = true
+      throw RegistrationError.revoked
+    }
     if product.pending != true { try backend.trusted(product) }
     onRequest?(request.path)
     switch request.path {

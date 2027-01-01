@@ -1632,6 +1632,109 @@ func aConfirmedRemovalThatCannotBeReadIsNotForgotten(signsOut: Bool) async throw
   #expect(!finished.mailboxRemovalPending && fixture.apple.signIns == prompts + 1)
 }
 
+/// Apple does not answer the restoration that a confirmed removal waits for.
+@Test(.timeLimit(.minutes(1))) @MainActor func appleCannotHoldUpARemoval() async throws {
+  let fixture = SyncFixture()
+  let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  let service = "dev.unwired.imap.tests.\(UUID().uuidString)"
+  defer {
+    fixture.cleanup()
+    try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+    try? FileManager.default.removeItem(at: folder)
+  }
+  let (_, _, session) = fixture.device(
+    cache: PrivateInboxStore(
+      directory: folder, service: service, protectedDataAvailable: { true }))
+  _ = try await session.signIn(.apple)
+  var held: CheckedContinuation<Void, Never>?
+  fixture.apple.duringState = { await withCheckedContinuation { held = $0 } }
+  let restoration = Task { try await session.restore() }
+  while held == nil { await Task.yield() }
+  await session.interruptingProviders { _ = await restoration.result }
+  held?.resume()
+  guard case .account = try await restoration.value else {
+    Issue.record("Missing account")
+    return
+  }
+}
+
+/// Another operation holds the registration for its provider, first when the person tries a removal
+/// again and then when the finished removal is to be forgotten.
+@Test(.timeLimit(.minutes(1))) @MainActor func noProviderHoldsUpARemovalTriedAgain() async throws {
+  let fixture = SyncFixture()
+  let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  let service = "dev.unwired.imap.tests.\(UUID().uuidString)"
+  defer {
+    fixture.cleanup()
+    try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+    try? FileManager.default.removeItem(at: folder)
+  }
+  let cache = PrivateInboxStore(
+    directory: folder, service: service, protectedDataAvailable: { true })
+  let (store, adapter, account) = try await interruptedRemoval(in: fixture, cache: cache)
+  let gate = try #require(store.gate)
+  var held = [CheckedContinuation<Void, Never>]()
+  func occupy() -> Task<Void, Never> {
+    Task {
+      await gate.perform {
+        try? await store.answer { await withCheckedContinuation { held.append($0) } }
+      }
+    }
+  }
+  var others = [occupy()]
+  while held.isEmpty { await Task.yield() }
+  fixture.onRequest = { _ in if others.count == 1 { others.append(occupy()) } }
+
+  let session = SessionCoordinator(adapter)
+  guard case .account(let finished) = try await session.finishRemoval(for: account) else {
+    Issue.record("Missing account")
+    return
+  }
+  #expect(others.count == 2)
+  #expect(finished.mailboxes.isEmpty)
+  #expect(try await DraftRepository(adapter.drafts(account: account)).removals().isEmpty)
+  for answer in held { answer.resume() }
+  for other in others { await other.value }
+}
+
+/// The server tells that this device was removed while the rest of a mailbox's removal runs, and
+/// then does not answer again, so nothing else would tell.
+@Test(arguments: [false, true]) @MainActor
+func aRemovedDeviceEndsWhileItFinishesARemoval(retries: Bool) async throws {
+  let fixture = SyncFixture()
+  let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  let service = "dev.unwired.imap.tests.\(UUID().uuidString)"
+  defer {
+    fixture.cleanup()
+    try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+    try? FileManager.default.removeItem(at: folder)
+  }
+  let (store, adapter, session) = fixture.device(
+    cache: PrivateInboxStore(
+      directory: folder, service: service, protectedDataAvailable: { true }))
+  guard case .account(let signedIn) = try await session.signIn(.google) else {
+    Issue.record("Missing account")
+    return
+  }
+  let account = signedIn.account
+  let recovery = try #require(adapter.backupPrompt(account: account).recovery)
+  _ = try await session.synchronize(.confirmBackup(String(recovery.suffix(4))), for: account)
+  guard case .account(let connected) = try await session.authorize(.gmail) else {
+    Issue.record("Missing account")
+    return
+  }
+  let mailbox = try #require(connected.mailboxes.first)
+  _ = try await DraftRepository(adapter.drafts(account: account)).update {
+    try $0.setRemovals([.init(connection: mailbox.id, epoch: mailbox.epoch)])
+  }
+  fixture.revokesDuring = "pushRelay:shouldStopGmailWatch"
+  let ended =
+    retries
+    ? try await session.finishRemoval(for: account) : try await session.restore()
+  #expect(ended == .signedOut(.revoked))
+  #expect(try store.load() == nil)
+}
+
 /// Microsoft keeps a request, even one that was cancelled, past the time a removal waits for it.
 @Test(.timeLimit(.minutes(1)), arguments: [false, true])
 @MainActor func microsoftCannotHoldUpARemoval(preparing: Bool) async throws {

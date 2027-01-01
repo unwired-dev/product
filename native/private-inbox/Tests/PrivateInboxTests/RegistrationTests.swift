@@ -129,7 +129,14 @@ import Testing
       subject: subject, idToken: "synthetic-apple-token-" + subject, email: email,
       authorizationCode: "synthetic-apple-code-\(signIns)")
   }
-  func credentialState(_ subject: String) async -> AppleCredentialState { state }
+  // Holds Apple's answer.
+  var duringState: (() async -> Void)?
+  func credentialState(_ subject: String) async -> AppleCredentialState {
+    let hook = duringState
+    duringState = nil
+    await hook?()
+    return state
+  }
   // Records every Product Sign-In presented to the synthetic backend.
   var presented: [ProductSignInIdentity] = []
   func store(keys: DeviceKeychain, google: SyntheticGoogleRegistrationProvider)

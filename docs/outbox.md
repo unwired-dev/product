@@ -290,12 +290,13 @@ it.
   that moment the mailbox admits no new message, a message that still waits for its
   request, such as for a new access token, is not sent, and a removal that an ended app
   interrupted is finished at the next start, or by **Try Again** in Settings when that
-  fails too. A removal does not wait for other work's provider: work that would hold it up
-  ends as if offline, and a late answer changes nothing. Before the mailbox's access goes, it tries
-  once, for five seconds at most and only if the mailbox was verified, to delete the Outlook drafts of messages that were
-  certainly not sent. When that fails, the mailbox is still removed, and
-  this device keeps each draft's ID and address, encrypted, to delete it once the
-  mailbox is connected again.
+  fails too. Before a quarantined mailbox's removal, the question counts its messages
+  without naming them. A removal does not wait for other work's provider: work that
+  would hold it up ends as if offline, and a late answer changes nothing. Before the
+  mailbox's access goes, it tries once, for five seconds at most and only if the
+  mailbox was verified, to delete the Outlook drafts of messages that were certainly
+  not sent. When that fails, the mailbox is still removed, and this device keeps each
+  draft's ID and address, encrypted, to delete it once the mailbox is connected again.
 - **Edit** on an unknown message first warns that Gmail may already have sent it,
   and asks to check Sent in Gmail, only in the window where it was pressed.
   **Edit Anyway** returns it to the Drafts; sending it again is the person's

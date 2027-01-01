@@ -688,7 +688,8 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
   // Native Sign in with Apple cannot renew an identity token silently; its grant is checked instead.
   func appleCredentialState() async throws -> String {
     let saved = try saved()
-    switch try await appleProvider().credentialState(saved.subject) {
+    let apple = try appleProvider()
+    switch try await answer({ await apple.credentialState(saved.subject) }) {
     case .authorized: return "authorized"
     case .revoked: return "revoked"
     case .unavailable: return "unavailable"
