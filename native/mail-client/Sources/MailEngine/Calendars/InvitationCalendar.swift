@@ -63,10 +63,10 @@ public actor InvitationCalendar {
   /// The first names of events that were saved and not found since. Missing one is no proof that the
   /// person deleted it.
   private var unverified: Set<String> = []
-  /// What the calendars told of an event when that could not be recorded, by its recorded name. Its
-  /// calendar account can be turned off before the next try, and the record alone would then let it be
-  /// added again.
-  private var unrecorded: [DeviceEvent.ID: InvitationEvent] = [:]
+  /// What the calendars told of the events of a mailbox when that could not be recorded, by their
+  /// recorded names. A calendar account can be turned off before the next try, and the record alone
+  /// would then let its event be added again.
+  private var unrecorded: [String: [DeviceEvent.ID: InvitationEvent]] = [:]
 
   public init(_ device: any DeviceCalendarOperations, store: any InvitationEventStore) {
     self.device = device
@@ -207,9 +207,12 @@ public actor InvitationCalendar {
       do {
         place = try await held(invitation, in: reader, at: context, after: changed.found).place
       } catch {
-        for record in earlier.values.flatMap(\.self) {
-          guard case .found(let found) = changed.found[record.event] else { continue }
-          unrecorded[record.event] = Self.updated(record, for: invitation, found: found)
+        for (mailbox, records) in earlier {
+          for record in records {
+            guard case .found(let found) = changed.found[record.event] else { continue }
+            unrecorded[mailbox, default: [:]][record.event] = Self.updated(
+              record, for: invitation, found: found)
+          }
         }
         throw error
       }
@@ -238,7 +241,7 @@ public actor InvitationCalendar {
     let found = await follow(&added, for: invitation)
     if added != saved.record {
       do { _ = try await record(added, expected: saved.revision) } catch {
-        unrecorded[saved.record.event] = added
+        unrecorded[mailbox, default: [:]][saved.record.event] = added
       }
     }
     guard let found else { throw Unverified() }
@@ -344,7 +347,9 @@ public actor InvitationCalendar {
     var saved = stored
     for (mailbox, records) in stored.mapValues(\.records) {
       for (index, record) in records.enumerated() {
-        if let now = unrecorded[record.event] { saved[mailbox]?.records[index].follow(now) }
+        if let now = unrecorded[mailbox]?[record.event] {
+          saved[mailbox]?.records[index].follow(now)
+        }
       }
     }
     let open = context.scope.connection.id.rawValue
@@ -385,21 +390,17 @@ public actor InvitationCalendar {
       own.records.append(copy)
     }
     saved[open] = own
-    do {
-      for (mailbox, (revision, records)) in saved
-      where records != stored[mailbox]?.records ?? [] {
-        saved[mailbox]?.revision = try await write(
-          records, of: mailbox, at: context, expected: revision)
+    for (mailbox, records) in stored.mapValues(\.records) {
+      unrecorded[mailbox] = nil
+      for (record, now) in zip(records, saved[mailbox]?.records ?? []) where now != record {
+        unrecorded[mailbox, default: [:]][record.event] = now
       }
-    } catch {
-      for (mailbox, records) in stored.mapValues(\.records) {
-        for (record, now) in zip(records, saved[mailbox]?.records ?? []) where now != record {
-          unrecorded[record.event] = now
-        }
-      }
-      throw error
     }
-    for record in stored.values.flatMap(\.records) { unrecorded[record.event] = nil }
+    for (mailbox, (revision, records)) in saved where records != stored[mailbox]?.records ?? [] {
+      saved[mailbox]?.revision = try await write(
+        records, of: mailbox, at: context, expected: revision)
+      unrecorded[mailbox] = nil
+    }
     let place = try place(
       of: invitation, named: Self.names(reader, at: context), in: open, among: saved, calendars)
     return (place, saved, calendars, told)

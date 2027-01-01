@@ -4134,6 +4134,59 @@ func anEventWhoseReturnIsNotRecordedIsNotDoubled(adding: Bool) async throws {
   #expect(await device.events.values.map(\.calendar) == ["home"])
 }
 
+/// Two mailboxes of one Mail Profile, until one of them moves to another.
+private actor ProfileInvitationEvents: InvitationEventStore {
+  let saved = ScenarioInvitationEvents()
+  private var moved: String?
+
+  func move(_ mailbox: String) { moved = mailbox }
+
+  func invitationEvents(beside mailbox: MailboxScope) async -> [String: StoredPreferences] {
+    let apart = mailbox.connection.id.rawValue == moved
+    return await saved.invitationEvents(beside: mailbox).filter { ($0.key == moved) == apart }
+  }
+
+  func saveInvitationEvents(
+    _ document: String, of id: String, beside mailbox: MailboxScope, expected: Int
+  ) async throws -> Int {
+    try await saved.saveInvitationEvents(document, of: id, beside: mailbox, expected: expected)
+  }
+}
+
+/// What could not be recorded for one mailbox is neither older than its record nor lost when
+/// another mailbox records it.
+@Test(.hangLimit, arguments: [false, true]) @MainActor
+func eachMailboxKeepsWhatItCouldNotRecord(moving: Bool) async throws {
+  let (reader, _, _, observing) = try await openInvitation(invitation)
+  let (copy, _, _, watching) = try await openInvitation(invitation, in: .microsoft)
+  defer { for task in [observing, watching] { task.cancel() } }
+  let device = ScenarioDeviceCalendars(.allowed)
+  let store = ProfileInvitationEvents()
+  let calendar = InvitationCalendar(device, store: store)
+  let added = try await calendar.add(reader, titled: "Project review", to: "work")
+  let (event, saved) = try #require(await device.events.first)
+  if moving { #expect(try await calendar.place(of: copy) != .nowhere) }
+  try await device.remove(event)
+  if moving {
+    #expect(try await calendar.place(of: reader) == .nowhere)
+  } else {
+    await store.saved.refuse(after: 0)
+    await #expect(throws: MailboxFailure.self) { try await calendar.place(of: reader) }
+  }
+  await device.restore(event, as: saved)
+  await store.saved.refuse(after: 0)
+  await #expect(throws: MailboxFailure.self) { try await calendar.place(of: copy) }
+  if moving {
+    await store.move(try #require(copy.context).scope.connection.id.rawValue)
+    #expect(try await calendar.place(of: reader) == added)
+  }
+  await device.lose(event)
+  await #expect(throws: DeviceCalendarFailure.unknownPlace) {
+    try await calendar.add(copy, titled: "Project review", to: "home")
+  }
+  #expect(await device.events.count == 1)
+}
+
 /// The record keeps the old name, which tells nothing once the event's new account is turned off.
 @Test(.hangLimit) @MainActor
 func anEventWhoseNewNameIsNotRecordedIsNotDoubled() async throws {
