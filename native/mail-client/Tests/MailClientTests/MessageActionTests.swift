@@ -3918,6 +3918,37 @@ func anEventIsNotShownUntilItsCopyIsRecorded() async throws {
   #expect(await store.invitationEvents(beside: try #require(copy.context).scope).count == 2)
 }
 
+/// The record would stay with the mailbox when the other one is removed.
+@Test(.hangLimit) @MainActor
+func aMailboxRecordsOnlyTheEventsOfItsMeetings() async throws {
+  let series = invitation.replacing(
+    "DURATION:PT1H", with: "DURATION:PT1H\nRRULE:FREQ=WEEKLY;COUNT=3")
+  let meeting = invitation.replacing("20261103T120000", with: "20261110T120000").replacing(
+    "DURATION:PT1H",
+    with: "DURATION:PT1H\nRECURRENCE-ID;TZID=Pacific Standard Time:20261110T120000")
+  let later = meeting.replacing("20261110", with: "20261117")
+  let device = ScenarioDeviceCalendars(.allowed)
+  /// How many mailboxes have a record once `added` is in a calendar and `opened` is open in another
+  /// mailbox.
+  func mailboxes(added: [String], opened: String) async throws -> Int {
+    let store = ScenarioInvitationEvents()
+    let calendar = InvitationCalendar(device, store: store)
+    for event in added {
+      let (reader, _, _, observing) = try await openInvitation(event)
+      defer { observing.cancel() }
+      _ = try await calendar.add(reader, titled: "Project review", to: "work")
+    }
+    let (copy, _, _, watching) = try await openInvitation(opened, in: .microsoft)
+    defer { watching.cancel() }
+    _ = try await calendar.place(of: copy)
+    return await store.invitationEvents(beside: try #require(copy.context).scope).count
+  }
+  #expect(try await mailboxes(added: [meeting], opened: later) == 1)
+  #expect(try await mailboxes(added: [meeting], opened: meeting) == 2)
+  #expect(try await mailboxes(added: [meeting], opened: series) == 2)
+  #expect(try await mailboxes(added: [series], opened: later) == 2)
+}
+
 @Test(.hangLimit) @MainActor
 func aSeriesLeavesOutTheMeetingsThatWereAddedOnTheirOwn() async throws {
   let series = invitation.replacing(

@@ -221,7 +221,7 @@ public actor InvitationCalendar {
         // The message is not in the open mailbox.
         var copy = record
         (copy.event, copy.message) = (event, [])
-        if mailbox != open { found.append(copy) }
+        if mailbox != open, await concerns(copy, invitation) { found.append(copy) }
       }
     }
     var own = saved[open] ?? (revision: 0, records: [])
@@ -236,6 +236,17 @@ public actor InvitationCalendar {
         records, of: mailbox, at: context, expected: revision)
     }
     return saved
+  }
+
+  /// Whether the event has the invitation's meeting, or one meeting of its series. The mailbox of
+  /// another meeting learns nothing of the event.
+  private func concerns(_ record: InvitationEvent, _ invitation: Invitation) async -> Bool {
+    if record.recurrence == invitation.recurrence { return true }
+    guard let meeting = record.recurrence else {
+      let calendar = try? await device.calendar(of: record.event, meeting: invitation.recurrence)
+      return calendar != nil
+    }
+    return invitation.weeklyStarts?.contains(meeting) == true
   }
 
   private func held(
