@@ -1259,8 +1259,10 @@
       await list.close()
     }
 
-    // Storage fails to save the refusal. Another process then sends the change, which goes through.
-    @Test func aChangeThatAnotherProcessSendsIsNotReportedAsRefused() async throws {
+    // Storage fails to save the refusal, and can also fail the read that checks it. Another process
+    // then sends the change, which goes through.
+    @Test(arguments: [false, true])
+    func aChangeThatAnotherProcessSendsIsNotReportedAsRefused(unreadable: Bool) async throws {
       let store = IMAPFixture(account: UUID().uuidString), reports = Mutex(0)
       let workers = (0..<2).map { _ in MailboxWorker(mailbox: store, profile: "personal") }
       try await workers[0].refresh(allowBackfill: { false })
@@ -1272,7 +1274,7 @@
       }
       await store.beforeRequest { [store] in
         guard case .mark = $0 else { return }
-        await store.failCommit()
+        await store.failCommit(unreadable: unreadable)
         throw IMAPFailure.rejected
       }
       #expect(await list.send(outcome) == [store.scope: .unavailable])
@@ -1286,6 +1288,72 @@
       #expect(reports.withLock { $0 } == 0)
       await workers[1].close(inbox)
       await list.close()
+    }
+
+    // The refusal is saved while another save of the same mailbox waits, and a third one follows.
+    // None of them has its reply when the mailbox is read.
+    @Test func aRefusalThatIsUndecidedWhileItIsReadIsStillReported() async throws {
+      let gmail = Gmail(count: 2), (list, worker, rows) = try await list(gmail)
+      let reports = Mutex(0), other = Gate(), reply = Gate()
+      defer { other.open(); reply.open() }
+      let outcome = try await list.apply(.archive, to: Array(rows.prefix(1))) { _ in
+        reports.withLock { $0 += 1 }
+      }
+      await gmail.duringWrite {
+        await gmail.failWrite(GmailReply(status: 400, body: ""))
+        await gmail.duringCommit { await gmail.duringCommit { await gmail.failCommit() } }
+      }
+      #expect(await list.send(outcome) == [gmail.scope: .unavailable])
+      let inbox = try await worker.open(profile: "personal")
+      var snapshots = inbox.snapshots.makeAsyncIterator()
+      let row = try #require(
+        await snapshots.next()?.rows.first { $0.message.id == rows[1].message.id })
+      await gmail.duringCommit { try? await other.hold() }
+      let starring = Task { try await worker.organize(.star, row, in: inbox) }
+      await other.entered()
+      await gmail.beforeCommitReply { try? await reply.hold() }
+      let sending = Task { try await worker.reconnect() }
+      await reply.entered()
+      await gmail.saveElsewhere()
+      _ = await worker.savedInbox()
+      #expect(reports.withLock { $0 } == 0)
+      reply.open()
+      try await sending.value
+      #expect(reports.withLock { $0 } == 1)
+      other.open()
+      _ = try await starring.value
+      await worker.close(inbox)
+      await list.close()
+    }
+
+    // Two windows take over the same automatic read, which Gmail then refuses for good. The second
+    // one's save can fail.
+    @Test(arguments: [false, true])
+    func everyWindowThatClaimedARefusedReadHearsOfIt(saved: Bool) async throws {
+      let gmail = Gmail(count: 3), (list, worker, rows) = try await list(gmail)
+      let reports = Mutex([0, 0])
+      _ = try await list.readOpened(rows[0].id)
+      let shown = try await list.project(.inboxes)
+      let other = try SearchCoordinator(
+        account: gmail.scope.account, profile: "personal", workers: [worker])
+      _ = try await other.project(.inboxes)
+      let outcome = try await list.apply(
+        .toggleRead, to: Array(shown.rows.prefix(2)), reads: shown.reads
+      ) { _ in reports.withLock { $0[0] += 1 } }
+      if !saved { await gmail.failCommit() }
+      let second = try await other.apply(
+        .toggleRead, to: [shown.rows[0], shown.rows[2]], reads: shown.reads
+      ) { _ in reports.withLock { $0[1] += 1 } }
+      #expect(second.failures.isEmpty == saved)
+      await gmail.duringWrite {
+        await gmail.failWrite(GmailReply(status: 400, body: ""))
+        await gmail.duringWrite { await gmail.failWrite(GmailReply(status: 400, body: "")) }
+      }
+      _ = await list.send(outcome)
+      #expect(reports.withLock { $0 } == [1, saved ? 1 : 0])
+      #expect(await gmail.state(rows[0].message.id).contains("UNREAD"))
+      await list.close()
+      await other.close()
     }
 
     // Gmail refuses the automatic read, and then the person's own, before the reply to the save that
