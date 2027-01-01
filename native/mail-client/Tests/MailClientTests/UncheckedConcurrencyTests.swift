@@ -9,8 +9,8 @@
       .appending(path: "../../../..").standardizedFileURL
     var missing: [String] = []
     for folder in [
-      "native/mail-client/Sources", "native/private-inbox/Sources", "apps/apple/Shared",
-      "apps/apple/iOS", "apps/apple/macOS",
+      "native/mail-client/Sources", "native/message-editor/Sources",
+      "native/private-inbox/Sources", "apps/apple/Shared", "apps/apple/iOS", "apps/apple/macOS",
     ] {
       let directory = root.appending(path: folder).path
       for file in try FileManager.default.subpathsOfDirectory(atPath: directory)

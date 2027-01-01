@@ -51,6 +51,11 @@ in separate WebKit views outside the engine. Neither can call a provider.
 The [client package](../../native/mail-client/Package.swift) has five production
 library targets and one test-support target. Among library targets only `AppleAdapters` depends on the
 existing [PrivateInbox package](../../native/private-inbox/Package.swift).
+The [message editor package](../../native/message-editor/Package.swift) depends on no other package, so
+it builds and runs its tests without the rest of the client. `MessageDocument` holds the document types
+and editing rules, without UIKit or AppKit, and `MessageEditor` holds the text view. The editor reads and
+changes its document through `DocumentEditorHost`, which the composer implements in
+[ComposerDocument](../../native/mail-client/Sources/MailPresentation/ComposerDocument.swift).
 The ordinary app builds have no admitted account. They have separate pilot identifiers
 (`dev.unwired.pilot.mobile` and `dev.unwired.pilot.mac`), no production service
 configuration and no credentials, push or shared Keychain entitlements.
@@ -69,6 +74,7 @@ install the [workspace dependencies](../../README.md#local-development) first.
 ```sh
 mise exec -- ruby apps/apple/create-project.rb
 mise exec -- ruby apps/apple/check-graph.rb
+zsh scripts/with-native-build-lock.zsh swift test --package-path native/message-editor
 zsh scripts/with-native-build-lock.zsh swift test --package-path native/mail-client --force-resolved-versions \
   --experimental-maximum-parallelization-width 12
 zsh scripts/with-native-build-lock.zsh zsh scripts/build-ios-package-tests.zsh
@@ -116,6 +122,11 @@ native/mail-client/
     MailPresentation/                      shared screen models and SwiftUI views
     MailScenarios/                         testing configurations only
   Tests/                                   integration and contract suites
+native/message-editor/
+  Sources/
+    MessageDocument/                       document types, validation and editing rules
+    MessageEditor/                         the text view for iPhone, iPad and Mac
+  Tests/MessageEditorTests/                document and editor suites
 native/private-inbox/                      existing package; extend in place
   Sources/PrivateInbox/                    privileged operations
   Tests/PrivateInboxTests/                 storage, protocol and custody evidence
@@ -719,32 +730,94 @@ ID when it is [edited and sent](#bounded-message-reads).
 [Saved mail](../../native/mail-client/Sources/MailEngine/Queries/SavedMail.swift)
 checks cached views, downloaded segments, the replacement pass and pending
 changes without fetching bodies or changing cache eviction order. It searches
-readable text from both alternatives in memory. Pass connectivity with the query.
+readable text from both alternatives in memory. It asks Unwired's server about this device once to
+list the saved bodies, then `readTexts` reads those of the messages that do not match by sender,
+address or subject, without asking again. It reads five at a time and keeps only their searchable
+text before it reads the next, so that a lock can drop what it has, and another operation on the
+mailbox, such as the first list of a new search, waits for five at most. The bodies of those that do
+match come last, because an entry can also say that the message has no saved body. Never read one
+body per message there: each separate read asks the server
+([#4927](https://github.com/unwired-dev/product/issues/4927)).
+The worker keeps the readable text in memory for the next search until the mailbox locks, the iPhone
+or iPad locks, this device is removed or its runtime retires, as when the person signs out or
+removes the mailbox. A locked Mac screen does not drop it. Any operation on the mailbox can be the
+first to find that this device has no access: each checks that first, and the provider can refuse
+it. The private-inbox package tells of it where it finds it
+([`AccessLosses`](../../native/private-inbox/Sources/PrivateInbox/AccessLosses.swift)), also when
+the operation was cancelled or its caller learns only that it failed, and the worker then drops the
+text. Each request to a provider goes through `asking` or `mailReply`, which tell of a refusal before
+the request waits for the registration gate, because a sign-in can hold that for as long as it stays
+open, and from the status alone when the answer's text is cut off. An answer that names another
+account and a renewed grant without the mail count as refusals. Each use of the registration's
+Keychain goes through `RegistrationKeychain`, because a write can be the first to find the lock. A
+caller must not drop the text itself. A lock or a removed device concerns every mailbox, and a provider's refusal only its own. A
+refusal of Microsoft's categories or import is not one. An open search of a mailbox that stays can
+read the text again.
+`RefreshCoordinator.lock` drops it synchronously, because iOS can suspend the app right after. The
+text of a body that the cache no longer holds goes with the next search, and at once when the
+person clears the downloads (`downloadsCleared`). A read that finds no body tells only the open
+searches that list that message (`bodiesGone`), and they keep what they know of the others: a search
+that cannot list the saved bodies would otherwise read them all again without end. All mailboxes share the cache's
+limit, so an open search also checks its bodies after another mailbox of the account saved one, and
+its next list after any attempt to save one (`BodyWrites`), such as one that failed or read ahead.
+Bodies read ahead are announced together once the pass ends or is stopped (`announceSavesAhead`). A
+reader that finds no saved body where a search had read one ends that match too.
+That of a Microsoft draft is read again after a body was saved, and that of any body after it was
+saved again, for example with an alternative that Gmail had not sent before.
+Pass connectivity with the query.
 Online, the saved callback precedes the separate provider results. Another request supersedes the earlier one.
 A window's list observes its search instead, and `observe` asks each shown mailbox's server itself
 once half a second passes after the last edit
-([#4504](https://github.com/unwired-dev/product/issues/4504)). Until the saved mail is read,
-`InboxModel.displayed` stands in for the list, which then already reads as Searching. `MailboxProjection.online` holds the
-server's matches that saved mail does not list, and each connection's `server` coverage says whether
-its answer is still to come, complete, limited or failed. The answers stay in memory, follow each
-mailbox commit and leave with a query change, a closed search or a mailbox that locks. A reply to an
-earlier request is discarded. Such a match opens in the reader, but offers actions and automatic
-reading only through a saved copy. Show **No Results** only when `SearchStatus.noResults` is true:
-nothing saved matches, every server has answered that nothing does, and every mailbox has listed its
-mail once (`Coverage.listed`). Until that first listing arrives the search reads as Searching, and
-when it fails the mailbox offers Try Again, also while other servers have still to answer. `searchAgain` asks the servers that failed, and each one
-that ended its answer early without a next page while none of that mailbox's mail is shown.
-`searchMore`, behind **More from Mail Servers**, asks each server with another page for it, one
-request at a time per mailbox. The new matches join that server's answer, and a failed page keeps the
-answer and its place, so `searchMore` asks for that page again while `searchAgain` starts from the
-first page. A server that is asked again for another reason sends as many pages as it had, and one of
-them that fails leaves those before it
-([#4574](https://github.com/unwired-dev/product/issues/4574)). `observe`
-asks a server again when its answer can have missed a change: the mailbox replaced its expired
-history, folded its saved changes, or changed before its first page of history downloaded. The
-search reads as Searching until that server answers. An IMAP match that another client removes
-leaves once the folder's cached window shows it gone, or with the next search. Pins never ask a
-server.
+([#4504](https://github.com/unwired-dev/product/issues/4504)). Every mailbox first lists what
+matches by sender, address and subject in its cached views, with the changes that its history has
+recorded. For this list nothing asks Unwired's server whether this device was removed: opening the
+mailboxes, their saved state, the held message and the check of Undo use `readLocally`, which keeps
+the local ownership, protected-data and known-removal checks. The next read of the same search asks.
+Only a Microsoft mailbox's history knows all its drafts, which offer fewer commands, also no answer
+or forward on the Mac. Until it is read, each of its messages could be a draft
+(`MailboxProjection.mayBeDraft`), and a search of Pins, which leave drafts out, waits for it. While
+the history of any folder cannot be read, all of the mailbox's messages stay possible drafts. Only
+then does each search its downloaded history, whose matches join newest first, and read its saved
+bodies, newest first and beside the window's updates, so that a server's answer does not wait for
+them. The lists that follow use the same history and the same list of saved bodies again
+(`SavedScan`), until the mailbox commits a change or its bodies are checked again. When the saved
+bodies cannot be listed, the search reads the body of every message instead, and trusts no text that
+it read before that change or check. Another window that is reading bodies then reads them again. A
+match that is already listed for its text stays: when that text is forgotten, as after another save
+of the body, the list reads it again first. A search also reads once itself what another window
+failed to read (`MailboxProjection.failedBodies`). An answer that
+comes before the first list waits for it. `list` reads the bodies of the server's matches too, but
+while the search still reads the saved ones it leaves out those that are not known yet, and lists
+the answer again once they are. A body that could not be read is tried again by the next search, or
+once it is saved again. Two searches of one mailbox read bodies in turn, so that neither decrypts
+what the other has read. A mailbox that locks while its bodies are read withdraws, and is searched
+again once it can be read. What the bodies add waits until every mailbox has read its history, and
+moves no listed match: it joins below the other saved ones, in place of the same match from a
+server, or, once servers' matches show, below them under **Saved on this device**
+(`Row.belowServers`). Once every mailbox is read, a server match whose body gets saved, as when it
+is opened, joins the saved matches. Until all is read `Coverage.searchPending` keeps the search
+reading as Searching. Before the first matches, `InboxModel.displayed` stands in for the list, which
+then already reads as Searching. `MailboxProjection.online` holds the server's matches that saved
+mail does not list and the saved ones listed among them, and each connection's `server` coverage
+says whether its answer is still to come, complete, limited or failed. The answers stay in memory,
+follow each mailbox commit and leave with a query change, a closed search or a mailbox that locks. A
+reply to an earlier request is discarded. Such a match opens in the reader, but offers actions and
+automatic reading only through a saved copy. Show **No Results** only when `SearchStatus.noResults`
+is true: nothing saved matches, no history or saved body is still to be read, every server has
+answered that nothing does, and every mailbox has listed its mail once (`Coverage.listed`). Until
+that first listing arrives the search reads as Searching, and when it fails the mailbox offers Try
+Again, also while other servers have still to answer. `searchAgain` asks the servers that failed,
+and each one that ended its answer early without a next page while none of that mailbox's mail is
+shown. `searchMore`, behind **More from Mail Servers**, asks each server with another page for it,
+one request at a time per mailbox. The new matches join that server's answer, and a failed page
+keeps the answer and its place, so `searchMore` asks for that page again while `searchAgain` starts
+from the first page. A server that is asked again for another reason sends as many pages as it had,
+and one of them that fails leaves those before it
+([#4574](https://github.com/unwired-dev/product/issues/4574)). `observe` asks a server again when
+its answer can have missed a change: the mailbox replaced its expired history, folded its saved
+changes, or changed before its first page of history downloaded. The search reads as Searching until
+that server answers. An IMAP match that another client removes leaves once the folder's cached
+window shows it gone, or with the next search. Pins never ask a server.
 
 The server's answer decides which online matches are listed. For a Gmail search that requires
 `is:unread`, a match read since then leaves the list, except while it is open. If Gmail has to be
@@ -1886,7 +1959,7 @@ stored Draft in place while another window needs it for recovery, even if the
 other window was torn down. The store checks checkpoint ownership under the
 same lock as deletion. The last editor retires only checkpoints it owns.
 Invalidate the model on account replacement.
-The [native control](../../native/mail-client/Sources/MailPresentation/BodyEditor.swift)
+The [native control](../../native/message-editor/Sources/MessageEditor/DocumentEditor.swift)
 accepts plain text. A pending input method composition or a missing control
 cannot acknowledge the body. On the Mac it also draws the semantic document's
 marks, text styles, lists and links, which the
@@ -2598,12 +2671,14 @@ implementation under test and the scenario product.
 
 | Target                        | Direct imports                                                  | Responsibility                                                                                                |
 | ----------------------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `MailDomain`                  | None                                                            | Shared values and narrow interfaces. No UI, storage or SDK types.                                             |
+| `MessageDocument`             | None                                                            | The semantic document, its validation and editing rules. No UIKit or AppKit.                                  |
+| `MessageEditor`               | `MessageDocument`                                               | The text view for iPhone, iPad and Mac. No Draft, engine or catalog.                                          |
+| `MailDomain`                  | `MessageDocument`                                               | Shared values and narrow interfaces. No UI, storage or SDK types.                                             |
 | `MailContent`                 | `MailDomain`                                                    | Bounded transformations. No network, file I/O, credentials or WebKit.                                         |
-| `MailEngine`                  | `MailDomain`, `MailContent`                                     | Decide what to load, persist, submit, retry and publish.                                                      |
+| `MailEngine`                  | `MailDomain`, `MailContent`, `MessageDocument`                  | Decide what to load, persist, submit, retry and publish.                                                      |
 | `PrivateInbox`                | None                                                            | Own secrets, file protection and authenticated operations. No dependency on the new package.                  |
 | `AppleAdapters`               | `MailDomain`, `PrivateInbox`                                    | Implement engine capabilities, convert types, connect cancellation and translate errors.                      |
-| `MailPresentation`            | `MailDomain`, `MailEngine`                                      | Present scoped state and issue commands. No adapter or vault imports.                                         |
+| `MailPresentation`            | `MailDomain`, `MailEngine`, `MessageDocument`, `MessageEditor`  | Present scoped state and issue commands. No adapter or vault imports.                                         |
 | `UnwiredMobile`, `UnwiredMac` | `MailPresentation`, `MailEngine`, `AppleAdapters`, `MailDomain` | Construct the runtime, own platform UI and handle OS callbacks. Only test configurations add `MailScenarios`. |
 | `MailScenarios`               | `MailDomain`                                                    | Deterministic clock, external responses and controlled failures. No production entry point.                   |
 
@@ -2632,8 +2707,8 @@ records keep their format. Use its `rawValue` only where a value leaves the
 typed code: the vault, a notification's `userInfo`, a digest, or a document or
 composite key.
 
-Keep the semantic document, safe display values and immutable, `Sendable`
-snapshots here. Keep SDK objects, credential-bearing transport envelopes, private
+Keep safe display values and immutable, `Sendable` snapshots here. A Draft holds
+the semantic document, whose types come from [`MessageDocument`](#messagedocument-and-messageeditor). Keep SDK objects, credential-bearing transport envelopes, private
 keys, provider tokens and mutable reference graphs out. Define capabilities only at boundaries
 that really vary, such as a durable store, provider transport, clock or system
 notification service. Internal feature helpers need no protocol.
@@ -2645,6 +2720,15 @@ returns `MIMEInput` only if the bytes fit the 40 MiB limit. `MailEngine`
 rechecks the active scope and passes the input to `MailContent` for bounded
 parsing, as in the [maintained reader](../../packages/mail-core/src/imap-inbox.ts).
 Never include the raw input in UI snapshots or diagnostics.
+
+### MessageDocument and MessageEditor
+
+`MessageDocument` owns the semantic document: its stored types, validation and
+every editing rule. `MailDomain` names the types `Draft.Block`, `Draft.Span` and
+`DraftAsset`. `MessageEditor` owns the text view, with its drawing, selection,
+input methods and Undo stack. Neither knows a Draft, an account, assistance or
+the interface catalog. What the editor needs from its composer goes through
+`DocumentEditorHost`.
 
 ### MailContent
 

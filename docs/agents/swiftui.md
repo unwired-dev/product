@@ -1,6 +1,6 @@
 # SwiftUI conventions
 
-These rules cover SwiftUI views in `MailPresentation` and `apps/apple`; the
+These rules cover SwiftUI views in `MailPresentation`, `MessageEditor` and `apps/apple`; the
 [Swift conventions](swift.md) apply too. [DESIGN.md](../../DESIGN.md) and the
 approved Figma frames decide what a view looks like. This guide decides how to
 write it.
@@ -22,7 +22,7 @@ write it.
 - **Text:** user-visible text comes from the shared catalogs through
   `InterfaceCatalog` ([localization](../localization.md)). Message content is
   never a key. SwiftLint's `interface_catalog_text` rejects literals passed
-  directly to `MailPresentation` text, controls and accessibility modifiers. It
+  directly to `MailPresentation` and message editor text, controls and accessibility modifiers. It
   misses concatenation, ternaries that contain a call and text returned by helpers.
   Build visible and spoken text from one catalog string with named placeholders,
   never by joining strings or catalog fragments, so a translation can reorder it.

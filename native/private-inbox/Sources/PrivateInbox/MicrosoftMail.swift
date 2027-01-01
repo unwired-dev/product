@@ -216,11 +216,12 @@ struct MicrosoftTokens: Codable {
       let mail: String?
       let userPrincipalName: String?
     }
+    // An account without Exchange Online, or a tenant refusing Graph mail, has no Inbox here.
+    _ = try await verified(identity, Self.graph + "/me/mailFolders/inbox?$select=id")
+    // Last, so that no later failure hides from the caller that this is another account.
     let account = try JSONDecoder().decode(
       Account.self,
       from: try await verified(identity, Self.graph + "/me?$select=id,mail,userPrincipalName"))
-    // An account without Exchange Online, or a tenant refusing Graph mail, has no Inbox here.
-    _ = try await verified(identity, Self.graph + "/me/mailFolders/inbox?$select=id")
     let address = [account.mail, account.userPrincipalName].compactMap { $0 }.first {
       $0.contains("@")
     }

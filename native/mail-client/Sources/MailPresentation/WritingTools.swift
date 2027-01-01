@@ -1,5 +1,6 @@
 import MailDomain
 import MailEngine
+import MessageDocument
 import SwiftUI
 
 enum WritingCommand: nonisolated Hashable {
@@ -9,6 +10,21 @@ enum WritingCommand: nonisolated Hashable {
     [.generate, .edit(.rewrite), .reply], [.edit(.proofread), .edit(.paragraphs)],
     [.translate], [.edit(.expand), .edit(.shorten)], [.edit(.friendly), .edit(.neutral)],
   ]
+
+  /// The command's name in the slash menu.
+  var id: String {
+    switch self {
+    case .generate: "generate"
+    case .edit(let tool): tool.rawValue
+    case .reply: "reply"
+    case .translate: "translate"
+    }
+  }
+
+  init?(id: String) {
+    guard let command = Self.groups.joined().first(where: { $0.id == id }) else { return nil }
+    self = command
+  }
 
   func title(_ catalog: InterfaceCatalog) -> String {
     switch self {
@@ -73,7 +89,7 @@ extension ComposerModel {
   func write(_ command: WritingCommand, slash: Bool = false) {
     guard let assistance, assistance.enabled, let selection = editor.selection else { return }
     #if os(iOS)
-      self.slash = nil
+      editor.slash = nil
     #endif
     switch command {
     case .generate: assistance.prompt(at: selection)
@@ -218,7 +234,7 @@ extension ComposerModel {
       .presentationDetents(type.isAccessibilitySize ? [.medium, .large] : [.height(156)])
       .onAppear { focused = true }
       .onDisappear {
-        if model.review?.phase != .prompt { model.editor.view.becomeFirstResponder() }
+        if model.review?.phase != .prompt { model.editor.focus() }
       }
     }
   }

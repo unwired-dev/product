@@ -17,6 +17,7 @@ import PrivateInbox
 
 public struct AppleMailbox: GmailHistoryStore, GmailTransport, GraphTransport {
   private let access: GmailMailboxAccess
+  private let losses: AccessLosses
   /// Without a Profile while the connection is quarantined.
   public let scope: MailboxScope
   public let assignment: String
@@ -29,6 +30,7 @@ public struct AppleMailbox: GmailHistoryStore, GmailTransport, GraphTransport {
       throw .unavailable
     }
     self.access = access
+    losses = access.losses
     assignment = access.assignment
     isMicrosoft = access.isMicrosoft
     isIMAP = access.isIMAP
@@ -155,6 +157,10 @@ func failure(_ error: any Error) -> MailboxFailure {
   }
 }
 
+extension AppleMailbox: AccessLossSource {
+  public func onAccessLost(_ observer: @escaping @Sendable () -> Void) { losses.observe(observer) }
+}
+
 extension AppleMailbox: RevocationSource {
   public func revocations() -> AsyncStream<Void> { access.revocations() }
 }
@@ -207,6 +213,14 @@ extension AppleMailbox: GmailSource, AttachmentExport {
 extension AppleMailbox: WritableBodyStore {
   public func body(id: String, readOnly: Bool) async throws(MailboxFailure) -> String? {
     do { return try await access.body(id: id, readOnly: readOnly) } catch { throw failure(error) }
+  }
+
+  public func savedBodies(_ ids: [String]) async throws(MailboxFailure) -> Set<String> {
+    do { return try await access.savedBodies(ids) } catch { throw failure(error) }
+  }
+
+  public func bodies(_ ids: [String]) async throws(MailboxFailure) -> [String?] {
+    do { return try await access.bodies(ids) } catch { throw failure(error) }
   }
 
   public func cache(

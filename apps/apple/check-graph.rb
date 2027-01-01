@@ -5,6 +5,7 @@ require 'xcodeproj'
 Dir.chdir(__dir__)
 graph = JSON.parse(File.read('imports.json'))
 hosts = %w[UnwiredMobile UnwiredMac]
+editor = %w[MessageDocument MessageEditor]
 
 def check(label, actual, expected)
   return if actual.sort == expected.sort
@@ -18,19 +19,27 @@ def manifest(folder)
   JSON.parse(json)
 end
 
+def check_targets(label, package, names, graph)
+  libraries = package.fetch('targets').reject { |target| target.fetch('type') == 'test' }
+  check("#{label} targets", libraries.map { |t| t.fetch('name') }, names)
+  libraries.each do |target|
+    name = target.fetch('name')
+    dependencies = target.fetch('dependencies').map { |dependency| dependency.values.first.first }
+    check("#{name} dependencies", dependencies, graph.fetch(name))
+  end
+end
+
 client = manifest('mail-client')
-libraries = client.fetch('targets').reject { |target| target.fetch('type') == 'test' }
-check('Client targets', libraries.map { |t| t.fetch('name') }, graph.keys - hosts - ['PrivateInbox'])
+check_targets('Client', client, graph.keys - hosts - editor - ['PrivateInbox'], graph)
 check('Client packages', client.fetch('dependencies').map { |d| d.fetch('fileSystem').first.fetch('path') },
-      [File.realpath('../../native/private-inbox')])
+      %w[message-editor private-inbox].map { |folder| File.realpath("../../native/#{folder}") })
 products = client.fetch('products')
 check('Client products', products.map { |p| p.fetch('name') }, graph.fetch('UnwiredMobile') + ['MailScenarios'])
 products.each { |p| check(p.fetch('name'), p.fetch('targets'), [p.fetch('name')]) }
-libraries.each do |target|
-  name = target.fetch('name')
-  dependencies = target.fetch('dependencies').map { |dependency| dependency.values.first.first }
-  check("#{name} dependencies", dependencies, graph.fetch(name))
-end
+
+message = manifest('message-editor')
+check_targets('Editor', message, editor, graph)
+check('Editor packages', message.fetch('dependencies'), [])
 
 vault = manifest('private-inbox')
 check('PrivateInbox local dependencies', vault.fetch('dependencies').select { |d| d.key?('fileSystem') }, [])

@@ -256,6 +256,18 @@ enum MailboxGrant {
     case .microsoft(let identity): identity.scopes
     }
   }
+  var readsMail: Bool {
+    switch self {
+    case .google:
+      scopes.contains(RegistrationStore.gmailScope) || scopes.contains("https://mail.google.com/")
+    case .microsoft: grants("mail.read") || grants("mail.readwrite")
+    }
+  }
+
+  // Microsoft may name a scope in full.
+  func grants(_ scope: String) -> Bool {
+    scopes.contains { [scope, "https://graph.microsoft.com/" + scope].contains($0.lowercased()) }
+  }
 }
 
 @MainActor protocol AppleRegistrationProvider {
@@ -382,7 +394,7 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
 // reads a projection without credentials, tokens or provider subjects; every change goes through an
 // operation named by its purpose.
 @MainActor final class RegistrationStore {
-  static let gmailScope = "https://www.googleapis.com/auth/gmail.modify"
+  nonisolated static let gmailScope = "https://www.googleapis.com/auth/gmail.modify"
   // Asked for only when the person edits Gmail's Out of Office (#3917).
   static let gmailSettingsScope = "https://www.googleapis.com/auth/gmail.settings.basic"
   // Asked for only by Connect Calendar, never with a mailbox.
@@ -390,7 +402,7 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
     "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
     "https://www.googleapis.com/auth/calendar.events.readonly",
   ]
-  let keys: DeviceKeychain
+  let keychain: DeviceKeychain
   let deployment: String
   let clientID: String
   let provider: any GoogleRegistrationProvider
@@ -443,6 +455,7 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
   private(set) var removedDevice: String?
   // Windows that show mail without reading it again, and the device each belongs to.
   private var revocations = [UUID: (device: String, revoked: AsyncStream<Void>.Continuation)]()
+  var accessHandles = [AccessHandle]()
   // The device whose registration this process last saved, if it saved one.
   private var registeredDevice: String?
   var cacheOnlyMailboxes: Set<String> = []
@@ -493,7 +506,7 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
       @escaping (ProductSignInIdentity, String, ProductRegistrationReceipt?) async throws ->
       ProductRegistrationReceipt
   ) {
-    self.keys = keys
+    keychain = keys
     self.profileNotificationKey = profileNotificationKey
     self.deployment = deployment
     self.clientID = clientID
@@ -510,8 +523,10 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
   }
 
   func load(requireCompatible: Bool = false) throws -> SavedRegistration? {
-    try Self.load(
-      keys: keys, deployment: deployment, clientID: clientID, requireCompatible: requireCompatible)
+    try keys.use {
+      try Self.load(
+        keys: $0, deployment: deployment, clientID: clientID, requireCompatible: requireCompatible)
+    }
   }
 
   nonisolated static func load(
@@ -556,6 +571,7 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
   func rememberRemoval(of device: String) {
     guard registeredDevice == nil || registeredDevice == device else { return }
     removedDevice = device
+    loseAccess()
     for window in revocations.values where window.device == device { window.revoked.yield() }
   }
 
@@ -779,6 +795,7 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
     mailboxGenerations = mailboxGenerations.filter { keeping.contains($0.key) }
     verifiedMailboxes = verifiedMailboxes.intersection(keeping)
     cacheOnlyMailboxes = cacheOnlyMailboxes.intersection(keeping)
+    for id in Set(accessHandles.map(\.connection)).subtracting(keeping) { loseAccess(to: id) }
   }
 
   func mailboxGeneration(_ id: String) -> UUID {
@@ -799,13 +816,11 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
     let grant: MailboxGrant
     switch connection.receipt.mailProvider {
     case .gmail:
-      let gmail = try await provider.refresh(connection.credential)
-      guard gmail.subject == connection.receipt.subject else {
-        throw RegistrationError.invalidIdentity
-      }
-      grant = .google(gmail)
+      grant = .google(
+        try await renewedGoogle(
+          id, credential: connection.credential, subject: connection.receipt.subject))
     case .microsoftGraph:
-      grant = .microsoft(try await microsoftProvider().refresh(connection.credential))
+      grant = .microsoft(try await renewedMicrosoft(id, credential: connection.credential))
     // An IMAP password is no token; it never reaches Google or Microsoft.
     case .imap:
       throw RegistrationError.unavailable
@@ -920,9 +935,13 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
   func confirmMailbox(_ id: String) throws {
     let (grant, receipt) = try verifiedAuthorization()
     var saved = try saved()
-    guard MailboxConnection.id(receipt) == id, saved.connection(id) != nil else {
+    guard MailboxConnection.id(receipt) == id else {
+      // The grant belongs to another account now.
+      loseAccess(to: id)
       throw RegistrationError.unavailable
     }
+    try Task.checkCancellation()
+    guard saved.connection(id) != nil else { throw RegistrationError.unavailable }
     saved.update(id) {
       $0.credential = grant.credential
       $0.receipt = receipt
@@ -1000,6 +1019,8 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
   // A connection that did not verify: open from its cache only, waiting for Gmail authorization
   // again, or unverified while it already waits.
   func markMailbox(_ id: String, access: String) throws {
+    // Also when the device fails to save it.
+    if access != "cached" { loseAccess(to: id) }
     switch access {
     case "cached": cacheOnlyMailboxes.insert(id)
     case "unverified": break

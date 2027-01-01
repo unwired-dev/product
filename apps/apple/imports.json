@@ -1,9 +1,16 @@
 {
-  "MailDomain": [],
+  "MessageDocument": [],
+  "MessageEditor": ["MessageDocument"],
+  "MailDomain": ["MessageDocument"],
   "MailContent": ["MailDomain"],
-  "MailEngine": ["MailDomain", "MailContent"],
+  "MailEngine": ["MailDomain", "MailContent", "MessageDocument"],
   "AppleAdapters": ["MailDomain", "PrivateInbox"],
-  "MailPresentation": ["MailDomain", "MailEngine"],
+  "MailPresentation": [
+    "MailDomain",
+    "MailEngine",
+    "MessageDocument",
+    "MessageEditor"
+  ],
   "MailScenarios": ["MailDomain"],
   "PrivateInbox": [],
   "UnwiredMobile": [

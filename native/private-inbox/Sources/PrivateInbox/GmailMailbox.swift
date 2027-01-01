@@ -1,15 +1,21 @@
 import Foundation
+import Synchronization
 
 // Registration changes and mailbox access must not undo one another across suspension.
 @MainActor public final class RegistrationOperationGate {
   private var active = false
   private(set) var waiting: [CheckedContinuation<Void, Never>] = []
+  // Hears of each failed operation.
+  var failed: ((any Error) -> Void)?
   public init() {}
 
   public func perform<Value>(_ operation: () async throws -> Value) async rethrows -> Value {
     await acquire()
     defer { release() }
-    return try await operation()
+    do { return try await operation() } catch {
+      failed?(error)
+      throw error
+    }
   }
 
   // Inside `perform`: hands custody to the next operation while `work` waits, as for a provider's
@@ -71,25 +77,35 @@ extension RegistrationStore {
   // A purge that failed keeps the registration of a device already known to be removed. A locked
   // device cannot read it, but saving another device's registration forgets the removal.
   private func requireNoKnownRemoval() throws {
-    guard let removedDevice else { return }
-    let registered: String?
-    do { registered = try load()?.product?.trustedDeviceId } catch PrivateInboxError.locked {
-      registered = removedDevice
+    if try keepsRemovedDevice() { throw RegistrationError.revoked }
+  }
+
+  private func keepsRemovedDevice() throws -> Bool {
+    guard let removedDevice else { return false }
+    do {
+      return try load()?.product?.trustedDeviceId == removedDevice
+    } catch PrivateInboxError.locked {
+      return true
     }
-    if registered == removedDevice { throw RegistrationError.revoked }
   }
 
   // Reports a confirmed removal even when its purge fails: the windows close on this answer, and
   // the session retries the purge while the registration stays.
-  private func requireMailboxAccess(_ product: ProductRegistrationReceipt) async throws {
+  private func requireMailboxAccess(
+    _ product: ProductRegistrationReceipt, gate: RegistrationOperationGate? = nil
+  ) async throws {
     do {
-      try await requireNotRevoked(product)
+      try await outside(gate) { try await requireNotRevoked(product) }
     } catch RegistrationError.revoked {
       // Another device may have been registered while the server answered.
       guard removedDevice == product.trustedDeviceId else {
         throw PrivateInboxError.mailboxInvalidated
       }
-      try? await purge()
+      // An earlier answer may have purged it, and a new sign-in saved its identity since. A locked
+      // device cannot tell, so the session purges it later.
+      if let saved = try? load(), saved.product?.trustedDeviceId == product.trustedDeviceId {
+        try? await purge()
+      }
       throw RegistrationError.revoked
     }
   }
@@ -97,11 +113,12 @@ extension RegistrationStore {
   // Runs when a synchronization opens or commits the cache, not for each Gmail read, so the backend
   // sees no per-message activity. A failed revocation query permits offline cache access; a
   // positive rejection purges first and reports the removal, so the Inbox can hand over to the
-  // account page's explanation instead of retrying an invalidated mailbox.
-  func prepareMailbox(_ id: String) async throws {
+  // account page's explanation instead of retrying an invalidated mailbox. Given the operation gate
+  // it holds, the query releases it while the server answers, and a purge holds it again.
+  func prepareMailbox(_ id: String, gate: RegistrationOperationGate? = nil) async throws {
     let generation = mailboxGeneration(id)
     try requireNoKnownRemoval()
-    try await requireMailboxAccess(mailboxAccount(id))
+    try await requireMailboxAccess(mailboxAccount(id), gate: gate)
     guard generation == mailboxGeneration(id) else { throw PrivateInboxError.mailboxInvalidated }
     _ = try mailboxAccount(id)
   }
@@ -167,7 +184,7 @@ extension RegistrationStore {
     guard let saved = try load(), saved.accountRemoval == nil,
       let connection = saved.connection(id),
       connection.authorizationNeeded != true
-    else { throw RegistrationError.gmailUnavailable }
+    else { throw refused(id) }
     return (connection.credential, connection.receipt)
   }
 
@@ -176,6 +193,7 @@ extension RegistrationStore {
     mailboxGenerations[id] = UUID()
     verifiedMailboxes.remove(id)
     cacheOnlyMailboxes.remove(id)
+    loseAccess(to: id)
     try await removeMailboxCache(id)
   }
 
@@ -198,6 +216,23 @@ extension RegistrationStore {
     try await gmail(
       url: Self.gmailURL(path: path, query: query), body: nil, connection: connection,
       address: address, generation: generation, gate: gate, progress: progress, source: source)
+  }
+
+  // The mailbox's own addresses in an answer that names them: one, unless Gmail's answer is broken.
+  private nonisolated static func primaryAddresses(in data: Data, of url: URL) -> [String]? {
+    struct Answer: Decodable {
+      struct Alias: Decodable {
+        let sendAsEmail: String
+        let isPrimary: Bool?
+      }
+      let emailAddress: String?
+      let sendAs: [Alias]?
+    }
+    guard ["profile", "sendAs"].contains(url.lastPathComponent),
+      let answer = try? JSONDecoder().decode(Answer.self, from: data)
+    else { return nil }
+    let primary = answer.sendAs?.filter { $0.isPrimary == true }.map(\.sendAsEmail)
+    return (primary ?? answer.emailAddress.map { [$0] })?.map { $0.lowercased() }
   }
 
   // This read is native-only. Ask for the minimum fields, excluding signatures
@@ -224,7 +259,7 @@ extension RegistrationStore {
       throw RegistrationError.unavailable
     }
     let data = Data(body.utf8)
-    if status == 401 || (status == 403 && !GmailTransport.usageLimited(data)) {
+    if GmailTransport.refuses(status, data) {
       throw RegistrationError.gmailUnavailable
     }
     guard status == 200, let list = try? JSONDecoder().decode(List.self, from: data) else {
@@ -439,21 +474,22 @@ extension RegistrationStore {
     }
     let identity: GoogleRegistrationIdentity
     do {
-      identity = try await outside(gate) { try await self.provider.refresh(credential) }
+      identity = try await outside(gate) {
+        try await self.renewedGoogle(id, credential: credential, subject: mailbox.subject)
+      }
     } catch is CancellationError {
       throw CancellationError()
     } catch  where !current() {
       // The connection changed while its old credential renewed.
       throw PrivateInboxError.mailboxInvalidated
     } catch is RegistrationError {
-      throw RegistrationError.gmailUnavailable
+      throw refused(id)
     } catch  where (error as NSError).domain == "org.openid.appauth.oauth_token" {
-      throw RegistrationError.gmailUnavailable
+      throw refused(id)
     } catch {
       throw RegistrationError.unavailable
     }
     try Task.checkCancellation()
-    guard identity.subject == mailbox.subject else { throw RegistrationError.gmailUnavailable }
     guard current(), sending || permitted() else { throw PrivateInboxError.mailboxInvalidated }
     // Keep a renewed access token unless the connection changed while it was renewed.
     if identity.credential != credential, var latest = try load(),
@@ -477,10 +513,21 @@ extension RegistrationStore {
     }
     do {
       let request = {
-        try await GmailTransport.$progress.withValue(progress) {
-          try await GmailTransport.$source.withValue(source) {
-            try await self.provider.gmail(
-              identity, url: url, body: body, contentType: contentType, method: method)
+        try await self.mailReply(
+          id,
+          refuses: { status, data in
+            guard status != 200 else {
+              return data.flatMap { Self.primaryAddresses(in: $0, of: url) }
+                .map { $0 != [address.lowercased()] } ?? false
+            }
+            return GmailTransport.refuses(status, data)
+          }
+        ) {
+          try await GmailTransport.$progress.withValue(progress) {
+            try await GmailTransport.$source.withValue(source) {
+              try await self.provider.gmail(
+                identity, url: url, body: body, contentType: contentType, method: method)
+            }
           }
         }
       }
@@ -729,17 +776,24 @@ extension RegistrationStore {
   }
 
   // Saved bodies for search, in `ids` order: read only, so searching neither changes which bodies
-  // eviction keeps nor discards an unreadable one.
+  // eviction keeps nor discards an unreadable one. A search that has ended lets go of the mailbox
+  // after the body that is being read.
   func readMessageBodies(connection: String, address: String, generation: String, ids: [String])
     async throws -> [String: Any]
   {
-    let bodies = try await bodyWork(
-      connection: connection, address: address, generation: generation, verified: false
-    ) { store, subject in
-      try ids.map {
-        try store.openMessageBody(
-          connection: connection, address: address, subject: subject, id: $0, readOnly: true)
+    let cancelled = Mutex(false)
+    let bodies = try await withTaskCancellationHandler {
+      try await bodyWork(
+        connection: connection, address: address, generation: generation, verified: false
+      ) { store, subject in
+        try ids.map {
+          guard !cancelled.withLock({ $0 }) else { throw CancellationError() }
+          return try store.openMessageBody(
+            connection: connection, address: address, subject: subject, id: $0, readOnly: true)
+        }
       }
+    } onCancel: {
+      cancelled.withLock { $0 = true }
     }
     return ["documents": bodies.map { $0 ?? NSNull() as Any }]
   }
@@ -923,6 +977,8 @@ enum GmailTransport {
   // Given while a message's original source is read, takes a successful answer as it arrives. The
   // body returned with it is then empty.
   @TaskLocal static var source: GmailSource?
+  // Hears the status of an answer whose text did not arrive in full.
+  @TaskLocal static var cutOff: (@MainActor @Sendable (Int) -> Void)?
 
   static func send(
     token: String?, url: URL, body: Data?, session: URLSession,
@@ -987,6 +1043,11 @@ enum GmailTransport {
       !errors.isEmpty
     else { return false }
     return errors.allSatisfy { reasons.contains($0.reason) }
+  }
+
+  /// Whether Gmail refuses the mailbox. An answer that was cut off has no text.
+  static func refuses(_ status: Int, _ data: Data?) -> Bool {
+    status == 401 || (status == 403 && !(data.map(usageLimited) ?? false))
   }
 
   // Failures that prove the request never left this device: no connection, no host, or a secure
@@ -1057,19 +1118,24 @@ final class BoundedResponse: NSObject, URLSessionDataDelegate, @unchecked Sendab
     let receiver = BoundedResponse(limit: limit, progress: progress, source: source)
     let task = session.dataTask(with: request)
     task.delegate = receiver
-    return try await withTaskCancellationHandler {
-      try await withCheckedThrowingContinuation { continuation in
-        // No suspension between checking permission and starting this task.
-        if permitted?() == false {
-          task.cancel()
-          continuation.resume(throwing: SubmissionDenied())
-          return
+    do {
+      return try await withTaskCancellationHandler {
+        try await withCheckedThrowingContinuation { continuation in
+          // No suspension between checking permission and starting this task.
+          if permitted?() == false {
+            task.cancel()
+            continuation.resume(throwing: SubmissionDenied())
+            return
+          }
+          receiver.start(continuation)
+          task.resume()
         }
-        receiver.start(continuation)
-        task.resume()
+      } onCancel: {
+        task.cancel()
       }
-    } onCancel: {
-      task.cancel()
+    } catch {
+      if let status = receiver.lock.withLock({ receiver.status }) { GmailTransport.cutOff?(status) }
+      throw error
     }
   }
 

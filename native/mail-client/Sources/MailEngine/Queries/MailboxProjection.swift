@@ -44,23 +44,28 @@ public struct MailboxProjection: Sendable {
       .init(scope: id.thread.scope, profile: id.thread.profile, key: source.pinKey)
     }
     public let savedBody: Bool?
+    /// A search found it only by its saved body.
+    let matchedBody: Bool
     /// The mailbox revision this row was listed at, so that its open reader follows later commits.
     /// The Inbox's first page lists rows that need none.
     package var readerRevision: Int? { source.searchRevision }
     fileprivate(set) var source: MailboxWorker.Row
     /// A mail server's match. Only the saved copy of a message can change.
     package fileprivate(set) var found: Bool
+    /// A search read its saved body after the servers' matches showed, so it is listed below them.
+    package internal(set) var belowServers = false
     public var categories: Set<SystemCategory> { source.categories }
     /// The folder or label this row was listed from, when its view names one.
     package var folder: String? { source.folder ?? source.imap?.folder }
 
     init(
       _ row: MailboxWorker.Row, scope: MailboxScope, profile: String, savedBody: Bool? = nil,
-      found: Bool = false
+      matchedBody: Bool = false, found: Bool = false
     ) {
       source = row
       self.found = found
       self.savedBody = savedBody
+      self.matchedBody = matchedBody
       let message = row.message
       id = ID(
         thread: ThreadID(
@@ -101,6 +106,12 @@ public struct MailboxProjection: Sendable {
     public internal(set) var savedBodies = 0
     public internal(set) var checkedBodies = 0
     public internal(set) var bodyFailure = false
+    /// Whether a search has still to read downloaded history or saved bodies.
+    package internal(set) var searchPending = false
+    /// Whether some Microsoft history was not read, so that any message of the mailbox can still
+    /// prove to be a draft. A message that moved can be listed from one folder and known to be a
+    /// draft only in another.
+    var draftsUnknown = false
     public internal(set) var server: Server = .offline
     /// Whether the server can be asked for the matches after those it sent, also when it was asked
     /// and failed.
@@ -161,6 +172,14 @@ public struct MailboxProjection: Sendable {
   // that left or are moving away, by ID.
   var drafts = [IMAPState.Message]()
   var moving = [String: IMAPState.Message]()
+  // The saved bodies a search of one mailbox has still to read, newest first. Nil until it has asked
+  // which are saved.
+  var unreadBodies: [String]?
+  /// The count of `BodyWrites` when a search asked which bodies are saved.
+  var bodyWrites: Int?
+  /// The saved bodies that this search itself failed to read.
+  var failedBodies = Set<String>()
+  var scan: SavedScan?
   // Sidebars count these mailboxes, and the Mac keeps their recovery available, without widening
   // the list or sync counts.
   package internal(set) var otherConnections = [Coverage]()
@@ -178,7 +197,11 @@ public struct MailboxProjection: Sendable {
   package internal(set) var nextPage: Page?
   /// The mailbox that refused a Spam report or cross-provider move this window queued.
   package internal(set) var refused: MailboxScope?
-  public var unread: Int { rows.count { $0.message.unread } }
+  public var unread: Int { listedSaved.count { $0.message.unread } }
+  /// The saved messages in the list. A search can list one among the servers' matches.
+  package var listedSaved: [Row] { rows + online.filter { !$0.found } }
+  /// The saved messages, which alone can change.
+  var savedRows: [Row] { listedSaved + held }
   package func row(_ id: ID) -> Row? {
     rows.first { $0.id == id } ?? held.first { $0.id == id } ?? online.first { $0.id == id }
   }
@@ -257,6 +280,14 @@ extension MailboxProjection.Coverage {
 }
 
 extension MailboxProjection {
+  /// Whether the message is a draft, or can still prove to be one. Drafts offer fewer commands.
+  package func mayBeDraft(_ row: Row) -> Bool {
+    row.message.draft == true
+      || coverage.contains { status in
+        status.scope == row.id.thread.scope && status.draftsUnknown
+      }
+  }
+
   package func canTrash(_ row: Row) -> Bool { removalSource(row)?.canTrash == true }
   package func canSpam(_ row: Row) -> Bool { removalSource(row)?.canSpam == true }
 
@@ -269,7 +300,7 @@ extension MailboxProjection {
   }
 
   package func canRestore(_ row: Row) -> Bool {
-    guard removed(row) != nil, !row.found, !row.message.isDraft,
+    guard removed(row) != nil, !row.found, !row.message.isDraft, !mayBeDraft(row),
       let status = coverage.first(where: { $0.scope == row.id.thread.scope })
     else { return false }
     return !status.cacheOnly && status.failure == nil && status.canRestore
@@ -278,7 +309,7 @@ extension MailboxProjection {
   private func removalSource(_ row: Row) -> Coverage? {
     guard let status = coverage.first(where: { $0.scope == row.id.thread.scope }),
       !status.cacheOnly, status.failure == nil, !row.found, !row.message.isDraft,
-      !row.message.inView("TRASH"), !row.message.inView("SPAM")
+      !mayBeDraft(row), !row.message.inView("TRASH"), !row.message.inView("SPAM")
     else { return nil }
     if let folder = row.source.imap?.folder, status.protectedFolders.contains(folder) { return nil }
     if status.graph && row.message.isLegacySentDraft { return nil }
@@ -441,14 +472,21 @@ extension MailboxProjection {
     }
     var copy = self
     copy.rows = show(rows, while: listed)
-    // A mail server's match leaves with the place where the search found it.
+    // A mail server's match leaves with the place where the search found it. A saved match listed
+    // among them leaves with its list.
     copy.online = show(online) { row, changed in
-      changed.stays(at: row.source.place(in: status), graph: status.graph)
+      row.found
+        ? changed.stays(at: row.source.place(in: status), graph: status.graph)
+        : listed(row, changed)
     }
     copy.held = show(held, while: listed)
     // Reading a message ends its match of is:unread, but it stays while open.
     if action == .toggleRead && !unread && id != open {
-      if query.unreadOnly { copy.rows.removeAll { $0.id == id } }
+      if query.unreadOnly {
+        copy.rows.removeAll { $0.id == id }
+        // A saved match can also be listed among the servers'.
+        copy.online.removeAll { $0.id == id && !$0.found }
+      }
       if query.gmailRequiresUnread && !status.graph && row.source.imap == nil {
         copy.online.removeAll { $0.id == id }
       }
@@ -475,7 +513,7 @@ extension MailboxProjection {
   }
 
   package func canArchive(_ row: Row) -> Bool {
-    !row.found && row.message.draft != true && row.message.inView("INBOX")
+    !row.found && !mayBeDraft(row) && row.message.inView("INBOX")
       && coverage.contains { $0.scope == row.id.thread.scope && !$0.cacheOnly && $0.canArchive }
   }
 
@@ -483,7 +521,7 @@ extension MailboxProjection {
   /// because Move to Inbox takes it out. Gmail and Microsoft offer only their own labels and
   /// folders, never the Inbox.
   package func destinations(for row: Row) -> [GmailLabel] {
-    guard !row.found, row.message.draft != true,
+    guard !row.found, !mayBeDraft(row),
       row.message.inView("INBOX") || removalSource(row) != nil,
       let status = coverage.first(where: { $0.scope == row.id.thread.scope }),
       !status.cacheOnly, status.failure == nil
@@ -497,7 +535,7 @@ extension MailboxProjection {
   /// Whether the message's own mailbox lets it go to another connection: once copied, it must be
   /// able to go to Trash.
   package func canTransfer(_ row: Row) -> Bool {
-    !row.found && row.message.draft != true && row.message.inView("INBOX")
+    !row.found && !mayBeDraft(row) && row.message.inView("INBOX")
       && coverage.contains {
         $0.scope == row.id.thread.scope && !$0.cacheOnly && $0.failure == nil && $0.canTrash
       }

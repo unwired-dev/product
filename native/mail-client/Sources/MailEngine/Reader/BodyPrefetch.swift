@@ -145,8 +145,6 @@ extension MailboxWorker {
         kept = try await admission.save(
           body, whole: !ahead.blank, ahead: true, files: ahead.graph?.0.hasAttachments, in: store)
       } catch MailboxFailure.unavailable {
-        // The copy can be gone, and an open search still list it.
-        if copy != nil { bodiesChanged() }
         ahead.saved = false
         return ahead
       }
@@ -177,16 +175,28 @@ extension MailboxWorker {
     func left(_ row: InboxMessage) -> Bool {
       changes[row.id].map { $0.message == nil } ?? (row.left == true)
     }
-    // Search and Categories hear of all the bodies together, at the end.
+    // Search and Categories hear of all the bodies together, at the end, but a search that starts
+    // before then must not use the text that one replaced.
     return BodyAdmission(
       revision: .init(scope: scope, number: revision),
       inbox: state.projected.filter { !removed.contains($0.id) && !left($0) }, selected: instant,
-      now: instant, changed: {})
+      now: instant, changed: { [weak self] in await self?.savedAhead($0) })
+  }
+
+  private func savedAhead(_ id: String) {
+    forgetText(of: id)
+    savesAhead = true
+  }
+
+  /// A save, also one that failed, can have evicted a body that an open search lists. Whoever
+  /// stops before `prefetchStep` is false calls this, as the next pass can come much later.
+  func announceSavesAhead() {
+    if savesAhead { bodiesChanged() }
   }
 
   private func endPrefetch() async {
     bodiesDue = nil
-    guard prefetched > 0 else { return }
+    guard prefetched > 0 else { return announceSavesAhead() }
     prefetched = 0
     // A failed save is made up for by the next commit, or from the saved bodies after a relaunch.
     try? await update { _ in }

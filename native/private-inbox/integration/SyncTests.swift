@@ -69,7 +69,7 @@ import Testing
     RegistrationStore, AppleSession, SessionCoordinator
   ) {
     let keys =
-      previous?.keys
+      previous?.keychain
       ?? DeviceKeychain(service: "dev.unwired.sync.tests.\(UUID().uuidString)", items: items)
     services.append(keys)
     let google = SyntheticGoogleRegistrationProvider()
@@ -1028,7 +1028,9 @@ extension PrivateInboxTests {
       fixture.backend.devices[account.id]?.removeAll { $0 == "temporary" }
       fixture.delayRemoval = false
       let delayed = try #require(fixture.delayedRemoval)
-      await #expect(throws: URLError.self) { try await fixture.send(delayed, keys: creator.keys) }
+      await #expect(throws: URLError.self) {
+        try await fixture.send(delayed, keys: creator.keychain)
+      }
     }
     #expect(try creator.loadVault(account.id)?.revocation?.submitted == true)
     #expect(fixture.rotations[target] == nil)

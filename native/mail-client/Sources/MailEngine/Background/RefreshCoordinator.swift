@@ -158,6 +158,7 @@ import Synchronization
 
   private func cancelPasses(keeping kept: [MailboxWorker]) {
     for worker in all where !kept.contains(where: { $0 === worker }) {
+      worker.forgetTexts()
       running[worker.scope.connection.id]?.cancel()
     }
     previous?.cancelPasses(keeping: kept)
@@ -191,6 +192,13 @@ import Synchronization
     guard !retired else { return }
     spent = true
     finishHold()
+  }
+
+  /// The device locked, so nothing keeps the text of saved bodies in memory. Called synchronously
+  /// before the app can be suspended.
+  public func lock() {
+    expire()
+    for worker in all { worker.forgetTexts() }
   }
 
   private func finishHold() {
@@ -535,6 +543,8 @@ import Synchronization
           await Task.yield()
         }
       }
+      // Not awaited: new mail could then miss this pass.
+      Task { await worker.announceSavesAhead() }
       stepped()
       // Not awaited: Try Again resumes only a pass that has ended.
       if !Task.isCancelled { self?.notifications() }

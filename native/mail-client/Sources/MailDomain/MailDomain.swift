@@ -67,6 +67,11 @@ extension MailboxStore {
   public func readLocally() async throws(MailboxFailure) -> MailboxDocument { try await read() }
 }
 
+/// A mailbox that tells at once when any of its operations finds that this device has no access.
+public protocol AccessLossSource: Sendable {
+  func onAccessLost(_ observer: @escaping @Sendable () -> Void)
+}
+
 public struct GmailMessageID: Sendable, Equatable {
   public let scope: MailboxScope
   public let id: String

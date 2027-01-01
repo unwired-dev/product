@@ -12,7 +12,7 @@ struct SavedQuery: Sendable {
   let gmailRequiresUnread: Bool
   var openResult: MailboxProjection.ID?
 
-  private static func fold(_ text: String) -> String {
+  static func fold(_ text: String) -> String {
     text.decomposedStringWithCompatibilityMapping.folding(
       options: [.diacriticInsensitive], locale: nil
     )
@@ -99,14 +99,14 @@ struct SavedQuery: Sendable {
       && fields.allSatisfy { $0(row.message) }
   }
 
-  func matches(_ message: InboxMessage, body: String?) -> Bool {
+  func matches(_ message: InboxMessage) -> Bool {
     let metadata = Self.fold(
       [message.sender, message.address, message.subject].joined(separator: "\n"))
-    if words.allSatisfy(metadata.contains) { return true }
-    guard let body else { return false }
-    let text = Self.fold(body)
-    return words.allSatisfy(text.contains)
+    return words.allSatisfy(metadata.contains)
   }
+
+  /// `text` is folded.
+  func matches(text: String) -> Bool { words.allSatisfy(text.contains) }
 }
 
 extension CachedBody {

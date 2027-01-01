@@ -8,8 +8,8 @@ import Testing
 @testable import PrivateInbox
 
 extension PrivateInboxTests {
-  @Test @MainActor func clearingDownloadsPreservesListsOutgoingMailAndPresentedFiles() async throws
-  {
+  @Test(.timeLimit(.minutes(2))) @MainActor
+  func clearingDownloadsPreservesListsOutgoingMailAndPresentedFiles() async throws {
     let service = "dev.unwired.registration.tests.\(UUID().uuidString)"
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     let keys = DeviceKeychain(service: service)
@@ -19,10 +19,12 @@ extension PrivateInboxTests {
     let google = SyntheticGoogleRegistrationProvider()
     google.scopes = [RegistrationStore.gmailScope]
     let queries = Mutex(0)
+    let held = Mutex<AsyncStream<Void>?>(nil)
     let store = google.store(
       keys: keys, mailCache: cache,
       deviceRevoked: { _ in
         queries.withLock { $0 += 1 }
+        if let answer = held.withLock({ $0 }) { for await _ in answer {} }
         return false
       })
     defer {
@@ -49,6 +51,20 @@ extension PrivateInboxTests {
     _ = try cache.commitMessageBody(
       connection: id, address: google.address, subject: google.subject,
       id: "102", document: "excluded", tier: .excluded, protectedIds: [])
+    // A search lists the saved bodies and reads them with one question about this device.
+    let asked = queries.withLock { $0 }
+    #expect(try await access.savedBodies(["102", "101", "missing"]) == ["101"])
+    #expect(try await access.bodies(["missing", "101"]) == [nil, "contents"])
+    #expect(queries.withLock { $0 } == asked + 1)
+    // The next search lists saved mail while the server still answers for the one before.
+    let (answer, reply) = AsyncStream.makeStream(of: Void.self)
+    held.withLock { $0 = answer }
+    let earlier = Task { try await access.read() }
+    while queries.withLock({ $0 }) == asked + 1 { await Task.yield() }
+    #expect(try await access.exportSnapshot().snapshot.document == list)
+    held.withLock { $0 = nil }
+    reply.finish()
+    #expect(try await earlier.value.document == list)
     let active = try await access.save(
       name: "open", bytes: Data("presentation".utf8), message: "101", protecting: [])
     let url = try await access.exportURL(active)

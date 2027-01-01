@@ -11,23 +11,35 @@ let package = Package(
     .library(name: "MailPresentation", targets: ["MailPresentation"]),
     .library(name: "MailScenarios", targets: ["MailScenarios"]),
   ],
-  dependencies: [.package(path: "../private-inbox")],
+  dependencies: [.package(path: "../message-editor"), .package(path: "../private-inbox")],
   targets: [
-    .target(name: "MailDomain"),
+    .target(
+      name: "MailDomain",
+      dependencies: [.product(name: "MessageDocument", package: "message-editor")]),
     .target(name: "MailContent", dependencies: ["MailDomain"]),
-    .target(name: "MailEngine", dependencies: ["MailDomain", "MailContent"]),
+    .target(
+      name: "MailEngine",
+      dependencies: [
+        "MailDomain", "MailContent", .product(name: "MessageDocument", package: "message-editor"),
+      ]),
     .target(
       name: "AppleAdapters",
       dependencies: ["MailDomain", .product(name: "PrivateInbox", package: "private-inbox")]),
     .target(
-      name: "MailPresentation", dependencies: ["MailDomain", "MailEngine"],
+      name: "MailPresentation",
+      dependencies: [
+        "MailDomain", "MailEngine", .product(name: "MessageDocument", package: "message-editor"),
+        .product(name: "MessageEditor", package: "message-editor"),
+      ],
       swiftSettings: [.defaultIsolation(MainActor.self)]),
     .target(name: "MailScenarios", dependencies: ["MailDomain"]),
     .testTarget(
       name: "MailClientTests",
       dependencies: [
         "MailDomain", "MailContent", "MailEngine", "MailPresentation", "AppleAdapters",
-        "MailScenarios", .product(name: "PrivateInbox", package: "private-inbox"),
+        "MailScenarios", .product(name: "MessageDocument", package: "message-editor"),
+        .product(name: "MessageEditor", package: "message-editor"),
+        .product(name: "PrivateInbox", package: "private-inbox"),
       ]),
   ]
 )

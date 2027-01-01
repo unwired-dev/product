@@ -74,7 +74,8 @@ package actor WindowUndo {
     }
   }
 
-  /// Throws only when this device was removed.
+  /// Throws only when this device was removed. Each list asks this before it shows, so it waits
+  /// for no server. Undo itself asks.
   func permitted() async throws -> Bool {
     guard !undoing else { return false }
     return try await permits()
@@ -82,8 +83,8 @@ package actor WindowUndo {
 
   private func permits() async throws -> Bool {
     if let moved {
-      let source = try await moved.source.readable()?.0.cacheOnly == false
-      let target = try await moved.target.readable()?.0.cacheOnly == false
+      let source = try await moved.source.readable(locally: true)?.0.cacheOnly == false
+      let target = try await moved.target.readable(locally: true)?.0.cacheOnly == false
       // Until the copy is sent, Undo only drops the move from the source.
       let sent = await moved.source.moved[moved.id] != nil
       guard source, target || !sent else { return false }

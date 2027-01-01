@@ -56,7 +56,10 @@ import Testing
       guard let next else { return }
       do {
         try await worker.organize(next.isMultiple(of: 2) ? .unstar : .star, other, in: inbox)
-      } catch { Issue.record(error) }
+      } catch {
+        // The test can end the search whose read this is.
+        if !Task.isCancelled { Issue.record(error) }
+      }
       commits.withLock { $0.busy = false }
     }
     await gmail.duringCommit { commits.withLock { $0.busy = false } }
@@ -816,7 +819,9 @@ import Testing
       }
     }
     defer { observing.cancel() }
-    try await waitUntil { shown?.rows.count == 3 }
+    try await waitUntil {
+      shown?.rows.count == 3 && shown?.coverage.first?.searchPending == false
+    }
     let inbox = try await worker.open(profile: "personal")
     var updates = inbox.snapshots.makeAsyncIterator()
     let other = try #require(await updates.next()?.rows.first { $0.message.id == "2" })
@@ -826,6 +831,9 @@ import Testing
     #expect(outcome.changed == 1)
     await window.settleActions(in: worker.scope)
     #expect(shown?.rows.map(\.message.id) == ["3", "2"])
+    // A read that still runs would change a message of the closed inbox.
+    observing.cancel()
+    _ = await observing.result
     await worker.close(inbox)
   }
 

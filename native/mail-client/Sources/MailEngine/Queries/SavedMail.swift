@@ -1,5 +1,6 @@
 import Foundation
 import MailDomain
+import Synchronization
 
 extension MailboxProjection.Coverage {
   fileprivate mutating func missed(_ folder: String) {
@@ -279,35 +280,58 @@ extension MailboxWorker {
   func saved(
     _ view: MailboxSelection, in inbox: Inbox, query: SavedQuery?, pins: Set<String>,
     pages: Int = 0, previous: MailboxProjection? = nil, byConversation: Bool = false,
-    only match: (id: String, thread: Bool)? = nil
+    bodies: BodySearch = .all, only match: (id: String, thread: Bool)? = nil,
+    locally: Bool = false
   ) async throws
     -> MailboxProjection
   {
-    let (base, state, initial) = try await savedState(view, in: inbox)
+    // The first list of a search waits for no server.
+    let locally = locally || (query != nil && bodies == .none)
+    let (base, state, initial) = try await savedState(view, in: inbox, locally: locally)
     var coverage = initial
     if coverage.dropped && query != nil { throw MailboxFailure.invalidated }
+    // The first list of a search has only the cached views, however long the history is. Only
+    // Microsoft's history knows all drafts. Pins leave them out, and elsewhere they offer fewer
+    // commands, as every message does until then.
+    let first = query != nil && bodies == .none && !(state.isGraph && view == .pins)
+    if first && state.isGraph { coverage.draftsUnknown = true }
     // Without a page limit, count both passes and the changes the list cannot scroll to yet.
-    let scan = query != nil || view == .pins || pages == .max
+    let scan = !first && (query != nil || view == .pins || pages == .max)
     coverage.revision = base.revision.number
-    coverage.revealed = scan ? coverage.pages : min(coverage.pages, pages)
+    coverage.revealed = scan ? coverage.pages : first ? 0 : min(coverage.pages, pages)
     var departed: String?
     var result = MailboxProjection()
-    var candidates = try await savedRows(
-      state, window: inbox.id, allFolders: view == .pins,
-      scan: scan, previous: previous, coverage: &coverage
-    ) { message in
-      if message.left == true && message.folder == "INBOX" && message.id == match?.id {
-        departed = message.messageID
+    let earlier =
+      scan && query != nil ? previous?.scan.flatMap { $0.covers(coverage) ? $0 : nil } : nil
+    var candidates: [String: Row]
+    if let earlier {
+      candidates = earlier.rows
+    } else {
+      candidates = try await savedRows(
+        state, window: inbox.id, allFolders: view == .pins,
+        scan: scan, changes: first, previous: previous, coverage: &coverage
+      ) { message in
+        if message.left == true && message.folder == "INBOX" && message.id == match?.id {
+          departed = message.messageID
+        }
+        guard byConversation else { return }
+        result.moving[message.id] = message
+        if message.draft == true && message.left != true { result.drafts.append(message) }
       }
-      guard byConversation else { return }
-      result.moving[message.id] = message
-      if message.draft == true && message.left != true { result.drafts.append(message) }
+    }
+    // Whether this read anything that a commit could have overtaken.
+    var read = earlier == nil
+    if scan && query != nil && !coverage.partial {
+      result.scan = SavedScan(
+        revision: coverage.revision, cacheOnly: coverage.cacheOnly, folders: coverage.folders,
+        rows: candidates, bodies: earlier?.bodies)
     }
     if let match {
       candidates = matching(
         match.id, thread: match.thread, in: candidates, imap: state.imap,
         departed: departed, coverage: coverage)
     }
+    var matched = [Row](), others = [Row](), inBodies = [Row]()
     for row in candidates.values {
       let message = row.message
       if byConversation, message.isDraft, let draft = row.imap { result.drafts.append(draft) }
@@ -315,37 +339,309 @@ extension MailboxWorker {
         let key = (byConversation ? message.thread?.rawValue : nil) ?? row.pinKey
         guard pins.contains(key), !message.isDraft else { continue }
       }
-      var available: Bool?
       if let query {
         try Task.checkCancellation()
         guard query.selects(.init(row, scope: scope, profile: owner.profile)) else { continue }
-        var body: String?
-        do {
-          body = try await cachedBody(message.id, readOnly: true)?.searchable()
-          available = body != nil
-          coverage.checkedBodies += 1
-          if body != nil { coverage.savedBodies += 1 }
-        } catch let error as MailboxFailure where error != .unavailable {
-          throw error
-        } catch is CancellationError {
-          throw CancellationError()
-        } catch {
+        guard query.matches(message) else { others.append(row); continue }
+      }
+      matched.append(row)
+    }
+    var saved: Set<String>?
+    if let query {
+      // A new search tries them again, but no later list of the same search does.
+      if bodies == .none || previous == nil {
+        keepTexts { if case .read = $0 { true } else { false } }
+      }
+      if bodies == .none {
+        coverage.searchPending = true
+      } else {
+        let ids = (matched + others).map(\.message.id)
+        // Read before the list of saved bodies, so that it cannot hide a later eviction.
+        let writes = BodyWrites.count(in: scope.account)
+        let unchanged = previous?.bodyWrites == writes
+        result.bodyWrites = writes
+        if let known = earlier?.bodies, unchanged, known.asked.isSuperset(of: ids) {
+          saved = known.saved
+        } else {
+          read = true
+          // No text outlives its body, also when this search leaves out the message or another
+          // one is still reading it.
+          let asked = Set(ids).union(textIDs).union(readingTexts)
+          saved = try await savedBodies(Array(asked))
+          if let bodies = saved {
+            keepTexts(of: bodies, among: Array(asked))
+            result.scan?.bodies = (asked, bodies)
+          } else {
+            // Reading every body tells which ones are saved, also of those an earlier search read.
+            coverage.bodyFailure = true
+            result.scan?.bodies = nil
+            // Only what this list read since the last change of the mailbox is known to be saved.
+            if previous?.unreadBodies == nil || !unchanged
+              || previous?.coverage.first?.revision != coverage.revision
+            {
+              keepTexts(of: [], among: Array(asked))
+            }
+          }
+        }
+        if saved != nil { coverage.checkedBodies = ids.count }
+        let bodyIDs = (saved ?? Set(ids)).intersection(ids)
+        saved = bodyIDs
+        others.removeAll { !bodyIDs.contains($0.message.id) }
+        // The bodies of what matches already come last, to learn whether they can be opened.
+        let listed = matched.filter { bodyIDs.contains($0.message.id) }
+        // This search reads again what only another one failed to read.
+        var failed = (previous?.failedBodies ?? []).filter {
+          if case .unreadable = savedText($0) { true } else { false }
+        }
+        var retrying = Set(ids).subtracting(failed)
+        // What was listed for its text is read again when that text is forgotten, as after another
+        // save. A list without it would close its reader.
+        let before = Set((previous?.rows ?? []).filter(\.matchedBody).map(\.message.id))
+        var needed = others.map(\.message.id).filter(before.contains)
+        // Without the list of them there can be many, which an open search reads beside its updates.
+        if bodies == .all && (!coverage.bodyFailure || previous == nil) {
+          needed = (others + listed).map(\.message.id)
+        }
+        if needed.contains(where: { isUnread($0, retrying: retrying) }) {
+          read = true
+          failed.formUnion(try await readAllTexts(needed, retrying: retrying))
+          retrying.subtract(failed)
+        }
+        result.failedBodies = failed
+        var unread = [InboxMessage]()
+        for row in others {
+          try Task.checkCancellation()
+          switch savedText(row.message.id) {
+          case nil: unread.append(row.message)
+          case .missing: break
+          case .unreadable:
+            if failed.contains(row.message.id) {
+              coverage.bodyFailure = true
+            } else {
+              unread.append(row.message)
+            }
+          case .read(let text, _, _): if query.matches(text: text) { inBodies.append(row) }
+          }
+        }
+        let unchecked = listed.map(\.message).filter { isUnread($0.id, retrying: retrying) }
+        coverage.searchPending = !unread.isEmpty || !unchecked.isEmpty
+        result.unreadBodies = [unread, unchecked].flatMap {
+          $0.sorted { $0.receivedAt > $1.receivedAt }.map(\.id)
+        }
+        if listed.contains(where: { failed.contains($0.message.id) }) {
           coverage.bodyFailure = true
         }
-        guard query.matches(message, body: body) else { continue }
+        coverage.savedBodies = bodyIDs.count { hasBody($0, in: bodyIDs) == true }
       }
-      result.rows.append(
-        .init(listed(row), scope: scope, profile: owner.profile, savedBody: available))
     }
-    if scan || coverage.revealed > 0 { try await validateScan(base) }
+    func list(_ rows: [Row], matchedBody: Bool) -> [MailboxProjection.Row] {
+      rows.map { row in
+        .init(
+          listed(row), scope: scope, profile: owner.profile,
+          savedBody: saved.flatMap { hasBody(row.message.id, in: $0) },
+          matchedBody: matchedBody)
+      }
+    }
+    result.rows = list(matched, matchedBody: false) + list(inBodies, matchedBody: true)
+    if read && (scan || coverage.revealed > 0) { try await validateScan(base, locally: locally) }
+    // A search has no older pages to scroll to.
+    if first { coverage.revealed = coverage.pages }
     if !coverage.failedFolders.isEmpty { coverage.complete = false }
     result.coverage = [coverage]
     return result
   }
 
+  /// How a search treats the saved bodies.
+  enum BodySearch {
+    /// Finds only what matches by sender, address and subject in the cached views, without reading
+    /// the downloaded history, except for Microsoft's Pins.
+    case none
+    /// Searches the history too, and the bodies already read, and says which are still to be read.
+    /// Of these it reads only what the previous list showed.
+    case known
+    /// Reads every saved body first.
+    case all
+  }
+
+  /// What searches have read of the saved bodies. Not isolated, because a device that locks can
+  /// suspend the app before the worker runs again.
+  final class SavedTexts: Sendable {
+    /// `forgotten` counts how often they were forgotten, and `ended` how often that also ended the
+    /// searches that read them.
+    let state = Mutex(
+      (texts: [String: BodyText](), unread: [String: CachedBody](), forgotten: 0, ended: 0))
+
+    /// A search that can still read the bodies reads them again.
+    func forget() { state.withLock { $0 = ([:], [:], $0.forgotten + 1, $0.ended) } }
+  }
+
+  /// What a search knows of a saved body, in memory only (ADR 0006).
+  enum BodyText {
+    /// Folded. The text of a `final` body changes only when that body is saved again. A message
+    /// without text can still open offline, such as one that is only a file.
+    case read(String, final: Bool, opens: Bool)
+    /// The entry is gone, or only says that the message has no saved body.
+    case missing
+    case unreadable
+
+    /// Whether this stays when another body is saved.
+    var isFinal: Bool {
+      switch self {
+      case .read(_, let final, _): final
+      case .missing: false
+      case .unreadable: true
+      }
+    }
+  }
+
+  /// Whether the message can be read offline. Nil while its entry in `saved` is not read, because
+  /// that can also say that there is no body.
+  func hasBody(_ id: String, in saved: Set<String>) -> Bool? {
+    guard saved.contains(id) else { return false }
+    return switch savedText(id) {
+    case .read(_, _, let opens): opens
+    case .missing: false
+    case .unreadable, nil: nil
+    }
+  }
+
+  /// Reads saved bodies for searches, few at a time. With a query, it calls `found` as they match,
+  /// after twice as many bodies each time, because each list reads the saved mail again. Of the
+  /// bodies in `retrying` it also reads those that another search failed to read. Returns what it
+  /// failed to read itself.
+  @discardableResult func readTexts(
+    _ ids: [String], retrying: Set<String> = [], for query: SavedQuery? = nil,
+    found: @Sendable () -> Void = {}
+  ) async throws -> Set<String> {
+    let ids = ids.filter { isUnread($0, retrying: retrying) }
+    var failed = Set<String>()
+    // A lock also ends the reads that wait for their turn.
+    let forgotten = textsForgotten
+    var matched = false, next = 50
+    for start in stride(from: 0, to: ids.count, by: 50) {
+      let part = ids[start..<min(start + 50, ids.count)]
+      let unreadable = try await textReads.run {
+        try await readBatch(part, retrying: retrying, since: forgotten)
+      }
+      guard let unreadable else { return failed }
+      failed.formUnion(unreadable)
+      for id in part {
+        if case .read(let text, _, _) = savedText(id), query?.matches(text: text) == true {
+          matched = true
+        }
+      }
+      if matched, start + 50 >= next {
+        found()
+        matched = false
+        next = 2 * (start + 50)
+      }
+    }
+    return failed
+  }
+
+  /// Reads these bodies until each is known. Another search or a failure can forget some of them
+  /// meanwhile, and another save can replace them. A device that locks ends it before a read fails.
+  /// Of the bodies in `retrying`, only a read made here tells that one is unreadable.
+  /// Returns what it failed to read itself.
+  @discardableResult func readAllTexts(
+    _ ids: [String], retrying: Set<String> = []
+  ) async throws -> Set<String> {
+    let ended = textReadsEnded
+    var failed = Set<String>()
+    var retrying = retrying
+    while ended == textReadsEnded, ids.contains(where: { isUnread($0, retrying: retrying) }) {
+      let unreadable = try await readTexts(ids, retrying: retrying)
+      failed.formUnion(unreadable)
+      retrying.subtract(unreadable)
+    }
+    return failed
+  }
+
+  private func isUnread(_ id: String, retrying: Set<String>) -> Bool {
+    switch savedText(id) {
+    case nil: true
+    case .unreadable: retrying.contains(id)
+    case .read, .missing: false
+    }
+  }
+
+  /// Returns the bodies that it could not read, or nil when the mailbox locked meanwhile.
+  private func readBatch(
+    _ ids: ArraySlice<String>, retrying: Set<String>, since forgotten: Int
+  ) async throws -> [String]? {
+    guard textsForgotten == forgotten else { return nil }
+    // The search before this one can have read some of them.
+    let batch = ids.filter { isUnread($0, retrying: retrying) }
+    var unreadable = [String](), gone = Set<String>()
+    let saves = bodySaves
+    readingTexts = Set(batch)
+    defer {
+      readingTexts = []
+      hold([:], unlessForgottenSince: textsForgotten)
+      // Another window can still list them, also when this search ends early.
+      bodiesGone(gone)
+    }
+    // Another operation on the mailbox, such as the list of a new search, waits for five at most.
+    for start in stride(from: 0, to: batch.count, by: 5) {
+      let group = Array(batch[start..<min(start + 5, batch.count)])
+      let whole = try await holdBodies(group, since: forgotten)
+      // Each text is kept at once, where a lock can drop it while the next one is read.
+      for id in group {
+        // One unreadable body does not hide the others.
+        let body: CachedBody?? =
+          if whole { takeBody(id) } else { try await readBodies([id])?.first }
+        try Task.checkCancellation()
+        let text: BodyText = if let body { try await text(of: body) } else { .unreadable }
+        let current = readingTexts.contains(id) && (saves == bodySaves || text.isFinal)
+        guard keep(current ? [id: text] : [:], unlessForgottenSince: forgotten) else {
+          return nil
+        }
+        guard current else { continue }
+        switch text {
+        case .unreadable: unreadable.append(id)
+        case .missing: gone.insert(id)
+        case .read: break
+        }
+      }
+    }
+    return unreadable
+  }
+
+  /// Returns false when they could not be read together.
+  private func holdBodies(_ ids: [String], since forgotten: Int) async throws -> Bool {
+    guard let bodies = try await readBodies(ids) else { return false }
+    let found = zip(ids, bodies).compactMap { id, body in body.map { (id, $0) } }
+    hold(.init(found) { $1 }, unlessForgottenSince: forgotten)
+    return true
+  }
+
+  /// Lets a search end without the bodies that it could not read.
+  func skipTexts(_ ids: [String]) {
+    let skipped = ids.filter { savedText($0) == nil }.map { ($0, BodyText.unreadable) }
+    _ = keep(.init(skipped) { $1 }, unlessForgottenSince: textsForgotten)
+  }
+
+  private func text(of body: CachedBody?) async throws -> BodyText {
+    guard let body else { return .missing }
+    do {
+      let text = try await body.searchable()
+      // The reader opens a saved Microsoft message only when that has something to show.
+      var opens = text != nil || graph == nil || body.verifiedFiles?.isEmpty == false
+      if !opens { opens = try await body.presentation().body.rich != nil }
+      // Microsoft's drafts keep their ID when they are edited and sent.
+      return .read(
+        SavedQuery.fold(text ?? ""), final: graph == nil || body.draft == false, opens: opens)
+    } catch is CancellationError {
+      throw CancellationError()
+    } catch { return .unreadable }
+  }
+
   /// The saved message with this ID, or the newest saved message of this Thread, in any folder.
-  func located(_ id: String, thread: Bool, in inbox: Inbox) async throws -> MailboxProjection.Row? {
-    let found = try await saved(.pins, in: inbox, query: nil, pins: [], only: (id, thread))
+  func located(
+    _ id: String, thread: Bool, in inbox: Inbox, locally: Bool = false
+  ) async throws -> MailboxProjection.Row? {
+    let found = try await saved(
+      .pins, in: inbox, query: nil, pins: [], only: (id, thread), locally: locally)
     return found.rows.min(by: MailboxProjection.Row.newer)
   }
 
@@ -385,8 +681,9 @@ extension MailboxWorker {
     return matches
   }
 
+  /// With `changes`, what the history says has changed also applies when none of its pages is read.
   func savedRows(
-    _ state: InboxState, window: UUID, allFolders: Bool, scan: Bool,
+    _ state: InboxState, window: UUID, allFolders: Bool, scan: Bool, changes: Bool = false,
     previous: MailboxProjection?, coverage: inout MailboxProjection.Coverage,
     hidden: ((IMAPState.Message) -> Void)? = nil
   ) async throws -> [String: Row] {
@@ -475,7 +772,7 @@ extension MailboxWorker {
       var changed = [String: [String: GmailHistory.Change]]()
       // Older apps saved rows without asking whether they are drafts, which only history knows.
       var drafts = [String: Set<String>]()
-      if scan || coverage.revealed > 0 {
+      if scan || changes || coverage.revealed > 0 {
         var histories: [(GmailHistory, String?)] = []
         if let history = state.history { histories.append((history, nil)) }
         for pass in state.graphHistory?.folders ?? [] where folders.contains(pass.folder) {
@@ -493,6 +790,7 @@ extension MailboxWorker {
                 for row in try await segment.read(from: store) { saved[row.id] = row }
               } catch MailboxFailure.unavailable, is DecodingError {
                 coverage.missed(key)
+                if state.isGraph { coverage.draftsUnknown = true }
               }
             }
             for change in history.changes { saved[change.id] = change.message }
@@ -505,9 +803,7 @@ extension MailboxWorker {
                 guard let store else { throw MailboxFailure.unavailable }
                 for (row, _) in try await history.page(
                   index, from: store, includingNewerChanges: true)
-                {
-                  saved[row.id] = row
-                }
+                { saved[row.id] = row }
               } catch MailboxFailure.unavailable, is DecodingError {
                 coverage.missed(key)
               }
@@ -553,5 +849,20 @@ extension MailboxWorker {
       }
     }
     return candidates
+  }
+}
+
+/// The saved mail that a search has read of one revision, and which of its bodies are saved. The
+/// next lists of that search use it again, because reading it takes long in a large mailbox.
+struct SavedScan: Sendable {
+  let revision: Int?
+  let cacheOnly: Bool
+  let folders: [String]
+  let rows: [String: MailboxWorker.Row]
+  /// Nil once another body may be saved, or one gone.
+  var bodies: (asked: Set<String>, saved: Set<String>)?
+
+  func covers(_ coverage: MailboxProjection.Coverage) -> Bool {
+    revision == coverage.revision && cacheOnly == coverage.cacheOnly && folders == coverage.folders
   }
 }

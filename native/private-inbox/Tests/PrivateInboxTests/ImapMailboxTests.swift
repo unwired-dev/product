@@ -406,9 +406,14 @@ extension PrivateInboxTests {
       _ = try await access.message(folder: "INBOX", uidValidity: 7, uid: 11)
     }
     imap.failure = .authentication
+    let losses = LossCount(store.accessLosses(of: id))
     await #expect(throws: GmailMailboxAccess.AuthorizationFailure.grantRefused) {
       _ = try await access.message(folder: "INBOX", uidValidity: 7, uid: 11)
     }
+    #expect(losses.count > 0)
+    let before = losses.count
+    await #expect(throws: ImapFailure.authentication) { try await vault.verify(id) }
+    #expect(losses.count > before)
     imap.failure = nil
     let file = try await access.save(
       name: "report.bin", bytes: Data([0, 255]), message: "11", protecting: [])

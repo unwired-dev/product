@@ -367,7 +367,20 @@
       return .init(scope: scope, number: revision)
     }
 
-    func segment(_ name: String) throws(MailboxFailure) -> String {
+    func loseSegments() { segments = [:] }
+    func loseSegment(_ name: String) { segments[name] = nil }
+    private var segmentGate: Gate?
+    func holdNextSegment() -> Gate {
+      let gate = Gate()
+      segmentGate = gate
+      return gate
+    }
+
+    func segment(_ name: String) async throws(MailboxFailure) -> String {
+      if let gate = segmentGate {
+        segmentGate = nil
+        do { try await gate.hold() } catch { throw .cancelled }
+      }
       guard let file = segments[name] else { throw .unavailable }
       return file
     }
@@ -580,6 +593,30 @@
     let reads = await store.bodyReads
     #expect(try await worker.reader(sent(), in: inbox).plainText == "Sent text")
     #expect(await store.bodyReads == reads)
+  }
+
+  // A search keeps the text it has read, but Microsoft changes a draft's under the same ID.
+  @Test(.hangLimit, arguments: SavedDraft.allCases)
+  func aSearchReadsTheTextOfASentDraftAgain(saved: SavedDraft) async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    try await store.command("unsent")
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let draft = try #require(try await worker.search("Unsent", in: inbox).first)
+    _ = try await worker.reader(draft, in: inbox)
+    if saved == .unmarked { try await unmark(draft.message.id, in: store) }
+    func finds(_ text: String) async throws -> Bool {
+      try await worker.readTexts([draft.message.id])
+      guard case .read(let read, _, _) = worker.texts[draft.message.id] else { return false }
+      return read.contains(text)
+    }
+    #expect(try await finds("UNSENT TEXT"))
+    try await store.command("send")
+    _ = try await worker.reader(draft, in: inbox)
+    #expect(try await finds("SENT TEXT"))
+    #expect(try await !finds("UNSENT TEXT"))
   }
 
   @Test(.hangLimit, arguments: SavedDraft.allCases)
@@ -1295,6 +1332,38 @@
     #expect(await store.body(id: received.message.id, readOnly: true) == copy)
   }
 
+  // The open searches hear of all the bodies together, but a new one can start before that.
+  @Test(.hangLimit) func noSearchUsesADraftsTextThatReadingAheadReplaced() async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    try await store.command("unsent")
+    try await store.command("bodies")
+    let opener = MailboxWorker(mailbox: store, profile: "personal")
+    let window = try await opener.open(profile: "personal")
+    try await opener.refresh(allowBackfill: { false })
+    let draft = try #require(
+      try await snapshot(window).rows.first { $0.message.subject == "Unsent" })
+    let id = draft.message.id
+    #expect(try await opener.reader(draft, in: window).plainText == "Unsent text")
+    try await store.command("send")
+    try await store.command("returnSent")
+
+    let worker = try await recentWorker(store)
+    try await worker.readTexts([id])
+    guard case .read("UNSENT TEXT\n", _, _) = worker.texts[id] else {
+      Issue.record("The draft's text was not read"); return
+    }
+    var more = true
+    while more, await store.body(id: id, readOnly: true)?.contains("Sent text") != true {
+      more = try await worker.prefetchStep()
+    }
+    #expect(more && worker.texts[id] == nil)
+    try await worker.readTexts([id])
+    guard case .read("SENT TEXT\n", _, _) = worker.texts[id] else {
+      Issue.record("The sent text was not read"); return
+    }
+  }
+
   @Test(.hangLimit, arguments: ["sendEmpty", "sendFile"])
   func aDraftSentEmptyIsReadAheadWithoutItsOldText(send: String) async throws {
     let store = try Outlook()
@@ -1316,6 +1385,29 @@
     let sent = try #require(
       try await snapshot(inbox).rows.first { $0.message.id == draft.message.id })
     await #expect(throws: MailboxFailure.unavailable) { try await worker.reader(sent, in: inbox) }
+    // So a search does not say that it can be read offline.
+    let id = sent.message.id
+    let saved = try #require(try await worker.savedBodies([id]))
+    #expect(saved == [id])
+    try await worker.readTexts([id])
+    #expect(await worker.hasBody(id, in: saved) == false)
+  }
+
+  @Test(.hangLimit) func aSearchPromisesAMessageWithOnlyAFileOffline() async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    for command in ["unsent", "sendFile", "returnSent"] { try await store.command(command) }
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let row = try #require(try await snapshot(inbox).rows.first { $0.message.subject == "Unsent" })
+    _ = try await worker.presentation(row, in: inbox) { NoImages() }
+    let id = row.message.id
+    try await worker.readTexts([id])
+    #expect(await worker.hasBody(id, in: [id]) == true)
+    await store.offline()
+    let reader = try await worker.presentation(row, in: inbox, actions: false) { NoImages() }
+    #expect(reader.body.isEmpty && reader.attachments.count == 1)
   }
 
   @Test(.hangLimit) func searchesLearnThatReadingAheadDroppedTheDraftsText() async throws {

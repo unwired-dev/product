@@ -1986,6 +1986,50 @@
       #expect(vault.saves == 1)
     }
 
+    // A search lists a saved message among the mail servers' matches once it has read its body.
+    @Test(arguments: [MacInbox.Command.archive, .toggleRead])
+    func aSavedMatchAmongTheServersTakesTheChange(command: MacInbox.Command) async throws {
+      let gmail = Gmail(count: 2), worker = await gmail.worker()
+      try await worker.refresh()
+      for (id, subject) in [("11", "Timetable"), ("12", "Newer")] {
+        await gmail.deliver(id, from: "a@example.org", subject: subject)
+      }
+      try await worker.refresh()
+      await gmail.find(["12"])
+      await gmail.saveBody("12", text: "The timetable is attached")
+      let reading = Gate()
+      defer { reading.open() }
+      await gmail.beforeBody { try await reading.hold() }
+      await gmail.beforeSearchReply { await reading.entered() }
+      let inbox = try #require(
+        MacInbox(
+          profile: "personal", connections: [InboxConnection(address: "a", worker: worker) {}]))
+      inbox.search("timetable")
+      let model = inbox.model
+      let observing = Task { await inbox.observe() }
+      defer { observing.cancel() }
+      try await waitUntil { model.snapshot?.online.map(\.id.message) == ["12"] }
+      reading.open()
+      try await waitUntil { model.snapshot?.online.contains(where: \.found) == false }
+      #expect(model.snapshot?.rows.map(\.id.message) == ["11"])
+      #expect(model.snapshot?.online.map(\.id.message) == ["12"])
+      inbox.run(.selectAll)
+      #expect(inbox.selectionCount == 2 && inbox.allows(command))
+      inbox.run(command)
+      try await waitUntil { inbox.selectionCount == nil && !model.saving }
+      #expect(!model.actionFailed)
+      try await waitUntil {
+        guard let snapshot = model.snapshot else { return false }
+        return command == .archive
+          ? snapshot.savedRows.isEmpty
+          : snapshot.listedSaved.count == 2 && snapshot.unread == 0
+      }
+      guard command == .archive else { return }
+      #expect(inbox.allows(.undo))
+      inbox.run(.undo)
+      try await waitUntil { model.snapshot?.listedSaved.count == 2 }
+    }
+
     // The window reopens with a message whose mailbox cannot be read yet.
     @Test(arguments: [[], [.selectAll], [.selectAll, .clearSelection]] as [[MacInbox.Command]])
     func aRestoredMessageYieldsToSelecting(commands: [MacInbox.Command]) async throws {
