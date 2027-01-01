@@ -1398,7 +1398,9 @@ func idleRefreshesReminderPreferencesBeforeReconciliation() async throws {
   #expect(await store.changes == ["copy", "delete 3"])
 }
 
-enum LostCopyFolder: CaseIterable { case gone, goneAndSourceReadOnly, noLongerTheOnlyTrash }
+enum LostCopyFolder: CaseIterable {
+  case gone, goneAndSourceReadOnly, noLongerTheOnlyTrash, noLongerTheOnlyTrashAndUnreadable
+}
 
 // The connection drops once the source is gone, and the folder that has the copy can then no longer
 // be checked. The changes after this one must still be sent.
@@ -1412,7 +1414,8 @@ func imapGoesOnWhenTheFolderOfACopyCannotBeChecked(_ lost: LostCopyFolder) async
   var updates = inbox.snapshots.makeAsyncIterator()
   let row = try #require(await updates.next()?.rows.first)
   let other = try #require(try await worker.folder("Filed", in: inbox).first)
-  let trash = lost == .noLongerTheOnlyTrash
+  let unreadable = lost == .noLongerTheOnlyTrashAndUnreadable
+  let trash = unreadable || lost == .noLongerTheOnlyTrash
   _ = try await worker.organize(trash ? .trash : .archive, row, in: inbox)
   try await worker.organize(.read, other, in: inbox)
   await #expect(throws: MailboxFailure.unavailable) { try await worker.reconnect() }
@@ -1420,8 +1423,9 @@ func imapGoesOnWhenTheFolderOfACopyCannotBeChecked(_ lost: LostCopyFolder) async
   if trash { await store.markFiled(as: "\\Trash") } else { await store.removeArchive() }
   await store.beforeRequest { request in
     switch request {
-    // What the Apple adapter reports for a folder that is gone or has no UIDVALIDITY.
-    case .examine(trash ? "Bin" : "Saved"): throw MailboxFailure.unavailable
+    // What the Apple adapter reports if a folder is gone, has no UIDVALIDITY or refuses the read.
+    case .examine(trash ? "Bin" : "Saved") where !unreadable: throw MailboxFailure.unavailable
+    case .flags([20]) where unreadable: throw MailboxFailure.unavailable
     case .select("INBOX") where lost == .goneAndSourceReadOnly: throw IMAPFailure.rejected
     default: break
     }

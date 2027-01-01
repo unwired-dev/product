@@ -243,22 +243,23 @@ extension IMAPReader {
   /// Whether the copy that the server confirmed is still live in its folder. Nil proves neither,
   /// such as after the folder was renumbered.
   ///
-  /// EXAMINE of a folder that is gone or reports no UIDVALIDITY fails like a lost connection. Only a
-  /// deletion is worth another try then. Otherwise read the source next: that fails if the
+  /// A folder that is gone, has no UIDVALIDITY or refuses the read fails like a lost connection. Only
+  /// a deletion is worth another try then. Otherwise read the source next: that fails if the
   /// connection is lost.
   private func holds(
     _ copy: IMAPState.Copy, in folder: String, deleting: Bool, _ session: Session
   ) async throws -> Bool? {
-    let target: Selected
-    do { target = try await session.read(.examine(folder)) } catch IMAPFailure.missingFolder {
+    do {
+      let target: Selected = try await session.read(.examine(folder))
+      guard target.uidValidity == copy.uidValidity else { return nil }
+      let reply: Flags = try await session.read(.flags([copy.uid]))
+      guard let current = reply.flags.first(where: { $0.uid == copy.uid }) else { return false }
+      return current.flags.contains { $0.lowercased() == "\\deleted" } ? nil : true
+    } catch IMAPFailure.missingFolder {
       return nil
     } catch MailboxFailure.unavailable where !deleting {
       return nil
     }
-    guard target.uidValidity == copy.uidValidity else { return nil }
-    let reply: Flags = try await session.read(.flags([copy.uid]))
-    guard let current = reply.flags.first(where: { $0.uid == copy.uid }) else { return false }
-    return current.flags.contains { $0.lowercased() == "\\deleted" } ? nil : true
   }
 
   // A STORE refusal need not block the rest of the queue. After COPY,
