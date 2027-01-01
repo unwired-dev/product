@@ -1738,6 +1738,101 @@ func anAdmittedDeviceDoesNotReopenAConfirmedRemoval(locked: Bool) async throws {
   #expect(saved.connections.isEmpty && !saved.mailboxRemovalPending)
 }
 
+/// Offline, a device removes a mailbox, connects it again and removes it again. The other device still
+/// has the first one, or connected it anew meanwhile.
+@Test(arguments: [false, true]) @MainActor
+func removingAMailboxTwiceOfflineReachesTheOtherDevice(superseded: Bool) async throws {
+  let fixture = SyncFixture()
+  let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  let services = (1...2).map { _ in "dev.unwired.imap.tests.\(UUID().uuidString)" }
+  defer {
+    fixture.cleanup()
+    for service in services {
+      try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+    }
+    try? FileManager.default.removeItem(at: folder)
+  }
+  let caches = services.map {
+    PrivateInboxStore(
+      directory: folder.appending(path: $0), service: $0, protectedDataAvailable: { true })
+  }
+  let (store, adapter, session) = fixture.device(
+    cache: caches[0], imap: ControlledImap(), smtp: ControlledSmtp())
+  let (otherStore, _, other) = fixture.device(
+    cache: caches[1], imap: ControlledImap(), smtp: ControlledSmtp())
+  guard case .account(let signedIn) = try await session.signIn(.google) else {
+    Issue.record("Missing account")
+    return
+  }
+  let account = signedIn.account
+  let recovery = try #require(adapter.backupPrompt(account: account).recovery)
+  _ = try await session.synchronize(.confirmBackup(String(recovery.suffix(4))), for: account)
+  func connect(_ session: SessionCoordinator) async throws {
+    _ = try await session.connectIMAP(
+      AppleSession.imapLogin(.iCloud(address: "alex@icloud.com"), password: "synthetic"),
+      for: account)
+  }
+  func remove(_ session: SessionCoordinator, _ store: RegistrationStore) async throws {
+    let id = try #require(
+      store.saved().connections.first.flatMap { MailboxScope.Connection.ID(rawValue: $0.id) })
+    let reviewed = try await session.unsent(id, for: account)
+    _ = try await session.removeMailbox(id, discarding: reviewed, for: account)
+  }
+  try await connect(session)
+  _ = try await other.signIn(.google)
+  _ = try await other.synchronize(.recover(recovery), for: account)
+  try await connect(other)
+  let shared = try #require(store.saved().connections.first?.epoch)
+  #expect(try otherStore.saved().connections.first?.epoch == shared)
+
+  fixture.backend.offline = true
+  try await remove(session, store)
+  try await connect(session)
+  #expect(try store.saved().connections.first?.epoch != shared)
+  try await remove(session, store)
+  fixture.backend.offline = false
+  #expect(try store.saved().mailboxRemovals?.count == 2)
+  if superseded {
+    try await remove(other, otherStore)
+    try await connect(other)
+  }
+
+  _ = try await session.synchronize(for: account)
+  #expect(try store.saved().mailboxRemovals == nil && store.saved().connections.isEmpty)
+  _ = try await other.synchronize(for: account)
+  #expect(try otherStore.saved().connections.count == (superseded ? 1 : 0))
+
+  // The server has the epoch of the last removal, and its row changes just before that is published.
+  // The earlier removal must not settle the one that is still live.
+  try await connect(session)
+  fixture.backend.offline = true
+  try await remove(session, store)
+  fixture.backend.offline = false
+  var saved = try store.saved()
+  let last = try #require(saved.mailboxRemovals?.first)
+  saved.mailboxRemovals = [
+    MailboxRemoval(
+      subject: last.subject, address: last.address, epoch: "earlier", provider: last.provider),
+    last,
+  ]
+  try store.save(saved)
+  let record = try #require(adapter.localMailboxes().removals.first).record
+  fixture.onRequest = { path in
+    guard path == "productSync:putEncryptedPayloadIfUnchanged",
+      let row = fixture.backend.records[fixture.account]?[record]
+    else { return }
+    fixture.onRequest = nil
+    fixture.backend.clock += 1
+    fixture.backend.records[fixture.account]?[record] = StoredPayload(
+      payloadIdentifier: record, encryptedPayload: row.encryptedPayload,
+      updatedAt: fixture.backend.clock)
+  }
+  _ = try await session.synchronize(for: account)
+  #expect(try store.saved().mailboxRemovals?.count == 2)
+  _ = try await session.synchronize(for: account)
+  #expect(try store.saved().mailboxRemovals == nil)
+}
+
 /// The Keychain is read again in the background after an unlock. Until then a read on the main
 /// actor could block it (#4357).
 @Test @MainActor func restorationAfterAnUnlockReadsNoKeychainItemOnTheMainThread() async throws {

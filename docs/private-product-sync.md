@@ -459,7 +459,9 @@ nor replaces it, and an unreadable description cannot acknowledge a removal.
 
 Removing a connection waits on this device until its synchronized removal is
 confirmed, or fresh authorization on another device has already superseded that
-removal. Other Trusted Devices purge the removed connection's credential and
+removal. A mailbox removed, added and removed again before that keeps each removal,
+because the other devices may still have the earlier one, until none of them is live.
+Other Trusted Devices purge the removed connection's credential and
 cache before further Gmail access. Interrupted local cleanup remains visible as
 unfinished mailbox changes and retries after relaunch; it never reopens the
 removed connection. Adding the same mailbox back requires fresh consent and

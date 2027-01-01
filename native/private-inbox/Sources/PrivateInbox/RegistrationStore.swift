@@ -1076,8 +1076,12 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
     var saved = try saved()
     guard let connection = saved.connection(id) else { throw RegistrationError.unavailable }
     saved.connections = saved.connections.filter { $0.id != id }
+    // An earlier removal of the same mailbox can still wait to be published. It names another epoch,
+    // which may be the one that the other devices have.
     saved.mailboxRemovals =
-      (saved.mailboxRemovals ?? []).filter { $0.receipt.account != connection.receipt.account } + [
+      (saved.mailboxRemovals ?? []).filter {
+        $0.receipt.account != connection.receipt.account || $0.epoch != connection.epoch
+      } + [
         MailboxRemoval(
           subject: connection.receipt.subject, address: connection.receipt.address,
           epoch: connection.epoch, provider: connection.receipt.provider)

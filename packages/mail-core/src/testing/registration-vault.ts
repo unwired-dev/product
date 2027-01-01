@@ -1001,8 +1001,10 @@ export function createSyntheticVault(
         if (backend.productSync !== undefined) {
           record.removals = [
             ...(record.removals ?? []).filter(
-              ({ subject, provider }) =>
-                subject !== removed.subject || provider !== removed.provider,
+              ({ subject, provider, epoch }) =>
+                subject !== removed.subject ||
+                provider !== removed.provider ||
+                epoch !== removed.epoch,
             ),
             {
               provider: removed.provider,

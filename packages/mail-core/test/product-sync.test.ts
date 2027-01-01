@@ -538,6 +538,58 @@ describe('product sync', () => {
     expect(connection().epoch).toBe('another-device-recreated');
   });
 
+  it('removes the incarnation the other devices have when a mailbox is removed twice offline', async () => {
+    expect.hasAssertions();
+    const {
+      flow,
+      sync,
+      put,
+      descriptor,
+      connection,
+      mailboxId,
+      device,
+      beforeWrite,
+    } = setup();
+    await flow.signIn('google');
+    await flow.addMailbox('gmail', false);
+    const id = await mailboxId();
+    const removeTwiceOffline = async () => {
+      sync.offline = true;
+      await flow.removeMailbox(id);
+      await flow.addMailbox('gmail', false);
+      const second = connection().epoch;
+      await flow.removeMailbox(id);
+      sync.offline = false;
+      expect(device.record?.removals).toHaveLength(2);
+      return second;
+    };
+    const first = descriptor()?.epoch;
+    await removeTwiceOffline();
+    await flow.refreshPrivateSync();
+    expect(descriptor()).toMatchObject({ epoch: first, removed: true });
+    expect(device.record?.removals).toBeUndefined();
+
+    // Another device's newer authorization supersedes both.
+    await flow.addMailbox('gmail', false);
+    await removeTwiceOffline();
+    put({ epoch: 'added-on-another-device' });
+    await flow.refreshPrivateSync();
+    expect(descriptor()).toMatchObject({ epoch: 'added-on-another-device' });
+    expect(descriptor()?.removed).toBeUndefined();
+    expect(device.record?.removals).toBeUndefined();
+
+    // The first removal cannot settle the second while that one is still live.
+    await flow.addMailbox('gmail', false);
+    const second = await removeTwiceOffline();
+    put({ epoch: second });
+    beforeWrite(() => put({ epoch: second }));
+    await flow.refreshPrivateSync();
+    expect(device.record?.removals).toHaveLength(2);
+    await flow.refreshPrivateSync();
+    expect(descriptor()).toMatchObject({ epoch: second, removed: true });
+    expect(device.record?.removals).toBeUndefined();
+  });
+
   it('converges concurrent additions on the compare-and-set winner', async () => {
     expect.hasAssertions();
     const {

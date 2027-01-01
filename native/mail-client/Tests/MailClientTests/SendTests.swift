@@ -1858,10 +1858,11 @@ func aLateRefusalStillDeletesTheOutlookDraft(refused: Bool, replaced: Bool) asyn
     .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
   let catalog = InterfaceCatalog(directory: catalogs, preferred: { ["en"] })
   func removal(
-    _ messages: [UnsentMail.Message], reviewable: Bool = true, opensOutbox: Bool = true
+    _ messages: [UnsentMail.Message], consent: ConsentProvider? = .gmail, reviewable: Bool = true,
+    opensOutbox: Bool = true
   ) -> MailPresentation.MailboxRemoval {
     MailPresentation.MailboxRemoval(
-      SessionMailbox(id: "removed", consent: .gmail, access: .verified),
+      SessionMailbox(id: "removed", consent: consent, access: .verified),
       address: "from@example.org", provider: "Gmail",
       unsent: UnsentMail(messages, reviewable: reviewable && !messages.isEmpty),
       opensOutbox: opensOutbox, device: "Mac", catalog: catalog)
@@ -1869,6 +1870,10 @@ func aLateRefusalStillDeletesTheOutlookDraft(refused: Bool, replaced: Bool) asyn
   let plain = removal([])
   #expect(!plain.offersReview && plain.action == "Remove Gmail")
   #expect(!plain.message.contains("Outbox"))
+  #expect(plain.message.contains("including changes still waiting for Gmail"))
+  #expect(
+    removal([], consent: nil).message.contains(
+      "including changes still waiting for the mail server"))
 
   let sent = UnsentMail.Message(id: "1", subject: "Plan", outcome: .unfiled)
   let opaque = UnsentMail.Message(id: "2", subject: "", outcome: .unreadable)
