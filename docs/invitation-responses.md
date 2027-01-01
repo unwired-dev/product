@@ -388,6 +388,8 @@ On Mac, iPhone and iPad, the card of a sending IMAP mailbox offers **Accept**, *
   the Mac. On iPhone and iPad it opens the Calendar app at the meeting's time, because iOS has no link
   to an event.
 - Another Mail Profile learns nothing of what was added, so its copy can add the meeting again.
+- Unwired knows only the events that it added. It does not look for one that the person or another app
+  put in a calendar, so a meeting that is in another calendar that way can be added too.
 - **Couldn’t add to “{calendar}”** means that the calendar was removed or became read-only.
   **Couldn’t add the event** means that the calendar did not save it, that every calendar is
   read-only, or that Unwired could not check or record it. **Try Again** uses the same calendar.
