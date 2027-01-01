@@ -43,7 +43,7 @@ public actor InvitationCalendar {
   public struct Unverified: Error {}
 
   /// The calendar got an earlier event of the meeting back while another one was about to be saved.
-  private struct Returned: Error { let place: Place }
+  private struct Returned: Error {}
 
   private let device: any DeviceCalendarOperations
   private let store: any InvitationEventStore
@@ -115,7 +115,19 @@ public actor InvitationCalendar {
     let records = try await located(invitation, at: context)
     if let place = try await held(invitation, in: reader, among: records) { return place }
 
-    let skipped = try await alone(invitation, among: records)
+    // The meetings of a series that were added on their own.
+    let alone = records.values.flatMap(\.records).filter { record in
+      record.shares(invitation)
+        && record.recurrence.map { invitation.weeklyStarts?.contains($0) == true } == true
+    }
+    var skipped: Set<Double> = []
+    for record in alone where record.gone != true {
+      if let meeting = record.recurrence,
+        try await device.calendar(of: record.event, meeting: nil) != nil
+      {
+        skipped.insert(meeting)
+      }
+    }
     // What an account that was just turned on can bring back before the event is saved.
     let returning = records.mapValues { saved in
       var saved = saved
@@ -156,11 +168,11 @@ public actor InvitationCalendar {
         // another meeting. The person can open another message during either check.
         try await reader.requireCurrent()
         try await check()
-        if let place = try? await held(invitation, in: reader, among: returning) {
-          throw Returned(place: place)
-        }
-        if let now = try? await alone(invitation, among: returning), now != skipped {
-          throw DeviceCalendarFailure.notSaved
+        if (try? await held(invitation, in: reader, among: returning)) != nil { throw Returned() }
+        for record in alone where record.gone == true {
+          if (try? await device.current(record.event)) != nil {
+            throw DeviceCalendarFailure.notSaved
+          }
         }
         try await reader.requireOpen()
         guard reader.keepsInvitation else { throw DeviceCalendarFailure.notSaved }
@@ -168,7 +180,13 @@ public actor InvitationCalendar {
       }
     } catch {
       await forget()
-      if let returned = error as? Returned { return returned.place }
+      // Recorded before the card shows it, as in `located`.
+      if error is Returned,
+        let place = try await held(
+          invitation, in: reader, among: located(invitation, at: context))
+      {
+        return place
+      }
       throw error
     }
     func saved() async throws -> DeviceCalendar? {
@@ -186,21 +204,6 @@ public actor InvitationCalendar {
     }
     guard let place = try await saved() else { throw DeviceCalendarFailure.notSaved }
     return .added(to: place, event: event, meeting: nil, here: true)
-  }
-
-  /// The meetings of the series that were added on their own.
-  private func alone(_ series: Invitation, among saved: Saved) async throws -> Set<Double> {
-    guard let starts = series.weeklyStarts else { return [] }
-    var alone: Set<Double> = []
-    for record in saved.values.flatMap(\.records)
-    where record.shares(series) && record.gone != true {
-      if let meeting = record.recurrence, starts.contains(meeting),
-        try await device.calendar(of: record.event, meeting: nil) != nil
-      {
-        alone.insert(meeting)
-      }
-    }
-    return alone
   }
 
   private static func names(_ reader: MessageReader, at context: MessageReader.Context) -> [String]

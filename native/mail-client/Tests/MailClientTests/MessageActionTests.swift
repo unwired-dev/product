@@ -4004,41 +4004,64 @@ func aFailedAdditionForgetsNoEarlierEvent() async throws {
 }
 
 /// A calendar account can bring an event back while the person adds the meeting again.
-@Test(.hangLimit, arguments: [false, true]) @MainActor
-func anEventThatReturnsDuringAnAdditionIsNotDoubled(series: Bool) async throws {
-  let (reader, _, _, observing) = try await openInvitation(
-    !series
-      ? invitation
-      : invitation.replacing(
-        "DURATION:PT1H",
-        with: "DURATION:PT1H\nRECURRENCE-ID;TZID=Pacific Standard Time:20261103T120000"))
-  let (whole, _, _, watching) = try await openInvitation(
-    invitation.replacing("DURATION:PT1H", with: "DURATION:PT1H\nRRULE:FREQ=WEEKLY;COUNT=2"))
+@Test(.hangLimit) @MainActor
+func anEventThatReturnsDuringAnAdditionIsNotDoubled() async throws {
+  let (reader, _, _, observing) = try await openInvitation(invitation)
+  let (copy, _, _, watching) = try await openInvitation(invitation, in: .microsoft)
   defer { for task in [observing, watching] { task.cancel() } }
+  let scope = try #require(reader.context).scope
   let device = ScenarioDeviceCalendars(.allowed)
-  let calendar = InvitationCalendar(device, store: ScenarioInvitationEvents())
-  let added = try await calendar.add(reader, titled: "Project review", to: "work")
+  let store = ScenarioInvitationEvents()
+  let calendar = InvitationCalendar(device, store: store)
+  _ = try await calendar.add(reader, titled: "Project review", to: "work")
   let (event, saved) = try #require(await device.events.first)
   await device.remove(event)
   #expect(try await calendar.place(of: reader) == .nowhere)
-  func addAgain(_ message: MessageReader) async throws -> InvitationCalendar.Place {
-    try await calendar.add(message, titled: "Project review", to: "home") {
+  let place = try await calendar.add(copy, titled: "Project review", to: "home") {
+    await device.restore(event, as: saved)
+  }
+  #expect(await device.events.count == 1)
+
+  // The copy's mailbox has recorded the event, so the other one can be removed.
+  var left = await store.invitationEvents(beside: scope)
+  left[scope.connection.id.rawValue] = nil
+  let later = InvitationCalendar(device, store: ScenarioInvitationEvents(left))
+  #expect(try await later.place(of: copy) == place && place != .nowhere)
+}
+
+@Test(.hangLimit) @MainActor
+func aMeetingThatReturnsWhileItsSeriesIsAddedIsNotDoubled() async throws {
+  let (whole, _, _, observing) = try await openInvitation(
+    invitation.replacing("DURATION:PT1H", with: "DURATION:PT1H\nRRULE:FREQ=WEEKLY;COUNT=2"))
+  defer { observing.cancel() }
+  let starts = try #require(whole.invitation?.weeklyStarts)
+  let device = ScenarioDeviceCalendars(.allowed)
+  let calendar = InvitationCalendar(device, store: ScenarioInvitationEvents())
+  var events: [(DeviceEvent.ID, (event: DeviceEvent, calendar: String))] = []
+  for day in ["20261103", "20261110"] {
+    let (meeting, _, _, watching) = try await openInvitation(
+      invitation.replacing("20261103", with: day).replacing(
+        "DURATION:PT1H",
+        with: "DURATION:PT1H\nRECURRENCE-ID;TZID=Pacific Standard Time:\(day)T120000"))
+    defer { watching.cancel() }
+    _ = try await calendar.add(meeting, titled: "Project review", to: "work")
+    let (event, saved) = try #require(await device.events.first)
+    await device.remove(event)
+    #expect(try await calendar.place(of: meeting) == .nowhere)
+    events.append((event, saved))
+  }
+  // The account of the first meeting is turned off, and the second one's brings it back.
+  await device.lose(events[0].0)
+  let (event, saved) = events[1]
+  await #expect(throws: DeviceCalendarFailure.notSaved) {
+    try await calendar.add(whole, titled: "Project review", to: "home") {
       await device.restore(event, as: saved)
     }
   }
-  guard series else {
-    #expect(try await addAgain(reader) == added)
-    #expect(await device.events.count == 1)
-    return
-  }
-  await #expect(throws: DeviceCalendarFailure.notSaved) { try await addAgain(whole) }
   #expect(await device.events.count == 1)
   // Trying again leaves out the meeting that returned.
-  _ = try await addAgain(whole)
-  #expect(
-    await device.events.values.map(\.event.skipped).contains([
-      try #require(reader.invitation?.recurrence)
-    ]))
+  _ = try await calendar.add(whole, titled: "Project review", to: "home")
+  #expect(await device.events.values.map(\.event.skipped).contains([starts[1]]))
 }
 
 /// A calendar account tells nothing of its events once it is turned off.
