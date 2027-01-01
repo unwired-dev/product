@@ -97,6 +97,9 @@ public protocol DeviceCalendarOperations: Sendable {
   /// a series by the start it had at first, in milliseconds since 1970.
   func calendar(of event: DeviceEvent.ID, meeting: Double?) async throws(DeviceCalendarFailure)
     -> DeviceCalendar?
+  /// What names the event now. The person can have moved it, also to another account. Nil once the
+  /// event is gone.
+  func current(_ event: DeviceEvent.ID) async throws(DeviceCalendarFailure) -> DeviceEvent.ID?
   /// Opens the event, or one meeting of it, in the device's calendar app.
   func link(to event: DeviceEvent.ID, meeting: Double?) async -> URL?
   /// Yields when another app, a calendar account or the person changed the calendars.

@@ -187,7 +187,8 @@ extension OutboxProcessor {
     {
       return true
     }
-    return try await latestAnswer(to: event, in: context, after: event.sequence) != nil
+    return try await latestAnswer(
+      to: event, in: context, after: event.sequence, organizers: true) != nil
   }
 
   /// The responses to the meeting that the Outbox keeps.
@@ -235,8 +236,10 @@ extension OutboxProcessor {
 
   /// The latest saved answer to the meeting. IMAP keeps one for each organizer with the same UID,
   /// and an answer whose organizer is not known counts only without one that is this meeting's.
+  /// `organizers` also tells them apart where the mailbox keeps one answer for all of them.
   private func latestAnswer(
-    to event: Invitation, in context: MessageReader.Context, after sequence: Int = -1
+    to event: Invitation, in context: MessageReader.Context, after sequence: Int = -1,
+    organizers: Bool = false
   ) async throws -> InvitationRecord? {
     let message = context.row.message.id, mailbox = context.worker.mailbox
     var left = try await mailbox.invitationHistory().1.filter {
@@ -245,7 +248,7 @@ extension OutboxProcessor {
     while let sequence = left.map(\.sequence).max() {
       var unproven: InvitationRecord?
       for record in left where record.sequence == sequence {
-        if context.row.imap == nil || record.message == message { return record }
+        if record.message == message || !organizers && context.row.imap == nil { return record }
         let organizer = try await organizer(of: record, in: mailbox)
         if organizer?.lowercased() == event.organizer.lowercased() { return record }
         if organizer == nil, unproven == nil { unproven = record }

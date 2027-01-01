@@ -96,10 +96,10 @@ public actor AppleDeviceCalendars: DeviceCalendarOperations {
         EKRecurrenceRule(
           recurrenceWith: .weekly, interval: 1, end: EKRecurrenceEnd(end: Self.date(last))))
     }
-    let account = calendar.source?.sourceIdentifier ?? ""
     let record = try await record(
       DeviceEvent.ID(
-        local: event.calendarItemIdentifier, calendar: id, account: account, shared: nil))
+        local: event.calendarItemIdentifier, calendar: id,
+        account: calendar.source?.sourceIdentifier ?? "", shared: nil))
     do {
       // One commit, so the calendar never has a meeting both in the series and on its own.
       try store.save(event, span: .futureEvents, commit: false)
@@ -115,10 +115,14 @@ public actor AppleDeviceCalendars: DeviceCalendarOperations {
       throw DeviceCalendarFailure.notSaved
     }
     // Saving gives the event the name that its copies share.
-    let saved = DeviceEvent.ID(
-      local: event.calendarItemIdentifier, calendar: id, account: account,
+    return (Self.name(event, in: calendar), record)
+  }
+
+  private static func name(_ event: EKEvent, in calendar: EKCalendar) -> DeviceEvent.ID {
+    DeviceEvent.ID(
+      local: event.calendarItemIdentifier, calendar: calendar.calendarIdentifier,
+      account: calendar.source?.sourceIdentifier ?? "",
       shared: event.calendarItemExternalIdentifier)
-    return (saved, record)
   }
 
   /// One meeting of a series, also when the person moved it. Calendar searches at most four years.
@@ -154,6 +158,11 @@ public actor AppleDeviceCalendars: DeviceCalendarOperations {
     -> DeviceCalendar?
   {
     try event(id, meeting: meeting)?.calendar.map(Self.calendar)
+  }
+
+  public func current(_ id: DeviceEvent.ID) throws(DeviceCalendarFailure) -> DeviceEvent.ID? {
+    guard let event = try event(id), let calendar = event.calendar else { return nil }
+    return Self.name(event, in: calendar)
   }
 
   // EventKit has no link to an event. These are what the Calendar apps themselves open.

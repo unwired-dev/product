@@ -462,6 +462,7 @@ struct InvitationCalendarPrompt: View {
       button.borderShape = .capsule
       // The popover's own appearance is vibrant, which dims the title.
       button.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+      button.lineBreakMode = .byTruncatingTail
       button.target = context.coordinator
       button.action = #selector(Coordinator.choose)
       button.setAccessibilityLabel(label)
@@ -477,8 +478,10 @@ struct InvitationCalendarPrompt: View {
       -> CGSize?
     {
       let title = nsView.selectedItem?.title ?? ""
-      return button([NSMenuItem(title: title, action: nil, keyEquivalent: "")])
+      var size = button([NSMenuItem(title: title, action: nil, keyEquivalent: "")])
         .intrinsicContentSize
+      size.width = min(size.width, proposal.width ?? .infinity)
+      return size
     }
   }
 #endif

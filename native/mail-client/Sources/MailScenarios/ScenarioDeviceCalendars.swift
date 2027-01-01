@@ -22,6 +22,7 @@ public actor ScenarioDeviceCalendars: DeviceCalendarOperations {
   public private(set) var events: [DeviceEvent.ID: (event: DeviceEvent, calendar: String)] = [:]
   private var count = 0
   private var lost: Set<DeviceEvent.ID> = []
+  private var moved: [DeviceEvent.ID: DeviceEvent.ID] = [:]
   private var listeners: [UUID: AsyncStream<Void>.Continuation] = [:]
 
   /// The state comes from the launch argument `-DeviceCalendarFixture`.
@@ -92,20 +93,36 @@ public actor ScenarioDeviceCalendars: DeviceCalendarOperations {
     changed()
   }
 
+  /// The person moved the event to a calendar of another account. Its old name finds it only while
+  /// that account is turned on.
+  public func move(_ event: DeviceEvent.ID, to calendar: DeviceCalendar.ID) -> DeviceEvent.ID {
+    let id = DeviceEvent.ID(
+      local: event.local + "-moved", calendar: calendar, account: "", shared: nil)
+    events[id] = events.removeValue(forKey: event).map { ($0.event, calendar) }
+    moved[event] = id
+    changed()
+    return id
+  }
+
   /// Nothing tells where the event is now, such as while its calendar account is turned off.
   public func lose(_ event: DeviceEvent.ID) { lost.insert(event) }
 
   public func calendar(of event: DeviceEvent.ID, meeting: Double?) throws(DeviceCalendarFailure)
     -> DeviceCalendar?
   {
-    if lost.contains(event) { throw .unknownPlace }
-    guard let saved = events[event] else { return nil }
+    guard let id = try current(event), let saved = events[id] else { return nil }
     if let meeting {
       guard let last = saved.event.lastStart, meeting <= last,
         !saved.event.skipped.contains(meeting)
       else { return nil }
     }
     return Self.calendars.first { $0.id == saved.calendar }
+  }
+
+  public func current(_ event: DeviceEvent.ID) throws(DeviceCalendarFailure) -> DeviceEvent.ID? {
+    if lost.contains(event) { throw .unknownPlace }
+    let id = moved[event] ?? event
+    return events[id] == nil || lost.contains(id) ? nil : id
   }
 
   public func link(to event: DeviceEvent.ID, meeting: Double?) -> URL? { nil }

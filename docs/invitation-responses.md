@@ -396,6 +396,9 @@ On Mac, iPhone and iPad, the card of a sending IMAP mailbox offers **Accept**, *
   removing the mailbox removes the record but keeps the event. Nothing about calendars or events
   reaches the backend or Private Sync, so another device can add the meeting again. A calendar
   account, such as iCloud, syncs the event itself.
+- An event that is moved in the Calendar app, also to another account, is recorded at its new place
+  when the card of any copy of its invitation finds it there. A copy in another mailbox records that
+  for its own mailbox, which then keeps its record when the first mailbox is removed.
 
 The pilot's invitation fixtures add to synthetic calendars. Launch with `-DeviceCalendarFixture` and
 `undecided`, `refused`, `readOnly`, `unsaved` or `copied` for the other states, or `device` for the real

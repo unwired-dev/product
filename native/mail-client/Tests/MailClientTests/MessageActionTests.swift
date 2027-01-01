@@ -762,6 +762,27 @@ func followedInvitationReportsARefusedMailbox() async throws {
 }
 
 #if os(macOS)
+  @Test(.hangLimit, arguments: ["Work", String(repeating: "Engineering reviews ", count: 5)])
+  @MainActor func theCalendarPickerStaysInItsPopover(title: String) async throws {
+    let (reader, _, _, observing) = try await openInvitation(invitation)
+    defer { observing.cancel() }
+    let catalog = shippedCatalog(), event = try #require(reader.invitation)
+    let calendar = DeviceCalendar(id: "work", title: title, account: .init(id: "a", name: "iCloud"))
+    let content = NSHostingView(
+      rootView: InvitationCalendarPrompt(
+        choice: .constant(.init(calendars: [calendar], selected: "work")), event: event,
+        summary: InvitationSummary(event, catalog: catalog), catalog: catalog, add: {}, cancel: {}))
+    content.frame.size = content.fittingSize
+    content.layoutSubtreeIfNeeded()
+    func picker(in view: NSView) -> NSPopUpButton? {
+      view as? NSPopUpButton ?? view.subviews.lazy.compactMap(picker).first
+    }
+    let button = try #require(picker(in: content))
+    #expect(content.bounds.width == 300)
+    #expect(content.convert(button.bounds, from: button).maxX <= 300 - MailSpacing.l)
+    #expect(button.itemTitles.contains(title))
+  }
+
   @Test(.hangLimit) @MainActor func refusedGmailCardOffersSignIn() async throws {
     let vault = DeliveryFixture()
     vault.access = .authorizationRequired
@@ -3743,6 +3764,29 @@ func anInvitationIsAddedToOneCalendarOnceForAllItsCopies() async throws {
   #expect(try await relaunched.place(of: copy) != .nowhere)
 }
 
+/// The person can move an added event to another account in Calendar, and then turn that one off.
+@Test(.hangLimit, arguments: [false, true]) @MainActor
+func aMovedEventIsNotAddedAgainOnceItsAccountIsOff(fromCopy: Bool) async throws {
+  let (reader, _, _, observing) = try await openInvitation(invitation)
+  let (copy, _, _, watching) = try await openInvitation(invitation, in: .microsoft)
+  defer { for task in [observing, watching] { task.cancel() } }
+  let device = ScenarioDeviceCalendars(.allowed)
+  let calendar = InvitationCalendar(device, store: ScenarioInvitationEvents())
+  _ = try await calendar.add(reader, titled: "Project review", to: "work")
+  let moved = await device.move(try #require(await device.events.first?.key), to: "shared")
+  let open = fromCopy ? copy : reader
+  let place = InvitationCalendar.Place.added(
+    to: ScenarioDeviceCalendars.calendars[2], event: moved, meeting: nil, here: !fromCopy)
+  for _ in 0..<2 { #expect(try await calendar.place(of: open) == place) }
+  await device.lose(moved)
+  for message in [reader, copy] {
+    await #expect(throws: DeviceCalendarFailure.unknownPlace) {
+      try await calendar.add(message, titled: "Project review", to: "work")
+    }
+  }
+  #expect(await device.events.count == 1)
+}
+
 @Test(.hangLimit) @MainActor
 func aSeriesLeavesOutTheMeetingsThatWereAddedOnTheirOwn() async throws {
   let series = invitation.replacing(
@@ -3914,6 +3958,26 @@ func aForwardedInvitationIsOfferedUntilANewerOneIsAnswered() async throws {
   await letters.takeBack(answer)
   try await letters.publish(worker, to: reader, in: scene)
   try await waitUntil { addition.state == .place(.nowhere) }
+}
+
+/// Another organizer can use the same UID. The answered message tells whose meeting it was.
+@Test(.hangLimit, arguments: [false, true]) @MainActor
+func anAnswerToAnotherOrganizerKeepsTheOffer(another: Bool) async throws {
+  let (reader, scene, letters, observing) = try await openInvitation(
+    invitation.replacing("from@example.org", with: "lee@example.org"))
+  defer { observing.cancel() }
+  await letters.receive(
+    another ? invitation.replacing("pat@example.org", with: "sam@example.org") : invitation)
+  await letters.answered(
+    """
+    {"kind":"sent","uid":"event-1","sequence":2,"zoned":true,"choice":"accepted",
+    "at":1793613120000,"message":"m2"}
+    """)
+  let calendar = InvitationCalendar(
+    ScenarioDeviceCalendars(.allowed), store: ScenarioInvitationEvents())
+  let addition = InvitationAddition { _ in }
+  await addition.refresh(reader, in: calendar, for: scene)
+  #expect(addition.state == (another ? .place(.nowhere) : .older))
 }
 
 /// A newer version of the app can record more. Losing that would lose what was added.
