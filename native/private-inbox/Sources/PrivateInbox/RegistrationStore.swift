@@ -435,6 +435,7 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
   private(set) var removedDevice: String?
   // Windows that show mail without reading it again, and the device each belongs to.
   private var revocations = [UUID: (device: String, revoked: AsyncStream<Void>.Continuation)]()
+  var accessHandles = [AccessHandle]()
   // The device whose registration this process last saved, if it saved one.
   private var registeredDevice: String?
   var cacheOnlyMailboxes: Set<String> = []
@@ -502,8 +503,14 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
   }
 
   func load(requireCompatible: Bool = false) throws -> SavedRegistration? {
-    try Self.load(
-      keys: keys, deployment: deployment, clientID: clientID, requireCompatible: requireCompatible)
+    do {
+      return try Self.load(
+        keys: keys, deployment: deployment, clientID: clientID,
+        requireCompatible: requireCompatible)
+    } catch {
+      loseAccess(after: error)
+      throw error
+    }
   }
 
   nonisolated static func load(
@@ -548,6 +555,7 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
   func rememberRemoval(of device: String) {
     guard registeredDevice == nil || registeredDevice == device else { return }
     removedDevice = device
+    loseAccess()
     for window in revocations.values where window.device == device { window.revoked.yield() }
   }
 
@@ -771,6 +779,7 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
     mailboxGenerations = mailboxGenerations.filter { keeping.contains($0.key) }
     verifiedMailboxes = verifiedMailboxes.intersection(keeping)
     cacheOnlyMailboxes = cacheOnlyMailboxes.intersection(keeping)
+    for id in Set(accessHandles.map(\.connection)).subtracting(keeping) { loseAccess(to: id) }
   }
 
   func mailboxGeneration(_ id: String) -> UUID {
@@ -1004,6 +1013,7 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
     default: throw RegistrationError.unavailable
     }
     verifiedMailboxes.remove(id)
+    if access != "cached" { loseAccess(to: id) }
   }
 
   // Why the latest mailbox authorization ended without a usable mailbox.

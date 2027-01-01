@@ -43,6 +43,7 @@ public struct MailboxSnapshot: Sendable {
   public var generation: String { owner.generation }
   private let owner: Owner
   private let provider: MailProvider
+  public let losses: AccessLosses
   public var isMicrosoft: Bool { provider == .microsoftGraph }
   public var isIMAP: Bool { provider == .imap }
 
@@ -102,12 +103,19 @@ public struct MailboxSnapshot: Sendable {
     self.connection = connection
     self.provider = provider
     owner = try Owner(store, account: account, connection: connection, provider: provider)
+    losses = store.accessLosses(of: connection)
+    gate.failed = { [weak store] in store?.loseAccess(after: $0) }
   }
 
   private func validate() throws {
-    _ = try Owner(
-      store, account: account, connection: connection,
-      provider: provider, matching: owner)
+    do {
+      _ = try Owner(
+        store, account: account, connection: connection,
+        provider: provider, matching: owner)
+    } catch {
+      store.loseAccess(to: connection, after: error)
+      throw error
+    }
   }
 
   /// Private Sync can give the connection to another Profile while a change has released the gate.
@@ -131,6 +139,8 @@ public struct MailboxSnapshot: Sendable {
       }
     } catch {
       // The purge may have failed, or another operation may have learned of the removal first.
+      // Tells the searches when it failed for want of access, and not because a session closed.
+      _ = owned()
       if store.removedDevice == owner.device { throw AuthorizationFailure.deviceRevoked }
       guard case RegistrationError.gmailUnavailable = error else { throw error }
       try validate()
@@ -364,6 +374,7 @@ public struct MailboxSnapshot: Sendable {
         struct Profile: Decodable { let emailAddress: String }
         let profile = try JSONDecoder().decode(Profile.self, from: Data(body.utf8))
         guard profile.emailAddress.lowercased() == owner.address.lowercased() else {
+          store.loseAccess(to: connection)
           throw PrivateInboxError.mailboxInvalidated
         }
       }

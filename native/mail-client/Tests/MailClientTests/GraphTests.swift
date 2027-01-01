@@ -275,14 +275,7 @@
       return settings.removeFirst()
     }
 
-    private var requestFailure: MailboxFailure?
-    func failRequests(_ failure: MailboxFailure) { requestFailure = failure }
-    private var requestReply: GmailReply?
-    func answerRequests(_ reply: GmailReply) { requestReply = reply }
-
     func graph(_ request: GraphRequest) async throws(MailboxFailure) -> GmailReply {
-      if let requestFailure { throw requestFailure }
-      if let requestReply { return requestReply }
       let change: [String: Any]
       switch request {
       case .read(let url):
@@ -481,17 +474,12 @@
       .init(status: 200, body: #"{"value":[{"id":"a","displayName":"A","color":"preset25"}]}"#),
       .init(status: 201, body: category), .init(status: 204, body: ""),
     ])
-    let text = MailboxWorker.BodyText.read("timetable", final: true, opens: true)
-    #expect(await worker.keep(["1": text], unlessForgottenSince: worker.textsForgotten))
     await #expect(throws: GraphCategory.Failure.permissionDenied) {
       try await worker.categories(in: inbox)
     }
-    // Only the categories were refused.
-    #expect(!worker.texts.isEmpty)
     await #expect(throws: MailboxFailure.authorizationRequired) {
       try await worker.categories(in: inbox)
     }
-    #expect(worker.texts.isEmpty)
     await #expect(throws: MailboxFailure.unavailable) { try await worker.categories(in: inbox) }
     let saved = try await worker.changeCategory(.create(name: "Work", color: "preset7"), in: inbox)
     #expect(saved?.color == "preset7")

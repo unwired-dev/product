@@ -389,6 +389,11 @@ extension MailboxWorker {
         others.removeAll { !bodyIDs.contains($0.message.id) }
         // The bodies of what matches already come last, to learn whether they can be opened.
         let listed = matched.filter { bodyIDs.contains($0.message.id) }
+        // This search reads again what only another one failed to read.
+        var failed = (previous?.failedBodies ?? []).filter {
+          if case .unreadable = savedText($0) { true } else { false }
+        }
+        var retrying = Set(ids).subtracting(failed)
         // What was listed for its text is read again when that text is forgotten, as after another
         // save. A list without it would close its reader.
         let before = Set((previous?.rows ?? []).filter(\.matchedBody).map(\.message.id))
@@ -397,27 +402,34 @@ extension MailboxWorker {
         if bodies == .all && (!coverage.bodyFailure || previous == nil) {
           needed = (others + listed).map(\.message.id)
         }
-        if needed.contains(where: { isUnread($0, retrying: before) }) {
+        if needed.contains(where: { isUnread($0, retrying: retrying) }) {
           read = true
-          try await readAllTexts(needed, retrying: before)
+          failed.formUnion(try await readAllTexts(needed, retrying: retrying))
+          retrying.subtract(failed)
         }
+        result.failedBodies = failed
         var unread = [InboxMessage]()
         for row in others {
           try Task.checkCancellation()
           switch savedText(row.message.id) {
           case nil: unread.append(row.message)
           case .missing: break
-          case .unreadable: coverage.bodyFailure = true
+          case .unreadable:
+            if failed.contains(row.message.id) {
+              coverage.bodyFailure = true
+            } else {
+              unread.append(row.message)
+            }
           case .read(let text, _, _): if query.matches(text: text) { inBodies.append(row) }
           }
         }
-        let unchecked = listed.map(\.message).filter { savedText($0.id) == nil }
+        let unchecked = listed.map(\.message).filter { isUnread($0.id, retrying: retrying) }
         coverage.searchPending = !unread.isEmpty || !unchecked.isEmpty
         result.unreadBodies = [unread, unchecked].flatMap {
           $0.sorted { $0.receivedAt > $1.receivedAt }.map(\.id)
         }
-        for row in listed {
-          if case .unreadable = savedText(row.message.id) { coverage.bodyFailure = true }
+        if listed.contains(where: { failed.contains($0.message.id) }) {
+          coverage.bodyFailure = true
         }
         coverage.savedBodies = bodyIDs.count { hasBody($0, in: bodyIDs) == true }
       }
@@ -459,23 +471,8 @@ extension MailboxWorker {
     let state = Mutex(
       (texts: [String: BodyText](), unread: [String: CachedBody](), forgotten: 0, ended: 0))
 
-    /// Each operation of the mailbox first checks that this device still has access to it, so any of
-    /// them can be the first to find that it has not. A search that can read the bodies again does.
-    func forget(after error: (any Error)?) {
-      guard let failure = error as? MailboxFailure,
-        [.locked, .deviceRevoked, .invalidated, .authorizationRequired].contains(failure)
-      else { return }
-      state.withLock { $0 = ([:], [:], $0.forgotten + 1, $0.ended) }
-    }
-
-    nonisolated(nonsending) func forgettingOnceLocked<Value>(
-      _ work: () async throws -> Value
-    ) async throws -> Value {
-      do { return try await work() } catch {
-        forget(after: error)
-        throw error
-      }
-    }
+    /// A search that can still read the bodies reads them again.
+    func forget() { state.withLock { $0 = ([:], [:], $0.forgotten + 1, $0.ended) } }
   }
 
   /// What a search knows of a saved body, in memory only (ADR 0006).
@@ -545,12 +542,18 @@ extension MailboxWorker {
   /// Reads these bodies until each is known. Another search or a failure can forget some of them
   /// meanwhile, and another save can replace them. A device that locks ends it before a read fails.
   /// Of the bodies in `retrying`, only a read made here tells that one is unreadable.
-  func readAllTexts(_ ids: [String], retrying: Set<String> = []) async throws {
+  /// Returns what it failed to read itself.
+  @discardableResult func readAllTexts(
+    _ ids: [String], retrying: Set<String> = []
+  ) async throws -> Set<String> {
     let ended = textReadsEnded
-    var retrying = retrying
-    while ended == textReadsEnded, ids.contains(where: { isUnread($0, retrying: retrying) }) {
-      retrying.subtract(try await readTexts(ids, retrying: retrying))
+    var failed = Set<String>()
+    while ended == textReadsEnded,
+      ids.contains(where: { isUnread($0, retrying: retrying.subtracting(failed)) })
+    {
+      failed.formUnion(try await readTexts(ids, retrying: retrying.subtracting(failed)))
     }
+    return failed
   }
 
   private func isUnread(_ id: String, retrying: Set<String>) -> Bool {
@@ -699,10 +702,7 @@ extension MailboxWorker {
               guard let store else { throw MailboxFailure.unavailable }
               // An unrequested FETCH could save a UID in two segments of the React Native app, which
               // then corrected one. A copy that left its folder, or else a draft, counts.
-              let rows = try await forgettingTextsOnceLocked {
-                try await pass.page(index, from: store)
-              }
-              for var row in rows {
+              for var row in try await pass.page(index, from: store) {
                 let other = saved[row.id]
                 if other?.left == true { continue }
                 if other?.draft == true { row.draft = true }
@@ -779,10 +779,7 @@ extension MailboxWorker {
               try Task.checkCancellation()
               do {
                 guard let store else { throw MailboxFailure.unavailable }
-                let rows = try await forgettingTextsOnceLocked {
-                  try await segment.read(from: store)
-                }
-                for row in rows { saved[row.id] = row }
+                for row in try await segment.read(from: store) { saved[row.id] = row }
               } catch MailboxFailure.unavailable, is DecodingError {
                 coverage.missed(key)
                 if state.isGraph { coverage.draftsUnknown = true }
@@ -796,10 +793,9 @@ extension MailboxWorker {
               try Task.checkCancellation()
               do {
                 guard let store else { throw MailboxFailure.unavailable }
-                let rows = try await forgettingTextsOnceLocked {
-                  try await history.page(index, from: store, includingNewerChanges: true)
-                }
-                for (row, _) in rows { saved[row.id] = row }
+                for (row, _) in try await history.page(
+                  index, from: store, includingNewerChanges: true)
+                { saved[row.id] = row }
               } catch MailboxFailure.unavailable, is DecodingError {
                 coverage.missed(key)
               }

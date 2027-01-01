@@ -20,8 +20,13 @@ extension CachedBodyStore {
 }
 
 actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync, MailExportSource,
-  RevocationSource
+  RevocationSource, AccessLossSource
 {
+  private let losses = Mutex([@Sendable () -> Void]())
+  nonisolated func onAccessLost(_ observer: @escaping @Sendable () -> Void) {
+    losses.withLock { $0.append(observer) }
+  }
+  nonisolated func loseAccess() { for observer in losses.withLock({ $0 }) { observer() } }
   let removal = AsyncStream.makeStream(of: Void.self)
   @MainActor func revocations() -> AsyncStream<Void> { removal.stream }
   let scope: MailboxScope
@@ -39,8 +44,6 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   private var failures = 0
   private var requestFailure: MailboxFailure?
   func failRequests(_ failure: MailboxFailure?) { requestFailure = failure }
-  private var requestReply: GmailReply?
-  func answerRequests(_ reply: GmailReply) { requestReply = reply }
   private var lost = false
   private var stopped: Int?
   private var history = [Int: [String: Any]]()
@@ -57,7 +60,7 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   private(set) var rawSources = [String: Data]()
   func supplyRaw(_ id: String, _ bytes: Data) { rawSources[id] = bytes }
   private(set) var sourceReads = 0
-  private(set) var sourceFailure: MailboxFailure?
+  private var sourceFailure: MailboxFailure?
   func refuseSource(_ failure: MailboxFailure?) { sourceFailure = failure }
   func readSource(_ id: String) throws -> Data {
     sourceReads += 1
@@ -119,12 +122,7 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   func exportSnapshot() throws -> (address: String, snapshot: MailboxDocument) {
     ("me@example.org", try stored())
   }
-  private var exportFailure: MailboxFailure?
-  func failExports(_ failure: MailboxFailure) { exportFailure = failure }
-  func exportBody(id: String) throws -> String? {
-    if let exportFailure { throw exportFailure }
-    return savedBodies[id]
-  }
+  func exportBody(id: String) -> String? { savedBodies[id] }
   func evictBody(_ id: String) { savedBodies[id] = nil }
   /// Takes the place of text that must not open and could not be replaced.
   func excludeBody(_ id: String) {
@@ -136,7 +134,7 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   func body(id: String, readOnly: Bool) async throws -> String? {
     checkedBodyReads += 1
     deviceChecks += 1
-    guard !locked else { throw MailboxFailure.locked }
+    try requireUnlocked()
     let action = onBody
     onBody = nil
     try await action?()
@@ -156,7 +154,7 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
     if savesWhileListing { BodyWrites.add(in: scope.account) }
     deviceChecks += 1
     bodyLists += 1
-    guard !locked else { throw MailboxFailure.locked }
+    try requireUnlocked()
     guard bodyListFailures == 0 else {
       bodyListFailures -= 1
       throw bodyListFailure
@@ -164,7 +162,7 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
     return Set(ids).intersection(savedBodies.keys)
   }
   func bodies(_ ids: [String]) async throws -> [String?] {
-    guard !locked else { throw MailboxFailure.locked }
+    try requireUnlocked()
     bodyBatches.append(ids)
     let action = onBody
     onBody = nil
@@ -194,22 +192,17 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
     return true
   }
 
-  private var categoryFailure: MailboxFailure?
-  func failNextCategoryCommit(with failure: MailboxFailure = .unavailable) {
-    categoryFailure = failure
-  }
+  private var failCategories = false
+  func failNextCategoryCommit() { failCategories = true }
   private var categoryFile: (revision: Int, document: String?) = (0, nil)
   /// Leaves a mailbox saved before Categories existed.
   func forgetCategories() { categoryFile = (0, nil) }
   // The records every trusted device shares. Without them Private Sync cannot be reached.
   private var sharedCategories: CategoryRecords?
   func share(_ records: CategoryRecords) { sharedCategories = records }
-  private var pullFailure: MailboxFailure?
-  func failPulls(_ failure: MailboxFailure) { pullFailure = failure }
   func pullCategories(_ messages: [String]) async throws -> (
     records: [CollectionRecord], unreadable: [String]
   ) {
-    if let pullFailure { throw pullFailure }
     guard let sharedCategories else { throw MailboxFailure.unavailable }
     return try await sharedCategories.pull(messages)
   }
@@ -220,15 +213,15 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
     return try await sharedCategories.push(content, message: message, over: stored)
   }
   func categories() throws(MailboxFailure) -> (revision: Int, document: String?) {
-    guard !locked else { throw .locked }
+    try requireUnlocked()
     return categoryFile
   }
   func commitCategories(_ document: String, expectedRevision: Int) throws(MailboxFailure) -> Int {
-    guard !locked else { throw .locked }
+    try requireUnlocked()
     guard expectedRevision == categoryFile.revision else { throw .conflict }
-    if let failure = categoryFailure {
-      categoryFailure = nil
-      throw failure
+    if failCategories {
+      failCategories = false
+      throw .unavailable
     }
     categoryFile = (expectedRevision + 1, document)
     return categoryFile.revision
@@ -279,6 +272,12 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
   func advanceDuringPaging(_ count: Int) { advances = count }
   private var locked = false
   func lock(_ value: Bool) { locked = value }
+  // As the vault does, each operation that finds the lock tells of it.
+  private func requireUnlocked() throws(MailboxFailure) {
+    guard locked else { return }
+    loseAccess()
+    throw .locked
+  }
   private var deviceRemoved = false
   func removeDevice() { deviceRemoved = true }
   private var filesLost = false
@@ -332,7 +331,7 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
 
   private func stored() throws(MailboxFailure) -> MailboxDocument {
     // Locked storage says so even to a read that was cancelled meanwhile.
-    guard !locked else { throw .locked }
+    try requireUnlocked()
     if Task.isCancelled { throw .cancelled }
     mailboxReads += 1
     guard !deviceRemoved else { throw .deviceRevoked }
@@ -468,7 +467,6 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore, CategorySync,
 
   func request(_ request: GmailRequest) async throws(MailboxFailure) -> GmailReply {
     if let requestFailure { throw requestFailure }
-    if let requestReply { return requestReply }
     func json(_ data: [String: Any]) -> GmailReply {
       // The fixtures hold only JSON values.
       // swiftlint:disable:next force_try

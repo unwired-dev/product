@@ -769,7 +769,7 @@ extension PrivateInboxTests {
 
   enum Finder: CaseIterable {
     case thePull, theAnswerToThePull, theAnswerDuringASignIn, aReadDuringThePull
-    case aReadThePullWaitsFor
+    case aPullDuringTheRead
   }
   enum Purge: CaseIterable {
     case isLockedOut, failsBeforeAccessEnds, failsAfterAccessEnds, succeeds
@@ -822,7 +822,7 @@ extension PrivateInboxTests {
       await #expect(throws: (any Error).self) { _ = try await mailbox.read() }
     }
     var pull: Task<Void, any Error>?
-    // Runs until the pull waits, for the server or for a read that holds the gate.
+    // Runs until the pull waits.
     func startPull() {
       pull = Task.immediate { _ = try await mailbox.pullCategories(["42"]) }
     }
@@ -857,10 +857,11 @@ extension PrivateInboxTests {
         await read()
       }
       startPull()
-    case .aReadThePullWaitsFor:
+    case .aPullDuringTheRead:
+      // The read holds no gate while the server answers, so the pull asks it too.
       backend.duringRevocationCheck = {
+        backend.duringRevocationCheck = lockDevice
         startPull()
-        lockDevice()
       }
       await read()
     }

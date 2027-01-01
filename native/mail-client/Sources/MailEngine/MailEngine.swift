@@ -289,7 +289,7 @@ extension MailboxWorker {
       try await !bodyAccess(row, in: inbox).cacheOnly
     {
       let id = try imapID(row, in: inbox)
-      let source = try await source(from: store)
+      let source = try await store.source()
       let result = try await BodyReads.shared.load(scope) {
         let mime = try await MessageReader.read(id, from: source)
         let listed = (try? mime.attachments()) != nil
@@ -315,10 +315,8 @@ extension MailboxWorker {
   }
 
   func cachedBody(_ id: String, readOnly: Bool = false) async throws -> CachedBody? {
-    let body = try await forgettingTextsOnceLocked {
-      try await reads.body(.cache(id, readOnly: readOnly), scope: scope) { [mailbox] in
-        try await CachedBody.read(mailbox, id: id, readOnly: readOnly)
-      }
+    let body = try await reads.body(.cache(id, readOnly: readOnly), scope: scope) { [mailbox] in
+      try await CachedBody.read(mailbox, id: id, readOnly: readOnly)
     }
     if body == nil {
       // The read removes a body that is damaged, and a search that has read it, or is still reading
@@ -355,9 +353,7 @@ extension MailboxWorker {
     -> Value?
   {
     do {
-      return try await forgettingTextsOnceLocked {
-        try await BodyReads.shared.load(scope, operation: read)
-      }
+      return try await BodyReads.shared.load(scope, operation: read)
     } catch let error as MailboxFailure where error != .unavailable {
       throw error
     } catch is CancellationError {
@@ -469,8 +465,7 @@ extension MailboxWorker {
       }
       do {
         let mime = try await BodyReads.shared.load(scope) {
-          try await MIMEMessage(
-            bytes: self.savedTexts.forgettingOnceLocked { try await source.source(id: id) })
+          try await MIMEMessage(bytes: source.source(id: id))
         }
         let files = try mime.attachments(), calendar = try? mime.calendar()
         var images: CachedBody.Images? =
@@ -492,9 +487,7 @@ extension MailboxWorker {
             version: cached.version, id: id, text: cached.text, html: cached.html,
             excluded: cached.excluded, images: images ?? cached.images,
             attachments: files, calendar: calendar, headers: mime.headers)
-          try await forgettingTextsOnceLocked {
-            _ = try await admission.save(enriched, in: store)
-          }
+          try await admission.save(enriched, in: store)
           _ = try await bodyAccess(row, in: inbox)
         }
         return (body, files, nil, calendar, mime.headers)
@@ -563,10 +556,8 @@ extension MailboxWorker {
             var admission = access.admission
             do {
               while let current = admission,
-                try await !self.savedTexts.forgettingOnceLocked({
-                  try await current.save(
-                    body, whole: whole, files: received.0.hasAttachments, in: store)
-                })
+                try await !current.save(
+                  body, whole: whole, files: received.0.hasAttachments, in: store)
               { admission = try await self.bodyAccess(row, in: inbox).admission }
             } catch MailboxFailure.unavailable {}  // The text opens even if it cannot be saved.
           }
@@ -635,7 +626,7 @@ extension MailboxWorker {
       try await !bodyAccess(row, in: inbox).cacheOnly
     {
       let id = try imapID(row, in: inbox)
-      let source = try await source(from: store)
+      let source = try await store.source()
       return try await BodyReads.shared.load(scope) {
         try await MessageReader.open(
           id, from: source, context: context, keeping: text, transfer: transfer
@@ -663,19 +654,18 @@ extension MailboxWorker {
 
   func downloads(for row: Row, in inbox: Inbox) -> MessageReader.Downloads? {
     if let graph {
-      return .init(store: checked(graph.transport)) {
+      return .init(store: graph.transport) {
         try await graph.download($0, message: row.message.id)
       }
     } else if imap == nil, mailbox is any GmailTransport,
       let store = mailbox as? any AttachmentStore
     {
-      return .init(store: checked(store)) { descriptor in
+      return .init(store: store) { descriptor in
         try await self.downloadGmail(descriptor, row: row, in: inbox)
       }
     } else if imap == nil, let source = mailbox as? any GmailSource {
-      return .init(store: checked(source)) { [savedTexts] descriptor in
-        let mime = try await MIMEMessage(
-          bytes: savedTexts.forgettingOnceLocked { try await source.source(id: row.message.id) })
+      return .init(store: source) { descriptor in
+        let mime = try await MIMEMessage(bytes: source.source(id: row.message.id))
         return try mime.download(descriptor)
       }
     }

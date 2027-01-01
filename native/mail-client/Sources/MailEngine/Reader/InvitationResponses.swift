@@ -168,7 +168,7 @@ extension OutboxProcessor {
     _ event: Invitation, in context: MessageReader.Context, from sender: DeliveryMailbox
   ) async throws -> InvitationStatus {
     guard event.invites(sender.address) else { return .unavailable }
-    let (_, records) = try await context.worker.invitationHistory()
+    let (_, records) = try await context.worker.mailbox.invitationHistory()
     let message = context.row.message.id
     let latest = records.filter { $0.matches(event, in: message) }.max { $0.sequence < $1.sequence }
     if let latest, latest.sequence > event.sequence { return .older(latest) }
@@ -237,7 +237,7 @@ extension OutboxProcessor {
     case .unavailable, .receiveOnly, .older, .unknownElsewhere: return status
     case .pending(let entry) where entry.state != .failed: return status
     case .pending(let failed):
-      let (_, history) = try await context.worker.invitationHistory()
+      let (_, history) = try await context.worker.mailbox.invitationHistory()
       if let confirmed = history.first(where: {
         $0.matches(event, in: context.row.message.id) && $0.sequence == event.sequence
           && $0.at != nil && $0.choice == choice

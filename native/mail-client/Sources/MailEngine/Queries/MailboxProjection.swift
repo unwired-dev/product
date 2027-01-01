@@ -175,6 +175,8 @@ public struct MailboxProjection: Sendable {
   var unreadBodies: [String]?
   /// The count of `BodyWrites` when a search asked which bodies are saved.
   var bodyWrites: Int?
+  /// The saved bodies that this search itself failed to read.
+  var failedBodies = Set<String>()
   var scan: SavedScan?
   // Sidebars count these mailboxes, and the Mac keeps their recovery available, without widening
   // the list or sync counts.

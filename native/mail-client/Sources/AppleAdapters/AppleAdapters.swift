@@ -17,6 +17,7 @@ import PrivateInbox
 
 public struct AppleMailbox: GmailHistoryStore, GmailTransport, GraphTransport {
   private let access: GmailMailboxAccess
+  private let losses: AccessLosses
   /// Without a Profile while the connection is quarantined.
   public let scope: MailboxScope
   public let assignment: String
@@ -29,6 +30,7 @@ public struct AppleMailbox: GmailHistoryStore, GmailTransport, GraphTransport {
       throw .unavailable
     }
     self.access = access
+    losses = access.losses
     assignment = access.assignment
     isMicrosoft = access.isMicrosoft
     isIMAP = access.isIMAP
@@ -153,6 +155,10 @@ func failure(_ error: any Error) -> MailboxFailure {
   case is CancellationError: .cancelled
   default: .unavailable
   }
+}
+
+extension AppleMailbox: AccessLossSource {
+  public func onAccessLost(_ observer: @escaping @Sendable () -> Void) { losses.observe(observer) }
 }
 
 extension AppleMailbox: RevocationSource {

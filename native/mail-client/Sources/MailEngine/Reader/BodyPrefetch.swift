@@ -63,7 +63,6 @@ extension MailboxWorker {
       if prefetched.isMultiple(of: 20) { publishPreviews() }
       return true
     } catch {
-      savedTexts.forget(after: error)
       let failure = error as? MailboxFailure
       if case .gmailLimit = failure { waits.limited(scope, .bodies) }
       try Task.checkCancellation()

@@ -274,7 +274,6 @@ extension MailboxWorker {
       if bodies == bodySaves { awaitingBody.formUnion(waiting.union(open)) }
       try await pushCategories(over: shared, in: store)
     } catch MailboxFailure.deviceRevoked {
-      savedTexts.forget(after: MailboxFailure.deviceRevoked)
       await SearchCoordinator.revokeWindows(of: scope.account)
     } catch { report(categories: error) }
   }
@@ -311,9 +310,7 @@ extension MailboxWorker {
       try Task.checkCancellation()
       let page = Array(ids[start..<min(start + 100, ids.count)])
       let pull: (records: [CollectionRecord], unreadable: [String])
-      do {
-        pull = try await forgettingTextsOnceLocked { try await sync.pullCategories(page) }
-      } catch MailboxFailure.deviceRevoked {
+      do { pull = try await sync.pullCategories(page) } catch MailboxFailure.deviceRevoked {
         throw MailboxFailure.deviceRevoked
       } catch { break }
       shared.unreadable.formUnion(pull.unreadable)
@@ -376,10 +373,8 @@ extension MailboxWorker {
         let content = try? JSONEncoder().encode(SharedAssignment(assignment))
       else { break }
       do {
-        let stored = try await forgettingTextsOnceLocked {
-          try await sync.pushCategories(
-            String(decoding: content, as: UTF8.self), message: id, over: shared.records[id])
-        }
+        let stored = try await sync.pushCategories(
+          String(decoding: content, as: UTF8.self), message: id, over: shared.records[id])
         if stored { sent[id] = assignment }
       } catch MailboxFailure.deviceRevoked {
         throw MailboxFailure.deviceRevoked
@@ -415,11 +410,7 @@ extension MailboxWorker {
         for (index, segment) in pass.segments.enumerated()
         where !read.contains(segment.name) && segment.newest.map({ $0 >= since }) != false {
           try Task.checkCancellation()
-          guard let store,
-            let rows = try? await forgettingTextsOnceLocked({
-              try await pass.page(index, from: store)
-            })
-          else { continue }
+          guard let store, let rows = try? await pass.page(index, from: store) else { continue }
           add(rows.received(since: since), from: segment.name)
         }
       }
@@ -438,9 +429,7 @@ extension MailboxWorker {
       for segment in (history.previous?.segments ?? []) + history.current.segments
       where !read.contains(segment.name) {
         try Task.checkCancellation()
-        guard let store,
-          let rows = try? await forgettingTextsOnceLocked({ try await segment.read(from: store) })
-        else { continue }
+        guard let store, let rows = try? await segment.read(from: store) else { continue }
         add(rows.received(since: since).filter { changes[$0.id] == nil }, from: segment.name)
       }
     }
@@ -537,11 +526,9 @@ extension MailboxWorker {
   {
     try validate(row, in: inbox)
     guard let store = mailbox as? any CategoryStore else { throw MailboxFailure.unavailable }
-    try await forgettingTextsOnceLocked {
-      try await updateAssignments(in: store) {
-        $0.correct(
-          row.message.id, row.assignment, to: categories, messageID: row.imap?.messageID)
-      }
+    try await updateAssignments(in: store) {
+      $0.correct(
+        row.message.id, row.assignment, to: categories, messageID: row.imap?.messageID)
     }
     republish()
     categorizeSoon()
@@ -549,7 +536,6 @@ extension MailboxWorker {
 
   private func report(categories error: any Error) {
     guard !(error is CancellationError), error as? MailboxFailure != .cancelled else { return }
-    savedTexts.forget(after: error)
     categoryFailure = error as? MailboxFailure ?? .unavailable
   }
 

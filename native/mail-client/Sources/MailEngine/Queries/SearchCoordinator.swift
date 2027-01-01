@@ -28,7 +28,8 @@ public actor SearchCoordinator {
     case subscribe(Source)
     case rescan(MailboxScope)
     // A search can list what it finds in the saved bodies it has read. It can still read `more`.
-    case bodies(MailboxScope, more: Bool)
+    // Those that `failed` it does not read again.
+    case bodies(MailboxScope, more: Bool, failed: Set<String> = [])
     // A server answered before the search first listed saved mail.
     case listed
     case settled(UUID, [MailboxScope: Int])
@@ -181,9 +182,8 @@ public actor SearchCoordinator {
   package func withdraw(_ scope: MailboxScope, after failure: MailboxFailure) async {
     if failure == .deviceRevoked {
       _ = await revoke()
-    } else {
-      sources[scope]?.worker.savedTexts.forget(after: MailboxFailure.locked)
-      if !closed { observer?.yield(.locked(scope)) }
+    } else if !closed {
+      observer?.yield(.locked(scope))
     }
   }
 
@@ -602,8 +602,6 @@ public actor SearchCoordinator {
     } catch MailboxFailure.deviceRevoked {
       throw await revoke()
     } catch MailboxFailure.locked {
-      // Another window can still read bodies, and finds out for itself whether it may.
-      source.worker.savedTexts.forget(after: MailboxFailure.locked)
       // The lock concerns the whole window, also when nobody waits for this message any more.
       if request == token, !closed { observer?.yield(.locked(row.id.thread.scope)) }
       try check(token)
@@ -1238,7 +1236,8 @@ extension SearchCoordinator {
             }
           }
           continue
-        case .bodies(let scope, let more):
+        case .bodies(let scope, let more, let failed):
+          parts[scope]?.failedBodies.formUnion(failed)
           if !more {
             readingBodies.remove(scope)
             if let answer = answers[scope],
@@ -1532,8 +1531,9 @@ extension SearchCoordinator {
           readingBodies.insert(status.scope)
           group.addTask {
             let ids = part.unreadBodies ?? []
+            let failed: Set<String>
             do {
-              try await worker.readTexts(ids, for: filter) {
+              failed = try await worker.readTexts(ids, retrying: Set(ids), for: filter) {
                 sink.yield(.bodies(status.scope, more: true))
               }
             } catch MailboxFailure.deviceRevoked {
@@ -1546,8 +1546,9 @@ extension SearchCoordinator {
             } catch {
               try Task.checkCancellation()
               await worker.skipTexts(ids)
+              failed = Set(ids)
             }
-            sink.yield(.bodies(status.scope, more: false))
+            sink.yield(.bodies(status.scope, more: false, failed: failed))
           }
         }
       }

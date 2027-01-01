@@ -231,7 +231,7 @@ public actor MailboxWorker {
         throw MailboxFailure.invalidated
       }
       try checkGmailLimit()
-      let admitted = AdmittedGmail(base: transport, waits: waits, now: now, texts: savedTexts)
+      let admitted = AdmittedGmail(base: transport, waits: waits, now: now)
       return GmailReader(transport: admitted, reads: reads)
     }
   }
@@ -367,10 +367,8 @@ public actor MailboxWorker {
   private(set) var refreshing = false
   /// Whether a runtime has asked this mailbox for changes.
   private(set) var asked = false
-  private var syncFailure: MailboxFailure? { didSet { savedTexts.forget(after: syncFailure) } }
-  private var backfillFailure: MailboxFailure? {
-    didSet { savedTexts.forget(after: backfillFailure) }
-  }
+  private var syncFailure: MailboxFailure?
+  private var backfillFailure: MailboxFailure?
   private let arrived: @Sendable ([InboxMessage]) async -> Void
 
   public init(
@@ -384,12 +382,12 @@ public actor MailboxWorker {
     self.quarantined = quarantined
     self.readsOpenedViews = readsOpenedViews
     if let transport = mailbox as? any GraphTransport, transport.isMicrosoft {
-      graph = GraphReader(transport: transport, reads: reads, texts: savedTexts)
+      graph = GraphReader(transport: transport, reads: reads)
     } else {
       graph = nil
     }
     if let transport = mailbox as? any IMAPTransport, transport.isIMAP {
-      imap = IMAPReader(transport: transport, texts: savedTexts)
+      imap = IMAPReader(transport: transport)
     } else {
       imap = nil
     }
@@ -401,6 +399,8 @@ public actor MailboxWorker {
     owner = MailboxOwner(scope, profile: profile)
     self.now = now
     self.arrived = arrived
+    // Any operation on the connection can be the first to find that this device has no access.
+    (mailbox as? any AccessLossSource)?.onAccessLost { [savedTexts] in savedTexts.forget() }
     if takesCopies && transferPeer { TransferPeers.shared.add(self) }
   }
 
@@ -614,11 +614,6 @@ public actor MailboxWorker {
     savedTexts.state.withLock { $0 = ([:], [:], $0.forgotten + 1, $0.ended + 1) }
   }
 
-  /// For work on the saved mailbox whose failure is not recorded elsewhere.
-  func forgettingTextsOnceLocked<Value>(_ work: () async throws -> Value) async throws -> Value {
-    try await savedTexts.forgettingOnceLocked(work)
-  }
-
   /// Of these messages, the cache holds only the bodies in `saved`. A read that is still running
   /// does not bring back another.
   func keepTexts(of saved: Set<String>, among ids: [String]) {
@@ -773,9 +768,7 @@ public actor MailboxWorker {
     }
     for _ in 0...2 {
       let start = latest.publication
-      let document = try await forgettingTextsOnceLocked {
-        try await locally ? mailbox.readLocally() : mailbox.read()
-      }
+      let document = try await locally ? mailbox.readLocally() : mailbox.read()
       guard document.revision.scope == scope else { throw MailboxFailure.invalidated }
       guard document.revision.number >= latest.revision else { throw MailboxFailure.conflict }
       // Availability can change without a commit. Recheck a read overtaken by reconnect.
@@ -827,7 +820,7 @@ public actor MailboxWorker {
   ) async throws -> Value {
     commits += 1
     defer { endCommit() }
-    let value = try await forgettingTextsOnceLocked(save)
+    let value = try await save()
     _ = await savedInbox()
     return value
   }
@@ -913,14 +906,10 @@ public actor MailboxWorker {
       else {
         throw MailboxFailure.unavailable
       }
-      revision = try await forgettingTextsOnceLocked {
-        try await store.commit(
-          document: text, expectedRevision: base.revision, segments: files, keep: names)
-      }
+      revision = try await store.commit(
+        document: text, expectedRevision: base.revision, segments: files, keep: names)
     } else {
-      revision = try await forgettingTextsOnceLocked {
-        try await mailbox.commit(document: text, expectedRevision: base.revision)
-      }
+      revision = try await mailbox.commit(document: text, expectedRevision: base.revision)
     }
     guard revision.scope == scope else { throw MailboxFailure.invalidated }
     previews = previews.filter { adopted[$0.key] != $0.value }
@@ -955,10 +944,7 @@ public actor MailboxWorker {
         let result = try change(&state)
         var files: [String: String]?
         if let settling, let store = mailbox as? any GmailHistoryStore {
-          do { files = try await state.imap?.settleHistory(settling, store: store) } catch {
-            savedTexts.forget(after: error)
-            throw error
-          }
+          files = try await state.imap?.settleHistory(settling, store: store)
         }
         try await commit(
           state, over: base, files: files, rejection: rejection(), absent: settling?.absent == true)
@@ -1066,10 +1052,7 @@ public actor MailboxWorker {
     // saved one that lists fewer files.
     let stored =
       body.interruption == nil
-      ? nil
-      : try await forgettingTextsOnceLocked {
-        try await CachedBody.read(mailbox, id: message.id, readOnly: true)
-      }
+      ? nil : try await CachedBody.read(mailbox, id: message.id, readOnly: true)
     var copy = body
     if let earlier = stored ?? saved {
       // A read with incomplete resources keeps those of an earlier copy.
@@ -1105,7 +1088,7 @@ public actor MailboxWorker {
     if let store = mailbox as? any WritableBodyStore,
       let current = admission(for: message, in: state, revision: base.revision)
     {
-      try await forgettingTextsOnceLocked { _ = try await current.save(copy, in: store) }
+      try await current.save(copy, in: store)
       guard !latest.cacheOnly else { throw MailboxFailure.invalidated }
     }
     return body
@@ -1997,14 +1980,6 @@ public actor MailboxWorker {
     guard windows[inbox.id] != nil, let store = mailbox as? any GmailHistoryStore else {
       throw MailboxFailure.invalidated
     }
-    return try await forgettingTextsOnceLocked {
-      try await page(index, from: store, in: inbox, folder: folder)
-    }
-  }
-
-  private func page(
-    _ index: Int, from store: any GmailHistoryStore, in inbox: Inbox, folder: String
-  ) async throws -> [Row] {
     let (base, state) = try await read(displayOnly: true)
     if let current = state.imap {
       guard let history = current.pass(folder) else { return [] }
@@ -2649,7 +2624,7 @@ extension MailboxWorker {
   {
     try Task.checkCancellation()
     guard windows[inbox.id] != nil else { throw MailboxFailure.invalidated }
-    return try await graph.send(request)
+    return try await graph.transport.graph(request)
   }
 
   public func categories(in inbox: Inbox) async throws -> [GraphCategory] {

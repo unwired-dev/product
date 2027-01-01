@@ -6,7 +6,6 @@ import MailDomain
 struct GraphReader: Sendable {
   let transport: any GraphTransport
   let reads: ReadScheduler
-  let texts: MailboxWorker.SavedTexts
 
   static let root = "https://graph.microsoft.com/v1.0/me/"
   static let roles = [
@@ -59,21 +58,11 @@ struct GraphReader: Sendable {
     else { throw MailboxFailure.unavailable }
   }
 
-  func send(_ operation: GraphRequest) async throws -> GmailReply {
-    let reply = try await texts.forgettingOnceLocked { try await transport.graph(operation) }
-    if reply.status == 401 { texts.forget(after: MailboxFailure.authorizationRequired) }
-    return reply
-  }
-
   func request(_ operation: GraphRequest) async throws -> GmailReply {
     try Task.checkCancellation()
-    let reply = try await reads.metadata { try await send(operation) }
+    let reply = try await reads.metadata { try await transport.graph(operation) }
     try Task.checkCancellation()
-    if reply.status == 401 || reply.status == 403 {
-      let failure = MailboxFailure.authorizationRequired
-      texts.forget(after: failure)
-      throw failure
-    }
+    if reply.status == 401 || reply.status == 403 { throw MailboxFailure.authorizationRequired }
     return reply
   }
 

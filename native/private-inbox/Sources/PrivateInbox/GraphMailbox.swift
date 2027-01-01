@@ -463,7 +463,7 @@ extension RegistrationStore {
       // The connection changed while its old credential renewed.
       throw PrivateInboxError.mailboxInvalidated
     } catch RegistrationError.gmailUnavailable {
-      throw RegistrationError.gmailUnavailable
+      throw refused(id)
     } catch {
       throw RegistrationError.unavailable
     }
@@ -513,6 +513,11 @@ extension RegistrationStore {
     } catch is GmailRequestInterrupted {
       throw RegistrationError.unavailable
     }
+    // A 403 for anything but mail, such as the categories or an import, refuses only that.
+    let mail =
+      url.path.range(
+        of: #"^/v1\.0/me/(mail[Ff]olders|messages)\b"#, options: .regularExpression) != nil
+    if status == 401 || (status == 403 && mail) { loseAccess(to: id) }
     guard sending || current() else { throw PrivateInboxError.mailboxInvalidated }
     if raw { return ["status": status, "data": data] }
     return ["status": status, "body": String(decoding: data, as: UTF8.self)]

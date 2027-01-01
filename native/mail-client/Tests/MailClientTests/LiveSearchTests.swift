@@ -1915,9 +1915,63 @@ private final class TypingPause: Sendable {
     #expect(try await listing.value.rows.map(\.id.message) == ["1"])
   }
 
+  // A new search has listed nothing yet, and another one fails to read the match first.
+  @Test func aFailedReadInAnotherWindowHidesNoMatchOfANewSearch() async throws {
+    let (gmail, worker, _) = try await listedMatch()
+    let inbox = try await worker.open(profile: "personal")
+    func list(_ bodies: MailboxWorker.BodySearch, after previous: MailboxProjection?) async throws
+      -> MailboxProjection
+    {
+      try await worker.saved(
+        .inboxes, in: inbox, query: SavedQuery("timetable"), pins: [], previous: previous,
+        bodies: bodies)
+    }
+    func failRead() async {
+      await gmail.beforeBody {
+        await gmail.beforeBody { throw MailboxFailure.unavailable }
+        throw MailboxFailure.unavailable
+      }
+    }
+    let first = try await list(.none, after: nil)
+    await failRead()
+    #expect(try await worker.readTexts(["1"]) == ["1"])
+    let next = try await list(.known, after: first)
+    #expect(next.unreadBodies == ["1"] && next.coverage.first?.searchPending == true)
+    #expect(next.coverage.first?.bodyFailure == false)
+    // It tries once itself.
+    await failRead()
+    let failed = try await list(.all, after: next)
+    #expect(failed.rows.isEmpty && failed.coverage.first?.bodyFailure == true)
+    let reads = await gmail.bodyBatches.count
+    #expect(try await list(.all, after: failed).unreadBodies == [])
+    #expect(await gmail.bodyBatches.count == reads)
+  }
+
+  // The other read fails while the new search waits for its turn.
+  @Test func aFailedReadAheadOfANewSearchHidesNoMatch() async throws {
+    let (gmail, worker, _) = try await listedMatch()
+    await gmail.find([])
+    let batch = Gate()
+    defer { batch.open() }
+    await gmail.beforeBody {
+      try? await batch.hold()
+      await gmail.beforeBody { throw MailboxFailure.unavailable }
+      throw MailboxFailure.unavailable
+    }
+    let other = Task { try await worker.readTexts(["1"]) }
+    await batch.entered()
+    let model = InboxModel(workers: [worker])
+    let observing = Task { await model.observe(profile: "personal", query: "timetable") }
+    defer { observing.cancel() }
+    try await waitUntil { worker.textReads.waiting == 1 }
+    batch.open()
+    #expect(try await other.value == ["1"])
+    try await waitUntil { model.snapshot?.rows.map(\.id.message) == ["1"] }
+    #expect(model.snapshot?.coverage.first?.bodyFailure == false)
+  }
+
   // The mailbox can be read again before the list learns of it.
-  @Test(arguments: [false, true])
-  func aReaderThatFindsTheMailboxLockedKeepsAMatchListedElsewhere(withdrawn: Bool) async throws {
+  @Test func aReaderThatFindsTheMailboxLockedKeepsAMatchListedElsewhere() async throws {
     let (gmail, worker, list) = try await listedMatch()
     let first = try await list(nil)
     let window = try SearchCoordinator(
@@ -1930,11 +1984,7 @@ private final class TypingPause: Sendable {
     let listing = Task { try await list(first) }
     await batch.entered()
     await gmail.lock(true)
-    if withdrawn {
-      await window.withdraw(worker.scope, after: .locked)
-    } else {
-      await #expect(throws: MailboxFailure.locked) { try await window.reader(row.id) }
-    }
+    await #expect(throws: MailboxFailure.locked) { try await window.reader(row.id) }
     await gmail.lock(false)
     batch.open()
     #expect(try await listing.value.rows.map(\.id.message) == ["1"])
@@ -1958,90 +2008,20 @@ private final class TypingPause: Sendable {
     )
   }
 
-  private struct NoDisk: MailExportDestination {
-    let format = MailExportFormat.eml
-    func beginMailbox(_ number: Int) -> String { "" }
-    func write(_ bytes: Data, as file: MailExportFile) {}
-  }
-
-  enum Operation: CaseIterable {
-    case list, search, imapSearch, imapBody, readAhead, category, pull, push, file, response, export
-  }
-  // Any of them can be the first to find it. The mailbox may be readable again before another looks.
-  @Test(
-    arguments: Operation.allCases,
-    [MailboxFailure.locked, .invalidated, .authorizationRequired, .deviceRevoked])
-  func anOperationThatFindsNoAccessForgetsTheTexts(
-    operation: Operation, failure: MailboxFailure
-  ) async throws {
-    let gmail = Gmail(count: 2, account: UUID().uuidString)
-    let imap = IMAPFixture()
-    let worker =
-      switch operation {
-      case .imapSearch: MailboxWorker(mailbox: imap, profile: "personal")
-      case .imapBody:
-        MailboxWorker(mailbox: ICloudSource(imap, firstFailure: failure), profile: "personal")
-      default: await gmail.worker()
-      }
-    try await worker.refresh(allowBackfill: { false })
-    let inbox = try await worker.open(profile: "personal")
-    let row = try #require(try await snapshot(inbox).rows.first)
-    let text = MailboxWorker.BodyText.read("timetable", final: true, opens: true)
-    #expect(await worker.keep(["1": text], unlessForgottenSince: worker.textsForgotten))
-    switch operation {
-    case .list:
-      await gmail.beforeRead { () throws(MailboxFailure) in throw failure }
-      _ = try? await worker.saved(.inboxes, in: inbox, query: nil, pins: [])
-    case .search:
-      await gmail.failSearch(failure)
-      _ = try? await worker.find("timetable", in: inbox)
-    case .imapSearch:
-      await imap.beforeRequest { _ in throw failure }
-      _ = try? await worker.find("timetable", in: inbox)
-    case .imapBody: _ = try? await worker.text(row, in: inbox)
-    case .readAhead:
-      await gmail.failExports(failure)
-      _ = try? await worker.prefetchStep()
-    case .category:
-      await gmail.failNextCategoryCommit(with: failure)
-      _ = try? await worker.correct(row, to: [.promotions], in: inbox)
-    case .pull:
-      await gmail.failPulls(failure)
-      await worker.categorize()
-    case .push:
-      let records = CategoryRecords()
-      await gmail.share(records)
-      await records.beforeNextPush { throw failure }
-      try await worker.correct(row, to: [.promotions], in: inbox)
-      try await waitUntil { worker.texts.isEmpty }
-    case .file:
-      await gmail.refuseSource(failure)
-      let files = try #require(await worker.downloads(for: row, in: inbox)).store
-      _ = try? await files.save(name: "a.pdf", bytes: Data(), message: "1", protecting: [])
-    case .response: try? await worker.publishing { throw failure }
-    case .export:
-      await gmail.failExports(failure)
-      let folders = try await CachedMailExport.mailboxes(in: [worker])
-      _ = try? await CachedMailExport.write(
-        account: worker.scope.account, workers: [worker], selected: Set(folders.map(\.id)),
-        to: NoDisk())
-    }
-    #expect(worker.texts.isEmpty)
-  }
-
-  // Gmail refuses access with a reply, and its usage limit with the same status.
-  @Test(arguments: [(401, ""), (403, ""), (403, "rateLimitExceeded")])
-  func aGmailReplyThatRefusesAccessForgetsTheTexts(status: Int, reason: String) async throws {
+  // Any operation of the mailbox can find it, also one that this worker did not ask for.
+  @Test func aMailboxThatLosesAccessForgetsTheTexts() async throws {
     let gmail = Gmail(count: 2, account: UUID().uuidString)
     let worker = await gmail.worker()
-    try await worker.refresh(allowBackfill: { false })
-    let inbox = try await worker.open(profile: "personal")
     let text = MailboxWorker.BodyText.read("timetable", final: true, opens: true)
-    #expect(await worker.keep(["1": text], unlessForgottenSince: worker.textsForgotten))
-    await gmail.answerRequests(
-      .init(status: status, body: #"{"error":{"errors":[{"reason":"\#(reason)"}]}}"#))
-    await #expect(throws: MailboxFailure.self) { try await worker.find("timetable", in: inbox) }
-    #expect(worker.texts.isEmpty == reason.isEmpty)
+    let body = CachedBody(version: 2, id: "2", text: "Lisbon", html: nil, excluded: nil)
+    let before = worker.textsForgotten
+    #expect(await worker.keep(["1": text], unlessForgottenSince: before))
+    await worker.hold(["2": body], unlessForgottenSince: before)
+    gmail.loseAccess()
+    #expect(worker.texts.isEmpty)
+    #expect(await worker.takeBody("2") == nil)
+    // Nor does a read that began before keep its text.
+    #expect(await !worker.keep(["1": text], unlessForgottenSince: before))
   }
 
   // Bodies read ahead are announced together at the end, and a failed save is not announced, but
@@ -2813,26 +2793,6 @@ private final class TypingPause: Sendable {
         }
       }
       try await waitUntil { retried }
-    }
-
-    @Test(arguments: [nil, 401, 403])
-    func aMicrosoftSearchThatFindsNoAccessForgetsTheTexts(status: Int?) async throws {
-      let store = try Outlook()
-      defer { Task { await store.close() } }
-      let worker = MailboxWorker(mailbox: store, profile: "personal")
-      try await worker.refresh(allowBackfill: { false })
-      let inbox = try await worker.open(profile: "personal")
-      let text = MailboxWorker.BodyText.read("timetable", final: true, opens: true)
-      #expect(await worker.keep(["1": text], unlessForgottenSince: worker.textsForgotten))
-      if let status {
-        await store.answerRequests(.init(status: status, body: ""))
-      } else {
-        await store.failRequests(.locked)
-      }
-      await #expect(throws: status == nil ? MailboxFailure.locked : .authorizationRequired) {
-        try await worker.find("timetable", in: inbox)
-      }
-      #expect(worker.texts.isEmpty)
     }
 
     // A window that shows the folder, or its history, finds it gone. Neither names its mail.

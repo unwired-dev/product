@@ -289,7 +289,7 @@ extension Gmail: GmailSource {
   func save(name: String, bytes: Data, message: String, protecting: Set<String>)
     throws(MailboxFailure) -> String
   {
-    throw sourceFailure ?? .unavailable
+    throw .unavailable
   }
   func discard(_ file: String) {}
 }

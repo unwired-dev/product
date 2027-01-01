@@ -5,12 +5,17 @@ import Synchronization
 @MainActor public final class RegistrationOperationGate {
   private var active = false
   private(set) var waiting: [CheckedContinuation<Void, Never>] = []
+  // Hears of each failed operation.
+  var failed: ((any Error) -> Void)?
   public init() {}
 
   public func perform<Value>(_ operation: () async throws -> Value) async rethrows -> Value {
     await acquire()
     defer { release() }
-    return try await operation()
+    do { return try await operation() } catch {
+      failed?(error)
+      throw error
+    }
   }
 
   // Inside `perform`: hands custody to the next operation while `work` waits, as for a provider's
@@ -179,7 +184,7 @@ extension RegistrationStore {
     guard let saved = try load(), saved.accountRemoval == nil,
       let connection = saved.connection(id),
       connection.authorizationNeeded != true
-    else { throw RegistrationError.gmailUnavailable }
+    else { throw refused(id) }
     return (connection.credential, connection.receipt)
   }
 
@@ -188,6 +193,7 @@ extension RegistrationStore {
     mailboxGenerations[id] = UUID()
     verifiedMailboxes.remove(id)
     cacheOnlyMailboxes.remove(id)
+    loseAccess(to: id)
     try await removeMailboxCache(id)
   }
 
@@ -458,14 +464,14 @@ extension RegistrationStore {
       // The connection changed while its old credential renewed.
       throw PrivateInboxError.mailboxInvalidated
     } catch is RegistrationError {
-      throw RegistrationError.gmailUnavailable
+      throw refused(id)
     } catch  where (error as NSError).domain == "org.openid.appauth.oauth_token" {
-      throw RegistrationError.gmailUnavailable
+      throw refused(id)
     } catch {
       throw RegistrationError.unavailable
     }
     try Task.checkCancellation()
-    guard identity.subject == mailbox.subject else { throw RegistrationError.gmailUnavailable }
+    guard identity.subject == mailbox.subject else { throw refused(id) }
     guard current(), sending || permitted() else { throw PrivateInboxError.mailboxInvalidated }
     // Keep a renewed access token unless the connection changed while it was renewed.
     if identity.credential != credential, var latest = try load(),
@@ -512,6 +518,9 @@ extension RegistrationStore {
       throw PrivateInboxError.mailboxInvalidated
     } catch is GmailRequestInterrupted {
       throw RegistrationError.unavailable
+    }
+    if status == 401 || (status == 403 && !GmailTransport.usageLimited(data)) {
+      loseAccess(to: id)
     }
     guard sending || current() else { throw PrivateInboxError.mailboxInvalidated }
     return ["status": status, "body": String(decoding: data, as: UTF8.self)]

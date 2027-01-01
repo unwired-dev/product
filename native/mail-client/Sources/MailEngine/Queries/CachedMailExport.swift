@@ -101,14 +101,14 @@ public enum CachedMailExport {
     guard !workers.isEmpty, workers.allSatisfy({ $0.scope.account == account }),
       Set(workers.map { $0.scope.connection.id }).count == workers.count
     else { throw MailboxFailure.invalidated }
-    let sources = try workers.map { try $0.exportSource }
-    let connections = Dictionary(uniqueKeysWithValues: workers.map { ($0.scope.connection.id, $0) })
-    guard selected.allSatisfy({ connections[$0.connection] != nil }) else {
+    var sources = [MailboxScope.Connection.ID: any MailExportSource]()
+    for worker in workers { sources[worker.scope.connection.id] = try worker.exportSource }
+    guard selected.allSatisfy({ sources[$0.connection] != nil }) else {
       throw MailboxFailure.invalidated
     }
     var mailboxes = [CachedMailbox]()
     for worker in workers {
-      mailboxes += try await unlocking(worker, unlocked) {
+      mailboxes += try await unlocking(worker.exportSource, unlocked) {
         try await worker.cachedMailboxes()
       }.filter { selected.contains($0.id) }
     }
@@ -119,19 +119,17 @@ public enum CachedMailExport {
     do {
       for (index, mailbox) in mailboxes.enumerated() {
         try Task.checkCancellation()
-        guard let worker = connections[mailbox.id.connection] else {
-          throw MailboxFailure.invalidated
-        }
+        guard let source = sources[mailbox.id.connection] else { throw MailboxFailure.invalidated }
         let number = index + 1
-        let file = try await unlocking(worker, unlocked) { try destination.beginMailbox(number) }
+        let file = try await unlocking(source, unlocked) { try destination.beginMailbox(number) }
         manifest.mailboxes.append(
           Mailbox(address: mailbox.address, name: mailbox.folder.name, file: file))
         for message in mailbox.messages {
           try Task.checkCancellation()
           let position = manifest.mailboxes[index].messages + 1
-          let (size, preview) = try await unlocking(worker, unlocked) {
+          let (size, preview) = try await unlocking(source, unlocked) {
             let body = CachedBody.decode(
-              try await worker.exportSource.exportBody(id: message.id), id: message.id)
+              try await source.exportBody(id: message.id), id: message.id)
             let (bytes, preview) = try await export(message, body: body, as: destination.format)
             try destination.write(bytes, as: .message(mailbox: number, number: position))
             return (bytes.count, preview)
@@ -149,14 +147,14 @@ public enum CachedMailExport {
     }
     summary.complete = manifest.complete
     summary.mailboxes = manifest.mailboxes.count
-    summary.sources = sources
+    summary.sources = Array(sources.values)
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
     let encoded = try encoder.encode(manifest)
-    if let worker = workers.first {
+    if let source = summary.sources.first {
       // A cancelled export still lists the files it keeps.
       try await withTaskCancellationShield {
-        try await unlocking(worker, unlocked) { try destination.write(encoded, as: .manifest) }
+        try await unlocking(source, unlocked) { try destination.write(encoded, as: .manifest) }
       }
     }
     return summary
@@ -164,18 +162,12 @@ public enum CachedMailExport {
 
   // Neither the saved mail nor the protected export can be used once the device locks.
   private static func unlocking<Value>(
-    _ worker: MailboxWorker, _ unlocked: () async throws -> Void,
+    _ source: any MailExportSource, _ unlocked: () async throws -> Void,
     _ work: () async throws -> Value
   ) async throws -> Value {
-    let texts = worker.savedTexts
     while true {
-      do { return try await texts.forgettingOnceLocked(work) } catch MailboxFailure.locked {
-      } catch {
-        do {
-          _ = try await texts.forgettingOnceLocked {
-            try await worker.exportSource.exportSnapshot()
-          }
-        } catch MailboxFailure.locked {
+      do { return try await work() } catch MailboxFailure.locked {} catch {
+        do { _ = try await source.exportSnapshot() } catch MailboxFailure.locked {
           try await unlocked()
           continue
         } catch {}
