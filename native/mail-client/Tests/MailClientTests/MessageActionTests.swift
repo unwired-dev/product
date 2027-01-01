@@ -3933,7 +3933,8 @@ func aCopyKeepsTheEventOnceTheFirstMailboxIsRemoved(seen: Bool) async throws {
   var left = await store.invitationEvents(beside: scope)
   left[scope.connection.id.rawValue] = nil
   #expect(left.values.map(\.revision) == [seen ? 2 : 1])
-  let later = InvitationCalendar(device, store: ScenarioInvitationEvents(left))
+  let later = InvitationCalendar(
+    device, store: ScenarioInvitationEvents(left.mapValues { ($0.revision, $0.document) }))
   let place = try await later.add(copy, titled: "Project review", to: "home")
   #expect(
     place
@@ -4071,7 +4072,8 @@ func anEventThatReturnsDuringAnAdditionIsNotDoubled() async throws {
   // The copy's mailbox has recorded the event, so the other one can be removed.
   var left = await store.invitationEvents(beside: scope)
   left[scope.connection.id.rawValue] = nil
-  let later = InvitationCalendar(device, store: ScenarioInvitationEvents(left))
+  let later = InvitationCalendar(
+    device, store: ScenarioInvitationEvents(left.mapValues { ($0.revision, $0.document) }))
   #expect(try await later.place(of: copy) == place && place != .nowhere)
 }
 
@@ -4143,12 +4145,15 @@ private actor ProfileInvitationEvents: InvitationEventStore {
 
   /// The mailbox moves before the read that follows `reads` others.
   func move(_ mailbox: String, after reads: Int = 0) { moving = (mailbox, reads) }
+  /// The mailbox was removed, and then connected again in another Mail Profile.
+  func reconnect(_ mailbox: String) { (moved, reconnected) = (mailbox, true) }
+  private var reconnected = false
   /// The read that follows `reads` others fails.
   func fail(after reads: Int) { failing = reads }
 
   func invitationEvents(
     beside mailbox: MailboxScope
-  ) async throws -> [String: StoredPreferences] {
+  ) async throws -> [String: StoredInvitationEvents] {
     let fails = failing == 0
     failing = failing.flatMap { $0 == 0 ? nil : $0 - 1 }
     guard !fails else { throw MailboxFailure.invalidated }
@@ -4156,6 +4161,7 @@ private actor ProfileInvitationEvents: InvitationEventStore {
       if left == 0 { (moved, moving) = (next, nil) } else { moving?.left = left - 1 }
     }
     let apart = mailbox.connection.id.rawValue == moved
+    if apart, reconnected, let moved { return [moved: ("new", 0, nil)] }
     return await saved.invitationEvents(beside: mailbox).filter { ($0.key == moved) == apart }
   }
 
@@ -4215,10 +4221,14 @@ func aMailboxThatLeavesTheProfileKnowsThatItsEventIsBack() async throws {
   #expect(try await calendar.place(of: copy) == .nowhere)
   // One read finds the record, and one follows each check.
   await store.move(try #require(copy.context).scope.connection.id.rawValue, after: 3)
-  await #expect(throws: DeviceCalendarFailure.notSaved) {
-    try await calendar.add(reader, titled: "Project review", to: "home") {
-      await device.restore(event, as: saved)
-    }
+  guard
+    case .added(_, event, meeting: nil, here: false) =
+      try await calendar.add(
+        reader, titled: "Project review", to: "home",
+        check: { await device.restore(event, as: saved) })
+  else {
+    Issue.record("The calendar has the event.")
+    return
   }
   await device.lose(event)
   await #expect(throws: DeviceCalendarFailure.unknownPlace) {
@@ -4227,8 +4237,8 @@ func aMailboxThatLeavesTheProfileKnowsThatItsEventIsBack() async throws {
   #expect(await device.events.count == 1)
 }
 
-@Test(.hangLimit) @MainActor
-func aMailboxKeepsACopyThatItCouldNotRecord() async throws {
+@Test(.hangLimit, arguments: [false, true]) @MainActor
+func aMailboxKeepsACopyThatItCouldNotRecord(reconnecting: Bool) async throws {
   let (reader, _, _, observing) = try await openInvitation(invitation)
   let (copy, _, _, watching) = try await openInvitation(invitation, in: .microsoft)
   defer { for task in [observing, watching] { task.cancel() } }
@@ -4238,6 +4248,36 @@ func aMailboxKeepsACopyThatItCouldNotRecord() async throws {
   _ = try await calendar.add(reader, titled: "Project review", to: "work")
   await store.saved.refuse(after: 0)
   await #expect(throws: MailboxFailure.self) { try await calendar.place(of: copy) }
+  if reconnecting {
+    // Another Mail Profile learns nothing of what was added.
+    await store.reconnect(try #require(copy.context).scope.connection.id.rawValue)
+    #expect(try await calendar.place(of: copy) == .nowhere)
+    return
+  }
+  await store.move(try #require(reader.context).scope.connection.id.rawValue)
+  _ = try await calendar.add(copy, titled: "Project review", to: "home")
+  #expect(await device.events.values.map(\.calendar) == ["work"])
+}
+
+@Test(.hangLimit) @MainActor
+func anEventThatStoppedAnAdditionStaysKnownToItsMailbox() async throws {
+  let (reader, _, _, observing) = try await openInvitation(invitation)
+  let (copy, _, _, watching) = try await openInvitation(invitation, in: .microsoft)
+  defer { for task in [observing, watching] { task.cancel() } }
+  let device = ScenarioDeviceCalendars(.allowed)
+  let store = ProfileInvitationEvents()
+  let calendar = InvitationCalendar(device, store: store)
+  _ = try await calendar.add(reader, titled: "Project review", to: "work")
+  let (event, saved) = try #require(await device.events.first)
+  try await device.remove(event)
+  #expect(try await calendar.place(of: reader) == .nowhere)
+  await store.fail(after: 3)
+  await #expect(throws: MailboxFailure.self) {
+    try await calendar.add(copy, titled: "Project review", to: "home") {
+      await device.restore(event, as: saved)
+    }
+  }
+  // The mailbox that added the event leaves before the next look.
   await store.move(try #require(reader.context).scope.connection.id.rawValue)
   _ = try await calendar.add(copy, titled: "Project review", to: "home")
   #expect(await device.events.values.map(\.calendar) == ["work"])
@@ -4666,7 +4706,7 @@ private actor EndingInvitationEvents: InvitationEventStore {
     ending = nil
   }
 
-  func invitationEvents(beside mailbox: MailboxScope) async -> [String: StoredPreferences] {
+  func invitationEvents(beside mailbox: MailboxScope) async -> [String: StoredInvitationEvents] {
     if reading, writes == last, !ended { await withCheckedContinuation { ending = $0 } }
     return await saved.invitationEvents(beside: mailbox)
   }

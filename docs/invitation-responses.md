@@ -410,7 +410,8 @@ On Mac, iPhone and iPad, the card of a sending IMAP mailbox offers **Accept**, *
 - What was added is [recorded on this device](private-inbox-storage.md) for each mailbox, and
   removing the mailbox removes the record but keeps the event. A copy of the invitation in another
   mailbox that finds the event records it for its own mailbox too, so removing the first one does not
-  offer the meeting again. Nothing about calendars or events
+  offer the meeting again. What could not be recorded, such as an event that came back, is kept until
+  it is written or the app ends. Nothing about calendars or events
   reaches the backend or Private Sync, so another device can add the meeting again. A calendar
   account, such as iCloud, syncs the event itself.
 - An event that is moved in the Calendar app, also to another account, is recorded at its new place

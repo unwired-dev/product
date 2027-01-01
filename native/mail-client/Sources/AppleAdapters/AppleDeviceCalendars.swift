@@ -12,7 +12,9 @@ extension AppleSession {
 @MainActor private struct AppleInvitationEvents: InvitationEventStore {
   let access: CalendarAccess
 
-  func invitationEvents(beside mailbox: MailboxScope) async throws -> [String: StoredPreferences] {
+  func invitationEvents(beside mailbox: MailboxScope) async throws
+    -> [String: StoredInvitationEvents]
+  {
     do { return try await access.invitationEvents(beside: Self.mailbox(mailbox)) } catch {
       throw AppleSession.sessionFailure(error)
     }
