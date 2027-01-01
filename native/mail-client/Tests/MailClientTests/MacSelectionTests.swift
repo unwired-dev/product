@@ -1209,6 +1209,45 @@
       await list.close()
     }
 
+    // Another device finds the first message gone after Undo was offered. Its save comes before Undo
+    // reads the document, or with `conflicts` between that read and the save of the Undo.
+    @Test(arguments: [false, true])
+    func aMessageFoundGoneDuringUndoLeavesTheOthersTheirUndo(conflicts: Bool) async throws {
+      let store = IMAPFixture(account: "account")
+      let worker = MailboxWorker(mailbox: store, profile: "personal")
+      let device = MailboxWorker(mailbox: store, profile: "personal")
+      try await worker.refresh(allowBackfill: { false })
+      await store.allowMoves()
+      await store.present("<second@example.org>", uid: 4)
+      try await worker.refresh(allowBackfill: { false })
+      let list = try SearchCoordinator(
+        account: store.scope.account, profile: "personal", workers: [worker])
+      let rows = try await list.project(.inboxes).rows
+      try #require(rows.map(\.message.id) == ["7.4.INBOX", "7.3.INBOX"])
+      #expect(try await list.apply(.trash, to: rows) { _ in }.changed == 2)
+      await store.expunge(4, in: "INBOX")
+      await store.beforeRequest { request in
+        if case .flags([3]) = request { throw MailboxFailure.unavailable }
+      }
+      let pending = Mutex<[Int]>([])
+      @Sendable func settle() async {
+        try? await device.reconnect()
+        let count = try? IMAPState.decode(await store.read().document).pending?.count
+        pending.withLock { $0.append(count ?? 0) }
+      }
+      await store.duringRead {
+        if conflicts { await store.duringRead(settle) } else { await settle() }
+      }
+      let undone = try await list.undo()
+      #expect(pending.withLock { $0 } == [1])
+      #expect(undone.changed == 1 && undone.failures.isEmpty && !undone.hasUndo)
+      await store.beforeRequest { _ in }
+      _ = await list.send(undone)
+      #expect(await store.moved.isEmpty)
+      #expect(try await list.project(.inboxes).rows.map(\.message.id) == ["7.3.INBOX"])
+      await list.close()
+    }
+
     // The mailbox can only be read by the time the change would be saved, so it was not.
     @Test func aChangeThatNeverReachedStorageKeepsTheUndoBeforeIt() async throws {
       let gmail = Gmail(count: 3), (list, worker, rows) = try await list(gmail)

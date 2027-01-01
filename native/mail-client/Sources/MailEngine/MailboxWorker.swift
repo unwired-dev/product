@@ -1475,18 +1475,21 @@ public actor MailboxWorker {
     return origin
   }
 
-  func permits(_ undo: Undo, in inbox: Inbox) async throws -> Bool {
-    guard let (base, state) = try await readable(locally: true), !base.cacheOnly else {
-      return false
-    }
-    // Another device can have ended part of the change, and only the document says so.
-    if let imap = state.imap, let current = undoable[inbox.undo], current.id == undo.id {
-      for item in current.items where imap.endedWithoutMove(item.id, original: item.message) {
+  /// What this Undo can still return, or nil if that is nothing. Another device can have ended part
+  /// of the change, and only the document says so.
+  private func remaining(of id: UUID, in inbox: Inbox, _ state: InboxState) -> Undo? {
+    if let imap = state.imap, let undo = undoable[inbox.undo], undo.id == id {
+      for item in undo.items where imap.endedWithoutMove(item.id, original: item.message) {
         excludeFromUndo(item.id)
       }
     }
-    guard let current = undoable[inbox.undo], current.id == undo.id, !current.items.isEmpty,
-      !undoInFlight.contains(undo.id)
+    guard let undo = undoable[inbox.undo], undo.id == id, !undo.items.isEmpty else { return nil }
+    return undo
+  }
+
+  func permits(_ undo: Undo, in inbox: Inbox) async throws -> Bool {
+    guard let (base, state) = try await readable(locally: true), !base.cacheOnly,
+      !undoInFlight.contains(undo.id), let current = remaining(of: undo.id, in: inbox, state)
     else { return false }
     return current.items.allSatisfy {
       state.imap?.permits($0.id, original: $0.message) != false
@@ -1511,7 +1514,7 @@ public actor MailboxWorker {
       for id in inverses { unanswerable[id] = nil }
     }
     let count = try await update { state in
-      guard let undo = undoable[inbox.undo], undo.id == undoID, !undo.items.isEmpty else {
+      guard let undo = remaining(of: undoID, in: inbox, state) else {
         throw MailboxFailure.invalidated
       }
       var ids = [UUID]()

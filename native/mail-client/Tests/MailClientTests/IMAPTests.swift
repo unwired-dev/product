@@ -424,10 +424,12 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore, CategorySync {
       }
       if destination == imapChoices["junk"] { return try json([:]) }
       throw MailboxFailure.unavailable
-    case .copy:
+    case .copy(_, let destination, _):
       changes.append("copy")
       if cancelReply { withUnsafeCurrentTask { $0?.cancel() } }
-      return try json(["uidValidity": archiveValidity, "uid": 20])
+      return try json([
+        "uidValidity": destination == "Saved" ? archiveValidity : validity, "uid": 20,
+      ])
     case .mark(let uid, .deleted, _):
       changes.append("delete \(uid)")
       if rejectDeletion { throw IMAPFailure.rejected }
@@ -1349,21 +1351,46 @@ func idleRefreshesReminderPreferencesBeforeReconciliation() async throws {
 @Test func imapRemembersACopyWhoseSourceAnotherClientRemoved() async throws {
   let store = IMAPFixture()
   await store.useCopy()
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
   await store.beforeRequest { request in
+    // The folder's own list replaces the remembered copy, so that read must not come first.
+    if case .newest = request { throw MailboxFailure.unavailable }
     guard case .mark(_, .deleted, _) = request else { return }
     await store.expunge(3, in: "INBOX")
     throw IMAPFailure.rejected
   }
-  let worker = MailboxWorker(mailbox: store, profile: "personal")
-  try await worker.refresh(allowBackfill: { false })
   let inbox = try await worker.open(profile: "personal")
   var updates = inbox.snapshots.makeAsyncIterator()
   let row = try #require(await updates.next()?.rows.first)
   _ = try await worker.archive(row, in: inbox)
   try await worker.reconnect()
   let state = try IMAPState.decode(await store.read().document)
-  #expect(state.pending?.isEmpty != false && state.relocations?.isEmpty != false)
+  #expect(state.pending?.isEmpty != false && state.relocations?.map(\.to) == ["9.20.Saved"])
   #expect(state.arrivals?.map(\.id) == ["9.20.Saved"])
+}
+
+// The connection drops once the source is gone. By the next one the server has a second Trash, so
+// nothing more may be deleted, but the first one still holds the copy.
+@Test func imapReturnsACopyFromAFolderThatIsNoLongerTheOnlyTrash() async throws {
+  let store = IMAPFixture()
+  await store.useCopy()
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  var updates = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await updates.next()?.rows.first)
+  let undo = try #require(try await worker.organize(.trash, row, in: inbox))
+  await #expect(throws: MailboxFailure.unavailable) { try await worker.reconnect() }
+  await store.expunge(3, in: "INBOX")
+  await store.markFiled(as: "\\Trash")
+  try await worker.reconnect()
+  #expect(
+    try IMAPState.decode(await store.read().document).relocations?.map(\.to) == ["7.20.Bin"])
+  #expect(try await worker.undo(undo, in: inbox) == 1)
+  let restore = try #require(try IMAPState.decode(await store.read().document).pending?.first)
+  #expect(restore.message.id == "7.20.Bin" && restore.action.destination == "INBOX")
+  #expect(await store.changes == ["copy", "delete 3"])
 }
 
 @Test func imapExpungeCanSucceedWithoutRemovingTheSource() async throws {
