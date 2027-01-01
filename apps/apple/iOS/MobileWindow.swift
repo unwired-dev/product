@@ -163,6 +163,8 @@
             }
           }
         }
+        // The next runtime can wait for another mailbox's provider.
+        if session.showsRemovedMailbox { conceal() }
       }
 
       func updateAssignments(_ session: ApplicationSession) {

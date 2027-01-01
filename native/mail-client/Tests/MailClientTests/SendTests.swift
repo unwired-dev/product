@@ -1802,6 +1802,47 @@ func aLateRefusalStillDeletesTheOutlookDraft(refused: Bool, replaced: Bool) asyn
   #expect(try await outbox.repository.read().document.entries.isEmpty)
 }
 
+// The app ends after the refusal, before any Outbox took over from the one that the removal ended.
+@Test(arguments: [true, false]) @MainActor
+func aLateRefusalOutlivesTheApp(replaced: Bool) async throws {
+  let vault = DeliveryFixture()
+  let entry = try await vault.admit(vault.largeGraphDraft())
+  let connection = entry.draft.connection
+  vault.time = entry.sendAt
+  vault.answer = .unavailable
+  let (answers, answer) = AsyncStream.makeStream(of: Void.self)
+  vault.duringSubmit = { for await _ in answers {} }
+  let outbox = vault.reopen()
+  let sending = Task { await outbox.resume() }
+  try await waitUntil { !vault.sentDrafts.isEmpty }
+  _ = try await outbox.repository.update {
+    try $0.discardDeliveries(
+      of: connection, $0.unsent(of: connection), isRefused: outbox.isRefused)
+    outbox.stopSubmitting(from: connection)
+  }
+
+  let remaining = vault.changeMailboxes()
+  remaining.time = entry.sendAt
+  let next = replaced ? remaining.reopen() : nil
+  if let next {
+    next.keepAnswers(of: outbox)
+  } else {
+    outbox.live.reopen = { DraftRepository(remaining) }
+  }
+  answer.finish()
+  await sending.value
+  next?.pause()
+
+  let relaunched = remaining.reopen()
+  #expect(
+    try await relaunched.repository.read().document.abandoned.map(\.messageId) == [
+      entry.messageId
+    ])
+  await relaunched.resume()
+  relaunched.pause()
+  #expect(remaining.discards == [try #require(entry.messageId)])
+}
+
 @Test @MainActor func unsentMailTellsWhatMayHaveBeenSent() async throws {
   let entry = try await DeliveryFixture().admit()
   func outcome(_ state: OutboxEntry.State, _ problem: DeliveryFailure? = nil) -> UnsentMail.Outcome

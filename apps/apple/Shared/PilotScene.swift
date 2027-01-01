@@ -740,7 +740,7 @@ import SwiftUI
     }
 
     #if os(iOS)
-      private var showsRemovedMailbox: Bool {
+      var showsRemovedMailbox: Bool {
         guard let runtime = mobile.runtime, case .account(let session) = try? adapter?.state()
         else { return false }
         return runtime.workers.contains { worker in
@@ -850,7 +850,6 @@ import SwiftUI
         refreshAssistance()
         window = nil
         #if os(iOS)
-          // The next runtime can wait for another mailbox's provider.
           if showsRemovedMailbox { mobile.conceal() }
         #endif
         // A running activation can still serve the mailboxes from before the operation.

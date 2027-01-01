@@ -33,6 +33,8 @@ import MailDomain
     var unsent = [DeliveryCleanup]()
     /// The latest Outbox, the only one that can still save an answer after a mailbox change.
     weak var latest: OutboxProcessor?
+    /// Opens the Drafts with the access that is left once a removal ended this Outbox's own.
+    var reopen: (() throws -> DraftRepository)?
   }
   private(set) var live = LiveRequests()
   private var running: Task<Void, Never>?
@@ -768,11 +770,18 @@ import MailDomain
   private func keepUnsent() async throws {
     let unsent = live.unsent
     guard !unsent.isEmpty else { return }
-    _ = try await repository.update { document in
+    func keep(in document: inout DraftDocument) throws {
       let entries = try document.entries
       for intent in unsent where !entries.contains(where: { $0.id == intent.id }) {
         try document.setCleanup(intent, for: intent.id)
       }
+    }
+    do { _ = try await repository.update(keep) } catch {
+      // The app can end before the next Outbox starts, and nothing else knows of these drafts.
+      guard !isCurrent else { throw error }
+      let latest = live.latest.flatMap { $0.isCurrent ? $0.repository : nil }
+      guard let current = try latest ?? live.reopen?() else { throw error }
+      _ = try await current.update(keep)
     }
     live.unsent.removeAll(where: unsent.contains)
   }

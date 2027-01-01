@@ -536,6 +536,7 @@ extension IMAPLogin {
     // next restoration finishes what was interrupted. It needs the installation gate, which the
     // command below holds.
     let outbox = try self.outbox { try DraftRepository(vault.drafts(account: account)) }
+    outbox.live.reopen = { [vault] in try DraftRepository(vault.drafts(account: account)) }
     _ = try await interruptingProviders {
       try await outbox.repository.update {
         // Another device's removal may have arrived while the person was asked. Settings then offers
